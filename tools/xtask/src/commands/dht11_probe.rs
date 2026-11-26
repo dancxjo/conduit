@@ -3,10 +3,10 @@
 mod environment_appliance;
 #[path = "environment_body_residence.rs"]
 mod environment_body_residence;
-#[path = "environment_catalogue_source.rs"]
-mod environment_catalogue_source;
 #[path = "environment_catalogue_runtime.rs"]
 mod environment_catalogue_runtime;
+#[path = "environment_catalogue_source.rs"]
+mod environment_catalogue_source;
 #[path = "environment_face_publication.rs"]
 mod environment_face_publication;
 #[path = "environment_history.rs"]
