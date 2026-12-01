@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: 78a9e3e483f09f8e11a7aa25bfe9b4fbb47b81e2
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -28,12 +29,18 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
-      - name: Restore the sealed native bundle used in the passing proof
+      - name: Build the exact macOS PR installer
         env:
-          GH_TOKEN: ${{ github.token }}
+          CARGO_INCREMENTAL: 0
         run: |
           test "$(uname -m)" = arm64
-          gh run download 46648508846 --name macos-checked-ambient-bundle --dir "$RUNNER_TEMP/install-bundle"
+          test "$(git rev-parse HEAD)" = 78a9e3e483f09f8e11a7aa25bfe9b4fbb47b81e2
+          cargo xtask make host release --platform macos --output "$RUNNER_TEMP/install-bundle"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-checked-ambient-bundle
+          path: ${{ runner.temp }}/install-bundle/
+          if-no-files-found: error
       - name: Exercise the installed Body with the pinned graphical Mask
         run: |
           export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/install-bundle"
