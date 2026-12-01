@@ -2,7 +2,9 @@ name: Windows per-user activation proof
 on:
   push:
     branches: [codex/windows-local-socket-proof]
-    paths: ['.github/workflows/windows-user-task-proof.yml']
+    paths:
+      - '.github/workflows/windows-user-task-proof.yml'
+      - 'products/conduit/src/durable_host/windows_state.rs'
 permissions:
   contents: read
 jobs:
@@ -102,4 +104,69 @@ jobs:
             Write-Output 'The state directory was created with its owner-only ACL, and its token inherited that ACL.'
           } finally {
             $parent.Delete($true)
+          }
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Exercise the Rust state root implementation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = [IO.Directory]::CreateTempSubdirectory('conduit-state-rust-')
+          Push-Location $fixture.FullName
+          try {
+            New-Item -ItemType Directory src | Out-Null
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE products/conduit/src/durable_host/windows_state.rs) src/windows_state.rs
+            @'
+          [package]
+          name = "conduit-windows-state-probe"
+          version = "0.0.0"
+          edition = "2024"
+
+          [dependencies]
+          windows-sys = { version = "=0.61.2", features = [
+            "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"
+          ] }
+          '@ | Set-Content Cargo.toml
+            @'
+          mod windows_state;
+
+          fn main() -> std::io::Result<()> {
+              let parent = std::env::current_dir()?;
+              let state = parent.join("retained state");
+              let directory = windows_state::open_or_create(&state)?;
+              let token = state.join("fixture-token");
+              std::fs::write(&token, b"retained fixture bytes")?;
+              drop(directory);
+              let _reopened = windows_state::open_or_create(&state)?;
+              assert_eq!(std::fs::read(token)?, b"retained fixture bytes");
+
+              let unsafe_state = parent.join("inherited access");
+              std::fs::create_dir(&unsafe_state)?;
+              assert_eq!(
+                  windows_state::open_or_create(&unsafe_state).unwrap_err().kind(),
+                  std::io::ErrorKind::PermissionDenied,
+              );
+              let junction = parent.join("junction");
+              let status = std::process::Command::new("cmd.exe")
+                  .args(["/d", "/c", "mklink", "/J"])
+                  .arg(&junction)
+                  .arg(&state)
+                  .status()?;
+              assert!(status.success(), "fixture junction creation failed");
+              assert_eq!(
+                  windows_state::open_or_create(&junction).unwrap_err().kind(),
+                  std::io::ErrorKind::PermissionDenied,
+              );
+              std::fs::remove_dir(junction)?;
+              println!("Owner-private state reopened with retained bytes; inherited ACL and junction refused.");
+              Ok(())
+          }
+          '@ | Set-Content src/main.rs
+            cargo run
+            if ($LASTEXITCODE -ne 0) { throw "Windows state fixture failed ($LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+            $fixture.Delete($true)
           }
