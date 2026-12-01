@@ -271,6 +271,12 @@ fn build_macos(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::
         "products/conduit/install/install-macos-aarch64.sh",
         &output.join("install-macos-aarch64.sh"),
     )?;
+    let profile_name = "macos-ambient.host.conduit";
+    let image_name = "macos-ambient.image.json";
+    let profile = Path::new("targets/std/profiles").join(profile_name);
+    let (_, image) = crate::host_profile_image::resolve_profile(&profile, source_identity.into())?;
+    fs::copy(profile, output.join(profile_name))?;
+    fs::write(output.join(image_name), image)?;
     seal(
         output,
         "hosted-macos-aarch64.json",
@@ -286,6 +292,8 @@ fn build_macos(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::
                 "application/vnd.conduit.host+executable",
             ),
             ("install-macos-aarch64.sh", "application/x-sh"),
+            (profile_name, "text/plain"),
+            (image_name, "application/json"),
         ],
     )
 }
