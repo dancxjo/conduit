@@ -265,7 +265,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: be5462a24d3d242ddeb323da6a2cde917528264b
+          ref: 8ad16d65f5f0e7b52d4421d30c85fda55c58357c
           persist-credentials: false
       - name: Exercise the product JSON dispatcher over Winsock
         shell: pwsh
