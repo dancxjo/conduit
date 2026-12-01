@@ -356,6 +356,26 @@ test('refreshes a mismatched official archive index once and consumes only the n
   assert.equal(report.installedVersions.tool, '1.2');
 });
 
+for (const failure of ['Connection failed', 'Could not wait for server fd - select (11: Resource temporarily unavailable)']) {
+  test(`refreshes the signed index once after ${failure}`, t => {
+    const { state, options } = fixture(t);
+    const privileged = options.privileged;
+    state.requiredFailure = new Error(
+      `E: Failed to fetch https://security.ubuntu.com/ubuntu/dists/noble-security/InRelease  ${failure} [IP: 91.189.91.82 443]`,
+    );
+    const report = acquireApt(['tool'], {
+      ...options,
+      privileged(program, args) {
+        if (args.includes('Acquire::https::No-Cache=true')) state.requiredFailure = false;
+        return privileged(program, args);
+      },
+    });
+    assert.equal(state.calls.filter(([, args]) => args.includes('update')).length, 2);
+    assert.equal(report.mirrorIndexRefreshed, true);
+    assert.equal(report.installedVersions.tool, '1.2');
+  });
+}
+
 test('a persistent official archive index mismatch refuses before package operations', t => {
   const { state, options } = fixture(t);
   state.requiredFailure = mirrorSyncFailure;
