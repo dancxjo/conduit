@@ -7,7 +7,7 @@ permissions:
 jobs:
   local-socket:
     runs-on: windows-2025
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Exercise bounded request and response on a pathname socket
         shell: pwsh
@@ -99,4 +99,73 @@ jobs:
             [IO.File]::Delete($path)
             [IO.File]::Delete($tokenPath)
             $directory.Delete()
+          }
+
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Exercise the pinned Rust socket transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fixture = [IO.Directory]::CreateTempSubdirectory('cdtr-')
+          Push-Location $fixture.FullName
+          try {
+            New-Item -ItemType Directory src | Out-Null
+            @'
+          [package]
+          name = "conduit-local-socket-probe"
+          version = "0.0.0"
+          edition = "2021"
+
+          [dependencies]
+          socket2 = "=0.6.5"
+          '@ | Set-Content Cargo.toml
+            @'
+          use std::{
+              io::{self, Read, Write},
+              net::Shutdown,
+              time::Duration,
+          };
+
+          use socket2::{Domain, SockAddr, Socket, Type};
+
+          fn read_frame(socket: &mut Socket) -> io::Result<Vec<u8>> {
+              let mut frame = Vec::new();
+              socket.take(257).read_to_end(&mut frame)?;
+              if frame.len() > 256 {
+                  return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+              }
+              Ok(frame)
+          }
+
+          fn main() -> io::Result<()> {
+              let path = std::env::current_dir()?.join("control.sock");
+              let address = SockAddr::unix(&path)?;
+              let timeout = Duration::from_secs(2);
+              let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+              listener.bind(&address)?;
+              listener.listen(1)?;
+
+              let mut client = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+              client.connect_timeout(&address, timeout)?;
+              client.set_read_timeout(Some(timeout))?;
+              client.set_write_timeout(Some(timeout))?;
+              client.write_all(b"bounded-request")?;
+              client.shutdown(Shutdown::Write)?;
+
+              let (mut owner, _) = listener.accept()?;
+              owner.set_read_timeout(Some(timeout))?;
+              owner.set_write_timeout(Some(timeout))?;
+              assert_eq!(read_frame(&mut owner)?, b"bounded-request");
+              owner.write_all(b"bounded-reply")?;
+              owner.shutdown(Shutdown::Write)?;
+              assert_eq!(read_frame(&mut client)?, b"bounded-reply");
+              println!("Pinned Rust socket transport completed a bounded half-close round trip.");
+              Ok(())
+          }
+          '@ | Set-Content src/main.rs
+            cargo run
+            if ($LASTEXITCODE -ne 0) { throw "Rust socket proof failed ($LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+            $fixture.Delete($true)
           }
