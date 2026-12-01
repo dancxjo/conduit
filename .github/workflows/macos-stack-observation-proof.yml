@@ -19,5 +19,6 @@ jobs:
           sw_vers
           uname -m
           clang -Wall -Wextra -Werror -c stack.c -o "$RUNNER_TEMP/stack.o"
-          rustc --edition=2021 -C "link-arg=$RUNNER_TEMP/stack.o" worker.rs -o "$RUNNER_TEMP/observe"
+          clang -Wall -Wextra -Werror -c ../../../targets/std/src/selected_native_source/worker/macos_stack.c -o "$RUNNER_TEMP/adapter.o"
+          rustc --edition=2021 -C "link-arg=$RUNNER_TEMP/stack.o" -C "link-arg=$RUNNER_TEMP/adapter.o" worker.rs -o "$RUNNER_TEMP/observe"
           "$RUNNER_TEMP/observe"
