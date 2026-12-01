@@ -53,7 +53,7 @@ export async function installPatchbayBody(bundle, evidence) {
       await closed;
     }
   };
-  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "60000");
+  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "120000");
   try {
     await startService();
     const birth = execFileSync(product, ["body", "birth", "--screen-free", "--state-dir", state], {
