@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -158,7 +159,7 @@ export async function installPatchbayBody(bundle, evidence) {
     });
     expect(birth).toContain("Body retained by this installed Host:");
     const retained = JSON.parse(readFileSync(path.join(state, "body/workset-sources.json"), "utf8"));
-    expect(retained.entries.map(source => source.entry)).toEqual(["ambient-resident", "patchbay"]);
+    expect(retained.entries.map(source => source.entry).sort()).toEqual(["ambient-resident", "patchbay"]);
     if (!status().realization?.play?.active_play_id) startPlay();
     await expect.poll(() => status().realization?.play?.active_play_id).toMatch(/^body-play\//);
     const first = status();
@@ -185,9 +186,15 @@ export async function installPatchbayBody(bundle, evidence) {
     expect(returned.biography.body_id).toBe(first.biography.body_id);
     expect(returned.host.host_id).toBe(first.host.host_id);
     expect(returned.host.boot_id).not.toBe(first.host.boot_id);
-    const [ambient, patchbay] = first.biography.body.workset.plots;
+    const checkedPlot = entry => {
+      const source = retained.entries.find(item => item.entry === entry);
+      const sourceId = createHash("sha256").update("canonical-source:").update(source.source).digest("hex");
+      const plots = first.biography.body.workset.plots.filter(plot => plot.source_document_id === sourceId);
+      expect(plots).toHaveLength(1);
+      return plots[0].checked_plot_id;
+    };
     return { command, state, status, startPlay, stopService, errors, first,
-      ambient: ambient.checked_plot_id, patchbay: patchbay.checked_plot_id };
+      ambient: checkedPlot("ambient-resident"), patchbay: checkedPlot("patchbay") };
   } catch (error) {
     try { await stopService(); } catch (cleanupError) { errors.push(String(cleanupError)); }
     throw new Error(`Installed Body proof stopped in ${state}. ${errors.join("")}`, { cause: error });
