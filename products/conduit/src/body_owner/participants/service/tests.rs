@@ -85,7 +85,6 @@ fn advertise(owner: &mut Owner, window_id: &str) -> conduit_body::AdmissionChall
     challenge
 }
 
-#[cfg(unix)]
 #[path = "route_tests.rs"]
 mod route_tests;
 #[cfg(unix)]

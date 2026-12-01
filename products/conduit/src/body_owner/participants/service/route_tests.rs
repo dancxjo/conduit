@@ -54,6 +54,7 @@ pub(super) fn fixture_carrier_evidence(
 }
 
 #[test]
+#[cfg(unix)]
 fn browser_mask_planning_requires_the_reviewed_back_and_face_resource() {
     let (mut owner, root, _) = setup();
     let (terminal, _terminal_peer) = std::os::unix::net::UnixStream::pair().unwrap();
