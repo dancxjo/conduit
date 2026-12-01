@@ -46,7 +46,13 @@ jobs:
           assertion = '    await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");'
           assert source.count(assertion) == 1
           source = source.replace(assertion, """    try {
-              await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
+              await expect.poll(() => recovered.evaluate(() => globalThis.__conduitOwnerParticipation.presence()),
+                { timeout: 12_000 }).toBe("available");
+              const status = recovered.locator("[data-owner-face-status]");
+              // Snapshot and Show acknowledgement have separate 5s and 10s product deadlines.
+              await expect(status).toHaveText(/^(The browser is showing the owner’s current Face[.]|Owner Face refused:)/,
+                { timeout: 16_000 });
+              expect(await status.textContent()).toBe("The browser is showing the owner’s current Face.");
             } catch (error) {
               const result = await recovered.evaluate(() => ({
                 presence: globalThis.__conduitOwnerParticipation.presence(),
