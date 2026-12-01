@@ -53,16 +53,24 @@ export async function installPatchbayBody(bundle, evidence) {
       }
       const previousPid = launchPid;
       await expect.poll(() => {
+        let label;
         try {
-          const label = launchctl("print", serviceLabel);
-          const pid = Number(label.match(/^\s*pid = ([0-9]+)$/m)?.[1]);
-          const receipt = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8"));
-          if (pid > 0 && pid !== previousPid && receipt.process_id === pid) {
-            launchPid = pid;
-            return true;
-          }
+          label = launchctl("print", serviceLabel);
+        } catch (error) {
+          return {launchctl: String(error.stderr ?? error.message).trim()};
+        }
+        const lifecycle = label.split("\n").map(line => line.trim()).filter(line =>
+          /^(?:state|pid|runs|last exit code|last terminating signal) = /.test(line));
+        const pid = Number(label.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
+        let receiptPid = null;
+        try {
+          receiptPid = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8")).process_id;
         } catch {}
-        return false;
+        if (pid > 0 && pid !== previousPid && receiptPid === pid) {
+          launchPid = pid;
+          return true;
+        }
+        return {lifecycle, receiptPid, previousPid};
       }, {timeout: 20_000}).toBe(true);
       console.log(`LaunchAgent owns installed service PID ${launchPid}.`);
       return;
