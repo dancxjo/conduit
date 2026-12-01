@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -65,6 +66,32 @@ export async function installPatchbayBody(bundle, evidence) {
     } catch (error) {
       console.log(`Read-only Body status refused in ${Date.now() - statusStarted} ms: ${String(error.stderr ?? error.message)}`);
     }
+    await new Promise((resolve) => {
+      const started = Date.now();
+      const socket = createConnection({ path: path.join(state, "control.sock"), allowHalfOpen: true });
+      const chunks = [];
+      let size = 0;
+      let connected = false;
+      socket.setTimeout(4_000, () => socket.destroy(new Error("read-only diagnostic deadline")));
+      socket.on("connect", () => {
+        connected = true;
+        const token = readFileSync(path.join(state, "control.token"));
+        const request = JSON.stringify({ kind: "body-inspect", protocol: 1, token: [...token] });
+        token.fill(0);
+        socket.end(request);
+      });
+      socket.on("data", chunk => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) socket.destroy(new Error("diagnostic response exceeded bound"));
+        else chunks.push(chunk);
+      });
+      socket.on("error", error => console.log(`Node AF_UNIX connected=${connected}, failure=${error.code ?? error.message}`));
+      socket.on("end", () => {
+        const reply = size ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+        console.log(`Node AF_UNIX reply kind=${reply.kind ?? "absent"}, code=${reply.code ?? "none"}, elapsed=${Date.now() - started} ms`);
+      });
+      socket.on("close", resolve);
+    });
     const birthStarted = Date.now();
     const birth = await new Promise((resolve, reject) => {
       const child = execFile(product, ["body", "birth", "--screen-free", "--state-dir", state], {
