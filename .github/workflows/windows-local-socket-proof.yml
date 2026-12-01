@@ -2,6 +2,9 @@ name: Windows local socket half-close proof
 on:
   push:
     branches: [codex/windows-local-socket-proof]
+    paths:
+      - '.github/workflows/windows-local-socket-proof.yml'
+      - 'products/conduit/src/body_owner/lock.rs'
 permissions:
   contents: read
 jobs:
