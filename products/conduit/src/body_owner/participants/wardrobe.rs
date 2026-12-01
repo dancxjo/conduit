@@ -16,7 +16,7 @@ pub(super) fn respond(
     basis_revision: u64,
     action: Option<MaskWardrobeAction>,
 ) -> Result<(), String> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let result = state_dir
         .zip(window_id)
         .ok_or_else(|| "owner wardrobe requires the installed service actor".to_string())
@@ -31,7 +31,7 @@ pub(super) fn respond(
                 action,
             )
         });
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let result = {
         let _ = (
             state_dir,

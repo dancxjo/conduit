@@ -48,6 +48,28 @@ pub(super) fn serve_client(
     Ok(())
 }
 
+#[cfg(windows)]
+pub(super) fn serve_windows_client(
+    stream: &mut socket2::Socket,
+    runtime: &mut DurableHostRuntime,
+    token: &[u8; 32],
+) {
+    let timeout = Some(std::time::Duration::from_secs(2));
+    let mut first = [0_u8; 1];
+    let prefix = stream
+        .set_nonblocking(false)
+        .and_then(|()| stream.set_read_timeout(timeout))
+        .and_then(|()| stream.set_write_timeout(timeout))
+        .and_then(|()| stream.read_exact(&mut first));
+    match prefix {
+        Ok(()) => serve_json(stream, first, runtime, token),
+        Err(error) => eprintln!(
+            "local control request refused: incomplete prefix ({})",
+            error.kind()
+        ),
+    }
+}
+
 fn serve_json(
     stream: &mut (impl Read + Write),
     first: [u8; 1],
