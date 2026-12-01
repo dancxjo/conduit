@@ -145,7 +145,10 @@ fn package_catalog() -> PackageCatalogContribution {
                 conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
                     | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
             ) {
-                targets.push(HOSTED_MACOS_AARCH64_TARGET_ID.into());
+                targets.extend([
+                    HOSTED_MACOS_AARCH64_TARGET_ID.into(),
+                    HOSTED_WINDOWS_X86_64_TARGET_ID.into(),
+                ]);
             }
             (
                 implementation,
@@ -350,27 +353,34 @@ mod tests {
     }
 
     #[test]
-    fn checked_macos_profile_selects_bounded_ambient_home() {
+    fn checked_desktop_profiles_select_bounded_ambient_home() {
         use conduit_host_make::{
             check_host_configuration, parse_host_configuration_conduit, MakeCatalog, MakePackageSet,
         };
 
         let packages = MakePackageSet::compose(&[&HostedMakePackage]).unwrap();
         let catalog = MakeCatalog::canonical().with_packages(&packages);
-        let source = include_str!("../../profiles/macos-ambient.host.conduit");
-        let checked = check_host_configuration(
-            parse_host_configuration_conduit(source).unwrap(),
-            &catalog,
-            &packages,
-        )
-        .unwrap();
-        assert_eq!(
-            checked.profile().target.key(),
-            HOSTED_MACOS_AARCH64_TARGET_ID
-        );
-        assert!(checked.resolved_bases().iter().any(|(_, implementation)| {
-            implementation == conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
-        }));
+        for (source, target) in [
+            (
+                include_str!("../../profiles/macos-ambient.host.conduit"),
+                HOSTED_MACOS_AARCH64_TARGET_ID,
+            ),
+            (
+                include_str!("../../profiles/windows-ambient.host.conduit"),
+                HOSTED_WINDOWS_X86_64_TARGET_ID,
+            ),
+        ] {
+            let checked = check_host_configuration(
+                parse_host_configuration_conduit(source).unwrap(),
+                &catalog,
+                &packages,
+            )
+            .unwrap();
+            assert_eq!(checked.profile().target.key(), target);
+            assert!(checked.resolved_bases().iter().any(|(_, implementation)| {
+                implementation == conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
+            }));
+        }
     }
 
     #[test]
