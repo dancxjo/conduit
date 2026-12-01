@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: faadc39206f443327dd3eafee857e6b38f5d6dcc
+          ref: 7cdefbaa6c03e74e66a90df1412ec061598a3d7d
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -43,7 +43,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           $source = (git rev-parse HEAD).Trim()
-          if ($source -cne 'faadc39206f443327dd3eafee857e6b38f5d6dcc') { throw 'Windows product source changed' }
+          if ($source -cne '7cdefbaa6c03e74e66a90df1412ec061598a3d7d') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
           cargo xtask make host release --platform windows --output $output --source-identity $source
           if ($LASTEXITCODE -ne 0) { throw 'Windows product build or sealing failed' }
