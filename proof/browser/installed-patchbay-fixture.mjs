@@ -115,8 +115,26 @@ export async function installPatchbayBody(bundle, evidence) {
     expect(birth).toContain("Body retained by this installed Host:");
     const retained = JSON.parse(readFileSync(path.join(state, "body/workset-sources.json"), "utf8"));
     expect(retained.entries.map(source => source.entry)).toEqual(["ambient-resident", "patchbay"]);
-    if (!status().realization?.play?.active_play_id) startPlay();
-    await expect.poll(() => status().realization?.play?.active_play_id).toMatch(/^body-play\//);
+    const beforeWake = status();
+    if (!beforeWake.realization?.play?.active_play_id) {
+      const requested = startPlay();
+      console.log(`Installed Wake request accepted: ${requested.schema} ${requested.play_state}`);
+    }
+    try {
+      await expect.poll(() => status().realization?.play?.active_play_id ?? "", {
+        timeout: 20_000,
+      }).toMatch(/^body-play\//);
+    } catch (error) {
+      const found = status();
+      console.log(`Installed Wake truth: ${JSON.stringify({
+        schema: found.schema,
+        state: found.biography?.body?.state ?? null,
+        realization: Object.keys(found.realization ?? {}),
+        play: Object.keys(found.realization?.play ?? {}),
+        refusal: found.realization?.refusal?.code ?? null,
+      })}`);
+      throw error;
+    }
     const first = status();
     expect(first.biography.body.workset.plots).toHaveLength(2);
     await evidence.attach("first-installed-play", {
