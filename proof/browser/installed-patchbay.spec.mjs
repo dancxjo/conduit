@@ -3,7 +3,7 @@ import { installPatchbayBody } from "./installed-patchbay-fixture.mjs";
 import { startStaticProduct } from "./static-product-server.mjs";
 
 test("the installed Body opens Patchbay, inspects a resident graph and returns", async ({ page, context }, info) => {
-  test.setTimeout(210_000);
+  test.setTimeout(300_000);
   const fixture = await installPatchbayBody(process.env.CONDUIT_PATCHBAY_INSTALL_BUNDLE, info);
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;

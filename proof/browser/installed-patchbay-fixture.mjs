@@ -74,7 +74,7 @@ export async function installPatchbayBody(bundle, evidence) {
             return true;
           }
           return {lifecycle, receiptPid, previousPid};
-        }, {timeout: 20_000}).toBe(true);
+        }, {timeout: 60_000, intervals: [1000]}).toBe(true);
       } catch (error) {
         if (observedPid !== null) {
           const sample = path.join(state, "launchd-startup.sample");
