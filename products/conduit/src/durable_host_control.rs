@@ -81,7 +81,7 @@ mod body;
 mod body_birth;
 #[path = "durable_host_control/body_run.rs"]
 mod body_run;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[path = "durable_host_control/browser.rs"]
 pub(crate) mod browser;
 #[cfg(any(unix, windows))]

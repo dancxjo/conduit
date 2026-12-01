@@ -5,7 +5,7 @@
 mod admission;
 mod pending_action;
 mod service;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod service_worker;
 mod snapshot;
 #[cfg(unix)]
@@ -23,7 +23,7 @@ use conduit_std_host::browser_admission::{
 pub(crate) use service::{
     BrowserAdmittedSnapshot, BrowserCarrierLineEvidence, BrowserWindow, BrowserWindowAuthorization,
 };
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use service_worker::run_service_window;
 use std::{
     path::Path,
@@ -290,7 +290,7 @@ fn serve_presence(
             {
                 // Capture evidence while the exact carrier is retained. The
                 // worker leaves this carrier free to read lease renewals.
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 let route = state_dir.zip(window_id).and_then(|(dir, window)| {
                     let evidence = socket.line_evidence(snapshot, window).ok()?;
                     Some((
@@ -306,7 +306,7 @@ fn serve_presence(
                     .start_response(
                         move || {
                             snapshot::respond(directory.as_deref(), request, || {
-                                #[cfg(unix)]
+                                #[cfg(any(unix, windows))]
                                 {
                                     let (dir, window, credential, binding, evidence) = route
                                         .ok_or(
@@ -316,7 +316,7 @@ fn serve_presence(
                                         &dir, &window, credential, binding, evidence,
                                     )
                                 }
-                                #[cfg(not(unix))]
+                                #[cfg(not(any(unix, windows)))]
                                 Err("owner route requires an installed Unix service actor".into())
                             })
                         },
@@ -349,14 +349,14 @@ fn serve_presence(
                 && request.host_id == credential.host_id
                 && request.boot_id == credential.boot_id =>
             {
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 let owner = state_dir
                     .zip(window_id)
                     .map(|(dir, window)| (dir.to_path_buf(), window.to_owned(), binding.clone()));
                 if pending_action
                     .start_response(
                         move || {
-                            #[cfg(unix)]
+                            #[cfg(any(unix, windows))]
                             let result = owner
                                 .ok_or_else(|| {
                                     "owner Show requires the installed service actor".to_string()
@@ -366,7 +366,7 @@ fn serve_presence(
                                         &dir, &window, binding, request, *show,
                                     )
                                 });
-                            #[cfg(not(unix))]
+                            #[cfg(not(any(unix, windows)))]
                             let result = {
                                 let _ = (request, show);
                                 Err("owner Show requires an installed Unix service actor".into())
@@ -390,7 +390,7 @@ fn serve_presence(
                 look,
                 recipe,
             } => {
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 let result = state_dir
                     .zip(window_id)
                     .ok_or_else(|| {
@@ -407,7 +407,7 @@ fn serve_presence(
                             recipe,
                         )
                     });
-                #[cfg(not(unix))]
+                #[cfg(not(any(unix, windows)))]
                 let result = {
                     let _ = (request, show, look, recipe);
                     Err::<(), String>("owner-unavailable".into())

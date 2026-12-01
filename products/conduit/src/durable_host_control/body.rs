@@ -165,7 +165,7 @@ impl DurableHostRuntime {
             new_host_verifying_key,
             maximum_millis,
         )?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             match super::browser::spawn_window(root, authorization.clone()) {
                 Ok(url) => Ok((authorization, url)),
@@ -175,7 +175,7 @@ impl DurableHostRuntime {
                 }
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = root;
             let _ = owner.browser_cancel_window(root, &authorization.window_id);
@@ -483,7 +483,7 @@ impl DurableHostRuntime {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn start_browser_window(
     state_dir: &Path,
     expected_host_id: &str,
@@ -526,7 +526,7 @@ pub(crate) fn start_browser_window(
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn start_browser_window(
     _state_dir: &Path,
     _expected_host_id: &str,
@@ -845,7 +845,7 @@ fn submit_local_face_interaction_with_expiry(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn submit_browser_face_interaction(
     state_dir: &Path,
     window_id: &str,
@@ -904,7 +904,7 @@ pub(crate) fn submit_native_guest_face_interaction_until(
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn submit_browser_face_interaction(
     _state_dir: &Path,
     _window_id: &str,
