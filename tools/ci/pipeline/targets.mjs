@@ -28,18 +28,18 @@ function target(id) {
 export function setupTarget(id) { setup(target(id)); }
 
 /** Return only after the retained product passes its declared proof class. */
-export async function runTarget(id, directory) {
+export async function runTarget(id, directory, sourceCommit) {
   const selected = target(id);
   directory = path.resolve(directory);
   mkdirSync(directory, { recursive: true });
   if (readdirSync(directory).length) throw new Error(`Target output must be empty: ${directory}`);
   if (selected.family === 'browser') await browser(directory);
-  else if (selected.family === 'hosted') await hosted(id, directory);
+  else if (selected.family === 'hosted') await hosted(id, directory, sourceCommit);
   else if (selected.family === 'conduitos') conduitos(id, directory);
   else embedded(id, directory);
 }
 
-async function hosted(id, directory) {
+async function hosted(id, directory, sourceCommit) {
   const platform = id.slice('hosted-'.length);
   const expected = { linux: 'linux', windows: 'win32', macos: 'darwin' }[platform];
   if (process.platform !== expected) throw new Error(`${id} requires its native runner`);
@@ -92,17 +92,31 @@ async function hosted(id, directory) {
   if (platform === 'macos') {
     if (process.arch !== 'arm64') throw new Error('The macOS installer requires an AArch64 runner');
     const installer = path.join(directory, 'install-bundle');
-    xtask('make', 'host', 'release', '--platform', 'macos', '--output', installer);
+    xtask('make', 'host', 'release', '--platform', 'macos', '--output', installer,
+      '--source-identity', sourceCommit);
     const installExecutable = path.join(installer, 'conduit-macos-aarch64');
     copyFile(installExecutable, binary);
     const state = path.join(path.dirname(directory), 'macos-installer-proof-state');
     command('sh', [path.join(installer, 'install-macos-aarch64.sh'), '--state-dir', state, '--no-start']);
     const installation = JSON.parse(readFileSync(path.join(state, 'installation.json'), 'utf8'));
     if (installation.schema !== 'conduit.install/durable-host@1' || !installation.host_id ||
+        installation.release_source_identity !== sourceCommit ||
         !existsSync(path.join(state, 'org.conduit.host.plist')) ||
         existsSync(path.join(state, 'runtime.json')) ||
         digest(installation.product_executable) !== digest(binary)) {
       throw new Error('Installer must install the retained macOS executable without starting a Host');
+    }
+    command(installation.product_executable, ['host', 'service', 'configure',
+      path.join(installer, 'macos-ambient.host.conduit'), '--image',
+      path.join(installer, 'macos-ambient.image.json'), '--state-dir', state]);
+    const selected = JSON.parse(readFileSync(path.join(state, 'installation.json'), 'utf8'))
+      .selected_host_configuration?.host_image;
+    const implementations = selected?.payload?.implementations ?? [];
+    if (selected?.manifest?.source_identity !== sourceCommit ||
+        !implementations.includes('std/resident-ambient-home@1') ||
+        !implementations.includes('std/patchbay-accept-interaction@1') ||
+        existsSync(path.join(state, 'runtime.json'))) {
+      throw new Error('The retained macOS installer must configure Ambient Home and Patchbay before Boot');
     }
   } else {
     cargo('build', '--locked', '--release', '-p', 'conduit', '--bin', 'conduit');
