@@ -4,11 +4,11 @@ use std::{net::Shutdown, time::Duration};
 
 #[test]
 fn local_control_windows_socket_dispatches_authenticated_json() {
-    let path = std::env::temp_dir().join(format!("cctl-{}.sock", std::process::id()));
+    let root = std::env::temp_dir().join(format!("cctl-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("control.sock");
     let address = SockAddr::unix(&path).unwrap();
-    let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
-    listener.bind(&address).unwrap();
-    listener.listen(1).unwrap();
+    let listener = super::super::windows_listener::Listener::bind(&root).unwrap();
 
     let timeout = Duration::from_secs(3);
     let token = [23; 32];
@@ -29,11 +29,7 @@ fn local_control_windows_socket_dispatches_authenticated_json() {
         client.shutdown(Shutdown::Write).unwrap();
 
         let (mut owner, _) = listener.accept().unwrap();
-        owner.set_read_timeout(Some(timeout)).unwrap();
-        owner.set_write_timeout(Some(timeout)).unwrap();
-        let mut first = [0];
-        owner.read_exact(&mut first).unwrap();
-        serve_json(&mut owner, first, &mut runtime, &token);
+        serve_windows_client(&mut owner, &mut runtime, &token);
         drop(owner);
         let reply: Response = read_frame(&mut client).unwrap();
         if offered == token {
@@ -51,4 +47,5 @@ fn local_control_windows_socket_dispatches_authenticated_json() {
 
     drop(listener);
     fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
 }
