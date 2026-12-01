@@ -7,6 +7,7 @@ mod pending_action;
 mod service;
 #[cfg(unix)]
 mod service_worker;
+mod snapshot;
 #[cfg(unix)]
 mod speech;
 mod transport;
@@ -14,9 +15,7 @@ mod wardrobe;
 use super::Owner;
 use conduit_body::{BodyState, HostPresenceClock, HostPresenceClockScale, HostPresenceTable};
 use conduit_core::{HostId, LinkBindingId, SignId};
-use conduit_face::{
-    OwnerFaceSnapshotResponse, MAX_OWNER_FACE_RESPONSE_BYTES, OWNER_FACE_RESPONSE_SCHEMA,
-};
+use conduit_face::{OwnerFaceSnapshotResponse, OWNER_FACE_RESPONSE_SCHEMA};
 use conduit_std_host::browser_admission::{
     BrowserAdmissionEgress as Out, BrowserAdmissionIngress as In,
     BROWSER_ADMISSION_PROTOCOL as PROTOCOL,
@@ -289,85 +288,44 @@ fn serve_presence(
                 && request.host_id == credential.host_id
                 && request.boot_id == credential.boot_id =>
             {
-                // The carrier and lease prove reachability. The serialized
-                // owner checks this credential and its current Part again
-                // against authoritative admission before projecting a Face.
-                let mut fresh_request = request;
-                fresh_request.last_seen_revision = None;
-                fresh_request.last_seen_identity = None;
-                let mut response = state_dir
-                    .ok_or_else(|| "owner Face requires the installed service actor".to_string())
-                    .and_then(|dir| crate::durable_host_control::face_snapshot(dir, fresh_request))
-                    .unwrap_or_else(|error| OwnerFaceSnapshotResponse::Refused {
-                        schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
-                        code: match error.as_str() {
-                            "face-frame-pressure" => "face-frame-pressure",
-                            "owner-face-credential-not-admitted" => "face-credential-not-admitted",
-                            "owner-face-current-part-unavailable" => {
-                                "face-current-part-unavailable"
-                            }
-                            _ => "face-unavailable",
-                        }
-                        .into(),
-                    });
-                if let OwnerFaceSnapshotResponse::Snapshot {
-                    face,
-                    interactions_admitted,
-                    route,
-                    ..
-                } = &mut response
+                // Capture evidence while the exact carrier is retained. The
+                // worker leaves this carrier free to read lease renewals.
+                #[cfg(unix)]
+                let route = state_dir.zip(window_id).and_then(|(dir, window)| {
+                    let evidence = socket.line_evidence(snapshot, window).ok()?;
+                    Some((
+                        dir.to_path_buf(),
+                        window.to_owned(),
+                        credential.clone(),
+                        binding.clone(),
+                        evidence,
+                    ))
+                });
+                let directory = state_dir.map(Path::to_path_buf);
+                if pending_action
+                    .start_response(
+                        move || {
+                            snapshot::respond(directory.as_deref(), request, || {
+                                #[cfg(unix)]
+                                {
+                                    let (dir, window, credential, binding, evidence) = route
+                                        .ok_or(
+                                            "owner Mask route requires current carrier evidence",
+                                        )?;
+                                    crate::durable_host_control::browser::mask_route(
+                                        &dir, &window, credential, binding, evidence,
+                                    )
+                                }
+                                #[cfg(not(unix))]
+                                Err("owner route requires an installed Unix service actor".into())
+                            })
+                        },
+                        || snapshot::refused("face-unavailable"),
+                    )
+                    .is_err()
                 {
-                    #[cfg(unix)]
-                    let selected = state_dir
-                        .zip(window_id)
-                        .ok_or_else(|| {
-                            "owner route requires the installed service actor".to_string()
-                        })
-                        .and_then(|(dir, window)| {
-                            let evidence = socket.line_evidence(snapshot, window)?;
-                            crate::durable_host_control::browser::mask_route(
-                                dir,
-                                window,
-                                credential.clone(),
-                                binding.clone(),
-                                evidence,
-                            )
-                        });
-                    #[cfg(not(unix))]
-                    let selected = Err::<conduit_face::RemoteOwnerMaskRouteSeal, String>(
-                        "owner route requires an installed Unix service actor".into(),
-                    );
-                    match selected {
-                        Ok(selected)
-                            if selected.face_id == face.identity
-                                && selected.face_revision == face.revision =>
-                        {
-                            *interactions_admitted |=
-                                crate::durable_host_control::has_remote_mask_action(face);
-                            *route = Some(Box::new(selected));
-                        }
-                        _ => {
-                            response = OwnerFaceSnapshotResponse::Refused {
-                                schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
-                                code: "owner-mask-route-unavailable".into(),
-                            };
-                        }
-                    }
+                    socket.send(&snapshot::refused("face-unavailable"))?;
                 }
-                if serde_json::to_vec(&response)
-                    .map_err(|error| format!("encode owner Mask route: {error}"))?
-                    .len()
-                    > MAX_OWNER_FACE_RESPONSE_BYTES
-                {
-                    response = OwnerFaceSnapshotResponse::Refused {
-                        schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
-                        code: "face-route-frame-pressure".into(),
-                    };
-                }
-                socket.send(&Out::FaceSnapshotResponse {
-                    protocol: PROTOCOL,
-                    response,
-                })?;
             }
             In::FaceSnapshotRequest {
                 protocol: PROTOCOL, ..
