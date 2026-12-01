@@ -135,11 +135,17 @@ jobs:
           fn main() -> std::io::Result<()> {
               let parent = std::env::current_dir()?;
               let state = parent.join("retained state");
+              assert_eq!(
+                  windows_state::open_existing(&state).unwrap_err().kind(),
+                  std::io::ErrorKind::NotFound,
+              );
+              assert!(!state.exists(), "startup must not create state");
               let directory = windows_state::open_or_create(&state)?;
               let token = state.join("fixture-token");
               std::fs::write(&token, b"retained fixture bytes")?;
               drop(directory);
-              let _reopened = windows_state::open_or_create(&state)?;
+              let _startup = windows_state::open_existing(&state)?;
+              let _reinstall = windows_state::open_or_create(&state)?;
               assert_eq!(std::fs::read(token)?, b"retained fixture bytes");
 
               let unsafe_state = parent.join("inherited access");

@@ -15,8 +15,8 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
     GetSecurityDescriptorControl, GetTokenInformation, OBJECT_INHERIT_ACE,
-    OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    OWNER_SECURITY_INFORMATION, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
@@ -37,6 +37,18 @@ impl Drop for LocalMemory {
 /// The parent must be a trusted per-user directory. Keep the returned handle
 /// open for the transaction so the verified installation root cannot be moved.
 pub(super) fn open_or_create(path: &Path) -> io::Result<std::fs::File> {
+    with_current_sid(|sid| {
+        create_directory(path, sid)?;
+        open_verified_directory(path, sid)
+    })
+}
+
+/// Validate a retained root before starting a service or reading owner state.
+pub(super) fn open_existing(path: &Path) -> io::Result<std::fs::File> {
+    with_current_sid(|sid| open_verified_directory(path, sid))
+}
+
+fn with_current_sid<T>(operation: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
     let mut raw_token = null_mut();
     // Open the process token for a read-only identity query.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) } == 0 {
@@ -59,7 +71,10 @@ pub(super) fn open_or_create(path: &Path) -> io::Result<std::fs::File> {
         return Err(io::Error::last_os_error());
     }
     let sid = unsafe { (*identity.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    operation(sid)
+}
 
+fn create_directory(path: &Path, sid: PSID) -> io::Result<()> {
     let mut sid_text = null_mut();
     if unsafe { ConvertSidToStringSidW(sid, &mut sid_text) } == 0 {
         return Err(io::Error::last_os_error());
@@ -109,6 +124,10 @@ pub(super) fn open_or_create(path: &Path) -> io::Result<std::fs::File> {
             return Err(error);
         }
     }
+    Ok(())
+}
+
+fn open_verified_directory(path: &Path, sid: PSID) -> io::Result<std::fs::File> {
     let directory = std::fs::OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
