@@ -1,0 +1,33 @@
+name: Windows durable service refusal proof
+on:
+  push:
+    branches: [codex/windows-durable-service-refusal-proof]
+permissions:
+  contents: read
+jobs:
+  refuse:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Build the Windows product
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: cargo build --locked -p conduit --bin conduit
+      - name: Refuse durable service installation without creating state
+        shell: pwsh
+        run: |
+          $state = Join-Path $env:RUNNER_TEMP 'unsupported-state'
+          $manifest = Join-Path $env:RUNNER_TEMP 'absent-manifest.json'
+          if (Test-Path $state) { throw 'The proof requires a fresh state path' }
+          $output = & ./target/debug/conduit.exe host service install $manifest --state-dir $state --no-start 2>&1
+          $result = $LASTEXITCODE
+          $output | Write-Output
+          if ($result -eq 0 -or ($output -join "`n") -notmatch 'this release has no reviewed durable service carrier for the current platform') {
+            throw 'The Windows product did not give the expected service refusal'
+          }
+          if (Test-Path $state) { throw 'The refused installation created state' }
