@@ -12,38 +12,56 @@ jobs:
       - name: Exercise bounded request and response on a pathname socket
         shell: pwsh
         run: |
-          @'
-          import socket
-          import tempfile
-          from pathlib import Path
+          $ErrorActionPreference = 'Stop'
+          function Read-Frame([System.Net.Sockets.Socket]$Socket) {
+            $buffer = [byte[]]::new(256)
+            $frame = [System.IO.MemoryStream]::new()
+            try {
+              while (($count = $Socket.Receive($buffer)) -ne 0) {
+                if ($frame.Length + $count -gt 256) { throw 'Fixture frame exceeds 256 bytes' }
+                $frame.Write($buffer, 0, $count)
+              }
+              return [Text.Encoding]::UTF8.GetString($frame.ToArray())
+            } finally {
+              $frame.Dispose()
+            }
+          }
 
-          def receive(stream):
-              data = bytearray()
-              while len(data) <= 256:
-                  chunk = stream.recv(256)
-                  if not chunk:
-                      return bytes(data)
-                  data.extend(chunk)
-              raise ValueError("fixture frame exceeds 256 bytes")
+          function New-LocalSocket {
+            $socket = [System.Net.Sockets.Socket]::new('Unix', 'Stream', 'Unspecified')
+            $socket.ReceiveTimeout = 2000
+            $socket.SendTimeout = 2000
+            return $socket
+          }
 
-          request = b'{"kind":"fixture-request"}'
-          response = b'{"kind":"fixture-response"}'
-          with tempfile.TemporaryDirectory(prefix="cdt-") as directory:
-              path = str(Path(directory) / "ctl.sock")
-              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-                  listener.settimeout(2)
-                  listener.bind(path)
-                  listener.listen(1)
-                  with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                      client.settimeout(2)
-                      client.connect(path)
-                      client.sendall(request)
-                      client.shutdown(socket.SHUT_WR)
-                      with listener.accept()[0] as owner:
-                          owner.settimeout(2)
-                          assert receive(owner) == request
-                          owner.sendall(response)
-                      assert receive(client) == response
-          print("Windows pathname AF_UNIX preserves request EOF and the response half.")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $directory = [IO.Directory]::CreateTempSubdirectory('cdt-')
+          $path = [IO.Path]::Combine($directory.FullName, 'ctl.sock')
+          $listener = $null
+          $client = $null
+          $owner = $null
+          try {
+            $endpoint = [System.Net.Sockets.UnixDomainSocketEndPoint]::new($path)
+            $listener = New-LocalSocket
+            $listener.Bind($endpoint)
+            $listener.Listen(1)
+            $client = New-LocalSocket
+            $client.Connect($endpoint)
+            $request = [Text.Encoding]::UTF8.GetBytes('{"kind":"fixture-request"}')
+            if ($client.Send($request) -ne $request.Length) { throw 'Incomplete fixture request' }
+            $client.Shutdown('Send')
+            $owner = $listener.Accept()
+            $owner.ReceiveTimeout = 2000
+            $owner.SendTimeout = 2000
+            if ((Read-Frame $owner) -cne '{"kind":"fixture-request"}') { throw 'Request mismatch' }
+            $response = [Text.Encoding]::UTF8.GetBytes('{"kind":"fixture-response"}')
+            if ($owner.Send($response) -ne $response.Length) { throw 'Incomplete fixture response' }
+            $owner.Shutdown('Send')
+            if ((Read-Frame $client) -cne '{"kind":"fixture-response"}') { throw 'Response mismatch' }
+            Write-Output 'Windows pathname AF_UNIX preserves request EOF and the response half.'
+          } finally {
+            if ($null -ne $owner) { $owner.Dispose() }
+            if ($null -ne $client) { $client.Dispose() }
+            if ($null -ne $listener) { $listener.Dispose() }
+            [IO.File]::Delete($path)
+            $directory.Delete()
+          }
