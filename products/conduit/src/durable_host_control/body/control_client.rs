@@ -9,7 +9,7 @@ use std::{
 
 use socket2::{Domain, SockAddr, Socket, Type};
 
-use super::super::{Request, Response, CONTROL_OUTCOME_UNKNOWN, MAXIMUM_LOCAL_CONTROL_FRAME_BYTES};
+use super::super::{CONTROL_OUTCOME_UNKNOWN, MAXIMUM_LOCAL_CONTROL_FRAME_BYTES, Request, Response};
 use super::{CONTROL_DEADLINE, TODO_ACTION_DEADLINE};
 
 pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, String> {
@@ -24,6 +24,7 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         {
             TODO_ACTION_DEADLINE
         }
+        #[cfg(unix)]
         Request::BodyAttachedTerminalInteraction { interaction, .. }
             if interaction.action_id.starts_with("todo.")
                 || interaction.action_id.starts_with("notebook.") =>
@@ -160,9 +161,6 @@ fn clear_token(request: &mut Request) {
         | Request::BirthWidgetFace { token, .. }
         | Request::BirthInteraction { token, .. }
         | Request::BodyInteraction { token, .. }
-        | Request::BodyAttachedTerminalInteraction { token, .. }
-        | Request::BodyAttachedTerminalWardrobe { token, .. }
-        | Request::BodyAttachedTerminalRefreshShow { token, .. }
         | Request::BodyBrowserInteraction { token, .. }
         | Request::BodyNativeGuestInteraction { token, .. }
         | Request::BodyStart { token, .. }
@@ -171,9 +169,13 @@ fn clear_token(request: &mut Request) {
         | Request::BodyMemberCarrierReceiver { token, .. }
         | Request::BodyLull { token, .. }
         | Request::InspectWorkerText { token, .. }
-        | Request::CompleteWorkerText { token, .. } => token.fill(0),
-        Request::Status { .. }
-        | Request::Join { .. }
+        | Request::CompleteWorkerText { token, .. }
+        | Request::Status { token, .. } => token.fill(0),
+        #[cfg(unix)]
+        Request::BodyAttachedTerminalInteraction { token, .. }
+        | Request::BodyAttachedTerminalWardrobe { token, .. }
+        | Request::BodyAttachedTerminalRefreshShow { token, .. } => token.fill(0),
+        Request::Join { .. }
         | Request::InstallBodyContext { .. }
         | Request::ObserveLocalModelPool { .. }
         | Request::PrepareRemote { .. }
@@ -185,7 +187,7 @@ fn clear_token(request: &mut Request) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::durable_host_control::PROTOCOL;
@@ -203,6 +205,10 @@ mod tests {
     #[test]
     fn startup_control_and_explicit_identity_setup_scrub_original_tokens() {
         let mut requests = [
+            Request::Status {
+                protocol: 1,
+                token: vec![9; 32],
+            },
             Request::StartupMember {
                 protocol: 1,
                 token: vec![9; 32],
@@ -219,7 +225,8 @@ mod tests {
         for request in &mut requests {
             clear_token(request);
             match request {
-                Request::StartupMember { token, .. }
+                Request::Status { token, .. }
+                | Request::StartupMember { token, .. }
                 | Request::BodyMemberCarrierReceiver { token, .. } => assert_eq!(token, &[0; 32]),
                 _ => unreachable!(),
             }
