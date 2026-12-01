@@ -1,0 +1,39 @@
+name: Recording Owner browser preview
+on:
+  push:
+    branches: [codex/7155-browser-proof]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ae2895b68f0be03e761658102c01ec917a4e0c97
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Build the checked Handbook and exercise the recording owner
+        run: |
+          test "$(git rev-parse HEAD)" = ae2895b68f0be03e761658102c01ec917a4e0c97
+          cargo xtask ci pipeline setup browser
+          cargo xtask make host release --platform browser --output target/recording-browser-release
+          cargo xtask make host release-catalog --root target/recording-browser-release --generation 1
+          cargo xtask make body static --application targets/browser/handbook/handbook.application.template.json --output target/recording-handbook --release target/recording-browser-release --handbook
+          cargo xtask prove environment recording-owner64-browser target/recording-handbook
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: recording-owner64-browser-evidence
+          path: target/environment-recording-source/
+          if-no-files-found: warn
