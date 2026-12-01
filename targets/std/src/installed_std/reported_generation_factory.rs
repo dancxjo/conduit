@@ -33,12 +33,15 @@ pub(super) fn label(placement: &PlannedGear) -> Result<&str, String> {
 }
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     label(placement)?;
+    let maximum_value_bytes = conduit_semantic_catalog::reported_generation_maximum_bytes()?;
     Ok(BackBudget {
-        value_items: 0,
-        value_bytes: 0,
+        // Custody holds the current input across both calls. The Source may
+        // complete its next read before those calls release the current value.
+        value_items: 1,
+        value_bytes: maximum_value_bytes,
         host_requests: 2,
         sign_items: 256,
-        maximum_value_bytes: conduit_semantic_catalog::reported_generation_maximum_bytes()?,
+        maximum_value_bytes,
     })
 }
 fn prepare(
