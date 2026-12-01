@@ -274,3 +274,61 @@ fn changed_source_action_uses_generic_reading_instead_of_inventing_a_toggle() {
     let linear = render_linear_face(&completed).unwrap();
     assert!(linear.lines.join("\n").contains("reopen"));
 }
+
+#[test]
+fn repeated_todo_slots_keep_distinct_current_actions() {
+    let face = common::face(2, 2, true);
+    let second = selector(
+        "todo/item/task-2",
+        "Item",
+        "todo.complete.task-2",
+        "todo/complete@1",
+    );
+    let repeated = |second_slot| {
+        ComponentRecipeInfo::new(
+            12,
+            "test/repeated-required-items@1".into(),
+            2,
+            720,
+            BoundedSequence::try_from_iter([
+                ComponentRegionInfo::new(0, "first-item".into(), 1, correct()).unwrap(),
+                ComponentRegionInfo::new(0, "second-item".into(), 1, second_slot).unwrap(),
+            ])
+            .unwrap(),
+            1,
+        )
+        .unwrap()
+        .into_structured()
+        .unwrap()
+    };
+
+    let prepared = prepare_component_recipe(repeated(second.clone()), &face).unwrap();
+    for (region, subject, action) in [
+        (0, "todo/item/task-1", "todo.complete.task-1"),
+        (1, "todo/item/task-2", "todo.complete.task-2"),
+    ] {
+        let index = face
+            .subjects
+            .iter()
+            .position(|s| s.identity == subject)
+            .unwrap();
+        assert_eq!(prepared.subject_regions[index], Some(region));
+        assert_eq!(
+            face.resolve_action(face.revision, action).unwrap().target,
+            subject
+        );
+        assert!(matches!(
+            face.resolve_action(face.revision - 1, action),
+            Err(FaceActionRefusal::StaleRevision)
+        ));
+    }
+    assert_eq!(prepared.reading, plan_face_utterances(&face).unwrap());
+    assert!(matches!(
+        prepare_component_recipe(repeated(correct()), &face),
+        Err(ComponentRecipeRefusal::OverlappingSlots)
+    ));
+    assert!(matches!(
+        prepare_component_recipe(repeated(second), &common::face(1, 1, true)),
+        Err(ComponentRecipeRefusal::MissingSlot)
+    ));
+}
