@@ -12,6 +12,7 @@ import path from 'node:path';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const mirrorIndexSizeMismatch = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+File has unexpected size \(\d+ != \d+\)\. Mirror sync in progress\?/m;
+const mirrorIndexTransportFailure = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+(?:Connection failed|Could not wait for server fd - select \(11: Resource temporarily unavailable\))\s+\[IP: [^\]\r\n]+\]\s*$/m;
 const mirrorPackageMissing = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/pool\/\S+\.deb\s+404\s+Not Found/m;
 function execute(program, args, { input } = {}) {
   const result = spawnSync(program, args, { encoding: 'utf8', input, env: { ...process.env, LC_ALL: 'C' }, timeout: 20 * 60_000, maxBuffer: 32 * 1024 * 1024 });
@@ -111,7 +112,8 @@ export function acquireApt(requested, options = {}) {
         if (!dns) throw error;
         report.dnsRecovery = dns.identity;
         privileged('apt-get', [...aptOptions(), 'update']);
-      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))) {
+      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))
+        || mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
         // Discard the failed index set and request fresh authenticated metadata.
         refreshIndexes();
       } else {
