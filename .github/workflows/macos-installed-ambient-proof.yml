@@ -28,16 +28,21 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
-      - name: Seal the native bundle and prove installed Body Return
+      - name: Seal the native bundle
         env:
           CARGO_INCREMENTAL: 0
         run: |
           test "$(uname -m)" = arm64
           cargo xtask make host release --platform macos --output "$RUNNER_TEMP/install-bundle"
-          cargo xtask make body prove-installed-patchbay \
-            --bundle "$RUNNER_TEMP/install-bundle" \
-            --handbook "$RUNNER_TEMP/handbook-artifact/browser/site/handbook" \
-            --output "$RUNNER_TEMP/installed-proof"
+      - name: Exercise the installed Body with the pinned graphical Mask
+        run: |
+          export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/install-bundle"
+          export CONDUIT_PATCHBAY_HANDBOOK="$RUNNER_TEMP/handbook-artifact/browser/site/handbook"
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/installed-proof/report.json"
+          mkdir "$RUNNER_TEMP/installed-proof"
+          node proof/browser/node_modules/@playwright/test/cli.js test \
+            --config proof/browser/installed-patchbay.config.mjs --project chromium \
+            --workers 1 --retries 0 --output "$RUNNER_TEMP/installed-proof/results"
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
