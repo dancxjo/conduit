@@ -1,9 +1,6 @@
 use super::*;
-use crate::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
+use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
 use conduit_face::{Face, FaceBasis, FaceContributionBasis, FacePropertyValue};
-
-#[path = "../../../../../semantics/face/tests/common/mod.rs"]
-mod mask_fixture;
 
 #[test]
 fn ambient_clock_and_wallpaper_refresh_silently() {
@@ -52,7 +49,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
         .unwrap()
     };
     let initial = observe(1, 100_000);
-    let show = mask_fixture::available_mask_show(&initial);
+    let show = available_mask_show(&initial);
     let mut reader = SpokenFaceSession::new(initial.clone(), show.clone()).unwrap();
     reader
         .command(&initial, &show, ReaderCommand::ReadAll, 1)
@@ -72,7 +69,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
         let updated = observe(revision, time);
         assert_eq!(initial.subjects, updated.subjects);
         assert_eq!(wallpaper(&updated) == original_wallpaper, revision == 2);
-        let show = mask_fixture::available_mask_show(&updated);
+        let show = available_mask_show(&updated);
         reader
             .refresh_silently(updated.clone(), show.clone())
             .unwrap();
