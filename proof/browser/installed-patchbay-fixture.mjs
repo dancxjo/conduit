@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,12 +56,34 @@ export async function installPatchbayBody(bundle, evidence) {
   const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "60000");
   try {
     await startService();
-    const birth = execFileSync(product, ["body", "birth", "--screen-free", "--state-dir", state], {
-      encoding: "utf8", timeout: 30_000,
-      input: ["focus creche.name", "edit value Installed Commons proof", "activate",
+    const controlSocket = existsSync(path.join(state, "control.sock"));
+    console.log(`Installed owner readiness: control socket present=${controlSocket}`);
+    const statusStarted = Date.now();
+    try {
+      status();
+      console.log(`Read-only Body status replied in ${Date.now() - statusStarted} ms.`);
+    } catch (error) {
+      console.log(`Read-only Body status refused in ${Date.now() - statusStarted} ms: ${String(error.stderr ?? error.message)}`);
+    }
+    const birthStarted = Date.now();
+    const birth = await new Promise((resolve, reject) => {
+      const child = execFile(product, ["body", "birth", "--screen-free", "--state-dir", state], {
+        encoding: "utf8", timeout: 30_000,
+      }, (error, stdout, stderr) => {
+        console.log(`Birth process ended in ${Date.now() - birthStarted} ms. stdout bytes=${Buffer.byteLength(stdout)}`);
+        if (error) {
+          error.stdout = stdout;
+          error.stderr = stderr;
+          reject(error);
+        } else {
+          resolve(stdout);
+        }
+      });
+      child.stdin.on("error", reject);
+      child.stdin.end(["focus creche.name", "edit value Installed Commons proof", "activate",
         "focus creche.plot.2", "edit value true", "activate",
         "focus creche.plot.3", "edit value true", "activate",
-        "focus creche.birth", "activate", "quit", ""].join("\n"),
+        "focus creche.birth", "activate", "quit", ""].join("\n"));
     });
     expect(birth).toContain("Body retained by this installed Host:");
     const retained = JSON.parse(readFileSync(path.join(state, "body/workset-sources.json"), "utf8"));
