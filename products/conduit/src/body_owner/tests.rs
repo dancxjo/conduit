@@ -187,6 +187,7 @@ fn owner_refuses_worker_host_with_changed_offers_at_same_generation() {
 }
 
 #[test]
+#[cfg(unix)]
 fn missing_owner_route_witness_keeps_the_sealed_plan_and_withdraws_availability() {
     use conduit_face::{CurrentOwnerFaceRoute, MaskShowDisposition};
 
