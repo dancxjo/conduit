@@ -52,26 +52,43 @@ export async function installPatchbayBody(bundle, evidence) {
         launchctl("kickstart", "-k", serviceLabel);
       }
       const previousPid = launchPid;
-      await expect.poll(() => {
-        let label;
-        try {
-          label = launchctl("print", serviceLabel);
-        } catch (error) {
-          return {launchctl: String(error.stderr ?? error.message).trim()};
+      let observedPid = null;
+      try {
+        await expect.poll(() => {
+          let label;
+          try {
+            label = launchctl("print", serviceLabel);
+          } catch (error) {
+            return {launchctl: String(error.stderr ?? error.message).trim()};
+          }
+          const lifecycle = label.split("\n").map(line => line.trim()).filter(line =>
+            /^(?:state|pid|runs|last exit code|last terminating signal) = /.test(line));
+          const pid = Number(label.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
+          if (pid > 0) observedPid = pid;
+          let receiptPid = null;
+          try {
+            receiptPid = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8")).process_id;
+          } catch {}
+          if (pid > 0 && pid !== previousPid && receiptPid === pid) {
+            launchPid = pid;
+            return true;
+          }
+          return {lifecycle, receiptPid, previousPid};
+        }, {timeout: 20_000}).toBe(true);
+      } catch (error) {
+        if (observedPid !== null) {
+          const sample = path.join(state, "launchd-startup.sample");
+          try {
+            execFileSync("/usr/bin/sample", [String(observedPid), "1", "1", "-file", sample], {
+              timeout: 8_000,
+            });
+            await evidence.attach("launchd-startup-sample", {path: sample, contentType: "text/plain"});
+          } catch (sampleError) {
+            errors.push(`Launchd sample unavailable: ${String(sampleError.stderr ?? sampleError.message)}`);
+          }
         }
-        const lifecycle = label.split("\n").map(line => line.trim()).filter(line =>
-          /^(?:state|pid|runs|last exit code|last terminating signal) = /.test(line));
-        const pid = Number(label.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
-        let receiptPid = null;
-        try {
-          receiptPid = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8")).process_id;
-        } catch {}
-        if (pid > 0 && pid !== previousPid && receiptPid === pid) {
-          launchPid = pid;
-          return true;
-        }
-        return {lifecycle, receiptPid, previousPid};
-      }, {timeout: 20_000}).toBe(true);
+        throw error;
+      }
       console.log(`LaunchAgent owns installed service PID ${launchPid}.`);
       return;
     }
