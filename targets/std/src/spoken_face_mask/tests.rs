@@ -1,7 +1,7 @@
 use super::*;
 
 #[path = "../../../../semantics/face/tests/common/mod.rs"]
-mod common;
+pub(super) mod common;
 
 use conduit_core::{kind_id, CheckedValueContract, ValueConstraint};
 use conduit_face::{

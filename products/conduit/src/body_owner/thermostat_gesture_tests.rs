@@ -66,7 +66,8 @@ fn gesture_and_keyboard_terminal_inputs_reach_the_same_running_owner_action() {
         let expires = crate::durable_host::current_time_millis().unwrap() + 60_000;
         let route = owner
             .seal_remote_terminal_mask_route(
-                &receipt,
+                &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                    .unwrap(),
                 &face_line,
                 &show_line,
                 &interaction_line,

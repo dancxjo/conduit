@@ -7,6 +7,10 @@ mod face_snapshot;
 #[cfg(all(test, feature = "member-return-prototype"))]
 #[path = "body/image_member_return.rs"]
 pub(super) mod image_member_return;
+#[path = "body/member_carrier.rs"]
+mod member_carrier;
+#[cfg(unix)]
+pub(crate) use member_carrier::{begin_carrier, complete_carrier, retire_carrier};
 #[path = "body/member_leave.rs"]
 mod member_leave;
 #[path = "body/member_return.rs"]
@@ -19,6 +23,7 @@ use super::read_secret;
 use super::DurableHostRuntime;
 #[cfg(any(unix, test))]
 use super::{Request, Response, PROTOCOL};
+use crate::durable_host::owner::MemberPresentationBasis;
 use conduit_body::{
     BodyBiographyEvidence, HostOfferProjection, MembershipCredential, OfferDisclosureRequest,
     PortableAdmissionReceipt, PortableInvitation, PortableSpawnAdmissionRequest,
@@ -399,14 +404,14 @@ impl DurableHostRuntime {
         &mut self,
         request: &OwnerFaceSnapshotRequest,
         show: &MaskShow,
-        receipt: &PortableAdmissionReceipt,
+        member: &MemberPresentationBasis,
         look: conduit_face::ComponentMaskLook,
         recipe: conduit_face::TodoComponentRecipe,
     ) -> Result<RemoteOwnerMaskRouteSeal, String> {
         let HostSource::Body { owner, .. } = &mut self.host else {
             return Err("installed Host does not own a live Body session".into());
         };
-        owner.select_native_component_mask(request, show, receipt, look, recipe)
+        owner.select_native_component_mask(request, show, member, look, recipe)
     }
 
     pub(super) fn owned_body_native_mask_show(
@@ -628,7 +633,7 @@ pub(crate) fn face_snapshot(
 #[cfg(unix)]
 pub(crate) fn select_native_mask_route(
     state_dir: &Path,
-    receipt: PortableAdmissionReceipt,
+    member: MemberPresentationBasis,
     face_line: conduit_core::LineOffer,
     return_line: conduit_core::LineOffer,
     terminal_interaction_line: Option<conduit_core::LineOffer>,
@@ -642,7 +647,7 @@ pub(crate) fn select_native_mask_route(
         Request::BodyNativeMaskRoute {
             protocol: PROTOCOL,
             token: token(state_dir)?,
-            receipt: Box::new(receipt),
+            member: Box::new(member),
             face_line: Box::new(face_line),
             return_line: Box::new(return_line),
             terminal_interaction_line: terminal_interaction_line.map(Box::new),
@@ -683,7 +688,7 @@ pub(crate) fn acknowledge_native_mask_show(
 #[cfg(not(unix))]
 pub(crate) fn select_native_mask_route(
     _state_dir: &Path,
-    _receipt: PortableAdmissionReceipt,
+    _member: MemberPresentationBasis,
     _face_line: conduit_core::LineOffer,
     _return_line: conduit_core::LineOffer,
     _terminal_interaction_line: Option<conduit_core::LineOffer>,
@@ -1000,7 +1005,7 @@ mod tests;
 #[cfg(unix)]
 pub(crate) fn select_native_component_mask(
     state_dir: &Path,
-    receipt: PortableAdmissionReceipt,
+    member: MemberPresentationBasis,
     request: OwnerFaceSnapshotRequest,
     show: MaskShow,
     look: conduit_face::ComponentMaskLook,
@@ -1022,7 +1027,7 @@ pub(crate) fn select_native_component_mask(
         Request::BodyNativeComponentMask {
             protocol: PROTOCOL,
             token: token(state_dir)?,
-            receipt: Box::new(receipt),
+            member: Box::new(member),
             request,
             show: Box::new(show),
             look,
@@ -1041,7 +1046,7 @@ pub(crate) fn select_native_component_mask(
 #[cfg(not(unix))]
 pub(crate) fn select_native_component_mask(
     _state_dir: &Path,
-    _receipt: PortableAdmissionReceipt,
+    _member: MemberPresentationBasis,
     _request: OwnerFaceSnapshotRequest,
     _show: MaskShow,
     _look: conduit_face::ComponentMaskLook,
