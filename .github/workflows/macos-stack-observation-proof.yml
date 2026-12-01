@@ -1,0 +1,23 @@
+name: macOS worker stack observation
+on:
+  push:
+    branches: [codex/macos-stack-observation-proof]
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Measure the actual Rust worker mapping
+        run: |
+          cd proof/diagnostic/macos-stack
+          sw_vers
+          uname -m
+          clang -Wall -Wextra -Werror -c stack.c -o "$RUNNER_TEMP/stack.o"
+          rustc --edition=2021 -C "link-arg=$RUNNER_TEMP/stack.o" worker.rs -o "$RUNNER_TEMP/observe"
+          "$RUNNER_TEMP/observe"
