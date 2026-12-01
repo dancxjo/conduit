@@ -5,7 +5,10 @@ use std::process::Command;
 pub(super) fn activate(state_dir: &Path, executable: &Path) -> Result<(), String> {
     let state_dir = task_path(state_dir)?;
     let executable = task_path(executable)?;
-    let task_root_hash = super::digest(state_dir.as_bytes());
+    let task_root_digest = super::digest(state_dir.as_bytes());
+    let task_root_hash = task_root_digest
+        .strip_prefix("sha256:")
+        .ok_or("Windows task digest has the wrong format")?;
     let system_root =
         std::env::var_os("SystemRoot").ok_or("Windows system directory unavailable")?;
     let powershell =
