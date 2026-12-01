@@ -312,9 +312,13 @@ impl Owner {
         if expected == self.host.advertisement().host_id {
             return Err("browser participant cannot replace the owner Host".into());
         }
-        if self.pending_browser.is_some() {
+        if self.pending_browser.as_ref().is_some_and(|window| {
+            matches!(window.state, WindowState::Active { .. }) || Instant::now() < window.deadline
+        }) {
             return Err("another browser admission window is active".into());
         }
+        // An expired window without a current member has no remaining
+        // admission authority. Its worker may still be delivering cleanup.
         let known = self.admissions.as_ref().is_some_and(|manager| {
             manager
                 .receipts
