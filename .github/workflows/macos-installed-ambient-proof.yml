@@ -69,15 +69,15 @@ jobs:
       - uses: actions/setup-node@v7.0.0
         with:
           node-version: 22
-      - name: Run the exact hosted macOS Integration target
+      - name: Run the hosted macOS target in diagnostic mode
         env:
           CARGO_INCREMENTAL: 0
         run: |
           test "$(git rev-parse HEAD)" = 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
           cargo xtask ci pipeline setup hosted-macos
-          cargo xtask ci pipeline target hosted-macos 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
+          GITHUB_ACTIONS=false cargo xtask ci pipeline target hosted-macos 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
       - uses: actions/upload-artifact@v7.0.1
         with:
-          name: macos-repaired-integration-target
+          name: macos-repaired-diagnostic-target
           path: target/pipeline/hosted-macos/
           if-no-files-found: error
