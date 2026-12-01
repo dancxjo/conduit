@@ -63,5 +63,6 @@ pub(super) fn serve(
             "schema": refresh::REFRESH_SCHEMA, "token": selection.token,
             "sequence": 0, "request": selection.request,
         }),
+        true,
     )
 }
