@@ -7,7 +7,7 @@ permissions:
 jobs:
   observe:
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -22,3 +22,8 @@ jobs:
           clang -Wall -Wextra -Werror -c ../../../targets/std/src/selected_native_source/worker/macos_stack.c -o "$RUNNER_TEMP/adapter.o"
           rustc --edition=2021 -C "link-arg=$RUNNER_TEMP/stack.o" -C "link-arg=$RUNNER_TEMP/adapter.o" worker.rs -o "$RUNNER_TEMP/observe"
           "$RUNNER_TEMP/observe"
+      - name: Exercise the installed worker's budget and custody
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+        run: cargo test --locked -p conduit-std-host --test selected_native_source worker_tests:: -- --test-threads=1
