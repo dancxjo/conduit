@@ -332,3 +332,8 @@ pub use quantity_series::{
     QuantitySeriesProjectionRefusal, QuantitySeriesRefusal, QuantitySeriesSample,
     MAX_QUANTITY_SERIES_SAMPLES, QUANTITY_SERIES_ROLE,
 };
+
+#[cfg(feature = "show-custody")]
+mod show_custody;
+#[cfg(feature = "show-custody")]
+pub use show_custody::{ShowControl, ShowCustodyRefusal, ShowMailbox, ShowPublisher};

@@ -1,6 +1,6 @@
 //! Partition the existing exact aural plan, never a second application fact reducer.
 use super::*;
-use crate::{Face, FaceDisclosureLevel, FaceRole, FaceUtteranceProvenance};
+use crate::{Face, FaceDisclosureLevel, FaceRelationshipKind, FaceRole, FaceUtteranceProvenance};
 use alloc::vec;
 
 pub struct SpokenTemplateSlots {
@@ -24,8 +24,9 @@ impl SpokenTemplateSlots {
 
 /// `selected_text_indices` are Face.text indices supplied by the existing outline,
 /// not utterance-clause indices. They are validated as references, never used to
-/// remove essential facts. Both expressions retain every clause of this exact
-/// admitted aural projection, including unavailable action and unknown-role truth.
+/// remove essential facts. The collection Look retains the mechanical aural
+/// projection. The document Look retains human wording and actionable content
+/// with their original clause indices and the exact source plan digest.
 /// Three total Item subjects is this bounded slice; larger Faces honestly refuse.
 pub fn prepare_spoken_template_slots(
     face: &Face,
@@ -53,15 +54,33 @@ pub fn prepare_spoken_template_slots(
     let titles: Vec<_> = face
         .subjects
         .iter()
-        .filter(|subject| matches!(subject.role, FaceRole::Collection | FaceRole::Document))
+        .filter(|subject| {
+            subject.role == FaceRole::Collection
+                || (subject.role == FaceRole::Document
+                    && !face.relationships.iter().any(|relation| {
+                        relation.kind == FaceRelationshipKind::Contains
+                            && relation.target == subject.identity
+                            && face.subjects.iter().any(|parent| {
+                                parent.identity == relation.source
+                                    && parent.role == FaceRole::Document
+                            })
+                    }))
+        })
         .collect();
-    if titles.len() != 1 {
+    let collection = titles
+        .iter()
+        .any(|subject| subject.role == FaceRole::Collection);
+    if titles.is_empty() || (collection && titles.len() != 1) {
         return Err(SpokenTemplateRefusal::Selection);
     }
+    // Collections require their explicit status summary. Documents can carry
+    // their current facts as ordinary wording on the document or its children.
     if !face.text.iter().any(|word| {
-        face.subjects
-            .iter()
-            .any(|subject| subject.identity == word.subject && subject.role == FaceRole::Status)
+        !collection
+            || face
+                .subjects
+                .iter()
+                .any(|subject| subject.identity == word.subject && subject.role == FaceRole::Status)
     }) {
         return Err(SpokenTemplateRefusal::MissingEssential);
     }
@@ -82,6 +101,17 @@ pub fn prepare_spoken_template_slots(
     let mut groups: [Vec<(u32, &str)>; 6] = core::array::from_fn(|_| vec![]);
     let mut actions = Vec::new();
     for (index, clause) in plan.clauses.iter().enumerate() {
+        if !collection
+            && !matches!(
+                clause.provenance,
+                FaceUtteranceProvenance::Subject(_)
+                    | FaceUtteranceProvenance::Text(_)
+                    | FaceUtteranceProvenance::Action(_)
+                    | FaceUtteranceProvenance::ActionArgument(_)
+            )
+        {
+            continue;
+        }
         let subject = match &clause.provenance {
             FaceUtteranceProvenance::Subject(source) => Some(source.identity().as_str()),
             FaceUtteranceProvenance::Property(source) => face
@@ -101,7 +131,9 @@ pub fn prepare_spoken_template_slots(
             }
             FaceUtteranceProvenance::ActionArgument(_) => 5,
             FaceUtteranceProvenance::Subject(source)
-                if source.identity() == &titles[0].identity =>
+                if titles
+                    .iter()
+                    .any(|title| source.identity() == &title.identity) =>
             {
                 0
             }
@@ -124,7 +156,7 @@ pub fn prepare_spoken_template_slots(
         }
         indices.extend(group.iter().map(|(index, _)| *index));
     }
-    if indices.len() != plan.clauses.len() || values[0].is_empty() || values[1].is_empty() {
+    if values[0].is_empty() || values[1].is_empty() {
         return Err(SpokenTemplateRefusal::MissingEssential);
     }
     Ok(SpokenTemplateSlots {

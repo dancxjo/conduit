@@ -153,12 +153,29 @@ fn actual_retained_face_preserves_essential_clauses_in_both_checked_looks() {
     let plan = crate::plan_face_utterances(&face).unwrap();
     let mut all_indices = brief.selected_clause_indices.clone();
     all_indices.sort_unstable();
-    assert_eq!(
-        all_indices,
-        (0..plan.clauses.len() as u32).collect::<alloc::vec::Vec<_>>(),
-        "every projected clause, including unavailable actions and unknown fallback, must survive"
-    );
-    for clause in &plan.clauses {
+    let collection = face
+        .subjects
+        .iter()
+        .any(|subject| subject.role == crate::FaceRole::Collection);
+    let expected: alloc::vec::Vec<_> = plan
+        .clauses
+        .iter()
+        .enumerate()
+        .filter(|(_, clause)| {
+            collection
+                || matches!(
+                    clause.provenance,
+                    crate::FaceUtteranceProvenance::Subject(_)
+                        | crate::FaceUtteranceProvenance::Text(_)
+                        | crate::FaceUtteranceProvenance::Action(_)
+                        | crate::FaceUtteranceProvenance::ActionArgument(_)
+                )
+        })
+        .map(|(index, _)| index as u32)
+        .collect();
+    assert_eq!(all_indices, expected);
+    for index in expected {
+        let clause = &plan.clauses[index as usize];
         assert!(brief.wording.contains(&clause.text));
         assert!(expanded.wording.contains(&clause.text));
     }
@@ -181,9 +198,10 @@ fn actual_retained_face_preserves_essential_clauses_in_both_checked_looks() {
         .is_err());
     let mut lost_status = face.clone();
     lost_status.text.retain(|text| {
-        !lost_status.subjects.iter().any(|subject| {
-            subject.identity == text.subject && subject.role == crate::FaceRole::Status
-        })
+        collection
+            && !lost_status.subjects.iter().any(|subject| {
+                subject.identity == text.subject && subject.role == crate::FaceRole::Status
+            })
     });
     // This omission counterexample is a valid differently projected Face,
     // not merely a corrupt content identity.
@@ -199,9 +217,10 @@ fn actual_retained_face_preserves_essential_clauses_in_both_checked_looks() {
         .text
         .iter()
         .position(|text| {
-            oversized.subjects.iter().any(|subject| {
-                subject.identity == text.subject && subject.role == crate::FaceRole::Status
-            })
+            !collection
+                || oversized.subjects.iter().any(|subject| {
+                    subject.identity == text.subject && subject.role == crate::FaceRole::Status
+                })
         })
         .unwrap();
     oversized.text[index].text = "x".repeat(MAX_SPOKEN_TEMPLATE_SLOT_BYTES + 1);
@@ -405,4 +424,80 @@ fn actual_control_face_retains_human_settings_and_actions_in_checked_summary() {
         wording.selected_clause_indices.len(),
         wording.wording.len()
     );
+}
+
+#[test]
+fn expanded_reads_clock_and_wallpaper_below_one_document() {
+    use crate::{
+        FaceBasis, FaceRelationship, FaceRelationshipKind, FaceRole, FaceSubject, FaceText,
+    };
+
+    let face = Face::new(
+        1,
+        FaceBasis {
+            body_id: None,
+            wake_id: None,
+            source_document_id: None,
+            checked_plot_id: None,
+            expanded_plot_id: None,
+            plan_id: None,
+            active_play_id: None,
+            sign_ids: vec![],
+        },
+        [
+            ("home", "Home"),
+            ("clock", "Date and time"),
+            ("wallpaper", "Wallpaper"),
+        ]
+        .into_iter()
+        .map(|(identity, name)| FaceSubject {
+            identity: identity.into(),
+            role: FaceRole::Document,
+            name: name.into(),
+        })
+        .collect(),
+        ["clock", "wallpaper"]
+            .into_iter()
+            .map(|target| FaceRelationship {
+                source: "home".into(),
+                target: target.into(),
+                kind: FaceRelationshipKind::Contains,
+            })
+            .collect(),
+        vec![],
+        [
+            ("clock", "8:45 PM America/Los_Angeles"),
+            ("wallpaper", "Photo by the fixture photographer"),
+        ]
+        .into_iter()
+        .map(|(subject, text)| FaceText {
+            subject: subject.into(),
+            text: text.into(),
+        })
+        .collect(),
+    )
+    .unwrap();
+    let mut sibling_documents = face.clone();
+    sibling_documents
+        .subjects
+        .retain(|subject| subject.identity != "home");
+    sibling_documents.relationships.clear();
+    let sibling_documents = sibling_documents
+        .with_interaction_context(face.interaction_context.clone())
+        .unwrap();
+    for face in [face, sibling_documents] {
+        let slots = prepare_spoken_template_slots(&face, &[]).unwrap();
+        let expanded = producer("spoken/expanded-template")
+            .evaluate(&face, &slots)
+            .unwrap();
+        let text = expanded.segments.join(" ");
+        assert!(text.contains("Date and time"));
+        assert!(text.contains("Wallpaper"));
+        assert!(text.contains("8:45 PM America/Los_Angeles"));
+        assert!(text.contains("Photo by the fixture photographer"));
+        assert_eq!(
+            slots.selected_clause_indices().len(),
+            face.subjects.len() + face.text.len()
+        );
+    }
 }
