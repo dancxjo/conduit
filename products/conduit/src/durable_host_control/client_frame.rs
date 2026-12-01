@@ -1,7 +1,9 @@
 //! One bounded local client; transport refusal must not retire the retained owner.
 use super::*;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
+#[cfg(unix)]
 pub(super) fn serve_client(
     state_dir: &Path,
     stream: &mut UnixStream,
@@ -41,23 +43,36 @@ pub(super) fn serve_client(
     } else if first[0] == speech_route::MAGIC[0] {
         speech_route::serve(stream, runtime, token, first[0])?;
     } else {
-        let mut request = std::io::Cursor::new(first).chain(&mut *stream);
-        let response = match read_frame(&mut request) {
-            Ok(request) => handle(request, token, runtime),
-            Err(error) => {
-                eprintln!("local control request refused: {error}");
-                refused("invalid-local-control-frame")
-            }
-        };
-        // A malformed client or oversized response must not terminate the
-        // retained Owner. No request is replayed after a transport failure.
-        if let Err(error) = write_frame(stream, &response) {
-            eprintln!("local control response refused: {error}");
-        }
+        serve_json(stream, first, runtime, token);
     }
     Ok(())
 }
 
-#[cfg(test)]
+fn serve_json(
+    stream: &mut (impl Read + Write),
+    first: [u8; 1],
+    runtime: &mut DurableHostRuntime,
+    token: &[u8; 32],
+) {
+    let mut request = std::io::Cursor::new(first).chain(&mut *stream);
+    let response = match read_frame(&mut request) {
+        Ok(request) => handle(request, token, runtime),
+        Err(error) => {
+            eprintln!("local control request refused: {error}");
+            refused("invalid-local-control-frame")
+        }
+    };
+    // A malformed client or oversized response must not terminate the
+    // retained Owner. No request is replayed after a transport failure.
+    if let Err(error) = write_frame(stream, &response) {
+        eprintln!("local control response refused: {error}");
+    }
+}
+
+#[cfg(all(test, unix))]
 #[path = "client_frame/tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "client_frame/windows_tests.rs"]
+mod windows_tests;

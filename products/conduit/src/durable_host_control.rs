@@ -84,7 +84,7 @@ mod body_run;
 #[cfg(unix)]
 #[path = "durable_host_control/browser.rs"]
 pub(crate) mod browser;
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, test)))]
 #[path = "durable_host_control/client_frame.rs"]
 mod client_frame;
 // The complete typed original-counter ingress owner is not yet implemented.
