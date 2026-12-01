@@ -54,6 +54,11 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
     result
 }
 
+fn diagnostic_refusal(phase: &str, error: impl std::fmt::Display) -> String {
+    eprintln!("local control diagnostic: {phase}: {error}");
+    CONTROL_OUTCOME_UNKNOWN.to_owned()
+}
+
 fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, String> {
     let deadline = Instant::now() + maximum;
     let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
@@ -62,28 +67,28 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
         SockAddr::unix(path).map_err(|error| format!("address local control socket: {error}"))?;
     socket
         .connect_timeout(&address, remaining(deadline)?)
-        .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+        .map_err(|error| diagnostic_refusal("connect", error))?;
     let mut stream = UnixStream::from(OwnedFd::from(socket));
     let mut sent = 0;
     while sent < bytes.len() {
         stream
             .set_write_timeout(Some(remaining(deadline)?))
-            .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+            .map_err(|error| diagnostic_refusal("set write timeout", error))?;
         match stream.write(&bytes[sent..]) {
-            Ok(0) => return Err(CONTROL_OUTCOME_UNKNOWN.into()),
+            Ok(0) => return Err(diagnostic_refusal("write request", "zero bytes written")),
             Ok(count) => sent += count,
-            Err(_) => return Err(CONTROL_OUTCOME_UNKNOWN.into()),
+            Err(error) => return Err(diagnostic_refusal("write request", error)),
         }
     }
     stream
         .shutdown(std::net::Shutdown::Write)
-        .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+        .map_err(|error| diagnostic_refusal("shutdown write", error))?;
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
     loop {
         stream
             .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+            .map_err(|error| diagnostic_refusal("set read timeout", error))?;
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {
@@ -92,10 +97,11 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
                 }
                 response.extend_from_slice(&chunk[..count]);
             }
-            Err(_) => return Err(CONTROL_OUTCOME_UNKNOWN.into()),
+            Err(error) => return Err(diagnostic_refusal("read reply", error)),
         }
     }
-    serde_json::from_slice(&response).map_err(|_| CONTROL_OUTCOME_UNKNOWN.into())
+    serde_json::from_slice(&response)
+        .map_err(|error| diagnostic_refusal("decode reply", error.classify() as u8))
 }
 
 fn remaining(deadline: Instant) -> Result<Duration, String> {

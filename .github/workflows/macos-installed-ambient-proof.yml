@@ -28,12 +28,17 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
-      - name: Restore the exact diagnostic bundle
+      - name: Seal the native bundle
         env:
-          GH_TOKEN: ${{ github.token }}
+          CARGO_INCREMENTAL: 0
         run: |
           test "$(uname -m)" = arm64
-          gh run download 46612005206 --name macos-checked-ambient-bundle --dir "$RUNNER_TEMP/install-bundle"
+          cargo xtask make host release --platform macos --output "$RUNNER_TEMP/install-bundle"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-checked-ambient-bundle
+          path: ${{ runner.temp }}/install-bundle/
+          if-no-files-found: error
       - name: Exercise the installed Body with the pinned graphical Mask
         run: |
           export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/install-bundle"
