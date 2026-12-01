@@ -31,6 +31,8 @@ use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{ReaderCommand, ReaderResult, SpokenFaceRefusal, SpokenTextReadout};
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::common::available_mask_show;
 
 /// One bounded speech turn at a time. Only one segment may be in flight, so
 /// producer pressure cannot turn an unacknowledged clip into a completed Show.

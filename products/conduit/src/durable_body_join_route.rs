@@ -142,7 +142,13 @@ fn serve_existing_invitation_route(
                     },
                 )?;
                 face_snapshot::serve_optional_face_snapshot(
-                    &mut line, listener, state_dir, &receipt,
+                    &mut line,
+                    listener,
+                    state_dir,
+                    &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
+                        &receipt,
+                    )?,
+                    None,
                 )
             }
             Err(error) => {
@@ -405,6 +411,8 @@ mod member_return;
 pub(crate) use member_return::serve_body_member_route;
 #[path = "durable_body_join_route/return_client.rs"]
 mod return_client;
+#[cfg(unix)]
+pub(crate) use member_return::resume_current_member;
 pub(crate) use member_return::MemberEncounter;
 pub(crate) use return_client::return_installed_member;
 pub(crate) use return_client::return_on_actual_host;
