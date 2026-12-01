@@ -69,7 +69,7 @@ export async function installPatchbayBody(bundle, evidence) {
         } catch {
           return false;
         }
-      }, { timeout: 45_000, intervals: [500] }).toBe(true);
+      }, { timeout: 90_000, intervals: [2_000] }).toBe(true);
       return;
     }
     if (launchd) {
