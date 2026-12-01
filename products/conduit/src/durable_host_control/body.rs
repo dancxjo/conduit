@@ -51,7 +51,7 @@ pub(super) const TODO_ACTION_DEADLINE: std::time::Duration = std::time::Duration
 
 #[path = "body/clock_action.rs"]
 mod clock_action;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[path = "body/control_client.rs"]
 mod control_client;
 #[path = "body/owner_spoken.rs"]
@@ -60,7 +60,7 @@ pub(super) mod owner_spoken;
 mod owner_spoken_playback;
 #[path = "body/speech.rs"]
 pub(super) mod speech;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) use control_client::call;
 
 pub(super) enum HostSource {

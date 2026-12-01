@@ -84,7 +84,7 @@ mod body_run;
 #[cfg(unix)]
 #[path = "durable_host_control/browser.rs"]
 pub(crate) mod browser;
-#[cfg(any(unix, all(windows, test)))]
+#[cfg(any(unix, windows))]
 #[path = "durable_host_control/client_frame.rs"]
 mod client_frame;
 // The complete typed original-counter ingress owner is not yet implemented.
@@ -1358,14 +1358,16 @@ pub(crate) fn signal_remote_cancellation(
         .map_err(|error| format!("signal exact remote play cancellation: {error}"))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod service;
-#[cfg(unix)]
+#[cfg(windows)]
+mod windows_listener;
+#[cfg(any(unix, windows))]
 pub(crate) use service::serve;
 #[cfg(all(unix, feature = "native-display"))]
 pub(crate) use service::serve_with_foreground;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn serve(_state_dir: &Path, _runtime: DurableHostRuntime) -> Result<(), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
@@ -1403,7 +1405,31 @@ pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
+    let mut token = read_secret(&state_dir.join("control.token"))?;
+    let request = Request::Status {
+        protocol: PROTOCOL,
+        token: token.to_vec(),
+    };
+    token.fill(0);
+    match body::call(state_dir, request)? {
+        Response::Status {
+            protocol: PROTOCOL,
+            target_id,
+            image_content_digest,
+            advertisement,
+        } => Ok(DurableHostTruth {
+            target_id,
+            image_content_digest,
+            advertisement,
+        }),
+        Response::Refused { code, .. } => Err(format!("durable host refused status: {code}")),
+        _ => Err("durable host returned the wrong control response".into()),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn current(_state_dir: &Path) -> Result<DurableHostTruth, String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }

@@ -440,7 +440,14 @@ mod startup_trace;
 #[path = "durable_host/native_service.rs"]
 mod native_service;
 
+#[cfg(windows)]
+#[path = "durable_host/windows_state.rs"]
+mod windows_state;
+
 fn run(state_dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let _state_root = windows_state::open_existing(state_dir)
+        .map_err(|error| format!("verify Windows durable state root: {error}"))?;
     use startup_trace::Phase;
     let trace = startup_trace::Trace::from_environment();
     let _ownership = trace.run(Phase::ServiceLock, || owner_lock::acquire(state_dir))?;

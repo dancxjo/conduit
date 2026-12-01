@@ -26,7 +26,7 @@ impl Listener {
         self.0.set_nonblocking(nonblocking)
     }
 
-    pub(super) fn accept(&self) -> io::Result<Socket> {
-        self.0.accept().map(|(socket, _)| socket)
+    pub(super) fn accept(&self) -> io::Result<(Socket, SockAddr)> {
+        self.0.accept()
     }
 }
