@@ -44,6 +44,25 @@ fn installation() -> (PathBuf, StdHostConfig) {
 
 #[test]
 fn original_recording_source_reaches_actual_owner_and_ordinary_native_scene() {
+    const CHILD: &str = "CONDUIT_RECORDING_OWNER_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // Start with the same empty pthread stack cache as an installed owner.
+        // Unrelated tests can otherwise leave oversized mappings in that cache.
+        let current = thread::current();
+        let test = current.name().expect("libtest runs a named test thread");
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            result.status.success() && stdout.contains("1 passed; 0 failed"),
+            "isolated recording owner proof failed: {stdout}{stderr}"
+        );
+        return;
+    }
     let (root, current) = installation();
     // Root's test-only helper uses the actual product Selection/checked IMAGE
     // initializer with this exact Host/Boot, then removes the original records.
