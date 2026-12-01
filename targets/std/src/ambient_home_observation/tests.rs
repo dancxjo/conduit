@@ -553,3 +553,6 @@ fn ambient_home_source_connects_the_typed_timer_observation_and_face() {
 #[cfg(target_os = "linux")]
 #[path = "tests/funded_image.rs"]
 mod funded_image;
+
+#[path = "tests/spoken_refresh.rs"]
+mod spoken_refresh;

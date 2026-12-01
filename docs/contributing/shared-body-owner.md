@@ -149,6 +149,26 @@ equipment, a completed reading leaves WAV artifacts in the peer's state
 directory. If the owner advances before accepting the spoken selection, the
 request can refuse as stale.
 
+### Reconnect the running terminal
+
+Before starting the owner's Play, run
+`conduit body member-carrier-receiver --state-dir <owner-state>` and save the
+returned public owner identity. Once the terminal has joined, use the
+terminal's retained `body/membership-credential.json` as the
+`--member-credential` for `conduit body member-route`. Authorize its finite TLS
+listener with `--authorize-route`, `--route-bind`, `--route-url`,
+`--route-tls-cert`, and `--route-tls-key`, and save the emitted encounter.
+
+On the terminal Host, create a selection JSON file whose `owner` field is the
+public identity obtained directly from the owner and whose `encounter` field
+is the selected member-route descriptor. In the running terminal, enter
+`reconnect <selection-file>` to acquire and acknowledge a fresh Face. The
+terminal can then accept another `read face`. Keep the member continuity key
+in the terminal's installation.
+
+The reconnect is scoped to the running member's current Boot and offer. A
+different Boot still requires the existing signed `body return` lifecycle.
+
 ## Internal control and retained truth
 
 The foreground entrance currently accepts bounded JSON lines on standard input.

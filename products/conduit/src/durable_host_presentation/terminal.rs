@@ -26,6 +26,13 @@ struct Shown {
     route_id: conduit_core::PlanId,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReentrySelection {
+    encounter: crate::durable_host::MemberEncounter,
+    owner: conduit_body::FederationPeer,
+}
+
 pub(crate) fn run(
     state: &Path,
     invitation_path: &Path,
@@ -52,6 +59,7 @@ pub(crate) fn run(
     let mut shown = present_current(&mut peer, &mut foreground, output, &mut owner, snapshot)?;
     report(output)?;
     let mut last_spoken = None;
+    let mut reentry_required = false;
     loop {
         let mut bytes = Vec::new();
         let length = (&mut *input)
@@ -70,11 +78,47 @@ pub(crate) fn run(
         let command = std::str::from_utf8(&bytes)
             .map_err(|_| "terminal command is not UTF-8")?
             .trim();
+        if let Some(path) = command.strip_prefix("reconnect ") {
+            let selection =
+                super::super::bounded_read(Path::new(path.trim()), 16 * 1024).and_then(|bytes| {
+                    serde_json::from_slice::<ReentrySelection>(&bytes)
+                        .map_err(|error| format!("presentation reentry selection:{error}"))
+                });
+            let (mut next_owner, snapshot) = match selection.and_then(|selection| {
+                wire::OwnerRoute::resume(&peer, &selection.encounter, &selection.owner)
+            }) {
+                Ok(next) => next,
+                Err(error) => {
+                    writeln!(output, "Reentry refused: {error}").map_err(io_error)?;
+                    output.flush().map_err(io_error)?;
+                    continue;
+                }
+            };
+            if shown.execution.has_pending_play() {
+                shown.execution.close_without_input().map_err(debug_error)?;
+            }
+            shown = present_current(
+                &mut peer,
+                &mut foreground,
+                output,
+                &mut next_owner,
+                snapshot,
+            )?;
+            owner = next_owner;
+            reentry_required = false;
+            report(output)?;
+            continue;
+        }
+        if reentry_required && command != "evidence" {
+            report_reentry_required(output)?;
+            continue;
+        }
         match command {
             "actions" => crate::body_terminal_owner::report_actions(output, &shown.face)?,
             "evidence" => {
                 let mut evidence =
                     crate::body_terminal_owner::evidence_for_show(&shown.face, &shown.show)?;
+                evidence["requires_reentry"] = serde_json::json!(reentry_required);
                 evidence["route_plan_id"] = serde_json::json!(shown.route_id);
                 evidence["host_id"] = serde_json::json!(shown.show.show.host_id);
                 evidence["boot_id"] = serde_json::json!(shown.show.show.boot_id);
@@ -99,7 +143,11 @@ pub(crate) fn run(
                 let look = if command == "read settings" {
                     DirectSpokenTemplateLook::Control
                 } else {
-                    let snapshot = owner.refresh()?;
+                    let Some(snapshot) =
+                        refresh_terminal(&mut owner, output, &mut reentry_required)?
+                    else {
+                        continue;
+                    };
                     shown = present(&mut peer, &mut foreground, output, snapshot)?;
                     owner.acknowledge(&shown.show)?;
                     if shown.execution.has_pending_play() {
@@ -109,9 +157,18 @@ pub(crate) fn run(
                 };
                 let summary = match speech::read(&mut peer, &mut owner, &shown.face, look) {
                     Ok(summary) => summary,
+                    Err(error) if refresh_capacity_exhausted(&error) => {
+                        reentry_required = true;
+                        report_reentry_required(output)?;
+                        continue;
+                    }
                     Err(error) if look == DirectSpokenTemplateLook::Expanded => {
                         writeln!(output, "\nFace audio refused: {error}").map_err(io_error)?;
-                        let snapshot = owner.refresh()?;
+                        let Some(snapshot) =
+                            refresh_terminal(&mut owner, output, &mut reentry_required)?
+                        else {
+                            continue;
+                        };
                         shown = present_current(
                             &mut peer,
                             &mut foreground,
@@ -124,9 +181,11 @@ pub(crate) fn run(
                     }
                     Err(error) => return Err(error),
                 };
-                let snapshot = owner.refresh()?;
-                if look == DirectSpokenTemplateLook::Control && snapshot.face != shown.face {
-                    return Err("thermostat Face changed during the spoken reading".into());
+                let restored = refresh_terminal(&mut owner, output, &mut reentry_required)?;
+                if let Some(snapshot) = &restored {
+                    if look == DirectSpokenTemplateLook::Control && snapshot.face != shown.face {
+                        return Err("thermostat Face changed during the spoken reading".into());
+                    }
                 }
                 last_spoken = Some(summary);
                 let audio_ready = if look == DirectSpokenTemplateLook::Control {
@@ -135,6 +194,10 @@ pub(crate) fn run(
                     "Face audio artifacts are ready."
                 };
                 writeln!(output, "{audio_ready}").map_err(io_error)?;
+                output.flush().map_err(io_error)?;
+                let Some(snapshot) = restored else {
+                    continue;
+                };
                 shown = present_current(&mut peer, &mut foreground, output, &mut owner, snapshot)?;
                 report(output)?;
             }
@@ -142,7 +205,10 @@ pub(crate) fn run(
                 if shown.execution.has_pending_play() {
                     shown.execution.close_without_input().map_err(debug_error)?;
                 }
-                let snapshot = owner.refresh()?;
+                let Some(snapshot) = refresh_terminal(&mut owner, output, &mut reentry_required)?
+                else {
+                    continue;
+                };
                 shown = present_current(&mut peer, &mut foreground, output, &mut owner, snapshot)?;
                 report(output)?;
             }
@@ -177,10 +243,39 @@ pub(crate) fn run(
                     shown = present_current(&mut peer, &mut foreground, output, &mut owner, next)?;
                     report(output)?;
                 } else {
-                    writeln!(output, "Enter actions, action <identity> [value], apply <value>, show, read settings, read face, evidence, or quit.").map_err(io_error)?;
+                    writeln!(output, "Enter actions, action <identity> [value], apply <value>, show, read settings, read face, reconnect <selection-file>, evidence, or quit.").map_err(io_error)?;
                 }
             }
         }
+    }
+}
+
+fn refresh_capacity_exhausted(error: &str) -> bool {
+    error == "presentation Face refused:face-refresh-capacity-exhausted"
+}
+
+fn report_reentry_required(output: &mut impl Write) -> Result<(), String> {
+    writeln!(
+        output,
+        "Face refresh capacity exhausted. Enter reconnect <selection-file> to request a current Face."
+    )
+    .map_err(io_error)?;
+    output.flush().map_err(io_error)
+}
+
+fn refresh_terminal(
+    owner: &mut wire::OwnerRoute,
+    output: &mut impl Write,
+    reentry_required: &mut bool,
+) -> Result<Option<wire::Snapshot>, String> {
+    match owner.refresh() {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(error) if refresh_capacity_exhausted(&error) => {
+            *reentry_required = true;
+            report_reentry_required(output)?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -244,7 +339,7 @@ fn present(
 fn report(output: &mut impl Write) -> Result<(), String> {
     writeln!(
         output,
-        "\nTerminal ready. Enter actions, action <identity> [value], show, read settings, read face, evidence, or quit."
+        "\nTerminal ready. Enter actions, action <identity> [value], show, read settings, read face, reconnect <selection-file>, evidence, or quit."
     )
     .map_err(io_error)?;
     output.flush().map_err(io_error)
