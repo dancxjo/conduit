@@ -216,6 +216,31 @@ retirement of superseded proof services remain with the acceptance owners in
 the inventory above. These extractions remove reusable machinery from the Body;
 they do not by themselves establish a wholly authored installed application.
 
+## Show lease custody follow-up, 25 November 2026
+
+The proposed Show cut moves the HTTP mailbox's single publisher, finite
+publication budget, monotonic revision/lease ordering, expiry and withdrawal
+into `conduit-face` under optional `show-custody`. The shared mailbox stores
+bounded inert Show material and takes an admitted synchronous projection; it
+contains no HTTP, units, environmental fields or Body service. The HTTP adapter
+still resolves representation and supplies the exact prepared Face revision.
+The proof-only global environmental publication service remains application-local.
+
+A separate withdrawal flag allows nested reads and reentrant control/publisher
+drop without borrowing the material mutably. Withdrawal suppresses every active
+read result; the outermost read retires the retained material after releasing
+its borrow. A reentrant write refuses with Busy. Closing custody cannot claim
+another publisher or reconstruct the private owner from identifiers.
+
+`cargo xtask prove environment http` passes three independent shared custody
+tests, all seven HTTP tests (including zero recurring allocations), focused
+strict shared/consumer Clippy and one compile-fail borrow-escape test. The
+supported `cargo xtask prove environment http-target` checks the actual consumer
+and shared custody on `thumbv6m-none-eabi`; library compilation passes. That
+minimal profile retains the pre-existing catalog-only `NativeRustBinding`
+unused-import warning in `component_layout_contract.rs`. It is not firmware
+linking, physical HTTP operation, Host admission or a complete MCU memory proof.
+
 ## Snapshot publication extraction follow-up, 25 November 2026
 
 The proposed snapshot cut moves exact-content observation and one-generation
@@ -247,6 +272,74 @@ remain unproved by this extraction.
 The supported `cargo xtask prove environment history-target` WASM library check
 also passes with the shared publication mechanism enabled; this is compilation,
 not browser execution or an installed Mask.
+
+## Authored catalogue checkpoint, development, 26 November 2026
+
+The application checkpoint and read-only seed Sources are recovered unchanged
+from `057f48d32ce3223ce1530ddc1f50f2d53e3affe7`. The checkpoint has one JSON
+input. Its publication's returned ResourceRef passes through a pure `some`
+constructor into the named Body-lived `recorder-catalog` seed, bounded to 1 KiB.
+The read-only Source preserves the exact expanded seed Gear identity, value Type,
+initial `none` and configuration, with no update input. No direct reference-update
+entry or old Make library is restored.
+
+`cargo xtask prove environment catalogue-source` checks those authored cords and
+pure execution against the normal shared Source/compiler APIs. Seven focused
+checks cover the exact opaque returned reference, sole JSON input, shared seed,
+profile/refusal bounds and the original ordered catalogue schema. The original
+sixteen-reference catalogue fits the whole JSON text profile used by snapshot
+publication. The distinct JSON tree profile refuses that text's total string
+budget; the proof does not conflate the two contracts.
+
+The catalogue codec in this proof is an application test fixture, preserving
+validation, ordering and atomic replacement of the previous view. It is not a
+new DHT11 device API or an installed catalogue reader. Catalogue validation
+precedes the test's Source input; references alone prove neither prior chunk
+publication nor storage admission. This is #6359's Source/expansion/pure-operation
+boundary. Actual committed catalogue identity, old-seed preservation on failure,
+fresh-process recovery, authenticated producer acceptance and retirement remain
+runtime acceptance gates under the recorder owners.
+
+On current `dev` plus the opaque-reference expression prerequisite, all seven
+checks and strict focused lint pass. Workspace and standalone proof formatting,
+evidence retention and all thirty standalone lock checks also pass. The lock
+delta adds only three existing local test-dependency edges.
+
+## Bounded preparation for the Body recorder, in development
+
+The ordinary recorder composition needs explicit owned preparation for fresh
+local State, selected content bindings and its qualified `some(ResourceRef)`
+constructor. This slice adds requested-storage receipts to the existing Core,
+Plot, lowering and semantic-catalog owners. It does not realize a recorder or
+supply a selected filesystem Back.
+
+Canonical Type/value buffers are reserved before serialization, including the
+initial absent optional value. Local State tables reserve their exact count;
+retained State transfer and multi-part State ownership remain outside this
+profile. Content residence strings cloned by lowering have an explicit owner
+and bound. The selected-Fore accounting prerequisite retains borrowed verifier
+inspection and accounts the existing nested Line owners without cloning them
+into temporary validation structures. Remote connections require separate
+accounting and authority.
+
+The authored optional-reference expression retains the original v2/v3 program,
+Type and Kind identities. Its owned decoder/evaluator and qualified contract
+constructor have bounded preparation models; unsupported expression contracts
+remain distinct refusals. These models describe requested storage and do not
+provide allocator confinement, Host authority or durable residence.
+
+`cargo xtask prove environment body-residence-layout` exercises State commitments,
+canonical serialization storage, selected-Fore verification and owned lowering,
+then strict Core/lowering checks and Thumb compilation.
+`cargo xtask prove environment body-residence-expression` exercises the owned
+program and prepared Back plus all three qualified descriptor tests, followed by
+strict Plot/catalog checks. The Linux Body caller, authenticated catalogue
+acceptance, retirement and physical MCU adoption remain separate integrations.
+
+On current `dev` plus this preparation slice, all thirty-nine layout checks and
+eight expression/descriptor checks pass, together with the focused strict
+Core/lowering and Plot/catalog checks and Thumb Core compilation. These are
+preparation and portability results, not Body execution or recorder acceptance.
 
 ## Proposed selected JSON realization, 26 November 2026
 
