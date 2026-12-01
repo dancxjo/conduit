@@ -1,7 +1,8 @@
 //! Bounded pinned TLS exchanges for the existing finite owner return protocol.
 use conduit_body::{
-    PortableAdmissionReceipt, PortableInvitation, RendezvousCandidate, RoutedAdmissionRequest,
-    RoutedAdmissionResponse, ROUTED_ADMISSION_REQUEST_SCHEMA,
+    FederationPeer, MembershipCredential, PortableAdmissionReceipt, PortableInvitation,
+    RendezvousCandidate, RoutedAdmissionRequest, RoutedAdmissionResponse,
+    ROUTED_ADMISSION_REQUEST_SCHEMA,
 };
 use conduit_face::{
     Face, MaskShow, OwnerFaceSnapshotRequest, OwnerFaceSnapshotResponse, RemoteOwnerMaskRouteSeal,
@@ -92,7 +93,52 @@ impl OwnerRoute {
             .validate_against(&request)
             .map_err(|error| error.to_string())?;
         host.retain_join(receipt.clone())?;
-        let credential = receipt.credential;
+        Self::request_terminal_face(candidate, line, receipt.credential)
+    }
+
+    pub(super) fn resume(
+        host: &super::PresentationHost,
+        encounter: &crate::durable_host::MemberEncounter,
+        selected_owner: &FederationPeer,
+    ) -> Result<(Self, Snapshot), String> {
+        let installation = super::super::read_installation(&host.state.join("installation.json"))?;
+        let credential =
+            crate::durable_host::membership::load_joined_credential(&host.state, &installation)?;
+        let actual = host.runtime.truth().advertisement;
+        let candidate = &encounter.candidate;
+        let now = super::super::current_time_millis()?;
+        let left = candidate.expires_at_millis.saturating_sub(now);
+        if encounter.schema != "conduit.body/member-encounter@1"
+            || !(1..=600_000).contains(&left)
+            || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
+            || candidate.line_family != conduit_body::RendezvousLineFamily::AuthenticatedTlsStream
+            || actual.host_id != credential.host_id
+            || actual.boot_id != credential.boot_id
+        {
+            return Err(
+                "presentation reentry requires the selected current installed member".into(),
+            );
+        }
+        let timeout = Duration::from_millis(left.min(u64::from(candidate.attempt_timeout_millis)));
+        let mut line = connect(candidate, timeout)?;
+        line.set_read_timeout(Some(timeout))
+            .map_err(|error| format!("presentation reentry timeout:{error:?}"))?;
+        crate::durable_host::routed_join::resume_current_member(
+            &host.state,
+            &credential,
+            &actual,
+            encounter,
+            selected_owner,
+            &mut line,
+        )?;
+        Self::request_terminal_face(candidate.clone(), line, credential)
+    }
+
+    fn request_terminal_face(
+        candidate: RendezvousCandidate,
+        mut line: SecureWebSocketClientLine,
+        credential: MembershipCredential,
+    ) -> Result<(Self, Snapshot), String> {
         let request = OwnerFaceSnapshotRequest {
             schema: OWNER_FACE_REQUEST_SCHEMA.into(),
             credential_id: credential.credential_id.as_str().into(),

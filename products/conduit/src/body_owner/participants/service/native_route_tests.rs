@@ -248,14 +248,28 @@ fn remote_native_mask_accepts_only_the_offered_scoped_present_binding() {
     };
     let expires = crate::durable_host::current_time_millis().unwrap() + 60_000;
     let selected = owner
-        .seal_native_mask_route(&receipt, &face_line, &return_line, expires)
+        .seal_native_mask_route(
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
+            &face_line,
+            &return_line,
+            expires,
+        )
         .unwrap();
     assert_eq!(selected, seal);
     let mut forged_receipt = receipt.clone();
     forged_receipt.host_advertisement = wrong_offer;
     assert_eq!(
         owner
-            .seal_native_mask_route(&forged_receipt, &face_line, &return_line, expires)
+            .seal_native_mask_route(
+                &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
+                    &forged_receipt
+                )
+                .unwrap(),
+                &face_line,
+                &return_line,
+                expires
+            )
             .unwrap_err(),
         "native-mask-part-unavailable"
     );
@@ -454,7 +468,8 @@ fn remote_native_mask_accepts_only_the_offered_scoped_present_binding() {
         .unwrap();
     let native_route = owner
         .seal_native_mask_route(
-            &receipt,
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
             &face_line,
             &return_line,
             crate::durable_host::current_time_millis().unwrap() + 60_000,
@@ -589,12 +604,30 @@ fn exercise_independent_component_selection(
         ] {
             let stale = previous.clone();
             let route = owner
-                .select_native_component_mask(request, &previous, receipt, look, recipe)
+                .select_native_component_mask(
+                    request,
+                    &previous,
+                    &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
+                        receipt,
+                    )
+                    .unwrap(),
+                    look,
+                    recipe,
+                )
                 .unwrap();
             assert_eq!(owner.local_face_snapshot().unwrap(), face);
             assert!(owner.validate_native_mask_show(request, &stale).is_err());
             assert!(owner
-                .select_native_component_mask(request, &stale, receipt, look, recipe)
+                .select_native_component_mask(
+                    request,
+                    &stale,
+                    &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
+                        receipt
+                    )
+                    .unwrap(),
+                    look,
+                    recipe
+                )
                 .is_err());
             sequence += 1;
             let placement = route.planned_mask.show_placement();
@@ -620,7 +653,16 @@ fn exercise_independent_component_selection(
             .unwrap();
             // Available pixels claimed by a caller are insufficient until the owner ACKs this Show.
             assert!(owner
-                .select_native_component_mask(request, &fresh, receipt, look, recipe)
+                .select_native_component_mask(
+                    request,
+                    &fresh,
+                    &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
+                        receipt
+                    )
+                    .unwrap(),
+                    look,
+                    recipe
+                )
                 .is_err());
             owner.acknowledge_native_mask_show(request, &fresh).unwrap();
             owner.validate_native_mask_show(request, &fresh).unwrap();

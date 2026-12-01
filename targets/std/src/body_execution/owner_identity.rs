@@ -2,8 +2,8 @@
 //! Authentication binds a startup scope; it grants no execution or sound.
 use crate::{kernel_preparation::ImageMemoryLease, StdHost};
 use conduit_body::{
-    BodyId, BodyPlayIdentity, FederationChallenge, FederationPeer, MembershipCredentialId, PartId,
-    SpawnInvitationSecret, WakeId,
+    BodyId, BodyPlayIdentity, CurrentMemberContinuity, FederationChallenge, FederationPeer,
+    MembershipCredentialId, PartId, SpawnInvitationSecret, WakeId,
 };
 use conduit_core::{LineSecurity, PlanId};
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,33 @@ impl StdHost {
 impl StartupOwnerIdentity {
     pub fn peer(&self) -> &FederationPeer {
         &self.peer
+    }
+
+    /// Sign a finite carrier challenge for retained current-member continuity.
+    pub fn sign_current_member_carrier(
+        &self,
+        member: &CurrentMemberContinuity,
+        challenge: &FederationChallenge,
+        now_millis: u64,
+    ) -> Result<[u8; 64], String> {
+        if challenge.responder != self.peer
+            || &challenge.initiator != member.peer()
+            || challenge.line_security != LineSecurity::AuthenticatedEncrypted
+            || !bounded_id(challenge.line_id.as_str())
+            || !matches_hex_id(
+                challenge.session_id.as_str(),
+                "member-carrier/",
+                &Sha256::digest(challenge.nonce).into(),
+            )
+            || challenge.nonce == [0; 32]
+            || !(1..=128).contains(&challenge.maximum_frames)
+            || !(1..=60_000).contains(&challenge.expires_at_millis.saturating_sub(now_millis))
+        {
+            return Err("current-member carrier challenge differs from bounded owner scope".into());
+        }
+        Ok(self
+            .key
+            .sign(&conduit_body::challenge_transcript_digest(challenge)))
     }
 
     pub fn sign_startup_challenge(

@@ -25,13 +25,21 @@ fn admitted_terminal_controls_the_same_running_thermostat_and_rejects_stale_show
         super::terminal_fixture::terminal_lines(&owner_offer, &peer_offer, &receipt);
     let expires = crate::durable_host::current_time_millis().unwrap() + 60_000;
     assert!(owner
-        .seal_remote_terminal_mask_route(&receipt, &face_line, &show_line, &show_line, expires)
+        .seal_remote_terminal_mask_route(
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
+            &face_line,
+            &show_line,
+            &show_line,
+            expires
+        )
         .is_err());
     let mut forged = receipt.clone();
     forged.host_advertisement.profile = "fixture/changed-offer".into();
     assert!(owner
         .seal_remote_terminal_mask_route(
-            &forged,
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&forged)
+                .unwrap(),
             &face_line,
             &show_line,
             &interaction_line,
@@ -40,7 +48,8 @@ fn admitted_terminal_controls_the_same_running_thermostat_and_rejects_stale_show
         .is_err());
     let route = owner
         .seal_remote_terminal_mask_route(
-            &receipt,
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
             &face_line,
             &show_line,
             &interaction_line,
@@ -62,7 +71,14 @@ fn admitted_terminal_controls_the_same_running_thermostat_and_rejects_stale_show
     );
     let prior_control = owner.face_wardrobe.as_ref().unwrap().control().clone();
     assert!(owner
-        .seal_remote_terminal_mask_route(&receipt, &face_line, &show_line, &show_line, expires,)
+        .seal_remote_terminal_mask_route(
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
+            &face_line,
+            &show_line,
+            &show_line,
+            expires,
+        )
         .is_err());
     assert_eq!(
         owner.face_wardrobe.as_ref().unwrap().control(),

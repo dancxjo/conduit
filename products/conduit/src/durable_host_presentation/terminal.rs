@@ -26,6 +26,13 @@ struct Shown {
     route_id: conduit_core::PlanId,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReentrySelection {
+    encounter: crate::durable_host::MemberEncounter,
+    owner: conduit_body::FederationPeer,
+}
+
 pub(crate) fn run(
     state: &Path,
     invitation_path: &Path,
@@ -70,6 +77,36 @@ pub(crate) fn run(
         let command = std::str::from_utf8(&bytes)
             .map_err(|_| "terminal command is not UTF-8")?
             .trim();
+        if let Some(path) = command.strip_prefix("reconnect ") {
+            let selection =
+                super::super::bounded_read(Path::new(path.trim()), 16 * 1024).and_then(|bytes| {
+                    serde_json::from_slice::<ReentrySelection>(&bytes)
+                        .map_err(|error| format!("presentation reentry selection:{error}"))
+                });
+            let (mut next_owner, snapshot) = match selection.and_then(|selection| {
+                wire::OwnerRoute::resume(&peer, &selection.encounter, &selection.owner)
+            }) {
+                Ok(next) => next,
+                Err(error) => {
+                    writeln!(output, "Reentry refused: {error}").map_err(io_error)?;
+                    output.flush().map_err(io_error)?;
+                    continue;
+                }
+            };
+            if shown.execution.has_pending_play() {
+                shown.execution.close_without_input().map_err(debug_error)?;
+            }
+            shown = present_current(
+                &mut peer,
+                &mut foreground,
+                output,
+                &mut next_owner,
+                snapshot,
+            )?;
+            owner = next_owner;
+            report(output)?;
+            continue;
+        }
         match command {
             "actions" => crate::body_terminal_owner::report_actions(output, &shown.face)?,
             "evidence" => {
@@ -177,7 +214,7 @@ pub(crate) fn run(
                     shown = present_current(&mut peer, &mut foreground, output, &mut owner, next)?;
                     report(output)?;
                 } else {
-                    writeln!(output, "Enter actions, action <identity> [value], apply <value>, show, read settings, read face, evidence, or quit.").map_err(io_error)?;
+                    writeln!(output, "Enter actions, action <identity> [value], apply <value>, show, read settings, read face, reconnect <selection-file>, evidence, or quit.").map_err(io_error)?;
                 }
             }
         }
@@ -244,7 +281,7 @@ fn present(
 fn report(output: &mut impl Write) -> Result<(), String> {
     writeln!(
         output,
-        "\nTerminal ready. Enter actions, action <identity> [value], show, read settings, read face, evidence, or quit."
+        "\nTerminal ready. Enter actions, action <identity> [value], show, read settings, read face, reconnect <selection-file>, evidence, or quit."
     )
     .map_err(io_error)?;
     output.flush().map_err(io_error)

@@ -1,10 +1,11 @@
 //! Dispatch an explicit admitted peer Mask selection to the sole Body owner.
 use super::*;
+use crate::durable_host::owner::MemberPresentationBasis;
 
 impl DurableHostRuntime {
     pub(in crate::durable_host_control) fn owned_body_native_mask_route(
         &mut self,
-        receipt: &PortableAdmissionReceipt,
+        member: &MemberPresentationBasis,
         face_line: &conduit_core::LineOffer,
         return_line: &conduit_core::LineOffer,
         terminal_interaction_line: Option<&conduit_core::LineOffer>,
@@ -21,7 +22,7 @@ impl DurableHostRuntime {
                 return Err("remote-spoken-selection-conflict".into());
             }
             owner.seal_remote_spoken_mask_route(
-                receipt,
+                member,
                 face_line,
                 return_line,
                 expires_at_millis,
@@ -29,14 +30,14 @@ impl DurableHostRuntime {
             )
         } else if let Some(interaction_line) = terminal_interaction_line {
             owner.seal_remote_terminal_mask_route(
-                receipt,
+                member,
                 face_line,
                 return_line,
                 interaction_line,
                 expires_at_millis,
             )
         } else {
-            owner.seal_native_mask_route(receipt, face_line, return_line, expires_at_millis)
+            owner.seal_native_mask_route(member, face_line, return_line, expires_at_millis)
         }
     }
 }
