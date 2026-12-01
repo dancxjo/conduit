@@ -225,3 +225,6 @@ fn oversized_refreshed_face_keeps_action_truth_and_refuses_document_pressure() {
 
 #[path = "tests/member_leave.rs"]
 mod member_leave;
+
+#[path = "tests/refresh_exhaustion.rs"]
+mod refresh_exhaustion;
