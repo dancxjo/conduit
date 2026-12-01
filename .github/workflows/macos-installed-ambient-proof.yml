@@ -56,3 +56,28 @@ jobs:
           name: macos-installed-ambient-proof
           path: ${{ runner.temp }}/installed-proof/
           if-no-files-found: ignore
+  installer-integration:
+    runs-on: macos-15
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Run the exact hosted macOS Integration target
+        env:
+          CARGO_INCREMENTAL: 0
+        run: |
+          test "$(git rev-parse HEAD)" = 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
+          cargo xtask ci pipeline setup hosted-macos
+          cargo xtask ci pipeline target hosted-macos 09be3df2e20f0788cc48b62efd316f7a9bdfc5e0
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: macos-repaired-integration-target
+          path: target/pipeline/hosted-macos/
+          if-no-files-found: error
