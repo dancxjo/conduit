@@ -536,7 +536,7 @@ pub(crate) fn start_browser_window(
     Err("browser admission window requires local Unix control".into())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn token(state_dir: &Path) -> Result<Vec<u8>, String> {
     let mut secret = read_secret(&state_dir.join("control.token"))?;
     let value = secret.to_vec();
@@ -544,7 +544,7 @@ pub(super) fn token(state_dir: &Path) -> Result<Vec<u8>, String> {
     Ok(value)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn inspect_owned_body(state_dir: &Path) -> Result<serde_json::Value, String> {
     match call(
         state_dir,
@@ -608,7 +608,7 @@ pub(crate) fn admit_owned_request(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn face_snapshot(
     state_dir: &Path,
     request: OwnerFaceSnapshotRequest,
@@ -709,7 +709,7 @@ pub(crate) fn acknowledge_native_mask_show(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn local_face_snapshot(
     state_dir: &Path,
 ) -> Result<(Face, conduit_core::HostAdvertisement), String> {
@@ -730,7 +730,7 @@ pub(crate) fn local_face_snapshot(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn local_wardrobe(
     state_dir: &Path,
@@ -771,7 +771,7 @@ pub(crate) fn local_wardrobe(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn submit_local_face_interaction(
     state_dir: &Path,
     show: MaskShow,
@@ -808,7 +808,7 @@ pub(crate) fn submit_attached_terminal_interaction(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[allow(dead_code)] // Native return consumes this exact expiry-bearing entrance after its route lands.
 pub(crate) fn submit_local_face_interaction_until(
     state_dir: &Path,
@@ -819,7 +819,7 @@ pub(crate) fn submit_local_face_interaction_until(
     submit_local_face_interaction_with_expiry(state_dir, show, interaction, Some(not_after_millis))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn submit_local_face_interaction_with_expiry(
     state_dir: &Path,
     show: MaskShow,
@@ -927,14 +927,14 @@ pub(crate) fn submit_native_guest_face_interaction_until(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn local_face_snapshot(
     _state_dir: &Path,
 ) -> Result<(Face, conduit_core::HostAdvertisement), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn local_wardrobe(
     _state_dir: &Path,
@@ -949,7 +949,7 @@ pub(crate) fn local_wardrobe(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn submit_local_face_interaction(
     _state_dir: &Path,
     _show: MaskShow,
@@ -958,7 +958,7 @@ pub(crate) fn submit_local_face_interaction(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn submit_local_face_interaction_until(
     _state_dir: &Path,
     _show: MaskShow,
@@ -968,7 +968,7 @@ pub(crate) fn submit_local_face_interaction_until(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn face_snapshot(
     _state_dir: &Path,
     _request: OwnerFaceSnapshotRequest,
@@ -976,7 +976,7 @@ pub(crate) fn face_snapshot(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn inspect_owned_body(_state_dir: &Path) -> Result<serde_json::Value, String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
