@@ -233,7 +233,10 @@ fn build_browser(output: &Path, source_identity: &str) -> Result<(), Box<dyn std
 
 fn build_windows(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::error::Error>> {
     require_success(
-        Command::new("cargo").args(["build", "--locked", "--release", "-p", "conduit"]),
+        Command::new("cargo")
+            .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
+            .env("CARGO_PROFILE_RELEASE_LTO", "thin")
+            .args(["build", "--locked", "--release", "-p", "conduit"]),
         "compile hosted Windows x86_64 release",
     )?;
     fs::create_dir_all(output)?;
