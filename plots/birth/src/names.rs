@@ -52,9 +52,17 @@ impl NamingCatalog {
     pub fn shared() -> Result<Self, NamingRefusal> {
         // The source of truth is one JSON literal, framed as a standard data
         // module for browser import. Native code does not interpret JavaScript.
-        let json = CATALOG
+        Self::from_module(CATALOG)
+    }
+
+    fn from_module(module: &str) -> Result<Self, NamingRefusal> {
+        let json = module
             .strip_prefix("export default ")
-            .and_then(|value| value.strip_suffix(";\n"))
+            .and_then(|value| {
+                value
+                    .strip_suffix(";\n")
+                    .or_else(|| value.strip_suffix(";\r\n"))
+            })
             .ok_or(NamingRefusal::Catalog)?;
         serde_json::from_str(json).map_err(|_| NamingRefusal::Catalog)
     }
@@ -169,5 +177,23 @@ impl NamingSystem {
             .iter()
             .find(|stock| stock.id == id)
             .ok_or(NamingRefusal::Catalog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_catalog_keeps_same_names_with_windows_line_endings() {
+        let lf = CATALOG.replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let name = |module: &str| {
+            NamingCatalog::from_module(module)
+                .unwrap()
+                .name_for("00112233-4455-6677-8899-aabbccddeeff", "surprise", 0)
+                .unwrap()
+        };
+        assert_eq!(name(&lf), name(&crlf));
     }
 }
