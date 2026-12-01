@@ -21,13 +21,16 @@ fn placement() -> PlannedGear {
 }
 
 #[test]
-fn registered_reported_generation_factory_accepts_exact_offer_and_refuses_forged_calls_artifact_and_label(
-) {
+fn registered_reported_generation_factory_accepts_exact_offer_and_refuses_forged_calls_artifact_and_label()
+ {
     let exact = placement();
     assert!(crate::installed_std::catalog::factory(&exact.implementation_id).is_some());
     let scope = budget(&exact).unwrap();
     assert_eq!(scope.host_requests, 2);
-    assert_eq!((scope.value_items, scope.value_bytes), (0, 0));
+    assert_eq!(
+        (scope.value_items, scope.value_bytes),
+        (1, scope.maximum_value_bytes)
+    );
     let mut values = conduit_kernel::HostedValueStore::new(
         1,
         scope.maximum_value_bytes,
