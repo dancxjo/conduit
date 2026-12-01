@@ -35,5 +35,8 @@ jobs:
         if: always()
         with:
           name: recording-owner64-browser-evidence
-          path: target/environment-recording-source/
-          if-no-files-found: warn
+          path: |
+            target/environment-recording-source/b*/browser/result.json
+            target/environment-recording-source/b*/browser/owner-show-response.json
+            target/environment-recording-source/b*/s/retired
+          if-no-files-found: error
