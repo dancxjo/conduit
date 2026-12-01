@@ -58,10 +58,15 @@ pub(super) fn acknowledge_show(
         return Ok(ShowGate::Stopped);
     }
     if document.get("schema").and_then(serde_json::Value::as_str) == Some(refresh::REFRESH_SCHEMA) {
-        if !allow_refresh {
-            return Ok(ShowGate::Stopped);
-        }
-        return refresh::serve(&mut line, listener, state_dir, grant, sequence, document);
+        return refresh::serve(
+            &mut line,
+            listener,
+            state_dir,
+            grant,
+            sequence,
+            document,
+            allow_refresh,
+        );
     }
     if document.get("schema").and_then(serde_json::Value::as_str)
         == Some(component_selection::SCHEMA)
