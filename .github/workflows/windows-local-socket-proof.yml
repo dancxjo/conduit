@@ -36,14 +36,47 @@ jobs:
 
           $directory = [IO.Directory]::CreateTempSubdirectory('cdt-')
           $path = [IO.Path]::Combine($directory.FullName, 'ctl.sock')
+          $tokenPath = [IO.Path]::Combine($directory.FullName, 'control.token')
           $listener = $null
           $client = $null
           $owner = $null
           try {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $directoryAcl = [Security.AccessControl.DirectorySecurity]::new()
+            $directoryAcl.SetAccessRuleProtection($true, $false)
+            $directoryAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            [IO.FileSystemAclExtensions]::SetAccessControl($directory, $directoryAcl)
+            [IO.File]::WriteAllBytes($tokenPath, [byte[]]::new(32))
+            $tokenAcl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($tokenPath))
+            $tokenRules = $tokenAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            if ($tokenRules.Count -ne 1 -or $tokenRules[0].IdentityReference -ne $sid -or -not $tokenRules[0].IsInherited) {
+              throw 'Fixture token did not inherit one owner-only rule'
+            }
+
             $endpoint = [System.Net.Sockets.UnixDomainSocketEndPoint]::new($path)
             $listener = New-LocalSocket
             $listener.Bind($endpoint)
             $listener.Listen(1)
+            $socketFile = [IO.FileInfo]::new($path)
+            $originalAcl = [IO.FileSystemAclExtensions]::GetAccessControl($socketFile)
+            $deniedAcl = [IO.FileSystemAclExtensions]::GetAccessControl($socketFile)
+            $deniedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $sid, 'Write', 'Deny'))
+            $denied = New-LocalSocket
+            try {
+              [IO.FileSystemAclExtensions]::SetAccessControl($socketFile, $deniedAcl)
+              try {
+                $denied.Connect($endpoint)
+                throw 'Socket accepted a principal with write access denied'
+              } catch [System.Net.Sockets.SocketException] {
+                if ($_.Exception.SocketErrorCode -ne 'AccessDenied') { throw }
+              }
+            } finally {
+              $denied.Dispose()
+              [IO.FileSystemAclExtensions]::SetAccessControl($socketFile, $originalAcl)
+            }
+            Write-Output 'Filesystem permissions denied socket connection and constrained token inheritance.'
             $client = New-LocalSocket
             $client.Connect($endpoint)
             $request = [Text.Encoding]::UTF8.GetBytes('{"kind":"fixture-request"}')
@@ -63,5 +96,6 @@ jobs:
             if ($null -ne $client) { $client.Dispose() }
             if ($null -ne $listener) { $listener.Dispose() }
             [IO.File]::Delete($path)
+            [IO.File]::Delete($tokenPath)
             $directory.Delete()
           }
