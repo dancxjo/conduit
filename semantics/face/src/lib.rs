@@ -326,6 +326,13 @@ pub use collections::{
     MAX_PREPARED_COLLECTION_ITEMS,
 };
 
+mod quantity_series;
+pub use quantity_series::{
+    PreparedQuantitySeries, ProjectedQuantitySeries, QuantitySeriesPoint,
+    QuantitySeriesProjectionRefusal, QuantitySeriesRefusal, QuantitySeriesSample,
+    MAX_QUANTITY_SERIES_SAMPLES, QUANTITY_SERIES_ROLE,
+};
+
 #[cfg(feature = "show-custody")]
 mod show_custody;
 #[cfg(feature = "show-custody")]

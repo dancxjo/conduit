@@ -24,6 +24,10 @@ pub(super) fn install_configured_with_todo(
     model_change: selected_model::Change,
     todo_change: selected_todo::Change,
 ) -> Result<Installation, String> {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Err(UNSUPPORTED_SERVICE_CARRIER.into());
+    }
+
     let manifest_bytes = bounded_read(manifest_path, 256 * 1024)?;
     let manifest: ReleaseManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|error| format!("release manifest: {error}"))?;
@@ -116,4 +120,26 @@ pub(super) fn install_configured_with_todo(
     write_json_atomic(&install_path, &installation)?;
     write_service_definition(state_dir, &installation)?;
     Ok(installation)
+}
+
+#[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_service_install_preserves_the_destination() {
+        let directory =
+            std::env::temp_dir().join(fresh_identity("conduit-service-test", "unsupported"));
+        let state = directory.join("state");
+        let result = install_configured_with_todo(
+            &directory.join("release.json"),
+            &state,
+            selected_speech::Change::Preserve,
+            selected_model::Change::Preserve,
+            selected_todo::Change::Preserve,
+        );
+
+        assert_eq!(result.err().as_deref(), Some(UNSUPPORTED_SERVICE_CARRIER));
+        assert!(!state.exists());
+    }
 }
