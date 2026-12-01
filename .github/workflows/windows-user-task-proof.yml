@@ -63,6 +63,9 @@ jobs:
           } finally {
             if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
               Stop-ScheduledTask -TaskName $name
+              if ($null -ne $second) {
+                Wait-For { -not (Get-Process -Id $second.pid -ErrorAction SilentlyContinue) } 'Second process survived stop'
+              }
               Unregister-ScheduledTask -TaskName $name -Confirm:$false
             }
             Remove-Item -LiteralPath $root.FullName -Recurse
