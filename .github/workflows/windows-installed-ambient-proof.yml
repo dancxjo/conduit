@@ -1,0 +1,70 @@
+name: Windows installed Ambient proof
+on:
+  push:
+    branches: [codex/windows-local-socket-proof]
+    paths: ['.github/workflows/windows-installed-ambient-proof.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: faadc39206f443327dd3eafee857e6b38f5d6dcc
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Restore the previously proven Handbook
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'handbook-artifact'
+          gh run download 46573348831 --name product-browser --dir $destination
+          if ($LASTEXITCODE -ne 0) { throw 'Handbook download failed' }
+          tar -xf (Join-Path $destination 'browser.tar') -C $destination browser/site/handbook
+          if ($LASTEXITCODE -ne 0) { throw 'Handbook archive extraction failed' }
+      - name: Prepare pinned Chromium
+        shell: pwsh
+        working-directory: proof/browser
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned browser dependencies failed to install' }
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium failed to install' }
+      - name: Seal the exact Windows product bundle
+        shell: pwsh
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          $source = (git rev-parse HEAD).Trim()
+          if ($source -cne 'faadc39206f443327dd3eafee857e6b38f5d6dcc') { throw 'Windows product source changed' }
+          $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
+          cargo xtask make host release --platform windows --output $output --source-identity $source
+          if ($LASTEXITCODE -ne 0) { throw 'Windows product build or sealing failed' }
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-checked-ambient-bundle
+          path: ${{ runner.temp }}/install-bundle/
+          if-no-files-found: error
+      - name: Exercise checked Birth, restart and Patchbay
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'installed-proof'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:CONDUIT_PATCHBAY_INSTALL_BUNDLE = Join-Path $env:RUNNER_TEMP 'install-bundle'
+          $env:CONDUIT_PATCHBAY_HANDBOOK = Join-Path $env:RUNNER_TEMP 'handbook-artifact/browser/site/handbook'
+          $env:PLAYWRIGHT_JSON_OUTPUT_FILE = Join-Path $root 'report.json'
+          node proof/browser/node_modules/@playwright/test/cli.js test --config proof/browser/installed-patchbay.config.mjs --project chromium --workers 1 --retries 0 --output (Join-Path $root 'results')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows Body journey failed' }
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: windows-installed-ambient-proof
+          path: ${{ runner.temp }}/installed-proof/
+          if-no-files-found: ignore
