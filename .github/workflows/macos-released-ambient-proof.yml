@@ -37,6 +37,28 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
+      - name: Retain browser reentry status on failure
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          proof = Path("proof/browser/installed-patchbay.spec.mjs")
+          source = proof.read_text()
+          assertion = '    await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");'
+          assert source.count(assertion) == 1
+          source = source.replace(assertion, """    try {
+              await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
+            } catch (error) {
+              const result = await recovered.evaluate(() => ({
+                presence: globalThis.__conduitOwnerParticipation.presence(),
+                status: document.querySelector("[data-owner-status]")?.textContent,
+                faceStatus: document.querySelector("[data-owner-face-status]")?.textContent,
+              }));
+              await info.attach("browser-reentry-status", { contentType: "application/json",
+                body: JSON.stringify({ ...result, reusedWindow: ownerWindow === window.url }) });
+              throw error;
+            }""")
+          proof.write_text(source)
+          PYCODE
       - name: Exercise the released Body with the pinned graphical Mask
         run: |
           export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/released/hosted-macos/install-bundle"
