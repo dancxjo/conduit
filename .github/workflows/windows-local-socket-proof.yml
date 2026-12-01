@@ -1,0 +1,49 @@
+name: Windows local socket half-close proof
+on:
+  push:
+    branches: [codex/windows-local-socket-proof]
+permissions:
+  contents: read
+jobs:
+  local-socket:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Exercise bounded request and response on a pathname socket
+        shell: pwsh
+        run: |
+          @'
+          import socket
+          import tempfile
+          from pathlib import Path
+
+          def receive(stream):
+              data = bytearray()
+              while len(data) <= 256:
+                  chunk = stream.recv(256)
+                  if not chunk:
+                      return bytes(data)
+                  data.extend(chunk)
+              raise ValueError("fixture frame exceeds 256 bytes")
+
+          request = b'{"kind":"fixture-request"}'
+          response = b'{"kind":"fixture-response"}'
+          with tempfile.TemporaryDirectory(prefix="cdt-") as directory:
+              path = str(Path(directory) / "ctl.sock")
+              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                  listener.settimeout(2)
+                  listener.bind(path)
+                  listener.listen(1)
+                  with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                      client.settimeout(2)
+                      client.connect(path)
+                      client.sendall(request)
+                      client.shutdown(socket.SHUT_WR)
+                      with listener.accept()[0] as owner:
+                          owner.settimeout(2)
+                          assert receive(owner) == request
+                          owner.sendall(response)
+                      assert receive(client) == response
+          print("Windows pathname AF_UNIX preserves request EOF and the response half.")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
