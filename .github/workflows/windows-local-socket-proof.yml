@@ -9,6 +9,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Exercise bounded request and response on a pathname socket
         shell: pwsh
         run: |
@@ -110,6 +113,7 @@ jobs:
           Push-Location $fixture.FullName
           try {
             New-Item -ItemType Directory src | Out-Null
+            Copy-Item (Join-Path $env:GITHUB_WORKSPACE products/conduit/src/body_owner/lock.rs) src/owner_lock.rs
             @'
           [package]
           name = "conduit-local-socket-probe"
@@ -128,6 +132,8 @@ jobs:
 
           use socket2::{Domain, SockAddr, Socket, Type};
 
+          mod owner_lock;
+
           fn read_frame(socket: &mut Socket) -> io::Result<Vec<u8>> {
               let mut frame = Vec::new();
               socket.take(257).read_to_end(&mut frame)?;
@@ -138,7 +144,22 @@ jobs:
           }
 
           fn main() -> io::Result<()> {
-              let path = std::env::current_dir()?.join("control.sock");
+              let root = std::env::current_dir()?;
+              let host = owner_lock::acquire(&root).map_err(io::Error::other)?;
+              let body = owner_lock::body(&root).map_err(io::Error::other)?;
+              assert!(owner_lock::acquire(&root).is_err());
+              assert!(owner_lock::body(&root).is_err());
+              drop(body);
+              drop(host);
+              let successor_host = owner_lock::acquire(&root).map_err(io::Error::other)?;
+              let successor_body = owner_lock::body(&root).map_err(io::Error::other)?;
+              assert!(owner_lock::acquire(&root).is_err());
+              assert!(owner_lock::body(&root).is_err());
+              drop(successor_body);
+              drop(successor_host);
+              println!("Installed owner lock excluded concurrent owners and admitted a successor.");
+
+              let path = root.join("control.sock");
               let address = SockAddr::unix(&path)?;
               let timeout = Duration::from_secs(2);
               let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
