@@ -98,6 +98,9 @@ export async function installPatchbayBody(bundle, evidence) {
         encoding: "utf8", timeout: 30_000,
       }, (error, stdout, stderr) => {
         console.log(`Birth process ended in ${Date.now() - birthStarted} ms. stdout bytes=${Buffer.byteLength(stdout)}`);
+        const diagnostics = stderr.split("\n").filter(line =>
+          /^local control diagnostic: (?:connect|set write timeout|write request|shutdown write|set read timeout|read reply):/.test(line));
+        for (const line of diagnostics) console.log(line);
         if (error) {
           error.stdout = stdout;
           error.stderr = stderr;
@@ -113,7 +116,11 @@ export async function installPatchbayBody(bundle, evidence) {
         "focus creche.birth", "activate", "quit", ""].join("\n"));
     });
     expect(birth).toContain("Body retained by this installed Host:");
-    const retained = JSON.parse(readFileSync(path.join(state, "body/workset-sources.json"), "utf8"));
+    const workset = path.join(state, "body/workset-sources.json");
+    if (!existsSync(workset)) {
+      throw Object.assign(new Error("Birth exited without retaining its selected workset"), {stdout: birth});
+    }
+    const retained = JSON.parse(readFileSync(workset, "utf8"));
     expect(retained.entries.map(source => source.entry)).toEqual(["ambient-resident", "patchbay"]);
     const beforeWake = status();
     if (!beforeWake.realization?.play?.active_play_id) {
