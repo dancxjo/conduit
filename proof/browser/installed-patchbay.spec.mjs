@@ -3,7 +3,7 @@ import { installPatchbayBody } from "./installed-patchbay-fixture.mjs";
 import { startStaticProduct } from "./static-product-server.mjs";
 
 test("the installed Body opens Patchbay, inspects a resident graph and returns", async ({ page, context }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(process.platform === "darwin" ? 300_000 : 180_000);
   const fixture = await installPatchbayBody(process.env.CONDUIT_PATCHBAY_INSTALL_BUNDLE, info);
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;
@@ -72,7 +72,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
         await expect.poll(() => {
           const current = command("body", "face", "--state-dir", state, "--json").face;
           return current.identity !== before.face_id;
-        }, { timeout: 65_000, intervals: [500, 1_000] }).toBe(true);
+        }, { timeout: 70_000, intervals: [500, 1_000] }).toBe(true);
         await expect(root).toHaveAttribute("data-owner-show-acknowledged", before.show_id);
       }
       if (selected.intent === "conduit.intent/open-body-overview@1") {

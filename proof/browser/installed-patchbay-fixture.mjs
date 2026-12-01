@@ -1,8 +1,8 @@
 import { expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 export async function installPatchbayBody(bundle, evidence) {
@@ -15,7 +15,11 @@ export async function installPatchbayBody(bundle, evidence) {
   if (Buffer.byteLength(path.join(state, "control.sock")) >= target.socketBytes) {
     throw new Error("The temporary directory is too long for the installed owner socket.");
   }
-  execFileSync("sh", [path.join(bundle, `install-${target.artifact}.sh`), "--state-dir", state, "--no-start"]);
+  const installer = start => execFileSync("sh", [
+    path.join(bundle, `install-${target.artifact}.sh`), "--state-dir", state,
+    ...(start ? [] : ["--no-start"]),
+  ], {encoding: "utf8", timeout: 30_000});
+  installer(false);
   const installation = JSON.parse(readFileSync(path.join(state, "installation.json"), "utf8"));
   const bundleIdentity = installation.release_bundle_sha256;
   expect(bundleIdentity).toMatch(/^sha256:[0-9a-f]{64}$/);
@@ -31,7 +35,45 @@ export async function installPatchbayBody(bundle, evidence) {
   const errors = [];
   let service;
   const status = () => command("body", "status", "--state-dir", state, "--json");
+  const launchd = process.platform === "darwin";
+  const serviceLabel = launchd ? `gui/${process.getuid()}/org.conduit.host` : null;
+  const launchAgent = path.join(homedir(), "Library/LaunchAgents/org.conduit.host.plist");
+  const launchctl = (...args) => execFileSync("launchctl", args, {encoding: "utf8", timeout: 15_000});
+  let ownsLaunchAgent = false;
+  let launchPid = null;
   const startService = async () => {
+    if (launchd) {
+      if (launchPid === null) {
+        if (existsSync(launchAgent)) throw new Error("An existing Conduit LaunchAgent occupies this runner.");
+        ownsLaunchAgent = true;
+        installer(true);
+      } else {
+        launchctl("kickstart", "-k", serviceLabel);
+      }
+      const previousPid = launchPid;
+      await expect.poll(() => {
+        let label;
+        try {
+          label = launchctl("print", serviceLabel);
+        } catch (error) {
+          return {launchctl: String(error.stderr ?? error.message).trim()};
+        }
+        const lifecycle = label.split("\n").map(line => line.trim()).filter(line =>
+          /^(?:state|pid|runs|last exit code|last terminating signal) = /.test(line));
+        const pid = Number(label.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
+        let receiptPid = null;
+        try {
+          receiptPid = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8")).process_id;
+        } catch {}
+        if (pid > 0 && pid !== previousPid && receiptPid === pid) {
+          launchPid = pid;
+          return true;
+        }
+        return {lifecycle, receiptPid, previousPid};
+      }, {timeout: 60_000, intervals: [1000]}).toBe(true);
+      console.log(`LaunchAgent owns installed service PID ${launchPid}.`);
+      return;
+    }
     service = spawn(product, ["host", "service", "run", "--state-dir", state], {
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -47,13 +89,22 @@ export async function installPatchbayBody(bundle, evidence) {
     }, { timeout: 15_000 }).toBe(service.pid);
   };
   const stopService = async () => {
+    if (ownsLaunchAgent) {
+      try {
+        launchctl("bootout", serviceLabel);
+      } finally {
+        if (existsSync(launchAgent)) unlinkSync(launchAgent);
+        ownsLaunchAgent = false;
+      }
+      return;
+    }
     if (service?.exitCode === null && service.signalCode === null) {
       const closed = once(service, "exit");
       service.kill();
       await closed;
     }
   };
-  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "120000");
+  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", launchd ? "210000" : "120000");
   try {
     await startService();
     const birth = execFileSync(product, ["body", "birth", "--screen-free", "--state-dir", state], {
@@ -75,10 +126,10 @@ export async function installPatchbayBody(bundle, evidence) {
       body: JSON.stringify({ body: first.biography.body_id, host: first.host.host_id,
         boot: first.host.boot_id, play: first.realization.play.active_play_id, state }),
     });
-    await stopService();
+    if (!launchd) await stopService();
     await startService();
     await expect.poll(() => {
-      if (service.exitCode !== null) throw new Error(errors.join(""));
+      if (!launchd && service.exitCode !== null) throw new Error(errors.join(""));
       try {
         return status().schema;
       } catch (error) {
@@ -96,7 +147,7 @@ export async function installPatchbayBody(bundle, evidence) {
     return { command, state, status, startPlay, stopService, errors, first,
       ambient: ambient.checked_plot_id, patchbay: patchbay.checked_plot_id };
   } catch (error) {
-    await stopService();
+    try { await stopService(); } catch (cleanupError) { errors.push(String(cleanupError)); }
     throw new Error(`Installed Body proof stopped in ${state}. ${errors.join("")}`, { cause: error });
   }
 }
