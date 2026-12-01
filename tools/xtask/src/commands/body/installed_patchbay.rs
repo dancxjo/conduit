@@ -1,5 +1,4 @@
 //! Run the checkout-free installed Patchbay proof against supplied products.
-use crate::cli::GlobalOpts;
 use clap::Args;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -16,7 +15,7 @@ pub(super) struct ProofArgs {
     output: PathBuf,
 }
 
-pub(super) fn run(args: ProofArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn run(args: ProofArgs, dry_run: bool) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "hosted-linux-x86_64.json",
         ("macos", "aarch64") => "hosted-macos-aarch64.json",
@@ -38,7 +37,7 @@ pub(super) fn run(args: ProofArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std:
             "requires a reviewed install bundle, static Handbook and pinned Playwright".into(),
         );
     }
-    if opts.dry_run {
+    if dry_run {
         println!("would prove installed Patchbay into {}", output.display());
         return Ok(());
     }
