@@ -50,7 +50,7 @@ jobs:
           foreach ($file in $manifest.files) {
             $path = Join-Path $output $file.path
             if ((Get-Item -LiteralPath $path).Length -ne $file.bytes -or
-                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $file.sha256) {
+                ('sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $file.sha256) {
               throw 'Sealed Windows member failed verification'
             }
           }
