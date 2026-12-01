@@ -85,10 +85,27 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
         .map_err(|error| diagnostic_refusal("shutdown write", error))?;
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
+    #[cfg(target_os = "macos")]
+    let mut reply_closed = false;
+    #[cfg(not(target_os = "macos"))]
+    let reply_closed = false;
     loop {
-        stream
-            .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(|error| diagnostic_refusal("set read timeout", error))?;
+        let timeout = remaining(deadline)?;
+        if !reply_closed {
+            match stream.set_read_timeout(Some(timeout)) {
+                Ok(()) => {}
+                #[cfg(target_os = "macos")]
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                    // Darwin can reject socket options once both halves close,
+                    // even with the owner's reply still buffered for reading.
+                    stream
+                        .set_nonblocking(true)
+                        .map_err(|error| diagnostic_refusal("drain closed reply", error))?;
+                    reply_closed = true;
+                }
+                Err(error) => return Err(diagnostic_refusal("set read timeout", error)),
+            }
+        }
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {
