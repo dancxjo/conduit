@@ -26,4 +26,5 @@ jobs:
         env:
           CARGO_INCREMENTAL: 0
           CARGO_PROFILE_TEST_DEBUG: 0
-        run: cargo test --locked -p conduit-std-host --test selected_native_source worker_tests:: -- --test-threads=1
+        run: >-
+          cargo test --locked -p conduit-std-host --test selected_native_source worker_tests:: -- --test-threads=1
