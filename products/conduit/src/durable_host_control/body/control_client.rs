@@ -3,7 +3,6 @@
 
 use std::{
     io::{Read, Write},
-    os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     time::{Duration, Instant},
 };
@@ -56,14 +55,13 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
 
 fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, String> {
     let deadline = Instant::now() + maximum;
-    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
+    let mut stream = Socket::new(Domain::UNIX, Type::STREAM, None)
         .map_err(|error| format!("open local control socket: {error}"))?;
     let address =
         SockAddr::unix(path).map_err(|error| format!("address local control socket: {error}"))?;
-    socket
+    stream
         .connect_timeout(&address, remaining(deadline)?)
         .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
-    let mut stream = UnixStream::from(OwnedFd::from(socket));
     let mut sent = 0;
     while sent < bytes.len() {
         stream
@@ -81,7 +79,7 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
     read_reply(&mut stream, deadline)
 }
 
-fn read_reply(stream: &mut UnixStream, deadline: Instant) -> Result<Response, String> {
+fn read_reply(stream: &mut Socket, deadline: Instant) -> Result<Response, String> {
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
     let mut drain_without_blocking = false;
@@ -193,7 +191,10 @@ mod tests {
     use crate::durable_host_control::PROTOCOL;
     use std::{
         fs,
-        os::unix::net::UnixListener,
+        os::{
+            fd::OwnedFd,
+            unix::net::{UnixListener, UnixStream},
+        },
         sync::mpsc,
         thread,
         time::{SystemTime, UNIX_EPOCH},
@@ -306,7 +307,8 @@ mod tests {
 
     #[test]
     fn local_control_reads_the_buffered_reply_after_both_halves_close() {
-        let (mut client, mut owner) = UnixStream::pair().unwrap();
+        let (client, mut owner) = UnixStream::pair().unwrap();
+        let mut client = Socket::from(OwnedFd::from(client));
         client.shutdown(std::net::Shutdown::Write).unwrap();
         let truth = serde_json::json!({"state": "retained"});
         let response = Response::BodyTruth {
