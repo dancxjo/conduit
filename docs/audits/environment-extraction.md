@@ -579,6 +579,23 @@ does not replace the existing full sixty-four-sample reading. Ordinary browser
 and native routing, exact recorder commit/ACK/restart, released artifacts and
 legacy-service retirement remain unfinished gates. Related: #6461 and #6465.
 
+## RP2040 proof adapter cleanup, current development
+
+The extraction branch's DHT11 proof now composes its local Back enum directly
+from the shared expression, selector, observation and Host Call Backs. Its
+ordinary and build-time environmental runtime dependencies are removed; the
+existing inert Body-owned planning test fixture remains explicitly included and
+tracked. Bounds, lifecycle delegation, authored sources and raw Host Call
+plumbing are unchanged. The kernel and HTTP feature graphs no longer require
+the environmental runtime or its retention/TM1637 protocol dependencies.
+
+`cargo xtask prove dht11 check` and `cargo xtask prove environment source` pass.
+Both `cargo xtask prove dht11 build-kernel` and `build-http` compile and convert
+the Cortex-M0+ diagnostic image to UF2. This establishes compilation and CPU
+contract compatibility, not physical execution. The historical branch-only
+shared MCU/compiler migration described above is absent from this checkout;
+this proof cleanup does not claim to have delivered that separate work.
+
 ## Proposed complete original-recording Source, 26 November 2026
 
 The selected Linux Source now preserves the complete latest original generation,
