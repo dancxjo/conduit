@@ -1,7 +1,9 @@
 //! Descriptive member presentation claim, never possession or route authority.
 //! Every owner use must recheck current admitted Part, latest credential,
 //! observed offer and actual admitted Lines. Construction authenticates nothing.
-use conduit_body::MembershipCredential;
+use conduit_body::{
+    MembershipCredential, PortableAdmissionReceipt, SPAWN_ADMISSION_RECEIPT_SCHEMA,
+};
 use conduit_core::{HostAdvertisement, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +26,20 @@ impl MemberPresentationBasis {
         };
         claim.validate()?;
         Ok(claim)
+    }
+
+    pub(crate) fn from_join_receipt(receipt: &PortableAdmissionReceipt) -> Result<Self, String> {
+        if receipt.schema != SPAWN_ADMISSION_RECEIPT_SCHEMA
+            || !receipt.membership_admitted
+            || receipt.plan_created
+            || receipt.play_created
+        {
+            return Err("native-mask-part-unavailable".into());
+        }
+        Self::new(
+            receipt.credential.clone(),
+            receipt.host_advertisement.clone(),
+        )
     }
 
     /// Recheck deserialized claims without cloning or allocating on success.
