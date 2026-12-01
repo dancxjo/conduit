@@ -78,12 +78,32 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+    read_reply(&mut stream, deadline)
+}
+
+fn read_reply(stream: &mut UnixStream, deadline: Instant) -> Result<Response, String> {
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
+    let mut drain_without_blocking = false;
     loop {
-        stream
-            .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+        let timeout = remaining(deadline)?;
+        if !drain_without_blocking {
+            match stream.set_read_timeout(Some(timeout)) {
+                Ok(()) => {}
+                Err(error)
+                    if cfg!(target_os = "macos")
+                        && error.kind() == std::io::ErrorKind::InvalidInput =>
+                {
+                    // Darwin can reject socket options after both halves close,
+                    // even when the owner's reply is still buffered.
+                    stream
+                        .set_nonblocking(true)
+                        .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+                    drain_without_blocking = true;
+                }
+                Err(_) => return Err(CONTROL_OUTCOME_UNKNOWN.into()),
+            }
+        }
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {
@@ -170,6 +190,7 @@ fn clear_token(request: &mut Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::durable_host_control::PROTOCOL;
     use std::{
         fs,
         os::unix::net::UnixListener,
@@ -281,6 +302,26 @@ mod tests {
             Err(code) if code == "local control request violates its finite bound")
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn local_control_reads_the_buffered_reply_after_both_halves_close() {
+        let (mut client, mut owner) = UnixStream::pair().unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let truth = serde_json::json!({"state": "retained"});
+        let response = Response::BodyTruth {
+            protocol: PROTOCOL,
+            truth: truth.clone(),
+        };
+        owner
+            .write_all(&serde_json::to_vec(&response).unwrap())
+            .unwrap();
+        drop(owner);
+
+        assert!(matches!(
+            read_reply(&mut client, Instant::now() + CONTROL_DEADLINE),
+            Ok(Response::BodyTruth { protocol: PROTOCOL, truth: received }) if received == truth
+        ));
     }
 
     #[test]

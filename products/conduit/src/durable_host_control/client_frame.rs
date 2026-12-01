@@ -8,6 +8,11 @@ pub(super) fn serve_client(
     runtime: &mut DurableHostRuntime,
     token: &[u8; 32],
 ) -> Result<(), String> {
+    // A polling listener can pass nonblocking mode to an accepted client.
+    // Each client uses the read and write timeouts below.
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| format!("set bounded local host control client mode: {error}"))?;
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(2)))
         .map_err(|error| format!("bound local host control read: {error}"))?;

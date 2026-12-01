@@ -104,6 +104,19 @@ async function hosted(id, directory) {
         digest(installation.product_executable) !== digest(binary)) {
       throw new Error('Installer must install the retained macOS executable without starting a Host');
     }
+    command(installation.product_executable, ['host', 'service', 'configure',
+      path.join(installer, 'macos-ambient.host.conduit'), '--image',
+      path.join(installer, 'macos-ambient.image.json'), '--state-dir', state],
+    { cwd: configuration.taskRoot });
+    const selected = JSON.parse(readFileSync(path.join(state, 'installation.json'), 'utf8'))
+      .selected_host_configuration?.host_image;
+    const implementations = selected?.payload?.implementations ?? [];
+    if (selected?.manifest?.source_identity !== configuration.snapshot.sourceCommit ||
+        !implementations.includes('std/resident-ambient-home@1') ||
+        !implementations.includes('std/patchbay-accept-interaction@1') ||
+        existsSync(path.join(state, 'runtime.json'))) {
+      throw new Error('The retained macOS installer must configure Ambient Home and Patchbay before Boot');
+    }
   } else {
     cargo('build', '--locked', '--release', '-p', 'conduit', '--bin', 'conduit');
     copyFile(cargoArtifact('release', name), binary);
