@@ -156,4 +156,5 @@ path = "src/bin/conduit-native-model-worker.rs"
 required-features = ["native-model-backing"]
 
 [build-dependencies]
+cc = "1"
 sha2 = "0.10"

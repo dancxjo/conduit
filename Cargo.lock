@@ -2730,6 +2730,7 @@ dependencies = [
  "async-trait",
  "bluer",
  "bytes",
+ "cc",
  "chrono",
  "chrono-tz",
  "conduit-ai",

@@ -26,8 +26,10 @@ pub struct NativeWorkerBudget {
 }
 impl NativeWorkerBudget {
     pub fn backing_bytes(self, input: u32, output: u32) -> Result<u32, WorkerFailure> {
-        if !cfg!(target_os = "linux")
-            || !(2 * 1024 * 1024..=16 * 1024 * 1024).contains(&self.requested_stack_bytes)
+        if !cfg!(any(
+            target_os = "linux",
+            all(target_os = "macos", target_arch = "aarch64")
+        )) || !(2 * 1024 * 1024..=16 * 1024 * 1024).contains(&self.requested_stack_bytes)
             || !self.requested_stack_bytes.is_multiple_of(4096)
             || self.maximum_stack_mapping_bytes < self.requested_stack_bytes
             || self.maximum_stack_mapping_bytes > self.requested_stack_bytes + 64 * 1024
@@ -454,7 +456,13 @@ fn stack_observation(charged: u32) -> Result<WorkerBackingObservation, WorkerFai
         })
     }
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "worker/macos_stack.rs"]
+mod macos_stack;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use macos_stack::stack_observation;
+
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 fn stack_observation(_: u32) -> Result<WorkerBackingObservation, WorkerFailure> {
     Err(WorkerFailure::Profile)
 }
