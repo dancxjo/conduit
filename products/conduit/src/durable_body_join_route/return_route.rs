@@ -239,9 +239,7 @@ pub(super) fn serve(
             schema,
             Some(component_selection::SCHEMA | refresh::REFRESH_SCHEMA)
         ) {
-            if refreshes >= MAX_FACE_REFRESHES {
-                break;
-            }
+            let allow_refresh = refreshes < MAX_FACE_REFRESHES;
             let gate = if schema == Some(refresh::REFRESH_SCHEMA) {
                 refresh::serve(
                     &mut line,
@@ -250,8 +248,9 @@ pub(super) fn serve(
                     &grant,
                     sequence,
                     document.map_err(|_| "native refresh frame unavailable")?,
+                    allow_refresh,
                 )?
-            } else {
+            } else if allow_refresh {
                 component_selection::serve(
                     &mut line,
                     listener,
@@ -260,6 +259,8 @@ pub(super) fn serve(
                     sequence,
                     document.map_err(|_| "native component frame unavailable")?,
                 )?
+            } else {
+                break;
             };
             match gate {
                 show_ack::ShowGate::Refreshed(next) => {
