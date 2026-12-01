@@ -23,6 +23,15 @@ pub(crate) const MAXIMUM_SERVICE_RUN_MILLIS: u64 = 900_000;
 // worker stack. This is one service worker per owned Body Play, never a pool.
 const SERVICE_DEADLINE_REQUEST: &str = "owner/service-deadline";
 const BODY_PLAY_STACK_BYTES: usize = 4 * 1024 * 1024;
+
+fn service_deadline_timer(until: Instant, control: RunControl) -> DeadlineTimer {
+    DeadlineTimer {
+        until,
+        stop_request: SERVICE_DEADLINE_REQUEST,
+        control,
+    }
+}
+
 enum RunReport {
     Reference(BodyRunReport),
     Image(ImageBodyRunReport),
@@ -67,6 +76,7 @@ impl Owner {
         root: &Path,
         maximum_millis: u64,
         authorize_startup_chime: bool,
+        renewals: u16,
     ) -> Result<RunWorker, String> {
         if !(1..=MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
             return Err("service run duration must be 1..900000 milliseconds".into());
@@ -75,6 +85,8 @@ impl Owner {
             return Err("Body already has a current proposal or Play".into());
         }
         self.ensure_execution_retained(root)?;
+        // Each admitted Play can produce a terminal receipt, including the final renewal.
+        state::require_execution_capacity_for(root, usize::from(renewals) + 1)?;
         let sources = super::super::retained_source::workset(root)?
             .ok_or("retained Source workset is unavailable for Body Play")?;
         if sources
@@ -107,7 +119,6 @@ impl Owner {
         // receives the sealed complete Body Plan, never parser contexts.
         drop(borrowed);
         self.persist(root)?;
-        state::require_execution_capacity(root)?;
         let proposed = self
             .session
             .realization()
@@ -142,10 +153,10 @@ impl Owner {
             .spawn(move || {
                 let mut host = host;
                 let mut output = BoundedOutput(Vec::with_capacity(32 * 1024));
-                let mut timer = DeadlineTimer {
-                    until: Instant::now() + Duration::from_millis(maximum_millis),
-                    control: worker_control.clone(),
-                };
+                let mut timer = service_deadline_timer(
+                    Instant::now() + Duration::from_millis(maximum_millis),
+                    worker_control.clone(),
+                );
                 let result = thread::scope(|scope| {
                     let (finished, receiver) = mpsc::sync_channel::<()>(1);
                     let deadline_control = worker_control.clone();

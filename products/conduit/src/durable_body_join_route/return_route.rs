@@ -14,7 +14,7 @@ mod member_leave;
 mod refresh;
 #[path = "return_route/show_ack.rs"]
 mod show_ack;
-use conduit_body::PortableAdmissionReceipt;
+use crate::durable_host::owner::MemberPresentationBasis;
 use conduit_face::{
     FaceInteraction, MaskShow, OwnerFaceSnapshotRequest, OwnerFaceSnapshotResponse,
     MAX_OWNER_FACE_RESPONSE_BYTES,
@@ -58,7 +58,7 @@ pub(super) struct Grant {
     #[serde(skip)]
     expires_at_millis: u64,
     #[serde(skip)]
-    receipt: PortableAdmissionReceipt,
+    member: MemberPresentationBasis,
     #[serde(skip)]
     mask: MaskSelection,
     #[serde(skip)]
@@ -68,14 +68,27 @@ pub(super) struct Grant {
 
 impl Grant {
     pub(super) fn issue(
-        receipt: &PortableAdmissionReceipt,
+        member: &MemberPresentationBasis,
         mask: MaskSelection,
     ) -> Result<Self, String> {
+        Self::issue_until(member, mask, None)
+    }
+
+    pub(super) fn issue_until(
+        member: &MemberPresentationBasis,
+        mask: MaskSelection,
+        encounter_expiry: Option<u64>,
+    ) -> Result<Self, String> {
         let now = current_time_millis()?;
-        let remaining = MAX_LIFETIME_MILLIS;
+        let remaining = encounter_expiry
+            .map_or(MAX_LIFETIME_MILLIS, |expiry| expiry.saturating_sub(now))
+            .min(MAX_LIFETIME_MILLIS);
+        if remaining == 0 {
+            return Err("member presentation encounter expired".into());
+        }
         let mut token = [0; 32];
         getrandom::fill(&mut token).map_err(|error| format!("native return entropy: {error}"))?;
-        let credential = &receipt.credential;
+        let credential = &member.credential;
         Ok(Self {
             schema: GRANT_SCHEMA,
             token,
@@ -87,7 +100,7 @@ impl Grant {
             remaining_millis: remaining as u32,
             maximum_actions: MAX_ACTIONS,
             expires_at_millis: now + remaining,
-            receipt: receipt.clone(),
+            member: member.clone(),
             mask,
             spoken_selection: None,
         })
@@ -114,7 +127,7 @@ impl Grant {
         {
             return Err("native return replacement expired or sequence invalid".into());
         }
-        let mut grant = Self::issue(&self.receipt, self.mask)?;
+        let mut grant = Self::issue(&self.member, self.mask)?;
         grant.spoken_selection = self.spoken_selection.clone();
         grant.expires_at_millis = self.expires_at_millis;
         grant.remaining_millis = self
@@ -226,9 +239,7 @@ pub(super) fn serve(
             schema,
             Some(component_selection::SCHEMA | refresh::REFRESH_SCHEMA)
         ) {
-            if refreshes >= MAX_FACE_REFRESHES {
-                break;
-            }
+            let allow_refresh = refreshes < MAX_FACE_REFRESHES;
             let gate = if schema == Some(refresh::REFRESH_SCHEMA) {
                 refresh::serve(
                     &mut line,
@@ -237,8 +248,9 @@ pub(super) fn serve(
                     &grant,
                     sequence,
                     document.map_err(|_| "native refresh frame unavailable")?,
+                    allow_refresh,
                 )?
-            } else {
+            } else if allow_refresh {
                 component_selection::serve(
                     &mut line,
                     listener,
@@ -247,6 +259,8 @@ pub(super) fn serve(
                     sequence,
                     document.map_err(|_| "native component frame unavailable")?,
                 )?
+            } else {
+                break;
             };
             match gate {
                 show_ack::ShowGate::Refreshed(next) => {
@@ -310,7 +324,7 @@ pub(super) fn serve(
         );
         let profile =
             conduit_conduitos_mask_offer::NativeMaskStorageProfile::owner_document_profile(
-                &grant.receipt.host_advertisement,
+                &grant.member.host_advertisement,
             );
         super::response_document::send_for_profile(
             &mut line,

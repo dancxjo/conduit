@@ -37,6 +37,7 @@ pub(super) fn serve(
     old: &Grant,
     next_sequence: u8,
     document: serde_json::Value,
+    allow_refresh: bool,
 ) -> Result<show_ack::ShowGate, String> {
     let mut request: Refresh = serde_json::from_value(document)
         .map_err(|error| format!("decode native Face refresh: {error}"))?;
@@ -50,6 +51,21 @@ pub(super) fn serve(
         return Err("native Face refresh grant or basis invalid".into());
     }
     line.complete_bounded_input();
+    if !allow_refresh {
+        send_response(
+            line,
+            old,
+            &RefreshResponse {
+                schema: REFRESH_RESPONSE_SCHEMA,
+                face: OwnerFaceSnapshotResponse::Refused {
+                    schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
+                    code: "face-refresh-capacity-exhausted".into(),
+                },
+                grant: None,
+            },
+        )?;
+        return Ok(show_ack::ShowGate::Stopped);
+    }
     // Refresh always returns a full exact Face. A delta/Unchanged response
     // would leave the guest holding a Show from an earlier revision.
     request.request.last_seen_revision = None;
@@ -116,16 +132,28 @@ pub(super) fn serve(
         face,
         grant: next.clone(),
     };
+    send_response(line, old, &response)?;
+    Ok(match next {
+        Some(grant) => show_ack::ShowGate::Refreshed(Box::new(grant)),
+        None => show_ack::ShowGate::Stopped,
+    })
+}
+
+fn send_response(
+    line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine,
+    old: &Grant,
+    response: &RefreshResponse,
+) -> Result<(), String> {
     let hosted = old.mask == MaskSelection::Terminal;
     let profile = conduit_conduitos_mask_offer::NativeMaskStorageProfile::owner_document_profile(
-        &old.receipt.host_advertisement,
+        &old.member.host_advertisement,
     );
     let maximum = if hosted {
         super::super::response_document::MAX_HOSTED_OWNER_DOCUMENT_BYTES
     } else {
         profile.owner_document_bytes()
     };
-    if serde_json::to_vec(&response)
+    if serde_json::to_vec(response)
         .map_err(|error| format!("encode native Face refresh: {error}"))?
         .len()
         > maximum
@@ -133,12 +161,9 @@ pub(super) fn serve(
         return Err("native Face refresh response pressure".into());
     }
     if hosted {
-        super::super::response_document::send_hosted(line, &response)?;
+        super::super::response_document::send_hosted(line, response)?;
     } else {
-        super::super::response_document::send_for_profile(line, &response, profile)?;
+        super::super::response_document::send_for_profile(line, response, profile)?;
     }
-    Ok(match next {
-        Some(grant) => show_ack::ShowGate::Refreshed(Box::new(grant)),
-        None => show_ack::ShowGate::Stopped,
-    })
+    Ok(())
 }

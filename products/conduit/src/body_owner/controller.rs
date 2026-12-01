@@ -48,6 +48,8 @@ mod birth;
 mod clock_interval;
 #[path = "direct_spoken_route.rs"]
 mod direct_spoken_route;
+#[path = "member_carrier.rs"]
+mod member_carrier;
 #[path = "member_leave.rs"]
 mod member_leave;
 #[path = "member_return.rs"]
@@ -225,6 +227,7 @@ pub(crate) struct Owner {
     pending_browser: Option<participants::BrowserWindow>,
     pending_native_mask: Option<native_mask_route::NativeMaskRoute>,
     pending_member_return: Option<member_return::PendingMemberReturn>,
+    member_carrier: Option<Box<member_carrier::MemberCarrierCustody>>,
     invited_mask_offers: BTreeMap<conduit_core::HostId, native_mask_route::InvitedMaskOffer>,
     member_carrier_identity: Option<conduit_std_host::body_execution::StartupOwnerIdentity>,
     attached_terminal_route: Option<conduit_face::LocalOwnerMaskRouteSeal>,
@@ -346,6 +349,7 @@ impl Owner {
             pending_browser: None,
             pending_native_mask: None,
             pending_member_return: None,
+            member_carrier: None,
             invited_mask_offers: BTreeMap::new(),
             member_carrier_identity: None,
             attached_terminal_route: None,
@@ -385,6 +389,7 @@ impl Owner {
             pending_browser: None,
             pending_native_mask: None,
             pending_member_return: None,
+            member_carrier: None,
             invited_mask_offers: BTreeMap::new(),
             member_carrier_identity: None,
             attached_terminal_route: None,
@@ -526,6 +531,7 @@ impl Owner {
         let control = RunControl::default();
         let mut timer = DeadlineTimer {
             until: Instant::now() + Duration::from_millis(maximum_millis),
+            stop_request: "owner/run-deadline",
             control: control.clone(),
         };
         let mut output = BoundedOutput(Vec::with_capacity(32 * 1024));
@@ -615,6 +621,7 @@ impl Write for BoundedOutput {
 }
 struct DeadlineTimer {
     until: Instant,
+    stop_request: &'static str,
     control: RunControl,
 }
 impl TimerAdapter for DeadlineTimer {
@@ -628,7 +635,7 @@ impl TimerAdapter for DeadlineTimer {
         }
         if Instant::now() >= self.until {
             let _ = self.control.request_stop(
-                RunControlRequestId::new("owner/run-deadline").expect("bounded request"),
+                RunControlRequestId::new(self.stop_request).expect("bounded request"),
             );
         }
     }

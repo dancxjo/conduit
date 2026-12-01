@@ -39,7 +39,7 @@ pub(super) fn serve(
         BrowserComponentRecipe::Grouped => conduit_face::TodoComponentRecipe::Grouped,
         BrowserComponentRecipe::RequiredItem => conduit_face::TodoComponentRecipe::RequiredItem,
         BrowserComponentRecipe::PatchbayNodes => {
-            return Err("native-component-recipe-unsupported".into())
+            return Err("native-component-recipe-unsupported".into());
         }
     };
     // The serialized owner validates the acknowledged old Show before replacing
@@ -47,7 +47,7 @@ pub(super) fn serve(
     // the guest still has to render and acknowledge the replacement Show.
     crate::durable_host_control::select_native_component_mask(
         state_dir,
-        old.receipt.clone(),
+        old.member.clone(),
         selection.request.clone(),
         selection.show,
         selection.look,
@@ -63,5 +63,6 @@ pub(super) fn serve(
             "schema": refresh::REFRESH_SCHEMA, "token": selection.token,
             "sequence": 0, "request": selection.request,
         }),
+        true,
     )
 }

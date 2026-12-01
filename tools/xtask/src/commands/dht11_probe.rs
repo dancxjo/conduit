@@ -1,12 +1,22 @@
 //! Focused environmental Body specification, Mask and physical diagnostic proof.
 #[path = "environment_appliance.rs"]
 mod environment_appliance;
+#[path = "environment_body_residence.rs"]
+mod environment_body_residence;
+#[path = "environment_catalogue_runtime.rs"]
+mod environment_catalogue_runtime;
+#[path = "environment_catalogue_source.rs"]
+mod environment_catalogue_source;
 #[path = "environment_face_publication.rs"]
 mod environment_face_publication;
 #[path = "environment_history.rs"]
 mod environment_history;
+#[path = "environment_http.rs"]
+mod environment_http;
 #[path = "environment_output.rs"]
 mod environment_output;
+#[path = "environment_snapshot.rs"]
+mod environment_snapshot;
 #[path = "environment_source.rs"]
 mod environment_source;
 use std::{error::Error, path::Path, process::Command};
@@ -26,6 +36,18 @@ pub fn dispatch(arguments: &[String]) -> Option<Result<(), Box<dyn Error>>> {
 
 fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let root = crate::workspace::workspace_root()?;
+    if arguments == ["catalogue-runtime"] {
+        return environment_catalogue_runtime::prove(&root);
+    }
+    if arguments == ["catalogue-source"] {
+        return environment_catalogue_source::prove(&root);
+    }
+    if arguments == ["body-residence-expression"] {
+        return environment_body_residence::expression(&root);
+    }
+    if arguments == ["body-residence-layout"] {
+        return environment_body_residence::layout(&root);
+    }
     if arguments == ["appliance"] {
         return environment_appliance::prove(&root);
     }
@@ -37,6 +59,9 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     }
     if arguments == ["source"] {
         return environment_source::prove(&root);
+    }
+    if arguments == ["history-selected-snapshot"] {
+        return environment_snapshot::prove(&root);
     }
     if let Some(result) = environment_history::dispatch(&root, arguments) {
         return result;
@@ -50,8 +75,9 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
                     "--locked",
                     "--manifest-path",
                     "mechanisms/devices/dht11/Cargo.toml",
-                    "--test",
-                    "observation_forms",
+                    "--features",
+                    "recording",
+                    "--all-targets",
                 ])
                 .env(
                     "CARGO_TARGET_DIR",
@@ -83,18 +109,8 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
                 ),
         );
     }
-    if arguments == ["http"] {
-        return execute(
-            Command::new("cargo")
-                .current_dir(&root)
-                .args([
-                    "test",
-                    "--locked",
-                    "--manifest-path",
-                    "bodies/environment/http/Cargo.toml",
-                ])
-                .env("CARGO_TARGET_DIR", root.join("target")),
-        );
+    if let Some(result) = environment_http::dispatch(&root, arguments) {
+        return result;
     }
     if arguments == ["display-esp32"] {
         let package = root.join("targets/esp32/proof/tm1637");

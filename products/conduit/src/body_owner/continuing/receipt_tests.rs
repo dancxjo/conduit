@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn local_persistence_retains_exact_negative_chime_receipt_beside_global_terminal() {
     let (root, mut owner) = super::super::service_workset_tests::fixture();
-    let mut worker = owner.start_service_run(&root, 5000, false).unwrap();
+    let mut worker = owner.start_service_run(&root, 5000, false, 0).unwrap();
     let WorkerMode::Local(local) = &mut worker.mode else {
         panic!("local worker fixture")
     };
@@ -62,7 +62,7 @@ fn local_persistence_retains_exact_negative_chime_receipt_beside_global_terminal
 #[test]
 fn local_worker_persists_the_stop_it_consumed() {
     let (root, mut owner) = super::super::service_workset_tests::fixture();
-    let mut worker = owner.start_service_run(&root, 5_000, false).unwrap();
+    let mut worker = owner.start_service_run(&root, 5_000, false, 0).unwrap();
     let WorkerMode::Local(local) = &mut worker.mode else {
         panic!("local worker fixture")
     };
@@ -87,7 +87,7 @@ fn local_worker_persists_the_stop_it_consumed() {
 #[test]
 fn local_worker_persists_an_elapsed_deadline_separately_from_lull() {
     let (root, mut owner) = super::super::service_workset_tests::fixture();
-    let mut worker = owner.start_service_run(&root, 100, false).unwrap();
+    let mut worker = owner.start_service_run(&root, 100, false, 0).unwrap();
     let WorkerMode::Local(local) = &worker.mode else {
         panic!("local worker fixture")
     };
@@ -102,6 +102,38 @@ fn local_worker_persists_an_elapsed_deadline_separately_from_lull() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    while !worker.progress(&mut owner, &root).unwrap() {
+        assert!(Instant::now() < deadline, "expired worker must terminate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let retained = state::execution(&root).unwrap().unwrap();
+    assert!(worker.retained_clean_deadline());
+    assert_eq!(
+        retained["accepted_stop_request_id"],
+        "owner/service-deadline"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_worker_retains_a_renewable_timer_adapter_deadline() {
+    use conduit_std_host::TimerAdapter;
+
+    let (root, mut owner) = super::super::service_workset_tests::fixture();
+    let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
+    let WorkerMode::Local(local) = &worker.mode else {
+        panic!("local worker fixture");
+    };
+
+    // The fixture can finish as soon as the owner acknowledges Started.
+    // Trigger the adapter before progress can send that acknowledgment.
+    assert!(!local.control.stop_requested());
+    let mut timer = service_deadline_timer(Instant::now(), local.control.clone());
+    timer.wait(Duration::ZERO);
+    assert!(local.control.stop_requested());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
     while !worker.progress(&mut owner, &root).unwrap() {
         assert!(Instant::now() < deadline, "expired worker must terminate");
         std::thread::sleep(Duration::from_millis(5));

@@ -1,0 +1,122 @@
+use super::*;
+use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
+use conduit_face::{
+    Face, FaceBasis, FaceContributionBasis, FacePropertyValue, FaceUtteranceProvenance,
+};
+
+#[test]
+fn ambient_clock_and_wallpaper_refresh_silently() {
+    let zone = "America/Los_Angeles";
+    let mut home = PreparedAmbientHomeObservation::prepare(
+        zone,
+        "127.0.0.1:80".parse().unwrap(),
+        fixture_deck(),
+    )
+    .unwrap();
+    let mut clock = PreparedAmbientClockWire::prepare(zone, "Weather unavailable").unwrap();
+    let faces = conduit_semantic_catalog::PreparedAmbientFaces::prepare().unwrap();
+    let basis = FaceContributionBasis {
+        checked_plot_id: "checked/test-ambient".into(),
+        plan_id: "plan/test-ambient".into(),
+        active_play_id: "play/test-ambient".into(),
+        required_interaction_context: None,
+    };
+    let mut observe = |revision, now| {
+        let sample = clock.encode(now).unwrap();
+        home.clock_bytes[..sample.len()].copy_from_slice(sample);
+        let bytes = home.compose(sample.len()).unwrap();
+        let fragment = faces
+            .home_canonical_observation(basis.clone(), bytes)
+            .unwrap();
+        Face::new_with_semantics(
+            revision,
+            FaceBasis {
+                body_id: None,
+                wake_id: None,
+                source_document_id: Some("source/test-ambient".into()),
+                checked_plot_id: Some(basis.checked_plot_id.clone()),
+                expanded_plot_id: Some("expanded/test-ambient".into()),
+                plan_id: Some(basis.plan_id.clone()),
+                active_play_id: Some(basis.active_play_id.clone()),
+                sign_ids: Vec::new(),
+            },
+            fragment.subjects,
+            fragment.relationships,
+            fragment.properties,
+            fragment.text,
+            fragment.actions,
+            fragment.disclosures,
+        )
+        .and_then(|face| face.with_composition(fragment.composition))
+        .unwrap()
+    };
+    let initial = observe(1, 100_000);
+    let show = available_mask_show(&initial);
+    let mut reader = SpokenFaceSession::new(initial.clone(), show.clone()).unwrap();
+    reader
+        .command(&initial, &show, ReaderCommand::ReadAll, 1)
+        .unwrap();
+    let original = reader.take_text_readout().unwrap().unwrap().clauses;
+    let wallpaper = |face: &Face| {
+        face.properties
+            .iter()
+            .find_map(|property| match &property.value {
+                FacePropertyValue::Content(bytes) => Some(bytes.clone()),
+                _ => None,
+            })
+            .expect("Ambient Face must retain its wallpaper resource")
+    };
+    let original_wallpaper = wallpaper(&initial);
+    let wallpaper_subject = initial
+        .properties
+        .iter()
+        .find(|property| matches!(property.value, FacePropertyValue::Content(_)))
+        .expect("Ambient wallpaper has a discoverable Subject")
+        .subject
+        .clone();
+    let mut focused_face = initial.clone();
+    let mut focused_show = show;
+
+    for (revision, time) in [(2, 160_000), (3, 400_000)] {
+        reader
+            .command(
+                &focused_face,
+                &focused_show,
+                ReaderCommand::FocusSubject(wallpaper_subject.clone()),
+                revision * 2,
+            )
+            .unwrap();
+        assert!(reader.take_text_readout().unwrap().is_some());
+        let updated = observe(revision, time);
+        assert_eq!(initial.subjects, updated.subjects);
+        assert_eq!(wallpaper(&updated) == original_wallpaper, revision == 2);
+        let show = available_mask_show(&updated);
+        reader
+            .refresh_silently(updated.clone(), show.clone())
+            .unwrap();
+        assert!(reader.next_segment().unwrap().is_none());
+        assert!(reader.take_text_readout().unwrap().is_none());
+        assert!(matches!(
+            &reader.focused_clause().provenance,
+            FaceUtteranceProvenance::Subject(subject) if subject.identity() == &wallpaper_subject
+        ));
+        reader
+            .command(&updated, &show, ReaderCommand::ReadAll, revision * 2 + 1)
+            .unwrap();
+        let readout = reader.take_text_readout().unwrap().unwrap().clauses;
+        assert_ne!(readout, original);
+        let readout = readout.join(" ");
+        assert!(readout.contains(zone));
+        let time = updated
+            .properties
+            .iter()
+            .find_map(|property| match &property.value {
+                FacePropertyValue::Text(time) if property.name == "local-time" => Some(time),
+                _ => None,
+            })
+            .expect("Ambient Face must retain its local time");
+        assert!(readout.contains(time));
+        focused_face = updated;
+        focused_show = show;
+    }
+}

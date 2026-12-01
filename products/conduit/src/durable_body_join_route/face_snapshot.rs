@@ -1,15 +1,23 @@
 //! One owner Face on the admitted native carrier, with an optional sealed return.
 
 use super::*;
+use crate::durable_host::owner::MemberPresentationBasis;
 
 pub(super) fn serve_optional_face_snapshot(
     line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine,
     listener: &SecureWebSocketListener,
     state_dir: &Path,
-    receipt: &PortableAdmissionReceipt,
+    member: &MemberPresentationBasis,
+    encounter_expiry: Option<u64>,
 ) -> Result<Option<return_route::Grant>, String> {
     use std::io::ErrorKind;
-    line.set_read_timeout(Some(Duration::from_secs(15)))
+    let left = encounter_expiry.map_or(Ok(15_000), |expiry| {
+        Ok::<_, String>(expiry.saturating_sub(current_time_millis()?).min(15_000))
+    })?;
+    if left == 0 {
+        return Err("member presentation encounter expired".into());
+    }
+    line.set_read_timeout(Some(Duration::from_millis(left)))
         .map_err(|error| format!("set owner Face deadline: {error:?}"))?;
     let mut bytes = vec![0; MAX_OWNER_FACE_RESPONSE_BYTES];
     let length = match line.receive_binary(&mut bytes) {
@@ -26,7 +34,7 @@ pub(super) fn serve_optional_face_snapshot(
         Err(error) => return Err(format!("receive owner Face request: {error:?}")),
     };
     let (request, return_requested, mask) = return_route::decode_face_request(&bytes[..length])?;
-    let credential = &receipt.credential;
+    let credential = &member.credential;
     if !request.has_exact_basis()
         || request.credential_id != credential.credential_id.as_str()
         || request.body_id != credential.body_id
@@ -57,7 +65,11 @@ pub(super) fn serve_optional_face_snapshot(
         && matches!(&response, OwnerFaceSnapshotResponse::Snapshot { face, .. }
             if mask == return_route::MaskSelection::Terminal || crate::durable_host_control::has_native_return_route_intent(face))
     {
-        Some(return_route::Grant::issue(receipt, mask)?)
+        Some(return_route::Grant::issue_until(
+            member,
+            mask,
+            encounter_expiry,
+        )?)
     } else {
         None
     };
@@ -94,7 +106,7 @@ pub(super) fn serve_optional_face_snapshot(
         line,
         &response,
         conduit_conduitos_mask_offer::NativeMaskStorageProfile::owner_document_profile(
-            &receipt.host_advertisement,
+            &member.host_advertisement,
         ),
     )?;
     if let Some(grant) = &grant {

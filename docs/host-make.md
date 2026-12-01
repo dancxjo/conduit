@@ -268,6 +268,27 @@ cargo xtask make body prove-installed-patchbay --bundle /path/to/install-bundle 
   --handbook /path/to/site/handbook --output target/installed-patchbay-proof
 ```
 
+### Ambient Home and Patchbay on installed macOS ARM64
+
+When the macOS release includes `macos-ambient.host.conduit` and its matching
+IMAGE, use a fresh state directory from the extracted bundle.
+
+```sh
+sh ./install-macos-aarch64.sh --state-dir "$PWD/host-state" --no-start
+./conduit-macos-aarch64 host service configure macos-ambient.host.conduit \
+  --image macos-ambient.image.json --state-dir "$PWD/host-state"
+./conduit-macos-aarch64 host service run --state-dir "$PWD/host-state"
+```
+
+In another terminal, run `./conduit-macos-aarch64 body birth --screen-free
+--state-dir "$PWD/host-state"` and select Ambient Home and Patchbay. This profile
+uses Pacific civil time, admits a loopback weather provider, and disables photo
+acquisition. Absent weather is shown as unavailable.
+
+The same `prove-installed-patchbay` command accepts this bundle on macOS ARM64.
+It restarts the installed foreground service process and checks Body, Host and
+Boot identities. LaunchAgent activation and restart require separate proof.
+
 ## Exact identities
 
 The following identities never substitute for one another:
