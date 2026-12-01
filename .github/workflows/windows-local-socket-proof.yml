@@ -127,6 +127,7 @@ jobs:
           use std::{
               io::{self, Read, Write},
               net::Shutdown,
+              process::Command,
               time::Duration,
           };
 
@@ -145,19 +146,36 @@ jobs:
 
           fn main() -> io::Result<()> {
               let root = std::env::current_dir()?;
+              if let Some(mode) = std::env::args().nth(1) {
+                  match mode.as_str() {
+                      "expect-owned" => {
+                          assert!(owner_lock::acquire(&root).is_err());
+                          assert!(owner_lock::body(&root).is_err());
+                      }
+                      "expect-released" => {
+                          let _host = owner_lock::acquire(&root).map_err(io::Error::other)?;
+                          let _body = owner_lock::body(&root).map_err(io::Error::other)?;
+                      }
+                      _ => return Err(io::Error::other("unexpected lock probe mode")),
+                  }
+                  return Ok(());
+              }
+              let executable = std::env::current_exe()?;
               let host = owner_lock::acquire(&root).map_err(io::Error::other)?;
               let body = owner_lock::body(&root).map_err(io::Error::other)?;
               assert!(owner_lock::acquire(&root).is_err());
               assert!(owner_lock::body(&root).is_err());
+              assert!(Command::new(&executable).arg("expect-owned").status()?.success());
               drop(body);
               drop(host);
+              assert!(Command::new(&executable).arg("expect-released").status()?.success());
               let successor_host = owner_lock::acquire(&root).map_err(io::Error::other)?;
               let successor_body = owner_lock::body(&root).map_err(io::Error::other)?;
               assert!(owner_lock::acquire(&root).is_err());
               assert!(owner_lock::body(&root).is_err());
               drop(successor_body);
               drop(successor_host);
-              println!("Installed owner lock excluded concurrent owners and admitted a successor.");
+              println!("Installed owner lock excluded competing processes and admitted a successor process.");
 
               let path = root.join("control.sock");
               let address = SockAddr::unix(&path)?;
