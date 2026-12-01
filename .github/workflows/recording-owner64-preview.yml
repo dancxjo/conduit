@@ -25,7 +25,7 @@ jobs:
           node-version: 22
       - name: Build the checked Handbook and exercise the recording owner
         run: |
-          test "$(git rev-parse HEAD)" = ae2895b68f0be03e761658102c01ec917a4e0c97
+          test "$(git rev-parse HEAD)" = 8eced6e37c23f98f98be3497e5f969f094a2ed68
           cargo xtask ci pipeline setup browser
           cargo xtask make host release --platform browser --output target/recording-browser-release
           cargo xtask make host release-catalog --root target/recording-browser-release --generation 1
