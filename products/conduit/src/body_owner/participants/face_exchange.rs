@@ -31,7 +31,7 @@ pub(super) fn send_response(socket: &mut transport::Socket, frame: &Out) -> Resu
             serde_json::to_vec(response)
                 .map_err(|e| format!("encode owner Mask route: {e}"))?
                 .len()
-                <= MAX_OWNER_FACE_RESPONSE_BYTES
+                <= conduit_face::MAX_OWNER_FACE_RESPONSE_BYTES
         }
     };
     if fits {
