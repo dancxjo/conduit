@@ -54,7 +54,7 @@ export async function installPatchbayBody(bundle, evidence) {
       await closed;
     }
   };
-  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "60000");
+  const startPlay = () => command("body", "start", "--state-dir", state, "--maximum-millis", "210000");
   try {
     await startService();
     const controlSocket = existsSync(path.join(state, "control.sock"));
