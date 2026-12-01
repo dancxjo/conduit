@@ -58,25 +58,6 @@ jobs:
             $listener = New-LocalSocket
             $listener.Bind($endpoint)
             $listener.Listen(1)
-            $socketFile = [IO.FileInfo]::new($path)
-            $originalAcl = [IO.FileSystemAclExtensions]::GetAccessControl($socketFile)
-            $deniedAcl = [IO.FileSystemAclExtensions]::GetAccessControl($socketFile)
-            $deniedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-              $sid, 'Write', 'Deny'))
-            $denied = New-LocalSocket
-            try {
-              [IO.FileSystemAclExtensions]::SetAccessControl($socketFile, $deniedAcl)
-              try {
-                $denied.Connect($endpoint)
-                throw 'Socket accepted a principal with write access denied'
-              } catch [System.Net.Sockets.SocketException] {
-                if ($_.Exception.SocketErrorCode -ne 'AccessDenied') { throw }
-              }
-            } finally {
-              $denied.Dispose()
-              [IO.FileSystemAclExtensions]::SetAccessControl($socketFile, $originalAcl)
-            }
-            Write-Output 'Filesystem permissions denied socket connection and constrained token inheritance.'
             $client = New-LocalSocket
             $client.Connect($endpoint)
             $request = [Text.Encoding]::UTF8.GetBytes('{"kind":"fixture-request"}')
@@ -91,6 +72,26 @@ jobs:
             $owner.Shutdown('Send')
             if ((Read-Frame $client) -cne '{"kind":"fixture-response"}') { throw 'Response mismatch' }
             Write-Output 'Windows pathname AF_UNIX preserves request EOF and the response half.'
+
+            # Restrict the same endpoint only after verifying owner access.
+            # The fixture is retired immediately after the denied connection.
+            $socketFile = [IO.FileInfo]::new($path)
+            $deniedAcl = [IO.FileSystemAclExtensions]::GetAccessControl($socketFile)
+            $deniedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $sid, 'Write', 'Deny'))
+            [IO.FileSystemAclExtensions]::SetAccessControl($socketFile, $deniedAcl)
+            $denied = New-LocalSocket
+            try {
+              try {
+                $denied.Connect($endpoint)
+                throw 'Socket accepted a principal with write access denied'
+              } catch [System.Net.Sockets.SocketException] {
+                if ($_.Exception.SocketErrorCode -ne 'AccessDenied') { throw }
+              }
+            } finally {
+              $denied.Dispose()
+            }
+            Write-Output 'Filesystem permissions denied socket connection and constrained token inheritance.'
           } finally {
             if ($null -ne $owner) { $owner.Dispose() }
             if ($null -ne $client) { $client.Dispose() }
