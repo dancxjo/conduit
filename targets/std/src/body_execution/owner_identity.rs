@@ -104,7 +104,7 @@ impl StartupOwnerIdentity {
             || !bounded_id(challenge.line_id.as_str())
             || !matches_hex_id(
                 challenge.session_id.as_str(),
-                "member-carrier/",
+                "member-carrier/sha256:",
                 &Sha256::digest(challenge.nonce).into(),
             )
             || challenge.nonce == [0; 32]
