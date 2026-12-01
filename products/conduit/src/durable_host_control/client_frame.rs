@@ -41,11 +41,17 @@ pub(super) fn serve_client(
     } else if first[0] == speech_route::MAGIC[0] {
         speech_route::serve(stream, runtime, token, first[0])?;
     } else {
-        let mut request = std::io::Cursor::new(first).chain(&mut *stream);
+        let start = std::time::Instant::now();
+        let limit = (MAXIMUM_LOCAL_CONTROL_FRAME_BYTES + 1) as u64;
+        let mut request = std::io::Cursor::new(first).chain(&mut *stream).take(limit);
         let response = match read_frame(&mut request) {
             Ok(request) => handle(request, token, runtime),
             Err(error) => {
-                eprintln!("local control request refused: {error}");
+                eprintln!(
+                    "local control request refused after {} ms and {} bytes: {error}",
+                    start.elapsed().as_millis(),
+                    limit - request.limit()
+                );
                 refused("invalid-local-control-frame")
             }
         };
