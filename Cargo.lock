@@ -2810,9 +2810,9 @@ dependencies = [
  "uuid",
  "wasmi",
  "wat",
- "windows-sys 0.61.2",
  "webrtc",
  "webrtc-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
