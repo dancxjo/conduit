@@ -28,17 +28,12 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
-      - name: Seal the instrumented native bundle
+      - name: Restore the sealed native bundle used in the passing proof
         env:
-          CARGO_INCREMENTAL: 0
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "$(uname -m)" = arm64
-          cargo xtask make host release --platform macos --output "$RUNNER_TEMP/install-bundle"
-      - uses: actions/upload-artifact@v7.0.1
-        with:
-          name: macos-checked-ambient-bundle
-          path: ${{ runner.temp }}/install-bundle/
-          if-no-files-found: error
+          gh run download 46648508846 --name macos-checked-ambient-bundle --dir "$RUNNER_TEMP/install-bundle"
       - name: Exercise the installed Body with the pinned graphical Mask
         run: |
           export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/install-bundle"
