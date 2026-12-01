@@ -124,7 +124,7 @@ fn package_catalog() -> PackageCatalogContribution {
             }
             prerequisites.sort();
             prerequisites.dedup();
-            let targets = if matches!(
+            let mut targets = if matches!(
                 implementation.as_str(),
                 conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
                     | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
@@ -140,6 +140,13 @@ fn package_catalog() -> PackageCatalogContribution {
             } else {
                 vec!["std/*/*".into()]
             };
+            if matches!(
+                implementation.as_str(),
+                conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
+                    | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
+            ) {
+                targets.push(HOSTED_MACOS_AARCH64_TARGET_ID.into());
+            }
             (
                 implementation,
                 ImplementationMetadata {
@@ -340,6 +347,30 @@ mod tests {
             assert!(!target.label.to_lowercase().contains("workstation"));
             assert!(!target.label.to_lowercase().contains("server"));
         }
+    }
+
+    #[test]
+    fn checked_macos_profile_selects_bounded_ambient_home() {
+        use conduit_host_make::{
+            check_host_configuration, parse_host_configuration_conduit, MakeCatalog, MakePackageSet,
+        };
+
+        let packages = MakePackageSet::compose(&[&HostedMakePackage]).unwrap();
+        let catalog = MakeCatalog::canonical().with_packages(&packages);
+        let source = include_str!("../../profiles/macos-ambient.host.conduit");
+        let checked = check_host_configuration(
+            parse_host_configuration_conduit(source).unwrap(),
+            &catalog,
+            &packages,
+        )
+        .unwrap();
+        assert_eq!(
+            checked.profile().target.key(),
+            HOSTED_MACOS_AARCH64_TARGET_ID
+        );
+        assert!(checked.resolved_bases().iter().any(|(_, implementation)| {
+            implementation == conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
+        }));
     }
 
     #[test]
