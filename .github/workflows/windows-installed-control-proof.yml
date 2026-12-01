@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: dbe85ab3e835af3f3fc59fd6327284f9cefed5e5
+          ref: 2d907f1bf3fbf8aae9e2f74051bcc891afeb6c7c
           persist-credentials: false
       - name: Seal and restart the installed Windows Host
         shell: pwsh
@@ -40,7 +40,7 @@ jobs:
           $source = (git rev-parse HEAD).Trim()
           $locationPushed = $false
           try {
-            cargo xtask host release --platform windows --output $release --source-identity $source
+            cargo xtask make host release --platform windows --output $release --source-identity $source
             if ($LASTEXITCODE -ne 0) { throw 'Windows release sealing failed' }
             Push-Location $root.FullName
             $locationPushed = $true
