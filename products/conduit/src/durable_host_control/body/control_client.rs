@@ -190,6 +190,7 @@ fn clear_token(request: &mut Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::durable_host_control::PROTOCOL;
     use std::{
         fs,
         os::unix::net::UnixListener,
