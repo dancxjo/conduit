@@ -121,7 +121,7 @@ impl Browser64Proof {
         assert_eq!(face.basis.body_id.as_ref(), Some(&request.body_id));
         assert!(owner.browser_face_response_bytes(&request, &face).is_some());
         let raw = serde_json::to_vec(&face).unwrap();
-        assert!(raw.len() > MAX_OWNER_FACE_RESPONSE_BYTES);
+        assert!(raw.len() > conduit_face::MAX_OWNER_FACE_RESPONSE_BYTES);
         let mut foreign = request.clone();
         foreign.boot_id = "boot/foreign".into();
         assert!(owner.browser_face_response_bytes(&foreign, &face).is_none());
