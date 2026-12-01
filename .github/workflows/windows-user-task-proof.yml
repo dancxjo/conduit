@@ -70,3 +70,36 @@ jobs:
             }
             Remove-Item -LiteralPath $root.FullName -Recurse
           }
+      - name: Verify owner-only ACL at directory creation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $parent = [IO.Directory]::CreateTempSubdirectory('conduit-state-')
+          try {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $path = Join-Path $parent.FullName 'state'
+            $security = [Security.AccessControl.DirectorySecurity]::new()
+            $security.SetOwner($sid)
+            $security.SetAccessRuleProtection($true, $false)
+            $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            $directory = [IO.DirectoryInfo]::new($path)
+            [IO.FileSystemAclExtensions]::Create($directory, $security)
+            $actual = [IO.FileSystemAclExtensions]::GetAccessControl($directory)
+            $rules = $actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            if (-not $actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid -or
+                $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $sid -or $rules[0].IsInherited) {
+              throw 'State directory was not born with the protected owner-only ACL'
+            }
+            $token = Join-Path $path 'token'
+            [IO.File]::WriteAllBytes($token, [byte[]]::new(32))
+            $tokenInfo = [IO.FileInfo]::new($token)
+            $tokenRules = [IO.FileSystemAclExtensions]::GetAccessControl($tokenInfo).
+              GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            if ($tokenRules.Count -ne 1 -or $tokenRules[0].IdentityReference -ne $sid -or -not $tokenRules[0].IsInherited) {
+              throw 'A new token did not inherit the owner-only ACL'
+            }
+            Write-Output 'The state directory was created with its owner-only ACL, and its token inherited that ACL.'
+          } finally {
+            $parent.Delete($true)
+          }
