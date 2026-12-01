@@ -748,6 +748,9 @@ fn verify_release_file(root: &Path, file: &ReleaseFile) -> Result<(), String> {
     Ok(())
 }
 
+const UNSUPPORTED_SERVICE_CARRIER: &str =
+    "this release has no reviewed durable service carrier for the current platform";
+
 fn write_service_definition(state_dir: &Path, installation: &Installation) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -764,7 +767,7 @@ fn write_service_definition(state_dir: &Path, installation: &Installation) -> Re
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    Err("this release has no reviewed durable service carrier for the current platform".into())
+    Err(UNSUPPORTED_SERVICE_CARRIER.into())
 }
 
 #[cfg(any(target_os = "macos", test))]
