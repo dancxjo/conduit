@@ -6,22 +6,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 export async function installPatchbayBody(bundle, evidence) {
+  const target = {
+    "linux:x64": { artifact: "linux-x86_64", profile: "linux-ambient", socketBytes: 108 },
+    "darwin:arm64": { artifact: "macos-aarch64", profile: "macos-ambient", socketBytes: 104 },
+  }[`${process.platform}:${process.arch}`];
+  if (!target) throw new Error("Installed Patchbay proof requires Linux x86-64 or macOS ARM64.");
   const state = mkdtempSync(path.join(tmpdir(), "cpb-"));
-  if (Buffer.byteLength(path.join(state, "control.sock")) >= 108) {
+  if (Buffer.byteLength(path.join(state, "control.sock")) >= target.socketBytes) {
     throw new Error("The temporary directory is too long for the installed owner socket.");
   }
-  execFileSync("sh", [path.join(bundle, "install-linux-x86_64.sh"), "--state-dir", state, "--no-start"]);
+  execFileSync("sh", [path.join(bundle, `install-${target.artifact}.sh`), "--state-dir", state, "--no-start"]);
   const installation = JSON.parse(readFileSync(path.join(state, "installation.json"), "utf8"));
   const bundleIdentity = installation.release_bundle_sha256;
   expect(bundleIdentity).toMatch(/^sha256:[0-9a-f]{64}$/);
-  const product = path.join(state, "releases", bundleIdentity.slice("sha256:".length), "conduit-linux-x86_64");
+  const product = path.join(state, "releases", bundleIdentity.slice("sha256:".length), `conduit-${target.artifact}`);
   expect(installation.product_executable).toBe(product);
   const command = (...args) => JSON.parse(execFileSync(product, args, {
     encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"],
   }));
   execFileSync(product, ["host", "service", "configure",
-    path.join(bundle, "linux-ambient.host.conduit"), "--image",
-    path.join(bundle, "linux-ambient.image.json"), "--state-dir", state]);
+    path.join(bundle, `${target.profile}.host.conduit`), "--image",
+    path.join(bundle, `${target.profile}.image.json`), "--state-dir", state]);
 
   const errors = [];
   let service;
