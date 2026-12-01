@@ -76,6 +76,54 @@ jobs:
             if ((Read-Frame $client) -cne '{"kind":"fixture-response"}') { throw 'Response mismatch' }
             Write-Output 'Windows pathname AF_UNIX preserves request EOF and the response half.'
 
+            $userName = 'cdprobe' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
+            $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
+            $other = New-LocalUser -Name $userName -Password $password
+            try {
+              $credential = [PSCredential]::new("$env:COMPUTERNAME\$userName", $password)
+              $childScript = @'
+          $ErrorActionPreference = 'Stop'
+          if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne '__SID__') { exit 11 }
+          try {
+            [IO.File]::ReadAllBytes('__TOKEN__') | Out-Null
+            exit 12
+          } catch {
+            if ($_.Exception.GetBaseException() -isnot [UnauthorizedAccessException]) { exit 13 }
+          }
+          $socket = [Net.Sockets.Socket]::new('Unix', 'Stream', 'Unspecified')
+          try {
+            $socket.Connect([Net.Sockets.UnixDomainSocketEndPoint]::new('__SOCKET__'))
+            exit 14
+          } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [Net.Sockets.SocketException] -or $cause.SocketErrorCode -ne 'AccessDenied') { exit 15 }
+          } finally {
+            $socket.Dispose()
+          }
+          exit 0
+          '@
+              $childScript = $childScript.Replace('__SID__', $other.SID.Value).
+                Replace('__TOKEN__', $tokenPath.Replace("'", "''")).
+                Replace('__SOCKET__', $path.Replace("'", "''"))
+              $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childScript))
+              $child = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Credential $credential `
+                -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded `
+                -WorkingDirectory $env:SystemRoot -PassThru
+              try {
+                if (-not $child.WaitForExit(10000)) {
+                  $child.Kill()
+                  $child.WaitForExit()
+                  throw 'Distinct-principal probe exceeded its deadline'
+                }
+                if ($child.ExitCode -ne 0) { throw "Distinct-principal probe failed ($($child.ExitCode))" }
+              } finally {
+                $child.Dispose()
+              }
+              Write-Output 'Distinct local principal could neither read the token nor connect to the owner socket.'
+            } finally {
+              Remove-LocalUser -Name $userName
+            }
+
             # Restrict the same endpoint only after verifying owner access.
             # The fixture is retired immediately after the denied connection.
             $socketFile = [IO.FileInfo]::new($path)
