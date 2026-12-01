@@ -1,0 +1,54 @@
+name: macOS released Ambient proof
+on:
+  push:
+    branches: [codex/macos-released-ambient-proof]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: 89405c2843e3eaece45b0dc59c61f97be012cc7e
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Download and verify public release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: 89405c2843e3eaece45b0dc59c61f97be012cc7e
+        run: |
+          folder="$RUNNER_TEMP/released"
+          mkdir "$folder"
+          gh release download "release-$SOURCE" --repo "$GITHUB_REPOSITORY" \
+            --pattern manifest.json --pattern browser.tar.gz --pattern hosted-macos.tar.gz --dir "$folder"
+          jq -e --arg source "$SOURCE" '.testedSourceSha == $source and .acceptedMainSha == "f4c8a91def145ea8ea6fccca668c5600036e9323" and .integrationRun == "46717210207"' "$folder/manifest.json"
+          for asset in browser.tar.gz hosted-macos.tar.gz; do
+            digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .sha256' "$folder/manifest.json")
+            printf '%s  %s\n' "$digest" "$folder/$asset" | shasum -a 256 -c -
+          done
+          tar -xzf "$folder/browser.tar.gz" -C "$folder" browser/site/handbook
+          tar -xzf "$folder/hosted-macos.tar.gz" -C "$folder" hosted-macos/install-bundle
+      - name: Prepare pinned Chromium
+        working-directory: proof/browser
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Exercise the released Body with the pinned graphical Mask
+        run: |
+          export CONDUIT_PATCHBAY_INSTALL_BUNDLE="$RUNNER_TEMP/released/hosted-macos/install-bundle"
+          export CONDUIT_PATCHBAY_HANDBOOK="$RUNNER_TEMP/released/browser/site/handbook"
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/installed-proof/report.json"
+          mkdir "$RUNNER_TEMP/installed-proof"
+          node proof/browser/node_modules/@playwright/test/cli.js test \
+            --config proof/browser/installed-patchbay.config.mjs --project chromium \
+            --workers 1 --retries 0 --output "$RUNNER_TEMP/installed-proof/results"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: macos-released-ambient-proof
+          path: ${{ runner.temp }}/installed-proof/
+          if-no-files-found: ignore
