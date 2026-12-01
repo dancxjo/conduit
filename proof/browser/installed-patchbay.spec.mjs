@@ -7,6 +7,14 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
   const fixture = await installPatchbayBody(process.env.CONDUIT_PATCHBAY_INSTALL_BUNDLE, info);
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;
+  const carrier = [];
+  page.on("websocket", socket => {
+    carrier.push("opened");
+    socket.on("framesent", () => carrier.push("sent"));
+    socket.on("framereceived", () => carrier.push("received"));
+    socket.on("socketerror", () => carrier.push("error"));
+    socket.on("close", () => carrier.push("closed"));
+  });
   try {
     entrance = await startStaticProduct(process.env.CONDUIT_PATCHBAY_HANDBOOK);
     await page.goto(entrance.url + "?participate=owner#your-handbook");
@@ -151,6 +159,9 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
       body:JSON.stringify({body_id:window.body_id,owner_host:owner.host.host_id,owner_boot:owner.host.boot_id,
         owner_play:owner.realization.play.active_play_id,browser_host:identity.hostId,browser_boot:identity.bootId,shows,reentry})});
   } finally {
+    await info.attach("browser-carrier-events", {
+      contentType: "application/json", body: JSON.stringify(carrier),
+    });
     await info.attach("service-stderr",{contentType:"text/plain",body:errors.join("")});
     await info.attach("face-status", {contentType:"text/plain",
       body:await page.locator("[data-owner-face-status]").textContent({timeout:2000}).catch(() => "")});
