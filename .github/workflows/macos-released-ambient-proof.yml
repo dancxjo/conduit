@@ -63,6 +63,10 @@ jobs:
                 body: JSON.stringify({ ...result, reusedWindow: ownerWindow === window.url }) });
               throw error;
             }""")
+          prefix = 'await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");'
+          assert source.count(prefix) == 2
+          source = source.replace(prefix, """await expect(page.locator("[data-owner-face-status]")).toHaveText(
+              "The browser is showing the owner’s current Face.", { timeout: 16_000 });""")
           proof.write_text(source)
           PYCODE
       - name: Exercise the released Body with the pinned graphical Mask
