@@ -1,4 +1,4 @@
-//! Prepare one owner Face response without blocking the carrier lease reader.
+//! Prepare owner Face and Show responses without blocking the carrier lease reader.
 use super::{Out, PROTOCOL};
 use conduit_face::{
     OwnerFaceSnapshotRequest, OwnerFaceSnapshotResponse, RemoteOwnerMaskRouteSeal,
@@ -62,5 +62,19 @@ pub(super) fn refused(code: &str) -> Out {
             schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
             code: code.into(),
         },
+    }
+}
+
+pub(super) fn show_response(result: Result<(), String>) -> Out {
+    Out::FaceShowResponse {
+        protocol: PROTOCOL,
+        accepted: result.is_ok(),
+        code: result.err().map_or_else(String::new, |error| {
+            if error.contains("Stale") || error.contains("stale") {
+                "stale-face-or-show".into()
+            } else {
+                "mask-show-unavailable".into()
+            }
+        }),
     }
 }

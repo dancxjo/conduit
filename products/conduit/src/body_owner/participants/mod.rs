@@ -350,32 +350,37 @@ fn serve_presence(
                 && request.boot_id == credential.boot_id =>
             {
                 #[cfg(unix)]
-                let result = state_dir
+                let owner = state_dir
                     .zip(window_id)
-                    .ok_or_else(|| "owner Show requires the installed service actor".to_string())
-                    .and_then(|(dir, window)| {
-                        crate::durable_host_control::browser::acknowledge_show(
-                            dir,
-                            window,
-                            binding.clone(),
-                            request,
-                            *show,
-                        )
-                    });
-                #[cfg(not(unix))]
-                let result =
-                    Err::<(), String>("owner Show requires an installed Unix service actor".into());
-                socket.send(&Out::FaceShowResponse {
-                    protocol: PROTOCOL,
-                    accepted: result.is_ok(),
-                    code: result.err().map_or_else(String::new, |error| {
-                        if error.contains("Stale") || error.contains("stale") {
-                            "stale-face-or-show".into()
-                        } else {
-                            "mask-show-unavailable".into()
-                        }
-                    }),
-                })?;
+                    .map(|(dir, window)| (dir.to_path_buf(), window.to_owned(), binding.clone()));
+                if pending_action
+                    .start_response(
+                        move || {
+                            #[cfg(unix)]
+                            let result = owner
+                                .ok_or_else(|| {
+                                    "owner Show requires the installed service actor".to_string()
+                                })
+                                .and_then(|(dir, window, binding)| {
+                                    crate::durable_host_control::browser::acknowledge_show(
+                                        &dir, &window, binding, request, *show,
+                                    )
+                                });
+                            #[cfg(not(unix))]
+                            let result = {
+                                let _ = (request, show);
+                                Err("owner Show requires an installed Unix service actor".into())
+                            };
+                            snapshot::show_response(result)
+                        },
+                        || snapshot::show_response(Err("control-outcome-unknown".into())),
+                    )
+                    .is_err()
+                {
+                    socket.send(&snapshot::show_response(Err(
+                        "owner worker unavailable".into()
+                    )))?;
+                }
             }
             In::FaceComponentMaskRequest {
                 protocol: PROTOCOL,
