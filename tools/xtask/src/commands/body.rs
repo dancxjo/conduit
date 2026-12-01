@@ -109,7 +109,7 @@ pub fn run(args: BodyArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
     match args.command {
         BodyCommand::Static(args) => static_application::run(args, opts),
         BodyCommand::ProveBrowserAdmission(args) => browser_admission::run(args, opts),
-        BodyCommand::ProveInstalledPatchbay(args) => installed_patchbay::run(args, opts),
+        BodyCommand::ProveInstalledPatchbay(args) => installed_patchbay::run(args, opts.dry_run),
         #[cfg(unix)]
         BodyCommand::ProvisionConduitos(args) => provision_conduitos::run(args, opts),
         BodyCommand::New {
