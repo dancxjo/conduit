@@ -18,10 +18,10 @@ mod member_return;
 pub(crate) use member_return::{begin_member_return, complete_member_return, return_member};
 #[path = "body/native_mask_route.rs"]
 mod native_mask_route;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use super::read_secret;
 use super::DurableHostRuntime;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use super::{Request, Response, PROTOCOL};
 use crate::durable_host::owner::MemberPresentationBasis;
 use conduit_body::{
