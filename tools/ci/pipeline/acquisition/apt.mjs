@@ -56,7 +56,7 @@ export function acquireApt(requested, options = {}) {
     }
     report.durationMs = Date.now() - started;
     recordOperation({ kind: 'apt', program: 'apt-get', args: packages, durationMs: report.durationMs, outcome: 'success', cacheHit: report.cache !== 'miss', downloadedBytes: report.downloadedBytes });
-    (options.recordTool ?? recordTool)('apt-packages', { repositoryScope: scope, versions: report.installedVersions, resolutionKey: report.resolutionKey ?? null, resolvedPackages: report.resolvedPackages ?? [] });
+    (options.recordTool ?? recordTool)('apt-packages', { repositoryScope: { ...scope, source: report.effectiveSource ?? scope.source }, versions: report.installedVersions, resolutionKey: report.resolutionKey ?? null, resolvedPackages: report.resolvedPackages ?? [] });
     (options.report ?? (value => console.log(JSON.stringify(value))))(report);
     return report;
   };
@@ -98,7 +98,9 @@ export function acquireApt(requested, options = {}) {
       assertAptResolution(simulation, before, arch,
         (next, previous) => run('dpkg', ['--compare-versions', next, 'ge', previous]));
     };
-    const refreshIndexes = () => {
+    const refreshIndexes = (source = scope.source) => {
+      writeFileSync(sourceFile, source);
+      report.effectiveSource = source;
       lists = path.join(attempt, 'retry-lists');
       mkdirSync(lists);
       privileged('apt-get', [...aptOptions(), '-o', 'Acquire::https::No-Cache=true', 'update']);
@@ -113,8 +115,9 @@ export function acquireApt(requested, options = {}) {
         if (!dns) throw error;
         report.dnsRecovery = dns.identity;
         privileged('apt-get', [...aptOptions(), 'update']);
-      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))
-        || mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
+      } else if (mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
+        refreshIndexes(scope.transportFallbackSource ?? scope.source);
+      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))) {
         // Discard the failed index set and request fresh authenticated metadata.
         refreshIndexes();
       } else {

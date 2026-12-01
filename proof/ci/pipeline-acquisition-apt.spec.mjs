@@ -366,7 +366,15 @@ for (const failure of ['Connection failed', 'Could not wait for server fd - sele
     const report = acquireApt(['tool'], {
       ...options,
       privileged(program, args) {
-        if (args.includes('Acquire::https::No-Cache=true')) state.requiredFailure = false;
+        if (args.includes('Acquire::https::No-Cache=true')) {
+          const sourcePath = args.find(arg => arg.startsWith('Dir::Etc::sourcelist=')).split('=')[1];
+          const source = readFileSync(sourcePath, 'utf8');
+          assert.match(source, /^URIs: https:\/\/mirrors\.mit\.edu\/ubuntu$/m);
+          assert.match(source, /^Suites: noble noble-updates noble-security$/m);
+          assert.match(source, /^Signed-By: .+ubuntu-archive-keyring\.gpg$/m);
+          assert.match(source, /^Targets: Packages$/m);
+          state.requiredFailure = false;
+        }
         return privileged(program, args);
       },
     });
