@@ -95,6 +95,14 @@ fn qualification() -> Result<(), &'static str> {
     Ok(())
 }
 fn main() {
+    if env::var("TARGET").as_deref() == Ok("aarch64-apple-darwin") {
+        let source = "src/selected_native_source/worker/macos_stack.c";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new()
+            .file(source)
+            .warnings_into_errors(true)
+            .compile("conduit_macos_stack");
+    }
     println!("cargo:rustc-check-cfg=cfg(conduit_prepared_process_layout)");
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");

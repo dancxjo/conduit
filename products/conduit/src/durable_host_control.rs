@@ -1,8 +1,7 @@
 //! Authenticated local control plane into the durable installed host owner.
 
 use conduit_body::{
-    BodyBiographyEvidence, MembershipCredential, PortableAdmissionReceipt,
-    PortableSpawnAdmissionRequest, RendezvousCandidate,
+    BodyBiographyEvidence, MembershipCredential, PortableSpawnAdmissionRequest, RendezvousCandidate,
 };
 use conduit_body::{
     BodyConversationContext, HostOfferProjection, OfferDisclosureRequest, SpawnInvitationClaim,
@@ -127,6 +126,8 @@ pub(crate) use body::{
     local_face_snapshot, prepare_owned_invitation_route, submit_local_face_interaction,
     submit_local_face_interaction_until,
 };
+#[cfg(unix)]
+pub(crate) use body::{begin_carrier, complete_carrier, retire_carrier};
 pub(crate) use body::{begin_member_return, complete_member_return, leave_member, return_member};
 pub(crate) use body::{
     submit_browser_face_interaction, submit_native_guest_face_interaction_until,
@@ -872,6 +873,27 @@ enum Request {
         token: Vec<u8>,
         proof: Box<crate::durable_host::owner::MemberReturnProofDocument>,
     },
+    BodyMemberCarrierBegin {
+        protocol: u16,
+        token: Vec<u8>,
+        credential: MembershipCredential,
+        advertisement: Box<HostAdvertisement>,
+        line: conduit_core::LineId,
+        security: conduit_core::LineSecurity,
+        expires_at_millis: u64,
+        maximum_frames: u32,
+    },
+    BodyMemberCarrierComplete {
+        protocol: u16,
+        token: Vec<u8>,
+        challenge: Box<conduit_body::FederationChallenge>,
+        signature: Vec<u8>,
+    },
+    BodyMemberCarrierRetire {
+        protocol: u16,
+        token: Vec<u8>,
+        session: conduit_core::LinkBindingId,
+    },
     BodyMemberLeave {
         protocol: u16,
         token: Vec<u8>,
@@ -900,7 +922,7 @@ enum Request {
     BodyNativeMaskRoute {
         protocol: u16,
         token: Vec<u8>,
-        receipt: Box<PortableAdmissionReceipt>,
+        member: Box<crate::durable_host::owner::MemberPresentationBasis>,
         face_line: Box<LineOffer>,
         return_line: Box<LineOffer>,
         #[serde(default)]
@@ -914,7 +936,7 @@ enum Request {
     BodyNativeComponentMask {
         protocol: u16,
         token: Vec<u8>,
-        receipt: Box<PortableAdmissionReceipt>,
+        member: Box<crate::durable_host::owner::MemberPresentationBasis>,
         request: OwnerFaceSnapshotRequest,
         show: Box<MaskShow>,
         look: conduit_face::ComponentMaskLook,
@@ -1169,6 +1191,18 @@ enum Response {
     BodyMemberReturned {
         protocol: u16,
         credential: MembershipCredential,
+    },
+    BodyMemberCarrierChallenge {
+        protocol: u16,
+        challenge: Box<conduit_body::FederationChallenge>,
+        signature: Vec<u8>,
+    },
+    BodyMemberCarrierInspection {
+        protocol: u16,
+        inspection: Box<conduit_body::FederationInspection>,
+    },
+    BodyMemberCarrierRetired {
+        protocol: u16,
     },
     BodyMemberLeft {
         protocol: u16,
@@ -1724,6 +1758,9 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         | Request::BodyBrowserAbort { token, .. }
         | Request::BodyBrowserCancel { token, .. }
         | Request::BodyBrowserLeave { token, .. }
+        | Request::BodyMemberCarrierBegin { token, .. }
+        | Request::BodyMemberCarrierComplete { token, .. }
+        | Request::BodyMemberCarrierRetire { token, .. }
         | Request::BodyMemberLeave { token, .. }
         | Request::BodyReturn { token, .. }
         | Request::BodyMemberReturnBegin { token, .. }
@@ -1800,6 +1837,9 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 | Request::BodyBrowserAbort { .. }
                 | Request::BodyBrowserCancel { .. }
                 | Request::BodyBrowserLeave { .. }
+                | Request::BodyMemberCarrierBegin { .. }
+                | Request::BodyMemberCarrierComplete { .. }
+                | Request::BodyMemberCarrierRetire { .. }
                 | Request::BodyMemberLeave { .. }
         )
     {
@@ -2097,6 +2137,50 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 credential,
             })
             .unwrap_or_else(|code| refused(&code)),
+        Request::BodyMemberCarrierBegin {
+            protocol,
+            credential,
+            advertisement,
+            line,
+            security,
+            expires_at_millis,
+            maximum_frames,
+            ..
+        } if protocol == PROTOCOL => runtime
+            .owned_body_member_carrier_begin(
+                &credential,
+                &advertisement,
+                line,
+                security,
+                expires_at_millis,
+                maximum_frames,
+            )
+            .map(
+                |(challenge, signature)| Response::BodyMemberCarrierChallenge {
+                    protocol: PROTOCOL,
+                    challenge: Box::new(challenge),
+                    signature: signature.to_vec(),
+                },
+            )
+            .unwrap_or_else(|code| refused(&code)),
+        Request::BodyMemberCarrierComplete {
+            protocol,
+            challenge,
+            signature,
+            ..
+        } if protocol == PROTOCOL => runtime
+            .owned_body_member_carrier_complete(&challenge, signature)
+            .map(|inspection| Response::BodyMemberCarrierInspection {
+                protocol: PROTOCOL,
+                inspection: Box::new(inspection),
+            })
+            .unwrap_or_else(|code| refused(&code)),
+        Request::BodyMemberCarrierRetire {
+            protocol, session, ..
+        } if protocol == PROTOCOL => runtime
+            .owned_body_member_carrier_retire(&session)
+            .map(|()| Response::BodyMemberCarrierRetired { protocol: PROTOCOL })
+            .unwrap_or_else(|code| refused(&code)),
         Request::BodyMemberLeave {
             protocol,
             credential,
@@ -2156,7 +2240,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             .unwrap_or_else(|code| refused(&code)),
         Request::BodyNativeMaskRoute {
             protocol,
-            receipt,
+            member,
             face_line,
             return_line,
             terminal_interaction_line,
@@ -2165,7 +2249,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             ..
         } if protocol == PROTOCOL => runtime
             .owned_body_native_mask_route(
-                &receipt,
+                &member,
                 &face_line,
                 &return_line,
                 terminal_interaction_line.as_deref(),
@@ -2179,7 +2263,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             .unwrap_or_else(|code| refused(&code)),
         Request::BodyNativeComponentMask {
             protocol,
-            receipt,
+            member,
             request,
             show,
             look,
@@ -2201,7 +2285,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 }
             };
             runtime
-                .owned_body_native_component_mask(&request, &show, &receipt, look, recipe)
+                .owned_body_native_component_mask(&request, &show, &member, look, recipe)
                 .map(|route| Response::BodyNativeMaskRoute {
                     protocol: PROTOCOL,
                     route: Box::new(route),

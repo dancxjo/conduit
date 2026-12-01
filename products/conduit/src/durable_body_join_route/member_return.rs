@@ -35,6 +35,25 @@ pub(crate) enum MemberReturnFrame {
         credential: MembershipCredential,
         advertisement: Box<HostAdvertisement>,
     },
+    Resume {
+        schema: String,
+        credential: MembershipCredential,
+        advertisement: Box<HostAdvertisement>,
+    },
+    CarrierChallenge {
+        schema: String,
+        challenge: Box<conduit_body::FederationChallenge>,
+        signature: Vec<u8>,
+    },
+    CarrierProof {
+        schema: String,
+        challenge: Box<conduit_body::FederationChallenge>,
+        signature: Vec<u8>,
+    },
+    CarrierAuthenticated {
+        schema: String,
+        inspection: Box<conduit_body::FederationInspection>,
+    },
     Refused {
         schema: String,
         code: String,
@@ -115,17 +134,22 @@ pub(crate) fn serve_body_member_route(
             .map_err(|e| format!("member route accept: {e:?}"))?;
         line.set_read_timeout(Some(Duration::from_secs(10)))
             .map_err(|e| format!("member route deadline: {e:?}"))?;
-        let result = exchange(state, &encounter, &mut line);
+        let frame = receive(&mut line);
+        #[cfg(unix)]
+        if let Ok(frame @ MemberReturnFrame::Resume { .. }) = frame {
+            if let Err(error) =
+                current_member::serve(state, &encounter, &listener, &mut line, frame)
+            {
+                refuse(&mut line, &error);
+            }
+            let _ = line.close();
+            continue;
+        }
+        let result = frame.and_then(|frame| exchange(state, &encounter, &mut line, frame));
         let member = match result {
             Ok(member) => member,
             Err(error) => {
-                let _ = send(
-                    &mut line,
-                    &MemberReturnFrame::Refused {
-                        schema: MEMBER_RETURN_SCHEMA.into(),
-                        code: error.chars().take(256).collect(),
-                    },
-                );
+                refuse(&mut line, &error);
                 continue;
             }
         };
@@ -135,10 +159,27 @@ pub(crate) fn serve_body_member_route(
     }
     Ok(())
 }
+#[cfg(unix)]
+#[path = "current_member.rs"]
+mod current_member;
+#[cfg(unix)]
+pub(crate) use current_member::resume as resume_current_member;
+
+fn refuse(line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine, error: &str) {
+    let _ = send(
+        line,
+        &MemberReturnFrame::Refused {
+            schema: MEMBER_RETURN_SCHEMA.into(),
+            code: error.chars().take(256).collect(),
+        },
+    );
+}
+
 fn exchange(
     state: &Path,
     encounter: &MemberEncounter,
     line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine,
+    frame: MemberReturnFrame,
 ) -> Result<MemberPresentationBasis, String> {
     if current_time_millis()? >= encounter.candidate.expires_at_millis {
         return Err("member encounter expired".into());
@@ -147,7 +188,7 @@ fn exchange(
         schema,
         credential,
         advertisement,
-    } = receive(line)?
+    } = frame
     else {
         return Err("member return requires its retained credential and actual offer".into());
     };

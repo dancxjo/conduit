@@ -1,6 +1,8 @@
 use super::*;
 use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
-use conduit_face::{Face, FaceBasis, FaceContributionBasis, FacePropertyValue};
+use conduit_face::{
+    Face, FaceBasis, FaceContributionBasis, FacePropertyValue, FaceUtteranceProvenance,
+};
 
 #[test]
 fn ambient_clock_and_wallpaper_refresh_silently() {
@@ -65,7 +67,26 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             .expect("Ambient Face must retain its wallpaper resource")
     };
     let original_wallpaper = wallpaper(&initial);
+    let wallpaper_subject = initial
+        .properties
+        .iter()
+        .find(|property| matches!(property.value, FacePropertyValue::Content(_)))
+        .expect("Ambient wallpaper has a discoverable Subject")
+        .subject
+        .clone();
+    let mut focused_face = initial.clone();
+    let mut focused_show = show;
+
     for (revision, time) in [(2, 160_000), (3, 400_000)] {
+        reader
+            .command(
+                &focused_face,
+                &focused_show,
+                ReaderCommand::FocusSubject(wallpaper_subject.clone()),
+                revision * 2,
+            )
+            .unwrap();
+        assert!(reader.take_text_readout().unwrap().is_some());
         let updated = observe(revision, time);
         assert_eq!(initial.subjects, updated.subjects);
         assert_eq!(wallpaper(&updated) == original_wallpaper, revision == 2);
@@ -75,8 +96,12 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             .unwrap();
         assert!(reader.next_segment().unwrap().is_none());
         assert!(reader.take_text_readout().unwrap().is_none());
+        assert!(matches!(
+            &reader.focused_clause().provenance,
+            FaceUtteranceProvenance::Subject(subject) if subject.identity() == &wallpaper_subject
+        ));
         reader
-            .command(&updated, &show, ReaderCommand::ReadAll, revision)
+            .command(&updated, &show, ReaderCommand::ReadAll, revision * 2 + 1)
             .unwrap();
         let readout = reader.take_text_readout().unwrap().unwrap().clauses;
         assert_ne!(readout, original);
@@ -91,5 +116,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             })
             .expect("Ambient Face must retain its local time");
         assert!(readout.contains(time));
+        focused_face = updated;
+        focused_show = show;
     }
 }

@@ -350,6 +350,36 @@ fn insufficient_backing_refuses_before_worker_initialization_and_returns_exact_o
     assert_eq!(signals.calls.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn macos_worker_refuses_when_the_actual_mapping_exceeds_the_charge() {
+    let signals = Arc::new(Signals::default());
+    let mut host = StdHost::new_with_config(StdHostConfig {
+        host_id: "test/macos-worker".into(),
+        boot_id: "test/actual-host-boot".into(),
+        offer_generation: OfferGeneration(1),
+    });
+    let mut budget = budget();
+    budget.maximum_stack_mapping_bytes = budget.requested_stack_bytes;
+    let mut definition = worker_definition(host.advertisement());
+    definition.base.resources[1].capacity_units = budget
+        .backing_bytes(definition.input_bytes, definition.output_bytes)
+        .unwrap();
+    let before = host.advertisement().clone();
+    let owner = provider(signals.clone(), false);
+    let address = &*owner as *const dyn NativeSourceWorkerProvider;
+    // SAFETY: This fixed CPU provider has no physical effects.
+    let (_, returned, reason) =
+        unsafe { host.install_native_source_worker(definition, budget, owner) }
+            .err()
+            .expect("refuse a mapping charged for the requested stack alone");
+    assert!(std::ptr::addr_eq(address, &*returned));
+    assert_eq!(reason, "native worker startup: Profile");
+    assert_eq!(host.advertisement(), &before);
+    assert!(host.native_source_worker_inspection().is_none());
+    assert_eq!(signals.calls.load(Ordering::SeqCst), 0);
+}
+
 fn conversation_context() -> conduit_body::BodyConversationContext {
     use conduit_body::{Body, BodyConversationContext, BodyConversationContextBasis};
     let body = Body::born(

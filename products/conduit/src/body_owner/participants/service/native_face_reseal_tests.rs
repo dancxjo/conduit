@@ -186,7 +186,8 @@ fn browser_first_native_join_reseals_both_routes_on_one_current_face() {
     assert_ne!(old_face.revision, current_face.revision);
     let native = owner
         .seal_native_mask_route(
-            &receipt,
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
             &face_line,
             &return_line,
             crate::durable_host::current_time_millis().unwrap() + 60_000,
@@ -291,7 +292,8 @@ fn browser_first_native_join_reseals_both_routes_on_one_current_face() {
     assert!(acknowledged_show.is_none());
     let resealed_native = owner
         .seal_native_mask_route(
-            &receipt,
+            &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(&receipt)
+                .unwrap(),
             &face_line,
             &return_line,
             crate::durable_host::current_time_millis().unwrap() + 60_000,
