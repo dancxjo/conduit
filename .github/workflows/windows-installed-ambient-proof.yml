@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: 8248c6a7345fce07c856ae9dd01a450866e3d3ea
+          ref: 263b0ff3e73628884d5b8e56fa6b6bda8737da5c
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -43,10 +43,15 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           $source = (git rev-parse HEAD).Trim()
-          if ($source -cne '8248c6a7345fce07c856ae9dd01a450866e3d3ea') { throw 'Windows product source changed' }
+          if ($source -cne '263b0ff3e73628884d5b8e56fa6b6bda8737da5c') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
           cargo xtask make host release --platform windows --output $output --source-identity $source
-          if ($LASTEXITCODE -ne 0) { throw 'Windows product build or sealing failed' }
+          $buildExit = $LASTEXITCODE
+          $binary = Join-Path $output 'conduit-windows-x86_64.exe'
+          if (Test-Path -LiteralPath $binary -PathType Leaf) {
+            Write-Host "Windows release executable bytes: $((Get-Item -LiteralPath $binary).Length)"
+          }
+          if ($buildExit -ne 0) { throw 'Windows product build or sealing failed' }
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: windows-checked-ambient-bundle
