@@ -31,3 +31,4 @@ jobs:
             throw 'The Windows product did not give the expected service refusal'
           }
           if (Test-Path $state) { throw 'The refused installation created state' }
+          exit 0
