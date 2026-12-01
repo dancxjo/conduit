@@ -39,7 +39,7 @@ pub(super) fn serve(
         BrowserComponentRecipe::Grouped => conduit_face::TodoComponentRecipe::Grouped,
         BrowserComponentRecipe::RequiredItem => conduit_face::TodoComponentRecipe::RequiredItem,
         BrowserComponentRecipe::PatchbayNodes => {
-            return Err("native-component-recipe-unsupported".into())
+            return Err("native-component-recipe-unsupported".into());
         }
     };
     // The serialized owner validates the acknowledged old Show before replacing
