@@ -13,6 +13,7 @@ import path from 'node:path';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const mirrorIndexSizeMismatch = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+File has unexpected size \(\d+ != \d+\)\. Mirror sync in progress\?/m;
 const mirrorIndexTransportFailure = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/dists\/\S+\s+(?:Connection failed|Could not wait for server fd - select \(11: Resource temporarily unavailable\))\s+\[IP: [^\]\r\n]+\]\s*$/m;
+const mirrorPackageTransportFailure = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/pool\/\S+\.deb\s+(?:Connection failed|Could not wait for server fd - select \(11: Resource temporarily unavailable\))\s+\[IP: [^\]\r\n]+\]\s*$/m;
 const mirrorPackageMissing = /^E: Failed to fetch https:\/\/(?:archive|security)\.ubuntu\.com\/ubuntu\/pool\/\S+\.deb\s+404\s+Not Found/m;
 function execute(program, args, { input } = {}) {
   const result = spawnSync(program, args, { encoding: 'utf8', input, env: { ...process.env, LC_ALL: 'C' }, timeout: 20 * 60_000, maxBuffer: 32 * 1024 * 1024 });
@@ -55,7 +56,7 @@ export function acquireApt(requested, options = {}) {
     }
     report.durationMs = Date.now() - started;
     recordOperation({ kind: 'apt', program: 'apt-get', args: packages, durationMs: report.durationMs, outcome: 'success', cacheHit: report.cache !== 'miss', downloadedBytes: report.downloadedBytes });
-    (options.recordTool ?? recordTool)('apt-packages', { repositoryScope: scope, versions: report.installedVersions, resolutionKey: report.resolutionKey ?? null, resolvedPackages: report.resolvedPackages ?? [] });
+    (options.recordTool ?? recordTool)('apt-packages', { repositoryScope: { ...scope, source: report.effectiveSource ?? scope.source }, versions: report.installedVersions, resolutionKey: report.resolutionKey ?? null, resolvedPackages: report.resolvedPackages ?? [] });
     (options.report ?? (value => console.log(JSON.stringify(value))))(report);
     return report;
   };
@@ -97,7 +98,9 @@ export function acquireApt(requested, options = {}) {
       assertAptResolution(simulation, before, arch,
         (next, previous) => run('dpkg', ['--compare-versions', next, 'ge', previous]));
     };
-    const refreshIndexes = () => {
+    const refreshIndexes = (source = scope.source) => {
+      writeFileSync(sourceFile, source);
+      report.effectiveSource = source;
       lists = path.join(attempt, 'retry-lists');
       mkdirSync(lists);
       privileged('apt-get', [...aptOptions(), '-o', 'Acquire::https::No-Cache=true', 'update']);
@@ -112,8 +115,9 @@ export function acquireApt(requested, options = {}) {
         if (!dns) throw error;
         report.dnsRecovery = dns.identity;
         privileged('apt-get', [...aptOptions(), 'update']);
-      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))
-        || mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
+      } else if (mirrorIndexTransportFailure.test(error?.message ?? String(error))) {
+        refreshIndexes(scope.transportFallbackSource ?? scope.source);
+      } else if (mirrorIndexSizeMismatch.test(error?.message ?? String(error))) {
         // Discard the failed index set and request fresh authenticated metadata.
         refreshIndexes();
       } else {
@@ -137,7 +141,9 @@ export function acquireApt(requested, options = {}) {
       try {
         download();
       } catch (error) {
-        if (dns || report.mirrorIndexRefreshed || !mirrorPackageMissing.test(error?.message ?? String(error))) throw error;
+        const message = error?.message ?? String(error);
+        if (dns || report.mirrorIndexRefreshed ||
+            !(mirrorPackageMissing.test(message) || mirrorPackageTransportFailure.test(message))) throw error;
         refreshIndexes();
         download();
       }
