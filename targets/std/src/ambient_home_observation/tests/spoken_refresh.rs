@@ -1,6 +1,6 @@
 use super::*;
 use crate::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
-use conduit_face::{Face, FaceBasis, FaceContributionBasis};
+use conduit_face::{Face, FaceBasis, FaceContributionBasis, FacePropertyValue};
 
 #[path = "../../../../../semantics/face/tests/common/mod.rs"]
 mod mask_fixture;
@@ -58,9 +58,20 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
         .command(&initial, &show, ReaderCommand::ReadAll, 1)
         .unwrap();
     let original = reader.take_text_readout().unwrap().unwrap().clauses;
+    let wallpaper = |face: &Face| {
+        face.properties
+            .iter()
+            .find_map(|property| match &property.value {
+                FacePropertyValue::Content(bytes) => Some(bytes.clone()),
+                _ => None,
+            })
+            .expect("Ambient Face must retain its wallpaper resource")
+    };
+    let original_wallpaper = wallpaper(&initial);
     for (revision, time) in [(2, 160_000), (3, 400_000)] {
         let updated = observe(revision, time);
         assert_eq!(initial.subjects, updated.subjects);
+        assert_eq!(wallpaper(&updated) == original_wallpaper, revision == 2);
         let show = mask_fixture::available_mask_show(&updated);
         reader
             .refresh_silently(updated.clone(), show.clone())
@@ -72,6 +83,16 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             .unwrap();
         let readout = reader.take_text_readout().unwrap().unwrap().clauses;
         assert_ne!(readout, original);
-        assert!(readout.join(" ").contains(zone));
+        let readout = readout.join(" ");
+        assert!(readout.contains(zone));
+        let time = updated
+            .properties
+            .iter()
+            .find_map(|property| match &property.value {
+                FacePropertyValue::Text(time) if property.name == "local-time" => Some(time),
+                _ => None,
+            })
+            .expect("Ambient Face must retain its local time");
+        assert!(readout.contains(time));
     }
 }
