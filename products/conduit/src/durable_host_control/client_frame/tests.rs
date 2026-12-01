@@ -68,7 +68,10 @@ fn empty_and_partial_clients_leave_same_owner_available_for_valid_read() {
     // Same listener, runtime and production client dispatch after both malformed clients.
     for _ in 0..3 {
         let (mut stream, _) = listener.accept().unwrap();
+        // Reproduce the mode inherited from a polling listener on Darwin.
+        stream.set_nonblocking(true).unwrap();
         serve_client(&root, &mut stream, &mut runtime, &token).unwrap();
+        assert!(!socket2::SockRef::from(&stream).nonblocking().unwrap());
         assert_eq!(runtime.owned_body_local_face().unwrap().0, before);
     }
     worker.join().unwrap();
