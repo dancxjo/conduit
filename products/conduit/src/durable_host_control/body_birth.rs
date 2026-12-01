@@ -129,7 +129,10 @@ impl DurableHostRuntime {
                 } else {
                     prepared.retain(root, primary_source.as_deref().map(str::as_bytes))
                 }
-                .map_err(|_| super::CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+                .map_err(|error| {
+                    eprintln!("macOS Birth diagnostic: retain selected workset: {error}");
+                    super::CONTROL_OUTCOME_UNKNOWN.to_owned()
+                })?;
                 let old = std::mem::replace(&mut self.host, HostSource::Transitioning);
                 let HostSource::Bare(host) = old else {
                     self.host = old;
@@ -149,7 +152,10 @@ impl DurableHostRuntime {
                     running: None,
                 };
                 self.birth = None;
-                let face = presented.map_err(|_| super::CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+                let face = presented.map_err(|error| {
+                    eprintln!("macOS Birth diagnostic: project retained owner Face: {error}");
+                    super::CONTROL_OUTCOME_UNKNOWN.to_owned()
+                })?;
                 Ok(BirthTransition::Born { body_id, face })
             }
         }

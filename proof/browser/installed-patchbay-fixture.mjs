@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -97,6 +97,13 @@ export async function installPatchbayBody(bundle, evidence) {
       ambient: ambient.checked_plot_id, patchbay: patchbay.checked_plot_id };
   } catch (error) {
     await stopService();
-    throw new Error(`Installed Body proof stopped in ${state}. ${errors.join("")}`, { cause: error });
+    const retention = ["body/owner-transaction.json", "body/workset-sources.json"]
+      .map(file => `${file}=${existsSync(path.join(state, file))}`).join(" ");
+    const birthOutput = String(error.stdout ?? "");
+    throw new Error(
+      `Installed Body proof stopped in ${state}. ${retention} ` +
+      `Birth transcript bytes=${Buffer.byteLength(birthOutput)}. ${errors.join("")}`,
+      { cause: error },
+    );
   }
 }
