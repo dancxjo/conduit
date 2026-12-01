@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: 6dbf76cce761306c970f03c2824a3ab4c68e9ec8
+          ref: 1144a6d03b9f1330fcea6412423bac755819b401
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -37,23 +37,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned browser dependencies failed to install' }
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium failed to install' }
-      - name: Restore the exact sealed Windows product bundle
+      - name: Seal the exact Windows product bundle
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          CARGO_INCREMENTAL: "0"
         run: |
+          $source = (git rev-parse HEAD).Trim()
+          if ($source -cne '1144a6d03b9f1330fcea6412423bac755819b401') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
-          gh run download 46751609744 --name windows-checked-ambient-bundle --dir $output
-          if ($LASTEXITCODE -ne 0) { throw 'Sealed Windows bundle download failed' }
-          $manifest = Get-Content -Raw (Join-Path $output 'hosted-windows-x86_64.json') | ConvertFrom-Json
-          if ($manifest.source_identity -cne '263b0ff3e73628884d5b8e56fa6b6bda8737da5c') { throw 'Wrong sealed Windows source' }
-          foreach ($file in $manifest.files) {
-            $path = Join-Path $output $file.path
-            if ((Get-Item -LiteralPath $path).Length -ne $file.bytes -or
-                ('sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $file.sha256) {
-              throw 'Sealed Windows member failed verification'
-            }
+          cargo xtask make host release --platform windows --output $output --source-identity $source
+          $buildExit = $LASTEXITCODE
+          $binary = Join-Path $output 'conduit-windows-x86_64.exe'
+          if (Test-Path -LiteralPath $binary -PathType Leaf) {
+            Write-Host "Windows release executable bytes: $((Get-Item -LiteralPath $binary).Length)"
           }
+          if ($buildExit -ne 0) { throw 'Windows product build or sealing failed' }
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-checked-ambient-bundle
+          path: ${{ runner.temp }}/install-bundle/
+          if-no-files-found: error
       - name: Exercise checked Birth, restart and Patchbay
         shell: pwsh
         run: |
