@@ -37,26 +37,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned browser dependencies failed to install' }
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium failed to install' }
-      - name: Seal the exact Windows product bundle
+      - name: Restore the exact sealed Windows product bundle
         shell: pwsh
         env:
-          CARGO_INCREMENTAL: "0"
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $source = (git rev-parse HEAD).Trim()
-          if ($source -cne '1144a6d03b9f1330fcea6412423bac755819b401') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
-          cargo xtask make host release --platform windows --output $output --source-identity $source
-          $buildExit = $LASTEXITCODE
-          $binary = Join-Path $output 'conduit-windows-x86_64.exe'
-          if (Test-Path -LiteralPath $binary -PathType Leaf) {
-            Write-Host "Windows release executable bytes: $((Get-Item -LiteralPath $binary).Length)"
+          gh run download 46759134320 --name windows-checked-ambient-bundle --dir $output
+          if ($LASTEXITCODE -ne 0) { throw 'Sealed Windows bundle download failed' }
+          $manifest = Get-Content -Raw (Join-Path $output 'hosted-windows-x86_64.json') | ConvertFrom-Json
+          if ($manifest.source_identity -cne '1144a6d03b9f1330fcea6412423bac755819b401') { throw 'Wrong sealed Windows source' }
+          foreach ($file in $manifest.files) {
+            $path = Join-Path $output $file.path
+            if ((Get-Item -LiteralPath $path).Length -ne $file.bytes -or
+                ('sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $file.sha256) {
+              throw 'Sealed Windows member failed verification'
+            }
           }
-          if ($buildExit -ne 0) { throw 'Windows product build or sealing failed' }
-      - uses: actions/upload-artifact@v7.0.1
-        with:
-          name: windows-checked-ambient-bundle
-          path: ${{ runner.temp }}/install-bundle/
-          if-no-files-found: error
       - name: Exercise checked Birth, restart and Patchbay
         shell: pwsh
         run: |
@@ -72,10 +69,20 @@ jobs:
             if ($state) {
               $directory = Join-Path $state.FullName 's'
               $installation = Get-Content -Raw (Join-Path $directory 'installation.json') | ConvertFrom-Json
+              $env:CONDUIT_HOST_STARTUP_TRACE = '1'
               $process = Start-Process -FilePath $installation.product_executable -ArgumentList @(
                 'host', 'service', 'run', '--state-dir', ('"' + $directory + '"')
               ) -RedirectStandardOutput (Join-Path $root 'owner-stdout.txt') -RedirectStandardError (Join-Path $root 'owner-stderr.txt') -PassThru
-              if (!$process.WaitForExit(15000)) { Stop-Process -Id $process.Id }
+              try {
+                for ($attempt = 0; $attempt -lt 5 -and !$process.HasExited; $attempt++) {
+                  Start-Sleep -Seconds 2
+                  & $installation.product_executable host service status --state-dir $directory --json
+                  Write-Host "Owner process alive: $(!$process.HasExited). Runtime marker: $(Test-Path (Join-Path $directory 'runtime.json')). Control socket: $(Test-Path (Join-Path $directory 'control.sock'))."
+                }
+              } finally {
+                if (!$process.HasExited) { Stop-Process -Id $process.Id }
+              }
+              Get-Content (Join-Path $root 'owner-stdout.txt')
               Get-Content (Join-Path $root 'owner-stderr.txt')
             }
             throw 'Installed Windows Body journey failed'
