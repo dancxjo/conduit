@@ -125,9 +125,14 @@ fn corruption_cross_body_and_stale_history_refuse_without_erasing_prior_outcomes
     assert!(retain(&root, &bio, Some(&wrong), None).is_err());
     let index: Value =
         serde_json::from_slice(&fs::read(root.join("body/owner-execution.json")).unwrap()).unwrap();
+    let hash = index["history"][0].as_str().unwrap();
+    assert!(super::super::super::valid_digest(hash));
+    #[cfg(windows)]
+    let hash = hash.strip_prefix("sha256:").unwrap();
     let file = root
         .join("body/execution-custody")
-        .join(format!("{}.json", index["history"][0].as_str().unwrap()));
+        .join(format!("{hash}.json"));
+    assert!(file.is_file());
     let saved = fs::read(&file).unwrap();
     fs::write(&file, b"corrupt").unwrap();
     assert!(require_execution_capacity(&root).is_err());

@@ -171,7 +171,7 @@ fn debug(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn face(state_dir: &Path) -> Result<(Face, conduit_core::HostAdvertisement), String> {
     use super::{Request, Response, PROTOCOL};
     match super::body::call(
@@ -192,7 +192,7 @@ pub(crate) fn face(state_dir: &Path) -> Result<(Face, conduit_core::HostAdvertis
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn interact(
     state_dir: &Path,
     show: MaskShow,
@@ -226,12 +226,12 @@ pub(crate) fn interact(
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn face(_state_dir: &Path) -> Result<(Face, conduit_core::HostAdvertisement), String> {
     Err("installed screen-free Birth requires local Unix control".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn interact(
     _state_dir: &Path,
     _show: MaskShow,

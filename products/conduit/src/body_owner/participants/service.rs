@@ -152,7 +152,7 @@ pub(super) fn planning_offer_response(
     credential: &MembershipCredential,
     request: OfferDisclosureRequest,
 ) -> Result<Out, String> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let result = state_dir
         .zip(window_id)
         .ok_or_else(|| "owner-unavailable".to_string())
@@ -164,7 +164,7 @@ pub(super) fn planning_offer_response(
                 request,
             )
         });
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let result: Result<HostOfferProjection, String> = {
         let _ = (state_dir, window_id, credential, request);
         Err("owner-unavailable".into())

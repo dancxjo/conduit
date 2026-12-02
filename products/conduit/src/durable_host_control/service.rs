@@ -4,7 +4,7 @@ pub(crate) type ForegroundPoll<'a> = dyn FnMut(&mut DurableHostRuntime) -> Resul
 pub(crate) fn serve(state_dir: &Path, runtime: DurableHostRuntime) -> Result<(), String> {
     serve_inner(state_dir, runtime, None)
 }
-#[cfg(feature = "native-display")]
+#[cfg(all(unix, feature = "native-display"))]
 pub(crate) fn serve_with_foreground(
     state_dir: &Path,
     runtime: DurableHostRuntime,
@@ -26,31 +26,27 @@ fn serve_inner(
     mut runtime: DurableHostRuntime,
     mut foreground: Option<&mut ForegroundPoll<'_>>,
 ) -> Result<(), String> {
-    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-
     runtime.install_cancellation_signal(state_dir);
     runtime.birth_root = Some(state_dir.to_path_buf());
-    let socket = state_dir.join("control.sock");
-    if socket.exists() {
-        fs::remove_file(&socket)
-            .map_err(|error| format!("remove stale control endpoint: {error}"))?;
-    }
-    let listener = UnixListener::bind(&socket)
+    #[cfg(unix)]
+    let listener = bind_unix(state_dir)?;
+    #[cfg(windows)]
+    let listener = windows_listener::Listener::bind(state_dir)
         .map_err(|error| format!("bind durable host control endpoint: {error}"))?;
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
-        .map_err(|error| format!("restrict durable host control endpoint: {error}"))?;
     let token = read_secret(&state_dir.join("control.token"))?;
     let mut polling_play = false;
     loop {
         if let Some(poll) = foreground.as_deref_mut() {
             poll(&mut runtime)?;
         }
+        #[cfg(unix)]
         terminal_attach::retire_closed_attachment(state_dir, &mut runtime)?;
         let running = foreground.is_some()
             || runtime.host.body_is_running()
             || runtime.speech_worker.is_some()
-            || runtime.owner_spoken_worker.is_some()
-            || terminal_attach::is_attached(&mut runtime);
+            || runtime.owner_spoken_worker.is_some();
+        #[cfg(unix)]
+        let running = running || terminal_attach::is_attached(&mut runtime);
         if running != polling_play {
             listener
                 .set_nonblocking(running)
@@ -77,6 +73,24 @@ fn serve_inner(
             }
             Err(error) => return Err(format!("accept local host control: {error}")),
         };
+        #[cfg(unix)]
         client_frame::serve_client(state_dir, &mut stream, &mut runtime, &token)?;
+        #[cfg(windows)]
+        client_frame::serve_windows_client(&mut stream, &mut runtime, &token);
     }
+}
+
+#[cfg(unix)]
+fn bind_unix(state_dir: &Path) -> Result<std::os::unix::net::UnixListener, String> {
+    use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+    let socket = state_dir.join("control.sock");
+    if socket.exists() {
+        fs::remove_file(&socket)
+            .map_err(|error| format!("remove stale control endpoint: {error}"))?;
+    }
+    let listener = UnixListener::bind(&socket)
+        .map_err(|error| format!("bind durable host control endpoint: {error}"))?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("restrict durable host control endpoint: {error}"))?;
+    Ok(listener)
 }

@@ -153,9 +153,18 @@ fn index(root: &Path, host: &str, body: &str, replay: bool) -> Result<Index, Str
         Err(error) => Err(error.to_string()),
     }
 }
+fn slot_stem(hash: &str) -> &str {
+    // NTFS interprets the digest separator as an alternate stream delimiter.
+    #[cfg(windows)]
+    let hash = hash
+        .strip_prefix("sha256:")
+        .expect("validated receipt digest");
+    hash
+}
+
 fn path(root: &Path, hash: &str) -> std::path::PathBuf {
     root.join("body/execution-custody")
-        .join(format!("{hash}.json"))
+        .join(format!("{}.json", slot_stem(hash)))
 }
 fn read_record(root: &Path, hash: &str, host: &str, body: &str) -> Result<Record, String> {
     let directory = root.join("body/execution-custody");
@@ -261,7 +270,7 @@ pub(super) fn commit(
     let directory = root.join("body/execution-custody");
     match fs::symlink_metadata(&directory) {
         Ok(meta) if !meta.file_type().is_dir() => {
-            return Err("execution custody residence is not a directory".into())
+            return Err("execution custody residence is not a directory".into());
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -373,7 +382,7 @@ fn inventory(root: &Path, allowed: &[String], replay: bool) -> Result<(), String
             .strip_suffix(".json")
             .or_else(|| replay.then(|| name.strip_suffix(".tmp")).flatten())
             .ok_or("execution custody contains an unknown slot")?;
-        if !allowed.iter().any(|id| id == hash) {
+        if !allowed.iter().any(|id| slot_stem(id) == hash) {
             return Err("execution custody contains an unindexed outcome".into());
         }
     }

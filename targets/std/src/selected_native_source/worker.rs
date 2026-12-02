@@ -28,7 +28,8 @@ impl NativeWorkerBudget {
     pub fn backing_bytes(self, input: u32, output: u32) -> Result<u32, WorkerFailure> {
         if !cfg!(any(
             target_os = "linux",
-            all(target_os = "macos", target_arch = "aarch64")
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(windows, target_arch = "x86_64")
         )) || !(2 * 1024 * 1024..=16 * 1024 * 1024).contains(&self.requested_stack_bytes)
             || !self.requested_stack_bytes.is_multiple_of(4096)
             || self.maximum_stack_mapping_bytes < self.requested_stack_bytes
@@ -469,7 +470,17 @@ mod macos_stack;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use macos_stack::stack_observation;
 
-#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[path = "worker/windows_stack.rs"]
+mod windows_stack;
+#[cfg(all(windows, target_arch = "x86_64"))]
+use windows_stack::stack_observation;
+
+#[cfg(not(any(
+    target_os = "linux",
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+)))]
 fn stack_observation(_: u32) -> Result<WorkerBackingObservation, WorkerFailure> {
     Err(WorkerFailure::Profile)
 }

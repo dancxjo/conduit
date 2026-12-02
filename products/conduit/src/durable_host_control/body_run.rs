@@ -1,9 +1,9 @@
 //! Service-owned finite Body Play control and its local client entrance.
 use super::body::HostSource;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use super::body::{call, token};
 use super::DurableHostRuntime;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use super::{Request, Response, PROTOCOL};
 use conduit_face::{FaceInteraction, MaskShow};
 use conduit_std_host::BodyLiveForeAdmission;
@@ -373,7 +373,7 @@ impl DurableHostRuntime {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn start_owned_body(
     state_dir: &Path,
     maximum_millis: u64,
@@ -427,7 +427,7 @@ pub(crate) fn start_owned_body(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn lull_owned_body(state_dir: &Path) -> Result<(), String> {
     match call(
         state_dir,
@@ -461,7 +461,7 @@ pub(crate) fn lull_owned_body(state_dir: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn start_owned_body(
     _state_dir: &Path,
     _maximum_millis: u64,
@@ -473,7 +473,7 @@ pub(crate) fn start_owned_body(
     Err("service-owned Body Play requires local Unix control".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn lull_owned_body(_state_dir: &Path) -> Result<(), String> {
     Err("service-owned Body Play requires local Unix control".into())
 }
