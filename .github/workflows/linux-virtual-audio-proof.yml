@@ -8,19 +8,21 @@ permissions:
 jobs:
   audio:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Discover kernel audio support
-        shell: bash
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install emulator
         run: |
-          set -euo pipefail
-          uname -r
-          df -h /
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends alsa-utils espeak-ng
-          if ! modinfo snd-aloop; then
-            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
-          fi
-          sudo modprobe snd-aloop pcm_substreams=1
-          sudo /usr/bin/aplay -l
-          espeak-ng --version
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage
+      - name: Capture guest speech through virtual HDA
+        run: bash proof/diagnostics/linux-virtual-audio.sh "$RUNNER_TEMP/guest-audio"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: virtual-guest-audio
+          path: |
+            ${{ runner.temp }}/guest-audio/serial.log
+            ${{ runner.temp }}/guest-audio/virtual-speaker.wav
