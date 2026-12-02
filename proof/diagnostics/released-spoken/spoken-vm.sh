@@ -47,7 +47,10 @@ ssh "${ssh_args[@]}" proof@127.0.0.1 '
   set -eu
   sudo -n cloud-init status --wait
   sudo -n apt-get update -o Acquire::Languages=none
-  sudo -n apt-get install -y --no-install-recommends alsa-utils espeak-ng jq python3-pexpect "linux-modules-extra-$(uname -r)"
+  sudo -n apt-get install -y --no-install-recommends alsa-utils espeak-ng jq python3-pexpect
+  if ! modinfo snd_hda_intel >/dev/null 2>&1; then
+    sudo -n apt-get install -y --no-install-recommends "linux-modules-$(uname -r)"
+  fi
   sudo -n modprobe snd_hda_intel
   aplay -l
 '
