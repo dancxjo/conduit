@@ -222,7 +222,7 @@ impl AlarmOutput {
             || elapsed.selected_line.is_some()
             || elapsed.abnormal_kind.is_some()
             || elapsed.byte_capacity != conduit_time::TICK_ENCODED_LEN
-            || elapsed.item_capacity == 0
+            || elapsed.item_capacity != 1
         {
             return Err("alarm Fore differs from the exact selected one-shot output".into());
         }
