@@ -62,7 +62,9 @@ with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
     # Wake acknowledgement precedes the selected kernel starting its Tick.
     # If reader setup took longer than the planned offset, begin immediately.
     time.sleep(max(0, started + 28 - now))
-    terminal.sendline("read all")
+    # Read the focused Subject itself. Read All advances the ordinary cursor
+    # as it emits clauses and would change the Subject before the alarm.
+    terminal.sendline("repeat")
     terminal.expect_exact("body> ")
     (output / "interrupted.txt").write_text(terminal.before)
     baseline = face()
