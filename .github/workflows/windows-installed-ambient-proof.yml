@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: cadb64e3a96091f3353bffd3689f7859b4186e11
+          ref: d3b6d2a1dca256a9b25be1ef94abd53583b26a10
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -37,23 +37,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned browser dependencies failed to install' }
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium failed to install' }
-      - name: Restore the exact sealed Windows product bundle
+      - name: Seal the exact Windows product bundle
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          CARGO_INCREMENTAL: "0"
         run: |
+          $source = (git rev-parse HEAD).Trim()
+          if ($source -cne 'd3b6d2a1dca256a9b25be1ef94abd53583b26a10') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
-          gh run download 46791080662 --name windows-checked-ambient-bundle --dir $output
-          if ($LASTEXITCODE -ne 0) { throw 'Sealed Windows bundle download failed' }
-          $manifest = Get-Content -Raw (Join-Path $output 'hosted-windows-x86_64.json') | ConvertFrom-Json
-          if ($manifest.source_identity -cne 'aa17bf49059b3459f5c87cc22eafbdc6832522f9') { throw 'Wrong sealed Windows source' }
-          foreach ($file in $manifest.files) {
-            $path = Join-Path $output $file.path
-            if ((Get-Item -LiteralPath $path).Length -ne $file.bytes -or
-                ('sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()) -cne $file.sha256) {
-              throw 'Sealed Windows member failed verification'
-            }
+          cargo xtask make host release --platform windows --output $output --source-identity $source
+          $buildExit = $LASTEXITCODE
+          $binary = Join-Path $output 'conduit-windows-x86_64.exe'
+          if (Test-Path -LiteralPath $binary -PathType Leaf) {
+            Write-Host "Windows release executable bytes: $((Get-Item -LiteralPath $binary).Length)"
           }
+          if ($buildExit -ne 0) { throw 'Windows product build or sealing failed' }
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-checked-ambient-bundle
+          path: ${{ runner.temp }}/install-bundle/
+          if-no-files-found: error
       - name: Exercise checked Birth, restart and Patchbay
         shell: pwsh
         run: |
@@ -69,20 +72,10 @@ jobs:
             if ($state) {
               $directory = Join-Path $state.FullName 's'
               $installation = Get-Content -Raw (Join-Path $directory 'installation.json') | ConvertFrom-Json
-              $env:CONDUIT_HOST_STARTUP_TRACE = '1'
               $process = Start-Process -FilePath $installation.product_executable -ArgumentList @(
                 'host', 'service', 'run', '--state-dir', ('"' + $directory + '"')
               ) -RedirectStandardOutput (Join-Path $root 'owner-stdout.txt') -RedirectStandardError (Join-Path $root 'owner-stderr.txt') -PassThru
-              try {
-                for ($attempt = 0; $attempt -lt 6 -and !$process.HasExited; $attempt++) {
-                  Start-Sleep -Seconds 2
-                  & $installation.product_executable host service status --state-dir $directory --json
-                  Write-Host "Owner process alive: $(!$process.HasExited). Runtime marker: $(Test-Path (Join-Path $directory 'runtime.json')). Control socket: $(Test-Path (Join-Path $directory 'control.sock'))."
-                }
-              } finally {
-                if (!$process.HasExited) { Stop-Process -Id $process.Id }
-              }
-              Get-Content (Join-Path $root 'owner-stdout.txt')
+              if (!$process.WaitForExit(15000)) { Stop-Process -Id $process.Id }
               Get-Content (Join-Path $root 'owner-stderr.txt')
             }
             throw 'Installed Windows Body journey failed'
