@@ -244,8 +244,8 @@ fn one_shot_alarm_plot_delivers_one_elapsed_tick_across_its_fore() {
     let source = r#"
 plot alarm-proof {
     alarm: one-shot-alarm
-    witness: face/tick("Alarm elapsed")
-    alarm.elapsed >> witness.tick
+    witness: conduit-test/tick-observer
+    alarm.elapsed >> witness.in
 }
 
 plot one-shot-alarm (
@@ -268,7 +268,7 @@ plot one-shot-alarm (
     assert_eq!(
         output
             .lines()
-            .filter(|line| *line == "Alarm elapsed: tick sequence=0")
+            .filter(|line| *line == "receipt tick sequence=0")
             .count(),
         1,
         "{output}"
