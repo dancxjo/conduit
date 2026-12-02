@@ -319,3 +319,68 @@ impl super::RunWorker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_core::ActivePlayId;
+
+    #[test]
+    fn stale_claim_and_duplicate_settlement_preserve_one_alarm_outcome() {
+        let source = ResidentPlot::new("source/alarm".into(), "checked/alarm".into());
+        let body = conduit_body::Body::born(
+            source.source_document_id.clone(),
+            source.checked_plot_id.clone(),
+            1,
+            "sign/alarm-born".into(),
+        )
+        .unwrap();
+        let (_, wake) = body.wake(1, "sign/alarm-wake".into()).unwrap();
+        let play_id = ActivePlayId::from("play/alarm");
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut inbox = AlarmInbox {
+            expected_play: play_id.clone(),
+            receiver,
+            claimed: false,
+            outcome: None,
+        };
+        assert!(matches!(inbox.claim(&play_id), AlarmClaim::NotDue));
+        assert_eq!(
+            inbox.settle(&play_id, AlarmOutcome::Failed),
+            Err("alarm-not-claimed")
+        );
+        sender
+            .send(AlarmEvent {
+                play: BodyPlayIdentity {
+                    active_play_id: play_id.clone(),
+                    plan_id: "plan/alarm".into(),
+                    body_id: wake.body_id,
+                    wake_id: wake.wake_id,
+                    play_sequence: 1,
+                },
+                source,
+                port: port_id("elapsed"),
+                wording: "Timer elapsed".into(),
+            })
+            .unwrap();
+        let stale = ActivePlayId::from("play/prior");
+        assert!(matches!(inbox.claim(&stale), AlarmClaim::Stale));
+        let AlarmClaim::Claimed(event) = inbox.claim(&play_id) else {
+            panic!("the current owner Play must claim the one alarm");
+        };
+        let face = event.reading_face().unwrap();
+        assert_eq!(face.basis.active_play_id.as_ref(), Some(&play_id));
+        assert_eq!(face.subjects[0].name, "Timer elapsed");
+        assert!(matches!(inbox.claim(&play_id), AlarmClaim::AlreadyClaimed));
+        let receipt = || AlarmOutcome::Played {
+            speaker_play: ActivePlayId::from("play/speaker"),
+        };
+        assert_eq!(inbox.settle(&stale, receipt()), Err("alarm-stale"));
+        assert_eq!(inbox.settle(&play_id, receipt()), Ok(()));
+        assert_eq!(inbox.settle(&play_id, receipt()), Ok(()));
+        assert_eq!(
+            inbox.settle(&play_id, AlarmOutcome::Failed),
+            Err("alarm-outcome-mismatch")
+        );
+    }
+}
