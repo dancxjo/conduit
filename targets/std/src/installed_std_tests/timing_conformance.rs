@@ -95,13 +95,17 @@ fn fragment(host: &StdHost, source: &str) -> conduit_core::PlanFragment {
             startup_parameters: Vec::new(),
         })
         .expect("test unit source startup signature is unique");
-    for kind in ["audio/tone", "conduit-test/tone-terminal-recovery"] {
+    for kind in [
+        "audio/tone",
+        "conduit-test/tick-observer",
+        "conduit-test/tone-terminal-recovery",
+    ] {
         startup
             .insert(conduit_plot::KindSignature {
                 kind: kind.to_string(),
                 startup_parameters: Vec::new(),
             })
-            .expect("deadline cancellation proof signature is unique");
+            .expect("timing conformance signature is unique");
     }
     startup
         .insert(conduit_plot::KindSignature {
