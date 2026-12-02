@@ -189,7 +189,21 @@ export async function installPatchbayBody(bundle, evidence) {
       body: JSON.stringify({ body: first.biography.body_id, host: first.host.host_id,
         boot: first.host.boot_id, play: first.realization.play.active_play_id, state }),
     });
-    if (!launchd && !windows) await stopService();
+    if (windows) {
+      const marker = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8"));
+      await stopService();
+      await expect.poll(() => {
+        try {
+          process.kill(marker.process_id, 0);
+          return true;
+        } catch (error) {
+          if (error.code === "ESRCH") return false;
+          throw error;
+        }
+      }, { timeout: 15_000 }).toBe(false);
+    } else if (!launchd) {
+      await stopService();
+    }
     await startService();
     await expect.poll(() => {
       if (!launchd && !windows && service.exitCode !== null) throw new Error(errors.join(""));
