@@ -127,6 +127,7 @@ pub(super) fn reviewed_plots(host: &HostAdvertisement) -> Result<Vec<PlotCandida
     }
     if [
         conduit_std_offers::TICK_IMPLEMENTATION,
+        conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION,
         conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION,
     ]
     .iter()
@@ -153,7 +154,7 @@ mod tests {
     use crate::PatchbayHostProfile;
 
     #[test]
-    fn one_shot_alarm_requires_the_hosted_timer_and_owner_offers() {
+    fn one_shot_alarm_requires_the_hosted_timer_ambient_and_owner_offers() {
         let mut host = crate::host_adapter::test_host_adapter()
             .advertisement(
                 "fixture/alarm-host".into(),
@@ -170,6 +171,8 @@ mod tests {
 
         host.capabilities
             .push(conduit_std_offers::patchbay_interaction_offer());
+        host.capabilities
+            .push(conduit_std_offers::resident_ambient_home_face_offer().unwrap());
         let plots = reviewed_plots(&host).unwrap();
         let alarm = plots
             .iter()
