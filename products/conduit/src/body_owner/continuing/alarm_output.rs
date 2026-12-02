@@ -16,6 +16,16 @@ pub(super) fn select_source(
     else {
         return Ok(None);
     };
+    if !sources.iter().any(|entry| {
+        entry
+            .plot
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == conduit_semantic_catalog::AMBIENT_HOME_FACE_KIND)
+    }) {
+        return Err("one-shot spoken alarm requires a live Ambient Home resident".into());
+    }
     let checked = selected.source.check()?;
     let plot_id = &selected.plot.expanded.checked_plot_id;
     let plot = checked

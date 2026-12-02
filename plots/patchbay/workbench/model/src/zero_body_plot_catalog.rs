@@ -139,7 +139,7 @@ pub(super) fn reviewed_plots(host: &HostAdvertisement) -> Result<Vec<PlotCandida
             "One-shot spoken alarm",
             "plots/one-shot-alarm/main.conduit",
             include_str!("../../../../../plots/one-shot-alarm/main.conduit"),
-            "reviewed 30-second alarm; audible playback requires the installed spoken reader and a selected speaker",
+            "reviewed 30-second alarm for Ambient Home; audible playback requires the installed spoken reader and a selected speaker",
             SignId::from("patchbay/front-door/one-shot-alarm-available"),
             9,
         )?);
