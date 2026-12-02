@@ -72,6 +72,11 @@ if scenario == "idle":
     sys.exit(0)
 
 assert scenario == "focused"
+# Keep the interruption away from the known minute-driven Face revision.
+# The later passive check deliberately crosses that boundary.
+second = time.time() % 60
+if not 2 <= second <= 7:
+    time.sleep((62 - second) % 60)
 started = wake()
 _, focus = until_image()
 with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
@@ -89,6 +94,7 @@ with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
     # Read the focused Subject itself. Read All advances the ordinary cursor
     # as it emits clauses and would change the Subject before the alarm.
     terminal.sendline("repeat")
+    terminal.expect_exact("repeat")
     terminal.expect_exact("body> ")
     (output / "interrupted.txt").write_text(terminal.before)
     baseline = face()
@@ -102,9 +108,11 @@ with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
         raise RuntimeError("no passive Ambient Face revision")
     assert image(current)["identity"] == focus["identity"]
     terminal.sendline("refresh")
+    terminal.expect_exact("refresh")
     terminal.expect_exact("body> ")
     (output / "passive.txt").write_text(terminal.before)
     terminal.sendline("repeat")
+    terminal.expect_exact("repeat")
     terminal.expect_exact("body> ")
     (output / "repeated.txt").write_text(terminal.before)
     terminal.sendline("quit")
