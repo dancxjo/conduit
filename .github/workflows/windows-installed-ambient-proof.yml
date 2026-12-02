@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: f2252661d5da5a5c7b826cead7448e3b60fc1305
+          ref: 8208ad3c75c3f12359e84403011ff7e98399fab4
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: actions/setup-node@v7.0.0
         with:
@@ -25,7 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $destination = Join-Path $env:RUNNER_TEMP 'handbook-artifact'
-          gh run download 46573348831 --name product-browser --dir $destination
+          gh run download 46758883336 --name product-browser --dir $destination
           if ($LASTEXITCODE -ne 0) { throw 'Handbook download failed' }
           tar -xf (Join-Path $destination 'browser.tar') -C $destination browser/site/handbook
           if ($LASTEXITCODE -ne 0) { throw 'Handbook archive extraction failed' }
@@ -43,7 +43,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           $source = (git rev-parse HEAD).Trim()
-          if ($source -cne 'f2252661d5da5a5c7b826cead7448e3b60fc1305') { throw 'Windows product source changed' }
+          if ($source -cne '8208ad3c75c3f12359e84403011ff7e98399fab4') { throw 'Windows product source changed' }
           $output = Join-Path $env:RUNNER_TEMP 'install-bundle'
           cargo xtask make host release --platform windows --output $output --source-identity $source
           $buildExit = $LASTEXITCODE
