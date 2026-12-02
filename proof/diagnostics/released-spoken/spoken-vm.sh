@@ -4,8 +4,8 @@ out=$1
 release=$2
 proof_scripts=$3
 mkdir -p "$out"
-base=https://cloud-images.ubuntu.com/minimal/releases/noble/release
-image=ubuntu-24.04-minimal-cloudimg-amd64.img
+base=https://cloud-images.ubuntu.com/minimal/releases/resolute/release
+image=ubuntu-26.04-minimal-cloudimg-amd64.img
 (cd "$out"
  curl --fail --silent --show-error --location "$base/SHA256SUMS" -o SHA256SUMS
  curl --fail --silent --show-error --location "$base/$image" -o "$image"
@@ -53,7 +53,7 @@ ssh "${ssh_args[@]}" proof@127.0.0.1 '
 '
 ssh "${ssh_args[@]}" proof@127.0.0.1 'mkdir -p "$HOME/released/evidence"'
 scp_args=(-P "$port" -i "$out/identity" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$out/known_hosts" -o BatchMode=yes)
-scp "${scp_args[@]}" "$release/hosted-linux.tar.gz" "$release/coverage.native" \
+scp "${scp_args[@]}" "$release/hosted-linux.tar.gz" "$release/tools/debug/xtask" \
   "$proof_scripts/guest-replay.sh" "$proof_scripts/replay.py" proof@127.0.0.1:released/
 source_sha=$(jq -r .testedSourceSha "$release/manifest.json")
 digest=$(jq -r '.assets[]|select(.name=="hosted-linux.tar.gz")|.sha256' "$release/manifest.json")

@@ -9,6 +9,15 @@ printf '%s  %s\n' "$expected_digest" hosted-linux.tar.gz | sha256sum -c
 tar -xzf hosted-linux.tar.gz hosted-linux/install-bundle
 bundle=$work/hosted-linux/install-bundle
 test "$(jq -r .source_identity "$bundle/hosted-linux-x86_64.json")" = "$source_sha"
+engine=$(realpath /usr/lib/x86_64-linux-gnu/libespeak-ng.so.1)
+data=/usr/lib/x86_64-linux-gnu/espeak-ng-data
+/usr/bin/espeak-ng --version > "$work/evidence/provider.txt"
+printf 'Conduit speech provider preflight.\n' |
+  /usr/bin/espeak-ng --stdout --stdin -b 1 -D -v en-us --path "${data%/*}" |
+  python3 -c 'import sys; wav = sys.stdin.buffer.read(); assert wav[:4] == b"RIFF" and len(wav) > 44'
+"$work/xtask" make host declare-speech-language \
+  --executable /usr/bin/espeak-ng --engine "$engine" --data "$data" \
+  --voice en-us --language language/english --output "$work/coverage.native"
 state=$work/state
 sh "$bundle/install-linux-x86_64.sh" --state-dir "$state" --no-start
 product=$(jq -r .product_executable "$state/installation.json")
@@ -39,9 +48,8 @@ for attempt in {1..30}; do
   sleep 1
 done
 jq -e 'any(.face.subjects[]; .identity|endswith("/wallpaper/image"))' "$work/evidence/initial.json" >/dev/null
-engine=$(realpath /usr/lib/x86_64-linux-gnu/libespeak-ng.so.1)
 card=$(aplay -l | awk '/^card [0-9]+:/ {print $3; exit}')
 device=$(aplay -l | sed -n 's/^card [0-9][0-9]*: .* device \([0-9][0-9]*\):.*/\1/p' | head -1)
 test -n "$card" && test -n "$device"
 python3 "$work/replay.py" "$product" "$state" "$work/coverage.native" "$engine" \
-  /usr/lib/x86_64-linux-gnu/espeak-ng-data "$card" "$device" "$work/evidence"
+  "$data" "$card" "$device" "$work/evidence"

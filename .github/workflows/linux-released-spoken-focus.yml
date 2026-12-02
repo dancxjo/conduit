@@ -13,25 +13,21 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare emulator and checked speech provider declaration
+      - name: Prepare emulator and declaration tool
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: 1470a04e5363a6e7d0a9f20dffb616ee67c2b0b9
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage espeak-ng acl
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage acl
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           release="$RUNNER_TEMP/released"
           mkdir "$release"
           gh release download "release-$SOURCE" --repo "$GITHUB_REPOSITORY" --pattern manifest.json --pattern hosted-linux.tar.gz --dir "$release"
           jq -e --arg source "$SOURCE" '.testedSourceSha==$source and .integrationRun=="46809641170"' "$release/manifest.json"
           rustup toolchain install 1.98.1 --profile minimal
-          engine=$(realpath /usr/lib/x86_64-linux-gnu/libespeak-ng.so.1)
-          cargo +1.98.1 xtask make host declare-speech-language \
-            --executable /usr/bin/espeak-ng --engine "$engine" \
-            --data /usr/lib/x86_64-linux-gnu/espeak-ng-data --voice en-us \
-            --language language/english --output "$release/coverage.native"
+          cargo +1.98.1 build --locked --package xtask --target-dir "$release/tools"
       - name: Exercise the released spoken reader in Ubuntu
         run: |
           bash proof/diagnostics/released-spoken/spoken-vm.sh "$RUNNER_TEMP/guest-audio" \
