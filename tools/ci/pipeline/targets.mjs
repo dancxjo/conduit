@@ -1,7 +1,7 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { validateNativeTextEditReceipt } from '../conduitos-text-edit-receipt.mjs';
-import { cargo, cargoArtifact, command, copyFile, digest, toolchain, xtask } from './targets/common.mjs';
+import { command, copyFile, digest, toolchain, xtask } from './targets/common.mjs';
 import { setup } from './targets/setup.mjs';
 import { browser } from './targets/browser.mjs';
 import { embedded } from './targets/embedded.mjs';
@@ -119,8 +119,37 @@ async function hosted(id, directory, sourceCommit) {
       throw new Error('The retained macOS installer must configure Ambient Home and Patchbay before Boot');
     }
   } else {
-    cargo('build', '--locked', '--release', '-p', 'conduit', '--bin', 'conduit');
-    copyFile(cargoArtifact('release', name), binary);
+    if (process.arch !== 'x64') throw new Error('The Windows installer requires an x86-64 runner');
+    const installer = path.join(directory, 'install-bundle');
+    xtask('make', 'host', 'release', '--platform', 'windows', '--output', installer,
+      '--source-identity', sourceCommit);
+    const installExecutable = path.join(installer, 'conduit-windows-x86_64.exe');
+    copyFile(installExecutable, binary);
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData) throw new Error('The Windows installer requires LocalAppData');
+    const stateParent = mkdtempSync(path.join(localAppData, 'conduit-ci-'));
+    const state = path.join(stateParent, 'state');
+    command(installExecutable, ['host', 'service', 'install',
+      path.join(installer, 'hosted-windows-x86_64.json'), '--state-dir', state, '--no-start']);
+    const installation = JSON.parse(readFileSync(path.join(state, 'installation.json'), 'utf8'));
+    if (installation.schema !== 'conduit.install/durable-host@1' || !installation.host_id ||
+        installation.release_source_identity !== sourceCommit ||
+        existsSync(path.join(state, 'runtime.json')) ||
+        digest(installation.product_executable) !== digest(binary)) {
+      throw new Error('Installer must install the retained Windows executable without starting a Host');
+    }
+    command(installation.product_executable, ['host', 'service', 'configure',
+      path.join(installer, 'windows-ambient.host.conduit'), '--image',
+      path.join(installer, 'windows-ambient.image.json'), '--state-dir', state]);
+    const selected = JSON.parse(readFileSync(path.join(state, 'installation.json'), 'utf8'))
+      .selected_host_configuration?.host_image;
+    const implementations = selected?.payload?.implementations ?? [];
+    if (selected?.manifest?.source_identity !== sourceCommit ||
+        !implementations.includes('std/resident-ambient-home@1') ||
+        !implementations.includes('std/patchbay-accept-interaction@1') ||
+        existsSync(path.join(state, 'runtime.json'))) {
+      throw new Error('The retained Windows installer must configure Ambient Home and Patchbay before Boot');
+    }
   }
   const before = digest(binary);
   const report = path.join(directory, 'hello-report.json');

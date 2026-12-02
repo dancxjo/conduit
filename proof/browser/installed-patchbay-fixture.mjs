@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,13 +10,24 @@ export async function installPatchbayBody(bundle, evidence) {
   const target = {
     "linux:x64": { artifact: "linux-x86_64", profile: "linux-ambient", socketBytes: 108 },
     "darwin:arm64": { artifact: "macos-aarch64", profile: "macos-ambient", socketBytes: 104 },
+    "win32:x64": { artifact: "windows-x86_64", profile: "windows-ambient", socketBytes: 108 },
   }[`${process.platform}:${process.arch}`];
-  if (!target) throw new Error("Installed Patchbay proof requires Linux x86-64 or macOS ARM64.");
-  const state = mkdtempSync(path.join(tmpdir(), "cpb-"));
+  if (!target) throw new Error("Installed Patchbay proof requires Linux x86-64, macOS ARM64 or Windows x86-64.");
+  const windows = process.platform === "win32";
+  const stateParent = windows ? process.env.LOCALAPPDATA : tmpdir();
+  if (!stateParent) throw new Error("The installed Windows owner requires LocalAppData.");
+  const temporary = mkdtempSync(path.join(stateParent, "cpb-"));
+  const state = windows ? path.join(temporary, "s") : temporary;
+  const executable = `conduit-${target.artifact}${windows ? ".exe" : ""}`;
   if (Buffer.byteLength(path.join(state, "control.sock")) >= target.socketBytes) {
     throw new Error("The temporary directory is too long for the installed owner socket.");
   }
-  const installer = start => execFileSync("sh", [
+  const installer = start => windows
+    ? execFileSync(path.join(bundle, executable), [
+        "host", "service", "install", path.join(bundle, `hosted-${target.artifact}.json`),
+        "--state-dir", state, ...(start ? [] : ["--no-start"]),
+      ], { encoding: "utf8", timeout: 30_000 })
+    : execFileSync("sh", [
     path.join(bundle, `install-${target.artifact}.sh`), "--state-dir", state,
     ...(start ? [] : ["--no-start"]),
   ], {encoding: "utf8", timeout: 30_000});
@@ -23,7 +35,7 @@ export async function installPatchbayBody(bundle, evidence) {
   const installation = JSON.parse(readFileSync(path.join(state, "installation.json"), "utf8"));
   const bundleIdentity = installation.release_bundle_sha256;
   expect(bundleIdentity).toMatch(/^sha256:[0-9a-f]{64}$/);
-  const product = path.join(state, "releases", bundleIdentity.slice("sha256:".length), `conduit-${target.artifact}`);
+  const product = path.join(state, "releases", bundleIdentity.slice("sha256:".length), executable);
   expect(installation.product_executable).toBe(product);
   const command = (...args) => JSON.parse(execFileSync(product, args, {
     encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"],
@@ -41,7 +53,25 @@ export async function installPatchbayBody(bundle, evidence) {
   const launchctl = (...args) => execFileSync("launchctl", args, {encoding: "utf8", timeout: 15_000});
   let ownsLaunchAgent = false;
   let launchPid = null;
+  let windowsBoot = null;
+  let ownsWindowsTask = false;
   const startService = async () => {
+    if (windows) {
+      ownsWindowsTask = true;
+      installer(true);
+      const previousBoot = windowsBoot;
+      await expect.poll(() => {
+        try {
+          const current = command("host", "service", "status", "--state-dir", state, "--json");
+          if (!current.boot_id || current.boot_id === previousBoot) return false;
+          windowsBoot = current.boot_id;
+          return true;
+        } catch {
+          return false;
+        }
+      }, { timeout: 90_000, intervals: [2_000] }).toBe(true);
+      return;
+    }
     if (launchd) {
       if (launchPid === null) {
         if (existsSync(launchAgent)) throw new Error("An existing Conduit LaunchAgent occupies this runner.");
@@ -89,6 +119,19 @@ export async function installPatchbayBody(bundle, evidence) {
     }, { timeout: 15_000 }).toBe(service.pid);
   };
   const stopService = async () => {
+    if (ownsWindowsTask) {
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+        $ErrorActionPreference = 'Stop'
+        Get-ScheduledTask -TaskName 'ConduitHost-*' -ErrorAction SilentlyContinue |
+          Where-Object { $_.Actions.WorkingDirectory -eq $env:CONDUIT_FIXTURE_STATE } |
+          ForEach-Object {
+            Stop-ScheduledTask -InputObject $_
+            Unregister-ScheduledTask -InputObject $_ -Confirm:$false
+          }
+      `], { env: { ...process.env, CONDUIT_FIXTURE_STATE: state }, timeout: 15_000 });
+      ownsWindowsTask = false;
+      return;
+    }
     if (ownsLaunchAgent) {
       try {
         launchctl("bootout", serviceLabel);
@@ -116,7 +159,7 @@ export async function installPatchbayBody(bundle, evidence) {
     });
     expect(birth).toContain("Body retained by this installed Host:");
     const retained = JSON.parse(readFileSync(path.join(state, "body/workset-sources.json"), "utf8"));
-    expect(retained.entries.map(source => source.entry)).toEqual(["ambient-resident", "patchbay"]);
+    expect(retained.entries.map(source => source.entry).sort()).toEqual(["ambient-resident", "patchbay"]);
     if (!status().realization?.play?.active_play_id) startPlay();
     await expect.poll(() => status().realization?.play?.active_play_id).toMatch(/^body-play\//);
     const first = status();
@@ -126,10 +169,24 @@ export async function installPatchbayBody(bundle, evidence) {
       body: JSON.stringify({ body: first.biography.body_id, host: first.host.host_id,
         boot: first.host.boot_id, play: first.realization.play.active_play_id, state }),
     });
-    if (!launchd) await stopService();
+    if (windows) {
+      const marker = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8"));
+      await stopService();
+      await expect.poll(() => {
+        try {
+          process.kill(marker.process_id, 0);
+          return true;
+        } catch (error) {
+          if (error.code === "ESRCH") return false;
+          throw error;
+        }
+      }, { timeout: 15_000 }).toBe(false);
+    } else if (!launchd) {
+      await stopService();
+    }
     await startService();
     await expect.poll(() => {
-      if (!launchd && service.exitCode !== null) throw new Error(errors.join(""));
+      if (!launchd && !windows && service.exitCode !== null) throw new Error(errors.join(""));
       try {
         return status().schema;
       } catch (error) {
@@ -143,9 +200,15 @@ export async function installPatchbayBody(bundle, evidence) {
     expect(returned.biography.body_id).toBe(first.biography.body_id);
     expect(returned.host.host_id).toBe(first.host.host_id);
     expect(returned.host.boot_id).not.toBe(first.host.boot_id);
-    const [ambient, patchbay] = first.biography.body.workset.plots;
+    const checkedPlot = entry => {
+      const source = retained.entries.find(item => item.entry === entry);
+      const sourceId = createHash("sha256").update("canonical-source:").update(source.source).digest("hex");
+      const plots = first.biography.body.workset.plots.filter(plot => plot.source_document_id === sourceId);
+      expect(plots).toHaveLength(1);
+      return plots[0].checked_plot_id;
+    };
     return { command, state, status, startPlay, stopService, errors, first,
-      ambient: ambient.checked_plot_id, patchbay: patchbay.checked_plot_id };
+      ambient: checkedPlot("ambient-resident"), patchbay: checkedPlot("patchbay") };
   } catch (error) {
     try { await stopService(); } catch (cleanupError) { errors.push(String(cleanupError)); }
     throw new Error(`Installed Body proof stopped in ${state}. ${errors.join("")}`, { cause: error });

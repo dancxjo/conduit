@@ -289,6 +289,25 @@ The same `prove-installed-patchbay` command accepts this bundle on macOS ARM64.
 It restarts the installed foreground service process and checks Body, Host and
 Boot identities. LaunchAgent activation and restart require separate proof.
 
+### Ambient Home and Patchbay on installed Windows x86-64
+
+Use the Windows bundle that includes `windows-ambient.host.conduit` and its
+matching IMAGE. Run these commands from the extracted bundle in PowerShell.
+The state directory must have an existing parent under `LocalAppData`.
+
+```powershell
+$state = Join-Path $env:LOCALAPPDATA 'ConduitAmbient'
+.\conduit-windows-x86_64.exe host service install hosted-windows-x86_64.json --state-dir $state --no-start
+.\conduit-windows-x86_64.exe host service configure windows-ambient.host.conduit --image windows-ambient.image.json --state-dir $state
+.\conduit-windows-x86_64.exe host service install hosted-windows-x86_64.json --state-dir $state
+.\conduit-windows-x86_64.exe body birth --screen-free --state-dir $state
+```
+
+The second install starts the verified executable through a per-user scheduled
+task. Select Ambient Home and Patchbay at Birth. The profile uses Pacific
+civil time, admits loopback weather, and disables photo acquisition. When the
+weather provider is absent, the clock continues and weather is unavailable.
+
 ## Exact identities
 
 The following identities never substitute for one another:
