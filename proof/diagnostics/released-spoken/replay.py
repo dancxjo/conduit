@@ -70,6 +70,37 @@ def observe(term, suffix, value, marker, timeout):
             "before_wavs": len(before), "after_repeat_wavs": len(wavs())}
 
 
+def verify_current_details(term):
+    before = face()
+    response = term.exchange("read all")
+    after = face()
+    receipts = []
+    for line in response.splitlines():
+        if not line.startswith("{"):
+            continue
+        receipt = json.loads(line)
+        if receipt.get("schema") == "conduit.body/spoken-face-playback@1":
+            receipts.append(receipt)
+    assert receipts and all(receipt["outcome"] == "Completed" for receipt in receipts)
+    revisions = {receipt["face_revision"] for receipt in receipts}
+    assert len(revisions) == 1, revisions
+    current = next(item for item in (before, after) if item["revision"] in revisions)
+    speech = " ".join("".join(segment["text"] for segment in receipt["spoken_segments"])
+                      for receipt in receipts)
+    normalized = " ".join(speech.split())
+    clock = subject(current, "/clock")
+    image = subject(current, "/wallpaper/image")
+    clock_text = next(item["text"] for item in current["text"] if item["subject"] == clock["identity"])
+    attribution = next(item["text"] for item in current["text"]
+                       if item["subject"] == image["identity"] and item["text"].startswith("Photograph:"))
+    for expected in (clock_text, image["name"], attribution):
+        assert " ".join(expected.split()) in normalized, (expected, normalized)
+    (out / "spoken-details.json").write_text(json.dumps({
+        "revision": current["revision"], "clock": clock_text, "wallpaper": image["name"],
+        "attribution": attribution, "shows": [receipt["source_show_id"] for receipt in receipts],
+    }, indent=2))
+
+
 class Terminal(pexpect.spawn):
     def exchange(self, line):
         self.sendline(line)
@@ -89,5 +120,6 @@ with (out / "transcript.txt").open("w") as log:
         (out / "clock.json").write_text(json.dumps(clock, indent=2))
         wallpaper = observe(terminal, "/wallpaper", photo, "Wallpaper", 330)
         (out / "wallpaper.json").write_text(json.dumps(wallpaper, indent=2))
+        verify_current_details(terminal)
         terminal.sendline("quit")
         terminal.expect(pexpect.EOF)
