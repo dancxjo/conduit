@@ -7,6 +7,14 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
   const fixture = await installPatchbayBody(process.env.CONDUIT_PATCHBAY_INSTALL_BUNDLE, info);
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;
+  const carrier = [];
+  page.on("websocket", socket => {
+    carrier.push("opened");
+    socket.on("framesent", () => carrier.push("sent"));
+    socket.on("framereceived", () => carrier.push("received"));
+    socket.on("socketerror", () => carrier.push("error"));
+    socket.on("close", () => carrier.push("closed"));
+  });
   try {
     entrance = await startStaticProduct(process.env.CONDUIT_PATCHBAY_HANDBOOK);
     await page.goto(entrance.url + "?participate=owner#your-handbook");
@@ -20,8 +28,18 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
     await page.getByLabel("Owner window URL").fill(window.url);
     await page.getByRole("button", {name:"Join this Body", exact:true}).click();
     const face = page.locator("[data-owner-face-document]");
-    await expect.poll(() => page.evaluate(() => globalThis.__conduitOwnerParticipation.presence()),
-      {timeout: 12_000}).toBe("available");
+    try {
+      await expect.poll(() => page.evaluate(() => globalThis.__conduitOwnerParticipation.presence()),
+        {timeout: 12_000}).toBe("available");
+    } catch (error) {
+      await info.attach("initial-browser-carrier", {
+        contentType: "application/json",
+        body: JSON.stringify({ events: carrier, presence: await page.evaluate(
+          () => globalThis.__conduitOwnerParticipation.presence()) }),
+      });
+      console.log("Windows browser carrier events", carrier);
+      throw error;
+    }
     await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
     fixture.startPlay();
     await expect.poll(() => {
