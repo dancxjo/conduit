@@ -19,6 +19,7 @@ printf '%s\n' 'instance-id: conduit-ci-audio' 'local-hostname: conduit-ci-audio'
 } > "$out/user-data"
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock "$out/user-data" "$out/meta-data"
 qemu-img create -q -f qcow2 -F qcow2 -b "$out/$image" "$out/overlay.qcow2"
+qemu-img resize "$out/overlay.qcow2" 12G
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 : > "$out/serial.log"
 acceleration=(-machine q35,accel=tcg -cpu max)
@@ -46,6 +47,7 @@ ssh_args=(-p "$port" -i "$out/identity" -o IdentitiesOnly=yes -o StrictHostKeyCh
 ssh "${ssh_args[@]}" proof@127.0.0.1 '
   set -eu
   sudo -n cloud-init status --wait
+  df -h "$HOME"
   sudo -n apt-get update -o Acquire::Languages=none
   sudo -n apt-get install -y --no-install-recommends alsa-utils espeak-ng jq python3-pexpect
   if ! modinfo snd_hda_intel >/dev/null 2>&1; then
