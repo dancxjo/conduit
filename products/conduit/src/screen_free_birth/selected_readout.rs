@@ -249,7 +249,7 @@ pub(super) fn emit_readout(
             if terminal.is_none() {
                 return Err("alarm interrupted a reading without a terminal receipt".into());
             }
-            selected_alarm::speak(event, selected, advertisement, output)?;
+            selected_alarm::speak(state_dir, event, selected, advertisement, output)?;
             return Ok(true);
         }
         if let Some(terminal) = terminal {

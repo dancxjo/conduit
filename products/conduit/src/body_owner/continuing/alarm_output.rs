@@ -48,6 +48,10 @@ pub(crate) struct AlarmEvent {
 }
 
 impl AlarmEvent {
+    pub(crate) fn play(&self) -> &BodyPlayIdentity {
+        &self.play
+    }
+
     /// A transient reading Face for this claimed occurrence. The reader's
     /// ordinary Body Face and focused Subject remain untouched.
     pub(crate) fn reading_face(&self) -> Result<conduit_face::Face, String> {
@@ -94,13 +98,51 @@ pub(crate) enum AlarmClaim {
     Claimed(AlarmEvent),
 }
 
+/// The reader's reported terminal outcome after local receipt verification.
+#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum AlarmOutcome {
+    Played {
+        speaker_play: conduit_core::ActivePlayId,
+    },
+    Failed,
+}
+
 pub(super) struct AlarmInbox {
     expected_play: conduit_core::ActivePlayId,
     receiver: Receiver<AlarmEvent>,
     claimed: bool,
+    outcome: Option<AlarmOutcome>,
 }
 
 impl AlarmInbox {
+    fn settle(
+        &mut self,
+        play: &conduit_core::ActivePlayId,
+        outcome: AlarmOutcome,
+    ) -> Result<(), &'static str> {
+        if play != &self.expected_play {
+            return Err("alarm-stale");
+        }
+        if !self.claimed {
+            return Err("alarm-not-claimed");
+        }
+        if let AlarmOutcome::Played { speaker_play } = &outcome {
+            if speaker_play.as_str().is_empty() || speaker_play.as_str().len() > 128 {
+                return Err("alarm-invalid-speaker-play");
+            }
+        }
+        if let Some(previous) = &self.outcome {
+            return if previous == &outcome {
+                Ok(())
+            } else {
+                Err("alarm-outcome-mismatch")
+            };
+        }
+        self.outcome = Some(outcome);
+        Ok(())
+    }
+
     pub(super) fn claim(&mut self, play: &conduit_core::ActivePlayId) -> AlarmClaim {
         if play != &self.expected_play {
             return AlarmClaim::Stale;
@@ -188,6 +230,7 @@ impl AlarmOutput {
                 expected_play,
                 receiver,
                 claimed: false,
+                outcome: None,
             },
         ))
     }
@@ -251,6 +294,21 @@ impl BodyForeOutputAdapter for PatchbayOutput {
 }
 
 impl super::RunWorker {
+    pub(crate) fn settle_alarm(
+        &mut self,
+        play: &conduit_core::ActivePlayId,
+        outcome: AlarmOutcome,
+    ) -> Result<(), &'static str> {
+        let super::WorkerMode::Local(worker) = &mut self.mode else {
+            return Err("alarm-unavailable");
+        };
+        worker
+            .alarms
+            .as_mut()
+            .ok_or("alarm-unavailable")?
+            .settle(play, outcome)
+    }
+
     pub(crate) fn claim_alarm(&mut self, play: &conduit_core::ActivePlayId) -> AlarmClaim {
         match &mut self.mode {
             super::WorkerMode::Local(worker) => worker

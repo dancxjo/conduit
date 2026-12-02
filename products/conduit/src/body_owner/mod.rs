@@ -14,7 +14,7 @@ use conduit_plot::ActivationSyntax;
 pub(crate) use controller::run_service_window;
 pub(crate) use controller::StartupMemberSelection;
 pub(crate) use controller::{
-    clock_interval_action, is_clock_control_intent, AlarmClaim, AlarmEvent,
+    clock_interval_action, is_clock_control_intent, AlarmClaim, AlarmEvent, AlarmOutcome,
     BrowserAdmittedSnapshot, BrowserCarrierLineEvidence, BrowserWindowAuthorization, ClockAction,
     DirectSpokenStart, LlmSpokenStart, NotebookWaitingWorker, Owner, RunWorker, ThermostatWorker,
     TodoWaitingWorker, CLOCK_RUN_MAXIMUM_MILLIS,

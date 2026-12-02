@@ -41,7 +41,7 @@ mod continuing;
 #[path = "execution_retention.rs"]
 mod execution_retention;
 pub(crate) use continuing::{
-    alarm_output::{AlarmClaim, AlarmEvent},
+    alarm_output::{AlarmClaim, AlarmEvent, AlarmOutcome},
     RunWorker,
 };
 #[path = "admission_retirement.rs"]

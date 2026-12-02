@@ -918,6 +918,14 @@ enum Request {
         body: conduit_body::BodyId,
         boot: conduit_core::BootId,
     },
+    BodySettleAlarm {
+        protocol: u16,
+        token: Vec<u8>,
+        body: conduit_body::BodyId,
+        boot: conduit_core::BootId,
+        play: conduit_core::ActivePlayId,
+        outcome: crate::durable_host::owner::AlarmOutcome,
+    },
     BodyLocalWardrobe {
         protocol: u16,
         token: Vec<u8>,
@@ -1229,6 +1237,9 @@ enum Response {
     BodyClaimAlarm {
         protocol: u16,
         claim: crate::durable_host::owner::AlarmClaim,
+    },
+    BodyAlarmSettled {
+        protocol: u16,
     },
     BodyLocalWardrobe {
         protocol: u16,
@@ -1808,6 +1819,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         | Request::Face { token, .. }
         | Request::BodyLocalFace { token, .. }
         | Request::BodyClaimAlarm { token, .. }
+        | Request::BodySettleAlarm { token, .. }
         | Request::BodyLocalWardrobe { token, .. }
         | Request::BodyNativeMaskRoute { token, .. }
         | Request::BodyNativeComponentMask { token, .. }
@@ -1868,6 +1880,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 | Request::BodyBrowserWardrobe { .. }
                 | Request::BodyLocalFace { .. }
                 | Request::BodyClaimAlarm { .. }
+                | Request::BodySettleAlarm { .. }
                 | Request::BodyLocalWardrobe { .. }
                 | Request::BodyNativeMaskRoute { .. }
                 | Request::BodyNativeComponentMask { .. }
@@ -2249,6 +2262,17 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             protocol: PROTOCOL,
             claim: runtime.claim_owned_alarm(&body, &boot),
         },
+        Request::BodySettleAlarm {
+            protocol,
+            body,
+            boot,
+            play,
+            outcome,
+            ..
+        } if protocol == PROTOCOL => runtime
+            .settle_owned_alarm(&body, &boot, &play, outcome)
+            .map(|()| Response::BodyAlarmSettled { protocol: PROTOCOL })
+            .unwrap_or_else(refused),
         Request::BodyLocalFace { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_local_face()
             .map(|(face, advertisement)| Response::BodyLocalFace {

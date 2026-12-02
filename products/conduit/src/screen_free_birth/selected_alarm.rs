@@ -4,13 +4,15 @@ use std::{io::Write, path::Path};
 use conduit_core::HostAdvertisement;
 use conduit_face::Face;
 use conduit_std_host::{
-    spoken_face_mask::{ReaderCommand, SpokenFaceSession},
+    spoken_face_mask::{ReaderCommand, SpokenFaceSession, SpokenTurnOutcome},
     terminal_mask_execution::HostedTerminalMaskExecution,
     RunControl,
 };
 
 use super::{debug_error, installed::present, selected_playback::SelectedPlayback};
 use crate::durable_host::owner::AlarmEvent;
+#[cfg(any(unix, windows))]
+use crate::durable_host::owner::AlarmOutcome;
 
 #[cfg(any(unix, windows))]
 pub(super) fn claim(
@@ -41,11 +43,43 @@ pub(super) fn claim(
 }
 
 pub(super) fn speak(
+    state_dir: &Path,
     alarm: AlarmEvent,
     playback: &SelectedPlayback,
     advertisement: &HostAdvertisement,
     output: &mut impl Write,
 ) -> Result<(), String> {
+    let played = play(&alarm, playback, advertisement, output);
+    #[cfg(any(unix, windows))]
+    {
+        let outcome = match &played {
+            Ok(speaker_play) => AlarmOutcome::Played {
+                speaker_play: speaker_play.clone(),
+            },
+            Err(_) => AlarmOutcome::Failed,
+        };
+        let acknowledged = crate::durable_host_control::alarm::settle(
+            state_dir,
+            alarm.play(),
+            &advertisement.boot_id,
+            outcome,
+        );
+        played?;
+        acknowledged
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = state_dir;
+        played.map(|_| ())
+    }
+}
+
+fn play(
+    alarm: &AlarmEvent,
+    playback: &SelectedPlayback,
+    advertisement: &HostAdvertisement,
+    output: &mut impl Write,
+) -> Result<conduit_core::ActivePlayId, String> {
     playback.verify_host(advertisement)?;
     let face = alarm.reading_face()?;
     let mut execution = HostedTerminalMaskExecution::new(advertisement).map_err(debug_error)?;
@@ -54,18 +88,24 @@ pub(super) fn speak(
     reading
         .command(&face, &show, ReaderCommand::ReadAll, 1)
         .map_err(debug_error)?;
-    while let Some(batch) = reading.next_batch_with_limits(4, 64).map_err(debug_error)? {
-        let result = playback
-            .play(&face, &show, &batch, &RunControl::default())
-            .map_err(debug_error)?;
-        let spoken = playback.verify_receipt(&face, &show, &batch, &result)?;
-        reading
-            .acknowledge_batch(result.delivery())
-            .map_err(debug_error)?;
-        writeln!(output, "{}", playback.receipt_json(&result, &spoken))
-            .map_err(|error| error.to_string())?;
+    let batch = reading
+        .next_batch_with_limits(4, 64)
+        .map_err(debug_error)?
+        .ok_or("alarm reading produced no speech")?;
+    let result = playback
+        .play(&face, &show, &batch, &RunControl::default())
+        .map_err(debug_error)?;
+    let spoken = playback.verify_receipt(&face, &show, &batch, &result)?;
+    let terminal = reading
+        .acknowledge_batch(result.delivery())
+        .map_err(debug_error)?;
+    writeln!(output, "{}", playback.receipt_json(&result, &spoken))
+        .map_err(|error| error.to_string())?;
+    execution.close_without_input().map_err(debug_error)?;
+    if !terminal.is_some_and(|receipt| matches!(receipt.outcome, SpokenTurnOutcome::Completed)) {
+        return Err("alarm speech did not complete in its one selected Play".into());
     }
-    execution.close_without_input().map_err(debug_error)
+    Ok(conduit_core::ActivePlayId::from(result.playback_play_id))
 }
 
 pub(super) fn wait_for_command(
@@ -84,7 +124,7 @@ pub(super) fn wait_for_command(
             return Ok(event);
         }
         if let Some(alarm) = claim(state_dir, face, advertisement)? {
-            speak(alarm, selected, advertisement, output)?;
+            speak(state_dir, alarm, selected, advertisement, output)?;
             write!(output, "body> ").map_err(|error| error.to_string())?;
             output.flush().map_err(|error| error.to_string())?;
         }
