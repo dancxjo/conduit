@@ -49,7 +49,8 @@ pub(super) fn speak(
     advertisement: &HostAdvertisement,
     output: &mut impl Write,
 ) -> Result<(), String> {
-    let played = play(&alarm, playback, advertisement, output);
+    let played = verify_current(state_dir, &alarm, advertisement)
+        .and_then(|()| play(&alarm, playback, advertisement, output));
     #[cfg(any(unix, windows))]
     {
         let outcome = match &played {
@@ -72,6 +73,25 @@ pub(super) fn speak(
         let _ = state_dir;
         played.map(|_| ())
     }
+}
+
+fn verify_current(
+    state_dir: &Path,
+    alarm: &AlarmEvent,
+    advertisement: &HostAdvertisement,
+) -> Result<(), String> {
+    let mut truth = crate::durable_host_control::inspect_owned_body(state_dir)?;
+    let current = serde_json::from_value::<conduit_body::BodyPlayIdentity>(
+        truth["realization"]["play"].take(),
+    )
+    .map_err(|_| "alarm Body Play is no longer current")?;
+    if &current != alarm.play()
+        || truth["host"]["boot_id"].as_str() != Some(advertisement.boot_id.as_str())
+        || truth["host"]["host_id"].as_str() != Some(advertisement.host_id.as_str())
+    {
+        return Err("alarm Body Play or Host Boot changed before speaker playback".into());
+    }
+    Ok(())
 }
 
 fn play(
