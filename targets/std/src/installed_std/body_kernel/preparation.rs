@@ -93,7 +93,11 @@ impl<'a> BodyKernel<'a> {
         }
         .map_err(|error| format!("Body fragment lowering: {error:?}"))?;
         let fore = if let Some(queue) = live {
-            BodyForeRoute::prepare_live(&lowered.partitions, queue)?
+            BodyForeRoute::prepare_live(
+                &lowered.partitions,
+                queue,
+                funding.is_none() || has_fore_output,
+            )?
         } else {
             BodyForeRoute::prepare(
                 &lowered.partitions,

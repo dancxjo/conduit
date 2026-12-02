@@ -429,6 +429,13 @@ entry = "numerics"
 deterministic = { package = "conduit", test = "numerical_realization", case = "ordinary_product_source_retains_exact_meaning_through_selected_std_receipts" }
 browser_safe_not_applicable = "certified numerical realizations are currently installed by the std host"
 [[plots]]
+slug = "one-shot-alarm"
+title = "One-shot spoken alarm"
+entry = "one-shot-alarm"
+deterministic = { package = "conduit-std-host", test = "lib", case = "one_shot_alarm_plot_delivers_one_elapsed_tick_across_its_fore" }
+browser_safe_not_applicable = "spoken playback uses the installed Linux reader and selected speaker"
+
+[[plots]]
 slug = "patchbay-front-door"
 title = "Patchbay Front Door"
 entry = "patchbay-front-door"

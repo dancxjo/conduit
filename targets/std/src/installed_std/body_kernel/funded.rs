@@ -237,7 +237,7 @@ impl TickPreparationLayout {
                 {
                     return Err("funded Tick accepts only acknowledged local output Fores".into());
                 }
-                maximum_deliveries = maximum_deliveries.max(port.item_capacity);
+                maximum_deliveries = maximum_deliveries.max(fore::output_items(port, interaction));
                 fore_count = fore_count
                     .checked_add(1)
                     .ok_or("Tick Fore count overflow")?;

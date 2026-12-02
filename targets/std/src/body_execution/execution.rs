@@ -77,6 +77,10 @@ impl StdHost {
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<A, String>,
     {
         let _live_guard = LiveForeTerminalGuard(live.as_ref().map(|(queue, _)| *queue));
+        let live_accepts_output = custody.is_some()
+            && live
+                .as_ref()
+                .is_some_and(|(_, adapter)| adapter.accepts_patchbay_fore_output());
         let funded = if custody.is_some() {
             if correlation.is_some()
                 || execution_bounds.is_some()
@@ -101,7 +105,7 @@ impl StdHost {
                 &self.advertisement,
                 &self.kernel_resources,
                 timer,
-                fore.is_some(),
+                fore.is_some() || live_accepts_output,
                 self.playback.as_ref(),
                 self.native_source.as_ref(),
                 live.as_ref().map(|(queue, _)| *queue),
@@ -162,11 +166,10 @@ impl StdHost {
         } else {
             None
         };
-        let (fore_inputs, sequential_fore, has_fore_output) = fore
-            .as_ref()
-            .map_or((&[][..], false, false), |(inputs, sequential, _)| {
-                (*inputs, *sequential, true)
-            });
+        let (fore_inputs, sequential_fore, has_fore_output) = fore.as_ref().map_or(
+            (&[][..], false, live_accepts_output),
+            |(inputs, sequential, _)| (*inputs, *sequential, true),
+        );
         // Bind the prospective identity without consuming the sequence. The
         // exact child pool must be prepared and correlated before Play start;
         // a preparation refusal leaves the Host sequence untouched.

@@ -15,6 +15,7 @@ use super::{
     command_input::{CommandInput, DirectInput, InputEvent, SpokenInput},
     debug_error,
     input::parse_command,
+    selected_alarm,
     selected_playback::SelectedPlayback,
     selected_readout::{emit_readout, OutputPhase},
     wardrobe::{self, WardrobeReadout},
@@ -319,7 +320,14 @@ fn run_body(
     loop {
         write!(output, "body> ").map_err(|error| error.to_string())?;
         output.flush().map_err(|error| error.to_string())?;
-        let line = match input.next() {
+        let line = match selected_alarm::wait_for_command(
+            state_dir,
+            input,
+            playback.as_ref(),
+            &face,
+            &advertisement,
+            output,
+        )? {
             InputEvent::Line(line) => line,
             InputEvent::Eof => {
                 execution.close_without_input().map_err(debug_error)?;
@@ -510,7 +518,7 @@ fn run_body(
     }
 }
 
-fn present(
+pub(super) fn present(
     face: &Face,
     execution: &mut HostedTerminalMaskExecution,
     output: &mut impl Write,

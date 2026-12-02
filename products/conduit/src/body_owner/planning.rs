@@ -253,6 +253,20 @@ impl Owner {
                 },
             );
         }
+        if plot.expanded.source_document_id == super::continuing::alarm_output::reviewed_source_id()
+        {
+            boundaries.insert(
+                conduit_planner::ForeBoundaryKey {
+                    direction: PortDirection::Output,
+                    front_port_id: port_id("elapsed"),
+                    track: ConnectionTrack::Payload,
+                },
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: conduit_time::TICK_ENCODED_LEN,
+                },
+            );
+        }
         let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
             plot,
             &hosts,
