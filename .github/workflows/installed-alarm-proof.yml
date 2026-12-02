@@ -11,15 +11,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      SOURCE: 85e8d0c48dc569528b2ff55d66c73a489757d182
-      BUILD_RUN: '46889860449'
+      SOURCE: 005b9439bfc8e124ae6e0b44020953f8e9017e73
+      BUILD_RUN: '46897621018'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 85e8d0c48dc569528b2ff55d66c73a489757d182
+          ref: 005b9439bfc8e124ae6e0b44020953f8e9017e73
           path: candidate
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.98.1
