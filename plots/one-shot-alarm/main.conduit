@@ -1,5 +1,5 @@
 plot one-shot-alarm (
-    period-ms: Count = 1000
+    period-ms: Count = 30000
     wording: Text = "Timer elapsed"
     elapsed: value/tick@1...| >>
 ) {

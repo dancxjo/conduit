@@ -125,6 +125,25 @@ pub(super) fn reviewed_plots(host: &HostAdvertisement) -> Result<Vec<PlotCandida
             8,
         )?);
     }
+    if [
+        conduit_std_offers::TICK_IMPLEMENTATION,
+        conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION,
+    ]
+    .iter()
+    .all(|implementation| {
+        host.capabilities
+            .iter()
+            .any(|offer| offer.implementation.implementation_id.as_str() == *implementation)
+    }) {
+        plots.push(PlotCandidate::from_source(
+            "One-shot spoken alarm",
+            "plots/one-shot-alarm/main.conduit",
+            include_str!("../../../../../plots/one-shot-alarm/main.conduit"),
+            "reviewed 30-second alarm; audible playback requires the installed spoken reader and a selected speaker",
+            SignId::from("patchbay/front-door/one-shot-alarm-available"),
+            9,
+        )?);
+    }
     Ok(plots)
 }
 
@@ -132,6 +151,32 @@ pub(super) fn reviewed_plots(host: &HostAdvertisement) -> Result<Vec<PlotCandida
 mod tests {
     use super::*;
     use crate::PatchbayHostProfile;
+
+    #[test]
+    fn one_shot_alarm_requires_the_hosted_timer_and_owner_offers() {
+        let mut host = crate::host_adapter::test_host_adapter()
+            .advertisement(
+                "fixture/alarm-host".into(),
+                "fixture/alarm-boot".into(),
+                conduit_core::OfferGeneration(1),
+                PatchbayHostProfile::Authoring,
+            )
+            .unwrap();
+        host.capabilities = vec![conduit_std_offers::tick_capability_offer()];
+        assert!(reviewed_plots(&host)
+            .unwrap()
+            .iter()
+            .all(|plot| plot.label != "One-shot spoken alarm"));
+
+        host.capabilities
+            .push(conduit_std_offers::patchbay_interaction_offer());
+        let plots = reviewed_plots(&host).unwrap();
+        let alarm = plots
+            .iter()
+            .find(|plot| plot.label == "One-shot spoken alarm")
+            .unwrap();
+        assert_eq!(alarm.editor.view().checked.plots[0].name, "one-shot-alarm");
+    }
 
     #[test]
     fn startup_chime_requires_both_offers_and_checks_the_source() {
