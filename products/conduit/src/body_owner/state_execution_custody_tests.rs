@@ -1,6 +1,6 @@
 use super::*;
 use conduit_body::{Body, BodyMembership};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 pub(super) fn fixture() -> (std::path::PathBuf, BodyBiographyEvidence) {
     let root = std::env::temp_dir().join(super::super::super::fresh_identity(
@@ -167,11 +167,9 @@ fn finite_capacity_refuses_before_play_and_never_evicts_old_receipts() {
         previous["receipt_digests"].as_array().unwrap()
     );
     let before = fs::read(root.join("body/owner-execution.json")).unwrap();
-    assert!(
-        require_execution_capacity(&root)
-            .unwrap_err()
-            .contains("before Play")
-    );
+    assert!(require_execution_capacity(&root)
+        .unwrap_err()
+        .contains("before Play"));
     assert!(retain(&root, &bio, Some(&receipt(&bio, 999)), None).is_err());
     assert_eq!(
         fs::read(root.join("body/owner-execution.json")).unwrap(),
