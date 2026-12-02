@@ -73,6 +73,11 @@ def observe(term, suffix, value, marker, timeout):
 def completed_reading(term, command):
     before = face()
     response = term.exchange(command)
+    if "Refused the pending command because it named an older Face." in response:
+        # The owner has presented the replacement Face and refused the old input.
+        # An explicit read may now name that current Face.
+        before = face()
+        response = term.exchange(command)
     after = face()
     receipts = []
     outcomes = []
@@ -108,7 +113,8 @@ def verify_current_details(term):
     assert current_image["identity"] == image["identity"]
     assert " ".join(current_image["name"].split()) in focused, focused
     (out / "spoken-details.json").write_text(json.dumps({
-        "revision": current["revision"], "clock": clock_text, "wallpaper": image["name"],
+        "summary_revision": current["revision"], "focus_revision": focused_face["revision"],
+        "clock": clock_text, "wallpaper": current_image["name"],
         "attribution": attribution, "summary_shows": summary_shows, "focus_shows": focus_shows,
     }, indent=2))
 
