@@ -36,6 +36,10 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         Request::BirthWidgetFace { .. } | Request::BirthInteraction { .. } => {
             Duration::from_secs(20)
         }
+        // Completion durably commits membership before returning its snapshot.
+        // Windows can take longer than the deadline for ordinary control calls.
+        #[cfg(windows)]
+        Request::BodyBrowserComplete { .. } => Duration::from_secs(10),
         // Start prepares the selected workset before acknowledging the request.
         Request::BodyStart { .. }
         | Request::BodyStartRenewing { .. }
