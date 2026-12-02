@@ -1,0 +1,77 @@
+"""Timed install replay following checked Birth on the isolated Linux speaker guest."""
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+import pexpect
+
+product, state, coverage, engine, data, card, device, output = sys.argv[1:]
+output = pathlib.Path(output)
+output.mkdir(parents=True, exist_ok=True)
+
+
+def face():
+    return json.loads(subprocess.check_output(
+        [product, "body", "face", "--state-dir", state, "--json"], timeout=10
+    ))["face"]
+
+
+def image(current):
+    return next(subject for subject in current["subjects"]
+                if subject["identity"].endswith("/wallpaper/image"))
+
+
+def until_image():
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        current = face()
+        try:
+            return current, image(current)
+        except StopIteration:
+            time.sleep(0.2)
+    raise RuntimeError("no admitted Ambient image after Body start")
+
+
+options = ["body", "screen-free", "--state-dir", state, "--speak",
+           "--speaker-card", card, "--speaker-device", device,
+           "--speech-executable", "/usr/bin/espeak-ng", "--speech-data", data,
+           "--speech-engine", engine, "--speech-language-coverage", coverage]
+started = time.monotonic()
+start = subprocess.check_output(
+    [product, "body", "start", "--state-dir", state, "--maximum-millis", "240000"],
+    timeout=10)
+(output / "start.json").write_bytes(start)
+_, focus = until_image()
+with pexpect.spawn(product, options, encoding="utf-8", timeout=90) as terminal:
+    terminal.expect_exact("body> ")
+    terminal.sendline("focus subject " + focus["identity"])
+    terminal.expect_exact("body> ")
+    assert focus["name"].lower() in terminal.before.lower(), terminal.before
+    now = time.monotonic()
+    if now >= started + 28:
+        raise RuntimeError("reader setup consumed the alarm's interruption window")
+    time.sleep(started + 28 - now)
+    terminal.sendline("read all")
+    terminal.expect_exact("body> ")
+    (output / "interrupted.txt").write_text(terminal.before)
+    baseline = face()
+    deadline = time.monotonic() + 75
+    while time.monotonic() < deadline:
+        current = face()
+        if current["revision"] != baseline["revision"]:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("no passive Ambient Face revision")
+    assert image(current)["identity"] == focus["identity"]
+    terminal.sendline("refresh")
+    terminal.expect_exact("body> ")
+    (output / "passive.txt").write_text(terminal.before)
+    terminal.sendline("repeat")
+    terminal.expect_exact("body> ")
+    (output / "repeated.txt").write_text(terminal.before)
+    terminal.sendline("quit")
+    terminal.expect(pexpect.EOF)
+(output / "focus-label.txt").write_text(image(current)["name"])

@@ -1,0 +1,59 @@
+name: Installed Linux spoken alarm proof
+on:
+  push:
+    branches: [codex/installed-alarm-proof]
+    paths: ['.github/workflows/installed-alarm-proof.yml', 'proof/diagnostics/installed-alarm/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SOURCE: 4e4c26012d0750d60c350c1f63d9d145f0a49943
+      BUILD_RUN: '46887568450'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 4e4c26012d0750d60c350c1f63d9d145f0a49943
+          path: candidate
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Acquire the verified exact-source installer and speaker guest tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run view "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha |
+            jq -e --arg source "$SOURCE" '.conclusion == "success" and .headSha == $source'
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name ubuntu-hosted-product-qualification --dir "$RUNNER_TEMP/product"
+          find "$RUNNER_TEMP/product" -name hosted-linux-x86_64.json -printf '%h\n' > "$RUNNER_TEMP/bundles"
+          test "$(wc -l < "$RUNNER_TEMP/bundles")" -eq 1
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage acl
+          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+      - name: Build the exact-source speech declaration tool
+        working-directory: candidate
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/speech-tools
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: cargo build --locked -p xtask
+      - name: Replay the checked alarm against the installed product
+        run: |
+          bash proof/diagnostics/installed-alarm/spoken-vm.sh "$RUNNER_TEMP/guest-audio" \
+            "$(cat "$RUNNER_TEMP/bundles")" "$RUNNER_TEMP/speech-tools/debug/xtask" "$SOURCE"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: installed-linux-spoken-alarm
+          path: |
+            ${{ runner.temp }}/guest-audio/serial.log
+            ${{ runner.temp }}/guest-audio/virtual-speaker.wav
+            ${{ runner.temp }}/guest-audio/evidence/
+          if-no-files-found: warn
