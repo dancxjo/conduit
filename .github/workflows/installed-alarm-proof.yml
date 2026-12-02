@@ -8,18 +8,22 @@ permissions:
   actions: read
 jobs:
   installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [idle, focused]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
-      SOURCE: 60a6ebfde4238be946e7272c6b26c323d85528bb
-      BUILD_RUN: '46910906193'
+      SOURCE: c540c922ccd8842d5779dc4ca1fe757f0de70cbd
+      BUILD_RUN: '46920988555'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 60a6ebfde4238be946e7272c6b26c323d85528bb
+          ref: c540c922ccd8842d5779dc4ca1fe757f0de70cbd
           path: candidate
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.98.1
@@ -47,11 +51,11 @@ jobs:
       - name: Replay the checked alarm against the installed product
         run: |
           bash proof/diagnostics/installed-alarm/spoken-vm.sh "$RUNNER_TEMP/guest-audio" \
-            "$(cat "$RUNNER_TEMP/bundles")" "$RUNNER_TEMP/speech-tools/debug/xtask" "$SOURCE" focused
+            "$(cat "$RUNNER_TEMP/bundles")" "$RUNNER_TEMP/speech-tools/debug/xtask" "$SOURCE" "${{ matrix.scenario }}"
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: installed-linux-focused-spoken-alarm
+          name: installed-linux-${{ matrix.scenario }}-spoken-alarm
           path: |
             ${{ runner.temp }}/guest-audio/serial.log
             ${{ runner.temp }}/guest-audio/virtual-speaker.wav
