@@ -8,12 +8,14 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;
   const carrier = [];
+  const started = performance.now();
+  const record = event => carrier.push({ event, elapsedMs: Math.round(performance.now() - started) });
   page.on("websocket", socket => {
-    carrier.push("opened");
-    socket.on("framesent", () => carrier.push("sent"));
-    socket.on("framereceived", () => carrier.push("received"));
-    socket.on("socketerror", () => carrier.push("error"));
-    socket.on("close", () => carrier.push("closed"));
+    record("opened");
+    socket.on("framesent", () => record("sent"));
+    socket.on("framereceived", () => record("received"));
+    socket.on("socketerror", () => record("error"));
+    socket.on("close", () => record("closed"));
   });
   try {
     entrance = await startStaticProduct(process.env.CONDUIT_PATCHBAY_HANDBOOK);
@@ -38,6 +40,12 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
           () => globalThis.__conduitOwnerParticipation.presence()) }),
       });
       console.log("Windows browser carrier events", carrier);
+      try {
+        const retained = command("body", "status", "--state-dir", state, "--json");
+        console.log("Windows admission custody changed", JSON.stringify(retained.biography?.membership) !== JSON.stringify(initial.biography?.membership));
+      } catch {
+        console.log("Windows owner status unavailable after browser proof");
+      }
       throw error;
     }
     await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
