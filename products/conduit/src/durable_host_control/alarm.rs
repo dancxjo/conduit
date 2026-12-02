@@ -15,7 +15,7 @@ impl DurableHostRuntime {
         let HostSource::Body { owner, running, .. } = &mut self.host else {
             return Err("alarm-unavailable");
         };
-        if owner.body_id() != body
+        if owner.alarm_body_id() != body
             || &owner.host.advertisement().boot_id != boot
             || owner.current_play_id() != Some(play)
         {
@@ -31,7 +31,7 @@ impl DurableHostRuntime {
         let HostSource::Body { owner, running, .. } = &mut self.host else {
             return AlarmClaim::Unavailable;
         };
-        if owner.body_id() != body || &owner.host.advertisement().boot_id != boot {
+        if owner.alarm_body_id() != body || &owner.host.advertisement().boot_id != boot {
             return AlarmClaim::Stale;
         }
         let Some(play) = owner.current_play_id() else {

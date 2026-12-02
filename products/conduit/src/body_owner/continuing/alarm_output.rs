@@ -11,7 +11,7 @@ pub(in super::super) fn reviewed_source_id() -> conduit_core::SourceDocumentId {
 }
 
 pub(super) fn select_source(
-    sources: &[super::super::retained_source::RetainedPlotSource],
+    sources: &[crate::durable_host::owner::retained_source::RetainedPlotSource],
 ) -> Result<Option<(ResidentPlot, String)>, String> {
     let source_id = reviewed_source_id();
     let Some(selected) = sources
@@ -45,7 +45,7 @@ pub(super) fn select_source(
     let Some(conduit_plot::CanonicalStartupValue::Literal(wording)) = wording else {
         return Err("alarm checked Source has no literal wording".into());
     };
-    let wording = serde_json::from_str::<String>(wording)
+    let wording = serde_json::from_str::<String>(wording.as_str())
         .map_err(|_| "alarm wording is not a quoted text literal")?;
     Ok(Some((
         ResidentPlot::new(source_id, plot_id.clone()),
@@ -396,5 +396,11 @@ mod tests {
             inbox.settle(&play_id, AlarmOutcome::Failed),
             Err("alarm-outcome-mismatch")
         );
+    }
+}
+
+impl super::Owner {
+    pub(crate) fn alarm_body_id(&self) -> &conduit_body::BodyId {
+        &self.session.evidence().body_id
     }
 }

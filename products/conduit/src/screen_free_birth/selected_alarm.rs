@@ -5,6 +5,7 @@ use conduit_core::HostAdvertisement;
 use conduit_face::Face;
 use conduit_std_host::{
     spoken_face_mask::{ReaderCommand, SpokenFaceSession, SpokenTurnOutcome},
+    terminal_face_mask::TerminalMaskExecution,
     terminal_mask_execution::HostedTerminalMaskExecution,
     RunControl,
 };
