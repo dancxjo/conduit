@@ -1,0 +1,26 @@
+name: Linux virtual audio diagnostic
+on:
+  push:
+    branches: [codex/linux-virtual-audio-proof]
+    paths: ['.github/workflows/linux-virtual-audio-proof.yml']
+permissions:
+  contents: read
+jobs:
+  audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Discover kernel audio support
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -r
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends alsa-utils espeak-ng
+          if ! modinfo snd-aloop; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+          fi
+          sudo modprobe snd-aloop pcm_substreams=1
+          sudo /usr/bin/aplay -l
+          espeak-ng --version
