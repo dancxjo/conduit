@@ -105,6 +105,8 @@ impl AlarmEvent {
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
+// Keep the bounded claim inline so delivery during Play adds no heap allocation.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum AlarmClaim {
     NotDue,
     Stale,
