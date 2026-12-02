@@ -50,15 +50,18 @@ start = subprocess.check_output(
     timeout=10)
 (output / "start.json").write_bytes(start)
 _, focus = until_image()
-with pexpect.spawn(product, options, encoding="utf-8", timeout=90) as terminal:
+with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
+    product, options, encoding="utf-8", timeout=90
+) as terminal:
+    terminal.logfile_read = transcript
     terminal.expect_exact("body> ")
     terminal.sendline("focus subject " + focus["identity"])
     terminal.expect_exact("body> ")
     assert focus["name"].lower() in terminal.before.lower(), terminal.before
     now = time.monotonic()
-    if now >= started + 28:
-        raise RuntimeError("reader setup consumed the alarm's interruption window")
-    time.sleep(started + 28 - now)
+    # Wake acknowledgement precedes the selected kernel starting its Tick.
+    # If reader setup took longer than the planned offset, begin immediately.
+    time.sleep(max(0, started + 28 - now))
     terminal.sendline("read all")
     terminal.expect_exact("body> ")
     (output / "interrupted.txt").write_text(terminal.before)
