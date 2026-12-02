@@ -16,7 +16,10 @@ pub(super) fn respond(
     let prefetched = if full_offered {
         match select_route.take().expect("route selection is available")() {
             Ok(route) => Some(route),
-            Err(_) => return refused("owner-mask-route-unavailable"),
+            Err(error) => {
+                eprintln!("browser Face route selection failed: {error}");
+                return refused("owner-mask-route-unavailable");
+            }
         }
     } else {
         None
@@ -56,7 +59,14 @@ pub(super) fn respond(
                 *interactions_admitted |= crate::durable_host_control::has_remote_mask_action(face);
                 *route = Some(Box::new(selected));
             }
-            _ => return refused("owner-mask-route-unavailable"),
+            Ok(_) => {
+                eprintln!("browser Face route and snapshot identities differ");
+                return refused("owner-mask-route-unavailable");
+            }
+            Err(error) => {
+                eprintln!("browser Face route selection failed: {error}");
+                return refused("owner-mask-route-unavailable");
+            }
         }
     }
     Out::FaceSnapshotResponse {

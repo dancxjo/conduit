@@ -55,8 +55,8 @@ export async function installPatchbayBody(bundle, evidence) {
   let launchPid = null;
   let windowsBoot = null;
   let ownsWindowsTask = false;
-  const startService = async () => {
-    if (windows) {
+  const startService = async ({ foreground = false } = {}) => {
+    if (windows && !foreground) {
       ownsWindowsTask = true;
       installer(true);
       const previousBoot = windowsBoot;
@@ -116,7 +116,7 @@ export async function installPatchbayBody(bundle, evidence) {
       } catch {
         return null;
       }
-    }, { timeout: 15_000 }).toBe(service.pid);
+    }, { timeout: foreground ? 60_000 : 15_000 }).toBe(service.pid);
   };
   const stopService = async () => {
     if (ownsWindowsTask) {
@@ -184,9 +184,9 @@ export async function installPatchbayBody(bundle, evidence) {
     } else if (!launchd) {
       await stopService();
     }
-    await startService();
+    await startService({ foreground: windows });
     await expect.poll(() => {
-      if (!launchd && !windows && service.exitCode !== null) throw new Error(errors.join(""));
+      if (service && service.exitCode !== null) throw new Error(errors.join(""));
       try {
         return status().schema;
       } catch (error) {
