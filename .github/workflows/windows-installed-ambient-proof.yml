@@ -54,7 +54,7 @@ jobs:
               throw 'Sealed Windows member failed verification'
             }
           }
-      - name: Exercise checked Birth, restart and Patchbay
+      - name: Exercise installed Birth, foreground Return and browser admission
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'installed-proof'
