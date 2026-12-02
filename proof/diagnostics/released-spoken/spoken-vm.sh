@@ -52,6 +52,8 @@ ssh "${ssh_args[@]}" proof@127.0.0.1 '
     sudo -n apt-get install -y --no-install-recommends "linux-modules-$(uname -r)"
   fi
   sudo -n modprobe snd_hda_intel
+  amixer -c Intel sset Master 70% unmute
+  amixer -c Intel sget Master
   aplay -l
 '
 ssh "${ssh_args[@]}" proof@127.0.0.1 'mkdir -p "$HOME/released/evidence"'
