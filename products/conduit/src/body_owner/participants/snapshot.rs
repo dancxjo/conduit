@@ -2,15 +2,25 @@
 use super::{Out, PROTOCOL};
 use conduit_face::{
     OwnerFaceSnapshotRequest, OwnerFaceSnapshotResponse, RemoteOwnerMaskRouteSeal,
-    MAX_OWNER_FACE_RESPONSE_BYTES, OWNER_FACE_RESPONSE_SCHEMA,
+    OWNER_FACE_RESPONSE_SCHEMA,
 };
 use std::path::Path;
 
 pub(super) fn respond(
     directory: Option<&Path>,
     mut request: OwnerFaceSnapshotRequest,
+    full_offered: bool,
     select_route: impl FnOnce() -> Result<RemoteOwnerMaskRouteSeal, String>,
 ) -> Out {
+    let mut select_route = Some(select_route);
+    let prefetched = if full_offered {
+        match select_route.take().expect("route selection is available")() {
+            Ok(route) => Some(route),
+            Err(_) => return refused("owner-mask-route-unavailable"),
+        }
+    } else {
+        None
+    };
     request.last_seen_revision = None;
     request.last_seen_identity = None;
     // The serialized owner checks the exact admitted credential and current Part.
@@ -35,7 +45,11 @@ pub(super) fn respond(
         ..
     } = &mut response
     {
-        match select_route() {
+        let selection = match prefetched {
+            Some(route) => Ok(route),
+            None => select_route.expect("route selection was not prefetched")(),
+        };
+        match selection {
             Ok(selected)
                 if selected.face_id == face.identity && selected.face_revision == face.revision =>
             {
@@ -45,13 +59,9 @@ pub(super) fn respond(
             _ => return refused("owner-mask-route-unavailable"),
         }
     }
-    match serde_json::to_vec(&response) {
-        Ok(bytes) if bytes.len() <= MAX_OWNER_FACE_RESPONSE_BYTES => Out::FaceSnapshotResponse {
-            protocol: PROTOCOL,
-            response,
-        },
-        Ok(_) => refused("face-route-frame-pressure"),
-        Err(_) => refused("face-unavailable"),
+    Out::FaceSnapshotResponse {
+        protocol: PROTOCOL,
+        response,
     }
 }
 
