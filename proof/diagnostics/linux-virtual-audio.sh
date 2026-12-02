@@ -2,8 +2,8 @@
 set -euo pipefail
 out=$1
 mkdir -p "$out"
-base=https://cloud-images.ubuntu.com/minimal/releases/noble/release
-image=ubuntu-24.04-minimal-cloudimg-amd64.img
+base=https://cloud-images.ubuntu.com/minimal/releases/resolute/release
+image=ubuntu-26.04-minimal-cloudimg-amd64.img
 (cd "$out"
  curl --fail --silent --show-error --location "$base/SHA256SUMS" -o SHA256SUMS
  curl --fail --silent --show-error --location "$base/$image" -o "$image"
@@ -19,7 +19,11 @@ genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock "$out/use
 qemu-img create -q -f qcow2 -F qcow2 -b "$out/$image" "$out/overlay.qcow2"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 : > "$out/serial.log"
-qemu-system-x86_64 -machine q35,accel=tcg -m 2048 -smp 2 -display none \
+acceleration=(-machine q35,accel=tcg -cpu max)
+if test -r /dev/kvm && test -w /dev/kvm; then
+  acceleration=(-machine q35,accel=kvm -cpu host)
+fi
+qemu-system-x86_64 "${acceleration[@]}" -m 2048 -smp 4 -display none \
   -serial "file:$out/serial.log" -monitor none \
   -drive "file=$out/overlay.qcow2,if=virtio,format=qcow2" \
   -drive "file=$out/seed.iso,if=virtio,format=raw,readonly=on" \
@@ -40,13 +44,19 @@ ssh "${ssh_args[@]}" proof@127.0.0.1 '
   set -eu
   sudo -n cloud-init status --wait
   sudo -n apt-get update -o Acquire::Languages=none
-  sudo -n apt-get install -y --no-install-recommends alsa-utils espeak-ng "linux-modules-extra-$(uname -r)"
+  sudo -n apt-get install -y --no-install-recommends alsa-utils
+  if ! modinfo snd_hda_intel >/dev/null 2>&1; then
+    sudo -n apt-get install -y --no-install-recommends "linux-modules-$(uname -r)"
+  fi
   sudo -n modprobe snd_hda_intel
   aplay -l
-  espeak-ng --stdout "Virtual speaker verification" > /tmp/speaker.wav
+  amixer contents
   card=$(aplay -l | sed -n "s/^card [0-9][0-9]*: \([^ ]*\).*device \([0-9][0-9]*\):.*/\1,\2/p" | head -1)
   test -n "$card"
-  aplay -D "plughw:$card" /tmp/speaker.wav
+  python3 -c "import math, struct, sys; sys.stdout.buffer.write(b\"\".join(struct.pack(\"<hh\", sample, sample) for sample in (round(12000 * math.sin(2 * math.pi * 440 * frame / 48000)) for frame in range(96000))))" |
+    /usr/bin/aplay --quiet --file-type=raw --format=S16_LE --rate=48000 --channels=2 \
+      --period-size=256 --buffer-size=1024 --disable-resample --disable-channels \
+      --disable-format --disable-softvol --fatal-errors --device "hw:$card"
 '
 kill -TERM "$guest"
 wait "$guest" || true
