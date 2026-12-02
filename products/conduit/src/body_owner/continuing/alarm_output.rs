@@ -6,10 +6,14 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 
 const SOURCE: &str = include_str!("../../../../../plots/one-shot-alarm/main.conduit");
 
+pub(in super::super) fn reviewed_source_id() -> conduit_core::SourceDocumentId {
+    conduit_plot::canonical_source_document_id(SOURCE)
+}
+
 pub(super) fn select_source(
     sources: &[super::super::retained_source::RetainedPlotSource],
 ) -> Result<Option<(ResidentPlot, String)>, String> {
-    let source_id = conduit_plot::canonical_source_document_id(SOURCE);
+    let source_id = reviewed_source_id();
     let Some(selected) = sources
         .iter()
         .find(|entry| entry.plot.expanded.source_document_id == source_id)
