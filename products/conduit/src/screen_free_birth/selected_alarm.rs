@@ -140,14 +140,34 @@ pub(super) fn wait_for_command(
     let Some(selected) = playback else {
         return Ok(input.next());
     };
+    let mut reported_unknown = false;
     loop {
         if let Some(event) = input.next_with_timeout(std::time::Duration::from_millis(250)) {
             return Ok(event);
         }
-        if let Some(alarm) = claim(state_dir, face, advertisement)? {
-            speak(state_dir, alarm, selected, advertisement, output)?;
-            write!(output, "body> ").map_err(|error| error.to_string())?;
-            output.flush().map_err(|error| error.to_string())?;
+        match claim(state_dir, face, advertisement) {
+            Ok(event) => {
+                reported_unknown = false;
+                if let Some(alarm) = event {
+                    speak(state_dir, alarm, selected, advertisement, output)?;
+                    write!(output, "body> ").map_err(|error| error.to_string())?;
+                    output.flush().map_err(|error| error.to_string())?;
+                }
+            }
+            Err(error) if error == crate::durable_host_control::CONTROL_OUTCOME_UNKNOWN => {
+                // A later poll can only take a still-unclaimed event. The owner
+                // keeps any uncertain claim fenced against duplicate playback.
+                if !reported_unknown {
+                    writeln!(
+                        output,
+                        "Alarm claim outcome unknown; reader remains available."
+                    )
+                    .map_err(|error| error.to_string())?;
+                    output.flush().map_err(|error| error.to_string())?;
+                    reported_unknown = true;
+                }
+            }
+            Err(error) => return Err(error),
         }
     }
 }
