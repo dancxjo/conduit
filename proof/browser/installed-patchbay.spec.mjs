@@ -23,6 +23,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
     await page.locator("[data-owner-key]").waitFor();
     const browser = () => page.evaluate(() => globalThis.__conduitOwnerParticipation.face());
     const identity = await page.evaluate(() => globalThis.__conduitOwnerParticipation.admissionIdentity());
+    const beforeJoin = command("body", "status", "--state-dir", state, "--json").biography.membership;
     const window = command("body","browser-window","--state-dir",state,
       "--expected-host-id", identity.hostId, "--new-host-verifying-key", JSON.stringify(identity.verifyingKey),
       "--maximum-millis","60000","--authorize-window");
@@ -42,7 +43,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
       console.log("Windows browser carrier events", carrier);
       try {
         const retained = command("body", "status", "--state-dir", state, "--json");
-        console.log("Windows admission custody changed", JSON.stringify(retained.biography?.membership) !== JSON.stringify(initial.biography?.membership));
+        console.log("Windows admission custody changed", JSON.stringify(retained.biography?.membership) !== JSON.stringify(beforeJoin));
       } catch {
         console.log("Windows owner status unavailable after browser proof");
       }
