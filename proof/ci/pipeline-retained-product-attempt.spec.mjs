@@ -29,5 +29,5 @@ for (const [description, change] of [
   ['adopted train retains its stricter contract', f => { f.inputs.manifestDigest = 'c'.repeat(64); }],
 ]) test(`retained product refuses when ${description}`, async () => {
   const f = fixture(); change(f);
-  await assert.rejects(retainedProductRun(f.inputs), /Product producer run identity mismatch/);
+  await assert.rejects(retainedProductRun(f.inputs), /Product producer run identity mismatch for hosted-linux:/);
 });

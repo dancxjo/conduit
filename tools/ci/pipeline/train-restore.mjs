@@ -110,9 +110,13 @@ export async function restoreTrainArtifacts({ manifest, observation, acquisition
     const producer = JSON.parse(await readFile(filename, 'utf8'));
     const producerRun = await retainedProductRun({ run: initial, producer, target: target.id,
       artifact: liveProducts.get(target.id), metadata: jobMetadata, manifestDigest: manifest.digest });
-    verifyProductCustody(producer, {
-      source: verified.source, tree: verified.tree, target: target.id, run: producerRun, manifestDigest: manifest.digest,
-    });
+    try {
+      verifyProductCustody(producer, {
+        source: verified.source, tree: verified.tree, target: target.id, run: producerRun, manifestDigest: manifest.digest,
+      });
+    } catch (error) {
+      throw new Error(`Producer receipt for ${target.id}: ${error.message}`, { cause: error });
+    }
   }
   await refresh();
   const result = { schema: 'conduit.train-artifact-restoration/v1', source: verified.source,
