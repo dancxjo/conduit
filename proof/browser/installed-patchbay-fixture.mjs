@@ -60,16 +60,36 @@ export async function installPatchbayBody(bundle, evidence) {
       ownsWindowsTask = true;
       installer(true);
       const previousBoot = windowsBoot;
-      await expect.poll(() => {
+      try {
+        await expect.poll(() => {
+          try {
+            const current = command("host", "service", "status", "--state-dir", state, "--json");
+            if (!current.boot_id || current.boot_id === previousBoot) return false;
+            windowsBoot = current.boot_id;
+            return true;
+          } catch {
+            return false;
+          }
+        }, { timeout: 90_000, intervals: [2_000] }).toBe(true);
+      } catch (error) {
         try {
-          const current = command("host", "service", "status", "--state-dir", state, "--json");
-          if (!current.boot_id || current.boot_id === previousBoot) return false;
-          windowsBoot = current.boot_id;
-          return true;
-        } catch {
-          return false;
+          const task = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+            Get-ScheduledTask -TaskName 'ConduitHost-*' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Actions.WorkingDirectory -eq $env:CONDUIT_FIXTURE_STATE } |
+              ForEach-Object {
+                $info = Get-ScheduledTaskInfo -InputObject $_
+                [PSCustomObject]@{ State = [string]$_.State; LastTaskResult = $info.LastTaskResult; LastRunTime = $info.LastRunTime }
+              } | ConvertTo-Json -Compress
+          `], { env: { ...process.env, CONDUIT_FIXTURE_STATE: state }, timeout: 15_000 });
+          const marker = JSON.parse(readFileSync(path.join(state, "runtime.json"), "utf8"));
+          console.log("Windows restart evidence", task.toString().trim(), {
+            previousBoot, markerBoot: marker.boot_id, markerPid: marker.process_id,
+          });
+        } catch (diagnosticError) {
+          console.log("Windows restart evidence unavailable", String(diagnosticError));
         }
-      }, { timeout: 90_000, intervals: [2_000] }).toBe(true);
+        throw error;
+      }
       return;
     }
     if (launchd) {
