@@ -266,6 +266,8 @@ installed_step_dispatch!(
     CalendarProposal,
     CalendarProvider,
     AmbientHome,
+    QuantityObservationFace,
+    ReportedGenerationFace,
     TickFace,
     BoolFace,
     OrbiumSeed,
