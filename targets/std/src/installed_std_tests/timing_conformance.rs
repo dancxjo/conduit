@@ -240,6 +240,42 @@ fn identical_simulated_schedules_have_identical_normalized_output_and_signs() {
 }
 
 #[test]
+fn one_shot_alarm_plot_delivers_one_elapsed_tick_across_its_fore() {
+    let source = r#"
+plot alarm-proof {
+    alarm: one-shot-alarm
+    witness: face/tick("Alarm elapsed")
+    alarm.elapsed >> witness.tick
+}
+
+plot one-shot-alarm (
+    elapsed: value/tick@1...| >>
+) {
+    timer: time/tick(count = 1, period-ms = 1000)
+    timer.tick >> elapsed
+}
+"#;
+    let mut alarm_host = host("one-shot-alarm");
+    let planned = fragment(&alarm_host, source);
+    let mut output = Vec::new();
+    let mut timer = ScheduledTimer::default();
+    let report = alarm_host
+        .run_fragment_to(planned, &mut output, &mut timer)
+        .expect("checked alarm timer runs on the installed kernel");
+    assert!(report.kernel.is_some());
+    assert_eq!(timer.now_ms, 1_000);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| *line == "Alarm elapsed: tick sequence=0")
+            .count(),
+        1,
+        "{output}"
+    );
+}
+
+#[test]
 fn early_monotonic_wake_does_not_fire_a_deadline() {
     let mut timed_host = host("early-monotonic-wake");
     let planned = fragment(&timed_host, DELAY_FORM);
