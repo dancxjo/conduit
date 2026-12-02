@@ -334,6 +334,12 @@ impl super::RunWorker {
     }
 }
 
+impl super::Owner {
+    pub(crate) fn alarm_body_id(&self) -> &conduit_body::BodyId {
+        &self.session.evidence().body_id
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,11 +402,5 @@ mod tests {
             inbox.settle(&play_id, AlarmOutcome::Failed),
             Err("alarm-outcome-mismatch")
         );
-    }
-}
-
-impl super::Owner {
-    pub(crate) fn alarm_body_id(&self) -> &conduit_body::BodyId {
-        &self.session.evidence().body_id
     }
 }
