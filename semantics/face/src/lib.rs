@@ -160,6 +160,7 @@ mod linear_navigation;
 mod local_look;
 mod look;
 pub use local_look::*;
+pub mod json_model_preflight;
 mod look_selection;
 mod manifestation;
 mod manifestation_set;
@@ -340,8 +341,11 @@ pub use show_custody::{ShowControl, ShowCustodyRefusal, ShowMailbox, ShowPublish
 
 mod quantity_observation_face;
 pub use quantity_observation_face::{
-    quantity_observation_fragment_backing_bound, PreparedQuantityObservationFace,
-    QuantityObservationFaceRefusal,
+    project_reported_quantity_channel, project_reported_quantity_channels,
+    quantity_observation_fragment_backing_bound, reported_quantity_fragment_backing_bound,
+    reported_quantity_projection_workspace_bytes, PreparedQuantityObservationFace,
+    QuantityObservationFaceRefusal, ReportedQuantityChannel, ReportedQuantityObservation,
+    ReportedQuantityOutcome, ReportedQuantityRecovery, MAX_REPORTED_QUANTITY_OBSERVATIONS,
 };
 mod inspection_fragment_memory;
 pub use inspection_fragment_memory::inspection_fragment_backing_bytes;

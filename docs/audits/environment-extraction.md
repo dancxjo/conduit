@@ -595,3 +595,149 @@ the Cortex-M0+ diagnostic image to UF2. This establishes compilation and CPU
 contract compatibility, not physical execution. The historical branch-only
 shared MCU/compiler migration described above is absent from this checkout;
 this proof cleanup does not claim to have delivered that separate work.
+
+## Proposed complete original-recording Source, 26 November 2026
+
+The selected Linux Source now preserves the complete latest original generation,
+up to sixty-four samples. A new opt-in DHT recording domain Info carries the
+unchanged sealed JSON plus bounded reported context, channel metadata, recovery
+counts and the immediate preceding boundary. Its canonical ceiling is derived
+from the exact Type and field limits: 7,143 bytes. This is not a merged or
+resealed chunk, another history store, a generic raw-JSON fallback or a larger
+generic Data profile. Earlier accepted chunks affect reported recovery/outside
+counts; the visible reading still contains only the latest loaded chunk, matching
+the legacy consumer.
+
+The separate generic Data adapter retains its existing sixteen-sample/4 KiB
+member profile and extent refusal. The shared Face builder now also accepts
+separately checked typed inputs up to sixty-four samples per channel, with its
+own preparation model. Its existing Data16 API, fact ordering, backing ceilings
+and initialized resource requirements remain unchanged. The concrete Std domain
+projector adapts the checked recording Info into those ordinary quantity-series
+facts; Face itself imports no DHT mechanism and decodes no recording JSON.
+
+Root opens the explicitly selected existing directory and independently supplies
+current Host/Boot read authority and Source-use authority. Producer metadata
+supplies neither. Checked Make/IMAGE selection funds the worker, conversion and
+projection before capture. Preparation freezes one exact original generation;
+recurring Source calls copy its bytes without reopening files or allocating.
+The common installed contribution route retains kernel commit, exact Owner
+custody, finite escaped slots and retirement. Its extraction preserves Ambient.
+
+The draft Source contract revision is now `@2`, with exact reported-generation
+output and fifteen explicit initialization fields. There is no Source-level tail
+selection. This replaces the unmerged draft's limited generic snapshot output;
+it introduces no released compatibility alias. Missing fields, stale `tail`,
+foreign identities, malformed records and unfunded or conflicting selections
+refuse. Empty directory/reference values remain limited to the trusted unsafe
+external-selection initializer; product Root requires actual selected custody.
+
+Pure qualification passes six domain codec checks, three typed-builder checks,
+six existing Data projection checks and two concrete Std projector checks, with
+strict focused lint. The domain feature compiles without defaults for Thumb and
+WASM; Face compiles without defaults for WASM. The focused Source gate passes
+thirteen checks, including a closed selected-IMAGE sixty-four-reading run after
+removing the original directory, plus semantic and Make checks and strict hosted
+library lint. The actual product Owner test also passes with all sixty-four
+original readings and both channels, exact quantities, times, gaps, recovery
+metadata, and native primary/Details pages. Its fresh Face is 355,795 bytes.
+This exceeds the legacy browser route’s 60 KiB admission. The additive profile
+below now qualifies full-reading native CPU carrier/Mask composition.
+The fresh Chromium/WASM transport and rendering proof below now passes.
+The exact installed-offer refusal check, eight shared Back/custody checks, seven
+funded Ambient checks and the installed funded custody check also pass. Strict
+hosted library/test lint, formatting, evidence retention and all thirty
+standalone lock checks pass; external dependency versions remain unchanged.
+
+The existing `recording-source`, `recording-selected-host` and
+`recording-owner-mask` entrances remain. `reported-generation` checks the new
+pure/typed projection and portability contracts; `recording-owner64` produces a
+fresh actual full-reading Owner/native CPU proof and ignored export. None of
+these entrances grants producer trust or establishes Chromium/WASM execution,
+live browser membership, physical Show, producer acceptance/retirement or accepted
+release. Exact catalogue runtime qualification is tracked separately. Legacy
+proof services stay until their replacement consumers and acceptance gates pass.
+
+
+## Proposed ordinary full-recording browser profile, 26 November 2026
+
+An additive generic owner Face profile keeps the ordinary raw `face/face@1`
+Fore and Face/Show identities. Its checked Line admits a 512 KiB canonical Face,
+a separately bounded 64 KiB owner route and their exact outer headers. The old
+60 KiB Face response and old Line profiles retain their limits. The owner's
+existing physical admission buffers already hold 2 MiB plus 1 KiB; this change
+selects a larger exact Line within that capacity rather than claiming another
+socket buffer. It introduces no encoded Face under the raw typed port.
+
+Only the generic, unconfigured Mask can select this profile, with its exact
+prepared Back and carrier evidence. Allocation-free JSON census and narrow
+Face/Plan grammar checks precede owning model parsing. Unsupported composition,
+action constructors, rich placement bindings and configured Looks retain their
+existing refusal/selection behavior. They are not removed to fit the profile.
+Selected Line Base identities remain strings distinct from an owning placement
+Base binding; the preparation model accounts for their actual owned storage.
+
+The optional checked Host setup prepares actual ABI buffers before advertising
+its Full Back. A separately charged immutable Boot witness retains canonical
+advertisement bytes and one checked generic template. Two exclusive 16 MiB
+preparation leases fund current/replacement Mask custody; the Boot allowance is
+separate. These are cooperative requested-storage bounds, not allocator or
+hostile-code confinement. The maximum-identity Boot allocation census measured
+4,737,979 requested bytes within its unchanged 16 MiB allowance. Canonical Face,
+complete reading, lifecycle outputs and bounded acknowledgement handling are
+prepared before Play; no spare unused buffer stands in for their ownership.
+
+The genuine selected Source/Owner proof now also performs signed browser
+membership and a real RFC6455 loopback exchange through the production response
+admission and native C ABI. It preserves every original Face byte, all sixty-four
+readings in each channel, scalar/typed facts, actions, relationships and two
+ordinary sixteen-point plots with explicit omitted/unavailable counts. The Owner
+accepts the returned exact Show; foreign Boot and retired membership checks
+refuse. The Face is 355,795 bytes and its delivered frame is 366,209 bytes. The
+independent native primary/Details traversal also passes. This is native CPU
+protocol/ABI evidence, not Chromium, WASM, physical display or installed-release
+acceptance. The three focused egress boundary checks pass, including unchanged
+legacy refusal, changed profile/revision/seal refusal and actual output extent.
+The Full ABI also retains distinct machine codes for malformed input, unsupported
+shape/Look, identity mismatch, invalid seal, pressure, lifecycle and other
+preparation failure. Seven focused cases preserve the old acknowledged Current
+through failed preparation, and verify unchanged positively unselected legacy
+refusals. All forty-four runnable Owner Mask tests pass; six artifact-dependent
+cases remain explicitly ignored. Strict browser Make/offer/runtime lint and 105
+focused JavaScript checks pass. The SDK's explicit setup entry reuses the same
+verified default preparation without reinitializing live interfaces.
+
+
+`cargo xtask prove environment face-profile-models` owns the portable census,
+Plan-wire and selected-Fore model checks. `face-profile-runtime` owns the browser
+profile storage/acknowledgement checks and focused strict lint.
+`recording-owner64-abi` produces fresh ignored genuine Owner/native ABI evidence.
+The `recording-owner64-browser HANDBOOK-PACKAGE` harness uses a fresh
+WASM Host, ordinary UI Join and the normal Owner control/presence actor. Its
+fresh pinned Chromium run now passes with one worker and zero retries. The
+first retained run reached the ordinary WebSocket and advertised its exact inventory, then the Owner refused candidate
+admission: the prepared Full Back plus the optional component Back produced 145
+entries against the previous 144-entry collection bound. The finite
+bound is now 145, with existing exact-limit acceptance and next-item refusal
+checks included in this qualification entrance. This changes neither the
+independent advertisement-byte bound nor membership authority. The Handbook
+selects the Full WebSocket implementation alone for its Line Kind, preserving
+Make's one-implementation-per-Kind rule. A second demonstrated refusal came
+from the Handbook's legacy-only renderer artifact check after successful WASM
+preparation; it now admits the exact Full generic artifact through the same
+packaged presentation, while configured components retain exact selection.
+The passing run correlates the actual 366,461-byte received owner frame,
+canonical Face, all 138 subjects, 393 relationships and five actions, both
+complete sixty-four-reading series, and the exact returned Show accepted by the
+Owner. Both plots have sixteen points, sixteen omitted points and thirty-two
+unavailable samples. The actual revision exceeds JavaScript's safe integer range
+and remains exact. Ordinary Lull and same-Owner retirement pass. This is browser
+protocol/rendering proof using original sealed-recording CPU inputs, not physical
+capture, producer acceptance or stable-release acceptance. A separate fresh
+native pair is only a typed rendering comparison oracle, never a replacement browser Host, Face or view.
+
+The recorder commit-to-authenticated-acceptance/retirement and recovery vertical,
+physical producer custody/wiring, compiler/MCU stack integration and retirement
+of legacy consumers remain separate unfinished acceptance. None of these
+proposed proof entrances grants producer authority or establishes stable release
+acceptance.

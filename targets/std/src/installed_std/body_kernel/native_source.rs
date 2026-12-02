@@ -218,7 +218,13 @@ impl BodyKernel<'_> {
             let value = self
                 .scheduler
                 .store_host_value(bytes)
-                .map_err(|e| format!("Body native pending output: {e:?}"))?;
+                .map_err(|error| {
+                    format!(
+                        "Body native pending output for {:?}: {} bytes, admitted per-output maximum {maximum}: {error:?}",
+                        request.request,
+                        bytes.len()
+                    )
+                })?;
             Some((
                 request.node,
                 request.request,

@@ -3,6 +3,11 @@
 //! The owner may issue a face-only browser Mask route on the admitted
 //! carrier; the Body workload remains on its authoritative Host.
 mod admission;
+mod face_exchange;
+#[cfg(all(test, target_os = "linux"))]
+mod full_history_proof;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use full_history_proof::Browser64Proof;
 mod pending_action;
 mod service;
 #[cfg(unix)]
@@ -164,6 +169,7 @@ fn serve_presence(
     state_dir: Option<&Path>,
     window_id: Option<&str>,
 ) -> Result<&'static str, String> {
+    socket.prepare_owner_face_profile(snapshot)?;
     let credential = &snapshot.credential;
     let presence_clock = HostPresenceClock::new(
         binding.as_str().into(),
@@ -214,7 +220,12 @@ fn serve_presence(
             return Err("browser presence lease expired".into());
         }
         if let Some(response) = pending_action.take_response() {
-            socket.send(&response)?;
+            match response {
+                Out::FaceSnapshotResponse { .. } => {
+                    face_exchange::send_response(socket, &response)?
+                }
+                _ => socket.send(&response)?,
+            }
         }
         if received_frames >= MAX_PRESENCE_FRAMES {
             return Err("browser presence frame budget exhausted".into());
@@ -302,10 +313,17 @@ fn serve_presence(
                     ))
                 });
                 let directory = state_dir.map(Path::to_path_buf);
+                let full_offered = snapshot
+                    .browser_advertisement
+                    .as_deref()
+                    .is_some_and(|host| {
+                        host.capabilities
+                            .contains(&conduit_browser_mask_offer::full_profile::offer())
+                    });
                 if pending_action
                     .start_response(
                         move || {
-                            snapshot::respond(directory.as_deref(), request, || {
+                            snapshot::respond(directory.as_deref(), request, full_offered, || {
                                 #[cfg(unix)]
                                 {
                                     let (dir, window, credential, binding, evidence) = route
