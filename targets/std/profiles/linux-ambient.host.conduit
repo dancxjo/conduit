@@ -7,6 +7,7 @@ host linux-ambient {
   capability = {kind: "ambient/resident-observation", pinned_implementation: "std/resident-ambient-observation-worker@1"}
   capability = {kind: "face/resident-ambient-home", pinned_implementation: "std/resident-ambient-home@1"}
   capability = {kind: "time/every", pinned_implementation: "std/kernel-time-every@1"}
+  capability = {kind: "time/tick", pinned_implementation: "std/kernel-time-tick@2"}
   capability = {kind: "patchbay/accept-interaction", pinned_implementation: "std/patchbay-accept-interaction@1"}
   need = {id: "ambient/face", class: "conduit.resource/face-slot@1", slots: 1, bytes: 1}
   need = {id: "ambient/face-memory", class: "conduit.resource/runtime-memory@1", slots: 16777216, bytes: 16777216}
