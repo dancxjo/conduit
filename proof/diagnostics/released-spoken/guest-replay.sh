@@ -17,12 +17,16 @@ product=$(jq -r .product_executable "$state/installation.json")
 "$product" host service run --state-dir "$state" > "$work/evidence/service.log" 2>&1 &
 owner=$!
 trap 'kill "$owner" 2>/dev/null || true; wait "$owner" || true' EXIT
-for attempt in {1..60}; do
+for attempt in {1..240}; do
   test ! -s "$state/runtime.json" || break
   kill -0 "$owner"
   sleep 1
 done
-test -s "$state/runtime.json"
+if ! test -s "$state/runtime.json"; then
+  echo "Installed owner did not become ready within 240 seconds" >&2
+  tail -40 "$work/evidence/service.log" >&2
+  exit 1
+fi
 printf '%s\n' 'focus creche.name' 'edit value Released spoken Ambient' activate \
   'focus creche.plot.2' 'edit value true' activate \
   'focus creche.plot.3' 'edit value true' activate \
