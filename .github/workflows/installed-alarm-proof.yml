@@ -47,11 +47,11 @@ jobs:
       - name: Replay the checked alarm against the installed product
         run: |
           bash proof/diagnostics/installed-alarm/spoken-vm.sh "$RUNNER_TEMP/guest-audio" \
-            "$(cat "$RUNNER_TEMP/bundles")" "$RUNNER_TEMP/speech-tools/debug/xtask" "$SOURCE"
+            "$(cat "$RUNNER_TEMP/bundles")" "$RUNNER_TEMP/speech-tools/debug/xtask" "$SOURCE" idle
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
-          name: installed-linux-spoken-alarm
+          name: installed-linux-idle-spoken-alarm
           path: |
             ${{ runner.temp }}/guest-audio/serial.log
             ${{ runner.temp }}/guest-audio/virtual-speaker.wav

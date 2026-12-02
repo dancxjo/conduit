@@ -4,6 +4,7 @@ out=$1
 bundle=$2
 xtask=$3
 source_sha=$4
+scenario=$5
 proof_scripts=$(cd "$(dirname "$0")" && pwd)
 python3 "$proof_scripts/verify-bundle.py" "$bundle" "$source_sha"
 mkdir -p "$out"
@@ -67,7 +68,7 @@ scp -r "${scp_args[@]}" "$bundle" proof@127.0.0.1:released/install-bundle
 scp "${scp_args[@]}" "$xtask" proof@127.0.0.1:released/xtask
 scp "${scp_args[@]}" "$proof_scripts/"{guest-replay.sh,select-residents.sh,replay.py,verify-replay.py,verify-bundle.py} proof@127.0.0.1:released/
 replay_status=0
-ssh "${ssh_args[@]}" proof@127.0.0.1 bash released/guest-replay.sh "$source_sha" || replay_status=$?
+ssh "${ssh_args[@]}" proof@127.0.0.1 bash released/guest-replay.sh "$source_sha" "$scenario" || replay_status=$?
 scp -r "${scp_args[@]}" proof@127.0.0.1:released/evidence "$out/" || true
 test "$replay_status" -eq 0
 kill -TERM "$guest"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source_sha=$1
+scenario=$2
 work=$HOME/released
 bundle=$work/install-bundle
 evidence=$work/evidence
@@ -33,6 +34,8 @@ device=$(aplay -l | sed -n 's/^card [0-9][0-9]*: .* device \([0-9][0-9]*\):.*/\1
 test -n "$card" && test -n "$device"
 amixer -c "$card" sset Master 100% unmute > "$evidence/mixer.txt"
 python3 "$work/replay.py" "$product" "$state" "$work/coverage.native" "$engine" \
-  /usr/lib/x86_64-linux-gnu/espeak-ng-data "$card" "$device" "$evidence"
-python3 "$work/verify-replay.py" "$evidence/interrupted.txt" "$evidence/passive.txt" \
+  /usr/lib/x86_64-linux-gnu/espeak-ng-data "$card" "$device" "$evidence" "$scenario"
+if test "$scenario" = focused; then
+  python3 "$work/verify-replay.py" "$evidence/interrupted.txt" "$evidence/passive.txt" \
   "$evidence/repeated.txt" "$(cat "$evidence/focus-label.txt")" > "$evidence/alarm.json"
+fi

@@ -7,7 +7,7 @@ import time
 
 import pexpect
 
-product, state, coverage, engine, data, card, device, output = sys.argv[1:]
+product, state, coverage, engine, data, card, device, output, scenario = sys.argv[1:]
 output = pathlib.Path(output)
 output.mkdir(parents=True, exist_ok=True)
 
@@ -44,11 +44,35 @@ options = ["body", "screen-free", "--state-dir", state, "--speak",
            "--speaker-card", card, "--speaker-device", device,
            "--speech-executable", "/usr/bin/espeak-ng", "--speech-data", data,
            "--speech-engine", engine, "--speech-language-coverage", coverage]
-started = time.monotonic()
-start = subprocess.check_output(
-    [product, "body", "start", "--state-dir", state, "--maximum-millis", "240000"],
-    timeout=10)
-(output / "start.json").write_bytes(start)
+def wake():
+    started = time.monotonic()
+    start = subprocess.check_output(
+        [product, "body", "start", "--state-dir", state, "--maximum-millis", "240000"],
+        timeout=10)
+    (output / "start.json").write_bytes(start)
+    return started
+
+
+if scenario == "idle":
+    with (output / "idle-reader.txt").open("w") as transcript, pexpect.spawn(
+        product, options, encoding="utf-8", timeout=90
+    ) as terminal:
+        terminal.logfile_read = transcript
+        terminal.expect_exact("body> ")
+        wake()
+        terminal.expect(r'(?m)^\{[^\r\n]*Timer elapsed[^\r\n]*\}')
+        result = json.loads(terminal.match.group(0))
+        assert result["schema"] == "conduit.body/spoken-face-playback@1", result
+        assert result["outcome"] == "Completed", result
+        assert result["speaker_frames_committed"] > 0, result
+        assert not any('"outcome":"Cancelled"' in line for line in terminal.before.splitlines())
+        terminal.sendline("quit")
+        terminal.expect(pexpect.EOF)
+    (output / "idle-alarm.json").write_text(json.dumps(result, indent=2))
+    sys.exit(0)
+
+assert scenario == "focused"
+started = wake()
 _, focus = until_image()
 with (output / "reader-session.txt").open("w") as transcript, pexpect.spawn(
     product, options, encoding="utf-8", timeout=90
