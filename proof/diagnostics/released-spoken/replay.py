@@ -40,7 +40,7 @@ def observe(term, suffix, value, marker, timeout):
     initial = face()
     identity = subject(initial, suffix)["identity"]
     for _ in range(4):
-        response = term.command("focus subject " + identity)
+        response = term.exchange("focus subject " + identity)
         if marker.lower() in response.lower() and "Refused the pending command" not in response:
             break
     else:
@@ -59,10 +59,10 @@ def observe(term, suffix, value, marker, timeout):
         raise RuntimeError("No live update for " + identity)
 
     assert subject(current, suffix)["identity"] == identity
-    refresh = term.command("refresh")
+    refresh = term.exchange("refresh")
     assert "Face revision" in refresh
     assert wavs() == before, "Passive refresh produced a WAV"
-    repeated = term.command("repeat")
+    repeated = term.exchange("repeat")
     assert marker.lower() in repeated.lower(), repeated
     assert len(wavs()) > len(before), "Explicit Repeat did not produce WAV output"
     return {"subject": identity, "before": value(baseline), "after": value(current),
@@ -71,7 +71,7 @@ def observe(term, suffix, value, marker, timeout):
 
 
 class Terminal(pexpect.spawn):
-    def command(self, line):
+    def exchange(self, line):
         self.sendline(line)
         self.expect_exact("body> ")
         return self.before
