@@ -51,6 +51,8 @@ ssh "${ssh_args[@]}" proof@127.0.0.1 '
   sudo -n modprobe snd_hda_intel
   aplay -l
   amixer contents
+  amixer -c Intel sset Master 70% unmute
+  amixer -c Intel sget Master
   card=$(aplay -l | sed -n "s/^card [0-9][0-9]*: \([^ ]*\).*device \([0-9][0-9]*\):.*/\1,\2/p" | head -1)
   test -n "$card"
   python3 -c "import math, struct, sys; sys.stdout.buffer.write(b\"\".join(struct.pack(\"<hh\", sample, sample) for sample in (round(12000 * math.sin(2 * math.pi * 440 * frame / 48000)) for frame in range(96000))))" |
