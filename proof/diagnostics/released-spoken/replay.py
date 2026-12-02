@@ -1,0 +1,93 @@
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+import pexpect
+
+product, state, coverage, engine, data, card, device, out = sys.argv[1:]
+state = pathlib.Path(state)
+out = pathlib.Path(out)
+
+
+def face():
+    command = [product, "body", "face", "--state-dir", str(state), "--json"]
+    return json.loads(subprocess.check_output(command, timeout=10))["face"]
+
+
+def subject(current, suffix):
+    return next(item for item in current["subjects"] if item["identity"].endswith(suffix))
+
+
+def minute(current):
+    clock = subject(current, "/clock")
+    value = next(item["text"] for item in current["text"] if item["subject"] == clock["identity"])
+    parts = value.split(" · ")
+    return parts[0], parts[1][:5]
+
+
+def photo(current):
+    return subject(current, "/wallpaper/image")["name"]
+
+
+def wavs():
+    return {str(path.relative_to(state)): path.stat().st_size
+            for path in (state / "screen-free-spoken-artifacts").rglob("*.wav")}
+
+
+def observe(term, suffix, value, marker, timeout):
+    initial = face()
+    identity = subject(initial, suffix)["identity"]
+    for _ in range(4):
+        response = term.command("focus subject " + identity)
+        if marker.lower() in response.lower() and "Refused the pending command" not in response:
+            break
+    else:
+        raise RuntimeError("Could not focus " + identity)
+
+    baseline = face()
+    before = wavs()
+    assert before and all(size > 44 for size in before.values())
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        current = face()
+        if value(current) != value(baseline):
+            break
+    else:
+        raise RuntimeError("No live update for " + identity)
+
+    assert subject(current, suffix)["identity"] == identity
+    refresh = term.command("refresh")
+    assert "Face revision" in refresh
+    assert wavs() == before, "Passive refresh produced a WAV"
+    repeated = term.command("repeat")
+    assert marker.lower() in repeated.lower(), repeated
+    assert len(wavs()) > len(before), "Explicit Repeat did not produce WAV output"
+    return {"subject": identity, "before": value(baseline), "after": value(current),
+            "before_revision": baseline["revision"], "after_revision": current["revision"],
+            "before_wavs": len(before), "after_repeat_wavs": len(wavs())}
+
+
+class Terminal(pexpect.spawn):
+    def command(self, line):
+        self.sendline(line)
+        self.expect_exact("body> ")
+        return self.before
+
+
+options = ["body", "screen-free", "--state-dir", str(state), "--speak",
+           "--speaker-card", card, "--speaker-device", device,
+           "--speech-executable", "/usr/bin/espeak-ng", "--speech-data", data,
+           "--speech-engine", engine, "--speech-language-coverage", coverage]
+with (out / "transcript.txt").open("w") as log:
+    with Terminal(product, options, encoding="utf-8", timeout=90) as terminal:
+        terminal.logfile_read = log
+        terminal.expect_exact("body> ")
+        clock = observe(terminal, "/clock", minute, "Date and time", 75)
+        (out / "clock.json").write_text(json.dumps(clock, indent=2))
+        wallpaper = observe(terminal, "/wallpaper", photo, "Wallpaper", 330)
+        (out / "wallpaper.json").write_text(json.dumps(wallpaper, indent=2))
+        terminal.sendline("quit")
+        terminal.expect(pexpect.EOF)

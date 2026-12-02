@@ -1,0 +1,46 @@
+name: Released Linux spoken Ambient proof
+on:
+  push:
+    branches: [codex/linux-released-spoken-focus]
+    paths: ['.github/workflows/linux-released-spoken-focus.yml', 'proof/diagnostics/released-spoken/**']
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare emulator and checked speech provider declaration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: 1470a04e5363a6e7d0a9f20dffb616ee67c2b0b9
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage espeak-ng
+          release="$RUNNER_TEMP/released"
+          mkdir "$release"
+          gh release download "release-$SOURCE" --repo "$GITHUB_REPOSITORY" --pattern manifest.json --pattern hosted-linux.tar.gz --dir "$release"
+          jq -e --arg source "$SOURCE" '.testedSourceSha==$source and .integrationRun=="46809641170"' "$release/manifest.json"
+          rustup toolchain install 1.98.1 --profile minimal
+          engine=$(realpath /usr/lib/x86_64-linux-gnu/libespeak-ng.so.1)
+          cargo +1.98.1 xtask make host declare-speech-language \
+            --executable /usr/bin/espeak-ng --engine "$engine" \
+            --data /usr/lib/x86_64-linux-gnu/espeak-ng-data --voice en-us \
+            --language language/english --output "$release/coverage.native"
+      - name: Exercise the released spoken reader in Ubuntu
+        run: |
+          bash proof/diagnostics/released-spoken/spoken-vm.sh "$RUNNER_TEMP/guest-audio" \
+            "$RUNNER_TEMP/released" "$PWD/proof/diagnostics/released-spoken"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: released-linux-spoken-focus
+          path: |
+            ${{ runner.temp }}/guest-audio/serial.log
+            ${{ runner.temp }}/guest-audio/virtual-speaker.wav
+            ${{ runner.temp }}/guest-audio/evidence/
+            ${{ runner.temp }}/released/manifest.json
