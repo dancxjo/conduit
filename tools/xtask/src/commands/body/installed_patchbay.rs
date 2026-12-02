@@ -1,10 +1,11 @@
 //! Run the checkout-free installed Patchbay proof against supplied products.
+use crate::cli::GlobalOpts;
 use clap::Args;
 use std::{fs, path::PathBuf, process::Command};
 
 #[derive(Args, Debug)]
 pub(super) struct ProofArgs {
-    /// Reviewed install-bundle directory for the running Host.
+    /// Reviewed Linux install-bundle directory.
     #[arg(long)]
     bundle: PathBuf,
     /// Built static Handbook directory.
@@ -15,12 +16,10 @@ pub(super) struct ProofArgs {
     output: PathBuf,
 }
 
-pub(super) fn run(args: ProofArgs, dry_run: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => "hosted-linux-x86_64.json",
-        ("macos", "aarch64") => "hosted-macos-aarch64.json",
-        _ => return Err("installed Patchbay proof requires Linux x86-64 or macOS ARM64".into()),
-    };
+pub(super) fn run(args: ProofArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::Error>> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("installed Patchbay proof requires a Linux x86-64 Host".into());
+    }
     let root = crate::workspace::workspace_root()?;
     let bundle = args.bundle.canonicalize()?;
     let handbook = args.handbook.canonicalize()?;
@@ -29,15 +28,15 @@ pub(super) fn run(args: ProofArgs, dry_run: bool) -> Result<(), Box<dyn std::err
     if output.exists() {
         return Err("installed Patchbay proof output already exists".into());
     }
-    if !bundle.join(manifest).is_file()
+    if !bundle.join("hosted-linux-x86_64.json").is_file()
         || !handbook.join("application.application.json").is_file()
         || !cli.is_file()
     {
         return Err(
-            "requires a reviewed install bundle, static Handbook and pinned Playwright".into(),
+            "requires a Linux install bundle, static Handbook and pinned Playwright".into(),
         );
     }
-    if dry_run {
+    if opts.dry_run {
         println!("would prove installed Patchbay into {}", output.display());
         return Ok(());
     }

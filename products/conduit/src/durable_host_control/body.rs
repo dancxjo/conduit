@@ -18,10 +18,10 @@ mod member_return;
 pub(crate) use member_return::{begin_member_return, complete_member_return, return_member};
 #[path = "body/native_mask_route.rs"]
 mod native_mask_route;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 use super::read_secret;
 use super::DurableHostRuntime;
-#[cfg(any(unix, windows, test))]
+#[cfg(any(unix, test))]
 use super::{Request, Response, PROTOCOL};
 use crate::durable_host::owner::MemberPresentationBasis;
 use conduit_body::{
@@ -51,7 +51,7 @@ pub(super) const TODO_ACTION_DEADLINE: std::time::Duration = std::time::Duration
 
 #[path = "body/clock_action.rs"]
 mod clock_action;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 #[path = "body/control_client.rs"]
 mod control_client;
 #[path = "body/owner_spoken.rs"]
@@ -60,7 +60,7 @@ pub(super) mod owner_spoken;
 mod owner_spoken_playback;
 #[path = "body/speech.rs"]
 pub(super) mod speech;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(super) use control_client::call;
 
 pub(super) enum HostSource {
@@ -165,7 +165,7 @@ impl DurableHostRuntime {
             new_host_verifying_key,
             maximum_millis,
         )?;
-        #[cfg(any(unix, windows))]
+        #[cfg(unix)]
         {
             match super::browser::spawn_window(root, authorization.clone()) {
                 Ok(url) => Ok((authorization, url)),
@@ -175,7 +175,7 @@ impl DurableHostRuntime {
                 }
             }
         }
-        #[cfg(not(any(unix, windows)))]
+        #[cfg(not(unix))]
         {
             let _ = root;
             let _ = owner.browser_cancel_window(root, &authorization.window_id);
@@ -483,7 +483,7 @@ impl DurableHostRuntime {
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn start_browser_window(
     state_dir: &Path,
     expected_host_id: &str,
@@ -526,7 +526,7 @@ pub(crate) fn start_browser_window(
     }
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn start_browser_window(
     _state_dir: &Path,
     _expected_host_id: &str,
@@ -536,7 +536,7 @@ pub(crate) fn start_browser_window(
     Err("browser admission window requires local Unix control".into())
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(super) fn token(state_dir: &Path) -> Result<Vec<u8>, String> {
     let mut secret = read_secret(&state_dir.join("control.token"))?;
     let value = secret.to_vec();
@@ -544,7 +544,7 @@ pub(super) fn token(state_dir: &Path) -> Result<Vec<u8>, String> {
     Ok(value)
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn inspect_owned_body(state_dir: &Path) -> Result<serde_json::Value, String> {
     match call(
         state_dir,
@@ -608,7 +608,7 @@ pub(crate) fn admit_owned_request(
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn face_snapshot(
     state_dir: &Path,
     request: OwnerFaceSnapshotRequest,
@@ -709,7 +709,7 @@ pub(crate) fn acknowledge_native_mask_show(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn local_face_snapshot(
     state_dir: &Path,
 ) -> Result<(Face, conduit_core::HostAdvertisement), String> {
@@ -730,7 +730,7 @@ pub(crate) fn local_face_snapshot(
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn local_wardrobe(
     state_dir: &Path,
@@ -771,7 +771,7 @@ pub(crate) fn local_wardrobe(
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn submit_local_face_interaction(
     state_dir: &Path,
     show: MaskShow,
@@ -808,7 +808,7 @@ pub(crate) fn submit_attached_terminal_interaction(
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 #[allow(dead_code)] // Native return consumes this exact expiry-bearing entrance after its route lands.
 pub(crate) fn submit_local_face_interaction_until(
     state_dir: &Path,
@@ -819,7 +819,7 @@ pub(crate) fn submit_local_face_interaction_until(
     submit_local_face_interaction_with_expiry(state_dir, show, interaction, Some(not_after_millis))
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 fn submit_local_face_interaction_with_expiry(
     state_dir: &Path,
     show: MaskShow,
@@ -845,7 +845,7 @@ fn submit_local_face_interaction_with_expiry(
     }
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) fn submit_browser_face_interaction(
     state_dir: &Path,
     window_id: &str,
@@ -904,7 +904,7 @@ pub(crate) fn submit_native_guest_face_interaction_until(
     }
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn submit_browser_face_interaction(
     _state_dir: &Path,
     _window_id: &str,
@@ -927,14 +927,14 @@ pub(crate) fn submit_native_guest_face_interaction_until(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn local_face_snapshot(
     _state_dir: &Path,
 ) -> Result<(Face, conduit_core::HostAdvertisement), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn local_wardrobe(
     _state_dir: &Path,
@@ -949,7 +949,7 @@ pub(crate) fn local_wardrobe(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn submit_local_face_interaction(
     _state_dir: &Path,
     _show: MaskShow,
@@ -958,7 +958,7 @@ pub(crate) fn submit_local_face_interaction(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn submit_local_face_interaction_until(
     _state_dir: &Path,
     _show: MaskShow,
@@ -968,7 +968,7 @@ pub(crate) fn submit_local_face_interaction_until(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn face_snapshot(
     _state_dir: &Path,
     _request: OwnerFaceSnapshotRequest,
@@ -976,7 +976,7 @@ pub(crate) fn face_snapshot(
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 pub(crate) fn inspect_owned_body(_state_dir: &Path) -> Result<serde_json::Value, String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }

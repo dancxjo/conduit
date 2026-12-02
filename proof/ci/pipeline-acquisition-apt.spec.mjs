@@ -356,34 +356,6 @@ test('refreshes a mismatched official archive index once and consumes only the n
   assert.equal(report.installedVersions.tool, '1.2');
 });
 
-for (const failure of ['Connection failed', 'Could not wait for server fd - select (11: Resource temporarily unavailable)']) {
-  test(`refreshes the signed index once after ${failure}`, t => {
-    const { state, options } = fixture(t);
-    const privileged = options.privileged;
-    state.requiredFailure = new Error(
-      `E: Failed to fetch https://security.ubuntu.com/ubuntu/dists/noble-security/InRelease  ${failure} [IP: 91.189.91.82 443]`,
-    );
-    const report = acquireApt(['tool'], {
-      ...options,
-      privileged(program, args) {
-        if (args.includes('Acquire::https::No-Cache=true')) {
-          const sourcePath = args.find(arg => arg.startsWith('Dir::Etc::sourcelist=')).split('=')[1];
-          const source = readFileSync(sourcePath, 'utf8');
-          assert.match(source, /^URIs: https:\/\/mirrors\.mit\.edu\/ubuntu$/m);
-          assert.match(source, /^Suites: noble noble-updates noble-security$/m);
-          assert.match(source, /^Signed-By: .+ubuntu-archive-keyring\.gpg$/m);
-          assert.match(source, /^Targets: Packages$/m);
-          state.requiredFailure = false;
-        }
-        return privileged(program, args);
-      },
-    });
-    assert.equal(state.calls.filter(([, args]) => args.includes('update')).length, 2);
-    assert.equal(report.mirrorIndexRefreshed, true);
-    assert.equal(report.installedVersions.tool, '1.2');
-  });
-}
-
 test('a persistent official archive index mismatch refuses before package operations', t => {
   const { state, options } = fixture(t);
   state.requiredFailure = mirrorSyncFailure;
@@ -392,23 +364,21 @@ test('a persistent official archive index mismatch refuses before package operat
   assert.ok(!state.calls.some(([, args]) => args.includes('install')));
 });
 
-for (const failure of ['404  Not Found', 'Connection failed [IP: 185.125.190.82 443]', 'Could not wait for server fd - select (11: Resource temporarily unavailable) [IP: 185.125.190.82 443]']) {
-  test(`refreshes signed indices and resolves again after an official package reports ${failure}`, t => {
-    const { state, options } = fixture(t);
-    const privileged = options.privileged;
-    let downloads = 0;
-    acquireApt(['tool'], {
-      ...options,
-      privileged(program, args) {
-        if (args.includes('--download-only') && ++downloads === 1) {
-          throw new Error(`E: Failed to fetch https://security.ubuntu.com/ubuntu/pool/main/t/tool/tool_1.2_amd64.deb  ${failure}`);
-        }
-        return privileged(program, args);
-      },
-    });
-    assert.equal(downloads, 2);
-    const simulations = state.calls.filter(([, args]) => args.includes('--simulate'));
-    assert.match(simulations[0][1].join(' '), /\/lists /);
-    assert.ok(simulations.slice(1).every(([, args]) => args.some(arg => arg.endsWith('/retry-lists'))));
+test('refreshes signed indices and resolves again after an official package returns 404', t => {
+  const { state, options } = fixture(t);
+  const privileged = options.privileged;
+  let downloads = 0;
+  acquireApt(['tool'], {
+    ...options,
+    privileged(program, args) {
+      if (args.includes('--download-only') && ++downloads === 1) {
+        throw new Error('E: Failed to fetch https://security.ubuntu.com/ubuntu/pool/main/t/tool/tool_1.2_amd64.deb  404  Not Found');
+      }
+      return privileged(program, args);
+    },
   });
-}
+  assert.equal(downloads, 2);
+  const simulations = state.calls.filter(([, args]) => args.includes('--simulate'));
+  assert.match(simulations[0][1].join(' '), /\/lists /);
+  assert.ok(simulations.slice(1).every(([, args]) => args.some(arg => arg.endsWith('/retry-lists'))));
+});

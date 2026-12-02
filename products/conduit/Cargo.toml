@@ -63,13 +63,6 @@ getrandom = "0.3"
 sha2 = "0.10"
 socket2 = "0.6"
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
-    "Win32_Security_Authorization",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Threading",
-] }
-
 [dev-dependencies]
 conduit-composite = { path = "../../architecture/composite" }
 conduit-human = { path = "../../semantics/human" }

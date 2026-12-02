@@ -198,8 +198,7 @@ fn measure_cluster<'a>(
             item.text.as_str()
         };
         while !remaining.is_empty() {
-            let (end, height) = measure_item_prefix(
-                item,
+            let (end, height) = measure_prefix(
                 remaining,
                 item.role,
                 width,

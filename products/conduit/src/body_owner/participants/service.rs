@@ -152,7 +152,7 @@ pub(super) fn planning_offer_response(
     credential: &MembershipCredential,
     request: OfferDisclosureRequest,
 ) -> Result<Out, String> {
-    #[cfg(any(unix, windows))]
+    #[cfg(unix)]
     let result = state_dir
         .zip(window_id)
         .ok_or_else(|| "owner-unavailable".to_string())
@@ -164,7 +164,7 @@ pub(super) fn planning_offer_response(
                 request,
             )
         });
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     let result: Result<HostOfferProjection, String> = {
         let _ = (state_dir, window_id, credential, request);
         Err("owner-unavailable".into())
@@ -312,13 +312,9 @@ impl Owner {
         if expected == self.host.advertisement().host_id {
             return Err("browser participant cannot replace the owner Host".into());
         }
-        if self.pending_browser.as_ref().is_some_and(|window| {
-            matches!(window.state, WindowState::Active { .. }) || Instant::now() < window.deadline
-        }) {
+        if self.pending_browser.is_some() {
             return Err("another browser admission window is active".into());
         }
-        // An expired window without a current member has no remaining
-        // admission authority. Its worker may still be delivering cleanup.
         let known = self.admissions.as_ref().is_some_and(|manager| {
             manager
                 .receipts

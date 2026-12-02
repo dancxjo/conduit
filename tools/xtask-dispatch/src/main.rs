@@ -147,7 +147,6 @@ mod workspace;
 mod ci_dispatch;
 #[path = "../../xtask/src/commands/dht11_probe.rs"]
 mod dht11_probe;
-mod installed_patchbay_dispatch;
 mod linux_display;
 mod local_storage;
 #[path = "../../xtask/src/commands/model_authoring.rs"]
@@ -210,13 +209,6 @@ fn main() {
     }
     if let Some(setup) = tool_setup::route(&arguments) {
         if let Err(error) = tool_setup::run(setup) {
-            eprintln!("xtask error: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if let Some(result) = installed_patchbay_dispatch::run(&arguments) {
-        if let Err(error) = result {
             eprintln!("xtask error: {error}");
             std::process::exit(1);
         }

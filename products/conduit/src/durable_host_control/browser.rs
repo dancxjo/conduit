@@ -1,11 +1,8 @@
 //! Short authenticated owner operations used by the loopback browser worker.
 //! Network waits remain on that worker; this control carrier never decides
 //! admission, membership, authority, or elapsed authorization time.
-#[cfg(unix)]
 use super::speech_route::{call as speech_call, SpeechReply, SpeechRequest};
-#[cfg(unix)]
-use super::{read_frame, read_secret, write_frame};
-use super::{Request, Response, PROTOCOL};
+use super::{read_frame, read_secret, write_frame, Request, Response, PROTOCOL};
 use crate::durable_host::owner::{BrowserAdmittedSnapshot, BrowserWindowAuthorization};
 use conduit_body::{
     BodyBiographyEvidence, HostOfferProjection, MembershipCredential, OfferDisclosureRequest,
@@ -17,7 +14,6 @@ use conduit_face::{
 use conduit_std_host::browser_admission::{BrowserAdmissionEgress, BrowserAdmissionIngress};
 use std::path::Path;
 
-#[cfg(unix)]
 pub(crate) fn selected_speech_start(
     state_dir: &Path,
     window_id: &str,
@@ -42,7 +38,6 @@ pub(crate) fn selected_speech_start(
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn selected_speech_status(
     state_dir: &Path,
     operation_id: &str,
@@ -61,7 +56,6 @@ pub(crate) fn selected_speech_status(
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn selected_speech_stop(state_dir: &Path, operation_id: &str) -> Result<(), String> {
     match speech_call(state_dir, |token| SpeechRequest::Stop {
         protocol: PROTOCOL,
@@ -84,7 +78,6 @@ pub(crate) fn spawn_window(
     crate::durable_host::owner::run_service_window(state_dir, authorization)
 }
 
-#[cfg(unix)]
 fn call(state_dir: &Path, request: impl FnOnce(Vec<u8>) -> Request) -> Result<Response, String> {
     use std::os::unix::net::UnixStream;
     let mut secret = read_secret(&state_dir.join("control.token"))?;
@@ -111,11 +104,6 @@ fn call(state_dir: &Path, request: impl FnOnce(Vec<u8>) -> Request) -> Result<Re
         .shutdown(std::net::Shutdown::Write)
         .map_err(|error| format!("finish browser owner control request: {error}"))?;
     read_frame(&mut stream)
-}
-
-#[cfg(windows)]
-fn call(state_dir: &Path, request: impl FnOnce(Vec<u8>) -> Request) -> Result<Response, String> {
-    super::body::call(state_dir, request(super::body::token(state_dir)?))
 }
 
 pub(crate) fn begin(

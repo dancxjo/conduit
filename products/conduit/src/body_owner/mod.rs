@@ -10,7 +10,7 @@ mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
 use conduit_plot::ActivationSyntax;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) use controller::run_service_window;
 pub(crate) use controller::StartupMemberSelection;
 pub(crate) use controller::{
@@ -36,22 +36,17 @@ pub(crate) fn resume_service(
     host: conduit_std_host::StdHost,
     root: &Path,
 ) -> Result<Owner, String> {
-    use super::startup_trace::{Phase, Trace};
-    let trace = Trace::from_environment();
-    let retained = trace.run(Phase::OwnerLoad, || {
-        state::recover(root)?;
-        state::load(root)?.ok_or_else(|| "installed Host has no retained Body".into())
-    })?;
-    let mut owner = trace.run(Phase::OwnerResume, || Owner::resume(host, retained))?;
-    if let Some(sources) = trace.run(Phase::OwnerSources, || retained_source::workset(root))? {
+    state::recover(root)?;
+    let retained = state::load(root)?.ok_or("installed Host has no retained Body")?;
+    let mut owner = Owner::resume(host, retained)?;
+    if let Some(sources) = retained_source::workset(root)? {
         for source in &sources {
             owner.set_foreground_plot_name(&source.plot)?;
         }
     }
-    trace.run(Phase::OwnerExecution, || owner.restore_execution(root))?;
+    owner.restore_execution(root)?;
     #[cfg(target_os = "linux")]
     if owner.recover_notebook_on_startup(root)? {
-        trace.prepared();
         return Ok(owner);
     }
     if owner.has_retained_verified_todo_read() {
@@ -63,9 +58,8 @@ pub(crate) fn resume_service(
             .ok_or("Todo failed read has no selected checkpoint")?;
         owner.retry_retained_failed_todo_read(root, &selected.root, &selected.content, 5_000)?;
     } else {
-        trace.run(Phase::OwnerPersist, || owner.persist(root))?;
+        owner.persist(root)?;
     }
-    trace.prepared();
     Ok(owner)
 }
 

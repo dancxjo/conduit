@@ -16,7 +16,7 @@ use conduit_core::HostAdvertisement;
 use conduit_face::{Face, OwnerFaceSnapshotRequest};
 use conduit_std_host::body_execution::BodyRunRequest;
 use conduit_std_host::{RunControl, RunControlRequestId, StdHost, ThreadTimer, TimerAdapter};
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 pub(crate) use participants::run_service_window;
 pub(crate) use participants::{
     BrowserAdmittedSnapshot, BrowserCarrierLineEvidence, BrowserWindowAuthorization,

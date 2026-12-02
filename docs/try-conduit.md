@@ -22,18 +22,6 @@ inspection, its live diagram, and Stop.
 This return uses storage in that browser profile. Joining from another Host
 requires its own admission. Native disk persistence depends on the Host.
 
-## Use Conduit on Windows
-
-Use the [body Workspace](https://dancxjo.github.io/conduit/workspace/) to create
-a Body and return to it in the same browser profile.
-
-The [latest release](https://github.com/dancxjo/conduit/releases/latest) also
-includes `hosted-windows.tar.gz` for Windows x86-64. Its executable has passed
-the native Hello smoke test. The Windows distribution has no supported durable
-Host service for local Body creation and Return. Follow
-[Windows first-run and Return](https://github.com/dancxjo/conduit/issues/7092)
-for that work.
-
 ## Start Conduit on Linux
 
 On a systemd-based Linux x86-64 machine, download `hosted-linux.tar.gz` from

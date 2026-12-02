@@ -35,14 +35,9 @@ impl Drop for WorkerPermit<'_> {
     }
 }
 
-struct PendingResult {
-    receiver: Receiver<Out>,
-    disconnected: fn() -> Out,
-}
-
 #[derive(Default)]
 pub(super) struct PendingAction {
-    result: Option<PendingResult>,
+    result: Option<Receiver<Result<(), String>>>,
     deferred: Option<Box<(In, u32)>>,
 }
 
@@ -82,24 +77,13 @@ impl PendingAction {
         &mut self,
         operation: impl FnOnce() -> Result<(), String> + Send + 'static,
     ) -> Result<(), String> {
-        self.start_response(
-            move || response(operation()),
-            || response(Err("control-outcome-unknown".into())),
-        )
-    }
-
-    pub(super) fn start_response(
-        &mut self,
-        operation: impl FnOnce() -> Out + Send + 'static,
-        disconnected: fn() -> Out,
-    ) -> Result<(), String> {
         if self.is_pending() {
             return Err("browser owner operation already pending".into());
         }
         let permit = WorkerPermit::acquire(&ACTIVE_WORKERS)?;
         let (send, receive) = mpsc::sync_channel(1);
         std::thread::Builder::new()
-            .name("conduit-browser-owner-operation".into())
+            .name("conduit-browser-owner-action".into())
             .stack_size(WORKER_STACK_BYTES)
             .spawn(move || {
                 let _permit = permit;
@@ -109,22 +93,18 @@ impl PendingAction {
                 let _ = send.send(result);
             })
             .map_err(|_| "browser owner worker unavailable".to_string())?;
-        self.result = Some(PendingResult {
-            receiver: receive,
-            disconnected,
-        });
+        self.result = Some(receive);
         Ok(())
     }
 
     pub(super) fn take_response(&mut self) -> Option<Out> {
-        let pending = self.result.as_ref()?;
-        let result = match pending.receiver.try_recv() {
+        let result = match self.result.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => (pending.disconnected)(),
+            Err(TryRecvError::Disconnected) => Err("control-outcome-unknown".into()),
         };
         self.result = None;
-        Some(result)
+        Some(response(result))
     }
 
     pub(super) fn defer(&mut self, frame: (In, u32)) -> Result<(), String> {

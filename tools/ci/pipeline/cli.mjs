@@ -398,7 +398,7 @@ try {
       if (existsSync(directory)) throw new Error(`refusing stale target output: ${directory}`);
       mkdirSync(directory, { recursive: true });
       beginProductCustody({ source: sha, target: item.id });
-      await runTarget(item.id, directory, sha);
+      await runTarget(item.id, directory);
       assertSourceCheckout(sha);
       finishProductCustody(directory);
       await sealTarget({ directory, target: item.id, sha, proofClass: item.proofClass });

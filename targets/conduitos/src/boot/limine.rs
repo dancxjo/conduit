@@ -223,23 +223,9 @@ pub fn named_module(
     select_named(observations.into_iter().flatten(), command, maximum_bytes)
 }
 
-#[cfg(target_os = "none")]
 unsafe extern "C" {
     static __conduitos_image_start: u8;
     static __conduitos_image_end: u8;
-}
-
-#[cfg(target_os = "none")]
-fn executable_virtual_bounds() -> Result<(u64, u64), BootError> {
-    Ok((
-        core::ptr::addr_of!(__conduitos_image_start) as u64,
-        core::ptr::addr_of!(__conduitos_image_end) as u64,
-    ))
-}
-
-#[cfg(not(target_os = "none"))]
-fn executable_virtual_bounds() -> Result<(u64, u64), BootError> {
-    Err(BootError::MalformedImageRange)
 }
 
 pub fn normalize_boot() -> Result<BootRecord, BootError> {
@@ -286,7 +272,8 @@ pub fn normalize_boot_with_arena_bytes(arena_bytes: u64) -> Result<BootRecord, B
         .timestamp()
         .as_secs();
 
-    let (virtual_start, virtual_end) = executable_virtual_bounds()?;
+    let virtual_start = core::ptr::addr_of!(__conduitos_image_start) as u64;
+    let virtual_end = core::ptr::addr_of!(__conduitos_image_end) as u64;
     let image_length = virtual_end
         .checked_sub(virtual_start)
         .ok_or(BootError::MalformedImageRange)?;

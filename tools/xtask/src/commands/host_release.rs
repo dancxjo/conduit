@@ -233,10 +233,7 @@ fn build_browser(output: &Path, source_identity: &str) -> Result<(), Box<dyn std
 
 fn build_windows(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::error::Error>> {
     require_success(
-        Command::new("cargo")
-            .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
-            .env("CARGO_PROFILE_RELEASE_LTO", "thin")
-            .args(["build", "--locked", "--release", "-p", "conduit"]),
+        Command::new("cargo").args(["build", "--locked", "--release", "-p", "conduit"]),
         "compile hosted Windows x86_64 release",
     )?;
     fs::create_dir_all(output)?;
@@ -244,12 +241,6 @@ fn build_windows(output: &Path, source_identity: &str) -> Result<(), Box<dyn std
         cargo_release_artifact(None, "conduit.exe"),
         &output.join("conduit-windows-x86_64.exe"),
     )?;
-    let profile_name = "windows-ambient.host.conduit";
-    let image_name = "windows-ambient.image.json";
-    let profile = Path::new("targets/std/profiles").join(profile_name);
-    let (_, image) = crate::host_profile_image::resolve_profile(&profile, source_identity.into())?;
-    fs::copy(profile, output.join(profile_name))?;
-    fs::write(output.join(image_name), image)?;
     seal(
         output,
         "hosted-windows-x86_64.json",
@@ -259,14 +250,10 @@ fn build_windows(output: &Path, source_identity: &str) -> Result<(), Box<dyn std
         "conduit-host-hosted/build-native@1",
         "conduit-host-hosted/launch@1",
         source_identity,
-        &[
-            (
-                "conduit-windows-x86_64.exe",
-                "application/vnd.microsoft.portable-executable",
-            ),
-            (profile_name, "text/plain"),
-            (image_name, "application/json"),
-        ],
+        &[(
+            "conduit-windows-x86_64.exe",
+            "application/vnd.microsoft.portable-executable",
+        )],
     )
 }
 
@@ -284,12 +271,6 @@ fn build_macos(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::
         "products/conduit/install/install-macos-aarch64.sh",
         &output.join("install-macos-aarch64.sh"),
     )?;
-    let profile_name = "macos-ambient.host.conduit";
-    let image_name = "macos-ambient.image.json";
-    let profile = Path::new("targets/std/profiles").join(profile_name);
-    let (_, image) = crate::host_profile_image::resolve_profile(&profile, source_identity.into())?;
-    fs::copy(profile, output.join(profile_name))?;
-    fs::write(output.join(image_name), image)?;
     seal(
         output,
         "hosted-macos-aarch64.json",
@@ -305,8 +286,6 @@ fn build_macos(output: &Path, source_identity: &str) -> Result<(), Box<dyn std::
                 "application/vnd.conduit.host+executable",
             ),
             ("install-macos-aarch64.sh", "application/x-sh"),
-            (profile_name, "text/plain"),
-            (image_name, "application/json"),
         ],
     )
 }

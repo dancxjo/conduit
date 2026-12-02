@@ -3,12 +3,11 @@ extern crate alloc;
 use super::{Back, BenchKernel, Observed, Role, C, N, P, R, ROLES};
 use alloc::boxed::Box;
 use conduit_core as c;
+use conduit_environment_runtime::CaptureBack;
 use conduit_kernel as k;
 use conduit_plot::PortableExpressionProgram;
 use conduit_pulse_capture::installation::PulseNativeIdentity;
-use conduit_semantic_catalog::{
-    PreparedCanonicalSelector, PreparedExpressionBack, StructuredSelectorBack,
-};
+use conduit_semantic_catalog::PreparedCanonicalSelector;
 pub(super) fn identity(boot: &str) -> PulseNativeIdentity {
     PulseNativeIdentity {
         host_id: "fixture/environment".into(),
@@ -45,20 +44,20 @@ pub(super) fn prepare_back<'a>(
             length: 0,
             staged: false,
         },
-        Role::Observation => Back::Observation(Box::new(
-            conduit_dht11_observation::ObservationBack::prepare(
+        Role::Observation => Back::Native(
+            CaptureBack::observation(
                 &conduit_dht11_observation::ObservationContract::prepare().unwrap(),
             )
             .unwrap(),
-        )),
-        Role::Pulse => Back::Pulse(k::scheduler::HostCallBack::new(1024)),
-        Role::Expression(bytes) => Back::Expression(Box::new(
-            PreparedExpressionBack::prepare_with_temporal(
+        ),
+        Role::Pulse => Back::Native(CaptureBack::pulse(1024)),
+        Role::Expression(bytes) => Back::Native(
+            CaptureBack::expression(
                 &PortableExpressionProgram::from_canonical_bytes(bytes).unwrap(),
                 c::PortTemporal::Flow { closes: true },
             )
             .unwrap(),
-        )),
+        ),
         Role::Selector(text) => {
             *selector = Some(
                 PreparedCanonicalSelector::prepare(
@@ -68,7 +67,7 @@ pub(super) fn prepare_back<'a>(
                 )
                 .unwrap(),
             );
-            Back::Selector(StructuredSelectorBack::new(1024))
+            Back::Native(CaptureBack::selector(1024))
         }
     }
 }

@@ -3,6 +3,7 @@
 
 use std::{
     io::{Read, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     time::{Duration, Instant},
 };
@@ -24,7 +25,6 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         {
             TODO_ACTION_DEADLINE
         }
-        #[cfg(unix)]
         Request::BodyAttachedTerminalInteraction { interaction, .. }
             if interaction.action_id.starts_with("todo.")
                 || interaction.action_id.starts_with("notebook.") =>
@@ -56,13 +56,14 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
 
 fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, String> {
     let deadline = Instant::now() + maximum;
-    let mut stream = Socket::new(Domain::UNIX, Type::STREAM, None)
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)
         .map_err(|error| format!("open local control socket: {error}"))?;
     let address =
         SockAddr::unix(path).map_err(|error| format!("address local control socket: {error}"))?;
-    stream
+    socket
         .connect_timeout(&address, remaining(deadline)?)
         .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
+    let mut stream = UnixStream::from(OwnedFd::from(socket));
     let mut sent = 0;
     while sent < bytes.len() {
         stream
@@ -77,32 +78,12 @@ fn round_trip(path: &Path, bytes: &[u8], maximum: Duration) -> Result<Response, 
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
-    read_reply(&mut stream, deadline)
-}
-
-fn read_reply(stream: &mut Socket, deadline: Instant) -> Result<Response, String> {
     let mut response = Vec::with_capacity(4096);
     let mut chunk = [0_u8; 4096];
-    let mut drain_without_blocking = false;
     loop {
-        let timeout = remaining(deadline)?;
-        if !drain_without_blocking {
-            match stream.set_read_timeout(Some(timeout)) {
-                Ok(()) => {}
-                Err(error)
-                    if cfg!(target_os = "macos")
-                        && error.kind() == std::io::ErrorKind::InvalidInput =>
-                {
-                    // Darwin can reject socket options after both halves close,
-                    // even when the owner's reply is still buffered.
-                    stream
-                        .set_nonblocking(true)
-                        .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
-                    drain_without_blocking = true;
-                }
-                Err(_) => return Err(CONTROL_OUTCOME_UNKNOWN.into()),
-            }
-        }
+        stream
+            .set_read_timeout(Some(remaining(deadline)?))
+            .map_err(|_| CONTROL_OUTCOME_UNKNOWN.to_owned())?;
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {
@@ -161,6 +142,9 @@ fn clear_token(request: &mut Request) {
         | Request::BirthWidgetFace { token, .. }
         | Request::BirthInteraction { token, .. }
         | Request::BodyInteraction { token, .. }
+        | Request::BodyAttachedTerminalInteraction { token, .. }
+        | Request::BodyAttachedTerminalWardrobe { token, .. }
+        | Request::BodyAttachedTerminalRefreshShow { token, .. }
         | Request::BodyBrowserInteraction { token, .. }
         | Request::BodyNativeGuestInteraction { token, .. }
         | Request::BodyStart { token, .. }
@@ -169,13 +153,9 @@ fn clear_token(request: &mut Request) {
         | Request::BodyMemberCarrierReceiver { token, .. }
         | Request::BodyLull { token, .. }
         | Request::InspectWorkerText { token, .. }
-        | Request::CompleteWorkerText { token, .. }
-        | Request::Status { token, .. } => token.fill(0),
-        #[cfg(unix)]
-        Request::BodyAttachedTerminalInteraction { token, .. }
-        | Request::BodyAttachedTerminalWardrobe { token, .. }
-        | Request::BodyAttachedTerminalRefreshShow { token, .. } => token.fill(0),
-        Request::Join { .. }
+        | Request::CompleteWorkerText { token, .. } => token.fill(0),
+        Request::Status { .. }
+        | Request::Join { .. }
         | Request::InstallBodyContext { .. }
         | Request::ObserveLocalModelPool { .. }
         | Request::PrepareRemote { .. }
@@ -187,16 +167,12 @@ fn clear_token(request: &mut Request) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::durable_host_control::PROTOCOL;
     use std::{
         fs,
-        os::{
-            fd::OwnedFd,
-            unix::net::{UnixListener, UnixStream},
-        },
+        os::unix::net::UnixListener,
         sync::mpsc,
         thread,
         time::{SystemTime, UNIX_EPOCH},
@@ -205,10 +181,6 @@ mod tests {
     #[test]
     fn startup_control_and_explicit_identity_setup_scrub_original_tokens() {
         let mut requests = [
-            Request::Status {
-                protocol: 1,
-                token: vec![9; 32],
-            },
             Request::StartupMember {
                 protocol: 1,
                 token: vec![9; 32],
@@ -225,8 +197,7 @@ mod tests {
         for request in &mut requests {
             clear_token(request);
             match request {
-                Request::Status { token, .. }
-                | Request::StartupMember { token, .. }
+                Request::StartupMember { token, .. }
                 | Request::BodyMemberCarrierReceiver { token, .. } => assert_eq!(token, &[0; 32]),
                 _ => unreachable!(),
             }
@@ -310,27 +281,6 @@ mod tests {
             Err(code) if code == "local control request violates its finite bound")
         );
         fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn local_control_reads_the_buffered_reply_after_both_halves_close() {
-        let (client, mut owner) = UnixStream::pair().unwrap();
-        let mut client = Socket::from(OwnedFd::from(client));
-        client.shutdown(std::net::Shutdown::Write).unwrap();
-        let truth = serde_json::json!({"state": "retained"});
-        let response = Response::BodyTruth {
-            protocol: PROTOCOL,
-            truth: truth.clone(),
-        };
-        owner
-            .write_all(&serde_json::to_vec(&response).unwrap())
-            .unwrap();
-        drop(owner);
-
-        assert!(matches!(
-            read_reply(&mut client, Instant::now() + CONTROL_DEADLINE),
-            Ok(Response::BodyTruth { protocol: PROTOCOL, truth: received }) if received == truth
-        ));
     }
 
     #[test]

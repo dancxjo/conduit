@@ -66,10 +66,7 @@ fn pending_operation_retains_one_follow_up_and_waits_for_actual_result() {
 fn disconnected_worker_is_outcome_unknown_and_never_accepted() {
     let (send, receive) = mpsc::sync_channel(1);
     let mut work = PendingAction {
-        result: Some(PendingResult {
-            receiver: receive,
-            disconnected: || response(Err("control-outcome-unknown".into())),
-        }),
+        result: Some(receive),
         deferred: None,
     };
     drop(send);
@@ -112,24 +109,4 @@ fn worker_permits_remain_finite_until_the_operation_releases_them() {
         matches!(response(Err("browser owner operation capacity exhausted".into())),
         Out::FaceInteractionResponse { accepted: false, code, .. } if code=="owner-action-capacity")
     );
-}
-
-#[test]
-fn pending_snapshot_preserves_its_response_kind_when_worker_disconnects() {
-    let (send, receiver) = mpsc::sync_channel(1);
-    let mut work = PendingAction {
-        result: Some(PendingResult {
-            receiver,
-            disconnected: || super::super::snapshot::refused("face-unavailable"),
-        }),
-        deferred: None,
-    };
-    drop(send);
-    assert!(matches!(
-        work.take_response(),
-        Some(Out::FaceSnapshotResponse {
-            response: conduit_face::OwnerFaceSnapshotResponse::Refused { code, .. },
-            ..
-        }) if code == "face-unavailable"
-    ));
 }

@@ -1,10 +1,9 @@
 //! Explicit single-shot kernel/HIL harness Backs; not a production logger.
-use conduit_dht11_observation::ObservationBack;
+use conduit_environment_runtime::CaptureBack;
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     CanonicalValue, PortId,
 };
-use conduit_semantic_catalog::{PreparedExpressionBack, StructuredSelectorBack};
 extern crate alloc;
 use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
@@ -21,10 +20,7 @@ impl Observed {
     }
 }
 pub enum Back<'a> {
-    Expression(Box<PreparedExpressionBack>),
-    Selector(StructuredSelectorBack),
-    Pulse(conduit_kernel::scheduler::HostCallBack),
-    Observation(Box<ObservationBack>),
+    Native(CaptureBack),
     Tick(conduit_time::TickBack),
     Trigger(conduit_time::TickTriggerBack),
     Begin {
@@ -41,10 +37,7 @@ pub enum Back<'a> {
 impl<const P: usize> StepBack<P> for Back<'_> {
     fn step(&mut self, io: &mut StepIo<P>, input: &StepInputBytes<'_, P>) -> StepOutcome {
         match self {
-            Self::Expression(back) => back.step(io, input),
-            Self::Selector(back) => back.step(io, input),
-            Self::Pulse(back) => back.step(io, input),
-            Self::Observation(back) => back.step(io, input),
+            Self::Native(back) => back.step(io, input),
             Self::Tick(back) => back.step(io, input),
             Self::Trigger(back) => back.step(io, input),
             Self::Begin { sent, staged } => {
@@ -83,20 +76,13 @@ impl<const P: usize> StepBack<P> for Back<'_> {
     }
     fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
         match self {
-            Self::Expression(back) => {
-                <PreparedExpressionBack as StepBack<P>>::prepared_output(back, port)
-            }
-            Self::Observation(back) => {
-                <ObservationBack as StepBack<P>>::prepared_output(back, port)
-            }
+            Self::Native(back) => <CaptureBack as StepBack<P>>::prepared_output(back, port),
             _ => None,
         }
     }
     fn step_committed(&mut self) {
         match self {
-            Self::Expression(back) => <PreparedExpressionBack as StepBack<P>>::step_committed(back),
-            Self::Observation(back) => <ObservationBack as StepBack<P>>::step_committed(back),
-            Self::Selector(_) | Self::Pulse(_) => {}
+            Self::Native(back) => <CaptureBack as StepBack<P>>::step_committed(back),
             Self::Tick(back) => <conduit_time::TickBack as StepBack<P>>::step_committed(back),
             Self::Trigger(back) => {
                 <conduit_time::TickTriggerBack as StepBack<P>>::step_committed(back)
@@ -130,14 +116,8 @@ impl<const P: usize> StepBack<P> for Back<'_> {
         if let Self::Tick(back) = self {
             <conduit_time::TickBack as StepBack<P>>::cancel(back);
         }
-        match self {
-            Self::Expression(back) => <PreparedExpressionBack as StepBack<P>>::cancel(back),
-            Self::Observation(back) => <ObservationBack as StepBack<P>>::cancel(back),
-            Self::Selector(back) => <StructuredSelectorBack as StepBack<P>>::cancel(back),
-            Self::Pulse(back) => {
-                <conduit_kernel::scheduler::HostCallBack as StepBack<P>>::cancel(back)
-            }
-            _ => {}
+        if let Self::Native(back) = self {
+            <CaptureBack as StepBack<P>>::cancel(back)
         }
     }
 }

@@ -435,10 +435,9 @@ test("a suspended real audio context reports denial while the body keeps listeni
 });
 
 test("Workspace Birth binds naming, search, exact selection, review, and receipt", async ({ page }) => {
-  test.setTimeout(test.info().timeout + BROWSER_COLD_PREPARATION_MS);
   await page.goto(entrance.url);
   const birth = page.locator('.body-birth-runner');
-  await expect(birth.getByRole('heading', { name: 'A body of your own', exact: true })).toBeVisible({ timeout: BROWSER_COLD_PREPARATION_MS });
+  await expect(birth.getByRole('heading', { name: 'A body of your own', exact: true })).toBeVisible();
 
   const name = birth.getByLabel('Friendly Body name', { exact: true });
   const tradition = birth.getByLabel('Naming tradition', { exact: true });

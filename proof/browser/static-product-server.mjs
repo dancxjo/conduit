@@ -14,10 +14,6 @@ function awaitUrl(child, pattern, label) {
     };
     child.stdout.on("data", inspect);
     child.stderr.on("data", inspect);
-    child.once("error", error => {
-      clearTimeout(timeout);
-      reject(error);
-    });
     child.once("exit", (code) => {
       clearTimeout(timeout);
       reject(new Error(`${label} exited (${code})\n${output}`));
@@ -26,8 +22,8 @@ function awaitUrl(child, pattern, label) {
 }
 
 export async function startStaticProduct(root, mount = "/") {
-  const child = spawn(process.execPath, ["proof/browser/static-server.mjs", "0", root, mount], {
-    cwd: new URL("../..", import.meta.url),
+  const child = spawn("node", ["proof/browser/static-server.mjs", "0", root, mount], {
+    cwd: new URL("../..", import.meta.url).pathname,
     stdio: ["ignore", "pipe", "pipe"],
   });
   const url = await awaitUrl(child, /CONDUIT_STATIC_SERVER_URL=(http:\/\/127\.0\.0\.1:\d+\/\S*)/, "staged product");

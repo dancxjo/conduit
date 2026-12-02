@@ -145,11 +145,6 @@ impl NativeWebSocketListener {
         if peer.ip() != self.expected_peer {
             return Err(NativeWebSocketError::Protocol);
         }
-        // Darwin accepts with the listener's nonblocking mode. The
-        // handshake and frame reads depend on the stream's I/O deadlines.
-        stream
-            .set_nonblocking(false)
-            .map_err(|error| NativeWebSocketError::Transport(error.kind()))?;
         stream
             .set_nodelay(true)
             .map_err(|error| NativeWebSocketError::Transport(error.kind()))?;

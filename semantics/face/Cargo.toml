@@ -6,7 +6,6 @@ edition = "2021"
 [dependencies]
 critical-section = { version = "1.2", optional = true }
 conduit-core = { path = "../../architecture/core" }
-conduit-data = { path = "../data" }
 conduit-time = { path = "../time", default-features = false }
 conduit-plot = { path = "../../architecture/plot" }
 conduit-planner = { path = "../../architecture/planner" }

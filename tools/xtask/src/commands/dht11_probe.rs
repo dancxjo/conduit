@@ -3,8 +3,6 @@
 mod environment_appliance;
 #[path = "environment_body_residence.rs"]
 mod environment_body_residence;
-#[path = "environment_catalogue_runtime.rs"]
-mod environment_catalogue_runtime;
 #[path = "environment_catalogue_source.rs"]
 mod environment_catalogue_source;
 #[path = "environment_face_publication.rs"]
@@ -15,8 +13,6 @@ mod environment_history;
 mod environment_http;
 #[path = "environment_output.rs"]
 mod environment_output;
-#[path = "environment_quantity_face.rs"]
-mod environment_quantity_face;
 #[path = "environment_snapshot.rs"]
 mod environment_snapshot;
 #[path = "environment_source.rs"]
@@ -38,9 +34,6 @@ pub fn dispatch(arguments: &[String]) -> Option<Result<(), Box<dyn Error>>> {
 
 fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let root = crate::workspace::workspace_root()?;
-    if arguments == ["catalogue-runtime"] {
-        return environment_catalogue_runtime::prove(&root);
-    }
     if arguments == ["catalogue-source"] {
         return environment_catalogue_source::prove(&root);
     }
@@ -55,9 +48,6 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     }
     if arguments == ["face-publication"] {
         return environment_face_publication::prove(&root);
-    }
-    if arguments == ["quantity-face"] {
-        return environment_quantity_face::prove(&root);
     }
     if arguments == ["display-output"] {
         return environment_output::prove(&root);
@@ -80,9 +70,8 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
                     "--locked",
                     "--manifest-path",
                     "mechanisms/devices/dht11/Cargo.toml",
-                    "--features",
-                    "recording",
-                    "--all-targets",
+                    "--test",
+                    "observation_forms",
                 ])
                 .env(
                     "CARGO_TARGET_DIR",
