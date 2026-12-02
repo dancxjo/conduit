@@ -95,7 +95,7 @@ test('refuses changed attempt after verified extraction', async t => {
 });
 test('an authentic old-attempt artifact cannot be adopted as current proof', async t => {
   const f = await setup(t, 'old-producer-attempt');
-  await assert.rejects(f.restore(), /producer run identity mismatch/);
+  await assert.rejects(f.restore(), /producer run identity mismatch for hosted-linux:/);
   await assert.rejects(lstat(path.join(f.directory, 'restoration.json')), { code: 'ENOENT' });
 });
 test('refuses altered archive bytes even with original acquisition', async t => {
