@@ -66,8 +66,16 @@ fn planned_owner_mask(
             .filter(|c| c.kind_id == crate::kind().kind_id)
             .count()
             == 1;
-    let websocket = if full {
-        &conduit_host_browser_make::OWNER_FACE_FULL_LINE
+    // A Face can require the standard Mask after the owner has admitted a
+    // full carrier. Keep the carrier and Mask preparation limits independent.
+    let full_line = &conduit_host_browser_make::OWNER_FACE_FULL_LINE;
+    let face_limits = face_line.binding.limits;
+    let has_full_carrier = face_limits.maximum_in_flight_items == full_line.maximum_in_flight_items
+        && face_limits.maximum_payload_bytes == full_line.maximum_payload_bytes
+        && face_limits.maximum_frame_bytes == full_line.maximum_frame_bytes
+        && face_limits.maximum_buffered_bytes == full_line.maximum_buffered_bytes;
+    let websocket = if full || has_full_carrier {
+        full_line
     } else {
         WEBSOCKET
     };
@@ -327,6 +335,45 @@ mod tests {
             .find(|fore| fore.front_port_id.as_str() == "face")
             .unwrap();
         assert_eq!(face_fore.byte_capacity, 8 * 1024);
+    }
+
+    #[test]
+    fn standard_mask_keeps_its_fore_bound_on_the_full_carrier() {
+        let owner = host("owner", false);
+        let browser = host("browser", true);
+        let [mut face, mut returning, mut interaction] = lines(&owner, &browser);
+        let descriptor = &conduit_host_browser_make::OWNER_FACE_FULL_LINE;
+        for line in [&mut face, &mut returning, &mut interaction] {
+            line.binding.limits = LinkLimits {
+                maximum_in_flight_items: descriptor.maximum_in_flight_items,
+                maximum_payload_bytes: descriptor.maximum_payload_bytes,
+                maximum_buffered_bytes: descriptor.maximum_buffered_bytes,
+                maximum_frame_bytes: descriptor.maximum_frame_bytes,
+            };
+        }
+        let plan = |interaction: &LineOffer| {
+            planned_owner_face_show_interaction_mask(
+                &browser,
+                &owner,
+                &face,
+                &returning,
+                interaction,
+                crate::MASK_SOURCE,
+                "browser-graphical",
+            )
+        };
+        let selected = plan(&interaction).unwrap();
+        assert!(!crate::full_profile::selected(&selected));
+        let fore = selected.plan.fragments[0]
+            .fore_ports
+            .iter()
+            .find(|fore| fore.front_port_id.as_str() == "face")
+            .unwrap();
+        assert_eq!(fore.byte_capacity, MAX_OWNER_FACE_RESPONSE_BYTES as u32);
+        assert_eq!(fore.selected_line, Some(face.admitted_line()));
+
+        interaction.binding.limits.maximum_buffered_bytes += 1;
+        assert!(plan(&interaction).is_err());
     }
 
     #[test]
