@@ -7,16 +7,16 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, LocalFree};
+use windows_sys::Win32::Foundation::{LocalFree, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
     SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-    GetSecurityDescriptorControl, GetTokenInformation, OBJECT_INHERIT_ACE,
-    OWNER_SECURITY_INFORMATION, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    EqualSid, GetAce, GetSecurityDescriptorControl, GetTokenInformation, TokenUser,
+    ACCESS_ALLOWED_ACE, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
+    OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, TOKEN_QUERY,
+    TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
@@ -37,6 +37,7 @@ impl Drop for LocalMemory {
 /// The parent must be a trusted per-user directory. Keep the returned handle
 /// open for the transaction so the verified installation root cannot be moved.
 pub(super) fn open_or_create(path: &Path) -> io::Result<std::fs::File> {
+    check_parent(path)?;
     with_current_sid(|sid| {
         create_directory(path, sid)?;
         open_verified_directory(path, sid)
@@ -45,7 +46,21 @@ pub(super) fn open_or_create(path: &Path) -> io::Result<std::fs::File> {
 
 /// Validate a retained root before starting a service or reading owner state.
 pub(super) fn open_existing(path: &Path) -> io::Result<std::fs::File> {
+    check_parent(path)?;
     with_current_sid(|sid| open_verified_directory(path, sid))
+}
+
+fn check_parent(path: &Path) -> io::Result<()> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or_else(unsafe_directory)?;
+    let local = std::fs::canonicalize(local)?;
+    let parent = path.parent().ok_or_else(unsafe_directory)?;
+    if !std::fs::canonicalize(parent)?.starts_with(local) || path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Windows durable state must have an existing parent under LocalAppData",
+        ));
+    }
+    Ok(())
 }
 
 fn with_current_sid<T>(operation: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {

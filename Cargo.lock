@@ -1643,6 +1643,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2017,6 +2018,7 @@ name = "conduit-dht11-observation"
 version = "0.1.0"
 dependencies = [
  "conduit-core",
+ "conduit-data",
  "conduit-kernel",
  "conduit-plot",
  "conduit-pulse-capture",
@@ -2092,6 +2094,7 @@ version = "0.1.0"
 dependencies = [
  "conduit-body",
  "conduit-core",
+ "conduit-data",
  "conduit-human",
  "conduit-planner",
  "conduit-plot",
@@ -2809,6 +2812,7 @@ dependencies = [
  "wat",
  "webrtc",
  "webrtc-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

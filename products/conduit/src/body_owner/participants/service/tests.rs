@@ -87,6 +87,7 @@ fn advertise(owner: &mut Owner, window_id: &str) -> conduit_body::AdmissionChall
 
 #[path = "route_tests.rs"]
 mod route_tests;
+#[cfg(unix)]
 #[path = "terminal_transition_tests.rs"]
 mod terminal_transition_tests;
 
@@ -360,3 +361,26 @@ mod capacity_refusal_tests;
 
 #[path = "receipt_custody_tests.rs"]
 mod receipt_custody_tests;
+
+#[test]
+fn expired_browser_window_allows_replacement_before_its_worker_cleans_up() {
+    let (mut owner, root, _) = setup();
+    let first = owner
+        .browser_authorize_window("host/browser-first", Some(BROWSER_KEY), 10_000)
+        .unwrap();
+    assert!(owner
+        .browser_authorize_window("host/browser-next", Some(BROWSER_KEY), 10_000)
+        .is_err());
+
+    owner.pending_browser.as_mut().unwrap().deadline = Instant::now();
+    let next = owner
+        .browser_authorize_window("host/browser-next", Some(BROWSER_KEY), 10_000)
+        .unwrap();
+    assert_ne!(next.window_id, first.window_id);
+    assert!(owner
+        .browser_cancel_window(&root, &first.window_id)
+        .is_err());
+    assert_eq!(owner.pending_browser.as_ref().unwrap().id, next.window_id);
+    owner.browser_cancel_window(&root, &next.window_id).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}

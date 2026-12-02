@@ -24,6 +24,14 @@ pub(super) fn install_configured_with_todo(
     model_change: selected_model::Change,
     todo_change: selected_todo::Change,
 ) -> Result<Installation, String> {
+    if !cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_arch = "x86_64")
+    )) {
+        return Err(UNSUPPORTED_SERVICE_CARRIER.into());
+    }
+
     let manifest_bytes = bounded_read(manifest_path, 256 * 1024)?;
     let manifest: ReleaseManifest = serde_json::from_slice(&manifest_bytes)
         .map_err(|error| format!("release manifest: {error}"))?;
@@ -35,8 +43,15 @@ pub(super) fn install_configured_with_todo(
         verify_release_file(bundle_dir, file)?;
     }
 
-    fs::create_dir_all(state_dir).map_err(|error| format!("create state directory: {error}"))?;
-    restrict_directory(state_dir)?;
+    #[cfg(windows)]
+    let _private_state = windows_state::open_or_create(state_dir)
+        .map_err(|error| format!("create or verify Windows durable state: {error}"))?;
+    #[cfg(not(windows))]
+    {
+        fs::create_dir_all(state_dir)
+            .map_err(|error| format!("create state directory: {error}"))?;
+        restrict_directory(state_dir)?;
+    }
     crate::durable_host_control::ensure_secret(state_dir)?;
     let install_path = state_dir.join("installation.json");
     let existing = if install_path.exists() {
@@ -114,6 +129,36 @@ pub(super) fn install_configured_with_todo(
         selected_host_configuration: retained_configuration,
     };
     write_json_atomic(&install_path, &installation)?;
+    #[cfg(not(windows))]
     write_service_definition(state_dir, &installation)?;
     Ok(installation)
+}
+
+#[cfg(all(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, target_arch = "x86_64")
+    ))
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_service_install_preserves_the_destination() {
+        let directory =
+            std::env::temp_dir().join(fresh_identity("conduit-service-test", "unsupported"));
+        let state = directory.join("state");
+        let result = install_configured_with_todo(
+            &directory.join("release.json"),
+            &state,
+            selected_speech::Change::Preserve,
+            selected_model::Change::Preserve,
+            selected_todo::Change::Preserve,
+        );
+
+        assert_eq!(result.err().as_deref(), Some(UNSUPPORTED_SERVICE_CARRIER));
+        assert!(!state.exists());
+    }
 }

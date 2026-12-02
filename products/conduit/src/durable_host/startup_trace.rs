@@ -23,6 +23,11 @@ pub(super) enum Phase {
     BirthEncounter,
     RuntimePublication,
     OwnedBody,
+    OwnerLoad,
+    OwnerResume,
+    OwnerSources,
+    OwnerExecution,
+    OwnerPersist,
 }
 
 impl Phase {
@@ -44,6 +49,11 @@ impl Phase {
             Self::BirthEncounter => "birth-encounter",
             Self::RuntimePublication => "runtime-publication",
             Self::OwnedBody => "owned-body",
+            Self::OwnerLoad => "owner-load",
+            Self::OwnerResume => "owner-resume",
+            Self::OwnerSources => "owner-sources",
+            Self::OwnerExecution => "owner-execution",
+            Self::OwnerPersist => "owner-persist",
         }
     }
 }

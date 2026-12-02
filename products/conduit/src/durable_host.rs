@@ -440,7 +440,14 @@ mod startup_trace;
 #[path = "durable_host/native_service.rs"]
 mod native_service;
 
+#[cfg(windows)]
+#[path = "durable_host/windows_state.rs"]
+mod windows_state;
+
 fn run(state_dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let _state_root = windows_state::open_existing(state_dir)
+        .map_err(|error| format!("verify Windows durable state root: {error}"))?;
     use startup_trace::Phase;
     let trace = startup_trace::Trace::from_environment();
     let _ownership = trace.run(Phase::ServiceLock, || owner_lock::acquire(state_dir))?;
@@ -748,6 +755,10 @@ fn verify_release_file(root: &Path, file: &ReleaseFile) -> Result<(), String> {
     Ok(())
 }
 
+const UNSUPPORTED_SERVICE_CARRIER: &str =
+    "this release has no reviewed durable service carrier for the current platform";
+
+#[cfg(not(windows))]
 fn write_service_definition(state_dir: &Path, installation: &Installation) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -764,7 +775,7 @@ fn write_service_definition(state_dir: &Path, installation: &Installation) -> Re
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    Err("this release has no reviewed durable service carrier for the current platform".into())
+    Err(UNSUPPORTED_SERVICE_CARRIER.into())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -945,7 +956,19 @@ fn activate_service(state_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+#[path = "durable_host/windows_activation.rs"]
+mod windows_activation;
+
+#[cfg(windows)]
+fn activate_service(state_dir: &Path) -> Result<(), String> {
+    let _state_root = windows_state::open_existing(state_dir)
+        .map_err(|error| format!("verify Windows activation state: {error}"))?;
+    let installation = read_installation(&state_dir.join("installation.json"))?;
+    windows_activation::activate(state_dir, Path::new(&installation.product_executable))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn activate_service(_state_dir: &Path) -> Result<(), String> {
     Err("this release has no reviewed durable service activation for the current platform".into())
 }
