@@ -1,0 +1,77 @@
+name: Windows released Ambient proof
+on:
+  push:
+    branches: [codex/windows-released-ambient-proof]
+    paths: ['.github/workflows/windows-released-ambient-proof.yml']
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: 1470a04e5363a6e7d0a9f20dffb616ee67c2b0b9
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 22
+      - name: Download and verify public release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: 1470a04e5363a6e7d0a9f20dffb616ee67c2b0b9
+          INTEGRATION_RUN: "46809641170"
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'released'
+          $proof = Join-Path $env:RUNNER_TEMP 'installed-proof'
+          New-Item -ItemType Directory -Path $folder, $proof | Out-Null
+          gh release download "release-$env:SOURCE" --repo $env:GITHUB_REPOSITORY --pattern manifest.json --pattern browser.tar.gz --pattern hosted-windows.tar.gz --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Public asset download failed' }
+          $manifestPath = Join-Path $folder 'manifest.json'
+          $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+          if ($manifest.testedSourceSha -cne $env:SOURCE -or $manifest.integrationRun -cne $env:INTEGRATION_RUN) {
+            throw 'Release manifest source or Integration differs from the accepted candidate'
+          }
+          foreach ($asset in @('browser.tar.gz', 'hosted-windows.tar.gz')) {
+            $entries = @($manifest.assets | Where-Object { $_.name -ceq $asset })
+            $digest = (Get-FileHash -LiteralPath (Join-Path $folder $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($entries.Count -ne 1 -or $digest -cne $entries[0].sha256) {
+              throw "Release archive digest differs from the manifest: $asset"
+            }
+          }
+          Copy-Item -LiteralPath $manifestPath -Destination $proof
+          tar -xzf (Join-Path $folder 'browser.tar.gz') -C $folder browser/site/handbook
+          if ($LASTEXITCODE -ne 0) { throw 'Handbook archive extraction failed' }
+          tar -xzf (Join-Path $folder 'hosted-windows.tar.gz') -C $folder hosted-windows/install-bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Windows archive extraction failed' }
+          $bundlePath = Join-Path $folder 'hosted-windows/install-bundle/hosted-windows-x86_64.json'
+          $bundle = Get-Content -Raw -LiteralPath $bundlePath | ConvertFrom-Json
+          if ($bundle.source_identity -cne $env:SOURCE) {
+            throw 'Installer bundle source differs from the public release'
+          }
+          Copy-Item -LiteralPath $bundlePath -Destination $proof
+      - name: Prepare pinned Chromium
+        shell: pwsh
+        working-directory: proof/browser
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned browser dependencies failed to install' }
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Chromium failed to install' }
+      - name: Exercise released Birth, restart and Patchbay
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'installed-proof'
+          $env:CONDUIT_PATCHBAY_INSTALL_BUNDLE = Join-Path $env:RUNNER_TEMP 'released/hosted-windows/install-bundle'
+          $env:CONDUIT_PATCHBAY_HANDBOOK = Join-Path $env:RUNNER_TEMP 'released/browser/site/handbook'
+          $env:PLAYWRIGHT_JSON_OUTPUT_FILE = Join-Path $root 'report.json'
+          node proof/browser/node_modules/@playwright/test/cli.js test --config proof/browser/installed-patchbay.config.mjs --project chromium --workers 1 --retries 0 --output (Join-Path $root 'results')
+          if ($LASTEXITCODE -ne 0) { throw 'Released Windows Body journey failed' }
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: windows-released-ambient-proof
+          path: ${{ runner.temp }}/installed-proof/
+          if-no-files-found: ignore
