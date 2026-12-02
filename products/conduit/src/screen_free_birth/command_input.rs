@@ -33,6 +33,10 @@ impl InputEvent {
 pub(super) trait CommandInput {
     fn next(&mut self) -> InputEvent;
 
+    fn next_with_timeout(&mut self, _: std::time::Duration) -> Option<InputEvent> {
+        Some(self.next())
+    }
+
     /// Only the selected spoken path consumes input during Play. The first
     /// An accepted queued command interrupts speech, then runs in exact order.
     /// Refused input stays queued until the current Play completes.
@@ -97,6 +101,16 @@ impl CommandInput for SpokenInput {
         self.pending
             .take()
             .unwrap_or_else(|| self.receiver.recv().unwrap_or(InputEvent::Eof))
+    }
+
+    fn next_with_timeout(&mut self, timeout: std::time::Duration) -> Option<InputEvent> {
+        self.pending
+            .take()
+            .or_else(|| match self.receiver.recv_timeout(timeout) {
+                Ok(event) => Some(event),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Some(InputEvent::Eof),
+            })
     }
 
     fn interrupting_command(

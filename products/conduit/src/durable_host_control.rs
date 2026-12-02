@@ -75,6 +75,8 @@ pub(crate) fn has_remote_mask_action(face: &Face) -> bool {
     })
 }
 
+#[path = "durable_host_control/alarm.rs"]
+pub(crate) mod alarm;
 #[path = "durable_host_control/body.rs"]
 mod body;
 #[path = "durable_host_control/body_birth.rs"]
@@ -910,6 +912,13 @@ enum Request {
         protocol: u16,
         token: Vec<u8>,
     },
+    BodyClaimAlarm {
+        protocol: u16,
+        token: Vec<u8>,
+        body: conduit_body::BodyId,
+        boot: conduit_core::BootId,
+        play: conduit_core::ActivePlayId,
+    },
     BodyLocalWardrobe {
         protocol: u16,
         token: Vec<u8>,
@@ -1217,6 +1226,10 @@ enum Response {
         protocol: u16,
         face: Box<Face>,
         advertisement: HostAdvertisement,
+    },
+    BodyClaimAlarm {
+        protocol: u16,
+        claim: crate::durable_host::owner::AlarmClaim,
     },
     BodyLocalWardrobe {
         protocol: u16,
@@ -1795,6 +1808,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         | Request::BodyMemberReturnComplete { token, .. }
         | Request::Face { token, .. }
         | Request::BodyLocalFace { token, .. }
+        | Request::BodyClaimAlarm { token, .. }
         | Request::BodyLocalWardrobe { token, .. }
         | Request::BodyNativeMaskRoute { token, .. }
         | Request::BodyNativeComponentMask { token, .. }
@@ -1854,6 +1868,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 | Request::BodyBrowserComponentMask { .. }
                 | Request::BodyBrowserWardrobe { .. }
                 | Request::BodyLocalFace { .. }
+                | Request::BodyClaimAlarm { .. }
                 | Request::BodyLocalWardrobe { .. }
                 | Request::BodyNativeMaskRoute { .. }
                 | Request::BodyNativeComponentMask { .. }
@@ -2226,6 +2241,16 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 response: Box::new(response),
             })
             .unwrap_or_else(|code| refused(&code)),
+        Request::BodyClaimAlarm {
+            protocol,
+            body,
+            boot,
+            play,
+            ..
+        } if protocol == PROTOCOL => Response::BodyClaimAlarm {
+            protocol: PROTOCOL,
+            claim: runtime.claim_owned_alarm(&body, &boot, &play),
+        },
         Request::BodyLocalFace { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_local_face()
             .map(|(face, advertisement)| Response::BodyLocalFace {

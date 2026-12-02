@@ -59,8 +59,9 @@ impl<'a> BodyForeRoute<'a> {
     pub(super) fn prepare_live(
         partitions: &[LoweredPlanFragment],
         queue: &BodyLiveForeQueue,
+        has_output: bool,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, &[], false, true, Some(queue))
+        Self::prepare_with_live(partitions, &[], false, has_output, Some(queue))
     }
 
     fn prepare_with_live(

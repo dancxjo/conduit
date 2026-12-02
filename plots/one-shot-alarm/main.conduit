@@ -1,0 +1,8 @@
+plot one-shot-alarm (
+    period-ms: Count = 1000
+    wording: Text = "Timer elapsed"
+    elapsed: value/tick@1...| >>
+) {
+    timer: time/tick(count = 1, period-ms = period-ms)
+    timer.tick >> elapsed
+}

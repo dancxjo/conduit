@@ -1,0 +1,263 @@
+//! One selected alarm Fore and one preallocated delivery slot per Body Play.
+use conduit_body::{BodyPlan, BodyPlayIdentity, ResidentPlot};
+use conduit_core::{port_id, ConnectionTrack, PortDirection, PortId, PortTemporal};
+use conduit_std_host::{body_execution::BodyForeOutputAdapter, ExternalForeDelivery};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+
+const SOURCE: &str = include_str!("../../../../../plots/one-shot-alarm/main.conduit");
+
+pub(super) fn select_source(
+    sources: &[super::super::retained_source::RetainedPlotSource],
+) -> Result<Option<(ResidentPlot, String)>, String> {
+    let source_id = conduit_plot::canonical_source_document_id(SOURCE);
+    let Some(selected) = sources
+        .iter()
+        .find(|entry| entry.plot.expanded.source_document_id == source_id)
+    else {
+        return Ok(None);
+    };
+    let checked = selected.source.check()?;
+    let plot_id = &selected.plot.expanded.checked_plot_id;
+    let plot = checked
+        .plots
+        .iter()
+        .find(|plot| &plot.checked_plot_id == plot_id)
+        .ok_or("alarm Source no longer contains the exact retained checked Plot")?;
+    let wording = plot
+        .startup_parameters
+        .iter()
+        .find(|parameter| parameter.name == "wording")
+        .and_then(|parameter| parameter.default.as_ref());
+    let Some(conduit_plot::CanonicalStartupValue::Literal(wording)) = wording else {
+        return Err("alarm checked Source has no literal wording".into());
+    };
+    let wording = serde_json::from_str::<String>(wording)
+        .map_err(|_| "alarm wording is not a quoted text literal")?;
+    Ok(Some((
+        ResidentPlot::new(source_id, plot_id.clone()),
+        wording,
+    )))
+}
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct AlarmEvent {
+    pub(super) play: BodyPlayIdentity,
+    pub(super) source: ResidentPlot,
+    pub(super) port: PortId,
+    pub(super) wording: String,
+}
+
+impl AlarmEvent {
+    /// A transient reading Face for this claimed occurrence. The reader's
+    /// ordinary Body Face and focused Subject remain untouched.
+    pub(crate) fn reading_face(&self) -> Result<conduit_face::Face, String> {
+        use conduit_face::{Face, FaceBasis, FaceRole, FaceSubject};
+        let face = Face::new(
+            0,
+            FaceBasis {
+                body_id: Some(self.play.body_id.clone()),
+                wake_id: Some(self.play.wake_id.clone()),
+                source_document_id: Some(self.source.source_document_id.clone()),
+                checked_plot_id: Some(self.source.checked_plot_id.clone()),
+                expanded_plot_id: None,
+                plan_id: Some(self.play.plan_id.clone()),
+                active_play_id: Some(self.play.active_play_id.clone()),
+                sign_ids: Vec::new(),
+            },
+            vec![FaceSubject {
+                identity: format!(
+                    "alarm/{}/{}",
+                    self.play.active_play_id.as_str(),
+                    self.port.as_str()
+                ),
+                role: FaceRole::Info,
+                name: self.wording.clone(),
+            }],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .map_err(|error| format!("checked alarm Face: {error:?}"))?;
+        face.validate()
+            .map_err(|error| format!("checked alarm Face: {error:?}"))?;
+        Ok(face)
+    }
+}
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum AlarmClaim {
+    NotDue,
+    Stale,
+    Unavailable,
+    AlreadyClaimed,
+    Claimed(AlarmEvent),
+}
+
+pub(super) struct AlarmInbox {
+    expected_play: conduit_core::ActivePlayId,
+    receiver: Receiver<AlarmEvent>,
+    claimed: bool,
+}
+
+impl AlarmInbox {
+    pub(super) fn claim(&mut self, play: &conduit_core::ActivePlayId) -> AlarmClaim {
+        if play != &self.expected_play {
+            return AlarmClaim::Stale;
+        }
+        if self.claimed {
+            return AlarmClaim::AlreadyClaimed;
+        }
+        match self.receiver.try_recv() {
+            Ok(event) => {
+                self.claimed = true;
+                AlarmClaim::Claimed(event)
+            }
+            Err(TryRecvError::Empty) => AlarmClaim::NotDue,
+            Err(TryRecvError::Disconnected) => AlarmClaim::Unavailable,
+        }
+    }
+}
+
+pub(super) struct AlarmOutput {
+    port: PortId,
+    pending: Option<AlarmEvent>,
+    receiver: SyncSender<AlarmEvent>,
+}
+
+impl AlarmOutput {
+    pub(super) fn prepare(
+        plan: &BodyPlan,
+        play: BodyPlayIdentity,
+        source: &ResidentPlot,
+        wording: String,
+    ) -> Result<(Self, AlarmInbox), String> {
+        if play.plan_id != plan.plan_id
+            || play.body_id != plan.body_id
+            || play.wake_id != plan.wake_id
+        {
+            return Err("alarm differs from the selected Body Play".into());
+        }
+        if wording.trim().is_empty() || wording.len() > 256 {
+            return Err("alarm wording must be nonempty and at most 256 bytes".into());
+        }
+        let port = port_id("elapsed");
+        let mut matches = plan
+            .plots
+            .iter()
+            .flat_map(|part| {
+                part.plan.fragments.iter().flat_map(move |fragment| {
+                    fragment
+                        .fore_ports
+                        .iter()
+                        .map(move |fore| (&part.plot, fore))
+                })
+            })
+            .filter(|(_, fore)| {
+                fore.front_port_id == port
+                    && fore.direction == PortDirection::Output
+                    && fore.track == ConnectionTrack::Payload
+            });
+        let (selected, elapsed) = matches.next().ok_or("selected alarm Fore is unavailable")?;
+        if matches.next().is_some()
+            || selected != source
+            || elapsed.value_kind.as_str() != conduit_time::TICK_VALUE_KIND
+            || elapsed.temporal != (PortTemporal::Flow { closes: true })
+            || elapsed.selected_line.is_some()
+            || elapsed.abnormal_kind.is_some()
+            || elapsed.byte_capacity != conduit_time::TICK_ENCODED_LEN
+            || elapsed.item_capacity == 0
+        {
+            return Err("alarm Fore differs from the exact selected one-shot output".into());
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let expected_play = play.active_play_id.clone();
+        let pending = Some(AlarmEvent {
+            play,
+            source: source.clone(),
+            port: port.clone(),
+            wording,
+        });
+        Ok((
+            Self {
+                port,
+                pending,
+                receiver: sender,
+            },
+            AlarmInbox {
+                expected_play,
+                receiver,
+                claimed: false,
+            },
+        ))
+    }
+}
+
+impl BodyForeOutputAdapter for AlarmOutput {
+    fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
+        if output.front_port_id != self.port {
+            return Err("alarm received an unselected Fore".into());
+        }
+        if output.track == ConnectionTrack::NormalClose {
+            return Ok(());
+        }
+        if output.track != ConnectionTrack::Payload
+            || output.sequence != 0
+            || output.value_kind.as_str() != conduit_time::TICK_VALUE_KIND
+            || conduit_time::decode_tick(&output.bytes) != Ok(0)
+        {
+            return Err("alarm received an invalid one-shot Tick".into());
+        }
+        let event = self
+            .pending
+            .take()
+            .ok_or("alarm Tick was already delivered")?;
+        match self.receiver.try_send(event) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(event)) => {
+                self.pending = Some(event);
+                Err("alarm receiver is under pressure".into())
+            }
+            Err(TrySendError::Disconnected(event)) => {
+                self.pending = Some(event);
+                Err("alarm receiver is unavailable".into())
+            }
+        }
+    }
+}
+
+pub(super) struct PatchbayOutput(
+    pub(super) super::patchbay_receiver::PatchbayReceiver,
+    pub(super) Option<AlarmOutput>,
+);
+
+impl BodyForeOutputAdapter for PatchbayOutput {
+    fn accepts_patchbay_fore_output(&self) -> bool {
+        self.1.is_some()
+    }
+
+    fn patchbay_interaction_host(
+        &mut self,
+    ) -> Option<&mut dyn conduit_std_host::body_execution::PatchbayInteractionHost> {
+        self.0.patchbay_interaction_host()
+    }
+
+    fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
+        match self.1.as_mut() {
+            Some(alarm) => alarm.deliver(output),
+            None => self.0.deliver(output),
+        }
+    }
+}
+
+impl super::RunWorker {
+    pub(crate) fn claim_alarm(&mut self, play: &conduit_core::ActivePlayId) -> AlarmClaim {
+        match &mut self.mode {
+            super::WorkerMode::Local(worker) => worker
+                .alarms
+                .as_mut()
+                .map_or(AlarmClaim::Unavailable, |inbox| inbox.claim(play)),
+            super::WorkerMode::Member(_) => AlarmClaim::Unavailable,
+        }
+    }
+}

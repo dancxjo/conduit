@@ -40,7 +40,10 @@ pub(crate) use checkpoint_once::tests::published_fixture as published_todo_test_
 mod continuing;
 #[path = "execution_retention.rs"]
 mod execution_retention;
-pub(crate) use continuing::RunWorker;
+pub(crate) use continuing::{
+    alarm_output::{AlarmClaim, AlarmEvent},
+    RunWorker,
+};
 #[path = "admission_retirement.rs"]
 mod admission_retirement;
 mod birth;

@@ -1,6 +1,14 @@
 //! Preparation memory for the sealed local Fore routes.
 use super::*;
 
+pub(super) fn output_items(
+    port: &conduit_core::PlannedForePort,
+    interaction: Option<&BodyLiveForeQueue>,
+) -> u16 {
+    port.item_capacity
+        .max(interaction.map_or(1, BodyLiveForeQueue::maximum_items))
+}
+
 pub(super) fn backing(
     bytes: &mut usize,
     request: &BodyRunRequest<'_>,
@@ -53,7 +61,7 @@ pub(super) fn backing(
         add(bytes, size_of::<LoweredForePort>())?;
         add(bytes, size_of::<fore_route::OutputSlots>())?;
         add(bytes, size_of::<(usize, &LoweredForePort)>())?;
-        let count = usize::from(port.item_capacity);
+        let count = usize::from(output_items(port, interaction));
         outputs = outputs
             .checked_add(count)
             .ok_or("Tick Fore slot overflow")?;
@@ -100,19 +108,25 @@ pub(super) fn validate_interaction(
     request: &BodyRunRequest<'_>,
     queue: &BodyLiveForeQueue,
 ) -> Result<(), String> {
-    let mut fore_parts = request.plan.plots.iter().filter(|part| {
-        part.plan
-            .fragments
-            .iter()
-            .any(|fragment| !fragment.fore_ports.is_empty())
-    });
-    if !fore_parts.next().is_some_and(|part| {
-        queue.matches_plan(&part.plan, request.control)
-            && part.plan.fragments[0].fore_ports.len() == 1
-    }) || fore_parts.next().is_some()
+    let mut plans = request
+        .plan
+        .plots
+        .iter()
+        .filter(|part| queue.matches_plan(&part.plan, request.control));
+    let inputs = request
+        .plan
+        .plots
+        .iter()
+        .flat_map(|part| &part.plan.fragments)
+        .flat_map(|fragment| &fragment.fore_ports)
+        .filter(|port| port.direction == PortDirection::Input)
+        .count();
+    if inputs != 1
+        || plans.next().is_none()
+        || plans.next().is_some()
         || queue.face_interaction_backing_bytes().is_none()
     {
-        return Err("funded interaction requires the exact lone local FaceInteraction Fore".into());
+        return Err("funded interaction requires one exact local FaceInteraction Fore".into());
     }
     Ok(())
 }
