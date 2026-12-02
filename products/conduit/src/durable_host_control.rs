@@ -917,7 +917,6 @@ enum Request {
         token: Vec<u8>,
         body: conduit_body::BodyId,
         boot: conduit_core::BootId,
-        play: conduit_core::ActivePlayId,
     },
     BodyLocalWardrobe {
         protocol: u16,
@@ -2245,11 +2244,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             protocol,
             body,
             boot,
-            play,
             ..
         } if protocol == PROTOCOL => Response::BodyClaimAlarm {
             protocol: PROTOCOL,
-            claim: runtime.claim_owned_alarm(&body, &boot, &play),
+            claim: runtime.claim_owned_alarm(&body, &boot),
         },
         Request::BodyLocalFace { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_local_face()

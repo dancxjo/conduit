@@ -19,10 +19,10 @@ pub(super) fn claim(
     advertisement: &HostAdvertisement,
 ) -> Result<Option<AlarmEvent>, String> {
     use crate::{durable_host::owner::AlarmClaim, durable_host_control};
-    let (Some(body), Some(play)) = (&face.basis.body_id, &face.basis.active_play_id) else {
+    let Some(body) = &face.basis.body_id else {
         return Ok(None);
     };
-    match durable_host_control::alarm::claim(state_dir, body, &advertisement.boot_id, play)? {
+    match durable_host_control::alarm::claim(state_dir, body, &advertisement.boot_id)? {
         AlarmClaim::Claimed(event) => Ok(Some(event)),
         AlarmClaim::NotDue
         | AlarmClaim::Stale

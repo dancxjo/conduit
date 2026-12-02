@@ -2,24 +2,19 @@
 use super::{body::HostSource, body_run::OwnedRunWorker, DurableHostRuntime};
 use crate::durable_host::owner::AlarmClaim;
 use conduit_body::BodyId;
-use conduit_core::{ActivePlayId, BootId};
+use conduit_core::BootId;
 
 impl DurableHostRuntime {
-    pub(super) fn claim_owned_alarm(
-        &mut self,
-        body: &BodyId,
-        boot: &BootId,
-        play: &ActivePlayId,
-    ) -> AlarmClaim {
+    pub(super) fn claim_owned_alarm(&mut self, body: &BodyId, boot: &BootId) -> AlarmClaim {
         let HostSource::Body { owner, running, .. } = &mut self.host else {
             return AlarmClaim::Unavailable;
         };
-        if owner.body_id() != body
-            || &owner.host.advertisement().boot_id != boot
-            || owner.current_play_id() != Some(play)
-        {
+        if owner.body_id() != body || &owner.host.advertisement().boot_id != boot {
             return AlarmClaim::Stale;
         }
+        let Some(play) = owner.current_play_id() else {
+            return AlarmClaim::Unavailable;
+        };
         match running {
             Some(OwnedRunWorker::General(worker)) => worker.claim_alarm(play),
             _ => AlarmClaim::Unavailable,
@@ -32,7 +27,6 @@ pub(crate) fn claim(
     state: &std::path::Path,
     body: &BodyId,
     boot: &BootId,
-    play: &ActivePlayId,
 ) -> Result<AlarmClaim, String> {
     use super::{
         body::{call, token},
@@ -45,7 +39,6 @@ pub(crate) fn claim(
             token: token(state)?,
             body: body.clone(),
             boot: boot.clone(),
-            play: play.clone(),
         },
     )? {
         Response::BodyClaimAlarm {
