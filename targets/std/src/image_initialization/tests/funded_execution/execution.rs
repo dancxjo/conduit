@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn one_shot_fore_reaches_the_owner_after_start_with_face_observation_attached() {
+    use crate::body_execution::{
+        BodyFaceContributionObserver, CommittedFaceContribution, ReturnedFaceContribution,
+    };
+
+    struct NoFace;
+    impl BodyFaceContributionObserver for NoFace {
+        fn contribute(
+            &mut self,
+            _: CommittedFaceContribution,
+        ) -> Result<(), ReturnedFaceContribution> {
+            panic!("the checked timer has no Face contribution");
+        }
+    }
+
+    let (mut host, wake, plan, mut clock) = fixture(1, 64 * 1024 * 1024);
+    let control = crate::RunControl::default();
+    let mut output = Output::new(1);
+    let mut started = None;
+    let report = host
+        .run_selected_image_body_plan_with_output_and_face_to(
+            request(&wake, &plan, &control),
+            &mut Vec::new(),
+            &mut clock,
+            Some(&mut output),
+            &mut NoFace,
+            |play, _| {
+                started = Some(play.clone());
+                Ok(())
+            },
+        )
+        .unwrap();
+
+    assert_eq!(started.as_ref(), Some(&report.report().play));
+    assert!(matches!(
+        report.report().terminal,
+        TerminalDisposition::Completed
+    ));
+    let [delivery] = output.retained.as_slice() else {
+        panic!("the owner must receive exactly one timer output");
+    };
+    assert_eq!(delivery.front_port_id, conduit_core::port_id("ticks"));
+    assert_eq!(delivery.sequence, 0);
+    assert_eq!(conduit_time::decode_tick(&delivery.bytes).unwrap(), 0);
+}
+
+#[test]
 fn four_checked_ticks_run_without_post_started_allocation() {
     let (mut host, wake, plan, mut clock) = fixture(4, 64 * 1024 * 1024);
     let control = crate::RunControl::default();

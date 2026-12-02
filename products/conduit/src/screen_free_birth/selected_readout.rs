@@ -1,6 +1,12 @@
 //! Selected spoken reading of one exact installed Face and acknowledged Show.
 
-use std::{io::Write, path::Path, sync::mpsc, thread, time::Duration};
+use std::{
+    io::Write,
+    path::Path,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use conduit_core::HostAdvertisement;
 use conduit_face::{Face, MaskShow};
@@ -9,7 +15,9 @@ use conduit_std_host::spoken_face_mask::{
 };
 use conduit_std_host::{RunControl, RunControlRequestId};
 
-use super::{command_input::CommandInput, debug_error, selected_playback::SelectedPlayback};
+use super::{
+    command_input::CommandInput, debug_error, selected_alarm, selected_playback::SelectedPlayback,
+};
 use crate::durable_host_control;
 
 #[derive(Clone, Copy)]
@@ -127,6 +135,9 @@ pub(super) fn emit_readout(
             .map_err(|error| format!("start selected speech Play: {error}"))?;
         let mut interrupted = false;
         let mut interruption_error = None;
+        let mut alarm = None;
+        let mut alarm_refusal = None;
+        let mut next_alarm_poll = Instant::now();
         let played = loop {
             match receiver.recv_timeout(Duration::from_millis(25)) {
                 Ok(result) => break result,
@@ -141,10 +152,22 @@ pub(super) fn emit_readout(
                     }
                     return Err(reason.into());
                 }
-                Err(mpsc::RecvTimeoutError::Timeout)
-                    if !interrupted
-                        && input.interrupting_command(reader, face, show, stop_sequence) =>
-                {
+                Err(mpsc::RecvTimeoutError::Timeout) if !interrupted => {
+                    if matches!(phase, OutputPhase::Body)
+                        && alarm_refusal.is_none()
+                        && Instant::now() >= next_alarm_poll
+                    {
+                        next_alarm_poll = Instant::now() + Duration::from_millis(250);
+                        match selected_alarm::claim(state_dir, face, advertisement) {
+                            Ok(event) => alarm = event,
+                            Err(error) => alarm_refusal = Some(error),
+                        }
+                    }
+                    if alarm.is_none()
+                        && !input.interrupting_command(reader, face, show, stop_sequence)
+                    {
+                        continue;
+                    }
                     *sequence = stop_sequence;
                     match reader.command(face, show, ReaderCommand::Stop, *sequence) {
                         Ok(stopped)
@@ -218,6 +241,16 @@ pub(super) fn emit_readout(
         .map_err(|error| error.to_string())?;
         if let Some(terminal) = &terminal {
             write_turn(terminal, output)?;
+        }
+        if let Some(reason) = alarm_refusal {
+            writeln!(output, "Alarm unavailable: {reason}").map_err(|error| error.to_string())?;
+        }
+        if let Some(event) = alarm {
+            if terminal.is_none() {
+                return Err("alarm interrupted a reading without a terminal receipt".into());
+            }
+            selected_alarm::speak(state_dir, event, selected, advertisement, output)?;
+            return Ok(true);
         }
         if let Some(terminal) = terminal {
             return Ok(turn_interrupted(&terminal.outcome));

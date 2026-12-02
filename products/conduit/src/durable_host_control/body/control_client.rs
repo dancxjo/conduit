@@ -158,6 +158,8 @@ fn clear_token(request: &mut Request) {
         | Request::BodyMemberReturnComplete { token, .. }
         | Request::Face { token, .. }
         | Request::BodyLocalFace { token, .. }
+        | Request::BodyClaimAlarm { token, .. }
+        | Request::BodySettleAlarm { token, .. }
         | Request::BodyLocalWardrobe { token, .. }
         | Request::BodyNativeMaskRoute { token, .. }
         | Request::BodyNativeComponentMask { token, .. }

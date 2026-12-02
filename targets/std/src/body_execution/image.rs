@@ -80,12 +80,31 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<(), String>,
     {
+        self.run_selected_image_body_plan_with_output_and_face_to(
+            request, output, timer, None, observer, started,
+        )
+    }
+
+    /// Deliver a sealed output Fore alongside Face contributions in an IMAGE
+    /// Play that requires only the ordinary lifecycle acknowledgement.
+    pub fn run_selected_image_body_plan_with_output_and_face_to<W: Write, T: TimerAdapter, F>(
+        &mut self,
+        request: BodyRunRequest<'_>,
+        output: &mut W,
+        timer: &mut T,
+        fore: Option<&mut dyn BodyForeOutputAdapter>,
+        observer: &mut dyn BodyFaceContributionObserver,
+        started: F,
+    ) -> Result<ImageBodyRunReport, String>
+    where
+        F: FnMut(&BodyPlayIdentity, &Wake) -> Result<(), String>,
+    {
         self.run_selected_image_body_plan_with_ack_to(
             request,
             &[],
             output,
             timer,
-            None,
+            fore,
             started,
             Some(observer),
         )
@@ -102,12 +121,35 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<CommittedBodyStartup, String>,
     {
+        self.run_selected_image_body_plan_with_startup_output_and_face_to(
+            request, output, timer, None, observer, started,
+        )
+    }
+
+    /// Deliver an admitted output Fore alongside ordinary Face contributions
+    /// while retaining the same IMAGE and startup acknowledgement custody.
+    pub fn run_selected_image_body_plan_with_startup_output_and_face_to<
+        W: Write,
+        T: TimerAdapter,
+        F,
+    >(
+        &mut self,
+        request: BodyRunRequest<'_>,
+        output: &mut W,
+        timer: &mut T,
+        fore: Option<&mut dyn BodyForeOutputAdapter>,
+        observer: &mut dyn BodyFaceContributionObserver,
+        started: F,
+    ) -> Result<ImageBodyRunReport, String>
+    where
+        F: FnMut(&BodyPlayIdentity, &Wake) -> Result<CommittedBodyStartup, String>,
+    {
         self.run_selected_image_body_plan_with_ack_to(
             request,
             &[],
             output,
             timer,
-            None,
+            fore,
             started,
             Some(observer),
         )

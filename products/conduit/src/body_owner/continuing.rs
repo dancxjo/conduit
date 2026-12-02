@@ -4,8 +4,10 @@
 use super::{debug, runtime_face, state, BoundedOutput, DeadlineTimer, Owner};
 use conduit_body::{BodyPlayIdentity, Wake};
 use conduit_std_host::body_execution::{
-    BodyRunReport, BodyRunRequest, CommittedBodyStartup, ImageBodyRunReport,
+    BodyForeOutputAdapter, BodyRunReport, BodyRunRequest, CommittedBodyStartup, ImageBodyRunReport,
 };
+#[path = "continuing/alarm_output.rs"]
+pub(super) mod alarm_output;
 #[path = "continuing/patchbay_receiver.rs"]
 pub(super) mod patchbay_receiver;
 #[path = "continuing/startup.rs"]
@@ -57,6 +59,7 @@ struct LocalWorker {
     control: RunControl,
     started: Receiver<(BodyPlayIdentity, Wake)>,
     faces: runtime_face::RuntimeFaceReceiver,
+    alarms: Option<alarm_output::AlarmInbox>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
     acknowledge: Option<SyncSender<Result<Option<CommittedBodyStartup>, String>>>,
     thread: Option<JoinHandle<WorkerOutcome>>,
@@ -95,6 +98,7 @@ impl Owner {
         {
             return Err("service workset requires an installed activation-aware adapter".into());
         }
+        let alarm_source = alarm_output::select_source(&sources)?;
         let borrowed: Vec<_> = sources
             .iter()
             .map(|source| (&source.source, &source.plot))
@@ -135,6 +139,30 @@ impl Owner {
             control.clone(),
         ) {
             Ok(prepared) => prepared,
+            Err(error) => {
+                self.host.restore_after_play(host)?;
+                self.retain_finished(root, Err(error.clone()), Vec::new(), None)?;
+                return Err(error);
+            }
+        };
+        let alarm = alarm_source
+            .map(|(source, wording)| -> Result<_, String> {
+                if host.image_identity().is_none() {
+                    return Err("selected alarm requires an IMAGE-bound Host".into());
+                }
+                let play = host.prospective_body_play(&proposed.wake, &proposed.plan)?;
+                let (output, events) = alarm_output::AlarmOutput::prepare(
+                    &proposed.plan,
+                    play.clone(),
+                    &source,
+                    wording,
+                )?;
+                Ok((play, output, events))
+            })
+            .transpose();
+        let (alarm_play, mut alarm, alarms) = match alarm {
+            Ok(Some((play, output, receiver))) => (Some(play), Some(output), Some(receiver)),
+            Ok(None) => (None, None, None),
             Err(error) => {
                 self.host.restore_after_play(host)?;
                 self.retain_finished(root, Err(error.clone()), Vec::new(), None)?;
@@ -183,6 +211,9 @@ impl Owner {
                         Option<conduit_std_host::body_execution::CommittedBodyStartup>,
                         String,
                     > {
+                        if alarm_play.as_ref().is_some_and(|expected| expected != play) {
+                            return Err("alarm Body Play changed before start".into());
+                        }
                         started_tx
                             .send((play.clone(), wake.clone()))
                             .map_err(|_| "Body owner start observer disconnected".to_string())?;
@@ -190,15 +221,17 @@ impl Owner {
                             .recv()
                             .map_err(|_| "Body owner start acknowledgement lost".to_string())?
                     };
-                    let result = if let Some(mut patchbay) = worker_patchbay {
+                    let result = if let Some(patchbay) = worker_patchbay {
                         use conduit_std_host::body_execution::{
                             BodyStartedAcknowledgment, WaitingPatchbayFore,
                         };
+                        let mut receiver =
+                            alarm_output::PatchbayOutput(patchbay.receiver, alarm.take());
                         host.run_selected_image_body_plan_with_patchbay_to(
                             request,
                             WaitingPatchbayFore {
                                 queue: &patchbay.queue,
-                                output: &mut patchbay.receiver,
+                                output: &mut receiver,
                             },
                             &mut output,
                             &mut timer,
@@ -212,10 +245,13 @@ impl Owner {
                         )
                         .map(RunReport::Image)
                     } else if needs_startup && host.image_identity().is_some() {
-                        host.run_selected_image_body_plan_with_startup_and_face_to(
+                        host.run_selected_image_body_plan_with_startup_output_and_face_to(
                             request,
                             &mut output,
                             &mut timer,
+                            alarm
+                                .as_mut()
+                                .map(|alarm| alarm as &mut dyn BodyForeOutputAdapter),
                             &mut face_sender,
                             |play, wake| {
                                 started(play, wake)?.ok_or_else(|| {
@@ -238,10 +274,13 @@ impl Owner {
                         )
                         .map(RunReport::Reference)
                     } else if host.image_identity().is_some() {
-                        host.run_selected_image_body_plan_with_face_to(
+                        host.run_selected_image_body_plan_with_output_and_face_to(
                             request,
                             &mut output,
                             &mut timer,
+                            alarm
+                                .as_mut()
+                                .map(|alarm| alarm as &mut dyn BodyForeOutputAdapter),
                             &mut face_sender,
                             |play, wake| started(play, wake).map(|_| ()),
                         )
@@ -266,6 +305,7 @@ impl Owner {
                 control,
                 started: started_rx,
                 faces,
+                alarms,
                 patchbay,
                 acknowledge: Some(ack_tx),
                 thread: Some(thread),

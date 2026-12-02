@@ -101,6 +101,11 @@ pub struct BodyRunRequest<'a> {
 pub trait BodyForeOutputAdapter {
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String>;
 
+    /// Opt in to funded local output alongside the selected live Patchbay input.
+    fn accepts_patchbay_fore_output(&self) -> bool {
+        false
+    }
+
     /// Return the admitted resident receiver for this live Fore, if selected.
     fn patchbay_interaction_host(&mut self) -> Option<&mut dyn PatchbayInteractionHost> {
         None
