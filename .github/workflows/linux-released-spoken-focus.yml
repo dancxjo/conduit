@@ -20,7 +20,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage espeak-ng
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage espeak-ng acl
+          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           release="$RUNNER_TEMP/released"
           mkdir "$release"
           gh release download "release-$SOURCE" --repo "$GITHUB_REPOSITORY" --pattern manifest.json --pattern hosted-linux.tar.gz --dir "$release"
