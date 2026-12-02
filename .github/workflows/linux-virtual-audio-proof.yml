@@ -2,7 +2,7 @@ name: Linux virtual audio diagnostic
 on:
   push:
     branches: [codex/linux-virtual-audio-proof]
-    paths: ['.github/workflows/linux-virtual-audio-proof.yml']
+    paths: ['.github/workflows/linux-virtual-audio-proof.yml', 'proof/diagnostics/linux-virtual-audio.sh']
 permissions:
   contents: read
 jobs:

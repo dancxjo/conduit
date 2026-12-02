@@ -18,6 +18,7 @@ printf '%s\n' 'instance-id: conduit-ci-audio' 'local-hostname: conduit-ci-audio'
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock "$out/user-data" "$out/meta-data"
 qemu-img create -q -f qcow2 -F qcow2 -b "$out/$image" "$out/overlay.qcow2"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+: > "$out/serial.log"
 qemu-system-x86_64 -machine q35,accel=tcg -m 2048 -smp 2 -display none \
   -serial "file:$out/serial.log" -monitor none \
   -drive "file=$out/overlay.qcow2,if=virtio,format=qcow2" \
