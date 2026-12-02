@@ -14,7 +14,7 @@ output.mkdir(parents=True, exist_ok=True)
 
 def face():
     return json.loads(subprocess.check_output(
-        [product, "body", "face", "--state-dir", state, "--json"], timeout=10
+        [product, "body", "face", "--state-dir", state, "--json"], timeout=10, stderr=subprocess.PIPE
     ))["face"]
 
 
@@ -26,7 +26,13 @@ def image(current):
 def until_image():
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        current = face()
+        try:
+            current = face()
+        except subprocess.CalledProcessError as error:
+            if b"control-outcome-unknown" not in error.stderr:
+                raise RuntimeError(error.stderr.decode().strip()) from error
+            time.sleep(0.2)
+            continue
         try:
             return current, image(current)
         except StopIteration:
