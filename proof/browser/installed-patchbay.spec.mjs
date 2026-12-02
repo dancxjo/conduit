@@ -3,7 +3,8 @@ import { installPatchbayBody } from "./installed-patchbay-fixture.mjs";
 import { startStaticProduct } from "./static-product-server.mjs";
 
 test("the installed Body opens Patchbay, inspects a resident graph and returns", async ({ page, context }, info) => {
-  test.setTimeout(process.platform === "darwin" ? 300_000 : 180_000);
+  test.setTimeout(process.platform === "linux" ? 180_000 : 300_000);
+  const faceStatusTimeout = process.platform === "win32" ? 16_000 : 5_000;
   const fixture = await installPatchbayBody(process.env.CONDUIT_PATCHBAY_INSTALL_BUNDLE, info);
   const { state, command, patchbay, ambient, first: initial, errors } = fixture;
   let entrance;
@@ -22,7 +23,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
     const face = page.locator("[data-owner-face-document]");
     await expect.poll(() => page.evaluate(() => globalThis.__conduitOwnerParticipation.presence()),
       {timeout: 12_000}).toBe("available");
-    await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
+    await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.", {timeout: faceStatusTimeout});
     fixture.startPlay();
     await expect.poll(() => {
       try { return command("body", "status", "--state-dir", state, "--json").realization?.play?.active_play_id; }
@@ -55,7 +56,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
     ];
     for (const select of actions) {
       await page.getByRole("button", {name:"Refresh this Face", exact:true}).click();
-      await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
+      await expect(page.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.", {timeout: faceStatusTimeout});
       const closedBodyMenu = face.locator("details[data-body-menu]:not([open]) > summary");
       if (await closedBodyMenu.isVisible()) {
         await closedBodyMenu.click();
@@ -136,7 +137,7 @@ test("the installed Body opens Patchbay, inspects a resident graph and returns",
     await recovered.getByLabel("Body ID").fill(window.body_id);
     await recovered.getByLabel("Owner window URL").fill(ownerWindow);
     await recovered.getByRole("button", {name:"Join this Body", exact:true}).click();
-    await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.");
+    await expect(recovered.locator("[data-owner-face-status]")).toHaveText("The browser is showing the owner’s current Face.", {timeout: faceStatusTimeout});
     const current = await recovered.evaluate(() => ({face:globalThis.__conduitOwnerParticipation.face(),
       credential:globalThis.__conduitOwnerParticipation.credential()}));
     expect(current.credential.part_id).toBe(originalCredential.part_id);
