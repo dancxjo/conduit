@@ -57,6 +57,7 @@ pub(super) fn select_source(
 pub(crate) struct AlarmEvent {
     pub(super) play: BodyPlayIdentity,
     pub(super) source: ResidentPlot,
+    expanded_plot_id: conduit_core::ExpandedPlotId,
     pub(super) port: PortId,
     pub(super) wording: String,
 }
@@ -77,7 +78,7 @@ impl AlarmEvent {
                 wake_id: Some(self.play.wake_id.clone()),
                 source_document_id: Some(self.source.source_document_id.clone()),
                 checked_plot_id: Some(self.source.checked_plot_id.clone()),
-                expanded_plot_id: None,
+                expanded_plot_id: Some(self.expanded_plot_id.clone()),
                 plan_id: Some(self.play.plan_id.clone()),
                 active_play_id: Some(self.play.active_play_id.clone()),
                 sign_ids: Vec::new(),
@@ -203,10 +204,7 @@ impl AlarmOutput {
             .iter()
             .flat_map(|part| {
                 part.plan.fragments.iter().flat_map(move |fragment| {
-                    fragment
-                        .fore_ports
-                        .iter()
-                        .map(move |fore| (&part.plot, fore))
+                    fragment.fore_ports.iter().map(move |fore| (part, fore))
                 })
             })
             .filter(|(_, fore)| {
@@ -216,7 +214,7 @@ impl AlarmOutput {
             });
         let (selected, elapsed) = matches.next().ok_or("selected alarm Fore is unavailable")?;
         if matches.next().is_some()
-            || selected != source
+            || &selected.plot != source
             || elapsed.value_kind.as_str() != conduit_time::TICK_VALUE_KIND
             || elapsed.temporal != (PortTemporal::Flow { closes: true })
             || elapsed.selected_line.is_some()
@@ -231,6 +229,7 @@ impl AlarmOutput {
         let pending = Some(AlarmEvent {
             play,
             source: source.clone(),
+            expanded_plot_id: selected.plan.expanded_plot_id.clone(),
             port: port.clone(),
             wording,
         });
@@ -379,6 +378,7 @@ mod tests {
                     play_sequence: 1,
                 },
                 source,
+                expanded_plot_id: "expanded/alarm".into(),
                 port: port_id("elapsed"),
                 wording: "Timer elapsed".into(),
             })
