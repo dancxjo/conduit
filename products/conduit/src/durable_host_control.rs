@@ -160,72 +160,11 @@ pub(crate) mod startup_member;
 mod worker_text;
 use remote_fragment_driver::drive_remote_fragment;
 
-pub(crate) struct DurableHostRuntime {
-    target_id: String,
-    image_content_digest: String,
-    host: HostSource,
-    body_renewal: Option<(u64, u16)>,
-    birth: Option<body_birth::ServiceBirth>,
-    birth_root: Option<PathBuf>,
-    remote_fragment: Option<AdmittedRemoteFragment>,
-    startup_member: Option<startup_member::MemberRun>,
-    pending_worker_text: Option<conduit_kernel::scheduler::HostCallRequest>,
-    pool_member: Option<AdmittedLocalModelPoolMember>,
-    cancellation_signal: Option<PathBuf>,
-    next_observation_sequence: u64,
-    #[cfg(unix)]
-    terminal_route: Option<terminal_attach::AttachedTerminalRoute>,
-    selected_speech_equipment: Option<crate::durable_host::selected_speech::AttachedEquipment>,
-    speech_worker: Option<body::speech::SpeechWorker>,
-    speech_terminal: Option<serde_json::Value>,
-    owner_spoken_worker: Option<body::owner_spoken::OwnerSpokenWorker>,
-    owner_spoken_terminal: Option<serde_json::Value>,
-    spoken_template_session:
-        Option<conduit_std_host::spoken_template_execution::SpokenTemplateExecutionSession>,
-}
+#[path = "durable_host_control/runtime_state.rs"]
+mod runtime_state;
+pub(crate) use runtime_state::DurableHostRuntime;
 
 impl DurableHostRuntime {
-    pub(crate) fn into_owner_host(self) -> StdHost {
-        match self.host {
-            HostSource::Bare(host) => *host,
-            HostSource::Transitioning => unreachable!("Host transition is synchronous"),
-            HostSource::Body { .. } => unreachable!("foreground owner cannot take a service Body"),
-        }
-    }
-
-    pub(crate) fn new(target_id: String, image_content_digest: String, host: StdHost) -> Self {
-        Self {
-            target_id,
-            image_content_digest,
-            host: HostSource::Bare(Box::new(host)),
-            body_renewal: None,
-            birth: None,
-            birth_root: None,
-            remote_fragment: None,
-            startup_member: None,
-            pending_worker_text: None,
-            pool_member: None,
-            cancellation_signal: None,
-            next_observation_sequence: 0,
-            #[cfg(unix)]
-            terminal_route: None,
-            selected_speech_equipment: None,
-            speech_worker: None,
-            speech_terminal: None,
-            owner_spoken_worker: None,
-            owner_spoken_terminal: None,
-            spoken_template_session: None,
-        }
-    }
-
-    pub(crate) fn with_selected_speech_equipment(
-        mut self,
-        equipment: Option<crate::durable_host::selected_speech::AttachedEquipment>,
-    ) -> Self {
-        self.selected_speech_equipment = equipment;
-        self
-    }
-
     fn install_cancellation_signal(&mut self, state_dir: &Path) {
         self.cancellation_signal = Some(state_dir.join("remote-cancellation.signal"));
     }
