@@ -13,7 +13,7 @@ const MAXIMUM_LIFETIME_MILLIS: u64 = 60_000;
 /// is authentication, not a Line, a storage grant, a commit or an ACK. The
 /// selected context must come from the producer's own active Plan/Play custody.
 #[allow(dead_code, clippy::too_many_arguments)] // Staged until the installed producer owns the call.
-pub(super) fn sign_pending_recording(
+pub(in crate::durable_host) fn sign_pending_recording(
     state: &Path,
     credential: &MembershipCredential,
     actual: &HostAdvertisement,

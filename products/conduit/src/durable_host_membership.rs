@@ -12,6 +12,12 @@ use std::{fs, path::Path};
 
 #[path = "durable_host_membership/continuity_key.rs"]
 mod continuity_key;
+#[cfg(test)]
+pub(super) use continuity_key::recording::sign_pending_recording;
+#[cfg(test)]
+pub(super) use continuity_key::tests::{
+    complete as complete_fixture_join, fixture as producer_fixture,
+};
 pub(super) use continuity_key::{sign_member_carrier_challenge, MemberCarrierSigningContext};
 #[path = "durable_host_membership/owner_pin.rs"]
 mod owner_pin;

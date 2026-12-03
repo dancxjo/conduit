@@ -72,8 +72,10 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         },
     )
     .unwrap();
-    let producer_host: HostId = "host/recording-publication".into();
-    let producer_boot: BootId = "boot/host/recording-publication/1".into();
+    let mut producer = crate::durable_host::membership::producer_fixture();
+    let advertisement = producer.receipt.host_advertisement.clone();
+    let producer_host = advertisement.host_id.clone();
+    let producer_boot = advertisement.boot_id.clone();
     let plan: PlanId = "plan/fixture-producer".into();
     let play: ActivePlayId = "play/fixture-producer".into();
     let context = || RecordingContext {
@@ -119,10 +121,41 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
     owner.attach_residence(selection).unwrap();
     owner.persist(&root).unwrap();
     owner.prepare_current_member_carrier_receiver().unwrap();
-    let (credential, key, advertisement) =
-        admit_with_key(&mut owner, &root, "host/recording-publication");
-    assert_eq!(advertisement.host_id, producer_host);
-    assert_eq!(advertisement.boot_id, producer_boot);
+    let invitation = owner.issue_invitation(&root, 60, None).unwrap();
+    let key = conduit_body::SpawnInvitationSecret::from_csprng_bytes(invitation.secret).unwrap();
+    let request = conduit_body::PortableSpawnAdmissionRequest {
+        schema: conduit_body::SPAWN_ADMISSION_REQUEST_SCHEMA.into(),
+        invitation_id: invitation.claim.invitation_id.clone(),
+        body_id: invitation.claim.body_id.clone(),
+        host_advertisement: advertisement.clone(),
+        nonce: invitation.claim.nonce,
+        signature: key
+            .sign(&invitation.claim.signing_transcript(
+                &advertisement.host_id,
+                &advertisement.boot_id,
+                advertisement.offer_generation,
+            ))
+            .to_vec(),
+        membership_admitted: false,
+        plan_created: false,
+        play_created: false,
+    };
+    let receipt = owner
+        .admit_invited(&root, request.clone(), advertisement.host_id.as_str())
+        .unwrap();
+    let credential = receipt.credential.clone();
+    producer.replace_admission(invitation, request, receipt);
+    crate::durable_host::membership::complete_fixture_join(&producer).unwrap();
+    let owner_peer = owner.member_carrier_peer().unwrap();
+    let pin = serde_json::json!({
+        "schema":"conduit.body/member-contact@1", "body_id":credential.body_id,
+        "part_id":credential.part_id, "host_id":credential.host_id, "owner":owner_peer,
+        "reachability":"wss://192.0.2.1:443", "authentication":{
+            "server_identity":"192.0.2.1", "transport_binding_sha256":vec![1u8; 32]
+        }, "reconnect_after_millis":1000, "attempt_timeout_millis":1000, "maximum_attempts":1
+    });
+    crate::durable_host::write_json_atomic(&producer.root.join("body/member-contact.json"), &pin)
+        .unwrap();
     let (carrier, _) = begin(&mut owner, &credential, &advertisement);
     owner
         .complete_current_member_carrier(&carrier, signature(&carrier, &key))
@@ -135,10 +168,17 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         crate::durable_host::current_time_millis().unwrap(),
     )
     .unwrap();
-    let signature = key.sign(
-        &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
-            .unwrap(),
-    );
+    let signature = crate::durable_host::membership::sign_pending_recording(
+        &producer.root,
+        &credential,
+        &advertisement,
+        context(),
+        &pending,
+        &challenge,
+        &owner_signature,
+        crate::durable_host::current_time_millis().unwrap(),
+    )
+    .unwrap();
     let mut changed = pending.content().as_bytes().to_vec();
     let last_record_byte = changed.len() - 3;
     changed[last_record_byte] = if changed[last_record_byte] == b'0' {
@@ -155,11 +195,18 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         .is_none());
     assert!(owner.session.realization().is_none());
     assert_eq!(pending.content().len(), changed.len());
-    let (challenge, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
-    let signature = key.sign(
-        &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
-            .unwrap(),
-    );
+    let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let signature = crate::durable_host::membership::sign_pending_recording(
+        &producer.root,
+        &credential,
+        &advertisement,
+        context(),
+        &pending,
+        &challenge,
+        &owner_signature,
+        crate::durable_host::current_time_millis().unwrap(),
+    )
+    .unwrap();
     let attributed = owner
         .authenticate_member_recording(
             &carrier.session_id,
