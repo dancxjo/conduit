@@ -1,0 +1,20 @@
+# One selected JSON chunk publication. This seed is distinct from the catalogue.
+plot recorder-present-chunk-reference (
+    >> reference: ResourceRef
+    selected: ResourceRef? >>
+) {
+    reference >> (some(.)) >> selected
+}
+
+plot recorder-chunk (
+    >> chunk: JsonText
+    current: $ResourceRef? >>
+) {
+    publication: resource/publish-json-snapshot("@REFERENCE@")
+    present: recorder-present-chunk-reference
+    chunk-seed: keep ResourceRef? <= 1KiB for life
+    chunk >> publication.source
+    publication.value >> present.reference
+    present.selected >> chunk-seed
+    chunk-seed >> current
+}

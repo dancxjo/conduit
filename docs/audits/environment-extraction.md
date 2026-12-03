@@ -896,3 +896,43 @@ six regular checks and the explicit fresh-process State recovery child, followed
 by strict owning-target lint. The two new checks execute the actual initial and
 committed Current through the later Body Plays; the existing four checks retain
 their original selected-residence, failure and recovery obligations.
+
+## Stored recording to catalogue and law, in development
+
+A separate native CPU cohort seals a shared DHT recording chunk containing
+available quantities, an explicit capture timeout and a sequence gap. The
+application's `chunk-checkpoint.conduit` uses the existing generic JSON snapshot
+Back and a distinct Body-lived chunk-reference State. The returned reference
+comes from actual committed Current. An independently selected read operation
+then reads that stored chunk; exact bytes, original context, quantities, timeout,
+order and gap are validated before catalogue publication. The catalogue contains
+that returned chunk reference, and its actual committed State output reaches the
+existing authored law in a later ordinary same-Body Play. Pending facts derive
+from the validated chunk and independently retained synthetic context.
+
+An occupied-slot case attempts different valid chunk bytes at an already
+occupied immutable reference. It requires the existing typed failure, no new
+Current event, unchanged committed files and actual recovery of the old
+catalogue seed. Failure may terminate before initial Current delivery; any
+initial value that does arrive must still be the old chunk reference. This
+negative case validates encoder bytes during setup instead of repeating the
+positive case's independent read Play. It retains the failed lifecycle and real
+recovery while staying within the existing finite biography bound. The initial
+five-Wake attempt was refused before its recovery Play with sign-capacity
+exhaustion; no bound was raised and no history was rolled back.
+
+These are actual generic snapshot/file/Body execution paths over synthetic
+acquisition and CPU admission fixtures. They do not use or fabricate a DHT
+publication observer, qualify the separate selected Recorder Back/producer
+binding, authenticate an acceptance or retire a producer generation. Independent
+readback is proved in the positive case, not inferred for the occupied-slot
+setup. Non-IMAGE matching keeps its prior allocation-proof limitation. Physical
+capture, authenticated acceptance/retirement and complete fresh-process recorder
+recovery remain open.
+
+Fresh `cargo xtask prove environment catalogue-body` qualification passes eight
+regular checks and the explicit fresh-process State-recovery child, followed by
+strict owning-target lint. The two recording checks include the actual stored
+chunk readback/catalogue/law path and occupied-publication preservation. The
+existing first-Play allocation checks remain active; later non-IMAGE matching
+retains its stated measurement gap. Formatting passes.

@@ -83,7 +83,7 @@ fn prepare(law: &Law, previous: Body, sequence: u64) -> (StdHost, BodyPlanningSe
     let session = body::session(plan, Some(previous), sequence, "catalogue-match");
     (host, session)
 }
-pub(super) fn run(law: &Law, previous: Body, sequence: u64, candidate: Vec<u8>) -> (Body, Vec<u8>) {
+pub(crate) fn run(law: &Law, previous: Body, sequence: u64, candidate: Vec<u8>) -> (Body, Vec<u8>) {
     let expected_body = previous.body_id.clone();
     let (mut host, mut session) = prepare(law, previous, sequence);
     assert_eq!(session.body().body_id, expected_body);

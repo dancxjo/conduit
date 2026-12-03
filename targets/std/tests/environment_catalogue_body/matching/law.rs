@@ -4,11 +4,11 @@ use conduit_core::*;
 use conduit_plot::{
     ExpandedAuthoringPlot, PortableExpressionProgram, ProfileCatalog, StartupCatalog,
 };
-pub(super) struct Law {
+pub(crate) struct Law {
     pub plot: ExpandedAuthoringPlot,
     pub program: PortableExpressionProgram,
 }
-pub(super) fn compile() -> Law {
+pub(crate) fn compile() -> Law {
     let mut startup = StartupCatalog::new();
     startup
         .insert_value_kind_alias("ResourceRef", kind_id(RESOURCE_REFERENCE_INFO_ID))
@@ -34,7 +34,7 @@ pub(super) fn compile() -> Law {
     assert_eq!(program.input_maximum_bytes, Some(8192));
     Law { plot, program }
 }
-pub(super) fn candidate(
+pub(crate) fn candidate(
     program: &PortableExpressionProgram,
     pending: &facts::Pending,
     current: &[u8],

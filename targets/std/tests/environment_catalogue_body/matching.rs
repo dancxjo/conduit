@@ -7,11 +7,11 @@ use conduit_core::*;
 // actual Current instead, through the prepared composer below.
 #[allow(dead_code)]
 #[path = "../../../../bodies/environment/make/tests/catalogue_match/fixture.rs"]
-mod facts;
+pub(super) mod facts;
 #[path = "matching/law.rs"]
-mod law;
+pub(super) mod law;
 #[path = "matching/play.rs"]
-mod play;
+pub(super) mod play;
 
 struct Published {
     root: tempfile::TempDir,
