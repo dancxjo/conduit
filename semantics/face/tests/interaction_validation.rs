@@ -1,6 +1,6 @@
 #![cfg(feature = "plot-catalog")]
 mod common;
-use common::{WAYLAND_RESOURCE, available_mask_show, checked_renderer_plot, face, host, plan_for};
+use common::{available_mask_show, checked_renderer_plot, face, host, plan_for, WAYLAND_RESOURCE};
 use conduit_face::*;
 
 fn basis() -> (Face, MaskShow) {
