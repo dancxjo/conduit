@@ -56,6 +56,22 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     conduit_face::install_mask_mechanism_catalog(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_text_state_catalogs(&mut startup, &mut profiles)?;
+    // Generic reference/JSON meanings are available to authored Sources. These
+    // definitions provide no initialized storage, Base grant or runtime offer.
+    startup.insert_value_kind_alias(
+        "ResourceRef",
+        conduit_core::kind_id(conduit_core::RESOURCE_REFERENCE_INFO_ID),
+    )?;
+    startup.insert_value_kind_alias(
+        "JsonText",
+        conduit_core::kind_id(conduit_web::JSON_TEXT_INFO_ID),
+    )?;
+    conduit_semantic_catalog::install_resource_snapshot_catalogs(&mut startup, &mut profiles)?;
+    for publish in [true, false] {
+        let kind = conduit_semantic_catalog::resource_snapshot_semantic_contract(publish);
+        startup.insert_fore(kind.kind_id.as_str(), kind.checked_front())?;
+    }
+
     conduit_data::install_data_text_catalogs(&mut startup, &mut profiles)?;
     conduit_data::install_measurement_window_catalog(&mut startup, &mut profiles)?;
     conduit_data::install_measurement_plot_catalog(&mut startup, &mut profiles)?;
