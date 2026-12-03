@@ -17,6 +17,8 @@ mod environment_face_publication;
 mod environment_history;
 #[path = "environment_http.rs"]
 mod environment_http;
+#[path = "environment_native_worker_stack.rs"]
+mod environment_native_worker_stack;
 #[path = "environment_output.rs"]
 mod environment_output;
 #[path = "environment_quantity_face.rs"]
@@ -90,6 +92,9 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     }
     if arguments == ["reported-generation"] {
         return environment_reported_generation::prove(&root);
+    }
+    if arguments == ["native-worker-stack"] {
+        return environment_native_worker_stack::prove(&root);
     }
     if arguments == ["recording-source"] {
         return environment_recording_source::prove(&root, false);
