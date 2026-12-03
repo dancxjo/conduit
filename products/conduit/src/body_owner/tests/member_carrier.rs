@@ -289,3 +289,7 @@ fn recording_ingress_requires_selected_residence_even_for_current_authenticated_
         .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[path = "member_carrier/recording.rs"]
+mod recording;

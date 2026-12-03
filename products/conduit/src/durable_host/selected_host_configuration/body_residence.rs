@@ -320,3 +320,26 @@ pub(super) fn initialize(
     });
     Ok((host, custody))
 }
+
+/// Constructs selection facts for authentication tests only. The test Host is
+/// not initialized with this residence, so this cannot prove a Host Call.
+#[cfg(test)]
+pub(crate) fn authentication_fixture(
+    host: &HostAdvertisement,
+    source: &ExpandedAuthoringPlot,
+    selected: SelectedJsonSnapshotResidence,
+) -> Arc<ResidenceSelection> {
+    Arc::new(ResidenceSelection {
+        state_root: PathBuf::new(),
+        selected: Some(Arc::new(selected)),
+        source: PlotIdentity {
+            source_document_id: source.expanded.source_document_id.clone(),
+            checked_plot_id: source.expanded.checked_plot_id.clone(),
+            expanded_plot_id: source.expanded.expanded_plot_id.clone(),
+        },
+        host: host.host_id.clone(),
+        boot: host.boot_id.clone(),
+        input: Some("fixture/input".into()),
+        output: "fixture/current".into(),
+    })
+}
