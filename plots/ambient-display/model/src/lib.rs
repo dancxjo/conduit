@@ -1,6 +1,8 @@
 //! Checked ambient observation contracts and bounded Face projection.
 #![no_std]
 extern crate alloc;
+#[cfg(feature = "hosted-catalog-cache")]
+extern crate std;
 mod types;
 mod wallpaper_selection;
 pub use types::{
