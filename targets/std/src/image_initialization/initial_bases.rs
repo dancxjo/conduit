@@ -3,6 +3,8 @@ use super::*;
 use crate::kernel_preparation::{ImageMemoryLease, StagedImageMemory};
 #[derive(Default)]
 pub(crate) struct InitialBases<'a> {
+    #[cfg(target_os = "linux")]
+    pub(crate) body_residence: Option<std::sync::Arc<super::InitialBodyResidence>>,
     pub(crate) quantity_face: Option<BaseProviderEntry>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
@@ -17,6 +19,16 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) native_mask: Option<crate::selected_native_mask::InitialNativeMask>,
 }
 impl InitialBases<'_> {
+    pub(super) fn has_body_residence(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.body_residence.is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
     pub(super) fn has_native(&self) -> bool {
         #[cfg(all(target_os = "linux", feature = "linux-display"))]
         {
@@ -28,6 +40,16 @@ impl InitialBases<'_> {
         }
     }
     pub(super) fn supports_native_implementation(&self, _id: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.body_residence.as_ref().is_some_and(|owner| {
+            owner
+                .capabilities
+                .iter()
+                .chain(owner.entries.iter().flat_map(|entry| &entry.capabilities))
+                .any(|offer| offer.implementation.implementation_id.as_str() == _id)
+        }) {
+            return true;
+        }
         if self.worker.as_ref().is_some_and(|worker| {
             let entry = &worker.definition().base;
             entry
@@ -63,6 +85,16 @@ impl InitialBases<'_> {
         }
     }
     pub(super) fn supports_native_base(&self, _id: &str, _kind: &str, _driver: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.body_residence.as_ref().is_some_and(|owner| {
+            owner.entries.iter().any(|entry| {
+                entry.base_id.as_str() == _id
+                    && entry.mechanism_family.as_str() == _kind
+                    && entry.implementation_id.as_str() == _driver
+            })
+        }) {
+            return true;
+        }
         if self.worker.as_ref().is_some_and(|worker| {
             let entry = &worker.definition().base;
             entry.base_id.as_str() == _id
@@ -93,6 +125,16 @@ impl InitialBases<'_> {
         }
     }
     pub(super) fn owns_native_pool(&self, _id: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.body_residence.as_ref().is_some_and(|owner| {
+            owner
+                .entries
+                .iter()
+                .flat_map(|entry| &entry.resources)
+                .any(|pool| pool.pool_id.as_str() == _id)
+        }) {
+            return true;
+        }
         if self.worker.as_ref().is_some_and(|worker| {
             let entry = &worker.definition().base;
             entry
@@ -138,6 +180,24 @@ impl InitialBases<'_> {
         _kinds: &mut BTreeSet<String>,
         _drivers: &mut BTreeSet<String>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(owner) = &self.body_residence {
+            _offers.extend(owner.capabilities.iter().cloned());
+            for entry in &owner.entries {
+                _registry
+                    .register(entry.clone())
+                    .map_err(|error| format!("Body residence registry: {error:?}"))?;
+                _bases.push(entry.clone());
+                _classes.extend(
+                    entry
+                        .resources
+                        .iter()
+                        .map(|pool| pool.class_id.as_str().to_owned()),
+                );
+                _kinds.insert(entry.mechanism_family.as_str().to_owned());
+                _drivers.insert(entry.implementation_id.as_str().to_owned());
+            }
+        }
         if let Some(worker) = &self.worker {
             let entry = &worker.definition().base;
             _registry
@@ -195,6 +255,10 @@ impl InitialBases<'_> {
         Ok(())
     }
     pub(super) fn finish_native(&mut self, _host: &mut StdHost) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(owner) = self.body_residence.take() {
+            _host.body_residence = Some(owner);
+        }
         if let Some(worker) = self.worker.take() {
             worker.finish(_host)?;
         }

@@ -26,9 +26,19 @@ pub(super) struct SingleInput<'a> {
 impl<'a> PreparedForeInputs<'a> {
     pub(super) fn funded_backing_bytes(&self) -> Option<usize> {
         match self {
-            Self::Single(entries) if entries.is_empty() => entries
-                .capacity()
-                .checked_mul(core::mem::size_of::<SingleInput<'_>>()),
+            Self::Single(entries) => entries.iter().try_fold(
+                entries
+                    .capacity()
+                    .checked_mul(core::mem::size_of::<SingleInput<'_>>())?,
+                |bytes, entry| {
+                    bytes.checked_add(
+                        entry
+                            .targets
+                            .capacity()
+                            .checked_mul(core::mem::size_of::<(RemoteEndpointId, CordId)>())?,
+                    )
+                },
+            ),
             Self::Live(feeder) => {
                 use core::mem::size_of;
                 let target_bytes = feeder
@@ -44,6 +54,64 @@ impl<'a> PreparedForeInputs<'a> {
             }
             _ => None,
         }
+    }
+
+    /// Exact finite local inputs for the funded Body residence profile. No
+    /// ordered-set allocation is needed; each sealed Fore is admitted once.
+    pub(super) fn prepare_funded_single(
+        planned: &[&LoweredForePort],
+        supplied: &'a [ExternalForeInput],
+    ) -> Result<Self, String> {
+        if planned.len() > 64
+            || supplied.len() > 64
+            || supplied.iter().enumerate().any(|(i, input)| {
+                supplied[..i].iter().any(|other| {
+                    other.front_port_id == input.front_port_id && other.track == input.track
+                })
+            })
+        {
+            return Err("funded Body Fore input extent or duplicate".into());
+        }
+        if planned.iter().any(|port| {
+            port.selected_line.is_some()
+                || !supplied.iter().any(|input| {
+                    input.front_port_id == port.front_port_id && input.track == port.track
+                })
+        }) || supplied.iter().any(|input| {
+            !planned
+                .iter()
+                .any(|port| input.front_port_id == port.front_port_id && input.track == port.track)
+        }) {
+            return Err("funded Body Fore input set differs from the sealed Plan".into());
+        }
+        let mut entries = Vec::with_capacity(supplied.len());
+        for input in supplied {
+            let count = planned
+                .iter()
+                .filter(|port| {
+                    input.front_port_id == port.front_port_id && input.track == port.track
+                })
+                .count();
+            let mut targets = Vec::with_capacity(count);
+            for port in planned.iter().filter(|port| {
+                input.front_port_id == port.front_port_id && input.track == port.track
+            }) {
+                port.validate_value(&input.bytes)
+                    .map_err(|_| "funded Body Fore value differs from its contract")?;
+                targets.push((port.endpoint, port.cord));
+            }
+            entries.push(SingleInput {
+                bytes: &input.bytes,
+                targets,
+            });
+        }
+        Ok(Self::Single(entries))
+    }
+
+    pub(super) fn finite_preparation_backing_bound(inputs: usize, ports: usize) -> Option<usize> {
+        inputs
+            .checked_mul(core::mem::size_of::<SingleInput<'_>>())?
+            .checked_add(ports.checked_mul(core::mem::size_of::<(RemoteEndpointId, CordId)>())?)
     }
 
     pub(super) fn prepare_stream(
@@ -317,6 +385,7 @@ impl LiveForeFeeder {
     }
 }
 
+#[cfg(test)]
 pub(super) fn remote_sign_items(
     ports: &[LoweredForePort],
     input_items: u16,

@@ -21,6 +21,19 @@ impl<'a> JsonSnapshotHost<'a> {
         identity: &KernelIdentityMap,
         selected: Option<&'a SelectedJsonSnapshotResidence>,
     ) -> Result<Option<Self>, String> {
+        Self::prepare_for_base(
+            fragment,
+            identity,
+            selected,
+            conduit_std_offers::JSON_SNAPSHOT_BASE,
+        )
+    }
+    pub(super) fn prepare_for_base(
+        fragment: &PlanFragment,
+        identity: &KernelIdentityMap,
+        selected: Option<&'a SelectedJsonSnapshotResidence>,
+        expected_base: &str,
+    ) -> Result<Option<Self>, String> {
         let mut result = None;
         for placement in &fragment.placements {
             let write = match placement.implementation_id.as_str() {
@@ -33,8 +46,9 @@ impl<'a> JsonSnapshotHost<'a> {
             }
             let selected =
                 selected.ok_or("JSON snapshot has no independently selected residence")?;
-            let provider = PreparedJsonSnapshot::prepare(selected, placement)
-                .map_err(|error| format!("prepare selected JSON snapshot: {error:?}"))?;
+            let provider =
+                PreparedJsonSnapshot::prepare_for_base(selected, placement, expected_base)
+                    .map_err(|error| format!("prepare selected JSON snapshot: {error:?}"))?;
             let node = identity
                 .node_for_placement(&placement.placement_id)
                 .ok_or("JSON snapshot placement was not lowered")?;

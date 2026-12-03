@@ -1,5 +1,5 @@
 //! Owned storage for local fresh State lowering, independent of effect authority.
-use super::PlannedStateBoundary;
+use super::{PlannedStateBoundary, StateId};
 use alloc::vec::Vec;
 
 impl PlannedStateBoundary {
@@ -30,5 +30,12 @@ impl PlannedStateBoundary {
             .checked_add(self.gear_id.0.capacity())?
             .checked_add(self.value_kind.0.capacity())?
             .checked_add(self.initial_value.as_ref().map_or(0, Vec::capacity))
+    }
+}
+
+impl StateId {
+    /// Actual owned identity storage, excluding inline String metadata.
+    pub fn retained_backing_bytes(&self) -> usize {
+        self.0.capacity()
     }
 }
