@@ -71,6 +71,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 conduit-linux-snapshot-store = { path = "../../targets/std/resource-snapshot" }
 
 [dev-dependencies]
