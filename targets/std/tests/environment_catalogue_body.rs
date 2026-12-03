@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-//! Actual application Sources through selected IMAGE, ordinary BodyKernel and
-//! real files/processes. Root grants/pools are CPU fixture admission; no chunk
+//! Actual application Sources through selected-IMAGE publication and ordinary
+//! BodyKernel/file/process paths; matching adds non-IMAGE later Plays. Root
+//! grants/pools are CPU fixture admission; no chunk
 //! commit, resident recorder, producer ACK/retirement or release claim.
 #[path = "body_residence/allocation.rs"]
 mod allocation;
@@ -29,3 +30,6 @@ mod refusal;
 mod residence;
 #[path = "environment_catalogue_body/source.rs"]
 mod source;
+
+#[path = "environment_catalogue_body/matching.rs"]
+mod matching;

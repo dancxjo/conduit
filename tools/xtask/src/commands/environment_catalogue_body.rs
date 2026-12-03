@@ -1,4 +1,4 @@
-//! Actual environmental catalogue Source through the ordinary selected Body kernel.
+//! Selected catalogue State, then ordinary Body matching and recovery proof.
 use std::{error::Error, io::Write, path::Path, process::Command};
 
 pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
@@ -21,7 +21,7 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
     let output = String::from_utf8_lossy(&result.stdout);
     let parent = output
         .lines()
-        .any(|line| line.starts_with("test result: ok. 4 passed; 0 failed; 1 ignored;"));
+        .any(|line| line.starts_with("test result: ok. 6 passed; 0 failed; 1 ignored;"));
     let recovery = output.contains("reentry::fresh_process_catalogue_recovery ... ok")
         && output.contains("test result: ok. 1 passed; 0 failed; 0 ignored;")
         && output.contains(

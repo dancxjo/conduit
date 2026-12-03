@@ -863,3 +863,36 @@ metadata aliases, singleton and gapped ranges, maximum-u64 boundaries and
 allocation-free prepared execution. Strict lint of both test targets,
 workspace/application formatting and evidence retention pass. These are
 Source/prepared-expression results, not installed catalogue or producer proof.
+
+## Actual catalogue State-to-law handoff, in development
+
+The real selected-IMAGE catalogue run's complete initial and post-commit Current
+frames feed the authored catalogue-matching law. The CPU Root uses a prepared
+record composer to copy the actual Current Type and value node unchanged into
+the law's candidate envelope. The pending-generation facts remain independently
+supplied fixtures; the test does not replace Current with a reconstructed
+reference or claim that those fixtures came from a real producer.
+
+A second ordinary Body/Wake/Plan executes that Source through BodyKernel on the
+same Body. This second Play uses the existing non-IMAGE path and its exact
+planned generic expression offer; it does not extend the selected-IMAGE funded
+recipe catalog. The existing allocation measurement covers the first selected-IMAGE
+Play; this proof makes no whole-Play allocation claim for the non-IMAGE path.
+The handoff between Plays is explicit Root orchestration, not
+an invented Cord between independent Plays or an implicit Current-to-Value
+coercion. Empty Current does not match, actual committed Current preserves the
+pending facts, and an unrelated prospective catalogue cannot replace that
+original Current to force a match.
+
+This extends actual file/State output into the authored law. Prior chunk
+publication, catalogue-to-chunk validation, producer/member custody,
+authentication, replay protection, retirement and fresh-process recorder
+recovery remain open. Existing fresh-process State readback remains its own
+proof; it does not establish this complete recorder path or a selected-IMAGE
+second Play.
+
+Fresh `cargo xtask prove environment catalogue-body` qualification passes all
+six regular checks and the explicit fresh-process State recovery child, followed
+by strict owning-target lint. The two new checks execute the actual initial and
+committed Current through the later Body Plays; the existing four checks retain
+their original selected-residence, failure and recovery obligations.
