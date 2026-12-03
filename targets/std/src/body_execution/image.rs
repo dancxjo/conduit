@@ -4,8 +4,8 @@ use super::*;
 use crate::kernel_preparation::ImageMemoryLease;
 
 pub struct ImageBodyRunReport {
-    report: BodyRunReport,
-    _memory: ImageMemoryLease,
+    pub(super) report: BodyRunReport,
+    pub(super) _memory: ImageMemoryLease,
 }
 impl ImageBodyRunReport {
     pub fn report(&self) -> &BodyRunReport {
@@ -188,6 +188,7 @@ impl StdHost {
             started,
             Some(&mut custody),
             Some(observer),
+            None,
         )?;
         Ok(ImageBodyRunReport {
             report,
@@ -231,6 +232,7 @@ impl StdHost {
             started,
             Some(&mut custody),
             observer,
+            None,
         )?;
         Ok(ImageBodyRunReport {
             report,

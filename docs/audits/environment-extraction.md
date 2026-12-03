@@ -781,6 +781,71 @@ evidence-retention guard pass. Reduced Face-feature builds retain their existing
 unused-import warning, and the firmware build reports the dependency's existing
 `proc-macro-error2` future-compatibility warning; neither is a new source failure.
 
+## Ordinary Body residence integration, in development
+
+The finite JSON and catalogue qualifications above do not exercise the ordinary
+BodyKernel entrance. This slice connects selected State and JSON residence to
+that existing Body execution path, with the original State Back, file format,
+publication protocol and single execution kernel.
+
+The IMAGE initializer retains the actual State directory descriptor, selected
+JSON owner and exact checked Source/offer/configuration witnesses. Per-Play
+preparation compares those witnesses before using the existing Backs. This
+retained realization custody has a different lifetime from ReadyBacks' one-time
+initialized-operation transfer. State and JSON Bases name distinct checked
+preparation pools, and Body State storage requires explicit profile selection.
+An authored reference or a serialized offer supplies none of that custody.
+
+The initial profile admits one local partition with one fresh Body-lived State,
+at most one selected JSON operation and one qualified optional-reference
+constructor. State has an exact 1 KiB value bound; Current history is separately bounded
+from one to sixty-four outputs per port, independently of Cord queue capacity.
+Retained-State transfer, remote partitions and dynamic activation remain outside
+this profile. Current-history exhaustion becomes a typed storage failure through
+ordinary kernel cleanup; already committed State is not rolled back.
+
+The selected State directory implementation pins its hashed child directory and
+uses descriptor-relative file operations. Child/final symlinks refuse, and a
+stale candidate hardlink is unlinked before exclusive creation. The existing
+synchronized commit boundary remains authoritative.
+
+`cargo xtask prove environment body-residence` qualifies the neutral ordinary
+Body caller. `cargo xtask prove environment catalogue-body` separately uses the
+unchanged application checkpoint and read-only Sources, decodes recovered
+Current in a fresh process/Boot and independently reads the original catalogue
+file. These are Linux CPU/file/process qualifications with explicit fixture
+admission. Product CLI/resident recorder operation, genuine prior chunk
+publication, authenticated producer acceptance/retirement, physical MCU
+integration and stable-release acceptance remain separate unfinished gates.
+
+Fresh current-source qualification: `body-residence` passes all nine regular
+runtime tests and its explicitly invoked fresh-process helper, plus six focused
+initialization/directory checks. The separately listed child helper remains
+ignored in the parent census because the parent invokes it with its required
+process inputs. The recurring Play intervals report zero allocation attempts;
+this is calling-thread observation, not hostile-code confinement.
+
+The current-source `catalogue-body` execution passes four regular checks and
+its explicitly invoked fresh-process helper. It verifies the original catalogue
+Source, same-Body recovered Current, independent immutable JSON readback, a
+distinct Body's empty State, and refusal/precancellation preservation.
+
+The existing `cargo xtask prove environment json-snapshot` qualification also
+passes on this source, including the original finite selected caller, State
+recovery/file checks and strict Std library lint.
+
+Strict lint passes for both new qualification targets and the affected hosted
+Make, Std offers and Linux snapshot packages. Formatting, all thirty standalone
+lock preflights and the evidence-retention guard pass. These local results
+precede Candidate admission and merged-source Integration.
+
+Snapshot Host Call identities are shared by selected Text and JSON operations.
+The Body dispatcher therefore selects a residence handler only for a node whose
+actual provider it retained; errors from that provider return directly. Existing
+Text operations keep their selected file handler. The `body-residence` gate also
+runs the four existing Text publication/readback tests, including same-Body
+reentry under a fresh Boot. The expanded twenty-check gate passes locally.
+
 ## Retire unused member-receipt fixtures, in development
 
 The environmental runtime's optional `member-receipts` feature and the separate
