@@ -31,6 +31,7 @@ pub fn environment_recording_history_offer() -> Result<CapabilityOffer, String> 
             include_str!("../../src/image_initialization/environment_recording_history.rs"),
             include_str!("../../src/selected_native_source/image_worker.rs"),
             include_str!("../../src/selected_native_source/worker.rs"),
+            include_str!("../../src/selected_native_source/worker/linux_thread.rs"),
             include_str!("../../src/selected_native_source/selection.rs"),
             include_str!("../../src/installed_std/body_kernel/native_source.rs"),
             include_str!("../../resource-snapshot/src/snapshot.rs"),

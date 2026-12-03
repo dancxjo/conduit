@@ -36,6 +36,7 @@ pub fn ambient_home_source_offer() -> Result<CapabilityOffer, String> {
             include_str!("../../src/ambient_weather/wire.rs"),
             include_str!("../../src/ambient_weather/decimal.rs"),
             include_str!("../../src/selected_native_source/worker.rs"),
+            include_str!("../../src/selected_native_source/worker/linux_thread.rs"),
             include_str!("../../src/selected_native_source/selection.rs"),
             include_str!("../../src/installed_std/body_kernel/native_source.rs"),
             include_str!("../../../../semantics/catalog/src/ambient_home_observation.rs"),
