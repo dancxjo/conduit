@@ -768,3 +768,33 @@ and the surviving construction/sampling paths. The runtime also passes strict
 all-feature library lint. Formatting, all twenty-nine remaining standalone lock
 preflights and evidence retention pass. This is source/dependency retirement,
 not an additional membership, recorder or physical acceptance claim.
+
+## Authored catalogue matching, in development
+
+The application keeps its pending-generation/catalogue relationship in
+`bodies/environment/profiles/catalogue-match.conduit`. It uses the existing
+checked record, optional, conditional and exact ResourceRef equality operations;
+there is no environmental Kind registration, native factory or product compiler
+dependency on the Body. A matching result preserves the original pending facts.
+An absent or different catalogue and invalid finite sequence facts do not match.
+Valid gaps retain their original range and sample count; matching does not turn
+them into a claim that every intervening observation exists.
+
+This is an application law, not a commit receipt or producer acknowledgement.
+Its supplied Current must still come from the actual selected State, and its
+pending facts must still belong to the retained producer generation. An actual
+caller must validate the catalogue against genuine chunk publications,
+authenticate the exact returned payload under independent current authority,
+and perform producer-owned retirement and fresh-process recovery. The law alone
+does none of those things; it has no replay, storage or authority state.
+
+The existing `cargo xtask prove environment catalogue-source` entrance owns
+the checked/expanded/prepared-expression proof. Installed recipe admission and
+the authenticated producer path remain open under #6465.
+
+Fresh qualification passes all seven existing checkpoint checks and all three
+matching-law checks, including exact original facts, absent/foreign references,
+metadata aliases, singleton and gapped ranges, maximum-u64 boundaries and
+allocation-free prepared execution. Strict lint of both test targets,
+workspace/application formatting and evidence retention pass. These are
+Source/prepared-expression results, not installed catalogue or producer proof.
