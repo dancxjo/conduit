@@ -160,7 +160,7 @@ fn present(
         face.clone(),
         sequence,
         &face.subjects[0].identity,
-        |face, w, h| NativeFaceScene::prepare(face, w, h),
+        NativeFaceScene::prepare,
         None,
         &mut NoNativeMaskImages,
         display,

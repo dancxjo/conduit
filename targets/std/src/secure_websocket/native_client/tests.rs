@@ -43,7 +43,7 @@ fn peer_progress_never_resets_read_calls_or_absolute_deadline() {
     guarded.fence.as_mut().unwrap().budget.read_calls = 1;
     peer.write_all(b"ab").unwrap();
     let mut one = [0];
-    guarded.read(&mut one).unwrap();
+    assert_eq!(guarded.read(&mut one).unwrap(), one.len());
     assert_eq!(guarded.fence.as_ref().unwrap().budget.deadline, deadline);
     assert_eq!(guarded.fence.as_ref().unwrap().budget.read_calls, 0);
     assert!(guarded.read(&mut one).is_err());

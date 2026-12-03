@@ -18,8 +18,8 @@ pub struct NativeMaskPresentation {
     pub front_subject: String,
     pub sequence: u64,
 }
-type NativeMaskFactory<'a> =
-    dyn FnOnce(&HostAdvertisement, &BaseProviderEntry) -> Result<NativeMaskPresentation, String> + 'a;
+type NativeMaskFactory<'a> = dyn FnOnce(&HostAdvertisement, &BaseProviderEntry) -> Result<NativeMaskPresentation, String>
+    + 'a;
 
 pub struct NativeMaskPreparation<'a> {
     peak_bytes: usize,

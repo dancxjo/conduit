@@ -55,7 +55,6 @@ impl RawDocument {
             }
             let frame = &self.frame[..length];
             if index == 0 && serde_json::from_slice::<&RawValue>(frame).is_ok() {
-                drop(assembly);
                 self.document[..length].copy_from_slice(frame);
                 self.length = length;
                 return Ok(());
