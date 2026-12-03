@@ -61,10 +61,7 @@ impl BodyForeRoute<'_> {
 }
 
 fn tick_port_bytes(port: &LoweredForePort) -> Option<usize> {
-    if port.selected_line.is_some()
-        || (port.direction == PortDirection::Input
-            && port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND)
-    {
+    if port.selected_line.is_some() {
         return None;
     }
     let mut bytes = port

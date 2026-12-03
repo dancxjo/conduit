@@ -81,6 +81,19 @@ impl KernelResourceLedger {
         &self,
         plans: &[(&Plan, bool)],
     ) -> Result<usize, String> {
+        self.reservation_backing_bytes(plans, false)
+    }
+    pub(crate) fn body_residence_reservation_backing_bytes(
+        &self,
+        plans: &[(&Plan, bool)],
+    ) -> Result<usize, String> {
+        self.reservation_backing_bytes(plans, true)
+    }
+    fn reservation_backing_bytes(
+        &self,
+        plans: &[(&Plan, bool)],
+        body_residence: bool,
+    ) -> Result<usize, String> {
         let add = |a: usize, b: usize| {
             a.checked_add(b)
                 .ok_or_else(|| "IMAGE reservation backing overflow".to_string())
@@ -134,13 +147,35 @@ impl KernelResourceLedger {
                 for binding in &placement.resources {
                     if binding.compute.is_some()
                         || binding.protected.is_some()
-                        || binding.content.is_some()
+                        || (binding.content.is_some() && !body_residence)
                     {
                         return Err("IMAGE Tick resource payload is unsupported".into());
                     }
                     bytes = add(bytes, core::mem::size_of::<ResourceBinding>())?;
                     bytes = add(bytes, binding.pool_id.0.len())?;
                     bytes = add(bytes, binding.class_id.0.len())?;
+                    if let Some(content) = &binding.content {
+                        if binding.class_id.as_str()
+                            != conduit_std_offers::JSON_SNAPSHOT_ACCESS_CLASS
+                            || content.contract.content_profile.as_str() != "text/json-utf8@1"
+                            || content.contract.maximum_bytes > 4096
+                            || content.contract.generation_slots != 1
+                            || content.contract.reader_leases != 1
+                        {
+                            return Err(
+                                "Body reservation content has no selected JSON receipt".into()
+                            );
+                        }
+                        for text in [
+                            content.contract.content_profile.as_str(),
+                            content.owner_host.as_str(),
+                            content.owner_boot.as_str(),
+                            content.base_id.as_str(),
+                            content.residence_profile.as_str(),
+                        ] {
+                            bytes = add(bytes, text.len())?;
+                        }
+                    }
                 }
             }
         }
@@ -168,6 +203,7 @@ impl KernelResourceLedger {
         plans: &[(&Plan, bool)],
         receipt: &BodyMemoryReceipt,
         lease: &ImageMemoryLease,
+        profile: conduit_plan_lowering::lowering::KernelStorageProfile,
     ) -> Result<Vec<KernelResourceReservation>, String> {
         self.require_input_memory_owner(lease)?;
         if receipt.total_bytes() > lease.reserved_bytes() {
@@ -194,7 +230,7 @@ impl KernelResourceLedger {
                 return Err("duplicate funded Body partition".into());
             }
             let mut lowered = conduit_plan_lowering::fragment_set::lower_local_fragment_set_from_plans_with_limit(
-                &[*plan], conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE,
+                &[*plan], profile,
                 crate::installed_std::body_kernel::funded::bounds(), lease.reserved_bytes(),
             ).map_err(|_| "funded Body resource lowering refused")?;
             let lowered = lowered

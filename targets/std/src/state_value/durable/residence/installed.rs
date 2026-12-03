@@ -2,6 +2,8 @@
 //! Unix filesystem calls use prepared C paths; non-Unix keeps the existing std
 //! filesystem behavior without claiming allocation-free platform path conversion.
 use super::*;
+#[cfg(target_os = "linux")]
+mod selected_directory;
 
 pub(crate) struct InstalledDurableStateHost {
     residence: FileDurableStateResidence,
@@ -11,14 +13,75 @@ pub(crate) struct InstalledDurableStateHost {
     encoded: Vec<u8>,
     response: Vec<u8>,
     generation: u64,
+    #[cfg(target_os = "linux")]
+    selected: Option<selected_directory::SelectedDirectory>,
 }
 
 impl InstalledDurableStateHost {
+    /// Selected finite Root path and exact binding lengths, before construction.
+    /// PathBuf join doubles at most once at each named construction; prepared
+    /// Unix C paths are exact copies. Count the larger PathBuf form portably,
+    /// plus the temporary joined path, hex key and OS path conversion overlap.
+    pub(crate) fn preparation_backing_bound(
+        root: usize,
+        identities: usize,
+        maximum: usize,
+    ) -> Option<usize> {
+        let directory = root.checked_add(65)?;
+        let path = directory.checked_add(10)?.checked_mul(2)?;
+        core::mem::size_of::<Self>()
+            .checked_add(identities)?
+            .checked_add(directory.checked_mul(2)?)?
+            .checked_add(path.checked_mul(4)?)?
+            .checked_add(directory.checked_add(1)?)?
+            .checked_add(64)?
+            .checked_add(HEADER_BYTES.checked_add(maximum)?.checked_add(1)?)?
+            .checked_add(RECOVERY_HEADER_BYTES.checked_add(maximum)?)
+    }
+    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+        let binding = &self.residence.binding;
+        self.residence
+            .directory
+            .capacity()
+            .checked_add(binding.body.capacity())?
+            .checked_add(binding.state.retained_backing_bytes())?
+            .checked_add(binding.value_kind.0.capacity())?
+            .checked_add(self.current.retained_bytes())?
+            .checked_add(self.candidate.retained_bytes())?
+            .checked_add(self.directory.retained_bytes())?
+            .checked_add(self.encoded.capacity())?
+            .checked_add(self.response.capacity())
+    }
     pub(crate) fn open(
         root: impl AsRef<Path>,
         binding: DurableStateBinding,
     ) -> Result<Self, DurableStateRefusal> {
         let residence = FileDurableStateResidence::open(root, binding)?;
+        Self::from_residence(residence)
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_selected(
+        root: &Path,
+        binding: DurableStateBinding,
+    ) -> Result<Self, DurableStateRefusal> {
+        binding.validate()?;
+        let selected = selected_directory::SelectedDirectory::prepare(root, &binding)?;
+        let residence = FileDurableStateResidence {
+            binding,
+            directory: selected.path(),
+        };
+        let mut host = Self::from_residence(residence)?;
+        host.selected = Some(selected);
+        Ok(host)
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn open_selected(
+        _: &Path,
+        _: DurableStateBinding,
+    ) -> Result<Self, DurableStateRefusal> {
+        Err(DurableStateRefusal::InvalidBinding)
+    }
+    fn from_residence(residence: FileDurableStateResidence) -> Result<Self, DurableStateRefusal> {
         let maximum = residence.binding.maximum_value_bytes as usize;
         Ok(Self {
             current: PreparedPath::new(residence.current_path())?,
@@ -28,11 +91,40 @@ impl InstalledDurableStateHost {
             response: vec![0; RECOVERY_HEADER_BYTES + maximum],
             residence,
             generation: 0,
+            #[cfg(target_os = "linux")]
+            selected: None,
         })
     }
 
+    fn open_current(&self) -> Result<Option<File>, DurableStateRefusal> {
+        #[cfg(target_os = "linux")]
+        if let Some(selected) = &self.selected {
+            return selected.current();
+        }
+        self.current.open(false)
+    }
+    fn open_candidate(&self) -> Result<File, DurableStateRefusal> {
+        #[cfg(target_os = "linux")]
+        if let Some(selected) = &self.selected {
+            return selected.candidate();
+        }
+        self.candidate.open(true)?.ok_or(DurableStateRefusal::Lost)
+    }
+    fn publish_candidate(&self) -> Result<(), DurableStateRefusal> {
+        #[cfg(target_os = "linux")]
+        if let Some(selected) = &self.selected {
+            return selected.publish();
+        }
+        self.candidate.rename_to(&self.current)?;
+        self.directory
+            .open(false)?
+            .ok_or(DurableStateRefusal::Lost)?
+            .sync_all()
+            .map_err(|_| DurableStateRefusal::Lost)
+    }
+
     fn recover(&mut self) -> Result<Option<(u64, usize)>, DurableStateRefusal> {
-        let Some(mut file) = self.current.open(false)? else {
+        let Some(mut file) = self.open_current()? else {
             return Ok(None);
         };
         let length = read_bounded(&mut file, &mut self.encoded)?;
@@ -83,7 +175,7 @@ impl InstalledDurableStateHost {
             return Err(DurableStateRefusal::ValueTooLarge);
         }
         let hash = digest(value);
-        let existing = match self.current.open(false)? {
+        let existing = match self.open_current()? {
             Some(mut file) => {
                 let length = read_bounded(&mut file, &mut self.encoded)?;
                 let (current, previous) =
@@ -100,21 +192,13 @@ impl InstalledDurableStateHost {
                 value,
                 &mut self.encoded,
             )?;
-            let mut candidate = self
-                .candidate
-                .open(true)?
-                .ok_or(DurableStateRefusal::Lost)?;
+            let mut candidate = self.open_candidate()?;
             candidate
                 .write_all(&self.encoded[..length])
                 .and_then(|()| candidate.sync_all())
                 .map_err(|_| DurableStateRefusal::Lost)?;
             drop(candidate);
-            self.candidate.rename_to(&self.current)?;
-            self.directory
-                .open(false)?
-                .ok_or(DurableStateRefusal::Lost)?
-                .sync_all()
-                .map_err(|_| DurableStateRefusal::Lost)?;
+            self.publish_candidate()?;
         }
         self.generation = generation;
         self.response[..41].copy_from_slice(&receipt(generation, hash));
@@ -144,6 +228,16 @@ struct PreparedPath {
     path: PathBuf,
 }
 impl PreparedPath {
+    fn retained_bytes(&self) -> usize {
+        #[cfg(unix)]
+        {
+            self.path.as_bytes_with_nul().len()
+        }
+        #[cfg(not(unix))]
+        {
+            self.path.capacity()
+        }
+    }
     fn new(path: PathBuf) -> Result<Self, DurableStateRefusal> {
         #[cfg(unix)]
         {

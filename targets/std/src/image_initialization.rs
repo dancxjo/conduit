@@ -10,6 +10,10 @@ use std::{collections::BTreeSet, io::Write};
 
 mod ambient_face;
 #[cfg(target_os = "linux")]
+mod body_residence;
+#[cfg(target_os = "linux")]
+pub(crate) use body_residence::InitialBodyResidence;
+#[cfg(target_os = "linux")]
 mod environment_recording_history;
 mod initial_bases;
 mod playback;
@@ -307,7 +311,10 @@ impl StdHost {
                     },
                     // The checked provider can offer grant-requiring Backs.
                     // Requirements remain on the offer; this creates no grant.
-                    authority_ready: playback.is_some() || has_native || initial.worker.is_some(),
+                    authority_ready: playback.is_some()
+                        || has_native
+                        || initial.worker.is_some()
+                        || initial.has_body_residence(),
                 },
             },
         )

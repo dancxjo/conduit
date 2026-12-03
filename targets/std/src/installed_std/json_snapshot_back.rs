@@ -245,7 +245,7 @@ fn validate(placement: &PlannedGear) -> Result<bool, String> {
         || resource.units != 1
         || resource.protected.is_some()
         || resource.compute.is_some()
-        || content.base_id.as_str() != JSON_SNAPSHOT_BASE
+        || !crate::json_snapshot_base::valid_base_id(content.base_id.as_str())
         || content.residence_profile.as_str() != JSON_SNAPSHOT_RESIDENCE
         || content.owner_host != placement.host_id
         || content.owner_boot != placement.boot_id

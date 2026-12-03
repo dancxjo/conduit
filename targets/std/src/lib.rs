@@ -29,6 +29,7 @@ pub mod body_causal_evidence;
 pub mod body_clock_line;
 pub mod body_coordination;
 pub mod body_execution;
+pub use body_execution::BodyExecutionResidence;
 mod boot_identity;
 pub mod browser_admission;
 pub mod carried_formant;
@@ -47,6 +48,7 @@ pub mod distributed_signal;
 pub mod distributed_toggle;
 #[cfg(target_os = "linux")]
 pub mod environment_recording_history;
+mod json_snapshot_base;
 #[cfg(target_os = "linux")]
 pub mod json_snapshot_file;
 #[cfg(target_os = "linux")]
@@ -506,6 +508,8 @@ pub struct StdHost {
     todo_checkpoint_root: Option<TodoCheckpointResidenceRoot>,
     #[cfg(target_os = "linux")]
     selected_text_file: Option<text_file::SelectedTextFileResidence>,
+    #[cfg(target_os = "linux")]
+    body_residence: Option<std::sync::Arc<image_initialization::InitialBodyResidence>>,
     next_kernel_play_sequence: u64,
     next_kernel_sign_sequence: u64,
 }
@@ -885,6 +889,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -964,6 +970,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1056,6 +1064,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1110,6 +1120,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1164,6 +1176,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1218,6 +1232,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1257,6 +1273,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1320,6 +1338,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1378,6 +1398,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1425,6 +1447,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -1485,6 +1509,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]

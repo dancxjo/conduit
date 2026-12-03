@@ -37,6 +37,13 @@ pub struct DurableStateBack {
 }
 
 impl DurableStateBack {
+    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+        self.binding
+            .body
+            .capacity()
+            .checked_add(self.binding.state.retained_backing_bytes())?
+            .checked_add(self.binding.value_kind.0.capacity())
+    }
     pub fn new(
         binding: DurableStateBinding,
         initial: ValueRef,

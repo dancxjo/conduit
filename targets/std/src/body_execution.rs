@@ -49,12 +49,14 @@ pub use face_contribution::{
     FaceContributionScope, ReturnedFaceContribution,
 };
 mod prepared;
+pub(crate) mod residence;
 pub(crate) use delegated::preparation_backing_bytes as delegated_preparation_backing_bytes;
 pub use delegated::{
     DelegatedBodyPreparationReceipt, DelegatedBodyProgress, DelegatedBodyRequest,
     DelegatedBodyTerminalReceipt, DelegatedKernelFailure, DelegatedKernelFailureCode,
     PreparedDelegatedBody,
 };
+pub use residence::BodyExecutionResidence;
 mod image;
 mod startup;
 pub use image::ImageBodyRunReport;
