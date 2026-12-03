@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 mod ambient_initialization;
 mod builder;
+mod directory_initialization;
 mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
@@ -191,6 +192,14 @@ fn package_catalog() -> PackageCatalogContribution {
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
+                conduit_std_offers::BODY_STATE_DIRECTORY_DRIVER.into(),
+                directory_initialization::state_contract(),
+            ),
+            (
+                conduit_std_offers::JSON_SNAPSHOT_DIRECTORY_DRIVER.into(),
+                directory_initialization::json_contract(),
+            ),
+            (
                 conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION.into(),
                 environment_recording_history_initialization::contract(),
             ),
@@ -325,6 +334,8 @@ impl HostMakePackage for HostedMakePackage {
                 ),
             ],
             offers: vec![
+                directory_initialization::state_offer(),
+                directory_initialization::json_offer(),
                 environment_recording_history_initialization::offer(),
                 quantity_initialization::offer(),
                 reported_generation_initialization::offer(),

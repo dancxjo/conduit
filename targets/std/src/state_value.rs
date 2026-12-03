@@ -10,7 +10,11 @@ use conduit_kernel::{
 };
 
 pub use crate::host_execution::continuity::StateContinuationRunFailure;
+mod body_memory;
+mod body_preparation;
 mod continuity;
+pub(crate) use body_memory::preparation_backing_bound as body_state_preparation_backing_bound;
+pub(crate) use body_preparation::prepare as prepare_body_durable_state;
 mod durable;
 pub use continuity::{RetainedTypedState, StateContinuityFailure};
 pub(crate) use durable::InstalledDurableStateHost;
@@ -25,6 +29,18 @@ pub use durable::{
 pub(crate) struct InstalledDurableStateBack {
     back: DurableStateBack,
     validator: StateValueValidator,
+}
+
+impl InstalledDurableStateBack {
+    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+        let validator = match &self.validator {
+            StateValueValidator::Primitive(kind) => Some(kind.0.capacity()),
+            StateValueValidator::Structured(value) => value.retained_backing_bytes(),
+        }?;
+        core::mem::size_of::<Self>()
+            .checked_add(self.back.retained_backing_bytes()?)?
+            .checked_add(validator)
+    }
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for InstalledDurableStateBack {
@@ -225,9 +241,20 @@ impl TypedStateBack {
         let initial = StructuredInfoValue::from_canonical_bytes(configured.canonical_value())
             .map_err(|error| format!("State initialization: {error:?}"))?;
         if let StructuredInfoTypeShape::Leaf(kind) = initial.value_type().shape() {
+            let conduit_core::StructuredInfoValueShape::Leaf(expected) = initial.shape() else {
+                return Err("State initial leaf shape differs".into());
+            };
+            if state.value_kind != *kind || initial_bytes != expected {
+                return Err("State initial leaf differs from exact configuration".into());
+            }
             conduit_core::validate_primitive_info(kind.as_str(), initial_bytes)
                 .map_err(|error| format!("State initial leaf: {error:?}"))?;
             return Ok(StateValueValidator::Primitive(kind.clone()));
+        }
+        if &state.value_kind != configured.profile()
+            || initial_bytes != configured.canonical_value()
+        {
+            return Err("State initial structured value differs from exact configuration".into());
         }
         let validator = PreparedStructuredValueValidator::new(
             initial.value_type(),
@@ -255,6 +282,16 @@ pub(crate) fn prepare_durable_state(
     body: &str,
     values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledDurableStateBack, String> {
+    prepare_durable_state_inner(fragment, state, play, body, values, false)
+}
+fn prepare_durable_state_inner(
+    fragment: &conduit_core::PlanFragment,
+    state: &conduit_plan_lowering::lowering::LoweredState,
+    play: &conduit_core::ActivePlayIdentity,
+    body: &str,
+    values: &mut conduit_kernel::HostedValueStore,
+    initialized_witness: bool,
+) -> Result<InstalledDurableStateBack, String> {
     let (placement, _) = continuity::bind(fragment, state, play)?;
     if placement.execution_profile_id.as_str()
         != conduit_std_offers::STATE_VALUE_DURABLE_STD_PROFILE
@@ -280,8 +317,10 @@ pub(crate) fn prepare_durable_state(
         .initial_value
         .as_deref()
         .ok_or("durable State requires exact typed initialization")?;
-    conduit_semantic_catalog::state_value::validate_state_placement(placement, &state.contract)
-        .map_err(|error| format!("durable State semantic admission: {error:?}"))?;
+    if !initialized_witness {
+        conduit_semantic_catalog::state_value::validate_state_placement(placement, &state.contract)
+            .map_err(|error| format!("durable State semantic admission: {error:?}"))?;
+    }
     let validator = TypedStateBack::prepare_value_validator(placement, &state.contract)?;
     let initial_value = values
         .store(initial)

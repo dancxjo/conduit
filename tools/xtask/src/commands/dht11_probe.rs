@@ -3,6 +3,8 @@
 mod environment_appliance;
 #[path = "environment_body_residence.rs"]
 mod environment_body_residence;
+#[path = "environment_catalogue_body.rs"]
+mod environment_catalogue_body;
 #[path = "environment_catalogue_runtime.rs"]
 mod environment_catalogue_runtime;
 #[path = "environment_catalogue_source.rs"]
@@ -48,6 +50,12 @@ pub fn dispatch(arguments: &[String]) -> Option<Result<(), Box<dyn Error>>> {
 
 fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let root = crate::workspace::workspace_root()?;
+    if arguments == ["body-residence"] {
+        return environment_body_residence::runtime(&root);
+    }
+    if arguments == ["catalogue-body"] {
+        return environment_catalogue_body::prove(&root);
+    }
     if arguments == ["catalogue-runtime"] {
         return environment_catalogue_runtime::prove(&root);
     }

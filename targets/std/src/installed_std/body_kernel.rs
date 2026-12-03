@@ -65,6 +65,7 @@ pub(crate) struct BodyKernel<'a> {
     creche: Option<CrecheRoute>,
     native_source: Option<native_source::NativeSourceRoute<'a>>,
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
+    residences: residence::BodyResidences<'a>,
     scheduler: Box<InstalledScheduler>,
     fore: BodyForeRoute<'a>,
     activations: Vec<LoweredFragmentActivations>,
@@ -88,6 +89,7 @@ pub(crate) struct BodyKernel<'a> {
     todo_checkpoint_read: Option<crate::todo_checkpoint_read_call::TodoCheckpointReadHost>,
 }
 
+mod residence;
 mod result;
 pub(crate) use result::BodyKernelResult;
 
@@ -186,6 +188,7 @@ impl<'a> BodyKernel<'a> {
             None,
             None,
             None,
+            None,
         )
     }
 
@@ -214,6 +217,7 @@ impl<'a> BodyKernel<'a> {
             sources.as_ref(),
             #[cfg(target_os = "linux")]
             selected_file,
+            None,
             None,
             None,
         )
@@ -248,6 +252,7 @@ impl<'a> BodyKernel<'a> {
             sources.as_ref(),
             #[cfg(target_os = "linux")]
             selected_file,
+            None,
             None,
             None,
         )

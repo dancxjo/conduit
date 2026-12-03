@@ -62,6 +62,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -124,6 +126,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -189,6 +193,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -248,6 +254,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]
@@ -355,6 +363,8 @@ impl StdHost {
             todo_checkpoint_root: None,
             #[cfg(target_os = "linux")]
             selected_text_file: None,
+            #[cfg(target_os = "linux")]
+            body_residence: None,
             next_kernel_play_sequence: 0,
             next_kernel_sign_sequence: 0,
             #[cfg(unix)]

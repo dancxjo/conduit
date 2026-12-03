@@ -54,11 +54,30 @@ fn identities(map: &KernelIdentityMap) -> Result<usize, String> {
         add(&mut bytes, id.0.capacity())?;
     }
     for (_, _, binding) in &map.resources {
-        if binding.compute.is_some() || binding.content.is_some() || binding.protected.is_some() {
+        if binding.compute.is_some() || binding.protected.is_some() {
             return Err("IMAGE tick memory does not support external resource payloads".into());
         }
         add(&mut bytes, binding.pool_id.0.capacity())?;
         add(&mut bytes, binding.class_id.0.capacity())?;
+        if let Some(content) = &binding.content {
+            if binding.class_id.as_str() != conduit_std_offers::JSON_SNAPSHOT_ACCESS_CLASS
+                || content.contract.content_profile.as_str() != "text/json-utf8@1"
+                || content.contract.maximum_bytes > conduit_std_offers::JSON_SNAPSHOT_MAXIMUM_BYTES
+                || content.contract.generation_slots != 1
+                || content.contract.reader_leases != 1
+            {
+                return Err("IMAGE residence content shape unsupported".into());
+            }
+            for id in [
+                &content.contract.content_profile.0,
+                &content.owner_host.0,
+                &content.owner_boot.0,
+                &content.base_id.0,
+                &content.residence_profile.0,
+            ] {
+                add(&mut bytes, id.capacity())?;
+            }
+        }
     }
     for (_, _, id) in &map.resource_connections {
         add(&mut bytes, id.0.capacity())?;
@@ -70,6 +89,13 @@ pub(crate) use lifecycle::{lifecycle_bytes, result_bytes, wake_bytes};
 
 fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
     match driver {
+        InstalledBack::LocalExpression(back) => back
+            .qualified_retained_backing_bytes()
+            .ok_or("Body residence expression backing is unqualified".into()),
+        InstalledBack::DurableState(back) => back
+            .retained_backing_bytes()
+            .ok_or("State owned backing overflow".into()),
+        InstalledBack::JsonSnapshot(back) => Ok(back.prepared_heap_bytes()),
         InstalledBack::Tick(tick) => tick
             .retained_backing_bytes()
             .ok_or_else(|| "tick backing overflow".into()),
@@ -123,6 +149,12 @@ impl BodyKernel<'_> {
             return Err("IMAGE memory receipt supports direct tick only; provider/input/activation cases are unsupported".into());
         }
         let mut bytes = core::mem::size_of::<InstalledScheduler>();
+        add(
+            &mut bytes,
+            self.residences
+                .retained_backing_bytes()
+                .ok_or("Body residence owned backing overflow")?,
+        )?;
         add(
             &mut bytes,
             crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes(),

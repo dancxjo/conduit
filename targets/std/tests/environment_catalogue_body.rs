@@ -1,0 +1,31 @@
+#![cfg(target_os = "linux")]
+//! Actual application Sources through selected IMAGE, ordinary BodyKernel and
+//! real files/processes. Root grants/pools are CPU fixture admission; no chunk
+//! commit, resident recorder, producer ACK/retirement or release claim.
+#[path = "body_residence/allocation.rs"]
+mod allocation;
+#[path = "environment_catalogue_body/body.rs"]
+mod body;
+#[path = "../../../bodies/environment/make/tests/catalogue_checkpoint/catalogue.rs"]
+mod catalogue;
+#[path = "../../../bodies/environment/make/tests/catalogue_checkpoint/source.rs"]
+mod catalogue_source;
+#[path = "body_residence/host.rs"]
+mod host;
+// The imported generic runner also exposes a neutral input convenience which
+// this application does not use: its actual authored input is `catalog`.
+#[allow(dead_code)]
+#[path = "body_residence/execution.rs"]
+mod execution;
+// Reuse actual independent grant/local-binding fixtures, not a new protocol.
+#[path = "environment_catalogue_body/fixture.rs"]
+mod fixture;
+#[path = "environment_catalogue_body/reentry.rs"]
+mod reentry;
+#[path = "environment_catalogue_body/refusal.rs"]
+mod refusal;
+#[allow(dead_code)]
+#[path = "body_residence/residence.rs"]
+mod residence;
+#[path = "environment_catalogue_body/source.rs"]
+mod source;

@@ -108,6 +108,8 @@ impl StdHost {
             self.playback.as_ref(),
             None,
             None,
+            &[],
+            None,
         )?;
         kernel.require_supported_execution()?;
         let first = &request.plan.plots[0].plan;
@@ -126,6 +128,7 @@ impl StdHost {
             extra,
             layout.clock_identity_bytes,
             &memory,
+            conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE,
         )?;
         let execution = kernel.execution_state(None, None);
         Ok(PreparedDelegatedBody {

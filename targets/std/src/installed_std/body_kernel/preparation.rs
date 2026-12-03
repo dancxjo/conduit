@@ -16,6 +16,7 @@ impl<'a> BodyKernel<'a> {
         >,
         funding: Option<&funded::TickPreparationLayout>,
         native: Option<native_source::NativeBodySource<'a, '_>>,
+        residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {
         let mut fragments = Vec::with_capacity(partitions.len());
         for fragment in partitions.iter().map(|partition| {
@@ -28,18 +29,8 @@ impl<'a> BodyKernel<'a> {
         }) {
             fragments.push(fragment?);
         }
-        if fragments
-            .iter()
-            .flat_map(|fragment| &fragment.placements)
-            .any(|placement| {
-                [
-                    conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION,
-                    conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION,
-                ]
-                .contains(&placement.implementation_id.as_str())
-            })
-        {
-            return Err("Body partition JSON snapshots require an explicitly supplied residence; use the finite selected caller".into());
+        if residence.is_some_and(|context| context.selection.current_output_capacity == 0) {
+            return Err("Body Current lifetime capacity is zero".into());
         }
         // Activation coordinators belong to the whole sealed Plan. Bind each
         // entry to its exact local fragment before lowering ordinary nodes.
@@ -77,19 +68,20 @@ impl<'a> BodyKernel<'a> {
             .iter()
             .map(|partition| &partition.plan)
             .collect::<Vec<_>>();
+        let profile = if residence.is_some() {
+            super::super::preparation::state_storage_profile().with_body_state_residence()
+        } else {
+            FIXED_KERNEL_STORAGE_PROFILE
+        };
         let lowered = if let Some(funding) = funding {
             conduit_plan_lowering::fragment_set::lower_local_fragment_set_from_plans_with_limit(
                 &plans,
-                FIXED_KERNEL_STORAGE_PROFILE,
+                profile,
                 funded::bounds(),
                 funding.lowering_bytes,
             )
         } else {
-            lower_local_fragment_set_from_plans(
-                &plans,
-                FIXED_KERNEL_STORAGE_PROFILE,
-                funded::bounds(),
-            )
+            lower_local_fragment_set_from_plans(&plans, profile, funded::bounds())
         }
         .map_err(|error| format!("Body fragment lowering: {error:?}"))?;
         let fore = if let Some(queue) = live {
@@ -99,11 +91,12 @@ impl<'a> BodyKernel<'a> {
                 funding.is_none() || has_fore_output,
             )?
         } else {
-            BodyForeRoute::prepare(
+            BodyForeRoute::prepare_with_current(
                 &lowered.partitions,
                 fore_inputs,
                 sequential_fore,
                 has_fore_output,
+                residence.map(|context| context.selection.current_output_capacity),
             )?
         };
         let native_source = native_source::prepare(native, &fragments, &lowered.partitions)?;
@@ -118,6 +111,7 @@ impl<'a> BodyKernel<'a> {
                 && !typed_record_codec(&operation.contract_id)
                 && !image_text(&operation.contract_id)
                 && !text_state(&operation.contract_id)
+                && !residence::supports(operation)
                 && !data_text::is_file(&operation.contract_id)
                 && !input_semantic(&operation.contract_id)
                 && !todo_checkpoint(operation)
@@ -165,7 +159,18 @@ impl<'a> BodyKernel<'a> {
                 }) {
                     source.budget()
                 } else {
-                    ordinary = super::super::preparation::back_budget(placement)?;
+                    ordinary = if residence.is_some()
+                        && matches!(
+                            placement.implementation_id.as_str(),
+                            conduit_std_offers::STATE_VALUE_DURABLE_STD_IMPLEMENTATION
+                                | conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+                                | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
+                                | conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION
+                        ) {
+                        funded::residence::budget(placement)?
+                    } else {
+                        super::super::preparation::back_budget(placement)?
+                    };
                     &ordinary
                 };
                 items = items
@@ -218,6 +223,11 @@ impl<'a> BodyKernel<'a> {
             fragments.iter().zip(&lowered.partitions).enumerate()
         {
             for node in &part.nodes {
+                let placement = fragment
+                    .placements
+                    .iter()
+                    .find(|placement| placement.placement_id == node.placement_id)
+                    .ok_or("Body lowered placement is absent")?;
                 drivers[usize::from(node.node.0)] = if let Some(source) = native_source
                     .as_ref()
                     .filter(|source| source.node() == node.node)
@@ -241,6 +251,33 @@ impl<'a> BodyKernel<'a> {
                             .take()
                             .ok_or("installed Each owner was prepared twice")?,
                     ))
+                } else if residence.is_some()
+                    && placement.implementation_id.as_str()
+                        == conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION
+                {
+                    #[cfg(target_os = "linux")]
+                    {
+                        let owner = residence.ok_or("Body expression owner absent")?.owner;
+                        InstalledBack::LocalExpression(
+                            crate::flow_activation::PreparedLocalExpressionBack::prepare_qualified_against(
+                                placement,
+                                owner.software_for(placement).ok_or("Body expression offer witness absent")?,
+                                owner.configuration_for(placement).ok_or("Body expression Source witness absent")?,
+                            )?
+                        )
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        return Err("Body file profile requires Linux".into());
+                    }
+                } else if let Some(state) = part.states.iter().find(|state| state.node == node.node)
+                {
+                    residence::prepare_state(
+                        fragment,
+                        state,
+                        residence.ok_or("Body State requires explicit Root residence")?,
+                        &mut values,
+                    )?
                 } else {
                     super::super::preparation::prepare_ordinary_operation(
                         fragment,
@@ -368,6 +405,8 @@ impl<'a> BodyKernel<'a> {
             }
         }
         let scheduler = tables.install(drivers, values, signs)?;
+        let residences =
+            residence::BodyResidences::prepare(&fragments, &lowered.partitions, residence)?;
         Ok(Self {
             startup_outputs: Vec::new(),
             startup_receipts: Vec::new(),
@@ -378,6 +417,7 @@ impl<'a> BodyKernel<'a> {
             creche: None,
             face_contribution_routes: Vec::new(),
             native_source,
+            residences,
             scheduler,
             face_labels,
             input_origin: None,

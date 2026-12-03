@@ -1,0 +1,60 @@
+//! Use the actual recovered seed reference against the original immutable file,
+//! with a new Boot's independent read grant and an ordinarily planned read Back.
+use super::*;
+use conduit_core::*;
+use std::{path::Path, sync::Arc};
+
+pub fn read(root: &Path, previous: conduit_body::Body, recovered: BoundedResourceRef) {
+    let original = Arc::new(residence::selected_operation(
+        &root.join("snapshots"),
+        "boot/fresh-file-read",
+        recovered.clone(),
+        false,
+        false,
+    ));
+    let compiled = source::compile_readback(&recovered);
+    let (mut host, selected) =
+        host::initialize(&compiled, root, "boot/fresh-file-read", Some(original)).unwrap();
+    let selected = selected.unwrap();
+    let plan = body::plan(&compiled, host.advertisement(), Some(&selected));
+    let session = body::session(plan, Some(previous), 11, "readback");
+    let result = execution::run(
+        &mut host,
+        &session,
+        &root.join("state"),
+        Some(&selected),
+        &[conduit_std_host::ExternalForeInput {
+            front_port_id: "reference".into(),
+            track: ConnectionTrack::Payload,
+            bytes: recovered.encode().unwrap(),
+        }],
+        1,
+        2,
+        false,
+    );
+    let report = result.report.unwrap();
+    assert!(
+        !matches!(report.report().terminal, TerminalDisposition::Failed { .. }),
+        "{:?}",
+        report.report()
+    );
+    result.timer.assert_no_play_allocation();
+    assert_eq!(result.output.values.len(), 2);
+    let json = result
+        .output
+        .values
+        .iter()
+        .find(|value| value.front_port_id.as_str() == "json")
+        .unwrap();
+    assert_eq!(json.bytes.as_ref(), residence::JSON);
+    let current = result
+        .output
+        .values
+        .iter()
+        .find(|value| value.front_port_id.as_str() == "current")
+        .unwrap();
+    assert_eq!(
+        current.bytes.as_ref(),
+        execution::expected(&compiled, Some(&recovered))
+    );
+}
