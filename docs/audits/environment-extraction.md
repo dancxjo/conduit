@@ -1011,3 +1011,36 @@ strict owning-target lint. The two recording checks include the actual stored
 chunk readback/catalogue/law path and occupied-publication preservation. The
 existing first-Play allocation checks remain active; later non-IMAGE matching
 retains its stated measurement gap. Formatting passes.
+
+## Fresh-process stored-recording chain, in development
+
+A further CPU qualification connects the actual chunk/catalogue publications
+above to a fresh process and independently initialized Boot. The parent drops
+its prepared Hosts, Backs, Body and pending-generation values before starting
+the child. The child's selected read Play obtains the same Body's durable
+catalogue Current and its original immutable catalogue file. The file selection
+uses the parent's committed-reference witness; the independently recovered
+Current must equal it. Its reference Fore has no cord into the seed. The actual
+catalogue bytes supply the chunk reference
+for a second independently selected read; the original chunk bytes, context,
+quantities, timeout and gap are validated before rebuilding pending facts.
+Those facts must equal the parent's retained canonical assertion. The complete
+actual Current frame then feeds the ordinary authored matching Play on the same
+Body. Every original file remains unchanged through recovery and matching.
+
+The initial longer chain encountered the existing finite Body sign limit.
+The fixture now retains the actual workload transitions and complete terminal
+Wakes through the existing biography APIs. Before child preparation, it seals
+completed Wakes into digest-linked archive segments and synchronizes those
+segments with their active evidence in one atomic checkpoint. It reloads and
+validates that checkpoint before passing on the compacted Body. The child
+validates the archive chain and appends its genuine read/matching lifecycle
+in memory. This preserves the existing sign bound, Body identity and State
+identities; it neither discards history nor introduces an execution kernel.
+
+The focused parent and explicitly invoked child checks pass. This extends
+fresh-process CPU/file/Body evidence to the stored-recording chain; the original
+unchanged read-only Source recovery remains separately checked. Acquisition,
+original producer context, storage grants and membership remain fixtures.
+It does not implement an installed recorder ingress, authenticate a return,
+retire a producer generation or establish physical or accepted-release proof.

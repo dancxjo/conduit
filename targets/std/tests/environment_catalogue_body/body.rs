@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[allow(dead_code)]
 #[path = "../body_residence/body.rs"]
 mod shared;
-pub use shared::{abandon, retained, seed_identity, session};
+pub use shared::{abandon, retained, seed_identity, session, staged_body};
 pub fn plan(
     compiled: &Compiled,
     host: &HostAdvertisement,

@@ -17,7 +17,7 @@ impl BodyForeOutputAdapter for Output {
         Ok(())
     }
 }
-fn prepare(law: &Law, previous: Body, sequence: u64) -> (StdHost, BodyPlanningSession) {
+fn prepare(law: &Law, previous: Body, sequence: u64) -> (StdHost, BodyPlanningSession, Body) {
     let initial = StdHost::new_with_config(StdHostConfig {
         host_id: "host/catalogue-match-fixture".into(),
         boot_id: format!("boot/catalogue-match-fixture/{sequence}").into(),
@@ -80,12 +80,23 @@ fn prepare(law: &Law, previous: Body, sequence: u64) -> (StdHost, BodyPlanningSe
     .unwrap();
     assert!(verify_plan(&plan));
     assert!(plan.fragments[0].states.is_empty());
+    let staged = body::staged_body(&plan, Some(previous.clone()), sequence, "catalogue-match");
     let session = body::session(plan, Some(previous), sequence, "catalogue-match");
-    (host, session)
+    assert!(session.body().events.starts_with(&staged.events));
+    (host, session, staged)
 }
 pub(crate) fn run(law: &Law, previous: Body, sequence: u64, candidate: Vec<u8>) -> (Body, Vec<u8>) {
+    let (body, output, _, _) = run_recorded(law, previous, sequence, candidate);
+    (body, output)
+}
+pub(crate) fn run_recorded(
+    law: &Law,
+    previous: Body,
+    sequence: u64,
+    candidate: Vec<u8>,
+) -> (Body, Vec<u8>, Body, conduit_body::Wake) {
     let expected_body = previous.body_id.clone();
-    let (mut host, mut session) = prepare(law, previous, sequence);
+    let (mut host, mut session, staged) = prepare(law, previous, sequence);
     assert_eq!(session.body().body_id, expected_body);
     let wake = session.wake().clone();
     let plan = session.current_plan().clone();
@@ -146,5 +157,10 @@ pub(crate) fn run(law: &Law, previous: Body, sequence: u64, candidate: Vec<u8>) 
     let retained = session.body().clone();
     assert_eq!(retained.body_id, expected_body);
     assert_eq!(output.0.len(), 1);
-    (retained, output.0[0].bytes.as_ref().to_vec())
+    (
+        retained,
+        output.0[0].bytes.as_ref().to_vec(),
+        staged,
+        session.wake().clone(),
+    )
 }
