@@ -7,12 +7,14 @@ publish = false
 [features]
 default = []
 recording = []
+recording-publication = ["recording", "dep:conduit-kernel", "dep:conduit-resource-snapshot", "conduit-resource-snapshot/kernel-step"]
 reported-generation = ["recording"]
 quantity-history = ["recording", "dep:conduit-data"]
 kernel-step = ["dep:conduit-kernel"]
 source-capture = ["dep:conduit-pulse-capture"]
 
 [dependencies]
+conduit-resource-snapshot = { path = "../../io/resource-snapshot", default-features = false, optional = true }
 conduit-data = { path = "../../../semantics/data", default-features = false, optional = true }
 conduit-core = { path = "../../../architecture/core" }
 conduit-plot = { path = "../../../architecture/plot" }
@@ -22,3 +24,19 @@ conduit-pulse-capture = { path = "../../io/pulse-capture", default-features = fa
 [build-dependencies]
 conduit-core = { path = "../../../architecture/core" }
 conduit-plot = { path = "../../../architecture/plot" }
+
+[dev-dependencies]
+conduit-kernel = { path = "../../../architecture/kernel", features = ["alloc", "step-test-support"] }
+serde_json = "1"
+
+[[test]]
+name = "recording_chunks"
+required-features = ["recording"]
+
+[[test]]
+name = "recording_recovery"
+required-features = ["recording"]
+
+[[test]]
+name = "recording_publication"
+required-features = ["recording-publication"]
