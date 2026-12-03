@@ -1049,5 +1049,7 @@ Current-source `cargo xtask prove environment catalogue-body` passes all nine
 regular checks and both explicitly invoked fresh-process helpers, followed by
 strict owning-target lint. The two child helpers remain ignored in the parent
 census because their parents supply the required process inputs. Formatting and
-the evidence-retention guard pass. The shared Body-residence qualification is
-run separately for the preparation-helper extraction used by this fixture.
+the evidence-retention guard pass. The separate shared Body-residence gate
+also passes its nine regular execution checks and explicit recovery child,
+six initialization/directory checks, and four existing Text publication/read
+checks for the preparation-helper extraction used by this fixture.
