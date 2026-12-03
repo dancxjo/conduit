@@ -8,8 +8,6 @@ mod canonical_storage;
 pub mod construction;
 #[cfg(feature = "display-mask")]
 pub mod display_mask;
-#[cfg(feature = "member-receipts")]
-pub mod member_receipts;
 pub mod publication;
 #[cfg(feature = "face-projection")]
 pub mod publication_face_custody;
