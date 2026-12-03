@@ -209,7 +209,20 @@ fn prepare_runtime_with_composition(
             "selected IMAGE cannot preserve unrelated selected equipment or scoped scans".into(),
         );
     }
+    #[cfg(target_os = "linux")]
+    let mut residence = None;
+    let residence_selected = installation
+        .selected_host_configuration
+        .as_ref()
+        .is_some_and(|selection| selection.has_residence_source());
     let mut host = trace.run(Phase::HostConstruction, || {
+        #[cfg(target_os = "linux")]
+        if residence_selected {
+            let selection = installation.selected_host_configuration.as_ref().unwrap();
+            let (host, selected) = selection.initialize_residence(config, state_dir)?;
+            residence = Some(selected);
+            return Ok(host);
+        }
         Ok(if image_selected {
             installation
                 .selected_host_configuration
@@ -290,10 +303,17 @@ fn prepare_runtime_with_composition(
         )
         .with_selected_speech_equipment(selected_equipment))
     })?;
+    #[cfg(target_os = "linux")]
+    {
+        runtime = runtime.with_residence(residence);
+    }
     // Cold reviewed inventory and compiled contracts belong to preparation,
     // before clients can spend their finite control budget on an interaction.
     trace.run(Phase::Catalogs, crate::plot_source::standard_catalogs)?;
-    if installation.body_state.is_none() && installation.joined_body_state.is_none() {
+    if !residence_selected
+        && installation.body_state.is_none()
+        && installation.joined_body_state.is_none()
+    {
         trace.run(Phase::BirthEncounter, || {
             runtime.prepare_birth_encounter(state_dir)
         })?;
