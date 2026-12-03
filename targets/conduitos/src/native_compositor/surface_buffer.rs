@@ -131,6 +131,30 @@ impl PixelTarget for SurfaceBuffer {
         self.format
     }
 
+    fn write_span(&mut self, x: u32, y: u32, pixels: &[u32]) -> Result<(), DisplayError> {
+        // Empty spans retain the PixelTarget contract even at unused coordinates.
+        if pixels.is_empty() {
+            return Ok(());
+        }
+        let count = u32::try_from(pixels.len()).map_err(|_| DisplayError::InvalidExtent)?;
+        if y >= self.format.height
+            || x.checked_add(count)
+                .is_none_or(|end| end > self.format.width)
+        {
+            return Err(DisplayError::InvalidExtent);
+        }
+        let start = usize::try_from(u64::from(y) * u64::from(self.format.width) + u64::from(x))
+            .map_err(|_| DisplayError::InvalidExtent)?;
+        let end = start
+            .checked_add(pixels.len())
+            .ok_or(DisplayError::InvalidExtent)?;
+        self.pixels
+            .get_mut(start..end)
+            .ok_or(DisplayError::BufferTooSmall)?
+            .copy_from_slice(pixels);
+        Ok(())
+    }
+
     fn write_pixel(&mut self, x: u32, y: u32, pixel: u32) -> Result<(), DisplayError> {
         if x >= self.format.width || y >= self.format.height {
             return Err(DisplayError::InvalidExtent);
@@ -179,5 +203,48 @@ mod retained_tests {
             Err(DisplayError::InvalidExtent)
         );
         assert_eq!(surface.read_pixel(0, 1), Ok(0x123456));
+    }
+
+    #[test]
+    fn spans_match_scalar_pixels_at_full_rows_and_the_final_pixel() {
+        let mut actual = SurfaceBuffer::new(5, 3).unwrap();
+        let mut expected = SurfaceBuffer::new(5, 3).unwrap();
+        for (x, y, pixels) in [
+            (0, 0, &[1, 2, 3, 4, 5][..]),
+            (1, 1, &[0x123456, 0xff00aa, 0x00aabb][..]),
+            (4, 2, &[0xabcdef][..]),
+        ] {
+            actual.write_span(x, y, pixels).unwrap();
+            for (offset, &pixel) in pixels.iter().enumerate() {
+                expected.write_pixel(x + offset as u32, y, pixel).unwrap();
+            }
+        }
+        assert_eq!(actual.pixels, expected.pixels);
+    }
+
+    #[test]
+    fn invalid_spans_cannot_cross_rows_or_partially_mutate_the_surface() {
+        let mut surface = SurfaceBuffer::new(3, 2).unwrap();
+        surface.write_span(0, 1, &[7, 8, 9]).unwrap();
+        let before = surface.pixels.clone();
+        for (x, y, pixels) in [
+            (2, 0, &[1, 2][..]),
+            (3, 0, &[1][..]),
+            (0, 2, &[1][..]),
+            (u32::MAX, 0, &[1][..]),
+        ] {
+            assert_eq!(
+                surface.write_span(x, y, pixels),
+                Err(DisplayError::InvalidExtent)
+            );
+            assert_eq!(surface.pixels, before);
+        }
+        surface.write_span(u32::MAX, u32::MAX, &[]).unwrap();
+        assert_eq!(surface.pixels, before);
+        surface.pixels.truncate(4);
+        assert_eq!(
+            surface.write_span(1, 1, &[1]),
+            Err(DisplayError::BufferTooSmall)
+        );
     }
 }

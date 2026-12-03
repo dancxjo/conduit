@@ -131,10 +131,12 @@ fn stitched_paths_text_and_coverage_match_cropped_complete_pages_in_both_directi
 #[test]
 fn translated_spans_clip_once_and_keep_source_and_destination_bounds_distinct() {
     let mut target = SurfaceBuffer::new(5, 2).unwrap();
+    let format = target.format();
     {
         let mut view = TranslatedTarget {
             target: &mut target,
             offset: -2,
+            format,
         };
         view.write_span(0, 1, &[1, 2, 3, 4, 5]).unwrap();
         assert_eq!(view.read_pixel(2, 1), Ok(3));
@@ -262,4 +264,49 @@ fn image_to_text_seam_matches_independent_complete_image_sampling_in_both_direct
             }
         }
     }
+}
+
+#[test]
+fn translated_pixel_reads_and_writes_reuse_one_validated_target_format() {
+    struct CountingFormat {
+        pixels: SurfaceBuffer,
+        reads: core::cell::Cell<usize>,
+    }
+    impl PixelTarget for CountingFormat {
+        fn format(&self) -> DisplayFormat {
+            self.reads.set(self.reads.get() + 1);
+            self.pixels.format()
+        }
+        fn write_pixel(&mut self, x: u32, y: u32, pixel: u32) -> Result<(), DisplayError> {
+            self.pixels.write_pixel(x, y, pixel)
+        }
+        fn write_span(&mut self, x: u32, y: u32, pixels: &[u32]) -> Result<(), DisplayError> {
+            self.pixels.write_span(x, y, pixels)
+        }
+    }
+    impl RetainedPixelTarget for CountingFormat {
+        fn read_pixel(&self, x: u32, y: u32) -> Result<u32, DisplayError> {
+            self.pixels.read_pixel(x, y)
+        }
+    }
+    let mut target = CountingFormat {
+        pixels: SurfaceBuffer::new(5, 2).unwrap(),
+        reads: core::cell::Cell::new(0),
+    };
+    let format = target.format().validate().unwrap();
+    {
+        let mut view = TranslatedTarget {
+            target: &mut target,
+            offset: 1,
+            format,
+        };
+        assert_eq!(view.format(), format);
+        view.write_pixel(0, 1, 0x123456).unwrap();
+        assert_eq!(view.read_pixel(0, 1), Ok(0x123456));
+        view.write_span(0, 0, &[11, 12, 13, 14, 15]).unwrap();
+        view.write_pixel(4, 0, 99).unwrap();
+        assert_eq!(view.read_pixel(4, 0), Ok(0));
+    }
+    assert_eq!(target.reads.get(), 1);
+    assert_eq!(&target.pixels.pixels[..5], &[0, 11, 12, 13, 14]);
 }

@@ -60,6 +60,7 @@ impl PageRaster<'_> {
         let mut translated = TranslatedTarget {
             target: &mut *self.target,
             offset: self.offset,
+            format,
         };
         #[cfg(feature = "native-compositor-core")]
         {
@@ -177,10 +178,13 @@ fn clip(
 struct TranslatedTarget<'a> {
     target: &'a mut dyn RetainedPixelTarget,
     offset: i16,
+    // Validated once for the exclusive page borrow. Its dimensions cannot
+    // change while this wrapper owns the target; pixel operations reuse them.
+    format: DisplayFormat,
 }
 impl TranslatedTarget<'_> {
     fn destination(&self, x: u32, y: u32) -> Result<Option<u32>, DisplayError> {
-        let format = self.target.format();
+        let format = self.format;
         if x >= format.width || y >= format.height {
             return Err(DisplayError::InvalidExtent);
         }
@@ -192,7 +196,7 @@ impl TranslatedTarget<'_> {
 }
 impl PixelTarget for TranslatedTarget<'_> {
     fn format(&self) -> DisplayFormat {
-        self.target.format()
+        self.format
     }
     fn write_pixel(&mut self, x: u32, y: u32, pixel: u32) -> Result<(), DisplayError> {
         if let Some(x) = self.destination(x, y)? {
@@ -204,7 +208,7 @@ impl PixelTarget for TranslatedTarget<'_> {
         if pixels.is_empty() {
             return Ok(());
         }
-        let format = self.target.format();
+        let format = self.format;
         let count = u32::try_from(pixels.len()).map_err(|_| DisplayError::InvalidExtent)?;
         if y >= format.height || x.checked_add(count).is_none_or(|end| end > format.width) {
             return Err(DisplayError::InvalidExtent);
