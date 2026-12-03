@@ -310,7 +310,6 @@ dependencies = [
  "conduit-planner",
  "conduit-plot",
  "conduit-pulse-capture",
- "conduit-resource-snapshot",
  "conduit-semantic-catalog",
  "conduit-time",
  "conduit-tm1637-protocol",
@@ -479,14 +478,6 @@ version = "0.1.0"
 dependencies = [
  "conduit-core",
  "conduit-plot",
-]
-
-[[package]]
-name = "conduit-resource-snapshot"
-version = "0.1.0"
-dependencies = [
- "conduit-core",
- "conduit-kernel",
 ]
 
 [[package]]
