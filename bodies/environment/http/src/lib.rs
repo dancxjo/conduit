@@ -1,83 +1,43 @@
 #![no_std]
 //! A prepared semantic Face and its bounded HTTP Mask; no second sampler.
 extern crate alloc;
-use alloc::boxed::Box;
+#[cfg(test)]
 use conduit_environment_face::PreparedObservationFace;
+#[cfg(test)]
 use conduit_face::FaceBasis;
-use core::cell::RefCell;
+use core::cell::Cell;
 use critical_section::Mutex;
+pub mod exchange;
 mod mask;
+mod publication;
 pub use mask::{face_response, HttpShowTime, PreparedHttpShow};
+pub use publication::{HttpPublication, HttpPublicationRefusal};
 pub mod show_mailbox;
-struct Publication {
-    face: PreparedObservationFace,
-    ap_ready: bool,
-}
-static PUBLICATION: Mutex<RefCell<Option<Box<Publication>>>> = Mutex::new(RefCell::new(None));
-/// Admit the publication grammar and all recurring storage before Play seals.
-#[inline(never)]
-pub fn initialize(basis: FaceBasis) {
-    let face = PreparedObservationFace::prepare(basis, 4096, 30000).unwrap();
-    critical_section::with(|cs| {
-        let mut slot = PUBLICATION.borrow(cs).borrow_mut();
-        assert!(slot.is_none());
-        *slot = Some(Box::new(Publication {
-            face,
-            ap_ready: false,
-        }));
-    });
-}
+/// Static inert Show storage; the producer handle remains with the actual kernel.
+pub static HTTP_SHOW: show_mailbox::HttpShowMailbox = show_mailbox::HttpShowMailbox::new();
+static AP_READY: Mutex<Cell<bool>> = Mutex::new(Cell::new(false));
 pub fn set_ap_ready() {
-    critical_section::with(|cs| {
-        PUBLICATION
-            .borrow(cs)
-            .borrow_mut()
-            .as_deref_mut()
-            .unwrap()
-            .ap_ready = true
-    });
+    critical_section::with(|cs| AP_READY.borrow(cs).set(true));
 }
-/// Retire service readiness without changing the retained measurement or Face.
 pub fn set_ap_unavailable() {
-    critical_section::with(|cs| {
-        if let Some(publication) = PUBLICATION.borrow(cs).borrow_mut().as_deref_mut() {
-            publication.ap_ready = false;
-        }
-    });
+    critical_section::with(|cs| AP_READY.borrow(cs).set(false));
 }
 pub fn ap_ready() -> bool {
-    critical_section::with(|cs| {
-        PUBLICATION
-            .borrow(cs)
-            .borrow()
-            .as_deref()
-            .is_some_and(|p| p.ap_ready)
-    })
+    critical_section::with(|cs| AP_READY.borrow(cs).get())
 }
-pub fn response(now: u64, json: bool) -> heapless::String<2048> {
-    critical_section::with(|cs| {
-        let mut slot = PUBLICATION.borrow(cs).borrow_mut();
-        let publication = slot.as_deref_mut().unwrap();
-        let ready = publication.ap_ready;
-        let face = publication
-            .face
-            .at(now)
-            .expect("monotonic publication clock");
-        mask::response(face, ready, now, json)
-    })
+/// Reading never mutates the Face, its clock or its lease. Absence/expiry is
+/// distinct from a custody refusal, which the network caller must retire on.
+pub fn response(
+    now: u64,
+    json: bool,
+) -> Result<Option<heapless::String<2048>>, show_mailbox::HttpShowRefusal> {
+    HTTP_SHOW.response(ap_ready(), now, json)
 }
-
-pub fn publish(index: usize, bytes: &[u8], now: u64) {
-    critical_section::with(|cs| {
-        PUBLICATION
-            .borrow(cs)
-            .borrow_mut()
-            .as_deref_mut()
-            .unwrap()
-            .face
-            .publish_result(index, bytes, now)
-            .expect("admitted observation publication");
-    });
+pub fn unavailable_response() -> heapless::String<2048> {
+    heapless::String::try_from(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
+    .expect("fixed bounded response")
 }
 
 #[cfg(test)]
@@ -85,3 +45,6 @@ pub fn publish(index: usize, bytes: &[u8], now: u64) {
 extern crate std;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod publication_tests;

@@ -741,3 +741,42 @@ physical producer custody/wiring, compiler/MCU stack integration and retirement
 of legacy consumers remain separate unfinished acceptance. None of these
 proposed proof entrances grants producer authority or establishes stable release
 acceptance.
+
+## Actual HTTP firmware caller, in development
+
+The RP2040 `http-ap` diagnostic now keeps its prepared environmental Face with
+the kernel-side publisher and gives HTTP readers immutable Shows through the
+existing shared ShowMailbox. The former global mutable `PUBLICATION` is removed.
+AP readiness remains separate service state; it grants no presentation custody.
+
+Preparation admits one warming Show, one per bounded observation and at most one
+freshness transition per observation: `2 * maximum_samples + 1` publications.
+The Root supplies a separate finite custody deadline derived from the diagnostic's
+sample count and period plus its existing freshness allowance. Producer clock
+polling advances semantic freshness through the existing wait machinery. Stale
+Shows retain the original values and provenance within custody; expiry returns
+HTTP 503 instead of relabeling absent custody as stale data. An unchanged Face
+revision neither consumes a new publication slot nor renews a lease.
+
+Kernel completion drops its publisher. Radio/service failure withdraws through
+its retained control. HTTP preserves a custody refusal across the existing
+bounded socket close/reset/flush sequence, then terminates the service so that
+withdrawal runs. Ordinary client failures and timeouts permit socket reuse only
+after confirmed retirement. A request cannot mutate the upstream Face or choose
+another publication owner.
+
+The current CPU qualification passes all ten application HTTP tests and three
+shared custody tests. The recurring caller measurement includes result decoding,
+Face sealing, Show preparation, publication and rendering and observes zero
+allocation attempts. This is finite diagnostic caller qualification, not a
+resident product service, physical AP request/radio-failure evidence, general
+retired-worker confinement, recorder acceptance or stable-release acceptance.
+
+The complete `cargo xtask prove environment http` qualification, including strict
+focused lint and shared custody doctests, passes. `cargo xtask prove environment
+http-target` checks the no_std embedded library, and `cargo xtask prove dht11
+build-http` builds the actual RP2040 caller and diagnostic ELF/UF2. Both pass;
+no board was opened or flashed. Formatting, standalone lock preflight and the
+evidence-retention guard pass. Reduced Face-feature builds retain their existing
+unused-import warning, and the firmware build reports the dependency's existing
+`proc-macro-error2` future-compatibility warning; neither is a new source failure.
