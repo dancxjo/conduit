@@ -66,6 +66,8 @@ pub(crate) fn serve_owner(
             root: root.to_path_buf(),
             running: worker.map(OwnedRunWorker::General),
         },
+        #[cfg(target_os = "linux")]
+        residence: None,
         body_renewal: None,
         birth: None,
         birth_root: Some(root.to_path_buf()),
