@@ -741,3 +741,39 @@ physical producer custody/wiring, compiler/MCU stack integration and retirement
 of legacy consumers remain separate unfinished acceptance. None of these
 proposed proof entrances grants producer authority or establishes stable release
 acceptance.
+
+## DHT recording publication domain, in development
+
+The DHT-specific recording validator and its snapshot publication Back move
+unchanged from the environmental runtime into the opt-in
+`conduit-dht11-observation/recording-publication` feature. The adapter still uses
+SnapshotPublicationBack and its exact process-local SnapshotCommitObserver;
+there is no new store, scheduler, grant, receipt or producer acknowledgement.
+The existing wire profile and content bytes remain unchanged. Default DHT
+features stay empty, and pure codec users can select `recording` alone.
+
+All current codec and publication consumers use the shared domain modules
+directly. The environmental runtime's forwarding module is removed, and History
+no longer depends on that runtime. The fifteen codec/recovery/publication tests
+move with their implementation, preserving their bodies and allocation checks.
+The supported `recording` and `history-commit` proof entrances follow those
+owning targets and retain the original kernel/file/committed-History checks.
+
+This cuts an application dependency; it does not qualify authenticated producer
+acceptance/retirement, the separate preserved MCU draft caller, installed
+recording or physical persistence.
+
+Fresh qualification passes `cargo xtask prove environment history-commit`:
+all fifteen moved recording checks run from the DHT package, optional publication
+builds for Thumb/WASM, strict owning lint passes, and the existing real-file and
+committed-History tests pass with direct shared imports. Kernel step-test helpers
+are declared explicitly in the DHT and History dev-dependencies; neither package
+relies on the removed runtime dependency to supply its fixtures. The normal
+History dependency graph contains the shared DHT/snapshot layers and no
+environmental runtime.
+
+`cargo xtask prove environment history-target` and the surviving `appliance`
+qualification pass, as do formatting, standalone lock preflight and evidence
+retention. The lock changes add/remove local dependency edges and introduce no
+new package versions. These are development-source/CPU/portable-build results;
+Candidate, merged Integration and installed/physical acceptance remain distinct.
