@@ -1,7 +1,9 @@
-//! Adapted from runtime/tests/recording_publication.rs. Numeric routes, capacities
+//! Adapted from the shared DHT recording_publication test target. Numeric routes, capacities
 //! and request bindings are CPU fixtures; scheduling and commit are production.
+use conduit_dht11_observation::recording_publication::{
+    RecordingCommitObserver, RecordingSnapshotBack,
+};
 use conduit_environment_history::{CommittedHistoryRefusal, PreparedCommittedHistoryFace};
-use conduit_environment_runtime::recording::{RecordingCommitObserver, RecordingSnapshotBack};
 use conduit_kernel::{self as k, scheduler::*, ValueStorage};
 use conduit_linux_snapshot_store::FileSnapshotRefusal;
 use std::{cell::Cell, rc::Rc};

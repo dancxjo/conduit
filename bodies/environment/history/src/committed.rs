@@ -1,10 +1,9 @@
 //! Exact local publication commit -> historical Face. This does not run storage.
 use crate::{HistoryFaceRefusal, PreparedHistoryFace, HISTORY_SUBJECT};
 use conduit_core::{BoundedResourceRef, ResourceReferenceRefusal};
+use conduit_dht11_observation::recording::{RecordingContext, RecoveredHistory};
+use conduit_dht11_observation::recording_publication::RecordingCommitObserver;
 use conduit_dht11_observation::ObservationContract;
-use conduit_environment_runtime::recording::{
-    RecordingCommitObserver, RecordingContext, RecoveredHistory,
-};
 use conduit_face::{FaceContributionBasis, FaceFragment, FaceProperty, FacePropertyValue as V};
 
 /// One admitted view of at most 4096 samples in the existing 64-sample chunks.
