@@ -12,6 +12,7 @@ enum Target {
 pub(super) struct PendingGesture {
     target: Option<Target>,
     swipe: bool,
+    offset: i16,
     x: i16,
     y: i16,
     show: [u8; 32],
@@ -19,6 +20,21 @@ pub(super) struct PendingGesture {
 }
 
 impl NativeFaceScene {
+    /// Local presentation offset; never changes the semantic Face or Show.
+    pub fn page_drag_offset(&self) -> i16 {
+        self.input
+            .pointer
+            .as_ref()
+            .map_or(0, |gesture| gesture.offset)
+    }
+
+    pub(crate) fn page_drag_bounds(&self) -> LayoutRect {
+        LayoutRect {
+            x: self.page_drag_offset(),
+            ..self.screen
+        }
+    }
+
     pub(crate) fn pressed_control(&self) -> Option<FaceControl> {
         self.input
             .pointer
@@ -80,6 +96,7 @@ impl NativeFaceScene {
             self.input.pointer = (target.is_some() || swipe).then_some(PendingGesture {
                 target,
                 swipe,
+                offset: 0,
                 x,
                 y,
                 show: Sha256::digest(show.show_id.as_str().as_bytes()).into(),
@@ -104,15 +121,31 @@ impl NativeFaceScene {
         let dy = y.abs_diff(tap.y);
         let lost_target =
             tap.target.is_some() && (target != tap.target || dx.unsigned_abs() > 8 || dy > 8);
+        let controls = self.page_controls()?;
         let tap = self.input.pointer.as_mut().unwrap();
+        let previous_offset = tap.offset;
         if lost_target {
             tap.target = None;
         }
         if dy > 24 {
             tap.swipe = false;
         }
+        tap.offset = if tap.swipe && dx.unsigned_abs() > 8 {
+            let available = controls.is_some_and(|controls| {
+                if dx < 0 {
+                    controls.can_next
+                } else {
+                    controls.can_previous
+                }
+            });
+            let travel = if available { dx } else { dx / 4 };
+            let limit = i32::from(self.screen.width.saturating_sub(1)).min(i32::from(i16::MAX));
+            travel.clamp(-limit, limit) as i16
+        } else {
+            0
+        };
         if pressed {
-            return Ok(if lost_target {
+            return Ok(if lost_target || previous_offset != tap.offset {
                 FaceSceneInput::Changed
             } else {
                 FaceSceneInput::Unchanged
@@ -125,17 +158,19 @@ impl NativeFaceScene {
         {
             let before = self.page;
             self.turn_page(dx < 0);
-            return Ok(if self.page != before {
-                FaceSceneInput::Changed
-            } else {
-                FaceSceneInput::Unchanged
-            });
+            return Ok(
+                if self.page != before || tap.offset != 0 || previous_offset != 0 {
+                    FaceSceneInput::Changed
+                } else {
+                    FaceSceneInput::Unchanged
+                },
+            );
         }
         if tap.target.is_some() {
             // Only a completed tap enters the existing semantic input path.
             self.pointer(x, y, show, sequence)
         } else {
-            Ok(if lost_target {
+            Ok(if lost_target || tap.offset != 0 || previous_offset != 0 {
                 FaceSceneInput::Changed
             } else {
                 FaceSceneInput::Unchanged

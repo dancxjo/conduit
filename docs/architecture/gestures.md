@@ -178,3 +178,14 @@ not during editing, a local notice, or diagram reading. Input loss, changed
 Show/view and competing keyboard input cancel the pending gesture; held samples
 cannot rearm it. No timer, velocity estimator, history buffer or extra rendering
 budget is introduced. The existing footer and keyboard routes remain available.
+
+Once horizontal travel exceeds the eight-pixel tap slop, the current page follows
+held samples in display coordinates. An unavailable direction moves at one
+quarter distance to signal the endpoint. Placement reuses the same admitted
+compositor surface at unchanged dimensions; no adjacent-page buffer is prepared.
+The uncovered region shows the compositor background. Release either commits
+one page turn or restores the original placement immediately; there is no
+velocity-based completion or timed settling animation. Vertical disqualification
+and cancellation also restore placement. A displaced local drag retains its
+original press basis across uncovered pixels only while the focused exact Show
+remains acknowledged; it cannot acquire a new tap or semantic action there.
