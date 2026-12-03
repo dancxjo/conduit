@@ -9,8 +9,11 @@ use crate::{
 use alloc::vec::Vec;
 use conduit_conduitos_mask_offer::{Adapter, NativeMaskStorageProfile, prepare_stage};
 use conduit_core::{HostBaseId, HostId};
-use conduit_environment_history::{HISTORY_SUBJECT, HistoryGraph};
-use conduit_face::{Face, FaceBasis, LayoutRect, ManifestationLifecycle};
+use conduit_environment_history::{HISTORY_SUBJECT, HistoryFaceWindow};
+use conduit_face::{
+    Face, FaceBasis, GraphicsCommandKind, GraphicsPaintRole, GraphicsScene, LayoutRect,
+    ManifestationLifecycle, PreparedQuantitySeries,
+};
 
 mod common {
     use alloc::string::String;
@@ -70,7 +73,9 @@ fn history_face(revision: u64) -> Face {
             (4, 11000, true),
         ]))
         .unwrap();
-    let fragment = history.contribution(common::basis()).unwrap();
+    let fragment = history
+        .series_contribution(common::basis(), HistoryFaceWindow::complete_chunk())
+        .unwrap();
     Face::new_with_semantics(
         revision,
         FaceBasis {
@@ -142,13 +147,53 @@ fn fixture(revision: u64) -> (Face, PreparedNativeMaskPlay, NativeCompositor) {
         .unwrap();
     (face, pending, compositor)
 }
+fn dots(scene: &GraphicsScene) -> Vec<LayoutRect> {
+    scene
+        .commands()
+        .iter()
+        .filter(|c| {
+            c.kind == GraphicsCommandKind::Rect
+                && c.paint == GraphicsPaintRole::Accent
+                && c.bounds.width == 3
+                && c.bounds.height == 3
+        })
+        .map(|c| c.bounds)
+        .collect()
+}
+fn shared_scene(face: &Face, channel: usize) -> (GraphicsScene, usize) {
+    let mut renderer = crate::native_face_scene::NativeFaceScene::prepare(
+        face.clone(),
+        WIDTH as u16,
+        HEIGHT as u16,
+    )
+    .unwrap();
+    let mut seen = 0;
+    for _ in 0..renderer.pages() {
+        let frame = renderer.frame().unwrap();
+        assert_eq!(frame.face_id, &face.identity);
+        assert_eq!(frame.revision, face.revision);
+        let count = dots(&frame.scene).len() / 2;
+        if channel < seen + count {
+            return (frame.scene, (channel - seen) * 2);
+        }
+        seen += count;
+        renderer.turn_page(true);
+    }
+    panic!("ordinary native pages did not contain the shared two-point history plot");
+}
 fn stage(
     pending: &PreparedNativeMaskPlay,
     compositor: &mut NativeCompositor,
 ) -> CompositionReceipt {
+    stage_channel(pending, compositor, 0)
+}
+fn stage_channel(
+    pending: &PreparedNativeMaskPlay,
+    compositor: &mut NativeCompositor,
+    channel: usize,
+) -> CompositionReceipt {
     let request = pending.renderer_request();
-    let graph = HistoryGraph::prepare(request.face(), HISTORY_SUBJECT).unwrap();
-    let scene = graph.native_scene().unwrap();
+    let (scene, _) = shared_scene(request.face(), channel);
     compositor
         .update_pending_mask_surface(
             request.face(),
@@ -161,13 +206,18 @@ fn stage(
 }
 #[test]
 fn history_dots_reach_retained_pixels_before_exact_native_show_kernel_completion() {
+    for channel in 0..2 {
+        history_channel_reaches_retained_pixels(channel);
+    }
+}
+fn history_channel_reaches_retained_pixels(channel: usize) {
     let (face, pending, mut compositor) = fixture(1);
     let original = face.clone();
     assert_eq!(
         pending.renderer_request().prepared_show().show.lifecycle,
         ManifestationLifecycle::Prepared
     );
-    let staged = stage(&pending, &mut compositor);
+    let staged = stage_channel(&pending, &mut compositor, channel);
     assert!(
         compositor
             .scanout_acknowledgement(&staged, face.revision)
@@ -178,32 +228,47 @@ fn history_dots_reach_retained_pixels_before_exact_native_show_kernel_completion
             .focus_surface("surface/native-history-cpu-fixture")
             .is_err()
     );
-    let graph = HistoryGraph::prepare(&face, HISTORY_SUBJECT).unwrap();
+    let field = ["temperature", "relative-humidity"][channel];
+    let series = PreparedQuantitySeries::prepare(
+        &face,
+        &alloc::format!("environment-history/series/{field}"),
+        64,
+    )
+    .unwrap();
+    let expected = ["19.8°C", "59%"][channel];
+    assert_eq!(
+        series.samples()[0].value,
+        Some(conduit_core::Quantity::parse_plot_literal(expected).unwrap())
+    );
+    assert_eq!(series.samples()[1].value, None);
+    assert_eq!(series.samples()[2].gap_before, Some((3, 3)));
+    let (scene, offset) = shared_scene(&face, channel);
+    let points = dots(&scene);
+    assert!((2..=4).contains(&points.len()));
+    assert_eq!(points.len() % 2, 0);
     let mut pixels = OwnedPixels::prepare(false);
     let frame = compositor.compose_frame(&mut pixels).unwrap();
     assert_eq!(pixels.writes, WIDTH * HEIGHT);
     assert_eq!(frame.pixels_written, WIDTH * HEIGHT);
     assert_eq!(frame.surfaces_composed, 1);
-    let first = &graph.samples()[0];
-    let failed = &graph.samples()[1];
-    let last = &graph.samples()[2];
-    let y = graph.y(first.temperature_milli_c().unwrap(), false) + 1;
-    let point = pixels.at(graph.x(first) + 1, y);
-    let blank = pixels.at(graph.x(failed) + 1, y);
+    let first = points[offset];
+    let last = points[offset + 1];
+    assert!(last.x > first.x);
+    assert_eq!(last.y, first.y);
+    let y = first.y as u16 + 1;
+    let point = pixels.at(first.x as u16 + 1, y);
+    let failed_x = first.x + (last.x - first.x) / 10;
+    let blank = pixels.at(failed_x as u16 + 1, y);
     assert_ne!(
         point, blank,
         "failed acquisition must remain absent, not plotted as a reading"
     );
-    assert_eq!(pixels.at(graph.x(last) + 1, y), point);
+    assert_eq!(pixels.at(last.x as u16 + 1, y), point);
     assert_eq!(
-        pixels.at(300, y),
+        pixels.at(((first.x + last.x) / 2) as u16, y),
         blank,
-        "no connecting line crosses missing history"
+        "ordinary plot must not connect across a missing history sample"
     );
-    let humidity_y = graph.y(first.humidity_milli_percent().unwrap(), true) + 1;
-    assert_eq!(pixels.at(graph.x(first) + 1, humidity_y), point);
-    assert_eq!(pixels.at(graph.x(failed) + 1, humidity_y), blank);
-    assert_eq!(last.gap_before(), Some((3, 3)));
     assert!(
         compositor
             .scanout_acknowledgement(&staged, face.revision + 1)

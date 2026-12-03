@@ -941,3 +941,36 @@ packages pass strict all-target lint and optional-feature-disabled compilation.
 The exact workspace shard feature-coverage guard, formatting, all standalone
 locked dependency graph preflights and evidence retention pass. These local
 metadata results precede Candidate admission and merged-source Integration.
+
+
+## Retire the standalone history renderers, in development
+
+The fixed HistoryGraph, its direct HTML/native renderers and the static preview
+example/browser proof have no production caller. They are removed after their
+remaining tests move to the existing shared quantity-series contribution,
+PreparedQuantitySeries and ordinary NativeFaceScene. The retired
+`history-preview` and `history-browser` entrances do not stand in for the
+separate actual Owner/Mask browser route. The package guide documents the
+current-source Handbook prerequisite and that existing route.
+
+The adapter still owns ordered recording interpretation and current/history
+contributions. Complete 64-observation and explicit tail/outside counts, exact
+quantities and unavailable outcomes, independent producer Boot axes, real-file
+readback, original commit observers and refusal preservation remain tested.
+Plot omission remains separate from removal of retained readings. ConduitOS no
+longer carries its unused environmental runtime dev-dependency.
+
+The three native history custody tests now feed the real ordinary renderer's
+series pages into the production compositor. Both temperature and humidity
+reach actual retained CPU pixels, with unavailable observations and gaps left
+unplotted. Display loss still withdraws the prepared Show, and another Face
+revision's scanout acknowledgement cannot complete it. This replaces the
+renderer input, not those lifecycle obligations or the compositor implementation.
+
+Current-source `history`, `history-commit`, `history-native`,
+`history-shared-native` and `history-target` supported gates pass, including
+owning strict lint, all three compositor cases, seven shared native cases and
+WASM compilation. These are local deterministic/file/compositor results. They
+do not qualify two genuine producer Hosts, freshness expiry, configured Looks,
+authenticated recorder acceptance/retirement, physical scanout or stable release.
+The ordinary full64 Owner/browser evidence remains a separate recorded gate.
