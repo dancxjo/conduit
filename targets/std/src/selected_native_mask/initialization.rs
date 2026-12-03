@@ -465,6 +465,7 @@ impl StdHost {
             image,
             catalog,
             crate::image_initialization::InitialBases {
+                body_residence: None,
                 quantity_face: None,
                 memory: Some(memory),
                 worker,

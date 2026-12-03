@@ -34,12 +34,26 @@ impl BodyKernel<'_> {
                 }
             }
         }
-        self.fore.drain(
+        if let Err(error) = self.fore.drain(
             &mut self.scheduler,
             fore_output,
             self.supported_parsec_input_scan.then_some(&mut state.keys),
             self.parsec_map.as_mut(),
-        )?;
+        ) {
+            return Err(match error {
+                super::super::fore_route::BodyForeDrainError::StorageExhausted => {
+                    state.kernel_failure = Some(Failure {
+                        code: FailureCode::StorageExhausted,
+                        detail: 1, // admitted retained Fore history
+                    });
+                    diagnostic::error(
+                        &mut self.error_diagnostic,
+                        format_args!("Body Fore retained history storage exhausted"),
+                    )
+                }
+                super::super::fore_route::BodyForeDrainError::Other(error) => error,
+            });
+        }
         if !state.cancelling && !(control.stop_requested() || cancel_requested) {
             if let (Some(owner), Some(map), Some(attachment)) = (
                 self.parsec_terminal.as_mut(),

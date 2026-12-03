@@ -7,6 +7,7 @@ use conduit_kernel::{
 };
 use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PORTS_PER_NODE;
 use conduit_plot::PortableExpressionProgram;
+mod residence;
 
 pub struct LocalExpressionFactory;
 impl KernelOperationFactory for LocalExpressionFactory {
@@ -47,10 +48,17 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<PortableExpressionProg
     };
     let program = PortableExpressionProgram::from_canonical_hex(encoded)
         .map_err(|e| format!("local expression program: {e:?}"))?;
+    validate_program(placement, &program)?;
+    Ok(program)
+}
+fn validate_program(
+    placement: &PlannedGear,
+    program: &PortableExpressionProgram,
+) -> Result<(), String> {
     let expected = match placement.inputs.first().map(|port| port.temporal) {
-        Some(PortTemporal::Value) => conduit_std_offers::pure_expression_local_offer(&program),
+        Some(PortTemporal::Value) => conduit_std_offers::pure_expression_local_offer(program),
         Some(PortTemporal::Flow { closes: true }) => {
-            conduit_std_offers::pure_expression_local_flow_offer(&program)
+            conduit_std_offers::pure_expression_local_flow_offer(program)
         }
         _ => return Err("local expression requires Value or closing Flow".into()),
     }
@@ -76,8 +84,8 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<PortableExpressionProg
     {
         return Err("planned local expression differs from its exact computational profile".into());
     }
-    bounds(&program)?;
-    Ok(program)
+    bounds(program)?;
+    Ok(())
 }
 // Keep the installed Std profile's validation and public constructor paths.
 use conduit_semantic_catalog::{prepared_expression_bounds as bounds, PreparedExpressionBack};

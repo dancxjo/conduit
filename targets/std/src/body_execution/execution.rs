@@ -17,7 +17,7 @@ impl StdHost {
         correlation: Option<&BodyClockCorrelation>,
         execution_bounds: Option<(MonotonicDuration, MonotonicDuration)>,
         fore: Option<(
-            &[ExternalForeInput],
+            &'a [ExternalForeInput],
             bool,
             &'a mut dyn BodyForeOutputAdapter,
         )>,
@@ -43,6 +43,7 @@ impl StdHost {
             started,
             None,
             None,
+            None,
         )
     }
 
@@ -61,7 +62,7 @@ impl StdHost {
         correlation: Option<&BodyClockCorrelation>,
         execution_bounds: Option<(MonotonicDuration, MonotonicDuration)>,
         fore: Option<(
-            &[ExternalForeInput],
+            &'a [ExternalForeInput],
             bool,
             &'a mut dyn BodyForeOutputAdapter,
         )>,
@@ -72,10 +73,39 @@ impl StdHost {
         mut started: F,
         custody: Option<&mut Option<crate::kernel_preparation::ImageMemoryLease>>,
         face_observer: Option<&mut dyn BodyFaceContributionObserver>,
+        residence: Option<BodyExecutionResidence<'a>>,
     ) -> Result<BodyRunReport, String>
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<A, String>,
     {
+        if let Some(selected) = residence {
+            selected.validate()?;
+            if request.control.stop_requested() {
+                return Err("Body residence execution cancelled before preparation".into());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let residence_owner = if let Some(selected) = residence {
+            let owner = self
+                .body_residence
+                .clone()
+                .ok_or("Body residence has no initialized IMAGE owner")?;
+            owner.validate_selection(&selected, &self.advertisement)?;
+            let [part] = request.plan.plots.as_slice() else {
+                return Err("Body residence requires one exact Source partition".into());
+            };
+            let [fragment] = part.plan.fragments.as_slice() else {
+                return Err("Body residence requires one exact local fragment".into());
+            };
+            owner.validate_fragments(&[fragment])?;
+            Some(owner)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        if residence.is_some() {
+            return Err("selected Body file residence requires Linux".into());
+        }
         let _live_guard = LiveForeTerminalGuard(live.as_ref().map(|(queue, _)| *queue));
         let live_accepts_output = custody.is_some()
             && live
@@ -87,9 +117,9 @@ impl StdHost {
                 || checkpoint.is_some()
                 || terminal.is_some()
                 || creche.is_some()
-                || fore
-                    .as_ref()
-                    .is_some_and(|(inputs, sequential, _)| !inputs.is_empty() || *sequential)
+                || fore.as_ref().is_some_and(|(inputs, sequential, _)| {
+                    *sequential || (!inputs.is_empty() && residence.is_none())
+                })
             {
                 return Err("funded IMAGE supports direct Tick with bounded output only".into());
             }
@@ -100,7 +130,7 @@ impl StdHost {
                     );
                 }
             }
-            let layout = crate::installed_std::body_kernel::funded::TickPreparationLayout::prepare_with_playback(
+            let layout = crate::installed_std::body_kernel::funded::TickPreparationLayout::prepare_with_residence(
                 &request,
                 &self.advertisement,
                 &self.kernel_resources,
@@ -109,6 +139,8 @@ impl StdHost {
                 self.playback.as_ref(),
                 self.native_source.as_ref(),
                 live.as_ref().map(|(queue, _)| *queue),
+                residence,
+                fore.as_ref().map_or(&[][..], |(inputs, _, _)| *inputs),
             )?;
             let lease = self
                 .kernel_resources
@@ -174,6 +206,9 @@ impl StdHost {
         // exact child pool must be prepared and correlated before Play start;
         // a preparation refusal leaves the Host sequence untouched.
         let live_queue = live.as_ref().map(|(queue, _)| *queue);
+        if residence.is_some() {
+            timer.observe_kernel_phase(crate::KernelTimingPhase::PreparationStarted);
+        }
         let mut kernel = if let Some((layout, _)) = &funded {
             BodyKernel::prepare_funded(
                 &request.plan.plots,
@@ -193,6 +228,20 @@ impl StdHost {
                     }
                 }),
                 live_queue,
+                fore_inputs,
+                residence
+                    .map(|selection| -> Result<_, String> {
+                        Ok(super::residence::ResidenceContext {
+                            selection,
+                            body: &request.wake.body_id,
+                            play_sequence: prospective_play.play_sequence,
+                            #[cfg(target_os = "linux")]
+                            owner: residence_owner
+                                .as_deref()
+                                .ok_or("Body residence owner absent")?,
+                        })
+                    })
+                    .transpose()?,
             )?
         } else if let Some((queue, _)) = &live {
             BodyKernel::prepare_live_on_host(
@@ -279,6 +328,11 @@ impl StdHost {
                 lifecycle,
                 layout.clock_identity_bytes,
                 lease,
+                if residence.is_some() {
+                    crate::installed_std::state_storage_profile().with_body_state_residence()
+                } else {
+                    conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE
+                },
             )?
         } else {
             self.kernel_resources
@@ -349,6 +403,9 @@ impl StdHost {
             } else {
                 fore.map(|(_, _, adapter)| adapter)
             };
+            if residence.is_some() {
+                timer.observe_kernel_phase(crate::KernelTimingPhase::PlayStarted);
+            }
             let result = kernel.run(
                 output,
                 timer,
@@ -364,6 +421,9 @@ impl StdHost {
                 creche.as_deref_mut(),
                 face_observer,
             );
+            if residence.is_some() {
+                timer.observe_kernel_phase(crate::KernelTimingPhase::PlayFinished);
+            }
             if let Some(queue) = live_queue {
                 queue.mark_play_terminal();
             }

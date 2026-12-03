@@ -1,0 +1,45 @@
+use super::*;
+impl<'a> BodyKernel<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_funded(
+        partitions: &[BodyPlotPlan],
+        parent_play: &conduit_core::ActivePlayId,
+        has_output: bool,
+        funding: &TickPreparationLayout,
+        advertisement: &HostAdvertisement,
+        selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        native: Option<native_source::NativeBodySource<'a, '_>>,
+        interaction: Option<&BodyLiveForeQueue>,
+        inputs: &'a [ExternalForeInput],
+        residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
+    ) -> Result<Self, String> {
+        if partitions
+            .iter()
+            .flat_map(|part| &part.plan.fragments)
+            .any(|fragment| {
+                fragment.host_id != advertisement.host_id
+                    || fragment.boot_id != advertisement.boot_id
+                    || fragment.offer_generation != advertisement.offer_generation
+            })
+        {
+            return Err("funded kernel differs from current Host/Boot/offer".into());
+        }
+        let mut kernel = Self::prepare_with_live(
+            partitions,
+            false,
+            parent_play,
+            inputs,
+            false,
+            has_output,
+            interaction,
+            None,
+            #[cfg(target_os = "linux")]
+            None,
+            Some(funding),
+            native,
+            residence,
+        )?;
+        kernel.prepare_startup_outputs(partitions, selected_playback)?;
+        Ok(kernel)
+    }
+}

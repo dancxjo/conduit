@@ -1,5 +1,7 @@
 //! Borrowed closed cooperative Tick/startup footprint before materialization.
 mod fore;
+mod materialization;
+pub(super) mod residence;
 mod startup;
 use super::*;
 use crate::{
@@ -78,10 +80,34 @@ impl TickPreparationLayout {
     ) -> Result<Self, String> {
         Self::prepare_with_playback(request, host, ledger, timer, has_output, None, None, None)
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_with_playback<T: TimerAdapter>(
+        request: &BodyRunRequest<'_>,
+        host: &HostAdvertisement,
+        ledger: &KernelResourceLedger,
+        timer: &T,
+        has_output: bool,
+        playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        native: Option<&crate::selected_native_source::InitializedNativeSource>,
+        interaction: Option<&BodyLiveForeQueue>,
+    ) -> Result<Self, String> {
+        Self::prepare_with_residence(
+            request,
+            host,
+            ledger,
+            timer,
+            has_output,
+            playback,
+            native,
+            interaction,
+            None,
+            &[],
+        )
+    }
     /// Only dimensions and borrowed identities are read here. No Plan validation
     /// clone, lowering, timer observation, Fore payload or value slot is built.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_with_playback<T: TimerAdapter>(
+    pub(crate) fn prepare_with_residence<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
         host: &HostAdvertisement,
         ledger: &KernelResourceLedger,
@@ -90,6 +116,8 @@ impl TickPreparationLayout {
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         native: Option<&crate::selected_native_source::InitializedNativeSource>,
         interaction: Option<&BodyLiveForeQueue>,
+        residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
+        inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
         if request.keyboard.is_some()
             || request.plan.body_time_requirement.is_some()
@@ -143,12 +171,13 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
-                ) && !(gear.implementation_id.as_str()
-                    == super::super::patchbay_interaction_factory::IMPLEMENTATION
-                    && interaction.is_some_and(|queue| {
-                        queue.matches_plan(&part.plan, request.control)
-                            && queue.port().placement_id == gear.placement_id
-                    }))
+                ) && !(residence.is_some() && residence::supports_back(gear))
+                    && !(gear.implementation_id.as_str()
+                        == super::super::patchbay_interaction_factory::IMPLEMENTATION
+                        && interaction.is_some_and(|queue| {
+                            queue.matches_plan(&part.plan, request.control)
+                                && queue.port().placement_id == gear.placement_id
+                        }))
                 {
                     return Err(
                         "selected IMAGE receipt has no owned accounting for this Back".into(),
@@ -171,6 +200,9 @@ impl TickPreparationLayout {
                 };
                 let budget = match source {
                     Some(source) => source.budget(),
+                    None if residence.is_some() && residence::supports_back(gear) => {
+                        residence::budget(gear)?
+                    }
                     None => super::super::preparation::back_budget(gear)?,
                 };
                 items = items
@@ -207,6 +239,9 @@ impl TickPreparationLayout {
                         &part.plan.fragments[0],
                         gear,
                     )?
+                } else if let Some(selected) = residence.filter(|_| residence::supports_back(gear))
+                {
+                    residence::backing_bytes(request, gear, selected)?
                 } else {
                     startup::backing_bytes(gear, &budget, selected_playback)?
                 };
@@ -231,13 +266,34 @@ impl TickPreparationLayout {
                         .ok_or("Tick Fore Sign overflow")?;
                     continue;
                 }
+                if residence.is_some()
+                    && port.direction == PortDirection::Input
+                    && port.selected_line.is_none()
+                {
+                    items = items
+                        .checked_add(port.item_capacity)
+                        .ok_or("residence Fore value items overflow")?;
+                    value_quota = value_quota
+                        .checked_add(port.byte_capacity)
+                        .ok_or("residence Fore value bytes overflow")?;
+                    maximum = maximum.max(port.byte_capacity);
+                    signs = signs
+                        .checked_add(
+                            port.item_capacity
+                                .checked_add(1)
+                                .ok_or("residence Fore Signs overflow")?,
+                        )
+                        .ok_or("residence Fore Signs overflow")?;
+                    continue;
+                }
                 if !has_output
                     || port.direction != PortDirection::Output
                     || port.selected_line.is_some()
                 {
                     return Err("funded Tick accepts only acknowledged local output Fores".into());
                 }
-                maximum_deliveries = maximum_deliveries.max(fore::output_items(port, interaction));
+                maximum_deliveries =
+                    maximum_deliveries.max(fore::output_items(port, interaction, residence));
                 fore_count = fore_count
                     .checked_add(1)
                     .ok_or("Tick Fore count overflow")?;
@@ -247,7 +303,11 @@ impl TickPreparationLayout {
         let plans = &plans[..n];
         let lowered = lower_local_fragment_set_layout_from_plans(
             plans,
-            FIXED_KERNEL_STORAGE_PROFILE,
+            if residence.is_some() {
+                super::super::preparation::state_storage_profile().with_body_state_residence()
+            } else {
+                FIXED_KERNEL_STORAGE_PROFILE
+            },
             bounds(),
         )
         .map_err(|_| "selected Tick lowering footprint is unsupported")?;
@@ -311,11 +371,14 @@ impl TickPreparationLayout {
         add(&mut peak, diagnostic::CAPACITY)?;
         add(&mut peak, diagnostic::CAPACITY)?;
         metadata(&mut peak, &lowered, n)?;
-        fore::backing(&mut peak, request, interaction)?;
+        fore::backing(&mut peak, request, interaction, residence)?;
+        if let Some(selected) = residence {
+            residence::prepare_bound(&mut peak, request, selected, inputs)?;
+        }
         lifecycle_backing(&mut peak, request, host)?;
         add(
             &mut peak,
-            ledger.tick_reservation_backing_bytes(&reservations[..n])?,
+            residence::reservation_backing(ledger, &reservations[..n], residence.is_some())?,
         )?;
         Ok(Self {
             peak_bytes: peak,
@@ -416,46 +479,4 @@ fn lifecycle_backing(
     // at a time. Keep all four validation call results conservatively funded.
     add(bytes, 4 * 64)?;
     Ok(())
-}
-
-impl<'a> BodyKernel<'a> {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_funded(
-        partitions: &[BodyPlotPlan],
-        parent_play: &conduit_core::ActivePlayId,
-        has_output: bool,
-        funding: &TickPreparationLayout,
-        advertisement: &HostAdvertisement,
-        selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
-        native: Option<native_source::NativeBodySource<'a, '_>>,
-        interaction: Option<&BodyLiveForeQueue>,
-    ) -> Result<Self, String> {
-        if partitions
-            .iter()
-            .flat_map(|part| &part.plan.fragments)
-            .any(|fragment| {
-                fragment.host_id != advertisement.host_id
-                    || fragment.boot_id != advertisement.boot_id
-                    || fragment.offer_generation != advertisement.offer_generation
-            })
-        {
-            return Err("funded kernel differs from current Host/Boot/offer".into());
-        }
-        let mut kernel = Self::prepare_with_live(
-            partitions,
-            false,
-            parent_play,
-            &[],
-            false,
-            has_output,
-            interaction,
-            None,
-            #[cfg(target_os = "linux")]
-            None,
-            Some(funding),
-            native,
-        )?;
-        kernel.prepare_startup_outputs(partitions, selected_playback)?;
-        Ok(kernel)
-    }
 }

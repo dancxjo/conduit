@@ -4,15 +4,22 @@ use super::*;
 pub(super) fn output_items(
     port: &conduit_core::PlannedForePort,
     interaction: Option<&BodyLiveForeQueue>,
+    residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> u16 {
-    port.item_capacity
-        .max(interaction.map_or(1, BodyLiveForeQueue::maximum_items))
+    match (residence, port.temporal) {
+        (Some(selected), conduit_core::PortTemporal::Current) => selected.current_output_capacity,
+        (Some(_), conduit_core::PortTemporal::Value) => 1,
+        _ => port
+            .item_capacity
+            .max(interaction.map_or(1, BodyLiveForeQueue::maximum_items)),
+    }
 }
 
 pub(super) fn backing(
     bytes: &mut usize,
     request: &BodyRunRequest<'_>,
     interaction: Option<&BodyLiveForeQueue>,
+    residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> Result<(), String> {
     use conduit_plan_lowering::lowering::LoweredForePort;
     let mut outputs = 0usize;
@@ -55,13 +62,20 @@ pub(super) fn backing(
             )?;
             continue;
         }
+        if port.direction == PortDirection::Input {
+            add(bytes, descriptor)?;
+            add(bytes, size_of::<LoweredForePort>())?;
+            add(bytes, size_of::<(usize, &LoweredForePort)>())?;
+            add(bytes, size_of::<&LoweredForePort>())?;
+            continue;
+        }
         // ports + output slot each retain an independent descriptor clone.
         add(bytes, descriptor)?;
         add(bytes, descriptor)?;
         add(bytes, size_of::<LoweredForePort>())?;
         add(bytes, size_of::<fore_route::OutputSlots>())?;
         add(bytes, size_of::<(usize, &LoweredForePort)>())?;
-        let count = usize::from(output_items(port, interaction));
+        let count = usize::from(output_items(port, interaction, residence));
         outputs = outputs
             .checked_add(count)
             .ok_or("Tick Fore slot overflow")?;
