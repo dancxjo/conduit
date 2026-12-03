@@ -909,6 +909,38 @@ all-feature library lint. Formatting, all twenty-nine remaining standalone lock
 preflights and evidence retention pass. This is source/dependency retirement,
 not an additional membership, recorder or physical acceptance claim.
 
+## Explicit selected software metadata preparation, in development
+
+The opt-in `offer-images` feature of shared embedded Make prepares current Wire
+CapabilityOffer images for explicit selections against checked expanded gears.
+It preserves selection order, exact configuration and current offer eligibility;
+duplicate nodes, foreign contracts and invalid retention claims refuse. Expanded
+JSON is bounded while serializing, and each document and retained collection has
+separate expanded/image ceilings.
+
+ESP32 Make's opt-in `source-definitions` caller consumes the existing checked
+workset and an exact ordered entry/expanded-identity selection. It borrows the
+original checked expansion and enforces collection ceilings across entries.
+Neither package imports environmental application code or supplies default
+application Sources, initialized providers, execution authority or firmware ABI.
+The supported `cargo xtask prove environment source` entrance includes these
+metadata preparations and their optional-feature boundaries.
+
+This recovers only the selected-software/offer-image responsibility from
+`0cbdcc5426064063600f22db422b67b7fb4140a9`. The old MCU compiler/runtime,
+application driver selection, retained captures and physical equipment custody
+are excluded. Actual MCU Source-to-factory execution, Root preparation funding,
+installed recorder recovery and physical acceptance remain unfinished; metadata
+size checks do not prove those contracts.
+
+Current-source qualification passes the supported Source proof, including both
+bounded writer tests, five selection/round-trip checks, the two new checked
+workset caller checks and the owning packages' existing regressions. Both
+packages pass strict all-target lint and optional-feature-disabled compilation.
+The exact workspace shard feature-coverage guard, formatting, all standalone
+locked dependency graph preflights and evidence retention pass. These local
+metadata results precede Candidate admission and merged-source Integration.
+
 ## Application-owned preparation closure, in development
 
 The authored appliance's fixed-kernel composition now belongs to the application
