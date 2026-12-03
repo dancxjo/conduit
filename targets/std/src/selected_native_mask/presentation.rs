@@ -18,13 +18,13 @@ pub struct NativeMaskPresentation {
     pub front_subject: String,
     pub sequence: u64,
 }
+type NativeMaskFactory<'a> =
+    dyn FnOnce(&HostAdvertisement, &BaseProviderEntry) -> Result<NativeMaskPresentation, String> + 'a;
+
 pub struct NativeMaskPreparation<'a> {
     peak_bytes: usize,
     retained_bytes: usize,
-    factory: Box<
-        dyn FnOnce(&HostAdvertisement, &BaseProviderEntry) -> Result<NativeMaskPresentation, String>
-            + 'a,
-    >,
+    factory: Box<NativeMaskFactory<'a>>,
 }
 impl<'a> NativeMaskPreparation<'a> {
     /// # Safety
