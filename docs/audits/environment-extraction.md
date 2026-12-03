@@ -1044,3 +1044,10 @@ unchanged read-only Source recovery remains separately checked. Acquisition,
 original producer context, storage grants and membership remain fixtures.
 It does not implement an installed recorder ingress, authenticate a return,
 retire a producer generation or establish physical or accepted-release proof.
+
+Current-source `cargo xtask prove environment catalogue-body` passes all nine
+regular checks and both explicitly invoked fresh-process helpers, followed by
+strict owning-target lint. The two child helpers remain ignored in the parent
+census because their parents supply the required process inputs. Formatting and
+the evidence-retention guard pass. The shared Body-residence qualification is
+run separately for the preparation-helper extraction used by this fixture.
