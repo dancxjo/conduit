@@ -184,6 +184,10 @@ impl NativeFaceMask {
             .ok_or(NativeFaceMaskError::Face)?
             .set_local_notice(notice)
             .map_err(NativeFaceMaskError::Scene)?;
+        self.scene
+            .as_mut()
+            .ok_or(NativeFaceMaskError::Face)?
+            .cancel_pointer_gesture();
         self.repaint(display)
     }
 
@@ -424,6 +428,11 @@ impl NativeFaceMask {
             .repaint_mask_surface(scene.face(), &show, &self.display_base_id, &frame.scene)
             .map_err(NativeFaceMaskError::Compositor)?
             .clone();
+        // Placement reuses the admitted raster at identical dimensions. The
+        // semantic Show stays fixed while local reading follows the pointer.
+        self.compositor
+            .place_surface(&self.surface_id, scene.page_drag_bounds(), 0)
+            .map_err(NativeFaceMaskError::Compositor)?;
         self.compose_and_commit(display)?;
         if self
             .compositor
@@ -463,3 +472,7 @@ mod gesture_tests;
 #[cfg(test)]
 #[path = "native_face_mask/swipe_tests.rs"]
 mod swipe_tests;
+
+#[cfg(test)]
+#[path = "native_face_mask/drag_tests.rs"]
+mod drag_tests;
