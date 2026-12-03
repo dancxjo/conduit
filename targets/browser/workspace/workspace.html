@@ -87,6 +87,7 @@
         <div class="surface-content">
           <h2 id="surface-title">Start with a word.</h2>
           <p class="surface-invitation" data-surface-invitation>Type something. Watch it become a signal.</p>
+          <button type="button" data-enter-room aria-haspopup="dialog" hidden>Open room display</button>
           <div id="plot-input" role="textbox" aria-multiline="true" aria-label="Interact with your plot" tabindex="-1" aria-disabled="true" aria-describedby="surface-guidance" inert>
             <span class="input-prompt" aria-hidden="true">Type to begin.</span>
             <div class="signal-manifestation" aria-label="plot output" data-plot-output></div>
@@ -193,6 +194,11 @@
         <div data-inspection-content></div>
       </section>
     </main>
+    <dialog class="room-display" aria-label="Room display">
+      <button type="button" data-exit-room autofocus>Return to Workspace</button>
+      <div data-room-photo></div>
+      <div data-room-clock></div>
+    </dialog>
     <footer class="truth-strip" aria-label="Current activity">
       <button type="button" data-inspect="plot" aria-controls="workspace-inspection" aria-expanded="false" class="current-plot"><svg class="workspace-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M2 3h20" /><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3" /> <path d="m7 21 5-5 5 5" /> </svg><span data-current-plot-label>Your plot</span></button>
       <button type="button" data-inspect="flow" aria-controls="workspace-inspection" aria-expanded="false" class="current-flow"><svg class="workspace-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M17 19a1 1 0 0 1-1-1v-2a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2a1 1 0 0 1-1 1z" /> <path d="M17 21v-2" /> <path d="M19 14V6.5a1 1 0 0 0-7 0v11a1 1 0 0 1-7 0V10" /> <path d="M21 21v-2" /> <path d="M3 5V3" /> <path d="M4 10a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2a2 2 0 0 1-2 2z" /> <path d="M7 5V3" /> </svg><span data-flow-label>keyboard → encode → light</span><span class="inspect-hint"><svg class="workspace-icon" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 7V5a2 2 0 0 1 2-2h2" /> <path d="M17 3h2a2 2 0 0 1 2 2v2" /> <path d="M21 17v2a2 2 0 0 1-2 2h-2" /> <path d="M7 21H5a2 2 0 0 1-2-2v-2" /> <circle cx="12" cy="12" r="3" /> <path d="m16 16-1.9-1.9" /> </svg>Look inside</span></button>

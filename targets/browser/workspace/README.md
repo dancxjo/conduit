@@ -117,6 +117,21 @@ The default cue is optional, uses the existing kernel and admitted host effects,
 and can settle idle without any graphical plot. Native audio support and stable
 acceptance are not claimed by the browser proof.
 
+## Use a browser as a room display
+
+Select **Wallpaper** and **Local Clock and Weather** at Birth or from the Plot
+library. Wake the Body, select **Wallpaper**, then choose **Open room display**.
+The photograph, credit and local time come from the running browser placements.
+Open **Photo details** for the source and license, or **Clock and weather
+details** for the zone and weather status. **Return to Workspace** or Escape
+returns to management. The clock is optional. Browser visibility and scheduling
+still govern when this Host can advance its admitted work.
+
+The room display reuses the acquired output slots in a native browser dialog.
+It changes how this browser presents the current observations. Cross-Host
+inspection and separate owner-acknowledged context Shows require their own
+evidence. See the [Wallpaper decision](../../../docs/architecture/ambient-wallpaper-encounters.md).
+
 ## Browser input focus and Body Lull
 
 In the December 3 observation ([#7217](https://github.com/dancxjo/conduit/issues/7217)),
