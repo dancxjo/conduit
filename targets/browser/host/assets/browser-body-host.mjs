@@ -429,7 +429,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
     }
     if (templateSlots.size !== (demand.get(TEMPLATE) ?? 0)) throw new Error("template storage acquisition differs from demand");
     if (demand.has(INPUT)) {
-      input = openBrowserHumanInput({ target: inputTarget, boot, routeInput: routing?.capture });
+      input = openBrowserHumanInput({ target: inputTarget, boot, routeInput: routing?.capture, focusOwner: routing });
       routing?.attach(input);
     }
     if (demand.has(TIMER) || demand.has(CLOCK)) {

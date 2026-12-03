@@ -197,3 +197,33 @@ test('Workspace stale Show and retired adapter cannot dispatch or acknowledge af
   assert.equal(renderer.state, 'retired');
   assert.throws(() => renderer.refreshPatchbayFace({}), /unavailable/);
 });
+
+test("unbalanced local input retires the exact local Play and leaves the external owner until operator Lull", async () => {
+  const events = [], states = [];
+  const inputLoss = Object.assign(new Error("An outstanding key press lost its release"), { code: "InputContinuityLost" });
+  const adapter = {
+    start: () => ({ play: { active_play_id: "body-play" } }),
+    run: async () => { throw inputLoss; },
+    close: () => { events.push("local-close"); return { receipt: terminal("cancelled") }; },
+  };
+  const play = openWorkspacePlay({
+    host: { hostId: "browser", bootId: "boot", runtime: {} },
+    session: {
+      current: () => ({ state: "AWAKE" }), propose: async () => ({}), started: async () => {},
+      lull: async retired => events.push(`lull/${retired.active_play_id}`),
+    },
+    planningLines: () => [], acquireBody: () => adapter,
+    prepareExternal: async () => ({
+      planId: "external-plan", run: () => new Promise(() => {}), close: () => events.push("external-close"),
+    }),
+    onState: state => states.push(state),
+  });
+  await play.wake();
+  await settle();
+  assert.deepEqual(events, ["local-close"]);
+  assert.equal(states.at(-1).refusal.code, "InputContinuityLost");
+  assert.equal(states.at(-1).terminal.terminal_sign_id, "sign/cancelled");
+  await play.lull();
+  assert.equal(states.at(-1).state, "Lulled");
+  assert.deepEqual(events, ["local-close", "external-close", "local-close", "lull/body-play"]);
+});

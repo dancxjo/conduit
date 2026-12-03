@@ -104,12 +104,9 @@ authored plots nor their portable presentation transport carry CSS, DOM, or URL
 facts. The flow strip describes the exact selected plan and exposes evidence,
 while its small inspection panel remains distinct from the resident Patchbay.
 
-body continuity currently retains the workset and foreground identity, not each
-plot's internal state or text. Losing browser-window focus remains a typed host
-input loss and terminates the pending play rather than silently dropping an
-event. Workspace now retires that play into the retained Lulled body and offers
-**wake body** immediately, so a tab switch does not leave the body stranded in a
-Failed state. History keeps the existing finite body bounds
+Body continuity currently retains the workset and foreground identity. Recovery
+of individual Plots' internal state and text depends on their admitted storage.
+History keeps the existing finite body bounds
 (eight wakes and 64 biography records); exhausting those bounds refuses a new
 transition and preserves the previous evidence. Long-lived history compaction is
 not provided by this slice.
@@ -119,3 +116,33 @@ Startup is the installed plots waking. Browser arrival now includes the original
 The default cue is optional, uses the existing kernel and admitted host effects,
 and can settle idle without any graphical plot. Native audio support and stable
 acceptance are not claimed by the browser proof.
+
+## Browser input focus and Body Lull
+
+In the December 3 observation ([#7217](https://github.com/dancxjo/conduit/issues/7217)),
+leaving the window discarded provisional editing or rejected a pending physical
+input read with `FocusLost`. The dispatcher treated the rejection as terminal,
+aborted its other local effects, and Workspace closed the external owner, cancelled
+the local Play, checked its terminal receipt and submitted Body Lull. The page
+described this as paused input. The public Workspace's five input and lifecycle module
+digests matched both the [Pages deployment](https://github.com/dancxjo/conduit/actions/runs/47139812287/job/144374700227)
+and the investigated dev source. The screenshot does not identify its cached package.
+
+Window blur and document hiding now withdraw capture. The ordinary Memory
+Lantern Back, `browser/dom-text-editor@1`, keeps one pending
+`conduit.host/browser-text-editor@1` call for the current authoritative document
+revision. The editor discards provisional composition and becomes read-only. Returning to a focused, visible
+document permits fresh input for that pending request. Raw keyboard, button and
+pointer routes discard undelivered input and release capture. A previously
+admitted wait can receive a fresh observation for its placement once the window
+regains focus. Foreground selection, Host, Boot and offer checks still apply.
+Current Show checks still govern Face actions.
+
+A Plot which received a press may depend on a matching release. The physical
+input contract has no discontinuity event. If withdrawal leaves such a press
+outstanding, the Host reports `InputContinuityLost` and Workspace requires the
+local Play's terminal receipt. The operator can lull and wake to replan.
+Independent external owners stay open until their own outcome or operator
+retirement. With safe pending input, timers and other admitted work can
+continue while the browser schedules it. Document closure retires local
+resources. Timer deadlines and explicit Body Lull retain their ordinary owners.
