@@ -49,6 +49,20 @@ pub(super) fn validate_residence_workset(
     }
     Ok(())
 }
+/// Exact pre-transition basis after WAL recovery; no adoption authority is
+/// derived from these copied facts. The stopped configuration action owns it.
+#[cfg(target_os = "linux")]
+pub(super) fn residence_transition_basis(
+    root: &Path,
+    old: &conduit_plot::ExpandedAuthoringPlot,
+) -> Result<conduit_body::BodyBiographyEvidence, String> {
+    validate_residence_workset(root, old)?;
+    let expected = state::load(root)?.ok_or("residence transition requires a retained Body")?;
+    if expected.body.state != conduit_body::BodyState::Lulled {
+        return Err("residence transition requires a retired Lulled Body".into());
+    }
+    Ok(expected)
+}
 pub(super) fn recover_retained_state(root: &Path) -> Result<(), String> {
     state::recover(root)
 }

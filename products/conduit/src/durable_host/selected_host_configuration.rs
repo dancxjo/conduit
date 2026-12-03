@@ -34,6 +34,9 @@ pub(crate) mod body_residence;
 #[path = "selected_host_configuration/recognition.rs"]
 mod recognition;
 #[cfg(target_os = "linux")]
+#[path = "selected_host_configuration/residence_transition.rs"]
+mod residence_transition;
+#[cfg(target_os = "linux")]
 #[path = "selected_host_configuration/residence_workset.rs"]
 mod residence_workset;
 const MAXIMUM_SOURCE_BYTES: u64 = 16 * 1024;
@@ -339,6 +342,16 @@ pub(super) fn configure_with_residence(
     }
     let _host = owner_lock::acquire(state_dir)?;
     let _body = owner_lock::body(state_dir)?;
+    // A durable Owner journal may have published the new biography before its
+    // matching installation binding. Recover that tuple under both locks before
+    // any reader validates the old binding against the new biography.
+    if state_dir
+        .join("body/owner-transaction.json")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        super::owner::recover_retained_state(state_dir)?;
+    }
     let path = state_dir.join("installation.json");
     let mut installation = installation_read::read_for_configuration_change(&path)?;
     let selection = if let Some(path) = source {
@@ -375,7 +388,7 @@ pub(super) fn configure_with_residence(
                 let prepared =
                     residence_workset::prepare(source, workset, supplied_image.as_ref())?;
                 require_target(&prepared.checked, running_target_id()?)?;
-                super::owner::validate_residence_workset(state_dir, &prepared.source)?;
+
                 Selection {
                     source: canonical_host_configuration_conduit(prepared.checked.configuration())
                         .map_err(|e| format!("canonical residence Host: {e:?}"))?,
@@ -410,6 +423,22 @@ pub(super) fn configure_with_residence(
     if let Some(selection) = &selection {
         selection.validate()?;
         selection.validate_speech_overlap(installation.selected_speech.as_ref())?;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(next) = &selection {
+        if residence_transition::commit_if_changed(
+            state_dir,
+            installation.selected_host_configuration.as_ref(),
+            next,
+        )? {
+            println!("retained reviewed readonly residence workset for the next Boot");
+            return Ok(());
+        }
+        if let Some(text) = &next.residence_source {
+            let prepared =
+                residence_workset::prepare(&next.source, text, next.host_image.as_ref())?;
+            super::owner::validate_residence_workset(state_dir, &prepared.source)?;
+        }
     }
     installation.selected_host_configuration = selection;
     let bytes = serde_json::to_vec_pretty(&installation).map_err(|e| e.to_string())?;

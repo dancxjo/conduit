@@ -398,6 +398,47 @@ fn new_play_started(root: &Path, biography: &BodyBiographyEvidence) -> Result<bo
         .any(|play| !old.contains(play)))
 }
 
+/// Publish one reviewed stopped Source/equipment transition in the existing WAL.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retain_residence_revision(
+    root: &Path,
+    session: &mut BodyLifecycleSession,
+    expected: &BodyBiographyEvidence,
+    sources: &WorksetSources,
+    last_execution: Option<&serde_json::Value>,
+    admissions: Option<&conduit_body::AdmissionManager>,
+    prior: &crate::durable_host::selected_host_configuration::Selection,
+    replacement: &crate::durable_host::selected_host_configuration::Selection,
+) -> Result<(), String> {
+    if session.realization().is_some() {
+        return Err("residence transition has an active realization".into());
+    }
+    let head = session
+        .pending_archives()
+        .last()
+        .map(|segment| segment.digest);
+    retention::retain_selected(
+        root,
+        session.evidence(),
+        last_execution,
+        admissions.into(),
+        SourceUpdate::Revision(sources, expected),
+        None,
+        session.pending_archives(),
+        Some(retention::ResidenceUpdate {
+            expected: prior,
+            replacement,
+        }),
+    )?;
+    if let Some(head) = head {
+        session
+            .acknowledge_archives(head)
+            .map_err(|e| format!("acknowledge residence archives: {e:?}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "state_execution_custody_tests.rs"]
 mod execution_custody_tests;

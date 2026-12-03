@@ -39,6 +39,9 @@ mod residence;
 #[path = "residence_binding.rs"]
 mod residence_binding;
 #[cfg(target_os = "linux")]
+#[path = "residence_transition.rs"]
+mod residence_transition;
+#[cfg(target_os = "linux")]
 pub(crate) use residence::ResidenceCompletion;
 
 #[cfg(test)]

@@ -208,3 +208,239 @@ fn public_readonly_neutral_body_recovers_none_without_json_fore_and_refuses_payl
         .any(|v| v["schema"] == "conduit.body/residence-result@1"));
     assert!(fixture.stored_files().is_empty());
 }
+
+fn select_readonly(fixture: &Fixture) {
+    fs::write(
+        &fixture.source,
+        fixture::source_text(false, &fixture.reference),
+    )
+    .unwrap();
+    fs::write(
+        &fixture.host,
+        fixture::host_text(&fixture.root, false, &fixture.reference),
+    )
+    .unwrap();
+}
+fn tuple(fixture: &Fixture) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    [
+        "installation.json",
+        "body/biography.json",
+        "body/source.conduit",
+        "body/workset-sources.json",
+    ]
+    .into_iter()
+    .filter_map(|p| {
+        let path = fixture.state.join(p);
+        path.exists().then(|| {
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+    })
+    .collect()
+}
+#[test]
+#[ignore = "requires release-sized CLI; cargo xtask prove environment residence-owner"]
+fn public_stopped_readonly_transition_recovers_same_body_reference_on_new_boot() {
+    let fixture = Fixture::new(true);
+    success(fixture.configure());
+    let published = success(fixture.owner(&commands(Some(JSON))));
+    let old = published.last().unwrap();
+    select_readonly(&fixture);
+    success(fixture.configure());
+    let installation: Value =
+        serde_json::from_slice(&fs::read(fixture.state.join("installation.json")).unwrap())
+            .unwrap();
+    let revision: Value =
+        serde_json::from_slice(&fs::read(fixture.state.join("body/biography.json")).unwrap())
+            .unwrap();
+    assert_eq!(revision["body_id"], old["biography"]["body_id"]);
+    assert!(
+        revision["body"]["workload_revision"].as_u64().unwrap()
+            > old["biography"]["body"]["workload_revision"]
+                .as_u64()
+                .unwrap()
+    );
+    assert!(
+        installation["selected_host_configuration"]["residence_source"]
+            .as_str()
+            .unwrap()
+            .contains("keep ResourceRef?")
+    );
+    let recovered = success(fixture.owner(&commands(None)));
+    let recovery = result(&recovered);
+    assert_eq!(recovery["completion"], "recovered");
+    assert_eq!(
+        optional_reference(&recovery["initial_current"]),
+        Some(fixture.reference.clone())
+    );
+    assert_eq!(recovery["body_id"], result(&published)["body_id"]);
+    assert_ne!(
+        recovered.last().unwrap()["host"]["boot_id"],
+        old["host"]["boot_id"]
+    );
+    assert_eq!(
+        recovered.last().unwrap()["last_execution"]["committed_fore_count"],
+        1
+    );
+    let history = success(fixture.owner(&[
+        json!({"operation":"execution-history"}),
+        json!({"operation":"close"}),
+    ]));
+    let text = serde_json::to_string(&history).unwrap();
+    assert!(
+        text.contains(
+            old["last_execution"]["play"]["active_play_id"]
+                .as_str()
+                .unwrap()
+        ),
+        "previous actual publication execution lost from archive"
+    );
+}
+#[test]
+#[ignore = "requires release-sized CLI; cargo xtask prove environment residence-owner"]
+fn refused_stopped_transition_preserves_complete_old_tuple_and_remains_executable() {
+    let fixture = Fixture::new(true);
+    success(fixture.configure());
+    success(fixture.owner(&commands(Some(JSON))));
+    let old = tuple(&fixture);
+    select_readonly(&fixture);
+    for changed in [
+        fixture::source_text(false, &fixture.reference).replace("seed", "other"),
+        fixture::source_text(false, &fixture.reference).replace("1KiB", "2KiB"),
+    ] {
+        fs::write(&fixture.source, changed).unwrap();
+        assert!(!fixture.configure().status.success());
+        for (path, bytes) in &old {
+            assert_eq!(
+                &fs::read(path).unwrap(),
+                bytes,
+                "refusal changed {}",
+                path.display()
+            );
+        }
+        assert!(!fixture.state.join("body/owner-transaction.json").exists());
+    }
+    select_readonly(&fixture);
+    let foreign = fixture.root.join("other-state");
+    fs::create_dir(&foreign).unwrap();
+    let host = fixture::host_text(&fixture.root, false, &fixture.reference).replace(
+        fixture.root.join("body-state").to_str().unwrap(),
+        foreign.to_str().unwrap(),
+    );
+    fs::write(&fixture.host, host).unwrap();
+    assert!(!fixture.configure().status.success());
+    for (path, bytes) in &old {
+        assert_eq!(&fs::read(path).unwrap(), bytes);
+    }
+    assert_eq!(fs::read_dir(foreign).unwrap().count(), 0);
+    fs::write(
+        &fixture.source,
+        fixture::source_text(true, &fixture.reference),
+    )
+    .unwrap();
+    let retained =
+        success(fixture.owner(&[json!({"operation":"inspect"}), json!({"operation":"close"})]));
+    assert_eq!(
+        retained[0]["biography"]["body_id"],
+        serde_json::from_slice::<Value>(
+            &old.iter()
+                .find(|(p, _)| p.ends_with("biography.json"))
+                .unwrap()
+                .1
+        )
+        .unwrap()["body_id"]
+    );
+}
+#[test]
+#[ignore = "requires release-sized CLI; cargo xtask prove environment residence-owner"]
+fn interrupted_transition_journal_replays_selection_sources_and_same_body_together() {
+    let fixture = Fixture::new(true);
+    success(fixture.configure());
+    let published = success(fixture.owner(&commands(Some(JSON))));
+    let old = tuple(&fixture);
+    select_readonly(&fixture);
+    success(fixture.configure());
+    let read = |name: &str| {
+        serde_json::from_slice::<Value>(&fs::read(fixture.state.join(name)).unwrap()).unwrap()
+    };
+    let biography = read("body/biography.json");
+    let installation = read("installation.json");
+    let sources = read("body/workset-sources.json");
+    let admissions = fixture.state.join("body/admission.json");
+    let admissions = admissions
+        .exists()
+        .then(|| serde_json::from_slice::<Value>(&fs::read(admissions).unwrap()).unwrap());
+    // Reconstitute the actual committed tuple in the ordinary WAL schema, then
+    // model interruption with old public files. This is replay, not power-loss proof.
+    let journal = json!({"schema":"conduit.body/owner-transaction@1","biography":biography,
+        "installation":installation,"last_execution":published.last().unwrap()["last_execution"],
+        "execution_custody":null,"admissions":admissions,"admission_custody":null,
+        "source":null,"workset_sources":sources,"archives":[]});
+    // Configure itself must recover a mixed tuple: commit has published the
+    // new biography/Sources, while Installation still carries the old digest.
+    // Reading Installation first would reject it before reaching WAL recovery.
+    let old_installation = &old
+        .iter()
+        .find(|(p, _)| p.ends_with("installation.json"))
+        .unwrap()
+        .1;
+    let old_biography = &old
+        .iter()
+        .find(|(p, _)| p.ends_with("biography.json"))
+        .unwrap()
+        .1;
+    assert_ne!(
+        read("body/biography.json"),
+        serde_json::from_slice::<Value>(old_biography).unwrap()
+    );
+    fs::write(fixture.state.join("installation.json"), old_installation).unwrap();
+    fs::write(
+        fixture.state.join("body/owner-transaction.json"),
+        serde_json::to_vec(&journal).unwrap(),
+    )
+    .unwrap();
+    success(fixture.configure());
+    assert!(!fixture.state.join("body/owner-transaction.json").exists());
+    assert_eq!(
+        read("installation.json")["selected_host_configuration"],
+        journal["installation"]["selected_host_configuration"]
+    );
+    assert_eq!(read("body/biography.json"), journal["biography"]);
+    assert_eq!(
+        read("body/workset-sources.json"),
+        journal["workset_sources"]
+    );
+    // Independently restore the old files and their absence before ordinary
+    // body own. Recreating the missing complete Source inventory must require
+    // replaying the journal, not agreement with an already-new file.
+    let inventory = fixture.state.join("body/workset-sources.json");
+    if !old.iter().any(|(path, _)| path == &inventory) {
+        fs::remove_file(&inventory).unwrap();
+        assert!(!inventory.exists());
+    }
+    // Neither scenario pretends to be physical power loss.
+    for (path, bytes) in old {
+        fs::write(path, bytes).unwrap();
+    }
+    fs::write(
+        fixture.state.join("body/owner-transaction.json"),
+        serde_json::to_vec(&journal).unwrap(),
+    )
+    .unwrap();
+    let recovered = success(fixture.owner(&commands(None)));
+    assert_eq!(result(&recovered)["completion"], "recovered");
+    assert_eq!(
+        optional_reference(&result(&recovered)["initial_current"]),
+        Some(fixture.reference.clone())
+    );
+    assert_eq!(result(&recovered)["body_id"], result(&published)["body_id"]);
+    assert!(!fixture.state.join("body/owner-transaction.json").exists());
+    assert_eq!(
+        read("installation.json")["selected_host_configuration"],
+        journal["installation"]["selected_host_configuration"]
+    );
+    assert_eq!(
+        read("body/workset-sources.json"),
+        journal["workset_sources"]
+    );
+}

@@ -140,6 +140,7 @@ pub fn success(output: Output) -> Vec<Value> {
             !line.is_empty()
                 && !line.starts_with("installed durable host ")
                 && *line != "retained checked Host configuration for the next Boot"
+                && *line != "retained reviewed readonly residence workset for the next Boot"
         })
         .map(|line| {
             serde_json::from_str(line)
