@@ -2,8 +2,8 @@
 //! These helpers neither validate an entire Face/Plan nor grant authority.
 mod census;
 mod memory;
-pub(crate) use census::generic_mask_plan_json_shape;
 pub use census::{generic_face_json_shape, json_shape, JsonModelShape};
+pub(crate) use census::{generic_mask_plan_json_shape, native_mask_plan_json_shape};
 pub use memory::face_model_preparation_bytes;
 
 pub const MAX_FACE_JSON_BYTES: usize = 512 * 1024;

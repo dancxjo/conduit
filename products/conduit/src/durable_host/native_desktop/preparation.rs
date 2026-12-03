@@ -1,0 +1,233 @@
+//! Staged original-counter raw/model/Scene preparation; no detached Host.
+use super::*;
+use conduit_std_host::selected_native_mask::{NativeMaskPreparation, NativeMaskPresentation};
+use conduitos::{native_face_mask::NativeFaceMaskError, product_bases::RetiredNativeMaskEvidence};
+use std::io::Write;
+
+impl NativeDesktop {
+    pub(super) fn connect(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        let host = runtime.presentation_host_mut()?;
+        let actual = host.advertisement();
+        let bytes =
+            crate::durable_host::presentation::native_carrier_policy::managed_context_bytes()?;
+        // SAFETY: Root's scoped carrier policy covers all managed raw/metadata/
+        // inflater workspaces. TLS/SDL baseline remains independent and explicit.
+        let carrier = unsafe {
+            host.prepare_native_context(bytes, bytes, || NativeRoute::connect(&self.state, actual))
+        }?;
+        self.carrier = Some(carrier);
+        self.present(runtime, output)
+    }
+    pub(super) fn refresh(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        self.capture_reading(runtime, output)?;
+        self.available = false;
+        self.carrier
+            .as_mut()
+            .ok_or("native carrier absent")?
+            .with_mut(NativeRoute::refresh)?;
+        self.present(runtime, output)
+    }
+    fn present(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        let carrier = self.carrier.as_ref().ok_or("native carrier absent")?;
+        let shapes = carrier.get().preflight_models()?;
+        let model_bytes = NativeDesktopMemory::model_bytes(shapes.face, shapes.route, shapes.plan)?
+            .checked_add(FundedNativeContext::<Model>::managed_owner_bytes())
+            .ok_or("native model context accounting overflow")?;
+        let host = runtime.presentation_host_mut()?;
+        let actual = host.advertisement();
+        // SAFETY: generic preparse fences and census precede owning decode.
+        // Both independent contexts stay live during replacement overlap.
+        let model = unsafe {
+            host.prepare_native_context(model_bytes, model_bytes, || {
+                carrier.get().decode_snapshot(actual).map(|snapshot| Model {
+                    snapshot,
+                    shown: None,
+                    shapes,
+                })
+            })
+        }?;
+        let format = conduitos::display::PixelTarget::format(output);
+        let width = u16::try_from(format.width).map_err(|_| "native desktop width")?;
+        let height = u16::try_from(format.height).map_err(|_| "native desktop height")?;
+        let snapshot = &model.get().snapshot;
+        let (peak, retained) = NativeDesktopMemory::presentation_bytes(
+            &snapshot.face,
+            &snapshot.route.planned_mask,
+            width,
+            height,
+            model.get().shapes.face,
+            model.get().shapes.plan,
+        )?;
+        let sequence = self
+            .play_sequence
+            .checked_add(1)
+            .ok_or("native Mask play sequence exhausted")?;
+        let reading = self.reading;
+        // SAFETY: the closed default-family policy explicitly covers clones,
+        // Scene/frame/input and old/new overlap. No image read is inferred.
+        let preparation = unsafe {
+            NativeMaskPreparation::root_authorized(peak, retained, |actual, _| {
+                snapshot
+                    .route
+                    .validate_mask_host_offer(actual)
+                    .map_err(|error| format!("native plan/current Host:{error:?}"))?;
+                let mut scene = conduitos::native_face_scene::NativeFaceScene::prepare_with_input(
+                    snapshot.face.clone(),
+                    width,
+                    height,
+                    snapshot.interactions_admitted,
+                )
+                .map_err(|error| format!("native Scene:{error:?}"))?;
+                if let Some(reading) = reading {
+                    scene.restore_reading_position(reading);
+                }
+                scene.set_reading_settle_enabled(true);
+                Ok(NativeMaskPresentation {
+                    planned: snapshot.route.planned_mask.clone(),
+                    face: snapshot.face.clone(),
+                    scene,
+                    expression: None,
+                    front_subject: snapshot
+                        .face
+                        .subjects
+                        .first()
+                        .ok_or("native Face has no subject")?
+                        .identity
+                        .clone(),
+                    sequence,
+                })
+            })
+        }?;
+        host.present_selected_native_mask(preparation, output, evidence)?;
+        self.play_sequence = sequence;
+        self.admitted = true;
+        self.available = false;
+        self.model = Some(model);
+        let model = self.model.as_mut().ok_or("native model absent")?;
+        model.with_mut(|model| {
+            host.with_selected_native_mask(output, |session| {
+                model.shown = session.show().cloned();
+                Ok(())
+            })
+        })?;
+        let shown = model
+            .get()
+            .shown
+            .as_ref()
+            .ok_or("native Mask did not acknowledge scanout")?;
+        self.available = self
+            .carrier
+            .as_mut()
+            .ok_or("native carrier absent")?
+            .with_mut(|carrier| carrier.acknowledge(shown))?;
+        self.input_fence = true;
+        self.fence_reported = false;
+        self.next_refresh = Instant::now() + Duration::from_secs(15);
+        if !self.available {
+            return Err("native owner refused stale Face; no input or replay".into());
+        }
+        self.reported_failure = false;
+        eprintln!("native desktop current Show acknowledged");
+        Ok(())
+    }
+    fn capture_reading(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        if self.admitted {
+            self.reading = runtime
+                .presentation_host_mut()?
+                .with_selected_native_mask(output, |session| {
+                    Ok(session.scene().and_then(|scene| scene.reading_position()))
+                })?;
+        }
+        Ok(())
+    }
+    pub(super) fn retire_for_reconnect(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        let wait = self
+            .carrier
+            .as_ref()
+            .map_or(Duration::ZERO, |carrier| carrier.get().remaining());
+        self.retire(runtime, output)?;
+        self.next_refresh = Instant::now() + wait + self.reconnect;
+        Ok(())
+    }
+    pub(super) fn retire(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        self.available = false;
+        if self.admitted {
+            let _ = self.capture_reading(runtime, output);
+            let model = self
+                .model
+                .as_ref()
+                .ok_or("native retirement model absent")?;
+            let bytes =
+                NativeDesktopMemory::retirement_bytes(&model.get().snapshot.route.planned_mask)?;
+            // SAFETY: this policy bounds exact admitted Sign/evidence transfer.
+            unsafe {
+                runtime
+                    .presentation_host_mut()?
+                    .retire_selected_native_mask(bytes, output, evidence)
+            }?;
+        }
+        self.admitted = false;
+        withdraw_pixels(output)?;
+        self.model = None;
+        self.carrier = None;
+        self.input_fence = true;
+        self.fence_reported = false;
+        Ok(())
+    }
+}
+fn evidence(evidence: RetiredNativeMaskEvidence) -> Result<(), NativeFaceMaskError> {
+    // Compact local custody observation, not durable recording acceptance.
+    let _ = writeln!(
+        std::io::stderr(),
+        "native Mask retired revision={} signs={} decisions={}",
+        evidence.receipt.face_revision,
+        evidence.receipt.kernel_signs,
+        evidence.decisions
+    );
+    Ok(())
+}
+
+/// Root withdrawal carries no Body Face or Show claim. Reuse the already
+/// initialized output; do not leave the retired Available Face on scanout.
+fn withdraw_pixels(output: &mut Scanout<'_>) -> Result<(), String> {
+    use conduitos::display::PixelTarget;
+    let format = output.format();
+    let black = [0u32; 64];
+    for y in 0..format.height {
+        let mut x = 0;
+        while x < format.width {
+            let count = (format.width - x).min(black.len() as u32) as usize;
+            output
+                .write_span(x, y, &black[..count])
+                .map_err(|error| error.as_str().to_string())?;
+            x += count as u32;
+        }
+    }
+    output
+        .commit_frame()
+        .map_err(|error| error.as_str().to_string())
+}

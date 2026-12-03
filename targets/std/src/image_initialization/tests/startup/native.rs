@@ -140,3 +140,6 @@ fn native_fixed_owner_survives_retained_started_cue_on_one_image_counter() {
     drop(counter);
     assert!(remaining.upgrade().is_none());
 }
+
+#[path = "native_bridge.rs"]
+mod bridge;

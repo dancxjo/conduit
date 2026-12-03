@@ -1060,6 +1060,8 @@ fn make_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+pub(crate) use routed_join::serve_standing_body_member_route;
 pub(crate) use routed_join::{
     return_installed_member, return_on_actual_host, serve_body_member_route, MemberEncounter,
 };

@@ -46,14 +46,17 @@ impl Selection {
             return Err("selected scanout requires its exact canonical --image".into());
         }
         let checked = self.checked()?;
-        let native =
-            conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(&checked)?;
-        if native.input().is_some() {
-            return Err(
-                "configured native input has no admitted product Show/input consumer".into(),
-            );
-        }
+        conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(&checked)?;
         conduit_workspace_make::CheckedScanoutInitialization::from_configuration(&checked).map(Some)
+    }
+    #[cfg(all(target_os = "linux", feature = "native-display"))]
+    pub(in crate::durable_host) fn requires_native_input(&self) -> Result<bool, String> {
+        let checked = self.checked()?;
+        Ok(
+            conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(&checked)?
+                .input()
+                .is_some(),
+        )
     }
     pub(in crate::durable_host) fn prepare_playback(
         &self,
@@ -141,12 +144,17 @@ impl Selection {
                 conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                     &checked,
                 )?;
-            if parameters.input().is_some() {
-                return Err(
-                    "configured native input has no admitted product Show/input consumer".into(),
-                );
-            }
+            let input = if parameters.input().is_some() {
+                Some(output.prepared_input().map_err(|error| {
+                    format!("configured native input lacks actual prepared owner:{error:?}")
+                })?)
+            } else {
+                None
+            };
             if ambient_selected {
+                if input.is_some() {
+                    return Err("selected local Ambient/input composition is not yet admitted; native desktop requires its separately selected current owner route".into());
+                }
                 return super::ambient::initialize_with_display(
                     config,
                     image,
@@ -158,11 +166,14 @@ impl Selection {
             }
             let catalog = conduit_workspace_make::catalog();
             return match selected.as_ref() {
-                Some(speaker) => StdHost::from_selected_timer_and_native_mask_and_playback_image(
-                    config, image, &catalog, &checked, parameters, output, speaker,
-                ),
-                None => StdHost::from_selected_timer_and_native_mask_image(
-                    config, image, &catalog, &checked, parameters, output,
+                Some(speaker) => {
+                    StdHost::from_selected_timer_native_mask_with_equipment_and_playback_image(
+                        config, image, &catalog, &checked, parameters, output, None, input, None,
+                        speaker,
+                    )
+                }
+                None => StdHost::from_selected_timer_native_mask_with_equipment_image(
+                    config, image, &catalog, &checked, parameters, output, None, input,
                 ),
             };
         }

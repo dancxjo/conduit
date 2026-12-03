@@ -257,8 +257,8 @@ test('tooling filenames and prose cannot select unrelated runtime supplements', 
   const model = {...metadata, packages: [...metadata.packages, {name: 'conduit-semantic-catalog'}]};
   const commands = [];
   runAdmission(['products/conduit/src/main.rs', 'architecture/README.md', 'proof/ci/pipeline-numerical.spec.mjs'], model, '/repo', (...args) => commands.push(args));
-  assert.equal(commands.length, 2);
-  assert.deepEqual(commands.map(([, args]) => args[0]), ['clippy', 'test']);
+  assert.equal(commands.length, process.platform === 'linux' ? 3 : 2);
+  assert.deepEqual(commands.map(([, args]) => args[0]).sort(), process.platform === 'linux' ? ['check', 'clippy', 'test'] : ['clippy', 'test']);
 });
 
 
@@ -297,7 +297,8 @@ test('native owner package admission retains the workspace network feature conte
   }
   const unrelated = [];
   runAdmission(['products/conduit/src/main.rs'], model, '/repo', (...args) => unrelated.push(args));
-  assert.ok(unrelated.every(([, args]) => !args.includes('--features')));
+  assert.ok(unrelated.filter(([, args]) => args[0] !== 'check').every(([, args]) => !args.includes('--features')));
+  assert.ok(unrelated.filter(([, args]) => args[0] === 'check').every(([, args]) => args[args.indexOf('--features') + 1] === 'native-display'));
 });
 
 

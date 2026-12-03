@@ -409,10 +409,15 @@ mod tests {
 #[path = "durable_body_join_route/member_return.rs"]
 mod member_return;
 pub(crate) use member_return::serve_body_member_route;
+#[cfg(unix)]
+pub(crate) use member_return::serve_standing_body_member_route;
 #[path = "durable_body_join_route/return_client.rs"]
 mod return_client;
 #[cfg(unix)]
-pub(crate) use member_return::resume_current_member;
-pub(crate) use member_return::MemberEncounter;
+pub(crate) use member_return::{resume_current_member, resume_current_member_with_receiver};
+pub(crate) use member_return::{
+    MemberEncounter, MemberReturnFrame, MEMBER_CONTACT_RESOLUTION_SCHEMA, MEMBER_RETURN_SCHEMA,
+    MEMBER_ROUTE_SCHEMA,
+};
 pub(crate) use return_client::return_installed_member;
 pub(crate) use return_client::return_on_actual_host;

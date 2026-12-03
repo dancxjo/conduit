@@ -13,7 +13,7 @@ mod tests;
 #[cfg(any(test, feature = "native-compositor-core"))]
 use backs::MaskBack;
 #[cfg(any(test, feature = "native-compositor-core"))]
-pub use interaction::NativeMaskInteractionSession;
+pub use interaction::{CompletedNativeMaskPlay, NativeMaskInteractionSession};
 #[cfg(any(test, feature = "native-compositor-core"))]
 pub use prepared::PreparedNativeMaskPlay;
 #[cfg(any(test, feature = "native-compositor-core"))]

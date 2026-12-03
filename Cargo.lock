@@ -2287,7 +2287,9 @@ dependencies = [
  "conduit-core",
  "conduit-face",
  "conduit-human",
+ "conduit-semantic-catalog",
  "conduitos",
+ "libc",
  "sdl2",
 ]
 

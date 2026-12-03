@@ -1,8 +1,12 @@
 //! Actual fixed native owners initialized on the original IMAGE counter.
 //! This does not admit a per-Plan Mask, manufacture a Show or authorize input.
+mod context;
 mod fixed;
+pub use context::FundedNativeContext;
 mod images;
 mod initialization;
+mod presentation;
+mod session;
 use crate::{
     kernel_preparation::{BaseBackingReservation, ImageMemoryLease},
     StdHost,
@@ -12,8 +16,8 @@ use conduit_core::*;
 use conduitos::{
     native_compositor::PreparedCompositorBacking,
     product_bases::{
-        NativeMaskBackingReceipt, NativeSurfaceProvider, RetainedNativeMaskStorage,
-        UnboundNativeMaskStorage,
+        NativeMaskBackingReceipt, NativeSurfaceProvider, PreparedNativeMask,
+        RetainedNativeMaskStorage, UnboundNativeMaskStorage,
     },
 };
 pub use images::{
@@ -21,6 +25,8 @@ pub use images::{
     NativeMaskImagePlane, NATIVE_MASK_IMAGE_PREPARATION_BYTES, NATIVE_MASK_IMAGE_RETAINED_BYTES,
 };
 pub(crate) use initialization::InitialNativeMask;
+pub use presentation::{NativeMaskPreparation, NativeMaskPresentation};
+pub use session::SelectedNativeMaskSession;
 pub(crate) const SURFACE: &str = "selected/native-mask";
 /// Fixed actual stores; excludes SDL/GPU/RSS and unqualified per-Plan work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +39,13 @@ pub struct NativeMaskFixedBackingReceipt {
 }
 pub struct SelectedNativeMaskBase {
     // Stores and image data retire before the matching original memory guards.
-    _kernel: UnboundNativeMaskStorage,
-    _raster: PreparedCompositorBacking,
+    kernel: Option<UnboundNativeMaskStorage>,
+    raster: Option<PreparedCompositorBacking>,
+    owner: Option<PreparedNativeMask>,
+    failed: bool,
+    reservation: Option<crate::kernel_preparation::KernelResourceReservation>,
+    preparation_heap: Option<ImageMemoryLease>,
+    admission_heap: Option<ImageMemoryLease>,
     input: Option<conduit_linux_display::NativeInputHostClaim>,
     images: Option<images::NativeMaskImages>,
     _provider: NativeSurfaceProvider,
@@ -55,10 +66,10 @@ impl SelectedNativeMaskBase {
     }
     /// Fixed storage initialization is not a Plan binding or Show admission.
     pub fn plan(&self) -> Option<&conduit_face::PlannedMaskPlot> {
-        None
+        self.owner.as_ref().map(PreparedNativeMask::plan)
     }
     pub(crate) fn healthy(&self) -> bool {
-        self.input.as_ref().is_none_or(|input| input.is_live())
+        !self.failed && self.input.as_ref().is_none_or(|input| input.is_live())
     }
 }
 impl StdHost {
@@ -67,6 +78,11 @@ impl StdHost {
             .native_mask
             .as_ref()
             .filter(|mask| mask.healthy())
+    }
+    pub fn selected_native_mask_presented(&self) -> bool {
+        self.ready_selected_native_mask()
+            .and_then(|mask| mask.owner.as_ref())
+            .is_some_and(|owner| owner.show().is_some())
     }
     pub fn selected_native_mask_supports_input(&self) -> bool {
         self.ready_selected_native_mask()

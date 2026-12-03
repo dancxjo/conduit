@@ -17,6 +17,16 @@ pub(crate) struct MemberEncounter {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub(crate) enum MemberReturnFrame {
+    ResolveContact {
+        schema: String,
+        body_id: conduit_body::BodyId,
+        part_id: conduit_body::PartId,
+        host_id: conduit_core::HostId,
+    },
+    ContactResolved {
+        schema: String,
+        encounter: Box<MemberEncounter>,
+    },
     Advertise {
         schema: String,
         credential: MembershipCredential,
@@ -59,6 +69,15 @@ pub(crate) enum MemberReturnFrame {
         code: String,
     },
 }
+pub(crate) const MEMBER_CONTACT_RESOLUTION_SCHEMA: &str =
+    "conduit.body/member-contact-resolution@1";
+
+#[cfg(unix)]
+#[path = "member_contact.rs"]
+mod member_contact;
+#[cfg(unix)]
+pub(crate) use member_contact::serve_standing_body_member_route;
+
 pub(crate) const MEMBER_RETURN_SCHEMA: &str = "conduit.body/member-return@1";
 
 // Keep the selected member and explicit TLS authorization inputs at this CLI boundary.
@@ -163,7 +182,9 @@ pub(crate) fn serve_body_member_route(
 #[path = "current_member.rs"]
 mod current_member;
 #[cfg(unix)]
-pub(crate) use current_member::resume as resume_current_member;
+pub(crate) use current_member::{
+    resume as resume_current_member, resume_with_receiver as resume_current_member_with_receiver,
+};
 
 fn refuse(line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine, error: &str) {
     let _ = send(
