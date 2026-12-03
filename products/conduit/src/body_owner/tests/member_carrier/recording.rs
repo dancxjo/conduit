@@ -70,9 +70,9 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
     };
     let selected = SelectedJsonSnapshotResidence::prepare(
         std::fs::File::open(&root).unwrap(),
-        reference,
-        grant,
-        binding,
+        reference.clone(),
+        grant.clone(),
+        binding.clone(),
     )
     .unwrap();
     let selected =
@@ -81,7 +81,7 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
             &source(),
             selected,
         );
-    owner.attach_residence(selected).unwrap();
+    owner.attach_residence(selected.clone()).unwrap();
     let owner_peer = owner.member_carrier_peer().unwrap();
     let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
     conduit_body::verify_current_member_payload_challenge(
@@ -119,6 +119,47 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
     assert!(owner
         .inspect_current_member_carrier(&carrier.session_id)
         .is_ok());
+    let (changed_scope, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let old_signature = key.sign(
+        &conduit_body::current_member_payload_transcript(
+            &changed_scope,
+            pending.content().as_bytes(),
+        )
+        .unwrap(),
+    );
+    let mut replacement_reference = reference;
+    replacement_reference.lifetime.version = ResourceVersionIdentity::from_digest([23; 32]);
+    let mut replacement_binding = binding;
+    replacement_binding.version = replacement_reference.lifetime.version;
+    let replacement = SelectedJsonSnapshotResidence::prepare(
+        std::fs::File::open(&root).unwrap(),
+        replacement_reference,
+        grant,
+        replacement_binding,
+    )
+    .unwrap();
+    owner.residence = Some(
+        crate::durable_host::selected_host_configuration::body_residence::authentication_fixture(
+            &owner_ad,
+            &source(),
+            replacement,
+        ),
+    );
+    assert!(owner
+        .authenticate_member_recording(
+            &carrier.session_id,
+            pending.content().as_bytes(),
+            &old_signature
+        )
+        .is_err());
+    owner.residence = Some(selected);
+    assert!(owner
+        .authenticate_member_recording(
+            &carrier.session_id,
+            pending.content().as_bytes(),
+            &old_signature
+        )
+        .is_err());
     let (stale, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
     let stale_signature = key.sign(
         &conduit_body::current_member_payload_transcript(&stale, pending.content().as_bytes())
