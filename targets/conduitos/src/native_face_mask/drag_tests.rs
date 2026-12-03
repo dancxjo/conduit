@@ -91,7 +91,7 @@ fn reversing_across_uncovered_background_keeps_the_original_press_basis() {
 }
 
 #[test]
-fn vertical_loss_cancellation_keyboard_and_new_show_restore_placement() {
+fn input_loss_cancellation_keyboard_and_new_show_restore_placement() {
     for cancellation in 0..5 {
         let (mut mask, _, mut display) = prepare();
         first_page(&mut mask, &mut display);
@@ -102,7 +102,7 @@ fn vertical_loss_cancellation_keyboard_and_new_show_restore_placement() {
         assert_eq!(mask.scene().unwrap().page_drag_offset(), -100);
         match cancellation {
             0 => {
-                mask.pointer_sample(300, 125, true, false, 102, &mut display)
+                mask.pointer_sample(640, 100, true, false, 102, &mut display)
                     .unwrap();
             }
             1 => mask.cancel_pointer_gesture(&mut display).unwrap(),

@@ -167,8 +167,9 @@ samples; an adapter's availability and physical touchscreen proof are separate.
 
 Recognition retains one press origin, optional tap target and exact Show/view
 basis. Release must travel horizontally at least the greater of 48 logical
-pixels and one fifth of the surface width. Vertical travel over 24 logical
-pixels permanently disqualifies the swipe. Movement over eight pixels or
+pixels and one fifth of the surface width. Once travel exceeds eight logical
+pixels, the dominant axis locks the gesture: horizontal intent tolerates later
+vertical drift; a vertical start permanently disqualifies the page swipe. Movement over eight pixels or
 leaving the original hit permanently disqualifies the tap, even if the pointer
 returns. Losing a tap does not prevent completing a horizontal page swipe.
 There is at most one page turn per release, and the first/last page never wrap.

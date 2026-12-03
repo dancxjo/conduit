@@ -12,6 +12,7 @@ enum Target {
 pub(super) struct PendingGesture {
     target: Option<Target>,
     swipe: bool,
+    horizontal: bool,
     offset: i16,
     x: i16,
     y: i16,
@@ -61,8 +62,9 @@ impl NativeFaceScene {
 
     /// A tap permanently loses its target after eight logical pixels or leaving
     /// its hit. A page swipe may continue, but completes only on release with
-    /// horizontal travel of at least max(48, width/5), and never more than 24
-    /// vertical pixels. Both interpretations retain one exact Show/view basis.
+    /// horizontal travel of at least max(48, width/5). The first dominant axis
+    /// beyond tap slop locks reading intent; vertical starts cannot become page
+    /// swipes. Both interpretations retain one exact Show/view basis.
     pub fn pointer_sample(
         &mut self,
         x: i16,
@@ -90,12 +92,23 @@ impl NativeFaceScene {
         if !press_edge && self.input.pointer.is_none() {
             return Ok(FaceSceneInput::Unchanged);
         }
-        let target = self.pointer_target(x, y)?;
+        let target = if press_edge
+            || self
+                .input
+                .pointer
+                .as_ref()
+                .is_some_and(|tap| tap.target.is_some())
+        {
+            self.pointer_target(x, y)?
+        } else {
+            None
+        };
         if press_edge {
             let swipe = self.page_controls()?.is_some();
             self.input.pointer = (target.is_some() || swipe).then_some(PendingGesture {
                 target,
                 swipe,
+                horizontal: false,
                 offset: 0,
                 x,
                 y,
@@ -127,10 +140,14 @@ impl NativeFaceScene {
         if lost_target {
             tap.target = None;
         }
-        if dy > 24 {
-            tap.swipe = false;
+        if tap.swipe && !tap.horizontal {
+            if dy > 8 && u32::from(dy) >= dx.unsigned_abs() {
+                tap.swipe = false;
+            } else if dx.unsigned_abs() > 8 && dx.unsigned_abs() > u32::from(dy) {
+                tap.horizontal = true;
+            }
         }
-        tap.offset = if tap.swipe && dx.unsigned_abs() > 8 {
+        tap.offset = if tap.swipe && tap.horizontal {
             let available = controls.is_some_and(|controls| {
                 if dx < 0 {
                     controls.can_next
@@ -153,6 +170,7 @@ impl NativeFaceScene {
         }
         let tap = self.input.pointer.take().unwrap();
         if tap.swipe
+            && tap.horizontal
             && dx.unsigned_abs() >= u32::from((self.screen.width / 5).max(48))
             && self.page_controls()?.is_some()
         {
