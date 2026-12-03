@@ -1,5 +1,5 @@
 use conduit_core::{ActivePlayId, BootId, HostId, PlanId};
-use conduit_environment_runtime::recording::RecordingContext;
+use conduit_dht11_observation::recording::RecordingContext;
 use conduit_face::FaceContributionBasis;
 pub fn context() -> RecordingContext<'static> {
     static HOST: std::sync::LazyLock<HostId> = std::sync::LazyLock::new(|| "sensor/test".into());
