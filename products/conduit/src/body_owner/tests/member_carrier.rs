@@ -264,3 +264,28 @@ fn carrier_preparation_preserves_selected_absolute_expiry() {
         .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recording_ingress_requires_selected_residence_even_for_current_authenticated_member() {
+    let (mut owner, root) = owner_fixture();
+    owner.prepare_current_member_carrier_receiver().unwrap();
+    let (credential, key, ad) = admit_with_key(&mut owner, &root, "host/recording-carrier");
+    let (challenge, _) = begin(&mut owner, &credential, &ad);
+    owner
+        .complete_current_member_carrier(&challenge, signature(&challenge, &key))
+        .unwrap();
+    let before = owner.session.evidence().clone();
+    assert!(owner.begin_member_recording(&challenge.session_id).is_err());
+    assert!(owner
+        .authenticate_member_recording(&challenge.session_id, b"{}", &[0; 64])
+        .is_err());
+    assert!(owner
+        .inspect_current_member_carrier(&challenge.session_id)
+        .is_ok());
+    assert_eq!(owner.session.evidence(), &before);
+    owner
+        .retire_current_member_carrier(&challenge.session_id)
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}

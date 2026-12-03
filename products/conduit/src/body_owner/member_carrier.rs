@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub(super) struct MemberCarrierCustody {
     pending: Option<Pending>,
     active: Option<Active>,
+    #[cfg(target_os = "linux")]
+    recording: Option<PendingRecording>,
 }
 struct Pending {
     slot: CurrentMemberChallengeSlot,
@@ -22,6 +24,13 @@ struct Pending {
     member: MemberPresentationBasis,
     deadline: Instant,
     session_deadline: Instant,
+}
+#[cfg(target_os = "linux")]
+struct PendingRecording {
+    slot: conduit_body::IssuedCurrentMemberPayload,
+    session: conduit_core::LinkBindingId,
+    member: MemberPresentationBasis,
+    deadline: Instant,
 }
 struct Active {
     session: CurrentMemberReceivingSession,
@@ -94,6 +103,10 @@ impl Owner {
         }
         custody.pending = None;
         custody.active = None;
+        #[cfg(target_os = "linux")]
+        {
+            custody.recording = None;
+        }
         let receiver = self.member_carrier_peer()?;
         let mut nonce = [0; 32];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
@@ -216,6 +229,155 @@ impl Owner {
         Ok(inspection)
     }
 
+    /// Issue one challenge for the exact current member and selected JSON
+    /// residence. A signed payload remains attribution, not publication approval.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // The installed recording carrier is not wired yet.
+    pub(crate) fn begin_member_recording(
+        &mut self,
+        session: &conduit_core::LinkBindingId,
+    ) -> Result<(conduit_body::CurrentMemberPayloadChallenge, [u8; 64]), String> {
+        self.inspect_current_member_carrier(session)?;
+        let now = crate::durable_host::current_time_millis()?;
+        let selection = self.residence.as_ref().ok_or("selected residence absent")?;
+        if !selection.matches_host(self.host.advertisement()) {
+            return Err("recording residence belongs to another Host Boot".into());
+        }
+        let reference = selection
+            .json()
+            .ok_or("recording publication not selected")?
+            .reference();
+        let maximum =
+            u32::try_from(reference.extent.bytes).map_err(|_| "recording extent invalid")?;
+        if maximum == 0
+            || maximum > conduit_dht11_observation::recording::MAXIMUM_CHUNK_BYTES as u32
+        {
+            return Err("recording extent exceeds selected finite profile".into());
+        }
+        let scope = conduit_dht11_observation::recording::recording_reference_scope(reference)
+            .map_err(|e| format!("recording reference scope: {e:?}"))?;
+        let custody = self
+            .member_carrier
+            .as_ref()
+            .ok_or("carrier custody absent")?;
+        if custody
+            .recording
+            .as_ref()
+            .is_some_and(|p| Instant::now() < p.deadline)
+        {
+            return Err("recording challenge slot occupied".into());
+        }
+        let member = custody
+            .active
+            .as_ref()
+            .ok_or("carrier session absent")?
+            .member
+            .clone();
+        self.require_current_native_member(&member)?;
+        let witness = self
+            .admissions
+            .as_ref()
+            .ok_or("member admission custody absent")?
+            .current_member_continuity(
+                &self.session.evidence().membership,
+                &member.credential.part_id,
+                &member.host_advertisement,
+            )
+            .map_err(|e| format!("current recording member: {e:?}"))?;
+        let receiver = self.member_carrier_peer()?;
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+        let slot = conduit_body::IssuedCurrentMemberPayload::issue(
+            &witness,
+            &receiver,
+            "environment/recording-chunk@1",
+            maximum,
+            scope,
+            nonce,
+            now,
+            10_000,
+        )
+        .map_err(|e| format!("recording challenge: {e:?}"))?;
+        let signature = self
+            .member_carrier_identity
+            .as_ref()
+            .ok_or("original owner signing custody absent")?
+            .sign_current_member_payload_challenge(&witness, &slot, now)?;
+        let challenge = slot.challenge().clone();
+        let custody = self
+            .member_carrier
+            .as_mut()
+            .ok_or("carrier custody absent")?;
+        custody.recording = Some(PendingRecording {
+            slot,
+            session: session.clone(),
+            member,
+            deadline: Instant::now() + Duration::from_secs(10),
+        });
+        Ok((challenge, signature))
+    }
+
+    /// Consume a matching attempt before decoding or effects. Current member,
+    /// carrier and selected reference are independently checked again.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // The installed recording carrier is not wired yet.
+    pub(crate) fn authenticate_member_recording<'a>(
+        &mut self,
+        session: &conduit_core::LinkBindingId,
+        payload: &'a [u8],
+        signature: &[u8],
+    ) -> Result<conduit_body::AttributedCurrentMemberPayload<'a>, String> {
+        let custody = self
+            .member_carrier
+            .as_mut()
+            .ok_or("carrier custody absent")?;
+        if custody
+            .recording
+            .as_ref()
+            .is_none_or(|p| &p.session != session)
+        {
+            return Err("recording challenge does not belong to this carrier".into());
+        }
+        let pending = custody
+            .recording
+            .take()
+            .ok_or("recording challenge absent")?;
+        if Instant::now() >= pending.deadline {
+            return Err("recording challenge expired".into());
+        }
+        self.inspect_current_member_carrier(session)?;
+        self.require_current_native_member(&pending.member)?;
+        let selection = self.residence.as_ref().ok_or("selected residence absent")?;
+        if !selection.matches_host(self.host.advertisement()) {
+            return Err("recording residence changed".into());
+        }
+        let reference = selection
+            .json()
+            .ok_or("recording publication not selected")?
+            .reference();
+        if u64::try_from(payload.len()).ok() != Some(reference.extent.bytes) {
+            return Err("recording payload differs from selected extent".into());
+        }
+        let scope = conduit_dht11_observation::recording::recording_reference_scope(reference)
+            .map_err(|e| format!("recording reference scope: {e:?}"))?;
+        let witness = self
+            .admissions
+            .as_ref()
+            .ok_or("member admission custody absent")?
+            .current_member_continuity(
+                &self.session.evidence().membership,
+                &pending.member.credential.part_id,
+                &pending.member.host_advertisement,
+            )
+            .map_err(|e| format!("current recording member: {e:?}"))?;
+        let receiver = self.member_carrier_peer()?;
+        let now = crate::durable_host::current_time_millis()?;
+        pending
+            .slot
+            .authenticate(&witness, &receiver, &scope, payload, signature, now)
+            .map_err(|e| format!("recording attribution: {e:?}"))
+    }
+
     /// Drop only this exact pending or authenticated session, never its member attachment.
     pub(crate) fn retire_current_member_carrier(
         &mut self,
@@ -244,6 +406,10 @@ impl Owner {
         }
         active.session.revoke_credential();
         custody.active = None;
+        #[cfg(target_os = "linux")]
+        {
+            custody.recording = None;
+        }
         Ok(())
     }
 }
