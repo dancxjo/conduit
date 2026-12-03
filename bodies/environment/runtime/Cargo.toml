@@ -9,7 +9,7 @@ publish = false
 [features]
 display-mask = ["dep:conduit-face", "dep:conduit-seven-segment-mask"]
 appliance = ["conduit-kernel/alloc", "dep:conduit-time", "conduit-time/kernel-step", "dep:conduit-pulse-capture"]
-construction = ["appliance", "dep:conduit-planner"]
+construction = ["appliance", "dep:conduit-planner", "dep:conduit-plan-lowering"]
 face-projection = ["dep:conduit-environment-face", "dep:conduit-face"]
 source-capture = ["conduit-dht11-observation/source-capture"]
 
@@ -21,6 +21,7 @@ conduit-typed-retention = { path = "../../../mechanisms/implementations/typed-re
 conduit-seven-segment-mask = { path = "../../../plots/seven-segment-mask", optional = true }
 conduit-time = { path = "../../../semantics/time", default-features = false, optional = true }
 conduit-planner = { path = "../../../architecture/planner", optional = true }
+conduit-plan-lowering = { path = "../../../architecture/plan-lowering", optional = true }
 conduit-environment-face = { path = "../../../semantics/environment-face", optional = true }
 conduit-face = { path = "../../../semantics/face", default-features = false, optional = true }
 conduit-pulse-capture = { path = "../../../mechanisms/io/pulse-capture", default-features = false, features = ["plot-catalog"], optional = true }

@@ -872,3 +872,28 @@ and the surviving construction/sampling paths. The runtime also passes strict
 all-feature library lint. Formatting, all twenty-nine remaining standalone lock
 preflights and evidence retention pass. This is source/dependency retirement,
 not an additional membership, recorder or physical acceptance claim.
+
+## Application-owned preparation closure, in development
+
+The authored appliance's complete fixed-kernel preparation previously lived in
+`runtime/tests/appliance_kernel.rs`. The application preparation module now owns
+that composition over an explicit checked appliance Source, verified local Plan
+and retained software Backs. It uses shared lowering and the existing kernel,
+value store and sign log. Application channel policy and the reviewed fixed
+geometry remain in the environmental application.
+
+Native capture ownership and clock completion remain with the caller. A
+prepared kernel alone supplies neither initialized native possession nor a
+Host/Body grant. The converted CPU caller retains its transcript capture and
+simulated timer completions; this change does not establish an installed MCU
+caller, complete memory admission, authenticated recorder acceptance or physical
+operation. Preparation refusal before software transfer retains those owners;
+a failure after transfer is terminal and does not promise rollback.
+
+`cargo xtask prove environment appliance` passes twenty selected tests, strict
+focused lint and the existing no-default-features appliance check. The converted
+kernel tests cover seven capture scenarios and the full authored 960-event
+workload with zero observed recurring allocations. Three new checks cover
+Source/Plan refusal before transfer and one-time software transfer. Formatting
+and the evidence-retention guard pass. This is CPU preparation/execution proof;
+Candidate, installed execution and physical acceptance remain separate gates.

@@ -69,3 +69,6 @@ pub mod software;
 
 mod value_storage;
 pub use value_storage::{prepare_value_storage, value_storage_bytes};
+
+#[cfg(feature = "construction")]
+pub mod preparation;
