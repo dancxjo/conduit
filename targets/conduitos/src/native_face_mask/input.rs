@@ -162,6 +162,15 @@ impl NativeFaceMask {
         if !self.local_input_available {
             return Err(NativeFaceMaskError::InputUnavailable);
         }
+        if press_edge
+            && self
+                .scene
+                .as_ref()
+                .is_some_and(|scene| scene.page_drag_offset() != 0)
+        {
+            self.cancel_pointer_gesture(display)?;
+            return Ok(NativeFaceMaskInput::Unchanged);
+        }
         let route = self
             .compositor
             .route_pointer(x, y, press_edge)
@@ -171,29 +180,39 @@ impl NativeFaceMask {
             .as_ref()
             .ok_or(NativeFaceMaskError::Face)?
             .show();
-        let InputRoute::Delivered(route) = route else {
-            self.cancel_pointer_gesture(display)?;
-            self.compose_and_commit(display)?;
-            return Ok(NativeFaceMaskInput::Unchanged);
-        };
-        self.compositor
-            .validate_pointer_route(&route)
-            .map_err(NativeFaceMaskError::Compositor)?;
-        if route.manifestation_id != show.show.manifestation_id {
-            self.cancel_pointer_gesture(display)?;
-            return Err(NativeFaceMaskError::Face);
+        match route {
+            InputRoute::Delivered(route) => {
+                self.compositor
+                    .validate_pointer_route(&route)
+                    .map_err(NativeFaceMaskError::Compositor)?;
+                if route.manifestation_id != show.show.manifestation_id {
+                    self.cancel_pointer_gesture(display)?;
+                    return Err(NativeFaceMaskError::Face);
+                }
+            }
+            // A displaced page captures only its already armed local drag.
+            // The focused, acknowledged Show must still be routable; this
+            // cannot arm a tap or acquire authority on an uncovered pixel.
+            _ if !press_edge
+                && self
+                    .scene
+                    .as_ref()
+                    .is_some_and(|scene| scene.page_drag_offset() != 0)
+                && self.route_keyboard()? => {}
+            _ => {
+                self.cancel_pointer_gesture(display)?;
+                self.compose_and_commit(display)?;
+                return Ok(NativeFaceMaskInput::Unchanged);
+            }
         }
         let result = self
             .scene
             .as_mut()
             .ok_or(NativeFaceMaskError::Face)?
             .pointer_sample(
-                route.local_x as i16,
-                route.local_y as i16,
-                pressed,
-                press_edge,
-                show,
-                sequence,
+                // This Mask owns the full display at origin. Keep the press
+                // basis in display coordinates as its raster moves beneath it.
+                x as i16, y as i16, pressed, press_edge, show, sequence,
             );
         let result = self.present_input_result(result, display)?;
         match &result {

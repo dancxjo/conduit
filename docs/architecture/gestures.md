@@ -167,8 +167,9 @@ samples; an adapter's availability and physical touchscreen proof are separate.
 
 Recognition retains one press origin, optional tap target and exact Show/view
 basis. Release must travel horizontally at least the greater of 48 logical
-pixels and one fifth of the surface width. Vertical travel over 24 logical
-pixels permanently disqualifies the swipe. Movement over eight pixels or
+pixels and one fifth of the surface width. Once travel exceeds eight logical
+pixels, the dominant axis locks the gesture: horizontal intent tolerates later
+vertical drift; a vertical start permanently disqualifies the page swipe. Movement over eight pixels or
 leaving the original hit permanently disqualifies the tap, even if the pointer
 returns. Losing a tap does not prevent completing a horizontal page swipe.
 There is at most one page turn per release, and the first/last page never wrap.
@@ -178,3 +179,14 @@ not during editing, a local notice, or diagram reading. Input loss, changed
 Show/view and competing keyboard input cancel the pending gesture; held samples
 cannot rearm it. No timer, velocity estimator, history buffer or extra rendering
 budget is introduced. The existing footer and keyboard routes remain available.
+
+Once horizontal travel exceeds the eight-pixel tap slop, the current page follows
+held samples in display coordinates. An unavailable direction moves at one
+quarter distance to signal the endpoint. Placement reuses the same admitted
+compositor surface at unchanged dimensions; no adjacent-page buffer is prepared.
+The uncovered region shows the compositor background. Release either commits
+one page turn or restores the original placement immediately; there is no
+velocity-based completion or timed settling animation. Vertical disqualification
+and cancellation also restore placement. A displaced local drag retains its
+original press basis across uncovered pixels only while the focused exact Show
+remains acknowledged; it cannot acquire a new tap or semantic action there.
