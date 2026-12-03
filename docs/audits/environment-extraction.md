@@ -780,3 +780,30 @@ no board was opened or flashed. Formatting, standalone lock preflight and the
 evidence-retention guard pass. Reduced Face-feature builds retain their existing
 unused-import warning, and the firmware build reports the dependency's existing
 `proc-macro-error2` future-compatibility warning; neither is a new source failure.
+
+## Retire unused member-receipt fixtures, in development
+
+The environmental runtime's optional `member-receipts` feature and the separate
+`conduit-environment-host` package have no executable consumer on current `dev`.
+Their only caller was the host package's seven synthetic file-binding tests.
+This change retires that unused package, its exclusive fixture/lockfile and the
+runtime's exclusive dependencies rather than extracting another membership API.
+
+The retired compatibility formats are `joined-recorder@1/@2`, `joined-host@1`,
+`observer-recovery-request@1` and `current-observer@1`. Current membership uses
+Body's challenge/current-member machinery and the installed product's member
+carrier. Those are independent production contracts; their checks do not promise
+compatibility with the removed private-file/JSON formats or qualify recorder
+acceptance and retirement.
+
+The environmental HTTP package remains an actual RP2040 `http-ap` firmware
+consumer. Its global publication path still needs caller conversion before that
+service can be retired. Shared ShowMailbox tests alone do not establish that
+firmware integration.
+
+Current-source qualification passes `cargo xtask prove environment source`
+and `cargo xtask prove environment appliance`, including strict focused lint
+and the surviving construction/sampling paths. The runtime also passes strict
+all-feature library lint. Formatting, all twenty-nine remaining standalone lock
+preflights and evidence retention pass. This is source/dependency retirement,
+not an additional membership, recorder or physical acceptance claim.
