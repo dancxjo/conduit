@@ -12,7 +12,6 @@ use conduit_body::{
     BodyMembership, BodyWorkset, MembershipProofId, PartId, ResidentPlot,
 };
 use conduit_core::bind_sign;
-use conduit_core::HostAdvertisement;
 use conduit_face::{Face, OwnerFaceSnapshotRequest};
 use conduit_std_host::body_execution::BodyRunRequest;
 use conduit_std_host::{RunControl, RunControlRequestId, StdHost, ThreadTimer, TimerAdapter};
@@ -24,7 +23,6 @@ pub(crate) use participants::{
 use std::{
     collections::BTreeMap,
     io::Write,
-    ops::{Deref, DerefMut},
     path::Path,
     time::{Duration, Instant},
 };
@@ -122,99 +120,9 @@ pub(crate) fn clock_interval_action() -> &'static str {
     clock_interval::CLOCK_INTERVAL_ACTION
 }
 
-/// The owner keeps its Boot advertisement while its one Host executes the
-/// admitted Body Play on a worker. No second Host is constructed.
-pub(crate) struct OwnerHost {
-    current: Option<StdHost>,
-    advertised: HostAdvertisement,
-}
-
-impl OwnerHost {
-    fn new(host: StdHost) -> Self {
-        Self {
-            advertised: host.advertisement().clone(),
-            current: Some(host),
-        }
-    }
-
-    pub(crate) fn advertisement(&self) -> &HostAdvertisement {
-        self.current
-            .as_ref()
-            .map(StdHost::advertisement)
-            .unwrap_or(&self.advertised)
-    }
-
-    pub(super) fn native_source_planning_grants(&self) -> &[conduit_core::AuthorityGrant] {
-        self.current
-            .as_ref()
-            .and_then(StdHost::native_source_planning_grant)
-            .map_or(&[], core::slice::from_ref)
-    }
-
-    pub(crate) fn take_for_play(&mut self) -> Result<StdHost, String> {
-        let host = self
-            .current
-            .take()
-            .ok_or("Body Play already owns the Host")?;
-        self.advertised = host.advertisement().clone();
-        Ok(host)
-    }
-
-    pub(crate) fn restore_after_play(&mut self, host: StdHost) -> Result<(), String> {
-        if self.current.is_some() || host.advertisement() != &self.advertised {
-            return Err(
-                "Body Play returned a different Host advertisement or duplicate Host".into(),
-            );
-        }
-        self.advertised = host.advertisement().clone();
-        self.current = Some(host);
-        Ok(())
-    }
-
-    pub(crate) fn transition_todo_checkpoint_offer(
-        &mut self,
-        root: &Path,
-        content: conduit_core::ResourceContentRequirement,
-    ) -> Result<(), String> {
-        let host = self
-            .current
-            .as_mut()
-            .ok_or("Todo checkpoint transition requires an idle Host")?;
-        host.transition_todo_checkpoint_offer(root, content)?;
-        self.advertised = host.advertisement().clone();
-        Ok(())
-    }
-
-    pub(crate) fn current(&self) -> &StdHost {
-        self.current
-            .as_ref()
-            .expect("Host effects require an idle owner")
-    }
-
-    pub(crate) fn current_mut(&mut self) -> &mut StdHost {
-        self.current
-            .as_mut()
-            .expect("Host effects require an idle owner")
-    }
-
-    pub(crate) fn is_playing(&self) -> bool {
-        self.current.is_none()
-    }
-}
-
-impl Deref for OwnerHost {
-    type Target = StdHost;
-
-    fn deref(&self) -> &Self::Target {
-        self.current()
-    }
-}
-
-impl DerefMut for OwnerHost {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.current_mut()
-    }
-}
+#[path = "owner_host.rs"]
+mod owner_host;
+pub(crate) use owner_host::OwnerHost;
 
 pub(crate) struct Owner {
     pub(crate) host: OwnerHost,
