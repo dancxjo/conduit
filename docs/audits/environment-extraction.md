@@ -742,6 +742,81 @@ of legacy consumers remain separate unfinished acceptance. None of these
 proposed proof entrances grants producer authority or establishes stable release
 acceptance.
 
+## DHT recording publication domain, in development
+
+The DHT-specific recording validator and its snapshot publication Back move
+unchanged from the environmental runtime into the opt-in
+`conduit-dht11-observation/recording-publication` feature. The adapter still uses
+SnapshotPublicationBack and its exact process-local SnapshotCommitObserver;
+there is no new store, scheduler, grant, receipt or producer acknowledgement.
+The existing wire profile and content bytes remain unchanged. Default DHT
+features stay empty, and pure codec users can select `recording` alone.
+
+All current codec and publication consumers use the shared domain modules
+directly. The environmental runtime's forwarding module is removed, and History
+no longer depends on that runtime. The fifteen codec/recovery/publication tests
+move with their implementation, preserving their bodies and allocation checks.
+The supported `recording` and `history-commit` proof entrances follow those
+owning targets and retain the original kernel/file/committed-History checks.
+
+This cuts an application dependency; it does not qualify authenticated producer
+acceptance/retirement, the separate preserved MCU draft caller, installed
+recording or physical persistence.
+
+Fresh qualification passes `cargo xtask prove environment history-commit`:
+all fifteen moved recording checks run from the DHT package, optional publication
+builds for Thumb/WASM, strict owning lint passes, and the existing real-file and
+committed-History tests pass with direct shared imports. Kernel step-test helpers
+are declared explicitly in the DHT and History dev-dependencies; neither package
+relies on the removed runtime dependency to supply its fixtures. The normal
+History dependency graph contains the shared DHT/snapshot layers and no
+environmental runtime.
+
+`cargo xtask prove environment history-target` and the surviving `appliance`
+qualification pass, as do formatting, standalone lock preflight and evidence
+retention. The lock changes add/remove local dependency edges and introduce no
+new package versions. These are development-source/CPU/portable-build results;
+Candidate, merged Integration and installed/physical acceptance remain distinct.
+
+## Actual HTTP firmware caller, in development
+
+The RP2040 `http-ap` diagnostic now keeps its prepared environmental Face with
+the kernel-side publisher and gives HTTP readers immutable Shows through the
+existing shared ShowMailbox. The former global mutable `PUBLICATION` is removed.
+AP readiness remains separate service state; it grants no presentation custody.
+
+Preparation admits one warming Show, one per bounded observation and at most one
+freshness transition per observation: `2 * maximum_samples + 1` publications.
+The Root supplies a separate finite custody deadline derived from the diagnostic's
+sample count and period plus its existing freshness allowance. Producer clock
+polling advances semantic freshness through the existing wait machinery. Stale
+Shows retain the original values and provenance within custody; expiry returns
+HTTP 503 instead of relabeling absent custody as stale data. An unchanged Face
+revision neither consumes a new publication slot nor renews a lease.
+
+Kernel completion drops its publisher. Radio/service failure withdraws through
+its retained control. HTTP preserves a custody refusal across the existing
+bounded socket close/reset/flush sequence, then terminates the service so that
+withdrawal runs. Ordinary client failures and timeouts permit socket reuse only
+after confirmed retirement. A request cannot mutate the upstream Face or choose
+another publication owner.
+
+The current CPU qualification passes all ten application HTTP tests and three
+shared custody tests. The recurring caller measurement includes result decoding,
+Face sealing, Show preparation, publication and rendering and observes zero
+allocation attempts. This is finite diagnostic caller qualification, not a
+resident product service, physical AP request/radio-failure evidence, general
+retired-worker confinement, recorder acceptance or stable-release acceptance.
+
+The complete `cargo xtask prove environment http` qualification, including strict
+focused lint and shared custody doctests, passes. `cargo xtask prove environment
+http-target` checks the no_std embedded library, and `cargo xtask prove dht11
+build-http` builds the actual RP2040 caller and diagnostic ELF/UF2. Both pass;
+no board was opened or flashed. Formatting, standalone lock preflight and the
+evidence-retention guard pass. Reduced Face-feature builds retain their existing
+unused-import warning, and the firmware build reports the dependency's existing
+`proc-macro-error2` future-compatibility warning; neither is a new source failure.
+
 ## Ordinary Body residence integration, in development
 
 The finite JSON and catalogue qualifications above do not exercise the ordinary
@@ -823,9 +898,9 @@ compatibility with the removed private-file/JSON formats or qualify recorder
 acceptance and retirement.
 
 The environmental HTTP package remains an actual RP2040 `http-ap` firmware
-consumer. Its global publication path still needs caller conversion before that
-service can be retired. Shared ShowMailbox tests alone do not establish that
-firmware integration.
+consumer and is preserved by this retirement. Its conversion to shared Show
+custody and actual firmware-build qualification are recorded in the HTTP caller
+section above; those checks do not establish physical operation.
 
 Current-source qualification passes `cargo xtask prove environment source`
 and `cargo xtask prove environment appliance`, including strict focused lint

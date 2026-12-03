@@ -6,12 +6,13 @@ static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 mod common;
 use common::{basis, chunk, context};
 use conduit_core as c;
+use conduit_dht11_observation::recording::{PreparedRecordingSnapshot, RecordingContext};
+use conduit_dht11_observation::recording_publication::{
+    RecordingCommitObserver, RecordingSnapshotBack,
+};
 use conduit_dht11_observation::ObservationContract;
 use conduit_environment_history::{
     CommittedHistoryRefusal as R, HistoryFaceRefusal, PreparedCommittedHistoryFace, HISTORY_SUBJECT,
-};
-use conduit_environment_runtime::recording::{
-    PreparedRecordingSnapshot, RecordingCommitObserver, RecordingContext, RecordingSnapshotBack,
 };
 use conduit_face::{FaceFragment, FacePropertyValue as V};
 use conduit_kernel::{

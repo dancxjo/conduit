@@ -96,7 +96,11 @@ impl<'de> Decoder<'de> {
             visitor.visit_u128(magnitude)
         }
     }
-    fn sequence<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
+    // Header/count/depth work is independent of the typed Serde visitor.
+    // Keep one code body across the many Vec/record visitor instantiations in
+    // a publication, while retaining the same ordered checks and depth debit.
+    #[inline(never)]
+    fn sequence_setup(&mut self) -> Result<(usize, bool), Error> {
         let (major, n, _) = self.header()?;
         if !matches!(major, 2 | 4) || (major == 4 && self.depth >= 64) {
             return Err(Error);
@@ -105,22 +109,11 @@ impl<'de> Decoder<'de> {
         if count > self.bytes.len() - self.at {
             return Err(Error);
         }
-        let nested = usize::from(major == 4);
-        self.depth += nested;
-        let mut access = Sequence {
-            decoder: self,
-            remaining: count,
-            bytes: major == 2,
-        };
-        let result = visitor.visit_seq(&mut access);
-        let complete = access.remaining == 0;
-        self.depth -= nested;
-        if !complete {
-            return Err(Error);
-        }
-        result
+        self.depth += usize::from(major == 4);
+        Ok((count, major == 2))
     }
-    fn map<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
+    #[inline(never)]
+    fn map_setup(&mut self) -> Result<usize, Error> {
         let (major, n, _) = self.header()?;
         if major != 5 || self.depth >= 64 {
             return Err(Error);
@@ -130,6 +123,25 @@ impl<'de> Decoder<'de> {
             return Err(Error);
         }
         self.depth += 1;
+        Ok(count)
+    }
+    fn sequence<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
+        let (count, bytes) = self.sequence_setup()?;
+        let mut access = Sequence {
+            decoder: self,
+            remaining: count,
+            bytes,
+        };
+        let result = visitor.visit_seq(&mut access);
+        let complete = access.remaining == 0;
+        self.depth -= usize::from(!bytes);
+        if !complete {
+            return Err(Error);
+        }
+        result
+    }
+    fn map<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
+        let count = self.map_setup()?;
         let mut access = Mapping {
             decoder: self,
             remaining: count,

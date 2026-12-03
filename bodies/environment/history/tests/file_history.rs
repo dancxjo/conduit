@@ -11,9 +11,10 @@ mod fixture;
 #[path = "file_history/kernel.rs"]
 mod kernel;
 use common::{basis, chunk, context};
+use conduit_dht11_observation::recording::PreparedRecordingSnapshot;
+use conduit_dht11_observation::recording_publication::RecordingSnapshotBack;
 use conduit_dht11_observation::ObservationContract;
 use conduit_environment_history::{HistoryGraph, PreparedCommittedHistoryFace, HISTORY_SUBJECT};
-use conduit_environment_runtime::recording::{PreparedRecordingSnapshot, RecordingSnapshotBack};
 use conduit_face::{Face, FaceBasis, FaceFragment, FacePropertyValue as V};
 use conduit_linux_snapshot_store::{FileSnapshotRefusal, PreparedFileSnapshot};
 use conduit_resource_snapshot::{PreparedSnapshotRecord, PUBLISH_OPERATION, READ_OPERATION};

@@ -2026,6 +2026,8 @@ dependencies = [
  "conduit-kernel",
  "conduit-plot",
  "conduit-pulse-capture",
+ "conduit-resource-snapshot",
+ "serde_json",
 ]
 
 [[package]]
@@ -2078,7 +2080,6 @@ dependencies = [
  "conduit-core",
  "conduit-dht11-observation",
  "conduit-environment-face",
- "conduit-environment-runtime",
  "conduit-face",
 ]
 
@@ -2090,7 +2091,6 @@ dependencies = [
  "conduit-dht11-observation",
  "conduit-kernel",
  "conduit-plot",
- "conduit-resource-snapshot",
  "conduit-semantic-catalog",
  "conduit-tm1637-protocol",
  "conduit-typed-retention",
