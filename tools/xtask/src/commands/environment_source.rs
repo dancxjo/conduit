@@ -33,5 +33,27 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    for (package, feature) in [
+        ("conduit-embedded-build", "offer-images"),
+        ("conduit-host-esp32-make", "source-definitions"),
+    ] {
+        for operation in ["test", "clippy", "check"] {
+            let mut command = Command::new("cargo");
+            command
+                .current_dir(root)
+                .args([operation, "--locked", "-p", package]);
+            if operation == "check" {
+                command.arg("--no-default-features");
+            } else {
+                command.args(["--features", feature]);
+            }
+            if operation == "clippy" {
+                command.args(["--all-targets", "--", "-D", "warnings"]);
+            }
+            if !command.status()?.success() {
+                return Err("selected software Source preparation proof failed".into());
+            }
+        }
+    }
     Ok(())
 }

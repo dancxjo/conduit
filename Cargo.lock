@@ -2054,6 +2054,10 @@ dependencies = [
  "conduit-semantic-catalog",
  "conduit-signal",
  "conduit-signal-conformance",
+ "conduit-wire",
+ "miniz_oxide 0.8.9",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2156,7 +2160,11 @@ dependencies = [
 name = "conduit-host-esp32-make"
 version = "0.1.0"
 dependencies = [
+ "conduit-core",
+ "conduit-embedded-build",
  "conduit-host-make",
+ "conduit-plot",
+ "conduit-wire",
  "serde",
  "serde_json",
  "sha2 0.10.9",

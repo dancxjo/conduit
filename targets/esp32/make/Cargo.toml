@@ -3,8 +3,18 @@ name = "conduit-host-esp32-make"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = []
+source-definitions = ["dep:conduit-embedded-build", "dep:conduit-plot", "dep:conduit-core"]
+
 [dependencies]
+conduit-embedded-build = { path = "../../../make/embedded-build", features = ["offer-images"], optional = true }
+conduit-plot = { path = "../../../architecture/plot", optional = true }
+conduit-core = { path = "../../../architecture/core", optional = true }
 conduit-host-make = { path = "../../../make/host" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+
+[dev-dependencies]
+conduit-wire = { path = "../../../architecture/wire", features = ["offer-images"] }
