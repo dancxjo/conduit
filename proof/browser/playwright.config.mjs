@@ -75,6 +75,7 @@ export default defineConfig({
     "workspace-membership.spec.mjs",
     "workspace-library.spec.mjs",
     "workspace-wallpaper.spec.mjs",
+    "workspace-context.spec.mjs",
     "workspace-resident-applications.spec.mjs",
     "workspace-continuity.spec.mjs",
     "browser-media-host.spec.mjs",

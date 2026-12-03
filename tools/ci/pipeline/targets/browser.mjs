@@ -15,7 +15,7 @@ import { retainThermostatEvidence } from './thermostat-evidence.mjs';
 // represented as successful by this lane.
 const SPECS = [
   'workspace-arrival', 'workspace-birth-naming', 'sdk-external-body-execution',
-  'workspace-membership', 'workspace-library', 'workspace-wallpaper', 'workspace-resident-applications',
+  'workspace-membership', 'workspace-library', 'workspace-wallpaper', 'workspace-context', 'workspace-resident-applications',
   'workspace-continuity', 'workspace-shared-journey',
   'field-station-clock',
   'sdk-body-participation',
@@ -132,7 +132,7 @@ export async function browser(directory) {
     'targets/browser/tools/static-application-csp.test.mjs',
     'proof/browser/workspace-owner-resource-closure.test.mjs',
     'proof/browser/application-graph-canvas.test.mjs', ...[
-    'browser-body-input', 'browser-body-host', 'browser-text-editor', 'workspace-handoff', 'browser-plot-effects',
+    'browser-body-input', 'browser-body-host', 'browser-text-editor', 'workspace-handoff', 'workspace-play', 'browser-plot-effects',
     'browser-pitch-tone', 'browser-host-calls', 'creche-rendezvous', 'installed-host-encounter', 'process-output', 'physical-host-workflow',
     'creche-release-catalog',
   ].map(name => `proof/browser/${name}.test.mjs`)]);

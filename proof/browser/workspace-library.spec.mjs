@@ -255,24 +255,6 @@ test("the reviewed shelf reveals conversation Plots without pretending this brow
   await expect(page.getByText("4 Plots", { exact: true })).toBeVisible();
 });
 
-test("window focus loss retires the pending Play and lets the same body wake again", async ({ page }) => {
-  // The retained Integration trace completed every assertion, but cold Body
-  // preparation plus two Wakes exhausted the default aggregate test budget.
-  test.setTimeout(20_000 + BROWSER_COLD_PREPARATION_MS);
-  await birth(page);
-  const before = await current(page);
-  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await expect(page.locator("[data-play-state]")).toHaveText("Lulled");
-  await expect(page.locator("#surface-guidance")).toContainText("lost focus");
-  expect((await current(page)).body_id).toBe(before.body_id);
-  expect((await current(page)).active_play_id).toBeUndefined();
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByRole("button", { name: "wake body", exact: true }).click();
-  await expect(page.locator("[data-play-state]")).toHaveText("Playing");
-  expect((await current(page)).body_id).toBe(before.body_id);
-  expect((await current(page)).active_play_id).not.toBe(before.active_play_id);
-});
-
 test("removing the final Plot retains an empty Body that can acquire Plots again", async ({ page }, testInfo) => {
   // This full lifecycle includes two library removals, a durable reload, and
   // a fresh Play; keep cold preparation separate from ordinary interactions.
