@@ -797,9 +797,9 @@ compatibility with the removed private-file/JSON formats or qualify recorder
 acceptance and retirement.
 
 The environmental HTTP package remains an actual RP2040 `http-ap` firmware
-consumer. Its global publication path still needs caller conversion before that
-service can be retired. Shared ShowMailbox tests alone do not establish that
-firmware integration.
+consumer and is preserved by this retirement. Its conversion to shared Show
+custody and actual firmware-build qualification are recorded in the HTTP caller
+section above; those checks do not establish physical operation.
 
 Current-source qualification passes `cargo xtask prove environment source`
 and `cargo xtask prove environment appliance`, including strict focused lint
