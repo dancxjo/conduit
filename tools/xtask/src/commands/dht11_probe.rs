@@ -17,12 +17,16 @@ mod environment_face_publication;
 mod environment_history;
 #[path = "environment_http.rs"]
 mod environment_http;
+#[path = "environment_native_worker_stack.rs"]
+mod environment_native_worker_stack;
 #[path = "environment_output.rs"]
 mod environment_output;
 #[path = "environment_quantity_face.rs"]
 mod environment_quantity_face;
 #[path = "environment_recording_browser.rs"]
 mod environment_recording_browser;
+#[path = "environment_recording_domain.rs"]
+mod environment_recording_domain;
 #[path = "environment_recording_source.rs"]
 mod environment_recording_source;
 #[path = "environment_reported_generation.rs"]
@@ -84,6 +88,9 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     if arguments == ["reported-generation"] {
         return environment_reported_generation::prove(&root);
     }
+    if arguments == ["native-worker-stack"] {
+        return environment_native_worker_stack::prove(&root);
+    }
     if arguments == ["recording-source"] {
         return environment_recording_source::prove(&root, false);
     }
@@ -117,47 +124,7 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         return result;
     }
     if arguments == ["recording"] {
-        execute(
-            Command::new("cargo")
-                .current_dir(&root)
-                .args([
-                    "test",
-                    "--locked",
-                    "--manifest-path",
-                    "mechanisms/devices/dht11/Cargo.toml",
-                    "--features",
-                    "recording",
-                    "--all-targets",
-                ])
-                .env(
-                    "CARGO_TARGET_DIR",
-                    std::env::var_os("CARGO_TARGET_DIR")
-                        .map(std::path::PathBuf::from)
-                        .unwrap_or_else(|| root.join("target")),
-                ),
-        )?;
-        return execute(
-            Command::new("cargo")
-                .current_dir(&root)
-                .args([
-                    "test",
-                    "--locked",
-                    "--manifest-path",
-                    "bodies/environment/runtime/Cargo.toml",
-                    "--test",
-                    "recording_chunks",
-                    "--test",
-                    "recording_recovery",
-                    "--test",
-                    "recording_publication",
-                ])
-                .env(
-                    "CARGO_TARGET_DIR",
-                    std::env::var_os("CARGO_TARGET_DIR")
-                        .map(std::path::PathBuf::from)
-                        .unwrap_or_else(|| root.join("target")),
-                ),
-        );
+        return environment_recording_domain::prove(&root);
     }
     if let Some(result) = environment_http::dispatch(&root, arguments) {
         return result;

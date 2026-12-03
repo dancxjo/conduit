@@ -742,6 +742,42 @@ of legacy consumers remain separate unfinished acceptance. None of these
 proposed proof entrances grants producer authority or establishes stable release
 acceptance.
 
+## DHT recording publication domain, in development
+
+The DHT-specific recording validator and its snapshot publication Back move
+unchanged from the environmental runtime into the opt-in
+`conduit-dht11-observation/recording-publication` feature. The adapter still uses
+SnapshotPublicationBack and its exact process-local SnapshotCommitObserver;
+there is no new store, scheduler, grant, receipt or producer acknowledgement.
+The existing wire profile and content bytes remain unchanged. Default DHT
+features stay empty, and pure codec users can select `recording` alone.
+
+All current codec and publication consumers use the shared domain modules
+directly. The environmental runtime's forwarding module is removed, and History
+no longer depends on that runtime. The fifteen codec/recovery/publication tests
+move with their implementation, preserving their bodies and allocation checks.
+The supported `recording` and `history-commit` proof entrances follow those
+owning targets and retain the original kernel/file/committed-History checks.
+
+This cuts an application dependency; it does not qualify authenticated producer
+acceptance/retirement, the separate preserved MCU draft caller, installed
+recording or physical persistence.
+
+Fresh qualification passes `cargo xtask prove environment history-commit`:
+all fifteen moved recording checks run from the DHT package, optional publication
+builds for Thumb/WASM, strict owning lint passes, and the existing real-file and
+committed-History tests pass with direct shared imports. Kernel step-test helpers
+are declared explicitly in the DHT and History dev-dependencies; neither package
+relies on the removed runtime dependency to supply its fixtures. The normal
+History dependency graph contains the shared DHT/snapshot layers and no
+environmental runtime.
+
+`cargo xtask prove environment history-target` and the surviving `appliance`
+qualification pass, as do formatting, standalone lock preflight and evidence
+retention. The lock changes add/remove local dependency edges and introduce no
+new package versions. These are development-source/CPU/portable-build results;
+Candidate, merged Integration and installed/physical acceptance remain distinct.
+
 ## Actual HTTP firmware caller, in development
 
 The RP2040 `http-ap` diagnostic now keeps its prepared environmental Face with
@@ -872,3 +908,36 @@ and the surviving construction/sampling paths. The runtime also passes strict
 all-feature library lint. Formatting, all twenty-nine remaining standalone lock
 preflights and evidence retention pass. This is source/dependency retirement,
 not an additional membership, recorder or physical acceptance claim.
+
+
+## Explicit selected software metadata preparation, in development
+
+The opt-in `offer-images` feature of shared embedded Make prepares current Wire
+CapabilityOffer images for explicit selections against checked expanded gears.
+It preserves selection order, exact configuration and current offer eligibility;
+duplicate nodes, foreign contracts and invalid retention claims refuse. Expanded
+JSON is bounded while serializing, and each document and retained collection has
+separate expanded/image ceilings.
+
+ESP32 Make's opt-in `source-definitions` caller consumes the existing checked
+workset and an exact ordered entry/expanded-identity selection. It borrows the
+original checked expansion and enforces collection ceilings across entries.
+Neither package imports environmental application code or supplies default
+application Sources, initialized providers, execution authority or firmware ABI.
+The supported `cargo xtask prove environment source` entrance includes these
+metadata preparations and their optional-feature boundaries.
+
+This recovers only the selected-software/offer-image responsibility from
+`0cbdcc5426064063600f22db422b67b7fb4140a9`. The old MCU compiler/runtime,
+application driver selection, retained captures and physical equipment custody
+are excluded. Actual MCU Source-to-factory execution, Root preparation funding,
+installed recorder recovery and physical acceptance remain unfinished; metadata
+size checks do not prove those contracts.
+
+Current-source qualification passes the supported Source proof, including both
+bounded writer tests, five selection/round-trip checks, the two new checked
+workset caller checks and the owning packages' existing regressions. Both
+packages pass strict all-target lint and optional-feature-disabled compilation.
+The exact workspace shard feature-coverage guard, formatting, all standalone
+locked dependency graph preflights and evidence retention pass. These local
+metadata results precede Candidate admission and merged-source Integration.

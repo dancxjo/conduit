@@ -136,3 +136,8 @@ fn headless_test_profile() -> conduit_host_make::HostProfile {
         },
     }
 }
+
+#[cfg(feature = "source-definitions")]
+pub mod source_definitions;
+#[cfg(all(test, feature = "source-definitions"))]
+mod source_definitions_tests;
