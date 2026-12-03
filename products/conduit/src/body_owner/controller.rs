@@ -32,6 +32,15 @@ use std::{
 #[allow(dead_code)]
 #[path = "checkpoint_once.rs"]
 mod checkpoint_once;
+#[cfg(target_os = "linux")]
+#[path = "residence.rs"]
+mod residence;
+#[cfg(target_os = "linux")]
+#[path = "residence_binding.rs"]
+mod residence_binding;
+#[cfg(target_os = "linux")]
+pub(crate) use residence::ResidenceCompletion;
+
 #[cfg(test)]
 pub(crate) use checkpoint_once::tests::published_fixture as published_todo_test_fixture;
 #[path = "continuing.rs"]
@@ -126,6 +135,12 @@ pub(crate) use owner_host::OwnerHost;
 
 pub(crate) struct Owner {
     pub(crate) host: OwnerHost,
+    #[cfg(target_os = "linux")]
+    residence: Option<
+        std::sync::Arc<
+            crate::durable_host::selected_host_configuration::body_residence::ResidenceSelection,
+        >,
+    >,
     session: BodyLifecycleSession,
     resident: Option<ResidentPlot>,
     resident_name: Option<String>,
@@ -248,6 +263,8 @@ impl Owner {
         };
         Ok(Self {
             host: OwnerHost::new(host),
+            #[cfg(target_os = "linux")]
+            residence: None,
             session,
             resident: Some(resident),
             resident_name: None,
@@ -288,6 +305,8 @@ impl Owner {
         let resident = session.evidence().body.workset.plots().first().cloned();
         Ok(Self {
             host: OwnerHost::new(host),
+            #[cfg(target_os = "linux")]
+            residence: None,
             session,
             resident,
             resident_name: None,

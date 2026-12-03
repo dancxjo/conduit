@@ -94,6 +94,8 @@ impl Owner {
             prepared_admission_route: None,
             member_carrier_identity: None,
             host: OwnerHost::new(host),
+            #[cfg(target_os = "linux")]
+            residence: None,
             session: prepared.session,
             resident: prepared.resident,
             resident_name: None,

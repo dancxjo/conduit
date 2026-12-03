@@ -28,8 +28,14 @@ mod regional;
 #[path = "selected_host_configuration/snapshot_read.rs"]
 mod snapshot_read;
 pub(crate) use regional::viewer_preferences;
+#[cfg(target_os = "linux")]
+#[path = "selected_host_configuration/body_residence.rs"]
+pub(crate) mod body_residence;
 #[path = "selected_host_configuration/recognition.rs"]
 mod recognition;
+#[cfg(target_os = "linux")]
+#[path = "selected_host_configuration/residence_workset.rs"]
+mod residence_workset;
 const MAXIMUM_SOURCE_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,8 +45,36 @@ pub(super) struct Selection {
     configuration_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host_image: Option<conduit_host_make::HostImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    residence_source: Option<String>,
 }
 impl Selection {
+    pub(in crate::durable_host) fn has_residence_source(&self) -> bool {
+        self.residence_source.is_some()
+    }
+    #[cfg(target_os = "linux")]
+    pub(in crate::durable_host) fn initialize_residence(
+        &self,
+        config: conduit_std_host::StdHostConfig,
+        root: &Path,
+    ) -> Result<(StdHost, std::sync::Arc<body_residence::ResidenceSelection>), String> {
+        let source = self
+            .residence_source
+            .as_ref()
+            .ok_or("explicit residence Source absent")?;
+        let image = self.host_image.as_ref().ok_or("residence IMAGE absent")?;
+        let prepared = residence_workset::prepare(&self.source, source, Some(image))?;
+        require_target(&prepared.checked, running_target_id()?)?;
+        super::owner::validate_residence_workset(root, &prepared.source)?;
+        body_residence::initialize(
+            config,
+            &prepared.image,
+            &prepared.catalog,
+            &prepared.checked,
+            &prepared.source,
+            &prepared.software,
+        )
+    }
     fn from_source(source: &str, target: &str) -> Result<Self, String> {
         let checked = check(source)?;
         require_target(&checked, target)?;
@@ -53,6 +87,7 @@ impl Selection {
             source,
             configuration_id: checked.configuration_id().into(),
             host_image: None,
+            residence_source: None,
         })
     }
     pub(super) fn validate_speech_overlap(
@@ -72,7 +107,21 @@ impl Selection {
         Ok(())
     }
     pub(super) fn checked(&self) -> Result<CheckedHostConfiguration, String> {
-        let checked = if let Some(image) = &self.host_image {
+        let checked = if let Some(source) = &self.residence_source {
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = source;
+                return Err("selected Body residence requires Linux".into());
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let image = self
+                    .host_image
+                    .as_ref()
+                    .ok_or("residence requires its prepared IMAGE")?;
+                residence_workset::prepare(&self.source, source, Some(image))?.checked
+            }
+        } else if let Some(image) = &self.host_image {
             image::check_image(&self.source, image)?
         } else {
             check(&self.source)?
@@ -274,7 +323,18 @@ pub(super) fn configure_with_image(
     clear: bool,
     image_path: Option<&Path>,
 ) -> Result<(), String> {
-    if source.is_some() == clear || image_path.is_some() && (clear || source.is_none()) {
+    configure_with_residence(state_dir, source, clear, image_path, None)
+}
+pub(super) fn configure_with_residence(
+    state_dir: &Path,
+    source: Option<&Path>,
+    clear: bool,
+    image_path: Option<&Path>,
+    residence_path: Option<&Path>,
+) -> Result<(), String> {
+    if source.is_some() == clear
+        || (image_path.is_some() || residence_path.is_some()) && (clear || source.is_none())
+    {
         return Err("select a Host configuration or explicitly clear it".into());
     }
     let _host = owner_lock::acquire(state_dir)?;
@@ -291,23 +351,53 @@ pub(super) fn configure_with_image(
         }
         let bytes = bounded_read(path, MAXIMUM_SOURCE_BYTES)?;
         let source = std::str::from_utf8(&bytes).map_err(|_| "Host configuration must be UTF-8")?;
-        let mut selection = Selection::from_source(source, running_target_id()?)?;
-        if let Some(path) = image_path {
-            let bytes = bounded_read(path, 64 * 1024)?;
-            let image: conduit_host_make::HostImage = serde_json::from_slice(&bytes)
-                .map_err(|_| "invalid canonical Make IMAGE artifact")?;
-            image::check_image(source, &image)?;
-            selection.host_image = Some(image);
-        } else if let Some(prior) = &installation.selected_host_configuration {
-            if prior.configuration_id == selection.configuration_id {
-                selection.host_image = prior.host_image.clone();
-            } else if prior.host_image.is_some() {
-                return Err(
-                    "changing IMAGE-bound configuration requires an explicit replacement --image"
-                        .into(),
-                );
+        let supplied_image = image_path
+            .map(|path| {
+                let bytes = bounded_read(path, 64 * 1024)?;
+                serde_json::from_slice::<conduit_host_make::HostImage>(&bytes)
+                    .map_err(|_| "invalid canonical Make IMAGE artifact".to_string())
+            })
+            .transpose()?;
+        let selection = if let Some(path) = residence_path {
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = path;
+                return Err("selected Body residence requires Linux".into());
             }
-        }
+            #[cfg(target_os = "linux")]
+            {
+                if path.extension().and_then(|v| v.to_str()) != Some("conduit") {
+                    return Err("residence Source requires a .conduit file".into());
+                }
+                let bytes = bounded_read(path, MAXIMUM_SOURCE_BYTES)?;
+                let workset =
+                    std::str::from_utf8(&bytes).map_err(|_| "residence Source must be UTF-8")?;
+                let prepared =
+                    residence_workset::prepare(source, workset, supplied_image.as_ref())?;
+                require_target(&prepared.checked, running_target_id()?)?;
+                super::owner::validate_residence_workset(state_dir, &prepared.source)?;
+                Selection {
+                    source: canonical_host_configuration_conduit(prepared.checked.configuration())
+                        .map_err(|e| format!("canonical residence Host: {e:?}"))?,
+                    configuration_id: prepared.checked.configuration_id().into(),
+                    host_image: Some(prepared.image),
+                    residence_source: Some(workset.into()),
+                }
+            }
+        } else {
+            let mut selection = Selection::from_source(source, running_target_id()?)?;
+            if let Some(image) = supplied_image {
+                image::check_image(source, &image)?;
+                selection.host_image = Some(image);
+            } else if let Some(prior) = &installation.selected_host_configuration {
+                if prior.configuration_id == selection.configuration_id {
+                    selection.host_image = prior.host_image.clone();
+                } else if prior.host_image.is_some() {
+                    return Err("changing IMAGE-bound configuration requires an explicit replacement --image".into());
+                }
+            }
+            selection
+        };
         if installation.selected_todo_checkpoint.is_some() {
             return Err(
                 "scoped Todo checkpoint Host cannot initialize additional checked equipment".into(),

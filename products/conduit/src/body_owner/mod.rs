@@ -29,6 +29,26 @@ const MAXIMUM_SOURCE: u64 = 256 * 1024;
 const MAXIMUM_CONTROL_REQUEST: u64 = 4096;
 const MAXIMUM_ADMISSION_REQUEST: u64 = super::MAXIMUM_BODY_ADMISSION_BYTES;
 
+/// A stopped configuration may bind only the complete retained workset. The
+/// initial foreground owner may be born from this explicit Source afterward.
+#[cfg(target_os = "linux")]
+pub(super) fn validate_residence_workset(
+    root: &Path,
+    source: &conduit_plot::ExpandedAuthoringPlot,
+) -> Result<(), String> {
+    state::recover(root)?;
+    let Some(evidence) = state::load(root)? else {
+        return Ok(());
+    };
+    let resident = ResidentPlot::new(
+        source.expanded.source_document_id.clone(),
+        source.expanded.checked_plot_id.clone(),
+    );
+    if evidence.body.workset.plots() != [resident] {
+        return Err("residence Source differs from the complete retained workset; an explicit authorized workset transition is required".into());
+    }
+    Ok(())
+}
 pub(super) fn recover_retained_state(root: &Path) -> Result<(), String> {
     state::recover(root)
 }
@@ -177,6 +197,10 @@ enum Request {
     Run {
         maximum_millis: u64,
     },
+    ResidenceRun {
+        json: Option<String>,
+        maximum_millis: u64,
+    },
     Lull,
     Close,
 }
@@ -218,8 +242,14 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
         )?
     };
     let result = (|| {
+        #[cfg(target_os = "linux")]
+        let residence = runtime.selected_residence();
         let mut owner =
             controller::Owner::open(runtime.into_owner_host(), resident, retained, name)?;
+        #[cfg(target_os = "linux")]
+        if let Some(selection) = residence {
+            owner.attach_residence(selection)?;
+        }
         owner.set_resident_plot_name(&checked)?;
         owner.restore_execution(&root)?;
         owner.persist(&root)?;
@@ -254,6 +284,7 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
                         && !matches!(
                             request,
                             Request::AdmitInvited { .. } | Request::AdmitNativeObservation { .. }
+                                | Request::ResidenceRun { .. }
                         )
                     {
                         return Err("owner control request exceeds 4096 bytes".into());
@@ -295,8 +326,24 @@ pub(crate) fn run(source: &Path, directory: &Path, name: &str) -> Result<(), Str
                             let receipt = owner.admit_invited(&root, request, &expected_host_id)?;
                             emit(&serde_json::to_value(receipt).map_err(|e| e.to_string())?)?;
                         }
-                        Request::Plan => owner.plan_with_source(&canonical_source, &checked)?,
+                        Request::Plan => {
+                            #[cfg(target_os = "linux")]
+                            if owner.has_residence() {
+                                owner.plan_selected_residence(&checked)?;
+                            } else { owner.plan_with_source(&canonical_source, &checked)?; }
+                            #[cfg(not(target_os = "linux"))]
+                            owner.plan_with_source(&canonical_source, &checked)?;
+                        }
+                        Request::ResidenceRun { json, maximum_millis } => {
+                            if length > 16 * 1024 { return Err("residence request exceeds 16 KiB".into()); }
+                            #[cfg(target_os = "linux")]
+                            emit(&owner.run_residence_json(&root, json, maximum_millis)?)?;
+                            #[cfg(not(target_os = "linux"))]
+                            { let _ = (json, maximum_millis); return Err("selected Body residence requires Linux".into()); }
+                        }
                         Request::Run { maximum_millis } => {
+                            #[cfg(target_os = "linux")]
+                            if owner.has_residence() { return Err("selected residence requires its bounded residence-run entrance".into()); }
                             owner.persist(&root)?;
                             state::require_execution_capacity(&root)?;
                             owner.execute(maximum_millis)?;

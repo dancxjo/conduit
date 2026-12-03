@@ -5,6 +5,12 @@ pub(crate) struct DurableHostRuntime {
     pub(super) target_id: String,
     pub(super) image_content_digest: String,
     pub(super) host: HostSource,
+    #[cfg(target_os = "linux")]
+    pub(super) residence: Option<
+        std::sync::Arc<
+            crate::durable_host::selected_host_configuration::body_residence::ResidenceSelection,
+        >,
+    >,
     pub(super) body_renewal: Option<(u64, u16)>,
     pub(super) birth: Option<body_birth::ServiceBirth>,
     pub(super) birth_root: Option<PathBuf>,
@@ -27,6 +33,24 @@ pub(crate) struct DurableHostRuntime {
 }
 
 impl DurableHostRuntime {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_residence(
+        mut self,
+        selection: Option<std::sync::Arc<crate::durable_host::selected_host_configuration::body_residence::ResidenceSelection>>,
+    ) -> Self {
+        self.residence = selection;
+        self
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn selected_residence(
+        &self,
+    ) -> Option<
+        std::sync::Arc<
+            crate::durable_host::selected_host_configuration::body_residence::ResidenceSelection,
+        >,
+    > {
+        self.residence.clone()
+    }
     pub(crate) fn into_owner_host(self) -> StdHost {
         match self.host {
             HostSource::Bare(host) => *host,
@@ -40,6 +64,8 @@ impl DurableHostRuntime {
             target_id,
             image_content_digest,
             host: HostSource::Bare(Box::new(host)),
+            #[cfg(target_os = "linux")]
+            residence: None,
             body_renewal: None,
             birth: None,
             birth_root: None,

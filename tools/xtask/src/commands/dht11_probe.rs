@@ -29,6 +29,8 @@ mod environment_recording_domain;
 mod environment_recording_source;
 #[path = "environment_reported_generation.rs"]
 mod environment_reported_generation;
+#[path = "environment_residence_owner.rs"]
+mod environment_residence_owner;
 #[path = "environment_snapshot.rs"]
 mod environment_snapshot;
 #[path = "environment_source.rs"]
@@ -50,6 +52,9 @@ pub fn dispatch(arguments: &[String]) -> Option<Result<(), Box<dyn Error>>> {
 
 fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let root = crate::workspace::workspace_root()?;
+    if arguments == ["residence-owner"] {
+        return environment_residence_owner::prove(&root);
+    }
     if arguments == ["body-residence"] {
         return environment_body_residence::runtime(&root);
     }
