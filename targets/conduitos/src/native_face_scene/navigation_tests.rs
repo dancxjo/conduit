@@ -176,11 +176,13 @@ fn reading_restore_refuses_changed_document_extent_and_typography_without_mutati
     let mut changed_extent = NativeFaceScene::prepare(face.clone(), 320, 240).unwrap();
     assert!(!changed_extent.restore_reading_position(position));
     assert_eq!(changed_extent.page(), 0);
+    let mut newer = face.clone();
+    newer.revision += 1;
+    newer.reseal_prepared().unwrap();
+    let mut changed_revision = NativeFaceScene::prepare(newer, 640, 480).unwrap();
+    assert!(!changed_revision.restore_reading_position(position));
+    assert_eq!(changed_revision.page(), 0);
     let mut changed = NativeFaceScene::prepare(face, 640, 480).unwrap();
-    changed.face.revision += 1;
-    assert!(!changed.restore_reading_position(position));
-    assert_eq!(changed.page(), 0);
-    changed.face.revision -= 1;
     changed.text_scale_percent += 1;
     assert!(!changed.restore_reading_position(position));
     assert_eq!(changed.page(), 0);
