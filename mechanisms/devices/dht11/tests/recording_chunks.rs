@@ -302,6 +302,16 @@ fn selected_snapshot_extent_is_known_before_samples_and_never_changes_on_partial
     let mut snapshot =
         PreparedRecordingSnapshot::prepare(snapshot_context(), &contract, 2, &reference).unwrap();
     assert_eq!(snapshot.expected_reference(), reference.encode().unwrap());
+    assert_eq!(
+        snapshot.reference_scope(),
+        recording_reference_scope(&reference).unwrap()
+    );
+    let mut other_reference = reference.clone();
+    other_reference.lifetime.version = ResourceVersionIdentity::from_digest([3; 32]);
+    assert_ne!(
+        snapshot.reference_scope(),
+        recording_reference_scope(&other_reference).unwrap()
+    );
     let (_, measured) = allocation_probe::observe(|| {
         snapshot
             .append(4, 100, RecordingDisposition::CaptureTimeout, None)
@@ -331,4 +341,73 @@ fn selected_snapshot_extent_is_known_before_samples_and_never_changes_on_partial
     assert_eq!((measured.allocations, measured.reallocations), (0, 0));
     let mut reader = PreparedRecordingReader::prepare(snapshot_context(), &contract).unwrap();
     reader.read(snapshot.seal().unwrap()).unwrap();
+    let mut slot = Some(snapshot);
+    let (pending, measured) =
+        allocation_probe::observe(|| PreparedRecordingSnapshot::take_pending(&mut slot).unwrap());
+    assert_eq!((measured.allocations, measured.reallocations), (0, 0));
+    assert!(slot.is_none());
+    let (matches, measured) =
+        allocation_probe::observe(|| pending.matches_context(snapshot_context()));
+    assert!(matches);
+    assert_eq!((measured.allocations, measured.reallocations), (0, 0));
+    let wrong_host = HostId::from("host/other");
+    let wrong_boot = BootId::from("boot/other");
+    let wrong_plan = PlanId::from("plan/other");
+    let wrong_play = ActivePlayId::from("play/other");
+    let original = snapshot_context();
+    for changed in [
+        RecordingContext {
+            host: &wrong_host,
+            boot: original.boot,
+            plan: original.plan,
+            play: original.play,
+        },
+        RecordingContext {
+            host: original.host,
+            boot: &wrong_boot,
+            plan: original.plan,
+            play: original.play,
+        },
+        RecordingContext {
+            host: original.host,
+            boot: original.boot,
+            plan: &wrong_plan,
+            play: original.play,
+        },
+        RecordingContext {
+            host: original.host,
+            boot: original.boot,
+            plan: original.plan,
+            play: &wrong_play,
+        },
+    ] {
+        assert!(!pending.matches_context(changed));
+    }
+    assert_eq!(pending.content().len(), bytes);
+    assert_eq!(
+        pending.reference_scope(),
+        recording_reference_scope(&reference).unwrap()
+    );
+    assert_eq!(pending.expected_reference(), reference.encode().unwrap());
+    assert!(matches!(
+        PreparedRecordingSnapshot::take_pending(&mut slot),
+        Err(RecordingSnapshotRefusal::Absent)
+    ));
+
+    let mut partial =
+        PreparedRecordingSnapshot::prepare(snapshot_context(), &contract, 2, &reference).unwrap();
+    partial
+        .append(7, 300, RecordingDisposition::CaptureTimeout, None)
+        .unwrap();
+    let mut slot = Some(partial);
+    assert!(matches!(
+        PreparedRecordingSnapshot::take_pending(&mut slot),
+        Err(RecordingSnapshotRefusal::Incomplete)
+    ));
+    assert_eq!(slot.as_ref().unwrap().len(), 1);
+    slot.as_mut()
+        .unwrap()
+        .append(8, 400, RecordingDisposition::Checksum, None)
+        .unwrap();
+    assert!(PreparedRecordingSnapshot::take_pending(&mut slot).is_ok());
 }

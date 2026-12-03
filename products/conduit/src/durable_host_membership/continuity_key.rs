@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "continuity_key/recording.rs"]
+mod recording;
+
 const PATH: &str = "member-continuity-key.json";
 const SCHEMA: &str = "conduit.body/member-continuity-key@1";
 const MAX_BYTES: u64 = 4096;

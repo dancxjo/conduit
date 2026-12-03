@@ -45,6 +45,7 @@ conduit-protected-line = { path = "../../architecture/protected-line" }
 conduit-speech = { path = "../../semantics/speech", features = ["kernel", "semantic-bindings"] }
 conduit-signal = { path = "../../semantics/signal", features = ["host-profile"] }
 conduit-linux-display = { path = "../../targets/std/display", optional = true, features = ["sdl"] }
+conduit-dht11-observation = { path = "../../mechanisms/devices/dht11", features = ["recording"] }
 conduit-std-host = { path = "../../targets/std" }
 conduit-std-offers = { path = "../../targets/std/offers" }
 conduit-semantic-catalog = { path = "../../semantics/catalog", default-features = false, features = ["plot-catalog"] }
@@ -75,7 +76,6 @@ conduit-linux-snapshot-store = { path = "../../targets/std/resource-snapshot" }
 
 [dev-dependencies]
 conduit-browser-runtime = { path = "../../targets/browser/runtime" }
-conduit-dht11-observation = { path = "../../mechanisms/devices/dht11", features = ["recording"] }
 conduit-composite = { path = "../../architecture/composite" }
 conduit-human = { path = "../../semantics/human" }
 conduitos = { path = "../../targets/conduitos", features = ["native-compositor"] }

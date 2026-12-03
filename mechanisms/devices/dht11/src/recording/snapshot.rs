@@ -3,8 +3,22 @@
 use super::*;
 use conduit_core::{BoundedResourceRef, ResourceReferenceRefusal};
 
+/// A fixed digest of every canonical field of the selected immutable reference.
+/// Both peers must independently select the reference; this digest grants no
+/// storage authority and does not establish that the generation was committed.
+pub fn recording_reference_scope(
+    reference: &BoundedResourceRef,
+) -> Result<[u8; 32], ResourceReferenceRefusal> {
+    Ok(reference_scope_bytes(&reference.encode()?))
+}
+
+fn reference_scope_bytes(encoded: &[u8]) -> [u8; 32] {
+    conduit_core::semantic_digest("conduit.environment/recording-reference-scope@1", encoded)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecordingSnapshotRefusal {
+    Absent,
     Samples,
     Extent,
     Reference(ResourceReferenceRefusal),
@@ -23,6 +37,59 @@ pub struct PreparedRecordingSnapshot {
     chunk: PreparedRecordingChunk,
     samples: usize,
     encoded_reference: alloc::vec::Vec<u8>,
+}
+/// One sealed generation retained by its producer. This is volatile custody,
+/// not publication or durable retirement; the producer must independently
+/// admit its storage and keep this value until the authorized transition.
+pub struct PendingRecordingSnapshot {
+    snapshot: PreparedRecordingSnapshot,
+}
+impl PendingRecordingSnapshot {
+    /// The exact immutable JSON originally sealed by this producer.
+    pub fn content(&self) -> &str {
+        &self.snapshot.chunk.output
+    }
+    /// Check producer provenance against independently retained current facts.
+    /// The identifiers in received JSON or an authentication challenge do not
+    /// supply these facts. This comparison performs no allocation.
+    pub fn matches_context(&self, context: RecordingContext<'_>) -> bool {
+        let prefix = self.snapshot.chunk.prefix.as_str();
+        [
+            ("\"host\":\"", context.host.as_str()),
+            ("\"boot\":\"", context.boot.as_str()),
+            ("\"plan\":\"", context.plan.as_str()),
+            ("\"play\":\"", context.play.as_str()),
+        ]
+        .iter()
+        .all(|(field, expected)| {
+            let Some((_, rest)) = prefix.split_once(field) else {
+                return false;
+            };
+            let Some((encoded, _)) = rest.split_once('"') else {
+                return false;
+            };
+            let bytes = expected.as_bytes();
+            if encoded.len() != bytes.len() * 2 {
+                return false;
+            }
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            encoded
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(bytes)
+                .all(|(pair, byte)| {
+                    pair[0] == HEX[usize::from(byte >> 4)] && pair[1] == HEX[usize::from(byte & 15)]
+                })
+        })
+    }
+    pub fn expected_reference(&self) -> &[u8] {
+        self.snapshot.expected_reference()
+    }
+    pub fn reference_scope(&self) -> [u8; 32] {
+        self.snapshot.reference_scope()
+    }
 }
 impl PreparedRecordingSnapshot {
     /// Calculate construction material before the Root selects a generation.
@@ -110,9 +177,25 @@ impl PreparedRecordingSnapshot {
         }
         Ok(self.chunk.seal()?)
     }
-    /// Exact output expected from successful completion of the selected snapshot
-    /// Host Call. Byte equality alone is not a durable acknowledgement: the Root
-    /// must correlate it with that actual completed kernel request.
+    /// Transfer the full selected generation from its producer-owned slot.
+    /// Refusal leaves an incomplete generation in the original slot unchanged.
+    pub fn take_pending(
+        slot: &mut Option<Self>,
+    ) -> Result<PendingRecordingSnapshot, RecordingSnapshotRefusal> {
+        slot.as_mut()
+            .ok_or(RecordingSnapshotRefusal::Absent)?
+            .seal()?;
+        Ok(PendingRecordingSnapshot {
+            snapshot: slot.take().expect("sealed producer slot"),
+        })
+    }
+    /// Scope for authentication of this snapshot's exact selected reference.
+    /// This says nothing about publication completion or producer retirement.
+    pub fn reference_scope(&self) -> [u8; 32] {
+        reference_scope_bytes(&self.encoded_reference)
+    }
+    /// Exact output expected from a successful selected snapshot Host Call.
+    /// Equality alone does not prove durable completion.
     pub fn expected_reference(&self) -> &[u8] {
         &self.encoded_reference
     }

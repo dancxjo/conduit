@@ -118,6 +118,36 @@ impl StartupOwnerIdentity {
             .sign(&conduit_body::challenge_transcript_digest(challenge)))
     }
 
+    /// Sign only an owner-issued exact current-member payload challenge.
+    /// The caller owns current membership, selected scope, Line and authority.
+    pub fn sign_current_member_payload_challenge(
+        &self,
+        member: &CurrentMemberContinuity,
+        issued: &conduit_body::IssuedCurrentMemberPayload,
+        now_millis: u64,
+    ) -> Result<[u8; 64], String> {
+        let c = issued.challenge();
+        if c.receiver != self.peer
+            || &c.member != member.peer()
+            || &c.body_id != member.body_id()
+            || &c.part_id != member.part_id()
+            || c.selected_scope == [0; 32]
+            || c.nonce == [0; 32]
+            || c.maximum_payload_bytes == 0
+            || !bounded_id(&c.payload_contract)
+            || c.issued_at_millis > now_millis
+            || c.expires_at_millis <= now_millis
+            || c.expires_at_millis.saturating_sub(c.issued_at_millis) > 60_000
+        {
+            return Err("member payload challenge differs from bounded owner scope".into());
+        }
+        Ok(self
+            .key
+            .sign(&conduit_body::current_member_payload_challenge_transcript(
+                c,
+            )))
+    }
+
     pub fn sign_startup_challenge(
         &self,
         challenge: &StartupOwnerChallenge,
