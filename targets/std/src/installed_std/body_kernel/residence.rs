@@ -180,6 +180,30 @@ impl<'a> BodyResidences<'a> {
         }
         Some(bytes)
     }
+    /// Snapshot call identities are shared by selected Text and JSON Backs.
+    /// Dispatch only nodes whose exact provider was retained by this owner;
+    /// a failure from that provider remains handled and must never fall back.
+    pub(super) fn handles(&self, operation: &LoweredHostCall, request: HostCallRequest) -> bool {
+        if !supports(operation) {
+            return false;
+        }
+        if self
+            .states
+            .get(usize::from(request.node.0))
+            .is_some_and(Option::is_some)
+        {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if self
+            .json
+            .as_ref()
+            .is_some_and(|host| host.contains_node(request.node))
+        {
+            return true;
+        }
+        false
+    }
     pub(super) fn dispatch(
         &mut self,
         scheduler: &mut InstalledScheduler,

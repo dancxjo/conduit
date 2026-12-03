@@ -799,3 +799,10 @@ Strict lint passes for both new qualification targets and the affected hosted
 Make, Std offers and Linux snapshot packages. Formatting, all thirty standalone
 lock preflights and the evidence-retention guard pass. These local results
 precede Candidate admission and merged-source Integration.
+
+Snapshot Host Call identities are shared by selected Text and JSON operations.
+The Body dispatcher therefore selects a residence handler only for a node whose
+actual provider it retained; errors from that provider return directly. Existing
+Text operations keep their selected file handler. The `body-residence` gate also
+runs the four existing Text publication/readback tests, including same-Body
+reentry under a fresh Boot. The expanded twenty-check gate passes locally.

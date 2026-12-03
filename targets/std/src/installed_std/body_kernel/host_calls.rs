@@ -61,7 +61,7 @@ impl BodyKernel<'_> {
                     format_args!("Body request has no exact partition operation"),
                 )
             })?;
-        if super::residence::supports(operation) {
+        if self.residences.handles(operation, request) {
             return self
                 .residences
                 .dispatch(&mut self.scheduler, operation, request);

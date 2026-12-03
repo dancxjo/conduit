@@ -116,6 +116,9 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     ] {
         unit_tests(root, package, filter, minimum)?;
     }
+    // Selected Text shares snapshot call identities with JSON. Preserve its
+    // ordinary Body handler while the new residences dispatch only owned nodes.
+    tests(root, "conduit-std-host", "text_file_play", 4, None)?;
     Ok(())
 }
 
