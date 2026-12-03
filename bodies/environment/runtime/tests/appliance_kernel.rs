@@ -3,8 +3,12 @@
 #![cfg(feature = "construction")]
 #[path = "../../../../architecture/plot/tests/common/allocation_probe.rs"]
 mod allocation_probe;
+#[path = "appliance_support/allocation_replay.rs"]
+mod allocation_replay;
+#[path = "appliance_support/allocation_sizes.rs"]
+mod allocation_sizes;
 #[global_allocator]
-static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+static ALLOCATOR: allocation_sizes::Allocator = allocation_sizes::Allocator;
 #[allow(
     dead_code,
     reason = "the shared pulse transcript also supports assigned projections"
@@ -15,6 +19,8 @@ mod plan {
     pub const PREFIX: &str = "fixture/environment";
 }
 mod appliance_support;
+#[path = "appliance_support/make_material.rs"]
+mod make_material_tests;
 #[path = "appliance_support/preparation.rs"]
 mod preparation_tests;
 #[allow(
@@ -55,19 +61,42 @@ fn a_ready_capability_does_not_replace_authority_or_missing_implementations() {
 #[test]
 fn authored_appliance_commits_all_sensor_outcomes_through_the_production_kernel() {
     for scenario in 0..=6 {
-        run(scenario, false);
+        run(scenario, TestProfile::Single);
     }
 }
 #[test]
 fn full_authored_overnight_workload_drains_with_a_small_value_store() {
     // Deterministic CPU clock completions; no physical sixteen-hour claim.
     for scenario in 0..=6 {
-        run(scenario, true);
+        run(scenario, TestProfile::Overnight);
     }
 }
-fn run(scenario: usize, overnight: bool) {
+#[test]
+fn compiled_make_material_commits_all_capture_outcomes_without_play_allocation() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Make);
+    }
+}
+#[test]
+fn consumed_make_material_commits_all_capture_outcomes_without_play_allocation() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Consumed);
+    }
+}
+enum TestProfile {
+    Single,
+    Overnight,
+    Make,
+    Consumed,
+}
+fn run(scenario: usize, profile: TestProfile) {
+    let overnight = matches!(profile, TestProfile::Overnight);
+    let consumed = matches!(profile, TestProfile::Consumed);
+    let from_make = matches!(profile, TestProfile::Make | TestProfile::Consumed);
     let source = if overnight {
         conduit_environment_runtime::construction::compile_default().unwrap()
+    } else if from_make {
+        compile(4, 3000).unwrap()
     } else {
         compile(1, 0).unwrap()
     };
@@ -105,12 +134,67 @@ fn run(scenario: usize, overnight: bool) {
         );
     }
     assert_eq!((lowered.nodes.len(), lowered.cords.len()), (N, C));
-    let prepared =
+    let mut ready = Some(ready);
+    let mut native_owner = None;
+    let prepared = if consumed {
+        use conduit_environment_runtime::appliance::make_material::ApplianceMakeMaterial;
+        let material = ApplianceMakeMaterial::from_checked(&source, plan.clone()).unwrap();
+        let frames: Vec<_> = material
+            .placements()
+            .iter()
+            .map(appliance_support::compact_frame)
+            .collect();
+        let bytes = serde_json::to_vec(&material).unwrap();
+        let material: ApplianceMakeMaterial = serde_json::from_slice(&bytes).unwrap();
+        // Exact checked CPU fixture artifact; electrical authority remains the
+        // separate actual retained provider binding before Plan retirement.
+        let staged = unsafe { material.stage_for_boot(pulse::identity().boot_id) }.unwrap();
+        assert_eq!(staged.plan(), &plan);
+        native_owner = Some(
+            pulse_budget::bind_budget(
+                ready.take().unwrap(),
+                staged.plan(),
+                &staged.layout().lowered,
+                count.try_into().unwrap(),
+            )
+            .unwrap(),
+        );
+        let prepared = staged
+            .retire_plan()
+            .prepare(|placement| {
+                let (_, bytes) = frames.iter().find(|(id, _)| id == placement).ok_or(
+                    conduit_environment_runtime::appliance::preparation::PreparationRefusal::Source,
+                )?;
+                serde_json::from_slice(bytes).map_err(|_| {
+                    conduit_environment_runtime::appliance::preparation::PreparationRefusal::Source
+                })
+            })
+            .unwrap();
+        assert_eq!(prepared.scope.plan_id, plan.plan_id);
+        prepared.prepared
+    } else if from_make {
+        use conduit_environment_runtime::appliance::make_material::ApplianceMakeMaterial;
+        let material = ApplianceMakeMaterial::from_checked(&source, plan.clone()).unwrap();
+        let bytes = serde_json::to_vec(&material).unwrap();
+        let material: ApplianceMakeMaterial = serde_json::from_slice(&bytes).unwrap();
+        // This CPU Root created the checked artifact itself. Actual native
+        // possession is still bound independently below, after preparation.
+        let prepared = unsafe { material.prepare_for_boot(pulse::identity().boot_id) }.unwrap();
+        assert_eq!(prepared.plan, plan);
+        prepared.prepared
+    } else {
         conduit_environment_runtime::appliance::preparation::prepare(&source, &plan, &mut software)
-            .unwrap();
-    let (mut owner, pulse_node) =
-        pulse_budget::bind_budget(ready, &plan, &prepared.lowered, count.try_into().unwrap())
-            .unwrap();
+            .unwrap()
+    };
+    let (mut owner, pulse_node) = native_owner.unwrap_or_else(|| {
+        pulse_budget::bind_budget(
+            ready.take().unwrap(),
+            &plan,
+            &prepared.lowered,
+            count.try_into().unwrap(),
+        )
+        .unwrap()
+    });
     assert_eq!(pulse_node, prepared.pulse_node);
     assert_eq!(
         prepared.kernel.values().reserved_storage_bytes(),

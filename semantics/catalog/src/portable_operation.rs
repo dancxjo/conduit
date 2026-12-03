@@ -29,17 +29,49 @@ impl PreparedPortableOperation {
         maximum_input_bytes: u32,
         maximum_output_bytes: u32,
     ) -> Result<Self, PortableOperationRefusal> {
+        Self::prepare_configuration(
+            &gear.configuration,
+            temporal,
+            maximum_input_bytes,
+            maximum_output_bytes,
+        )
+    }
+    /// Prepare computation storage from borrowed configuration only. This does
+    /// not authorize a Kind: the caller must compare the returned contract with
+    /// its independently checked gear before selection or execution.
+    pub fn prepare_configuration(
+        configuration: &[c::ConfigurationEntry],
+        temporal: c::PortTemporal,
+        maximum_input_bytes: u32,
+        maximum_output_bytes: u32,
+    ) -> Result<Self, PortableOperationRefusal> {
         let value = |key| {
-            gear.configuration
+            configuration
                 .iter()
                 .find(|entry| entry.key == key)
                 .map(|entry| &entry.value)
         };
         if let Some(c::ConfigurationValue::Text(encoded)) = value("program") {
+            // Reserve the eventual canonical default before decoding the IR.
+            // Re-encoding still validates every byte; input text is not reused.
+            if encoded.len() > conduit_plot::MAXIMUM_PURE_EXPRESSION_PROGRAM_BYTES * 2
+                || !encoded.len().is_multiple_of(2)
+            {
+                return Err(PortableOperationRefusal::Initialization);
+            }
+            let mut canonical_storage = alloc::string::String::new();
+            canonical_storage
+                .try_reserve_exact(encoded.len())
+                .map_err(init)?;
             let program = conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded)
                 .map_err(init)?;
             return Ok(Self {
-                kind: crate::pure_expression_contract(&program, temporal).map_err(init)?,
+                kind: crate::pure_expression::pure_expression_contract_with_storage(
+                    &program,
+                    temporal,
+                    canonical_storage,
+                )
+                .map_err(init)?,
                 back: PortableOperationBack::Expression(Box::new(
                     PreparedExpressionBack::prepare_with_temporal(&program, temporal)
                         .map_err(init)?,

@@ -1,0 +1,82 @@
+//! Full canonical verification without a second retained program byte buffer.
+use conduit_core::{kind_id, StructuredInfoType};
+use conduit_plot::{
+    PortableExpressionNode, PortableExpressionOperation, PortableExpressionProgram as Program,
+};
+#[path = "common/allocation_probe.rs"]
+mod allocation_probe;
+#[global_allocator]
+static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+fn program() -> Program {
+    let text = StructuredInfoType::leaf(kind_id("value/text")).unwrap();
+    Program {
+        input_type: StructuredInfoType::leaf(kind_id("value/u8")).unwrap(),
+        input_maximum_bytes: None,
+        output_type: text.clone(),
+        root: PortableExpressionNode {
+            value_type: text,
+            operation: PortableExpressionOperation::Literal("x".repeat(64 * 1024)),
+        },
+    }
+}
+#[test]
+fn canonical_decode_preserves_v2_v3_bytes_and_refuses_truncation_or_trailing_data() {
+    for bound in [None, Some(1)] {
+        let mut original = program();
+        original.input_maximum_bytes = bound;
+        let encoded = original.canonical_bytes().unwrap();
+        let decoded = Program::from_canonical_bytes(&encoded).unwrap();
+        assert_eq!(decoded, original);
+        assert_eq!(decoded.canonical_bytes().unwrap(), encoded);
+        assert!(Program::from_canonical_bytes(&encoded[..encoded.len() - 1]).is_err());
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(Program::from_canonical_bytes(&trailing).is_err());
+        let mut malformed = encoded;
+        malformed[0] ^= 1;
+        assert!(Program::from_canonical_bytes(&malformed).is_err());
+    }
+}
+#[test]
+fn decoding_large_literal_does_not_retain_a_second_program_sized_encoding() {
+    let original = program();
+    let encoded = original.canonical_bytes().unwrap();
+    let (decoded, cost) =
+        allocation_probe::observe(|| Program::from_canonical_bytes(&encoded).unwrap());
+    assert_eq!(decoded, original);
+    // The owned literal is required decoder output. Canonical verification may
+    // use small nested Type scratch, but must not add another complete encoding.
+    assert!(
+        cost.peak_bytes < encoded.len() + 8192,
+        "{cost:?} encoded={}",
+        encoded.len()
+    );
+}
+
+#[test]
+fn reserved_hex_output_is_recomputed_exactly_without_growing_its_owner() {
+    let original = program();
+    let expected = original.canonical_hex().unwrap();
+    let mut storage = String::with_capacity(expected.len());
+    storage.push_str("caller text must not be trusted");
+    let pointer = storage.as_ptr();
+    let capacity = storage.capacity();
+    let actual = original.canonical_hex_with_storage(storage).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual.as_ptr(), pointer);
+    assert_eq!(actual.capacity(), capacity);
+    assert!(matches!(
+        original.canonical_hex_with_storage(String::new()),
+        Err(conduit_plot::PortableExpressionProgramRefusal::TooLarge)
+    ));
+    assert_eq!(
+        conduit_plot::portable_expression_definition(&original, conduit_core::PortTemporal::Value)
+            .unwrap(),
+        conduit_plot::portable_expression_definition_with_storage(
+            &original,
+            conduit_core::PortTemporal::Value,
+            actual
+        )
+        .unwrap()
+    );
+}

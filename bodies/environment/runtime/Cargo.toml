@@ -9,11 +9,12 @@ publish = false
 [features]
 display-mask = ["dep:conduit-face", "dep:conduit-seven-segment-mask"]
 appliance = ["conduit-kernel/alloc", "dep:conduit-time", "conduit-time/kernel-step", "dep:conduit-pulse-capture"]
-construction = ["appliance", "dep:conduit-planner", "dep:conduit-plan-lowering"]
+construction = ["appliance", "dep:conduit-planner", "dep:conduit-plan-lowering", "dep:serde"]
 face-projection = ["dep:conduit-environment-face", "dep:conduit-face"]
 source-capture = ["conduit-dht11-observation/source-capture"]
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
 conduit-resource-snapshot = { path = "../../../mechanisms/io/resource-snapshot", features = ["kernel-step"] }
 conduit-tm1637-protocol = { path = "../../../mechanisms/devices/tm1637" }
 conduit-dht11-observation = { path = "../../../mechanisms/devices/dht11", features = ["kernel-step", "recording"] }
@@ -35,6 +36,7 @@ conduit-core = { path = "../../../architecture/core" }
 conduit-plot = { path = "../../../architecture/plot" }
 
 [dev-dependencies]
+linked_list_allocator = { version = "0.10.6", default-features = false }
 serde_json = "1"
 conduit-time = { path = "../../../semantics/time", features = ["kernel-step"] }
 conduit-environment-face = { path = "../../../semantics/environment-face" }

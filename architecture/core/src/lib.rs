@@ -82,8 +82,10 @@ mod state_delay;
 mod stream_sampling;
 use plan_fingerprint::compute_plan_id;
 pub use plan_fingerprint::{
-    compute_checked_front_fingerprint, compute_fragment_id, FragmentFingerprintBuilder,
-    FragmentFingerprintHeader, FragmentFingerprintRefusal, FragmentFingerprintTail,
+    compute_checked_front_fingerprint, compute_fragment_id, planned_gear_digest,
+    planned_gear_digest_with_contract, planned_gear_digest_with_operation,
+    FragmentFingerprintBuilder, FragmentFingerprintHeader, FragmentFingerprintRefusal,
+    FragmentFingerprintTail,
 };
 mod structured_info;
 mod temporal;

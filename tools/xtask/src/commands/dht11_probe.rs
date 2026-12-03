@@ -1,4 +1,6 @@
 //! Focused environmental Body specification, Mask and physical diagnostic proof.
+#[path = "dht11_build.rs"]
+mod dht11_build;
 #[path = "environment_appliance.rs"]
 mod environment_appliance;
 #[path = "environment_body_residence.rs"]
@@ -65,6 +67,9 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     }
     if arguments == ["body-residence-layout"] {
         return environment_body_residence::layout(&root);
+    }
+    if arguments == ["appliance-memory"] {
+        return environment_appliance::memory(&root);
     }
     if arguments == ["appliance"] {
         return environment_appliance::prove(&root);
@@ -404,7 +409,7 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         != ["specifications"]
     {
         return Err(
-            "expected cargo xtask prove environment specifications, appliance, source, display-output, face-publication, face, recording, mask, display-esp32, pulse, pulse-target, kernel, or kernel-target".into(),
+            "expected cargo xtask prove environment specifications, appliance, appliance-memory, source, display-output, face-publication, face, recording, mask, display-esp32, pulse, pulse-target, kernel, or kernel-target".into(),
         );
     }
     execute(
@@ -439,47 +444,16 @@ fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
             "--test",
             "quantity_forms",
         ])),
-        [mode @ ("build" | "build-source" | "build-pio" | "build-kernel" | "build-display" | "build-http")] => {
-            let target = manifest.parent().unwrap().join("target");
-            let features = match *mode {
-                "build-source" => "source-evaluation",
-                "build-pio" => "pio-capture",
-                "build-kernel" => "kernel-evaluation",
-                "build-display" => "display-wire",
-                "build-http" => "http-ap",
-                _ => "",
-            };
-            execute(
-                Command::new("cargo")
-                    .current_dir(&root)
-                    .args([
-                        "build",
-                        "--locked",
-                        "--release",
-                        "--target",
-                        "thumbv6m-none-eabi",
-                        "--features",
-                        features,
-                        "--manifest-path",
-                    ])
-                    .arg(&manifest)
-                    .env("CARGO_TARGET_DIR", &target),
-            )?;
-            let elf = target.join("thumbv6m-none-eabi/release/conduit-pico-dht11-probe");
-            let uf2 = elf.with_extension("uf2");
-            execute(Command::new("elf2uf2-rs").arg(&elf).arg(&uf2))?;
-            println!("Diagnostic UF2: {}", uf2.display());
-            Ok(())
-        }
+        [mode @ ("build" | "build-source" | "build-pio" | "build-kernel" | "build-appliance" | "build-display" | "build-http")] => dht11_build::build(&root, &manifest, mode),
         ["decode", capture] => decode(&root, capture),
         [] | ["--help"] => {
             println!(
-                "cargo xtask prove dht11 check\ncargo xtask prove dht11 build\ncargo xtask prove dht11 build-source\ncargo xtask prove dht11 build-pio\ncargo xtask prove dht11 build-kernel\ncargo xtask prove dht11 build-display\ncargo xtask prove dht11 build-http\ncargo xtask prove dht11 decode <capture.ndjson>\n\nDiagnostic only: Source decoding and finite GP2 capture; no logger or Wi-Fi claims."
+                "cargo xtask prove dht11 check\ncargo xtask prove dht11 build\ncargo xtask prove dht11 build-source\ncargo xtask prove dht11 build-pio\ncargo xtask prove dht11 build-kernel\ncargo xtask prove dht11 build-appliance\ncargo xtask prove dht11 build-display\ncargo xtask prove dht11 build-http\ncargo xtask prove dht11 decode <capture.ndjson>\n\nDiagnostic only: Source decoding and finite GP2 capture; no logger or Wi-Fi claims."
             );
             Ok(())
         }
         _ => Err(
-            "expected dht11 check, build, build-source, build-pio, build-kernel, build-display, or decode <capture.ndjson>"
+            "expected dht11 check, build, build-source, build-pio, build-kernel, build-appliance, build-display, or decode <capture.ndjson>"
                 .into(),
         ),
     }

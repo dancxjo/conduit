@@ -1,10 +1,10 @@
 //! Application-owned finite preparation; native providers remain with the caller.
 //! No advertisement, authority or native readiness is manufactured here.
 use super::{software::ReadySoftwareBacks, ApplianceBack as Driver};
-use crate::{construction::ApplianceSource, CaptureBack};
+use crate::construction::ApplianceSource;
 use alloc::boxed::Box;
 use conduit_core as c;
-use conduit_kernel::{self as k, scheduler::FixedScheduler, ValueStorage};
+use conduit_kernel::{self as k, scheduler::FixedScheduler};
 use conduit_plan_lowering::lowering::{self, LoweredPlanFragment};
 use conduit_semantic_catalog::PreparedCanonicalSelector;
 pub const N: usize = 15;
@@ -120,162 +120,81 @@ pub fn prepare(
             return Err(PreparationRefusal::Plan);
         }
     }
-    let (lowered, _) = lowering::lower_plan_fragment_from_plan(plan, &fragment.fragment_id)
-        .map_err(|_| PreparationRefusal::Plan)?;
-    if lowered.nodes.len() != N
-        || lowered.node_specs.len() != N
-        || lowered.cords.len() != C
-        || !lowered.fusions.is_empty()
-        || !lowered.fore_ports.is_empty()
-        || !lowered.states.is_empty()
-        || !lowered.remote_endpoints.is_empty()
-        || lowered
-            .node_specs
-            .iter()
-            .any(|n| n.input_cords[P..].iter().any(Option::is_some))
-    {
-        return Err(PreparationRefusal::Geometry);
-    }
-    let mut covered = [false; N];
-    for placement in &fragment.startup_order {
-        let node = lowered
-            .identity
-            .node_for_placement(placement)
-            .ok_or(PreparationRefusal::Geometry)?;
-        let slot = covered
-            .get_mut(usize::from(node.0))
-            .ok_or(PreparationRefusal::Geometry)?;
-        if *slot {
-            return Err(PreparationRefusal::Geometry);
-        }
-        *slot = true;
-    }
-    if covered.contains(&false)
-        || fragment
-            .placements
-            .iter()
-            .filter(|p| p.kind_id.as_str() == conduit_pulse_capture::PULSE_READ_KIND)
-            .count()
-            != 1
-    {
-        return Err(PreparationRefusal::Geometry);
-    }
-    let pulse_node = lowered
-        .nodes
-        .iter()
-        .find(|node| {
-            fragment.placements.iter().any(|p| {
-                p.placement_id == node.placement_id
-                    && p.kind_id.as_str() == conduit_pulse_capture::PULSE_READ_KIND
-            })
-        })
-        .ok_or(PreparationRefusal::Geometry)?
-        .node;
-    let count = cadence.count;
-    let period_ms = cadence.period_ms;
-    let nodes = core::array::from_fn(|i| {
-        let rich = lowered.node_specs[i];
-        debug_assert!(rich.input_cords[P..].iter().all(Option::is_none));
-        conduit_kernel::scheduler::NodeSpec {
-            input_cords: core::array::from_fn(|port| rich.input_cords[port]),
-            maximum_step_fuel: rich.maximum_step_fuel,
-        }
-    });
-    let cords = core::array::from_fn(|i| lowered.cords[i].spec);
-    let mut routes = k::FixedRoutes::<R, C>::new(P as u16);
-    for route in &lowered.routes {
-        routes
-            .install(
-                route.source_node,
-                route.source_port,
-                route.range,
-                &route.targets,
-            )
-            .map_err(|_| PreparationRefusal::Storage)?;
-    }
-    routes.seal().map_err(|_| PreparationRefusal::Storage)?;
-    let mut calls = k::FixedHostCallBindings::<N>::new(1);
-    for call in &lowered.host_calls {
-        calls
-            .install(call.node, call.binding)
-            .map_err(|_| PreparationRefusal::Storage)?;
-    }
-    calls.seal().map_err(|_| PreparationRefusal::Storage)?;
-    let mut values = super::prepare_value_storage().map_err(|_| PreparationRefusal::Storage)?;
-    let sign_bytes = lowered.sign_bytes;
-    let sign_slots = lowered.sign_items.max(
-        u16::try_from(
-            (lowered.sign_bytes as usize).div_ceil(core::mem::size_of::<k::KernelEvent>()),
-        )
-        .map_err(|_| PreparationRefusal::Storage)?,
-    );
-    let tick_node = lowered
-        .nodes
-        .iter()
-        .find(|node| {
-            fragment.placements.iter().any(|gear| {
-                gear.placement_id == node.placement_id
-                    && gear.kind_id.as_str() == conduit_time::TICK_KIND
-            })
-        })
-        .ok_or(PreparationRefusal::Geometry)?
-        .node;
-    let (drivers, selectors, values) = {
-        let wait = values
-            .store(&c::encode_monotonic_duration(period_ms))
-            .map_err(|_| PreparationRefusal::Storage)?;
-        let mut selectors: [Option<PreparedCanonicalSelector>; N] = core::array::from_fn(|_| None);
-        let mut drivers: [Option<Driver>; N] = core::array::from_fn(|_| None);
-        for placement in &fragment.startup_order {
-            let i = usize::from(
-                lowered
-                    .identity
-                    .node_for_placement(placement)
-                    .ok_or(PreparationRefusal::Geometry)?
-                    .0,
-            );
-            let gear = fragment
-                .placements
-                .iter()
-                .find(|g| &g.placement_id == placement)
-                .ok_or(PreparationRefusal::Geometry)?;
-            drivers[i] = Some(if gear.kind_id.as_str() == conduit_time::TICK_KIND {
-                Driver::Tick(
-                    conduit_time::TickBack::counted(wait, count)
-                        .ok_or(PreparationRefusal::Storage)?,
-                )
-            } else if gear.kind_id.as_str() == conduit_pulse_capture::PULSE_READ_KIND {
-                Driver::Native(CaptureBack::pulse(1024))
-            } else {
-                let prepared = software
-                    .take_selected(fragment, placement)
-                    .map_err(|_| PreparationRefusal::Selection)?;
-                selectors[i] = prepared.selector;
-                prepared.driver
-            });
-        }
-        (
-            drivers.map(|driver| driver.expect("preflight covers every node")),
-            selectors,
-            values,
-        )
-    };
-    let kernel = FixedScheduler::<_, _, _, N, C, P, C, R, C, N, N>::new_boxed_with_active_counts_and_host_calls(
-        N, C,
-        nodes,
-        cords,
-        routes,
-        calls,
-        drivers,
-        values,
-        k::HostedSignLog::new(sign_slots, sign_bytes).map_err(|_| PreparationRefusal::Storage)?,
-    )
-    .map_err(|_| PreparationRefusal::Storage)?;
-    Ok(PreparedAppliance {
-        kernel,
-        selectors,
-        lowered,
-        tick_node,
-        pulse_node,
-    })
+    prepare_selected(plan, software, cadence.count, cadence.period_ms)
 }
+
+pub(super) trait SoftwareSelection {
+    fn preflight(&mut self, plan: &c::Plan) -> Result<(), PreparationRefusal>;
+    fn take(
+        &mut self,
+        plan: &c::Plan,
+        placement: &c::PlacementId,
+    ) -> Result<super::software::PreparedSoftwareOperation, PreparationRefusal>;
+    fn finish(&mut self) -> Result<(), PreparationRefusal>;
+}
+impl SoftwareSelection for ReadySoftwareBacks {
+    fn preflight(&mut self, plan: &c::Plan) -> Result<(), PreparationRefusal> {
+        let fragment = &plan.fragments[0];
+        for gear in &fragment.placements {
+            if ![
+                conduit_time::TICK_KIND,
+                conduit_pulse_capture::PULSE_READ_KIND,
+            ]
+            .contains(&gear.kind_id.as_str())
+            {
+                self.check_selected(fragment, &gear.placement_id)
+                    .map_err(|_| PreparationRefusal::Selection)?;
+            }
+        }
+        Ok(())
+    }
+    fn take(
+        &mut self,
+        plan: &c::Plan,
+        placement: &c::PlacementId,
+    ) -> Result<super::software::PreparedSoftwareOperation, PreparationRefusal> {
+        self.take_selected(&plan.fragments[0], placement)
+            .map_err(|_| PreparationRefusal::Selection)
+    }
+    fn finish(&mut self) -> Result<(), PreparationRefusal> {
+        self.release_transferred_metadata()
+            .map_err(|_| PreparationRefusal::Selection)
+    }
+}
+pub(super) fn prepare_selected(
+    plan: &c::Plan,
+    software: &mut ReadySoftwareBacks,
+    count: u64,
+    period_ms: u64,
+) -> Result<PreparedAppliance, PreparationRefusal> {
+    prepare_with_selection(plan, software, count, period_ms)
+}
+pub(super) fn prepare_with_selection(
+    plan: &c::Plan,
+    software: &mut impl SoftwareSelection,
+    count: u64,
+    period_ms: u64,
+) -> Result<PreparedAppliance, PreparationRefusal> {
+    let layout = ApplicationLayout::from_plan(plan, count, period_ms)?;
+    software.preflight(plan)?;
+    layout.build(&mut BoundSelection { plan, software })
+}
+struct BoundSelection<'a, S> {
+    plan: &'a c::Plan,
+    software: &'a mut S,
+}
+impl<S: SoftwareSelection> LayoutSelection for BoundSelection<'_, S> {
+    fn take(
+        &mut self,
+        placement: &c::PlacementId,
+    ) -> Result<super::software::PreparedSoftwareOperation, PreparationRefusal> {
+        self.software.take(self.plan, placement)
+    }
+    fn finish(&mut self) -> Result<(), PreparationRefusal> {
+        self.software.finish()
+    }
+}
+#[path = "preparation_layout.rs"]
+mod layout;
+pub use layout::ApplicationLayout;
+pub(super) use layout::LayoutSelection;

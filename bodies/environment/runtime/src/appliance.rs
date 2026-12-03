@@ -72,3 +72,6 @@ pub use value_storage::{prepare_value_storage, value_storage_bytes};
 
 #[cfg(feature = "construction")]
 pub mod preparation;
+
+#[cfg(feature = "construction")]
+pub mod make_material;

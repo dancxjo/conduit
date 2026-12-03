@@ -1,13 +1,28 @@
 //! Historical canonical placement fields, shared by complete and incremental hashing.
 use super::*;
 pub(super) fn push_placement(canonical: &mut impl CanonicalSink, gear: &crate::PlannedGear) {
+    push_placement_with_contract(canonical, gear, &gear.semantic_contract);
+}
+pub(super) fn push_placement_with_contract(
+    canonical: &mut impl CanonicalSink,
+    gear: &crate::PlannedGear,
+    contract: &crate::KindSemanticContract,
+) {
+    push_placement_with_operation(canonical, gear, &gear.configuration, contract);
+}
+pub(super) fn push_placement_with_operation(
+    canonical: &mut impl CanonicalSink,
+    gear: &crate::PlannedGear,
+    configuration: &[crate::ConfigurationEntry],
+    contract: &crate::KindSemanticContract,
+) {
     push_string(canonical, gear.placement_id.as_str());
     push_string(canonical, gear.gear_id.as_str());
     push_string(canonical, gear.kind_id.as_str());
     push_string(canonical, gear.kind_contract_revision.as_str());
     push_string(canonical, gear.execution_profile_id.as_str());
-    push_u32(canonical, gear.configuration.len() as u32);
-    for entry in &gear.configuration {
+    push_u32(canonical, configuration.len() as u32);
+    for entry in configuration {
         push_string(canonical, &entry.key);
         push_configuration_value(canonical, &entry.value);
     }
@@ -47,7 +62,7 @@ pub(super) fn push_placement(canonical: &mut impl CanonicalSink, gear: &crate::P
     push_u32(canonical, gear.limits.max_queue_bytes);
     push_ports(canonical, &gear.inputs);
     push_ports(canonical, &gear.outputs);
-    push_semantic_contract(canonical, &gear.semantic_contract);
+    push_semantic_contract(canonical, contract);
     push_u32(canonical, gear.terminal_transductions.len() as u32);
     for profile in &gear.terminal_transductions {
         push_string(canonical, "terminal-transduction@2");

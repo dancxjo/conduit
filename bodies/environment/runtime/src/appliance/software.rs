@@ -208,27 +208,114 @@ type InitializedOperation = (
     PreparedSoftwareOperation,
     Vec<c::HostCallRequirement>,
 );
+/// Borrowed checked facts; never a substitute for selected-owner validation.
+struct OperationFacts<'a> {
+    gear: &'a c::GearId,
+    kind: &'a c::KindId,
+    revision: &'a c::KindIdentity,
+    startup_parameters: &'a [c::FrontStartupParameter],
+    shorthand: &'a Option<(c::PortId, c::PortId)>,
+    inputs: &'a [c::PortDescriptor],
+    outputs: &'a [c::PortDescriptor],
+    semantic_contract: &'a c::KindSemanticContract,
+    configuration: &'a [c::ConfigurationEntry],
+}
+impl<'a> From<&'a conduit_plot::CheckedGear> for OperationFacts<'a> {
+    fn from(gear: &'a conduit_plot::CheckedGear) -> Self {
+        Self {
+            gear: &gear.gear_id,
+            kind: &gear.kind_id,
+            revision: &gear.kind_contract_revision,
+            startup_parameters: &gear.startup_parameters,
+            shorthand: &gear.shorthand,
+            inputs: &gear.inputs,
+            outputs: &gear.outputs,
+            semantic_contract: &gear.semantic_contract,
+            configuration: &gear.configuration,
+        }
+    }
+}
 fn ready_operation(
     gear: &conduit_plot::CheckedGear,
     initialized: InitializedOperation,
 ) -> Result<ReadyOperation, SoftwareRefusal> {
+    ready_operation_facts(gear.into(), initialized)
+}
+fn ready_operation_facts(
+    facts: OperationFacts<'_>,
+    initialized: InitializedOperation,
+) -> Result<ReadyOperation, SoftwareRefusal> {
+    ready_borrowed_operation(
+        BorrowedOperationFacts {
+            gear: facts.gear,
+            kind: facts.kind,
+            revision: facts.revision,
+            startup_parameters: facts.startup_parameters,
+            shorthand: facts.shorthand,
+            inputs: facts.inputs,
+            outputs: facts.outputs,
+            configuration: facts.configuration,
+            semantic: SemanticExpectation::Exact(facts.semantic_contract),
+        },
+        initialized,
+    )
+}
+// Only opaque compact catalog evidence permits deferring the semantic equality
+// check. The initialized offer MUST pass take_prepared_facts before transfer.
+enum SemanticExpectation<'a> {
+    Exact(&'a c::KindSemanticContract),
+    Pinned(&'a conduit_semantic_catalog::PreparedOperationSelection),
+}
+struct BorrowedOperationFacts<'a> {
+    gear: &'a c::GearId,
+    kind: &'a c::KindId,
+    revision: &'a c::KindIdentity,
+    startup_parameters: &'a [c::FrontStartupParameter],
+    shorthand: &'a Option<(c::PortId, c::PortId)>,
+    inputs: &'a [c::PortDescriptor],
+    outputs: &'a [c::PortDescriptor],
+    configuration: &'a [c::ConfigurationEntry],
+    semantic: SemanticExpectation<'a>,
+}
+fn ready_pinned_operation(
+    selection: &mut conduit_semantic_catalog::PreparedOperationSelection,
+    startup_parameters: &[c::FrontStartupParameter],
+    shorthand: &Option<(c::PortId, c::PortId)>,
+    initialized: InitializedOperation,
+) -> Result<ReadyOperation, SoftwareRefusal> {
+    let facts = selection.facts();
+    let mut operation = ready_borrowed_operation(
+        BorrowedOperationFacts {
+            gear: facts.gear,
+            kind: facts.kind,
+            revision: facts.revision,
+            startup_parameters,
+            shorthand,
+            inputs: facts.inputs,
+            outputs: facts.outputs,
+            configuration: facts.configuration,
+            semantic: SemanticExpectation::Pinned(selection),
+        },
+        initialized,
+    )?;
+    // Move the exact pinned configuration after borrowed validation.
+    // No ReadyBacks owner is created until this field is populated; transfer
+    // reconstructs the complete original pin with the actual owned configuration.
+    operation.configuration = selection.take_configuration()?;
+    Ok(operation)
+}
+
+fn ready_borrowed_operation(
+    facts: BorrowedOperationFacts<'_>,
+    initialized: InitializedOperation,
+) -> Result<ReadyOperation, SoftwareRefusal> {
     let (mut kind, prepared, calls) = initialized;
-    if gear.kind_id != kind.kind_id
-        || gear.kind_contract_revision != kind.kind_contract_revision
-        || gear.startup_parameters != kind.startup_parameters
-        || gear.shorthand != kind.shorthand
-        || gear.inputs != kind.inputs
-        || gear.outputs != kind.outputs
-        || gear.semantic_contract != kind.semantic_contract()
-    {
-        return Err(SoftwareRefusal::Contract);
-    }
     kind.limits = c::CapabilityLimits {
         max_active_instances: 1,
         max_queue_items: 1,
         max_queue_bytes: 4096,
     };
-    let id = format!("environment/software/{}", gear.gear_id.as_str());
+    let id = format!("environment/software/{}", facts.gear.as_str());
     let offer = c::BackOfferBuilder::new(
         kind,
         c::Back {
@@ -242,9 +329,31 @@ fn ready_operation(
         },
     )
     .build();
+    // Builder owns the Kind now. Compare the resulting exact contract rather
+    // than cloning its configuration/laws merely to validate borrowed facts.
+    let pinned_configuration = matches!(&facts.semantic, SemanticExpectation::Pinned(_));
+    if facts.kind != &offer.kind_id
+        || facts.revision != &offer.kind_contract_revision
+        || facts.startup_parameters != offer.startup_parameters.as_slice()
+        || facts.shorthand != &offer.shorthand
+        || facts.inputs != offer.inputs.as_slice()
+        || facts.outputs != offer.outputs.as_slice()
+        || match facts.semantic {
+            SemanticExpectation::Exact(expected) => expected != &offer.semantic_contract,
+            // Semantic bytes remain pinned by the opaque selection.
+            // Catalog transfer reconstructs their digest from this actual offer.
+            SemanticExpectation::Pinned(selection) => selection.facts().gear != facts.gear,
+        }
+    {
+        return Err(SoftwareRefusal::Contract);
+    }
     Ok(ReadyOperation {
-        gear: gear.gear_id.clone(),
-        configuration: gear.configuration.clone(),
+        gear: facts.gear.clone(),
+        configuration: if pinned_configuration {
+            Vec::new()
+        } else {
+            facts.configuration.to_vec()
+        },
         offer,
         prepared: Some(prepared),
     })
@@ -262,28 +371,36 @@ fn initialize(
     ),
     SoftwareRefusal,
 > {
+    initialize_parts(&gear.kind_id, &gear.configuration, count, sequence)
+}
+fn initialize_parts(
+    kind_id: &c::KindId,
+    configuration: &[c::ConfigurationEntry],
+    count: u32,
+    sequence: &PublicationSequence,
+) -> Result<InitializedOperation, SoftwareRefusal> {
     let (kind, driver) = if let Some(channel) = PublicationChannel::ALL
         .into_iter()
-        .find(|channel| channel.kind_id() == gear.kind_id.as_str())
+        .find(|channel| channel.kind_id() == kind_id.as_str())
     {
         let contract = PublicationContract::prepare(channel).map_err(init)?;
         (
             contract.kind().clone(),
             ApplianceBack::publication(&contract, count, sequence.clone()).map_err(init)?,
         )
-    } else if gear.kind_id.as_str() == conduit_time::TICK_TRIGGER_KIND {
+    } else if kind_id.as_str() == conduit_time::TICK_TRIGGER_KIND {
         (
             conduit_time::tick_trigger_semantic_contract(),
             ApplianceBack::Trigger(conduit_time::TickTriggerBack::default()),
         )
-    } else if gear.kind_id.as_str() == conduit_dht11_observation::KIND {
+    } else if kind_id.as_str() == conduit_dht11_observation::KIND {
         let contract = ObservationContract::prepare().map_err(init)?;
         (
             contract.kind().clone(),
             ApplianceBack::Native(CaptureBack::observation(&contract).map_err(init)?),
         )
     } else {
-        return initialize_portable(gear);
+        return initialize_portable_configuration(configuration);
     };
     Ok((
         kind,
@@ -297,9 +414,14 @@ fn initialize(
 fn initialize_portable(
     gear: &conduit_plot::CheckedGear,
 ) -> Result<InitializedOperation, SoftwareRefusal> {
+    initialize_portable_configuration(&gear.configuration)
+}
+fn initialize_portable_configuration(
+    configuration: &[c::ConfigurationEntry],
+) -> Result<InitializedOperation, SoftwareRefusal> {
     use conduit_semantic_catalog::{PortableOperationBack, PreparedPortableOperation};
-    let prepared = PreparedPortableOperation::prepare(
-        gear,
+    let prepared = PreparedPortableOperation::prepare_configuration(
+        configuration,
         c::PortTemporal::Flow { closes: true },
         BYTES,
         BYTES,
@@ -329,3 +451,9 @@ fn initialize_portable(
 fn init<T>(_: T) -> SoftwareRefusal {
     SoftwareRefusal::Initialization
 }
+
+#[path = "software_make.rs"]
+mod make_material;
+
+#[path = "software_stream.rs"]
+mod stream;
