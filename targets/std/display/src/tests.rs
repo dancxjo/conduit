@@ -105,6 +105,11 @@ fn actual_sdl_software_texture_accepts_scene_and_refuses_after_loss() {
     let prior = u32::from_ne_bytes(scanout.surface.bytes()[..4].try_into().unwrap());
     let marker = prior ^ 0x00ff_ffff;
     scanout.write_pixel(0, 0, marker).unwrap();
+    scanout.write_span(1, 0, &[0x123456, 0x80123456]).unwrap();
+    assert_eq!(
+        &scanout.surface.bytes()[4..12],
+        &[0xff123456_u32.to_ne_bytes(), 0xff123456_u32.to_ne_bytes()].concat()
+    );
     let before_commit = scanout
         .canvas
         .read_pixels(None, PixelFormatEnum::ARGB8888)
@@ -145,7 +150,7 @@ fn actual_sdl_software_texture_accepts_scene_and_refuses_after_loss() {
     crate::input_queue_tests::prepared_claims(&mut scanout, &sdl);
     // Invalid output is terminal; later commit cannot publish partial pixels.
     assert_eq!(
-        scanout.write_pixel(format.width, 0, 0),
+        scanout.write_span(format.width - 1, 0, &[0, 0]),
         Err(DisplayError::InvalidExtent)
     );
     assert!(!scanout.live);
