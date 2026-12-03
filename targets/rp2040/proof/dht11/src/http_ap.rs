@@ -1,4 +1,7 @@
 //! Fixed-capacity DHCP and HTTP service over the existing AP network base.
+use crate::http_view::exchange::{
+    checked_response, finish_exchange, HttpExchangeRefusal, HttpServiceRefusal,
+};
 use conduit_rp2040_network_realization::{answer_appliance_dhcp, DhcpLeasePool};
 use embassy_futures::select::select;
 use embassy_net::{
@@ -38,15 +41,19 @@ async fn dhcp(stack: Stack<'static>) {
         }
     }
 }
-async fn http(stack: Stack<'static>) -> Result<(), ()> {
+async fn http(stack: Stack<'static>) -> Result<(), HttpServiceRefusal> {
     let mut rx = [0; 512];
     let mut tx = [0; 2048];
     let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
     socket.set_timeout(Some(Duration::from_secs(5)));
     loop {
-        if socket.accept(80).await.is_ok() {
-            let _ = with_timeout(Duration::from_secs(5), exchange(&mut socket)).await;
-        }
+        let outcome = if socket.accept(80).await.is_ok() {
+            with_timeout(Duration::from_secs(5), exchange(&mut socket))
+                .await
+                .ok()
+        } else {
+            None
+        };
         let close_started = Instant::now();
         let close_deadline = close_started + Duration::from_secs(1);
         socket.close();
@@ -64,31 +71,35 @@ async fn http(stack: Stack<'static>) -> Result<(), ()> {
                 .await
                 .is_ok_and(|result| result.is_ok())
             && Instant::now() < close_deadline;
-        if !retired {
-            return Err(());
-        }
+        finish_exchange(outcome, retired)?;
     }
 }
-async fn exchange(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
+async fn exchange(socket: &mut TcpSocket<'_>) -> Result<(), HttpExchangeRefusal> {
     let mut request = [0; 512];
     let mut used = 0;
     loop {
-        let count = socket.read(&mut request[used..]).await.map_err(|_| ())?;
+        let count = socket
+            .read(&mut request[used..])
+            .await
+            .map_err(|_| HttpExchangeRefusal::Client)?;
         if count == 0 {
-            return Err(());
+            return Err(HttpExchangeRefusal::Client);
         }
         used += count;
         if request[..used].windows(4).any(|v| v == b"\r\n\r\n") {
             break;
         }
         if used == request.len() {
-            return Err(());
+            return Err(HttpExchangeRefusal::Client);
         }
     }
     let response = if request[..used].starts_with(b"GET / HTTP/1.") {
-        crate::http_view::response(Instant::now().as_millis(), false)
+        checked_response(crate::http_view::response(
+            Instant::now().as_millis(),
+            false,
+        ))?
     } else if request[..used].starts_with(b"GET /reading HTTP/1.") {
-        crate::http_view::response(Instant::now().as_millis(), true)
+        checked_response(crate::http_view::response(Instant::now().as_millis(), true))?
     } else {
         heapless::String::try_from(
             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -100,11 +111,14 @@ async fn exchange(socket: &mut TcpSocket<'_>) -> Result<(), ()> {
         let count = socket
             .write(&response.as_bytes()[written..])
             .await
-            .map_err(|_| ())?;
+            .map_err(|_| HttpExchangeRefusal::Client)?;
         if count == 0 {
-            return Err(());
+            return Err(HttpExchangeRefusal::Client);
         }
         written += count;
     }
-    socket.flush().await.map_err(|_| ())
+    socket
+        .flush()
+        .await
+        .map_err(|_| HttpExchangeRefusal::Client)
 }
