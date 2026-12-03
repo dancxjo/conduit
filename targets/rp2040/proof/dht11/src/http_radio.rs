@@ -33,12 +33,14 @@ async fn service(future: Pin<Box<dyn Future<Output = ()> + 'static>>) {
 /// Prepare network storage only after the Plan/Back preparation peak. It remains
 /// retained for the appliance lifetime; no allocation is permitted during Play.
 #[inline(never)]
-pub fn launch(resources: Resources, basis: conduit_face::FaceBasis) {
+pub fn launch(
+    resources: Resources,
+    withdrawal: crate::http_view::show_mailbox::HttpShowControl<'static>,
+) {
     let spawner = resources.spawner;
     let state = Box::leak(Box::new(cyw43::State::new()));
     let buffers = Box::leak(Box::new(embassy_net::StackResources::<3>::new()));
-    crate::http_view::initialize(basis);
-    let future = Box::pin(start(resources, state, buffers));
+    let future = Box::pin(start(resources, state, buffers, withdrawal));
     spawner.spawn(service(future).unwrap());
 }
 static FW: Aligned<A4, [u8; 231077]> = Aligned(*include_bytes!(
@@ -52,11 +54,25 @@ async fn network_task(mut runner: embassy_net::Runner<'static, cyw43::NetDriver<
     runner.run().await
 }
 
+struct ServiceCustody(crate::http_view::show_mailbox::HttpShowControl<'static>);
+impl ServiceCustody {
+    fn retire(&self) {
+        crate::http_view::set_ap_unavailable();
+        self.0.withdraw();
+    }
+}
+impl Drop for ServiceCustody {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
 async fn start(
     resources: Resources,
     state: &'static mut cyw43::State,
     buffers: &'static mut embassy_net::StackResources<3>,
+    withdrawal: crate::http_view::show_mailbox::HttpShowControl<'static>,
 ) {
+    let custody = ServiceCustody(withdrawal);
     let Resources {
         spawner,
         pio,
@@ -79,16 +95,22 @@ async fn start(
         dma::Channel::new(tx, crate::CaptureIrqs),
         dma::Channel::new(rx, crate::CaptureIrqs),
     );
-    let (device, mut control, runner) = with_timeout(
+    let Ok((device, mut control, runner)) = with_timeout(
         Duration::from_secs(20),
         cyw43::new(state, Output::new(power, Level::Low), spi, &FW, &NVRAM),
     )
     .await
-    .expect("radio startup timeout");
+    else {
+        return;
+    };
     embassy_futures::join::join(runner.run(), async {
-        with_timeout(Duration::from_secs(20), control.init(CLM))
+        if with_timeout(Duration::from_secs(20), control.init(CLM))
             .await
-            .expect("radio init timeout");
+            .is_err()
+        {
+            custody.retire();
+            return;
+        }
         control
             .set_power_management(cyw43::PowerManagementMode::None)
             .await;
@@ -100,16 +122,20 @@ async fn start(
         let seed = embassy_rp::clocks::RoscRng.next_u64();
         let (stack, runner) = embassy_net::new(device, config, buffers, seed);
         spawner.spawn(network_task(runner).unwrap());
-        with_timeout(
+        if with_timeout(
             Duration::from_secs(10),
             control.start_ap_open("Conduit-Climate", 6),
         )
         .await
-        .expect("AP startup timeout");
+        .is_err()
+        {
+            custody.retire();
+            return;
+        }
         crate::http_view::set_ap_ready();
         if crate::http_ap::serve(stack).await.is_err() {
             // The AP beacon alone is not evidence of a usable HTTP service.
-            crate::http_view::set_ap_unavailable();
+            custody.retire();
         }
     })
     .await;

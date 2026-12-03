@@ -264,15 +264,33 @@ pub async fn run(
     progress(link, "backs-ready").await;
     let mut kernel =
         preparation::construct_kernel(nodes, cords, routes, calls, prepared, signs, values);
+    let sample_limit = if cfg!(feature = "http-ap") { 4096 } else { 4 };
     #[cfg(feature = "http-ap")]
-    crate::http_radio::launch(network, face_basis.clone());
+    let http_lifetime = ROLES
+        .iter()
+        .find_map(|role| match role {
+            Role::Tick(_, period) => period.checked_mul(sample_limit as u64)?.checked_add(30_000),
+            _ => None,
+        })
+        .expect("finite HTTP custody covers scheduled samples plus freshness");
+    #[cfg(feature = "http-ap")]
+    let (mut http_publication, http_control) = crate::http_view::HttpPublication::prepare(
+        face_basis.clone(),
+        sample_limit as u32,
+        30_000,
+        http_lifetime,
+        &crate::http_view::HTTP_SHOW,
+        Instant::now().as_millis(),
+    )
+    .expect("finite HTTP publication preparation");
+    #[cfg(feature = "http-ap")]
+    crate::http_radio::launch(network, http_control);
     probe_heap::ALLOCATOR.seal();
     progress(link, "play-allocation-sealed").await;
     let mut pulse_calls = 0;
     let mut drained = false;
     let mut pending_timer: Option<(k::NodeId, k::RequestId, Instant)> = None;
     let mut sample_times = [0_u64; 4];
-    let sample_limit = if cfg!(feature = "http-ap") { 4096 } else { 4 };
     #[cfg(feature = "http-ap")]
     let mut published = [0; 4];
     for _ in 0..(sample_limit * 250) {
@@ -343,7 +361,17 @@ pub async fn run(
                 published[index] = witness.count.get();
                 changed = true;
                 let bytes = witness.bytes.borrow();
-                crate::http_view::publish(index, &bytes.0[..bytes.1], Instant::now().as_millis());
+                if let Err(reason) =
+                    http_publication.publish(index, &bytes.0[..bytes.1], Instant::now().as_millis())
+                {
+                    assert!(matches!(
+                        reason,
+                        crate::http_view::HttpPublicationRefusal::Show(
+                            crate::http_view::show_mailbox::HttpShowRefusal::Withdrawn
+                                | crate::http_view::show_mailbox::HttpShowRefusal::Lifetime
+                        )
+                    ));
+                }
             }
         }
         #[cfg(feature = "http-ap")]
@@ -351,6 +379,16 @@ pub async fn run(
             let mut line = heapless::String::<256>::new();
             writeln!(line, "{{\"event\":\"http-observation\",\"samples\":{pulse_calls},\"outcome_counts\":[{},{},{},{}],\"ap_ready\":{}}}", published[0],published[1],published[2],published[3],crate::http_view::ap_ready()).unwrap();
             let _ = link.write_text(&line).await;
+        }
+        #[cfg(feature = "http-ap")]
+        if let Err(reason) = http_publication.advance(Instant::now().as_millis()) {
+            assert!(matches!(
+                reason,
+                crate::http_view::HttpPublicationRefusal::Show(
+                    crate::http_view::show_mailbox::HttpShowRefusal::Withdrawn
+                        | crate::http_view::show_mailbox::HttpShowRefusal::Lifetime
+                )
+            ));
         }
         match status {
             SchedulerStatus::Drained => {
@@ -364,7 +402,11 @@ pub async fn run(
                     #[cfg(feature = "http-ap")]
                     {
                         let _ = embassy_futures::select::select(
-                            Timer::at(deadline),
+                            Timer::at(
+                                http_publication.next_wake_ms().map_or(deadline, |next| {
+                                    deadline.min(Instant::from_millis(next))
+                                }),
+                            ),
                             crate::usb_link::wait_for_attached_control(link),
                         )
                         .await;
@@ -374,6 +416,8 @@ pub async fn run(
             _ => {}
         }
     }
+    #[cfg(feature = "http-ap")]
+    drop(http_publication);
     assert!(
         drained
             && pulse_calls == sample_limit
