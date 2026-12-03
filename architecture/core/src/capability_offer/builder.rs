@@ -60,7 +60,10 @@ impl BackOfferBuilder {
     }
 
     pub fn build(self) -> CapabilityOffer {
-        let semantic_contract = self.contract.semantic_contract();
+        let semantic_contract = crate::KindSemanticContract {
+            configuration: self.contract.configuration,
+            laws: self.contract.semantic_laws,
+        };
         CapabilityOffer {
             startup_parameters: self.contract.startup_parameters,
             shorthand: self.contract.shorthand,
@@ -84,4 +87,3 @@ impl BackOfferBuilder {
         }
     }
 }
-
