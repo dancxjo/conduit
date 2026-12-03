@@ -36,15 +36,6 @@ fn coordinate(value: Quantity, unit: Unit) -> Option<heapless::String<48>> {
     Some(text)
 }
 
-pub(crate) fn response(
-    face: &conduit_face::Face,
-    ap_ready: bool,
-    now: u64,
-    json: bool,
-) -> heapless::String<2048> {
-    face_response(face, ap_ready, now, json).expect("prepared semantic Face revision")
-}
-
 /// Interpret this exact immutable Face. Root separately supplies current reader
 /// custody, clock and route admission; the Mask owns units and text only.
 /// Other Body subjects cannot supply or shadow environmental properties.
