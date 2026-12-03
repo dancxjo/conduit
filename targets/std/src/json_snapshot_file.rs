@@ -1,7 +1,7 @@
 //! One explicitly selected immutable JSON generation; no inventory or ACK policy.
 use conduit_core::{
-    AuthorityBinding, AuthorityGrant, BoundedResourceRef, ConfigurationValue, PlannedGear,
-    ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
+    AuthorityBinding, AuthorityGrant, BoundedResourceRef, ConfigurationValue, HostBaseId,
+    PlannedGear, ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
 };
 use conduit_linux_snapshot_store::{
     FileSnapshotRefusal, PreparedFileSnapshot, SnapshotDirectory, SnapshotRecordSelection,
@@ -39,6 +39,7 @@ fn validate_reference(reference: &BoundedResourceRef) -> Result<(), JsonSnapshot
 /// no write/read authority, disk reservation, Host offer or operation admission.
 pub struct SelectedJsonSnapshotResidence {
     pub(crate) directory: SnapshotDirectory,
+    pub(crate) base_id: HostBaseId,
     pub(crate) reference: BoundedResourceRef,
     pub(crate) original: AuthorityGrant,
     pub(crate) local_reference: ResourceReferenceBinding,
@@ -50,15 +51,39 @@ impl SelectedJsonSnapshotResidence {
         original: AuthorityGrant,
         local_reference: ResourceReferenceBinding,
     ) -> Result<Self, JsonSnapshotFileRefusal> {
+        Self::prepare_for_base(
+            directory,
+            reference,
+            original,
+            local_reference,
+            HostBaseId::new(JSON_SNAPSHOT_BASE),
+        )
+    }
+    /// Retains the caller-selected manifest Base identity. This descriptive
+    /// identity grants no authority and is never substituted by initialization.
+    pub fn prepare_for_base(
+        directory: std::fs::File,
+        reference: BoundedResourceRef,
+        original: AuthorityGrant,
+        local_reference: ResourceReferenceBinding,
+        base_id: HostBaseId,
+    ) -> Result<Self, JsonSnapshotFileRefusal> {
+        if !crate::json_snapshot_base::valid_base_id(base_id.as_str()) {
+            return Err(JsonSnapshotFileRefusal::InvalidBinding);
+        }
         validate_reference(&reference)?;
         let directory = SnapshotDirectory::prepare(directory)
             .map_err(|_| JsonSnapshotFileRefusal::InvalidBinding)?;
         Ok(Self {
             directory,
+            base_id,
             reference,
             original,
             local_reference,
         })
+    }
+    pub fn base_id(&self) -> &HostBaseId {
+        &self.base_id
     }
     pub fn directory(&self) -> &SnapshotDirectory {
         &self.directory
@@ -92,7 +117,19 @@ impl<'a> PreparedJsonSnapshot<'a> {
         selection: &'a SelectedJsonSnapshotResidence,
         placement: &PlannedGear,
     ) -> Result<Self, JsonSnapshotFileRefusal> {
+        Self::prepare_for_base(selection, placement, JSON_SNAPSHOT_BASE)
+    }
+    pub(crate) fn prepare_for_base(
+        selection: &'a SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+        expected_base: &str,
+    ) -> Result<Self, JsonSnapshotFileRefusal> {
         use JsonSnapshotFileRefusal as E;
+        if !crate::json_snapshot_base::valid_base_id(expected_base)
+            || selection.base_id.as_str() != expected_base
+        {
+            return Err(E::InvalidBinding);
+        }
         let reference = &selection.reference;
         validate_reference(reference)?;
         let [first, second] = placement.resources.as_slice() else {
@@ -126,6 +163,7 @@ impl<'a> PreparedJsonSnapshot<'a> {
             _ => return Err(E::InvalidBinding),
         };
         if [
+            selection.base_id.as_str(),
             placement.host_id.as_str(),
             placement.boot_id.as_str(),
             placement.kind_id.as_str(),
@@ -166,7 +204,7 @@ impl<'a> PreparedJsonSnapshot<'a> {
         if resource.units != 1
             || resource.protected.is_some()
             || resource.compute.is_some()
-            || content.base_id.as_str() != JSON_SNAPSHOT_BASE
+            || content.base_id.as_str() != expected_base
             || content.residence_profile.as_str() != JSON_SNAPSHOT_RESIDENCE
         {
             return Err(E::InvalidBinding);

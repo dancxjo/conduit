@@ -1,5 +1,7 @@
 //! Exact implementation offers owned by the hosted std Host.
 
+mod directory_residence;
+pub use directory_residence::*;
 mod patchbay_interaction;
 pub use patchbay_interaction::*;
 mod ambient_home_face;

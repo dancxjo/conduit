@@ -154,6 +154,7 @@ mod fore_sign_storage;
 mod json_snapshot_back;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use json_snapshot_back::prepare_json_snapshot_for_allocation_test;
+mod durable_state_host;
 #[cfg(target_os = "linux")]
 mod json_snapshot_host;
 mod model_infer_back;
@@ -1187,54 +1188,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .ok_or_else(|| {
                         "durable State request has no exact admitted residence".to_string()
                     })?;
-                let result = if contract.as_str()
-                    == conduit_std_offers::STATE_VALUE_DURABLE_RECOVER_HOST_CALL
-                {
-                    match input {
-                        [1] => host.recover_metadata(),
-                        metadata => host.recover_exact(metadata),
-                    }
-                } else {
-                    host.commit(input)
-                };
-                let outcome = match result {
-                    Ok(encoded) => {
-                        let value = scheduler
-                            .store_host_value(encoded)
-                            .map_err(|error| format!("store durable State receipt: {error:?}"))?;
-                        HostCallOutcome {
-                            disposition: HostCallDisposition::Completed,
-                            output: Some(
-                                BoundedValueRef::new(
-                                    value,
-                                    lowered_operation.binding.maximum_output_bytes,
-                                )
-                                .map_err(|error| {
-                                    format!("bound durable State receipt: {error:?}")
-                                })?,
-                            ),
-                            failure: None,
-                        }
-                    }
-                    Err(refusal) => HostCallOutcome {
-                        disposition: HostCallDisposition::Failed,
-                        output: None,
-                        failure: Some(conduit_kernel::Failure {
-                            code: conduit_kernel::FailureCode::HostCallFailed,
-                            detail: match refusal {
-                                crate::state_value::DurableStateRefusal::InvalidBinding => 1,
-                                crate::state_value::DurableStateRefusal::ValueTooLarge => 2,
-                                crate::state_value::DurableStateRefusal::GenerationGap => 3,
-                                crate::state_value::DurableStateRefusal::ConflictingDigest => 4,
-                                crate::state_value::DurableStateRefusal::Corrupt => 5,
-                                crate::state_value::DurableStateRefusal::Incompatible => 6,
-                                crate::state_value::DurableStateRefusal::Lost => 7,
-                                crate::state_value::DurableStateRefusal::StaleRecovery => 8,
-                                crate::state_value::DurableStateRefusal::InvalidReceipt => 9,
-                            },
-                        }),
-                    },
-                };
+                let outcome =
+                    durable_state_host::outcome(&mut scheduler, lowered_operation, request, host)?;
                 host_calls.record(request)?;
                 scheduler
                     .complete_host_call(request.node, request.request, outcome)

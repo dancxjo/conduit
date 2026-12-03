@@ -35,6 +35,18 @@ impl SnapshotDirectory {
         directory.sync_all()?;
         Ok(Self { directory })
     }
+    /// Compare actual directory custody without exposing a descriptor or grant.
+    /// Configuration text and equal resource descriptions cannot substitute for
+    /// the retained descriptor's device/inode identity.
+    pub fn matches_directory(&self, directory: &File) -> io::Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let actual = self.directory.metadata()?;
+        let supplied = directory.metadata()?;
+        if !actual.is_dir() || !supplied.is_dir() {
+            return Err(io::Error::from_raw_os_error(libc::ENOTDIR));
+        }
+        Ok(actual.dev() == supplied.dev() && actual.ino() == supplied.ino())
+    }
     pub(crate) fn open(&self, name: &CStr, flags: i32) -> io::Result<File> {
         // SAFETY: name is terminated, the retained descriptor stays open, and
         // the returned descriptor is owned exactly once on success.
@@ -136,6 +148,33 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    #[test]
+    fn directory_identity_uses_retained_descriptors_not_reused_paths() {
+        let root = Directory::new();
+        let path = root.0.join("selected");
+        let renamed = root.0.join("renamed");
+        fs::create_dir(&path).unwrap();
+        let original = File::open(&path).unwrap();
+        let selected = SnapshotDirectory::prepare(original.try_clone().unwrap()).unwrap();
+        assert!(selected.matches_directory(&original).unwrap());
+        fs::rename(&path, &renamed).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(!selected
+            .matches_directory(&File::open(&path).unwrap())
+            .unwrap());
+        assert!(selected
+            .matches_directory(&File::open(&renamed).unwrap())
+            .unwrap());
+        let file = root.0.join("file");
+        fs::write(&file, b"ordinary file").unwrap();
+        assert_eq!(
+            selected
+                .matches_directory(&File::open(file).unwrap())
+                .unwrap_err()
+                .raw_os_error(),
+            Some(libc::ENOTDIR)
+        );
     }
     #[test]
     fn selected_directory_refuses_missing_file_and_final_symlink() {

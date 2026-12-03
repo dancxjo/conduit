@@ -72,6 +72,88 @@ pub(super) fn expression(root: &Path) -> Result<(), Box<dyn Error>> {
         "warnings",
     ]))
 }
+/// Ordinary selected-IMAGE execution, including a separately invoked recovery process.
+pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
+    let result = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            "conduit-std-host",
+            "--test",
+            "body_residence",
+            "--",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    std::io::stdout().write_all(&result.stdout)?;
+    std::io::stderr().write_all(&result.stderr)?;
+    let output = String::from_utf8_lossy(&result.stdout);
+    let summary = output
+        .lines()
+        .any(|line| line.starts_with("test result: ok. 9 passed; 0 failed; 1 ignored;"));
+    // The child writes directly to inherited stdout, so its output may appear
+    // between the parent test name and verdict. Require its own exact verdict.
+    let recovery = output.contains("qualification::fresh_process_recovery ... ok")
+        && output.contains("test result: ok. 1 passed; 0 failed; 0 ignored;");
+    let helper = output.contains(
+        "qualification::fresh_process_recovery ... ignored, fresh child process invoked by",
+    );
+    if !result.status.success() || !summary || !recovery || !helper {
+        return Err("ordinary Body residence execution/recovery proof failed".into());
+    }
+    for (package, filter, minimum) in [
+        (
+            "conduit-std-host",
+            "image_initialization::body_residence::recipes::catalog_tests",
+            1,
+        ),
+        ("conduit-host-hosted", "directory_initialization::tests", 2),
+        ("conduit-linux-snapshot-store", "directory::tests", 3),
+    ] {
+        unit_tests(root, package, filter, minimum)?;
+    }
+    Ok(())
+}
+
+fn unit_tests(
+    root: &Path,
+    package: &str,
+    filter: &str,
+    minimum: usize,
+) -> Result<(), Box<dyn Error>> {
+    let result = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            package,
+            "--lib",
+            filter,
+            "--",
+            "--test-threads=1",
+        ])
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    std::io::stdout().write_all(&result.stdout)?;
+    let qualified = String::from_utf8_lossy(&result.stdout).lines().any(|line| {
+        line.strip_prefix("test result: ok. ")
+            .and_then(|line| line.split_once(" passed;"))
+            .is_some_and(|(count, rest)| {
+                count.parse::<usize>().is_ok_and(|n| n >= minimum)
+                    && rest.starts_with(" 0 failed; 0 ignored;")
+            })
+    });
+    if !result.status.success() || !qualified {
+        return Err(format!("Body residence admission proof failed: {package}/{filter}").into());
+    }
+    Ok(())
+}
+
 fn tests(
     root: &Path,
     package: &str,

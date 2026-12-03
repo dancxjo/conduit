@@ -16,6 +16,7 @@ pub(super) fn reserve_prepared_kernel<T: TimerAdapter>(
     lifecycle_bytes: usize,
     clock_identity_bytes: usize,
     lease: &ImageMemoryLease,
+    profile: conduit_plan_lowering::lowering::KernelStorageProfile,
 ) -> Result<Vec<KernelResourceReservation>, String> {
     let receipt = kernel.prepare_memory(
         timer,
@@ -24,7 +25,7 @@ pub(super) fn reserve_prepared_kernel<T: TimerAdapter>(
         lifecycle_bytes,
         clock_identity_bytes,
     )?;
-    let reservations = ledger.reserve_funded_body(host, plans, &receipt, lease)?;
+    let reservations = ledger.reserve_funded_body(host, plans, &receipt, lease, profile)?;
     kernel.attach_image_memory(lease);
     Ok(reservations)
 }

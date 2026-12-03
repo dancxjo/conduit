@@ -25,6 +25,7 @@ pub(super) struct BodyForeRoute<'a> {
     deliveries: Vec<ExternalForeDelivery>,
     pending_output: Option<BodyForePendingOutput>,
     started: bool,
+    current_capacity: Option<u16>,
     acknowledged_inputs: VecDeque<AcknowledgedInput>,
 }
 
@@ -46,14 +47,48 @@ pub(super) struct OutputSlots {
     acknowledged_physical_event: Option<u64>,
 }
 
+/// Retained Fore history pressure is distinct from adapter/contract failure.
+pub(super) enum BodyForeDrainError {
+    StorageExhausted,
+    Other(String),
+}
+impl From<String> for BodyForeDrainError {
+    fn from(value: String) -> Self {
+        Self::Other(value)
+    }
+}
+impl From<&str> for BodyForeDrainError {
+    fn from(value: &str) -> Self {
+        Self::Other(value.into())
+    }
+}
+
 impl<'a> BodyForeRoute<'a> {
+    #[cfg(test)]
     pub(super) fn prepare(
         partitions: &[LoweredPlanFragment],
         supplied: &'a [ExternalForeInput],
         sequential: bool,
         has_output: bool,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, supplied, sequential, has_output, None)
+        Self::prepare_with_live(partitions, supplied, sequential, has_output, None, None)
+    }
+
+    pub(super) fn prepare_with_current(
+        partitions: &[LoweredPlanFragment],
+        supplied: &'a [ExternalForeInput],
+        sequential: bool,
+        has_output: bool,
+        current_capacity: Option<u16>,
+    ) -> Result<Self, String> {
+        Self::prepare_with_live(
+            partitions,
+            supplied,
+            sequential,
+            has_output,
+            None,
+            current_capacity,
+        )
     }
 
     pub(super) fn prepare_live(
@@ -61,7 +96,7 @@ impl<'a> BodyForeRoute<'a> {
         queue: &BodyLiveForeQueue,
         has_output: bool,
     ) -> Result<Self, String> {
-        Self::prepare_with_live(partitions, &[], false, has_output, Some(queue))
+        Self::prepare_with_live(partitions, &[], false, has_output, Some(queue), None)
     }
 
     fn prepare_with_live(
@@ -70,6 +105,7 @@ impl<'a> BodyForeRoute<'a> {
         sequential: bool,
         has_output: bool,
         live: Option<&BodyLiveForeQueue>,
+        current_capacity: Option<u16>,
     ) -> Result<Self, String> {
         let planned_inputs = partitions
             .iter()
@@ -78,6 +114,8 @@ impl<'a> BodyForeRoute<'a> {
             .collect::<Vec<_>>();
         let inputs = if let Some(queue) = live {
             PreparedForeInputs::prepare_live(&planned_inputs, queue)?
+        } else if current_capacity.is_some() {
+            PreparedForeInputs::prepare_funded_single(&planned_inputs, supplied)?
         } else {
             PreparedForeInputs::prepare(&planned_inputs, supplied, sequential)?
         };
@@ -122,9 +160,13 @@ impl<'a> BodyForeRoute<'a> {
             .iter()
             .filter(|port| port.direction == PortDirection::Output)
         {
-            let count = usize::from(port.item_capacity.max(inputs.input_items()))
-                .checked_add(live.map_or(0, BodyLiveForeQueue::initial_document_outputs))
-                .ok_or("Body Fore initial document delivery capacity overflow")?;
+            let count = usize::from(match (current_capacity, port.temporal) {
+                (Some(capacity), conduit_core::PortTemporal::Current) => capacity,
+                (Some(_), conduit_core::PortTemporal::Value) => 1,
+                _ => port.item_capacity.max(inputs.input_items()),
+            })
+            .checked_add(live.map_or(0, BodyLiveForeQueue::initial_document_outputs))
+            .ok_or("Body Fore initial document delivery capacity overflow")?;
             delivery_capacity = delivery_capacity
                 .checked_add(count)
                 .ok_or("Body Fore delivery capacity overflow")?;
@@ -181,6 +223,7 @@ impl<'a> BodyForeRoute<'a> {
             deliveries: prepare_vec(delivery_capacity)?,
             pending_output: None,
             started: false,
+            current_capacity,
             acknowledged_inputs: VecDeque::with_capacity(MAX_COMPLETED_INPUT_EVENTS),
         })
     }
@@ -201,7 +244,11 @@ impl<'a> BodyForeRoute<'a> {
         let maximum_items = u16::try_from(maximum_deliveries)
             .map_err(|_| "Body Fore delivery Sign capacity overflow")?
             .max(self.inputs.input_items());
-        external_fore_feeder::remote_sign_items(&self.ports, maximum_items)
+        external_fore_feeder::remote_sign_items_with_current_capacity(
+            &self.ports,
+            maximum_items,
+            self.current_capacity,
+        )
     }
 
     pub(super) fn has_ports(&self) -> bool {
@@ -234,7 +281,7 @@ impl<'a> BodyForeRoute<'a> {
         output: &mut Option<&mut dyn BodyForeOutputAdapter>,
         mut input: Option<&mut super::super::keyboard_input_host::KeyboardInputHost<'_>>,
         mut map: Option<&mut super::parsec_acknowledged_map::ParsecAcknowledgedMap>,
-    ) -> Result<(), String> {
+    ) -> Result<(), BodyForeDrainError> {
         if self.pending_output.is_some() {
             return Err("Body Fore stopped output cannot be retried".into());
         }
@@ -245,7 +292,7 @@ impl<'a> BodyForeRoute<'a> {
                 .map_err(|error| format!("Body Fore offer: {error:?}"))?
             {
                 if self.deliveries.len() == self.deliveries.capacity() {
-                    return Err("Body Fore delivery capacity exceeded".into());
+                    return Err(BodyForeDrainError::StorageExhausted);
                 }
                 let bytes = scheduler
                     .host_value(offer.value)
@@ -280,13 +327,13 @@ impl<'a> BodyForeRoute<'a> {
                 let mut delivery = slots
                     .available
                     .pop()
-                    .ok_or("Body Fore delivery slots exhausted")?;
+                    .ok_or(BodyForeDrainError::StorageExhausted)?;
                 delivery.fill_prepared(offer.sequence, bytes)?;
                 let delivery = match custody::deliver(scheduler, output, planned, delivery) {
                     Ok(delivery) => delivery,
                     Err((pending, error)) => {
                         self.pending_output = Some(pending);
-                        return Err(error);
+                        return Err(error.into());
                     }
                 };
                 // Retain confirmed delivery even if a subsequent source/map

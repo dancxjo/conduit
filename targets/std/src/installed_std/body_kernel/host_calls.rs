@@ -61,6 +61,11 @@ impl BodyKernel<'_> {
                     format_args!("Body request has no exact partition operation"),
                 )
             })?;
+        if super::residence::supports(operation) {
+            return self
+                .residences
+                .dispatch(&mut self.scheduler, operation, request);
+        }
         if operation.contract_id.as_str() == super::super::patchbay_interaction_factory::OPERATION {
             return self.perform_patchbay_request(request, fore_output);
         }
