@@ -182,9 +182,9 @@ pub(crate) fn serve_body_member_route(
 #[path = "current_member.rs"]
 mod current_member;
 #[cfg(unix)]
-pub(crate) use current_member::{
-    resume as resume_current_member, resume_with_receiver as resume_current_member_with_receiver,
-};
+pub(crate) use current_member::resume as resume_current_member;
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+pub(crate) use current_member::resume_with_receiver as resume_current_member_with_receiver;
 
 fn refuse(line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine, error: &str) {
     let _ = send(
