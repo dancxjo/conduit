@@ -3,7 +3,7 @@ use super::gesture_tests::prepare;
 use super::*;
 use alloc::{vec, vec::Vec};
 
-struct Pixels(Vec<u32>);
+pub(super) struct Pixels(pub(super) Vec<u32>);
 impl PixelTarget for Pixels {
     fn format(&self) -> crate::display::DisplayFormat {
         super::tests::CountingDisplay::default().format()
@@ -35,6 +35,10 @@ fn held_samples_translate_real_pixels_without_new_surface_or_show() {
     let face = mask.scene().unwrap().face().clone();
     let pixels = mask.compositor.allocated_pixels();
     let original = display.0.clone();
+    mask.scene.as_mut().unwrap().turn_page(true);
+    mask.repaint(&mut display).unwrap();
+    let neighbor = display.0.clone();
+    first_page(&mut mask, &mut display);
     mask.pointer_sample(400, 100, true, true, 100, &mut display)
         .unwrap();
     for (sequence, x, offset) in [(101, 360, -40), (102, 320, -80), (103, 300, -100)] {
@@ -47,14 +51,22 @@ fn held_samples_translate_real_pixels_without_new_surface_or_show() {
         assert_eq!(mask.show(), Some(&show));
         assert_eq!(mask.scene().unwrap().face(), &face);
         assert_eq!(mask.compositor.allocated_pixels(), pixels);
-        // Compare an entire row away from cursor/pressed feedback against the
-        // original raster, including the newly uncovered black background.
+        // Independent full-page rasters are the oracle. Compositor focus
+        // borders belong to the single surface, not to either page's seam.
         let row = &display.0[250 * 640..251 * 640];
         let original_row = &original[250 * 640..251 * 640];
+        let neighbor_row = &neighbor[250 * 640..251 * 640];
         let travel = (-offset) as usize;
-        assert!(original_row.iter().any(|&pixel| pixel != 0));
-        assert_eq!(&row[..640 - travel], &original_row[travel..]);
-        assert!(row[640 - travel..].iter().all(|&pixel| pixel == 0));
+        for (x, pixel) in row.iter().enumerate().take(639).skip(1) {
+            let (source, source_x) = if x < 640 - travel {
+                (original_row, x + travel)
+            } else {
+                (neighbor_row, x - (640 - travel))
+            };
+            if source_x != 0 && source_x != 639 {
+                assert_eq!(*pixel, source[source_x], "stitched pixel x={x}");
+            }
+        }
     }
     // Below the 128-pixel commit threshold: release restores actual pixels.
     mask.pointer_sample(300, 100, false, false, 104, &mut display)
