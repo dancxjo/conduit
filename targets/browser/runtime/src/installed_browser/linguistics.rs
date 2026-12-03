@@ -37,12 +37,11 @@ pub(super) static FACE: BrowserInstallation = BrowserInstallation {
     perform: Some(perform_face),
 };
 
-pub(super) fn install_catalogs(
+pub(super) fn install_face_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), String> {
     use conduit_plot::KindSignature;
-    conduit_language::install_linguistics_catalogs(startup, profile)?;
     let contract = face_contract();
     startup.insert(KindSignature {
         kind: conduit_semantic_catalog::STRUCTURED_FACE_KIND.into(),
