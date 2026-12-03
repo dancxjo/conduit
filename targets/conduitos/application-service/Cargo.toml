@@ -44,3 +44,8 @@ opt-level = 3
 # Optimize canonical plan/identity validation without increasing RTC or image grants.
 [profile.release.package.conduit-core]
 opt-level = "s"
+
+# The application decodes and validates complete publication models inside the
+# unchanged finite entry; avoid the most aggressive size-only code generation.
+[profile.release.package.conduitos-application-core]
+opt-level = "s"
