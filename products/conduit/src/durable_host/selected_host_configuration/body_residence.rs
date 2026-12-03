@@ -343,3 +343,23 @@ pub(crate) fn authentication_fixture(
         output: "fixture/current".into(),
     })
 }
+
+/// Prepare the actual selected Host and Source for product tests. Unlike the
+/// authentication-only fixture, this opens and installs real local custody.
+#[cfg(test)]
+pub(crate) fn initialized_test_fixture(
+    config: StdHostConfig,
+    host_source: &str,
+    workset_source: &str,
+) -> Result<(StdHost, Arc<ResidenceSelection>, ExpandedAuthoringPlot), String> {
+    let prepared = super::residence_workset::prepare(host_source, workset_source, None)?;
+    let (host, selected) = initialize(
+        config,
+        &prepared.image,
+        &prepared.catalog,
+        &prepared.checked,
+        &prepared.source,
+        &prepared.software,
+    )?;
+    Ok((host, selected, prepared.source))
+}

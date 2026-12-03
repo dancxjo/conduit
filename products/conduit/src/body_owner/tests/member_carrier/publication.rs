@@ -1,0 +1,197 @@
+//! Current-member attribution into an independently selected real file Host Call.
+//! Producer Plan/Play and selection are CPU fixtures; no ACK or retirement claim.
+use super::*;
+use conduit_core::*;
+use conduit_dht11_observation::{
+    recording::{
+        PreparedRecordingReader, PreparedRecordingSnapshot, RecordingContext, RecordingDisposition,
+    },
+    ObservationContract,
+};
+use conduit_std_host::StdHostConfig;
+use std::path::Path;
+
+fn sources(root: &Path, reference: &BoundedResourceRef) -> (String, String) {
+    let hex: String = reference
+        .encode()
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let source = format!("plot present-reference (\n >> reference: ResourceRef\n selected: ResourceRef? >>\n) {{\n reference >> (some(.)) >> selected\n}}\nplot neutral-residence (\n >> payload: JsonText\n current: $ResourceRef? >>\n) {{\n publication: resource/publish-json-snapshot(\"{hex}\")\n present: present-reference\n seed: keep ResourceRef? <= 1KiB for life\n payload >> publication.source\n publication.value >> present.reference\n present.selected >> seed\n seed >> current\n}}\n");
+    let json_bytes = u64::from(conduit_std_offers::JSON_SNAPSHOT_PREPARATION_BYTES);
+    let state_bytes = 64 * 1024 * 1024 - json_bytes;
+    let host = format!(
+        r#"host neutral-residence {{
+ schema = 1
+ target = {{architecture: "x86_64", machine: "computer", os: "linux"}}
+ base = {{kind: "timer/monotonic", implementation: "hosted/monotonic-clock@1"}}
+ base = {{kind: "{}", implementation: "{}", initialization: {{preparation-pool: "local/state-preparation", directory: {}}}}}
+ base = {{kind: "{}", implementation: "{}", initialization: {{preparation-pool: "local/json-preparation", directory: {}, reference: "{hex}", operation: "publish", admission: "operator-admitted"}}}}
+ need = {{id: "local/json", class: "{}", slots: 1, bytes: 4096}}
+ need = {{id: "local/json-preparation", class: "conduit.resource/runtime-memory@1", slots: {json_bytes}, bytes: {json_bytes}}}
+ need = {{id: "local/state", class: "{}", slots: 1, bytes: 1024}}
+ need = {{id: "local/state-preparation", class: "conduit.resource/runtime-memory@1", slots: {state_bytes}, bytes: {state_bytes}}}
+ need = {{id: "local/timer", class: "conduit.resource/timer-slot@1", slots: 8, bytes: 512}}
+ limits = {{static_memory_bytes: 16777216, heap_arena_bytes: 134217728, queue_items: 4096, buffered_bytes: 16777216, active_instances: 512, operation_slots: 256, timer_slots: 128, line_sessions: 64, evidence_items: 4096}}
+}}"#,
+        conduit_std_offers::BODY_STATE_DIRECTORY_BASE,
+        conduit_std_offers::BODY_STATE_DIRECTORY_DRIVER,
+        serde_json::to_string(&root.join("body-state")).unwrap(),
+        conduit_std_offers::JSON_SNAPSHOT_BASE,
+        conduit_std_offers::JSON_SNAPSHOT_DIRECTORY_DRIVER,
+        serde_json::to_string(&root.join("snapshots")).unwrap(),
+        conduit_std_offers::JSON_SNAPSHOT_ACCESS_CLASS,
+        conduit_std_offers::STATE_VALUE_DURABLE_RESOURCE_CLASS
+    );
+    (host, source)
+}
+
+#[test]
+fn authenticated_chunk_reaches_independently_selected_residence_publication() {
+    let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
+        "recording-residence",
+        "test",
+    ));
+    std::fs::create_dir_all(root.join("snapshots")).unwrap();
+    std::fs::create_dir(root.join("body-state")).unwrap();
+    crate::durable_host::write_json_atomic(
+        &root.join("installation.json"),
+        &crate::durable_host::Installation {
+            schema: crate::durable_host::INSTALL_SCHEMA.into(),
+            host_id: "host/owner-test".into(),
+            release_source_identity: "source/test".into(),
+            release_bundle_sha256: crate::durable_host::digest(b"test"),
+            product_executable: "fixture-unused".into(),
+            body_state: None,
+            joined_body_state: None,
+            selected_speech: None,
+            selected_model: None,
+            selected_host_configuration: None,
+            selected_todo_checkpoint: None,
+        },
+    )
+    .unwrap();
+    let producer_host: HostId = "host/recording-publication".into();
+    let producer_boot: BootId = "boot/host/recording-publication/1".into();
+    let plan: PlanId = "plan/fixture-producer".into();
+    let play: ActivePlayId = "play/fixture-producer".into();
+    let context = || RecordingContext {
+        host: &producer_host,
+        boot: &producer_boot,
+        plan: &plan,
+        play: &play,
+    };
+    let contract = ObservationContract::prepare().unwrap();
+    let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap();
+    let reference = BoundedResourceRef {
+        identity: ResourceSemanticIdentity::from_digest([61; 32]),
+        content_profile: "text/json-utf8@1".into(),
+        access_class: "resource/snapshot@1".into(),
+        extent: ResourceExtent {
+            bytes: extent as u64,
+            items: Some(1),
+        },
+        lifetime: ResourceLifetime {
+            version: ResourceVersionIdentity::from_digest([62; 32]),
+            expires_at: None,
+        },
+    };
+    let mut snapshot =
+        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+    snapshot
+        .append(1, 10, RecordingDisposition::CaptureTimeout, None)
+        .unwrap();
+    let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
+    let (host_source, source_text) = sources(&root, &reference);
+    let (host, selection, source) =
+        crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
+            StdHostConfig {
+                host_id: "host/owner-test".into(),
+                boot_id: "boot/recording-owner".into(),
+                offer_generation: OfferGeneration(1),
+            },
+            &host_source,
+            &source_text,
+        )
+        .unwrap();
+    let mut owner = Owner::open(host, resident(&source), None, "Recording fixture").unwrap();
+    owner.attach_residence(selection).unwrap();
+    owner.persist(&root).unwrap();
+    owner.prepare_current_member_carrier_receiver().unwrap();
+    let (credential, key, advertisement) =
+        admit_with_key(&mut owner, &root, "host/recording-publication");
+    assert_eq!(advertisement.host_id, producer_host);
+    assert_eq!(advertisement.boot_id, producer_boot);
+    let (carrier, _) = begin(&mut owner, &credential, &advertisement);
+    owner
+        .complete_current_member_carrier(&carrier, signature(&carrier, &key))
+        .unwrap();
+    let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    conduit_body::verify_current_member_payload_challenge(
+        &challenge,
+        &owner.member_carrier_peer().unwrap(),
+        &owner_signature,
+        crate::durable_host::current_time_millis().unwrap(),
+    )
+    .unwrap();
+    let signature = key.sign(
+        &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
+            .unwrap(),
+    );
+    let mut changed = pending.content().as_bytes().to_vec();
+    let last_record_byte = changed.len() - 3;
+    changed[last_record_byte] = if changed[last_record_byte] == b'0' {
+        b'1'
+    } else {
+        b'0'
+    };
+    assert!(owner
+        .authenticate_member_recording(&carrier.session_id, &changed, &signature)
+        .is_err());
+    assert!(std::fs::read_dir(root.join("snapshots"))
+        .unwrap()
+        .next()
+        .is_none());
+    assert!(owner.session.realization().is_none());
+    assert_eq!(pending.content().len(), changed.len());
+    let (challenge, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let signature = key.sign(
+        &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
+            .unwrap(),
+    );
+    let attributed = owner
+        .authenticate_member_recording(
+            &carrier.session_id,
+            pending.content().as_bytes(),
+            &signature,
+        )
+        .unwrap();
+    // Independently selected expected provenance and semantic type, never decoded from incoming claims.
+    let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
+    reader
+        .read(core::str::from_utf8(attributed.payload()).unwrap())
+        .unwrap();
+    assert_eq!(reader.len(), 1);
+    let bytes = attributed.payload().to_vec();
+    owner.plan_selected_residence(&source).unwrap();
+    let result = owner
+        .run_selected_residence(&root, Some(bytes.clone()), 5000)
+        .unwrap();
+    match result.completion {
+        crate::durable_host::owner::controller::ResidenceCompletion::Published(committed) => {
+            assert_eq!(committed, reference)
+        }
+        _ => panic!("selected publication did not commit"),
+    }
+    let files: Vec<_> = std::fs::read_dir(root.join("snapshots"))
+        .unwrap()
+        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(files
+        .iter()
+        .any(|file| file.windows(bytes.len()).any(|window| window == bytes)));
+    assert_eq!(pending.content().as_bytes(), bytes);
+    drop(result.report);
+    std::fs::remove_dir_all(root).unwrap();
+}
