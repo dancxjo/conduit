@@ -4,7 +4,9 @@
 //! its current [`conduit_plan_lowering::lowering::LoweredPlanFragment`]. It performs
 //! no Source parsing, planning, capability selection, firmware work, transport,
 //! or trigger. The opt-in computation profile validates canonical program metadata
-//! under explicit artifact ceilings. Unsupported facts fail closed.
+//! under explicit artifact ceilings. The optional offer-images feature fabricates
+//! metadata for explicit selections against checked expansions. It initializes no
+//! Back and supplies no execution authority. Unsupported facts fail closed.
 
 mod assigned_native;
 mod assigned_plan;
@@ -33,3 +35,16 @@ mod tests;
 
 #[cfg(test)]
 mod renderer_tests;
+
+#[cfg(feature = "offer-images")]
+mod offer_image;
+#[cfg(feature = "offer-images")]
+mod selected_software;
+#[cfg(feature = "offer-images")]
+pub use offer_image::{
+    generate_capability_offer_image, CapabilityOfferImageBounds, CapabilityOfferImageError,
+};
+#[cfg(feature = "offer-images")]
+pub use selected_software::{
+    prepare_selected_software, PreparedSoftwareOffer, SelectedSoftwareBounds, SelectedSoftwareOffer,
+};
