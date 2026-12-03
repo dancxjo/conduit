@@ -213,6 +213,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dragging_preserves_admitted_extent_and_cancellation_restores_origin() {
+        let face = super::super::tests::face(7);
+        let show = super::super::tests::fixture::show(&face);
+        let mut scene = NativeFaceScene::prepare(face, 320, 240).unwrap();
+        scene.show_details(true);
+        assert!(scene.page_controls().unwrap().is_some());
+        scene
+            .pointer_sample(200, 100, true, true, &show, 1)
+            .unwrap();
+        scene
+            .pointer_sample(120, 100, true, false, &show, 2)
+            .unwrap();
+        assert_eq!(scene.page_drag_offset(), -80);
+        assert_eq!(
+            scene.page_drag_bounds(),
+            LayoutRect {
+                x: -80,
+                y: 0,
+                width: 320,
+                height: 240,
+            }
+        );
+        assert!(scene.cancel_pointer_gesture());
+        assert_eq!(scene.page_drag_offset(), 0);
+        assert_eq!(scene.page_drag_bounds(), scene.screen);
+    }
+
+    #[test]
     fn wrapped_control_reuses_one_admitted_marker() {
         let mut face = super::super::tests::face(7);
         for action in &mut face.actions {
