@@ -225,12 +225,10 @@ fn reading_position_refuses_changed_identity_and_live_keyboard_draft() {
     let face = tests::face(1);
     let mut scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
     let position = scene.reading_position().unwrap();
-    let original = scene.face.identity.clone();
-    scene.face.identity = tests::face(2).identity;
-    assert_ne!(scene.face.identity, original);
-    assert!(!scene.restore_reading_position(position));
-    assert_eq!(scene.page(), 0);
-    scene.face.identity = original;
+    let mut changed = NativeFaceScene::prepare(tests::face(2), 640, 480).unwrap();
+    assert_ne!(changed.face().identity, scene.face().identity);
+    assert!(!changed.restore_reading_position(position));
+    assert_eq!(changed.page(), 0);
     scene
         .focus_named(&FaceFocusRequest {
             action_id: "edit".into(),

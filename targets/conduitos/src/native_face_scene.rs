@@ -136,7 +136,7 @@ impl FaceFrame<'_> {
 pub struct NativeFaceScene {
     picture_frame: Option<picture::PicturePage>,
     quantity_series: Vec<conduit_face::ProjectedQuantitySeries>,
-    face: Face,
+    face: checked_face::SceneFace,
     screen: LayoutRect,
     text_scale_percent: u16,
     /// Admitted physical content origin shared by stored rows and frame chrome.
@@ -485,3 +485,6 @@ mod reading_presentation;
 // The standalone scene proof includes this façade without every public consumer.
 #[allow(unused_imports)]
 pub use reading_presentation::{ReadingPage, ReadingPresentation};
+
+#[path = "native_face_scene/checked_face.rs"]
+mod checked_face;

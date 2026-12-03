@@ -115,6 +115,16 @@ impl MaskPlot {
 
 impl PlannedMaskPlot {
     pub fn admit(mask: &MaskPlot, plan: &Plan) -> Result<Self, MaskPlotError> {
+        Self::validate_parts(mask, plan)?;
+        Ok(Self {
+            mask: mask.clone(),
+            plan: plan.clone(),
+        })
+    }
+
+    /// Check borrowed immutable parts without constructing another owned Plan.
+    /// This is canonical validation work, not cached authority or admission.
+    pub(crate) fn validate_parts(mask: &MaskPlot, plan: &Plan) -> Result<(), MaskPlotError> {
         if !conduit_core::verify_plan(plan)
             || plan.source_document_id != mask.plot_identity.source_document_id
             || plan.checked_plot_id != mask.plot_identity.checked_plot_id
@@ -162,10 +172,7 @@ impl PlannedMaskPlot {
                 return Err(MaskPlotError::MissingPlannedBoundary);
             }
         }
-        Ok(Self {
-            mask: mask.clone(),
-            plan: plan.clone(),
-        })
+        Ok(())
     }
 
     pub fn show_placement(&self) -> &conduit_core::PlannedGear {

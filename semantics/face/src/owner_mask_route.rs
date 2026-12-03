@@ -6,7 +6,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use conduit_body::{BodyId, BodyLifecycleSession, BodyState};
-use conduit_core::{verify_plan, AuthorityGrant, HostAdvertisement, PlanId, PROTOCOL_VERSION};
+use conduit_core::{AuthorityGrant, HostAdvertisement, PlanId, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -236,8 +236,7 @@ pub(crate) fn validate_single_host_mask(
         || host.host_id.as_str().is_empty()
         || host.boot_id.as_str().is_empty()
         || host.offer_generation.0 == 0
-        || !verify_plan(&planned.plan)
-        || PlannedMaskPlot::admit(&planned.mask, &planned.plan).is_err()
+        || PlannedMaskPlot::validate_parts(&planned.mask, &planned.plan).is_err()
     {
         return Err(LocalOwnerMaskRouteError::InvalidMaskPlan);
     }

@@ -456,7 +456,8 @@ impl NativeFaceScene {
         if self.input.submitted || show.show.lifecycle != ManifestationLifecycle::Available {
             return Err(FaceSceneError::StaleFace);
         }
-        show.validate(&self.face)
+        self.face
+            .validate_show(show)
             .map_err(|_| FaceSceneError::StaleFace)
     }
 

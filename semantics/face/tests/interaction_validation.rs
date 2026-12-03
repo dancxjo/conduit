@@ -1,6 +1,6 @@
 #![cfg(feature = "plot-catalog")]
 mod common;
-use common::{available_mask_show, checked_renderer_plot, face, host, plan_for, WAYLAND_RESOURCE};
+use common::{WAYLAND_RESOURCE, available_mask_show, checked_renderer_plot, face, host, plan_for};
 use conduit_face::*;
 
 fn basis() -> (Face, MaskShow) {
@@ -429,3 +429,6 @@ fn borrowed_show_basis_keeps_partial_provenance_and_public_refusal_order() {
         );
     }
 }
+
+#[path = "interaction_validation/checked_face.rs"]
+mod checked_face;

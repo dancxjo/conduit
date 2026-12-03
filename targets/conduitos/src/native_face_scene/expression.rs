@@ -42,7 +42,7 @@ impl NativeFaceScene {
         height: u16,
         interaction_admitted: bool,
     ) -> Result<Self, FaceSceneError> {
-        face.validate().map_err(|_| FaceSceneError::InvalidFace)?;
+        let face = checked_face::SceneFace::validate(face)?;
         if width < 320 || height < 240 || width > 16_384 || height > 16_384 {
             return Err(FaceSceneError::InvalidExtent);
         }
@@ -437,7 +437,7 @@ impl NativeFaceScene {
             primary,
             details,
             graph_reading: graph_reading::GraphReading::prepare(face)?,
-            face: face.clone(),
+            face: checked_face::SceneFace::validate(face.clone())?,
             screen,
             text_scale_percent: scale,
             header_top: viewport.chrome.top,
