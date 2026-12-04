@@ -941,6 +941,58 @@ The exact workspace shard feature-coverage guard, formatting, all standalone
 locked dependency graph preflights and evidence retention pass. These local
 metadata results precede Candidate admission and merged-source Integration.
 
+## Application-owned preparation closure, in development
+
+The authored appliance's fixed-kernel composition now belongs to the application
+preparation module, rather than its kernel test. Make compiles the explicit
+four-sample, 3000 ms Source with the ordinary planner and selected shared
+implementations. Channel policy and reviewed fixed geometry remain application
+choices; no environmental defaults enter the shared compiler.
+
+`cargo xtask prove dht11 build-appliance` builds a separate RP2040 diagnostic
+caller of that composition. Its code retains the actual Pico pulse provider,
+independently issues current-Boot/Plan/Play possession for four operations, and
+binds it while the complete verified Plan exists. The caller completes real
+monotonic waits and capture requests through the existing kernel. USB output is
+post-Play and is not required to start or pace the workload. Existing bench and
+HTTP profiles retain their separate entrances.
+
+The immutable Make material belongs to the independently trusted complete
+firmware artifact. Deserialization and digests establish neither origin nor
+native authority. Preparation verifies the complete Plan, retains opaque exact
+placement pins, and retires the rich Plan before constructing software and the
+kernel. Per-placement flash frames omit the duplicate expected semantic contract;
+final transfer checks the original full pin against the initialized Back's
+actual contract and moved configuration, then applies the existing exact owner
+and one-time transfer checks. A changed frame refuses before factory allocation.
+Late preparation refusal is terminal and promises no rollback.
+
+The application prepares its audited effect-free software constructors in stable
+largest-configuration-first order, placing every result at its unchanged lowered
+node. Execution tables and native effects are not reordered. Replaced template
+Boot strings stay inert through native binding and are retired with the Plan;
+this prevents retained identities from fragmenting the reclaimed rich-Plan
+storage. Canonical expression checks use the same complete encoder against
+borrowed bytes, and canonical Kind output storage is reserved before temporary
+program decoding. Neither optimization skips validation or changes canonical identity rules.
+
+`cargo xtask prove environment appliance-memory` owns the 32-bit CPU
+qualification. Its checkpoint passes all nineteen appliance-kernel checks, including
+seven capture scenarios through rich Source, complete Make and consuming Make
+callers, the full 960-event workload, and zero observed recurring allocations.
+The fresh-Boot preparation trace also replays into the firmware's pinned
+linked-list allocator at its unchanged 196 KiB capacity: peak allocator use is
+198,620 bytes, leaving 2,084 bytes. Its independently counted requested-byte peak
+is 197,524 bytes. The CPU fixture follows native-owner-first construction and
+boxed staging, with the real issuance policy and a deterministic fixture key.
+This is CPU ABI/allocator evidence, not Cortex alignment/stack, PIO/DMA timing,
+physical wiring, installed execution or hardware acceptance.
+
+The supported appliance qualification includes the compact custody/refusal,
+canonical encoding/storage, Source/Plan, sampling and no-default-feature checks.
+Final source lint, build and integration qualification remain separate gates.
+Authenticated recorder acceptance/retirement and recovery, live producer
+membership, physical operation and accepted release remain unfinished.
 ## Authored catalogue matching, in development
 
 The application keeps its pending-generation/catalogue relationship in

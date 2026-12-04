@@ -140,6 +140,27 @@ impl<T> ReadyBacks<T> {
             .iter()
             .find(|gear| &gear.placement_id == placement)
             .ok_or(SoftwareRefusal::Selection)?;
+        self.selected_gear_index(gear)
+    }
+    fn selected_gear_index(&self, gear: &c::PlannedGear) -> Result<usize, SoftwareRefusal> {
+        self.selected_gear_index_with_contract(gear, &gear.semantic_contract)
+    }
+    fn selected_gear_index_with_contract(
+        &self,
+        gear: &c::PlannedGear,
+        contract: &c::KindSemanticContract,
+    ) -> Result<usize, SoftwareRefusal> {
+        self.selected_gear_index_with_facts(gear, &gear.configuration, contract)
+    }
+    fn selected_gear_index_with_facts(
+        &self,
+        gear: &c::PlannedGear,
+        configuration: &[c::ConfigurationEntry],
+        contract: &c::KindSemanticContract,
+    ) -> Result<usize, SoftwareRefusal> {
+        if self.metadata_released {
+            return Err(SoftwareRefusal::AlreadySelected);
+        }
         let index = self
             .operations
             .iter()
@@ -151,10 +172,10 @@ impl<T> ReadyBacks<T> {
             || gear.host_id != self.host
             || gear.boot_id != self.boot
             || gear.limits != offer.limits
-            || gear.configuration != op.configuration
+            || configuration != op.configuration
             || gear.kind_id != offer.kind_id
             || gear.kind_contract_revision != offer.kind_contract_revision
-            || gear.semantic_contract != offer.semantic_contract
+            || contract != &offer.semantic_contract
             || gear.inputs != offer.inputs
             || gear.outputs != offer.outputs
             || gear.capability_id != offer.capability_id
@@ -180,3 +201,9 @@ impl<T> ReadyBacks<T> {
 }
 mod offers;
 pub use offers::ReadySoftwareOffers;
+
+mod selection;
+pub use selection::{
+    prepare_selected_operations, PreparedOperationFacts, PreparedOperationSelection,
+    ReadyOperationSelection,
+};
