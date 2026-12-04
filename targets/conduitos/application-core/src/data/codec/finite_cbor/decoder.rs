@@ -62,6 +62,8 @@ impl<'de> Decoder<'de> {
         if major != 3 {
             return Err(Error);
         }
+        #[cfg(test)]
+        super::text_work::text(n);
         core::str::from_utf8(self.take(usize::try_from(n).map_err(|_| Error)?)?).map_err(|_| Error)
     }
     fn integer<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
@@ -262,7 +264,16 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         deserialize_u64,
         deserialize_u128
     );
-    strings!(deserialize_str, deserialize_string, deserialize_identifier);
+    strings!(deserialize_str, deserialize_string);
+    fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if self.peek()? >> 5 == 0 {
+            self.integer(visitor)
+        } else {
+            #[cfg(test)]
+            super::text_work::identifier();
+            visitor.visit_borrowed_str(self.text()?)
+        }
+    }
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         match self.take(1)?[0] {
             0xf4 => visitor.visit_bool(false),
@@ -360,6 +371,12 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if self.peek()? >> 5 == 0 {
+            return visitor.visit_enum(Variant {
+                decoder: self,
+                unit: true,
+            });
+        }
         if self.peek()? >> 5 == 3 {
             return visitor.visit_enum(de::value::BorrowedStrDeserializer::<Error>::new(
                 self.text()?,
@@ -370,7 +387,10 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
             return Err(Error);
         }
         self.depth += 1;
-        let result = visitor.visit_enum(Variant(self));
+        let result = visitor.visit_enum(Variant {
+            decoder: self,
+            unit: false,
+        });
         self.depth -= 1;
         result
     }
@@ -381,32 +401,48 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         false
     }
 }
-struct Variant<'a, 'de>(&'a mut Decoder<'de>);
+struct Variant<'a, 'de> {
+    decoder: &'a mut Decoder<'de>,
+    unit: bool,
+}
 impl<'a, 'de> EnumAccess<'de> for Variant<'a, 'de> {
     type Error = Error;
     type Variant = Self;
     fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
-        let variant = seed.deserialize(&mut *self.0)?;
+        let variant = seed.deserialize(&mut *self.decoder)?;
         Ok((variant, self))
     }
 }
 impl<'de> VariantAccess<'de> for Variant<'_, 'de> {
     type Error = Error;
     fn unit_variant(self) -> Result<(), Error> {
-        Deserialize::deserialize(&mut *self.0)
+        if self.unit {
+            Ok(())
+        } else {
+            Deserialize::deserialize(&mut *self.decoder)
+        }
     }
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
-        seed.deserialize(self.0)
+        if self.unit {
+            return Err(Error);
+        }
+        seed.deserialize(self.decoder)
     }
     fn tuple_variant<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value, Error> {
-        self.0.sequence(visitor)
+        if self.unit {
+            return Err(Error);
+        }
+        self.decoder.sequence(visitor)
     }
     fn struct_variant<V: Visitor<'de>>(
         self,
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        self.0.map(visitor)
+        if self.unit {
+            return Err(Error);
+        }
+        self.decoder.map(visitor)
     }
 }
 // Exact IEEE binary16 -> binary32, including subnormals. Preflight rejects
