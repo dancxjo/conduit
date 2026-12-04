@@ -298,7 +298,7 @@ fn run(recording: bool) {
     let bytes = attributed.payload().to_vec();
     owner.plan_selected_residence(&source).unwrap();
     let result = owner
-        .run_selected_residence(&root, Some(bytes.clone()), 5000)
+        .run_selected_residence(&root, Some(attributed.payload().to_vec()), 5000)
         .unwrap();
     match result.completion {
         crate::durable_host::owner::controller::ResidenceCompletion::Published(committed) => {
