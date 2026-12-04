@@ -158,7 +158,7 @@ mod durable_state_host;
 #[cfg(target_os = "linux")]
 mod json_snapshot_host;
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use json_snapshot_host::JsonSnapshotHost as RecordingTestHost;
+pub(crate) use json_snapshot_host::prepare_recording_test;
 mod model_infer_back;
 mod model_work_back;
 mod model_work_host;

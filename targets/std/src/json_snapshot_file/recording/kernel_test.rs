@@ -1,17 +1,15 @@
 //! Production scheduler with numeric fixture routes and the selected file effect.
 use super::JsonSnapshotFileRefusal;
-use conduit_dht11_observation::recording_publication::{
-    RecordingCommitObserver, RecordingSnapshotBack,
-};
+use conduit_dht11_observation::recording_publication::RecordingCommitObserver;
 use conduit_kernel::{self as k, scheduler::*, ValueStorage};
 use std::{cell::Cell, rc::Rc};
 
-enum Back {
+enum Back<B> {
     Source { value: k::ValueRef, sent: bool },
-    Publish(Box<RecordingSnapshotBack>),
+    Publish(B),
     Sink(Rc<Cell<u32>>),
 }
-impl StepBack<1> for Back {
+impl<B: StepBack<1>> StepBack<1> for Back<B> {
     fn step(&mut self, io: &mut StepIo<1>, bytes: &StepInputBytes<'_, 1>) -> StepOutcome {
         match self {
             Self::Publish(back) => back.step(io, bytes),
@@ -42,20 +40,20 @@ impl StepBack<1> for Back {
     }
     fn step_committed(&mut self) {
         if let Self::Publish(back) = self {
-            <RecordingSnapshotBack as StepBack<1>>::step_committed(back);
+            back.step_committed();
         }
     }
     fn cancel(&mut self) {
         if let Self::Publish(back) = self {
-            <RecordingSnapshotBack as StepBack<1>>::cancel(back);
+            back.cancel();
         }
     }
 }
 
 /// The effect receives the exact bytes held by the scheduler. The test does not
 /// call `step_committed`; only the scheduler can advance the observer.
-pub(super) fn publish(
-    back: RecordingSnapshotBack,
+pub(super) fn publish<B: StepBack<1>>(
+    back: B,
     observer: &RecordingCommitObserver,
     content: &[u8],
     reference: &[u8],
@@ -132,7 +130,7 @@ pub(super) fn publish(
                 value: input,
                 sent: false,
             },
-            Back::Publish(Box::new(back)),
+            Back::Publish(back),
             Back::Sink(seen.clone()),
         ],
         values,

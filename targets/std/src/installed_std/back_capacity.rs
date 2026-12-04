@@ -6,6 +6,11 @@ impl InstalledBack {
     pub(super) fn allocation_capacity(&self) -> usize {
         match self {
             Self::JsonSnapshot(back) => back.prepared_heap_bytes(),
+            #[cfg(target_os = "linux")]
+            Self::RecordingSnapshot(back) => back
+                .retained_backing_bytes()
+                .and_then(|n| n.checked_add(core::mem::size_of_val(back.as_ref())))
+                .unwrap_or(usize::MAX),
             Self::MeasurementPlot(back) => back.retained_backing_bytes(),
             Self::AmbientHome(back)
             | Self::QuantityObservationFace(back)

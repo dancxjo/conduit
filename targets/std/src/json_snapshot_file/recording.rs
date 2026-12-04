@@ -223,7 +223,7 @@ mod tests {
             resource_connections: vec![],
         };
         identity.placements.clear();
-        assert!(crate::installed_std::RecordingTestHost::prepare_recording(
+        assert!(crate::installed_std::prepare_recording_test(
             &identity,
             &placement,
             &selection,
@@ -236,17 +236,17 @@ mod tests {
         identity
             .placements
             .push((conduit_kernel::NodeId(1), placement.placement_id.clone()));
-        let (mut effect, back, observer) =
-            crate::installed_std::RecordingTestHost::prepare_recording(
-                &identity,
-                &placement,
-                &selection,
-                JSON_SNAPSHOT_BASE,
-                context(),
-                &contract,
-                1,
-            )
-            .unwrap();
+        let (mut effect, back, observer, retained) = crate::installed_std::prepare_recording_test(
+            &identity,
+            &placement,
+            &selection,
+            JSON_SNAPSHOT_BASE,
+            context(),
+            &contract,
+            1,
+        )
+        .unwrap();
+        assert!(retained > 0 && retained <= memory as usize);
         super::kernel_test::publish(
             back,
             &observer,

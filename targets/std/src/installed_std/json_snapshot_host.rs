@@ -68,7 +68,7 @@ impl<'a> JsonSnapshotHost<'a> {
     /// lowered node, with the same independently retained producer context and
     /// reference. The returned observer is evidence only after kernel commit.
     #[allow(dead_code)] // Body initialization will supply the retained selection.
-    pub(crate) fn prepare_recording(
+    pub(super) fn prepare_recording(
         identity: &KernelIdentityMap,
         placement: &conduit_core::PlannedGear,
         selected: &'a SelectedJsonSnapshotResidence,
@@ -79,7 +79,7 @@ impl<'a> JsonSnapshotHost<'a> {
     ) -> Result<
         (
             Self,
-            conduit_dht11_observation::recording_publication::RecordingSnapshotBack,
+            super::back::InstalledBack,
             conduit_dht11_observation::recording_publication::RecordingCommitObserver,
         ),
         String,
@@ -120,7 +120,7 @@ impl<'a> JsonSnapshotHost<'a> {
                 authority: authority.clone(),
                 provider,
             },
-            back,
+            super::back::InstalledBack::RecordingSnapshot(Box::new(back)),
             observer,
         ))
     }
@@ -189,4 +189,36 @@ pub(super) fn complete(
     scheduler
         .complete_host_call(request.node, request.request, outcome)
         .map_err(|error| format!("complete JSON snapshot operation: {error:?}"))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_recording_test<'a>(
+    identity: &KernelIdentityMap,
+    placement: &conduit_core::PlannedGear,
+    selected: &'a SelectedJsonSnapshotResidence,
+    expected_base: &str,
+    producer: conduit_dht11_observation::recording::RecordingContext<'_>,
+    contract: &conduit_dht11_observation::ObservationContract,
+    samples: usize,
+) -> Result<
+    (
+        JsonSnapshotHost<'a>,
+        impl conduit_kernel::scheduler::StepBack<1>,
+        conduit_dht11_observation::recording_publication::RecordingCommitObserver,
+        usize,
+    ),
+    String,
+> {
+    let (host, back, observer) = JsonSnapshotHost::prepare_recording(
+        identity,
+        placement,
+        selected,
+        expected_base,
+        producer,
+        contract,
+        samples,
+    )?;
+    let retained = back.allocation_capacity();
+    Ok((host, back, observer, retained))
 }
