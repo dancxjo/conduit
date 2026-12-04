@@ -586,10 +586,8 @@ mod startup_chime_back;
 #[cfg(feature = "kernel-step")]
 pub use startup_chime_back::StartupChimeBack;
 
-mod environment_recording_history;
-pub use environment_recording_history::*;
-mod reported_generation_face;
-pub use reported_generation_face::*;
+mod recording_domain_catalog;
+pub use recording_domain_catalog::*;
 mod quantity_observation_face;
 pub use quantity_observation_face::*;
 
