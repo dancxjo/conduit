@@ -306,6 +306,16 @@ fn run(recording: bool) {
         }
         _ => panic!("selected publication did not commit"),
     }
+    assert_eq!(
+        attributed.challenge().body_id,
+        result.report.report().play.body_id
+    );
+    assert_eq!(attributed.challenge().member.host_id, producer_host);
+    assert_eq!(attributed.challenge().member.boot_id, producer_boot);
+    assert_eq!(
+        attributed.challenge().selected_scope,
+        conduit_dht11_observation::recording::recording_reference_scope(&reference).unwrap()
+    );
     let identity = owner
         .member_carrier_identity
         .as_ref()
@@ -318,6 +328,11 @@ fn run(recording: bool) {
             (range.first_sequence, range.last_sequence, range.samples),
             (1, 1, 1)
         );
+        let mut foreign_content = bytes.clone();
+        foreign_content[0] ^= 1;
+        assert!(identity
+            .recording_commit_matches(&result.report, &encoded, &foreign_content)
+            .is_none());
         let mut foreign_reference = encoded.clone();
         foreign_reference[0] ^= 1;
         assert!(identity
