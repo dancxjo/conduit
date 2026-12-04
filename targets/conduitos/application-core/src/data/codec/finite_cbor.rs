@@ -5,7 +5,7 @@ mod ordinal_plan;
 mod packing;
 mod preflight;
 use super::Refusal;
-pub(super) use ordinal_plan::OrdinalPlan;
+pub(super) use ordinal_plan::{OrdinalBasis, OrdinalFace, OrdinalPlan};
 #[cfg(test)]
 pub(super) mod text_work;
 use serde::{Serialize, de::DeserializeOwned};
