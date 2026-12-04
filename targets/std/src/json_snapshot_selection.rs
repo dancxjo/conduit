@@ -2,6 +2,8 @@
 use crate::{json_snapshot_file::SelectedJsonSnapshotResidence, StdHost};
 use conduit_core::*;
 
+mod recording;
+
 impl SelectedJsonSnapshotResidence {
     /// Offer this one retained selection on an idle Host. This changes planning
     /// availability only: the caller must retain this selection through execution
