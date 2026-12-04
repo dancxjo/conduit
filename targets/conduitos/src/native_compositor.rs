@@ -13,7 +13,9 @@ mod frame_composition;
 mod input_routing;
 #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
 mod interaction_affordance;
+mod page_raster;
 mod paint;
+pub use page_raster::PageRaster;
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]
 mod protected;
 #[cfg(all(target_arch = "x86_64", target_os = "none"))]

@@ -137,7 +137,8 @@ impl MaskShow {
     }
 
     /// Reuse validation only through an immutable, borrow-bound private proof.
-    /// Public callers always enter through `validate` above.
+    /// Raw Face callers enter through `validate`; CheckedFace callers retain
+    /// immutable content provenance while using these same Show checks.
     pub(crate) fn validate_validated(
         &self,
         checked: &ValidatedFace<'_>,
