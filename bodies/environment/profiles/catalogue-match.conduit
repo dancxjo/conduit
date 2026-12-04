@@ -1,0 +1,27 @@
+# Reported facts only. A match is neither publication evidence nor an ACK.
+# Samples may contain gaps; matching preserves their original range and count.
+type RecorderContextText = Text <= 256B
+
+type RecorderPendingGeneration = {
+    host: RecorderContextText
+    boot: RecorderContextText
+    plan: RecorderContextText
+    play: RecorderContextText
+    first: U64
+    last: U64
+    samples: U64
+    chunk: ResourceRef
+    catalogue: ResourceRef
+}
+
+type RecorderCatalogueCandidate = {
+    pending: RecorderPendingGeneration
+    current: ResourceRef?
+}
+
+plot recorder-catalogue-match (
+    >> candidate: RecorderCatalogueCandidate <= 8KiB
+    matched: RecorderPendingGeneration? >>
+) {
+    candidate >> (.pending.host != "" && .pending.boot != "" && .pending.plan != "" && .pending.play != "" && .pending.first >= 1 && .pending.last >= .pending.first && .pending.samples >= 1 && .pending.samples <= 64 && (.pending.samples != 1 || .pending.first == .pending.last) && .pending.chunk != .pending.catalogue && .current == some(.pending.catalogue) ? (.pending.last - .pending.first >= .pending.samples - 1 ? some(.pending) : none(empty)) : none(empty)) >> matched
+}

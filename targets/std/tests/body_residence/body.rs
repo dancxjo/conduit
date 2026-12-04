@@ -115,6 +115,24 @@ pub fn session(
     sequence: u64,
     tag: &str,
 ) -> BodyPlanningSession {
+    let body = staged_body(&plan, previous, sequence, tag);
+    let resident = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    BodyPlanningSession::prepare(
+        &body,
+        sequence,
+        format!("sign/{tag}/{sequence}/wake").into(),
+        vec![BodyPlotPlan {
+            plot: resident,
+            plan,
+        }],
+    )
+    .unwrap()
+}
+/// Actual workload transitions before any Wake or execution is proposed.
+pub fn staged_body(plan: &Plan, previous: Option<Body>, sequence: u64, tag: &str) -> Body {
     let resident = ResidentPlot::new(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
@@ -142,16 +160,7 @@ pub fn session(
             .remove_plot(&old, format!("sign/{tag}/{sequence}/remove").into())
             .unwrap();
     }
-    BodyPlanningSession::prepare(
-        &body,
-        sequence,
-        format!("sign/{tag}/{sequence}/wake").into(),
-        vec![BodyPlotPlan {
-            plot: resident,
-            plan,
-        }],
-    )
-    .unwrap()
+    body
 }
 pub fn seed_identity(plan: &Plan) -> (&StateId, &KindId, u32) {
     let seed = &plan.fragments[0].states[0];
