@@ -117,3 +117,15 @@ impl Drop for PresentationHost {
 mod terminal;
 #[cfg(unix)]
 pub(crate) use terminal::run;
+
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[path = "durable_host_presentation/native_route.rs"]
+pub(in crate::durable_host) mod native_route;
+
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[path = "durable_host_presentation/native_carrier_policy.rs"]
+pub(in crate::durable_host) mod native_carrier_policy;
+
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[path = "durable_host_presentation/native_desktop_memory.rs"]
+pub(in crate::durable_host) mod native_desktop_memory;

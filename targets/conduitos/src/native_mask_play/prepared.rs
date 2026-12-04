@@ -90,7 +90,6 @@ impl PreparedNativeMaskPlay {
     /// Consume the exact retained backing; failure retires it rather than silently
     /// allocating a replacement or enlarging its admitted profile.
     #[allow(clippy::too_many_arguments)]
-    #[cfg(test)]
     pub fn prepare_with_storage(
         planned: &PlannedMaskPlot,
         face: &Face,

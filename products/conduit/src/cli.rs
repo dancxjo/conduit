@@ -495,14 +495,19 @@ pub(crate) enum BodyCommand {
         #[arg(long)]
         authorize_return: bool,
     },
-    /// Expose a finite pinned TLS return entrance for one retained member.
+    /// Expose a pinned TLS return entrance for one retained member.
     MemberRoute {
         #[arg(long)]
         state_dir: PathBuf,
         #[arg(long)]
         member_credential: PathBuf,
+        /// Finite route lifetime, or each resolved encounter's lifetime in standing mode.
         #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=600))]
         ttl_seconds: u64,
+        /// Keep serving contact resolution and finite authenticated member sessions.
+        /// Emits a member-contact descriptor; requires explicit route authorization.
+        #[arg(long, requires = "authorize_route")]
+        standing_contact: bool,
         #[arg(long)]
         route_bind: std::net::SocketAddr,
         #[arg(long)]
@@ -1020,3 +1025,7 @@ mod public_surface_tests {
         .is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "cli/member_route.rs"]
+mod member_route_tests;

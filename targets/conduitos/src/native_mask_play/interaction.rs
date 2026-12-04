@@ -38,6 +38,23 @@ impl NativeMaskInteractionSession {
         mut self,
         interaction: FaceInteraction,
     ) -> Result<MaskInteractionCorrelation, NativeMaskPlayError> {
+        self.deliver_interaction(interaction)
+    }
+
+    /// Finish the exact input without allocating the next invocation. The
+    /// drained owner can only be rearmed at explicit admitted preparation.
+    pub fn interact_retaining(
+        mut self,
+        interaction: FaceInteraction,
+    ) -> Result<(MaskInteractionCorrelation, CompletedNativeMaskPlay), NativeMaskPlayError> {
+        let correlation = self.deliver_interaction(interaction)?;
+        Ok((correlation, CompletedNativeMaskPlay { play: self.play }))
+    }
+
+    fn deliver_interaction(
+        &mut self,
+        interaction: FaceInteraction,
+    ) -> Result<MaskInteractionCorrelation, NativeMaskPlayError> {
         if self.play.read_only {
             return Err(NativeMaskPlayError::Shape);
         }
@@ -83,31 +100,29 @@ impl NativeMaskInteractionSession {
         Ok(receipt)
     }
 
-    /// Transfer the complete drained Sign log before admitting another Show.
-    /// This is local custody transfer, never a durable-recording acknowledgment.
+    /// Explicit preparation only: transfer the complete drained Sign log and
+    /// allocate its admitted successor before admitting another Show. Never call
+    /// from a local input/animation batch. This is local custody transfer, not a
+    /// durable-recording acknowledgement.
     #[cfg(test)]
     pub fn retire_retained(
         mut self,
     ) -> Result<(RetainedNativeMaskStorage, RetiredNativeMaskEvidence), NativeMaskPlayError> {
         self.complete_input(None)?;
         self.finish(None)?;
-        let mut receipt = self
-            .play
-            .receipt
-            .take()
-            .ok_or(NativeMaskPlayError::Kernel)?;
-        receipt.kernel_signs = self.play.scheduler.signs().len();
-        let mut storage = self.play.scheduler.take_storage()?;
-        let retired = storage.rearm()?;
-        Ok((
-            storage,
-            RetiredNativeMaskEvidence {
-                receipt,
-                signs: retired.signs,
-                decisions: retired.decisions,
-                logical_invocations: retired.logical_invocations,
-            },
-        ))
+        CompletedNativeMaskPlay { play: self.play }.rearm_for_preparation()
+    }
+
+    /// Observe only after the old kernel invocation has drained. Borrow its
+    /// exact renderer Face/Show so compositor retirement needs no Plan clone.
+    pub(crate) fn retire_retained_with<R>(
+        mut self,
+        observe: impl FnOnce(&Face, &MaskShow) -> R,
+    ) -> Result<(RetainedNativeMaskStorage, RetiredNativeMaskEvidence, R), NativeMaskPlayError>
+    {
+        self.complete_input(None)?;
+        self.finish(None)?;
+        CompletedNativeMaskPlay { play: self.play }.rearm_for_preparation_with(observe)
     }
 
     #[cfg(test)]
@@ -190,5 +205,45 @@ impl NativeMaskInteractionSession {
             }
         }
         Err(NativeMaskPlayError::Kernel)
+    }
+}
+
+/// A drained invocation retains its funded kernel and evidence without preparing
+/// a successor. Creating the next Sign log is an explicit preparation operation.
+pub struct CompletedNativeMaskPlay {
+    play: PreparedNativeMaskPlay,
+}
+impl CompletedNativeMaskPlay {
+    #[cfg(test)]
+    pub fn rearm_for_preparation(
+        self,
+    ) -> Result<(RetainedNativeMaskStorage, RetiredNativeMaskEvidence), NativeMaskPlayError> {
+        self.rearm_for_preparation_with(|_, _| ())
+            .map(|(storage, evidence, ())| (storage, evidence))
+    }
+    pub(crate) fn rearm_for_preparation_with<R>(
+        mut self,
+        observe: impl FnOnce(&Face, &MaskShow) -> R,
+    ) -> Result<(RetainedNativeMaskStorage, RetiredNativeMaskEvidence, R), NativeMaskPlayError>
+    {
+        let mut receipt = self
+            .play
+            .receipt
+            .take()
+            .ok_or(NativeMaskPlayError::Kernel)?;
+        receipt.kernel_signs = self.play.scheduler.signs().len();
+        let mut storage = self.play.scheduler.take_storage()?;
+        let retired = storage.rearm()?;
+        let observation = observe(&self.play.renderer.face, &self.play.renderer.prepared_show);
+        Ok((
+            storage,
+            RetiredNativeMaskEvidence {
+                receipt,
+                signs: retired.signs,
+                decisions: retired.decisions,
+                logical_invocations: retired.logical_invocations,
+            },
+            observation,
+        ))
     }
 }

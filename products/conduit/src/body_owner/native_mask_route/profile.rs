@@ -50,3 +50,22 @@ impl Owner {
         NativeMaskStorageProfile::Standard.owner_response_bytes()
     }
 }
+
+/// Selected hosted IMAGE profiles keep their source identity. They do not
+/// masquerade as a bare-metal Host profile to select the same native Back.
+pub(super) fn prepare_native_stage(
+    host: &HostAdvertisement,
+    selection: Option<(
+        conduit_face::ComponentVisualSelection,
+        conduit_face::TodoComponentRecipe,
+    )>,
+) -> Result<conduit_conduitos_mask_offer::MaskStage, conduit_conduitos_mask_offer::MaskOfferError> {
+    if host.profile.as_str().starts_with("sha256:") {
+        if selection.is_some() {
+            return Err(conduit_conduitos_mask_offer::MaskOfferError::InvalidPlan);
+        }
+        conduit_conduitos_mask_offer::prepare_selected_host_native_stage_from_offer(host)
+    } else {
+        conduit_conduitos_mask_offer::prepare_advertised_native_stage_from_offer(host, selection)
+    }
+}

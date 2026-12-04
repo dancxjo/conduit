@@ -20,7 +20,6 @@ pub fn lowered_local_fragment_set_backing_bytes(value: &LoweredFragmentSet) -> O
         if !part.fusions.is_empty()
             || !part.shared_pools.is_empty()
             || !part.remote_endpoints.is_empty()
-            || !part.resource_cords.is_empty()
         {
             return None;
         }
@@ -89,6 +88,27 @@ pub fn lowered_local_fragment_set_backing_bytes(value: &LoweredFragmentSet) -> O
                     add(&mut bytes, capacity)?;
                 }
             }
+        }
+        for cord in &part.resource_cords {
+            if cord.contract.mobility != conduit_core::ResourcePortMobility::HostLocal
+                || cord.binding.protected.is_some()
+                || cord.binding.compute.is_some()
+                || cord.binding.content.is_some()
+            {
+                return None;
+            }
+            for capacity in [
+                cord.connection_id.0.capacity(),
+                cord.contract.port_id.0.capacity(),
+                cord.contract.class_id.0.capacity(),
+                cord.binding.pool_id.0.capacity(),
+                cord.binding.class_id.0.capacity(),
+            ] {
+                add(&mut bytes, capacity)?;
+            }
+        }
+        for (_, _, id) in &identity.resource_connections {
+            add(&mut bytes, id.0.capacity())?;
         }
         for state in &part.states {
             add(&mut bytes, state.contract.local_retained_backing_bytes()?)?;

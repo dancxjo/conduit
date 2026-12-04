@@ -394,9 +394,19 @@ fn main() {
         }) }) => durable_host::return_installed_member(&state_dir, &descriptor, authorize_return),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::MemberRoute {
             state_dir, member_credential, ttl_seconds, route_bind, route_url,
-            route_tls_cert, route_tls_key, authorize_route,
-        }) }) => durable_host::serve_body_member_route(&state_dir, &member_credential,
-            ttl_seconds, route_bind, &route_url, &route_tls_cert, &route_tls_key, authorize_route),
+            route_tls_cert, route_tls_key, authorize_route, standing_contact,
+        }) }) => {
+            if standing_contact {
+                #[cfg(unix)]
+                { durable_host::serve_standing_body_member_route(&state_dir, &member_credential,
+                    ttl_seconds, route_bind, &route_url, &route_tls_cert, &route_tls_key, authorize_route) }
+                #[cfg(not(unix))]
+                { Err("standing member contact requires local Unix owner control".into()) }
+            } else {
+                durable_host::serve_body_member_route(&state_dir, &member_credential,
+                    ttl_seconds, route_bind, &route_url, &route_tls_cert, &route_tls_key, authorize_route)
+            }
+        },
         Some(cli::Command::Body {
             command:
                 Some(cli::BodyCommand::BrowserWindow {

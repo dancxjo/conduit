@@ -6,9 +6,11 @@ publish = false
 
 [features]
 default = []
-sdl = ["dep:conduit-face", "dep:conduit-human", "dep:conduitos", "dep:sdl2"]
+sdl = ["dep:libc", "dep:conduit-face", "dep:conduit-human", "dep:conduit-semantic-catalog", "dep:conduitos", "dep:sdl2"]
 
 [dependencies]
+libc = { version = "0.2", optional = true }
+conduit-semantic-catalog = { path = "../../../semantics/catalog", optional = true }
 conduit-human = { path = "../../../semantics/human", optional = true }
 conduit-face = { path = "../../../semantics/face", optional = true }
 conduitos = { path = "../../conduitos", default-features = false, optional = true }

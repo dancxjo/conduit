@@ -160,6 +160,13 @@ fn serve_with(
     }
     Ok((member, session, expires_at))
 }
+#[derive(serde::Serialize)]
+struct ResumeFrame<'a> {
+    kind: &'static str,
+    schema: &'static str,
+    credential: &'a MembershipCredential,
+    advertisement: &'a HostAdvertisement,
+}
 /// Authenticate both retained peers on the selected carrier before requesting Face.
 pub(crate) fn resume(
     state: &Path,
@@ -169,6 +176,29 @@ pub(crate) fn resume(
     selected_owner: &FederationPeer,
     line: &mut SecureWebSocketClientLine,
 ) -> Result<FederationInspection, String> {
+    resume_with_receiver(
+        state,
+        credential,
+        actual,
+        encounter,
+        selected_owner,
+        line,
+        None,
+        client_receive,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resume_with_receiver(
+    state: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+    encounter: &MemberEncounter,
+    selected_owner: &FederationPeer,
+    line: &mut SecureWebSocketClientLine,
+    maximum_send_bytes: Option<usize>,
+    mut receive: impl FnMut(&mut SecureWebSocketClientLine) -> Result<MemberReturnFrame, String>,
+) -> Result<FederationInspection, String> {
     if credential.body_id != encounter.body_id
         || credential.part_id != encounter.part_id
         || credential.host_id != encounter.host_id
@@ -177,11 +207,15 @@ pub(crate) fn resume(
         return Err("current-member carrier selection scope expired or changed".into());
     }
     line.send_binary(
-        &serde_json::to_vec(&MemberReturnFrame::Resume {
-            schema: SCHEMA.into(),
-            credential: credential.clone(),
-            advertisement: Box::new(actual.clone()),
-        })
+        &encode_frame(
+            &ResumeFrame {
+                kind: "Resume",
+                schema: SCHEMA,
+                credential,
+                advertisement: actual,
+            },
+            maximum_send_bytes,
+        )
         .map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("send member carrier: {e:?}"))?;
@@ -189,7 +223,7 @@ pub(crate) fn resume(
         schema,
         challenge,
         signature: receiver_signature,
-    } = client_receive(line)?
+    } = receive(line)?
     else {
         return Err("current-member carrier challenge absent".into());
     };
@@ -225,16 +259,18 @@ pub(crate) fn resume(
     )
     .map_err(|e| format!("member carrier mutual authentication: {e:?}"))?;
     line.send_binary(
-        &serde_json::to_vec(&MemberReturnFrame::CarrierProof {
-            schema: SCHEMA.into(),
-            challenge: challenge.clone(),
-            signature: signature.to_vec(),
-        })
+        &encode_frame(
+            &MemberReturnFrame::CarrierProof {
+                schema: SCHEMA.into(),
+                challenge: challenge.clone(),
+                signature: signature.to_vec(),
+            },
+            maximum_send_bytes,
+        )
         .map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("send carrier proof: {e:?}"))?;
-    let MemberReturnFrame::CarrierAuthenticated { schema, inspection } = client_receive(line)?
-    else {
+    let MemberReturnFrame::CarrierAuthenticated { schema, inspection } = receive(line)? else {
         return Err("member carrier completion absent".into());
     };
     if schema != SCHEMA
@@ -262,4 +298,35 @@ fn client_receive(line: &mut SecureWebSocketClientLine) -> Result<MemberReturnFr
         MemberReturnFrame::Refused { code, .. } => Err(format!("member carrier refused:{code}")),
         frame => Ok(frame),
     }
+}
+
+fn encode_frame(
+    value: &impl serde::Serialize,
+    maximum: Option<usize>,
+) -> Result<Vec<u8>, serde_json::Error> {
+    let Some(maximum) = maximum else {
+        return serde_json::to_vec(value);
+    };
+    struct Bound {
+        bytes: Vec<u8>,
+        maximum: usize,
+    }
+    impl std::io::Write for Bound {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if bytes.len() > self.maximum.saturating_sub(self.bytes.len()) {
+                return Err(std::io::Error::other("member frame pressure"));
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = Bound {
+        bytes: Vec::with_capacity(maximum),
+        maximum,
+    };
+    serde_json::to_writer(&mut writer, value)?;
+    Ok(writer.bytes)
 }

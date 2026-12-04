@@ -169,6 +169,32 @@ in the terminal's installation.
 The reconnect is scoped to the running member's current Boot and offer. A
 different Boot still requires the existing signed `body return` lifecycle.
 
+### Select a standing member contact
+
+On a Unix owner, `conduit body member-route --standing-contact` deliberately
+keeps the pinned contact listener running. Supply the same selected
+`--member-credential`, `--state-dir`, `--route-bind`, `--route-url`,
+`--route-tls-cert`, `--route-tls-key`, and `--authorize-route` inputs as the
+finite entrance. Without `--standing-contact`, the existing finite route and
+its encounter output remain unchanged.
+
+Standing mode emits a public `member-contact@1` descriptor once. Install that
+selected descriptor on the joined Host with
+`conduit body member-contact --state-dir <member-state> --descriptor <contact-file> --authorize-route`.
+The descriptor retains the independently selected owner identity, numeric
+non-loopback TLS endpoint and certificate binding. Resolution returns fresh
+encounter metadata; it does not admit membership, grant a Face or create a
+Play. The client must continue the existing signed current-member or PartReturn
+exchange on that same accepted TLS connection.
+
+In standing mode, `--ttl-seconds` (1 through 600) bounds each freshly resolved
+encounter. It does not stop the listener after that interval. Each client has
+bounded TLS, frame and I/O lifetimes, and the provider handles one client at a
+time. Current-member authentication and the separately bounded native return
+grant retain their existing checks. Changed owner pins require explicit
+selection; an old descriptor cannot silently acquire a replacement owner.
+
+
 ## Internal control and retained truth
 
 The foreground entrance currently accepts bounded JSON lines on standard input.
@@ -241,6 +267,8 @@ Biography, installation binding, and bounded execution receipt are published
 through a recoverable journal. Invalid or corrupt retained state is refused,
 not replaced by a new Body. Exclusive locks also fence legacy biography and
 membership mutations while the owner is running.
+
+See [the hosted member desktop](hosted-native-desktop.md) for the selected Linux touch/input consumer and its distinct admission and proof boundaries.
 
 ## Current boundaries
 
