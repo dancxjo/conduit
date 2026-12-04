@@ -210,6 +210,19 @@ mod tests {
             |_, _| panic!("foreign producer content reached the file Host Call"),
         );
         assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+        let retained_producer = crate::json_snapshot_selection::recording::RecordingSelection::new(
+            producer_host.clone(),
+            producer_boot.clone(),
+            plan.clone(),
+            play.clone(),
+            ObservationContract::prepare().unwrap(),
+            1,
+        )
+        .unwrap();
+        assert!(
+            retained_producer.retained_backing_bytes().unwrap()
+                > core::mem::size_of_val(&retained_producer)
+        );
         let mut identity = conduit_plan_lowering::lowering::KernelIdentityMap {
             plan_id: "plan/owner".into(),
             fragment_id: "fragment/owner".into(),
@@ -228,9 +241,7 @@ mod tests {
             &placement,
             &selection,
             JSON_SNAPSHOT_BASE,
-            context(),
-            &contract,
-            1,
+            &retained_producer,
         )
         .is_err());
         identity
@@ -241,9 +252,7 @@ mod tests {
             &placement,
             &selection,
             JSON_SNAPSHOT_BASE,
-            context(),
-            &contract,
-            1,
+            &retained_producer,
         )
         .unwrap();
         assert!(retained > 0 && retained <= memory as usize);

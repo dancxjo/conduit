@@ -189,3 +189,27 @@ fn foreign_or_unfundable_recording_generations_refuse_before_offer() {
     )
     .is_err());
 }
+
+#[test]
+fn retained_producer_selection_refuses_invalid_identity_and_sample_bounds() {
+    let make = |host: &str, samples| {
+        RecordingSelection::new(
+            host.into(),
+            "boot/producer".into(),
+            "plan/producer".into(),
+            "play/producer".into(),
+            ObservationContract::prepare().unwrap(),
+            samples,
+        )
+    };
+    assert!(make("", 1).is_err());
+    assert!(make(&"h".repeat(129), 1).is_err());
+    assert!(make("host/producer", 0).is_err());
+    assert!(make("host/producer", 65).is_err());
+    let retained = make("host/producer", 64).unwrap();
+    assert_eq!(retained.context().host.as_str(), "host/producer");
+    assert_eq!(retained.samples(), 64);
+    assert!(
+        retained.retained_backing_bytes().unwrap() > core::mem::size_of::<RecordingSelection>()
+    );
+}

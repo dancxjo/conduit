@@ -1,8 +1,9 @@
 //! Prospective exact recording offer for a separately selected file residence.
 //! This is not installed or advertised until the Host owns its Back and observer.
 use conduit_core::{
-    resource_requirement, Back, BackOfferBuilder, BoundedResourceRef, CapabilityOffer,
-    ResourceAccessMode, ResourceContentRequirement, RUNTIME_MEMORY_RESOURCE_CLASS,
+    resource_requirement, ActivePlayId, Back, BackOfferBuilder, BootId, BoundedResourceRef,
+    CapabilityOffer, HostId, PlanId, ResourceAccessMode, ResourceContentRequirement,
+    RUNTIME_MEMORY_RESOURCE_CLASS,
 };
 use conduit_dht11_observation::{
     recording::{
@@ -19,6 +20,68 @@ use conduit_std_offers::{
 
 const IMPLEMENTATION: &str = "std/file-environment-recording-publish@1";
 const ARTIFACT: &str = "conduit-std-host/file-environment-recording@1";
+
+/// Independently retained producer facts and checked schema for one finite
+/// recording shape. This value grants no membership, Line, storage or ACK.
+/// Its owner must fund its retained bytes separately from the selected Back.
+pub(crate) struct RecordingSelection {
+    host: HostId,
+    boot: BootId,
+    plan: PlanId,
+    play: ActivePlayId,
+    contract: ObservationContract,
+    samples: usize,
+}
+impl RecordingSelection {
+    #[allow(dead_code)] // Root will retain this through the selected Body Play.
+    pub(crate) fn new(
+        host: HostId,
+        boot: BootId,
+        plan: PlanId,
+        play: ActivePlayId,
+        contract: ObservationContract,
+        samples: usize,
+    ) -> Result<Self, String> {
+        let selected = Self {
+            host,
+            boot,
+            plan,
+            play,
+            contract,
+            samples,
+        };
+        PreparedRecordingSnapshot::content_bytes(selected.context(), &selected.contract, samples)
+            .map_err(|error| format!("recording producer selection: {error:?}"))?;
+        selected
+            .retained_backing_bytes()
+            .ok_or("recording producer backing overflow")?;
+        Ok(selected)
+    }
+    pub(crate) fn context(&self) -> RecordingContext<'_> {
+        RecordingContext {
+            host: &self.host,
+            boot: &self.boot,
+            plan: &self.plan,
+            play: &self.play,
+        }
+    }
+    pub(crate) fn contract(&self) -> &ObservationContract {
+        &self.contract
+    }
+    pub(crate) fn samples(&self) -> usize {
+        self.samples
+    }
+    /// Includes inline selection and reachable owned allocations, but excludes
+    /// independently owned reference, Back, observer and construction scratch.
+    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+        core::mem::size_of::<Self>()
+            .checked_add(self.host.0.capacity())?
+            .checked_add(self.boot.0.capacity())?
+            .checked_add(self.plan.0.capacity())?
+            .checked_add(self.play.0.capacity())?
+            .checked_add(self.contract.retained_backing_bytes()?)
+    }
+}
 
 /// Construct only descriptive facts for the exact content and finite backing.
 /// The actual Host, authority, directory and producer context remain separately

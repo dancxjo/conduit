@@ -73,9 +73,7 @@ impl<'a> JsonSnapshotHost<'a> {
         placement: &conduit_core::PlannedGear,
         selected: &'a SelectedJsonSnapshotResidence,
         expected_base: &str,
-        producer: conduit_dht11_observation::recording::RecordingContext<'_>,
-        contract: &conduit_dht11_observation::ObservationContract,
-        samples: usize,
+        producer: &crate::json_snapshot_selection::recording::RecordingSelection,
     ) -> Result<
         (
             Self,
@@ -87,26 +85,20 @@ impl<'a> JsonSnapshotHost<'a> {
         let node = identity
             .node_for_placement(&placement.placement_id)
             .ok_or("recording snapshot placement was not lowered")?;
-        let context = || conduit_dht11_observation::recording::RecordingContext {
-            host: producer.host,
-            boot: producer.boot,
-            plan: producer.plan,
-            play: producer.play,
-        };
         let provider = PreparedJsonSnapshot::prepare_recording(
             selected,
             placement,
             expected_base,
-            context(),
-            contract,
-            samples,
+            producer.context(),
+            producer.contract(),
+            producer.samples(),
         )
         .map_err(|error| format!("prepare selected recording snapshot: {error:?}"))?;
         let (back, observer) =
             conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
-                context(),
-                contract,
-                samples,
+                producer.context(),
+                producer.contract(),
+                producer.samples(),
                 selected.reference(),
             )
             .map_err(|error| format!("prepare selected recording Back: {error:?}"))?;
@@ -198,9 +190,7 @@ pub(crate) fn prepare_recording_test<'a>(
     placement: &conduit_core::PlannedGear,
     selected: &'a SelectedJsonSnapshotResidence,
     expected_base: &str,
-    producer: conduit_dht11_observation::recording::RecordingContext<'_>,
-    contract: &conduit_dht11_observation::ObservationContract,
-    samples: usize,
+    producer: &crate::json_snapshot_selection::recording::RecordingSelection,
 ) -> Result<
     (
         JsonSnapshotHost<'a>,
@@ -216,8 +206,6 @@ pub(crate) fn prepare_recording_test<'a>(
         selected,
         expected_base,
         producer,
-        contract,
-        samples,
     )?;
     let retained = back.allocation_capacity();
     Ok((host, back, observer, retained))
