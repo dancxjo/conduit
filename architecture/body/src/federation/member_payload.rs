@@ -24,6 +24,8 @@ pub struct CurrentMemberPayloadChallenge {
     /// Digest of receiver-selected scope, independently checked by the sender.
     pub selected_scope: [u8; 32],
     pub nonce: [u8; 32],
+    /// Fresh nonce selected and retained by the producer before this challenge.
+    pub producer_nonce: [u8; 32],
     pub issued_at_millis: u64,
     pub expires_at_millis: u64,
 }
@@ -62,6 +64,7 @@ impl IssuedCurrentMemberPayload {
         maximum_payload_bytes: u32,
         selected_scope: [u8; 32],
         nonce: [u8; 32],
+        producer_nonce: [u8; 32],
         now_millis: u64,
         lifetime_millis: u32,
     ) -> Result<Self, FederationRefusal> {
@@ -83,6 +86,7 @@ impl IssuedCurrentMemberPayload {
             || receiver.verifying_key == [0; 32]
             || peer.host_id == receiver.host_id
             || nonce == [0; 32]
+            || producer_nonce == [0; 32]
             || selected_scope == [0; 32]
         {
             return Err(FederationRefusal::ChallengeContextMismatch);
@@ -107,6 +111,7 @@ impl IssuedCurrentMemberPayload {
                 maximum_payload_bytes,
                 selected_scope,
                 nonce,
+                producer_nonce,
                 issued_at_millis: now_millis,
                 expires_at_millis,
             },
@@ -189,24 +194,23 @@ pub fn current_member_payload_challenge_transcript(
     digest.update(challenge.maximum_payload_bytes.to_le_bytes());
     digest.update(challenge.selected_scope);
     digest.update(challenge.nonce);
+    digest.update(challenge.producer_nonce);
     digest.update(challenge.issued_at_millis.to_le_bytes());
     digest.update(challenge.expires_at_millis.to_le_bytes());
     digest.finalize().into()
 }
 
 /// Authenticate the owner challenge under an independently retained pin.
-/// This attributes issuance only; it does not authorize a Line or an effect.
+/// This attributes issuance only; it does not establish freshness, authorize a
+/// Line, or authorize an effect. Producer freshness requires its own retained
+/// nonce and local deadline; Owner timestamps are not a producer clock.
 pub fn verify_current_member_payload_challenge(
     challenge: &CurrentMemberPayloadChallenge,
     expected_receiver: &FederationPeer,
     signature: &[u8],
-    now_millis: u64,
 ) -> Result<(), FederationRefusal> {
     if &challenge.receiver != expected_receiver {
         return Err(FederationRefusal::ChallengeContextMismatch);
-    }
-    if now_millis < challenge.issued_at_millis || now_millis >= challenge.expires_at_millis {
-        return Err(FederationRefusal::Expired);
     }
     let key = VerifyingKey::from_bytes(&expected_receiver.verifying_key)
         .map_err(|_| FederationRefusal::InvalidPeerKey)?;

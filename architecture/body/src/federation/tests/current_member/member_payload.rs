@@ -10,6 +10,7 @@ fn issue(f: &Admitted, receiver: &FederationPeer) -> IssuedCurrentMemberPayload 
         4096,
         [8; 32],
         [9; 32],
+        [12; 32],
         10,
         100,
     )
@@ -154,6 +155,7 @@ fn invalid_issuance_has_no_slot() {
         0,
         [8; 32],
         [9; 32],
+        [12; 32],
         10,
         1
     )
@@ -165,6 +167,7 @@ fn invalid_issuance_has_no_slot() {
         1,
         [8; 32],
         [0; 32],
+        [12; 32],
         10,
         1
     )
@@ -176,6 +179,7 @@ fn invalid_issuance_has_no_slot() {
         1,
         [0; 32],
         [9; 32],
+        [12; 32],
         10,
         1
     )
@@ -187,6 +191,19 @@ fn invalid_issuance_has_no_slot() {
         1,
         [8; 32],
         [9; 32],
+        [0; 32],
+        10,
+        1
+    )
+    .is_err());
+    assert!(IssuedCurrentMemberPayload::issue(
+        &witness(&f),
+        &receiver,
+        "chunk",
+        1,
+        [8; 32],
+        [9; 32],
+        [12; 32],
         u64::MAX,
         1
     )
@@ -218,7 +235,7 @@ fn current_witness_rejects_prior_member_boot_and_generation() {
 fn signature_from_altered_context_cannot_authenticate_original_issuance() {
     let f = admitted();
     let receiver = peer("b", &SigningKey::from_bytes(&[2; 32]), 1);
-    for change in 0..15 {
+    for change in 0..16 {
         let slot = issue(&f, &receiver);
         let mut challenge = slot.challenge().clone();
         match change {
@@ -236,6 +253,7 @@ fn signature_from_altered_context_cannot_authenticate_original_issuance() {
             11 => challenge.maximum_payload_bytes -= 1,
             12 => challenge.selected_scope = [7; 32],
             13 => challenge.nonce = [10; 32],
+            14 => challenge.producer_nonce = [13; 32],
             _ => challenge.expires_at_millis -= 1,
         }
         let altered = current_member_payload_transcript(&challenge, b"chunk").unwrap();
@@ -262,36 +280,21 @@ fn owner_challenge_requires_the_independent_key_and_exact_issued_scope() {
     assert!(crate::verify_current_member_payload_challenge(
         slot.challenge(),
         &receiver,
-        &signature,
-        20
+        &signature
     )
     .is_ok());
     let mut changed = slot.challenge().clone();
     changed.nonce = [10; 32];
     assert!(
-        crate::verify_current_member_payload_challenge(&changed, &receiver, &signature, 20)
+        crate::verify_current_member_payload_challenge(&changed, &receiver, &signature).is_err()
+    );
+    assert!(
+        crate::verify_current_member_payload_challenge(slot.challenge(), &receiver, &[0; 64])
             .is_err()
     );
-    assert!(crate::verify_current_member_payload_challenge(
-        slot.challenge(),
-        &receiver,
-        &[0; 64],
-        20
-    )
-    .is_err());
-    assert!(crate::verify_current_member_payload_challenge(
-        slot.challenge(),
-        &receiver,
-        &signature,
-        110
-    )
-    .is_err());
     let foreign = peer("b", &SigningKey::from_bytes(&[3; 32]), 1);
-    assert!(crate::verify_current_member_payload_challenge(
-        slot.challenge(),
-        &foreign,
-        &signature,
-        20
-    )
-    .is_err());
+    assert!(
+        crate::verify_current_member_payload_challenge(slot.challenge(), &foreign, &signature)
+            .is_err()
+    );
 }

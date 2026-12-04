@@ -236,9 +236,10 @@ impl Owner {
     pub(crate) fn begin_member_recording(
         &mut self,
         session: &conduit_core::LinkBindingId,
+        producer_nonce: [u8; 32],
     ) -> Result<(conduit_body::CurrentMemberPayloadChallenge, [u8; 64]), String> {
         self.inspect_current_member_carrier(session)?;
-        let now = crate::durable_host::current_time_millis()?;
+        let now = recording_clock_millis()?;
         let selection = self.residence.as_ref().ok_or("selected residence absent")?;
         if !selection.matches_host(self.host.advertisement()) {
             return Err("recording residence belongs to another Host Boot".into());
@@ -294,6 +295,7 @@ impl Owner {
             maximum,
             scope,
             nonce,
+            producer_nonce,
             now,
             10_000,
         )
@@ -371,7 +373,7 @@ impl Owner {
             )
             .map_err(|e| format!("current recording member: {e:?}"))?;
         let receiver = self.member_carrier_peer()?;
-        let now = crate::durable_host::current_time_millis()?;
+        let now = recording_clock_millis()?;
         pending
             .slot
             .authenticate(&witness, &receiver, &scope, payload, signature, now)
@@ -412,4 +414,12 @@ impl Owner {
         }
         Ok(())
     }
+}
+
+/// Owner-local clock only. Its epoch is never compared with a producer clock.
+#[cfg(target_os = "linux")]
+fn recording_clock_millis() -> Result<u64, String> {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_millis())
+        .map_err(|_| "recording clock exhausted".into())
 }

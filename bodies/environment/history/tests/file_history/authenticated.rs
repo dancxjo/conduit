@@ -99,6 +99,7 @@ fn attributed_pending_chunk_commits_through_recorder_back_to_real_file() {
             4096,
             scope,
             nonce,
+            [12; 32],
             10,
             100,
         )
@@ -108,8 +109,7 @@ fn attributed_pending_chunk_commits_through_recorder_back_to_real_file() {
     let owner_signature = owner_key.sign(&current_member_payload_challenge_transcript(
         issued.challenge(),
     ));
-    verify_current_member_payload_challenge(issued.challenge(), &owner, &owner_signature, 20)
-        .unwrap();
+    verify_current_member_payload_challenge(issued.challenge(), &owner, &owner_signature).unwrap();
     let signature = invitation.secret.sign(
         &current_member_payload_transcript(issued.challenge(), pending.content().as_bytes())
             .unwrap(),
@@ -141,8 +141,7 @@ fn attributed_pending_chunk_commits_through_recorder_back_to_real_file() {
     let owner_signature = owner_key.sign(&current_member_payload_challenge_transcript(
         issued.challenge(),
     ));
-    verify_current_member_payload_challenge(issued.challenge(), &owner, &owner_signature, 20)
-        .unwrap();
+    verify_current_member_payload_challenge(issued.challenge(), &owner, &owner_signature).unwrap();
     let signature = invitation.secret.sign(
         &current_member_payload_transcript(issued.challenge(), pending.content().as_bytes())
             .unwrap(),

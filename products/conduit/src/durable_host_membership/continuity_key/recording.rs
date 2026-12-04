@@ -9,6 +9,32 @@ use conduit_dht11_observation::recording::{
 const CONTRACT: &str = "environment/recording-chunk@1";
 const MAXIMUM_LIFETIME_MILLIS: u64 = 60_000;
 
+/// One producer-local, finite challenge request. The nonce must be sent over
+/// the independently authorized carrier before accepting an Owner challenge.
+/// Consuming this value prevents replay even when validation fails.
+#[allow(dead_code)] // The installed recording carrier is not wired yet.
+pub(in crate::durable_host) struct PendingProducerChallenge {
+    nonce: [u8; 32],
+    deadline: std::time::Instant,
+}
+#[allow(dead_code)]
+impl PendingProducerChallenge {
+    pub(in crate::durable_host) fn begin() -> Result<Self, String> {
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(|error| error.to_string())?;
+        if nonce == [0; 32] {
+            return Err("producer challenge nonce unavailable".into());
+        }
+        Ok(Self {
+            nonce,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+        })
+    }
+    pub(in crate::durable_host) fn nonce(&self) -> [u8; 32] {
+        self.nonce
+    }
+}
+
 /// Sign only the bytes retained in `pending`, never caller-supplied bytes. This
 /// is authentication, not a Line, a storage grant, a commit or an ACK. The
 /// selected context must come from the producer's own active Plan/Play custody.
@@ -21,7 +47,7 @@ pub(in crate::durable_host) fn sign_pending_recording(
     pending: &PendingRecordingSnapshot,
     challenge: &CurrentMemberPayloadChallenge,
     owner_signature: &[u8],
-    now: u64,
+    producer_challenge: PendingProducerChallenge,
 ) -> Result<[u8; 64], String> {
     let installation = super::super::read_installation(&state.join("installation.json"))?;
     if super::super::load_joined_credential(state, &installation)? != *credential {
@@ -51,11 +77,12 @@ pub(in crate::durable_host) fn sign_pending_recording(
     {
         return Err("recording challenge differs from retained producer and owner scope".into());
     }
-    if challenge.nonce == [0; 32]
+    if producer_challenge.nonce != challenge.producer_nonce
+        || std::time::Instant::now() >= producer_challenge.deadline
+        || challenge.nonce == [0; 32]
         || challenge.maximum_payload_bytes == 0
         || challenge.maximum_payload_bytes > MAXIMUM_CHUNK_BYTES as u32
-        || challenge.issued_at_millis > now
-        || now >= challenge.expires_at_millis
+        || challenge.issued_at_millis >= challenge.expires_at_millis
         || challenge
             .expires_at_millis
             .saturating_sub(challenge.issued_at_millis)
@@ -67,12 +94,14 @@ pub(in crate::durable_host) fn sign_pending_recording(
         challenge,
         &selected_owner,
         owner_signature,
-        now,
     )
     .map_err(|e| format!("owner recording challenge: {e:?}"))?;
     let digest =
         conduit_body::current_member_payload_transcript(challenge, pending.content().as_bytes())
             .map_err(|e| format!("recording attribution: {e:?}"))?;
+    if std::time::Instant::now() >= producer_challenge.deadline {
+        return Err("producer recording challenge expired before signing".into());
+    }
     Ok(key.sign(&digest))
 }
 

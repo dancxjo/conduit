@@ -276,7 +276,9 @@ fn recording_ingress_requires_selected_residence_even_for_current_authenticated_
         .complete_current_member_carrier(&challenge, signature(&challenge, &key))
         .unwrap();
     let before = owner.session.evidence().clone();
-    assert!(owner.begin_member_recording(&challenge.session_id).is_err());
+    assert!(owner
+        .begin_member_recording(&challenge.session_id, [12; 32])
+        .is_err());
     assert!(owner
         .authenticate_member_recording(&challenge.session_id, b"{}", &[0; 64])
         .is_err());

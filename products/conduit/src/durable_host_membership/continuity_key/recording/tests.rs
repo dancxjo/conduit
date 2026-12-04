@@ -75,13 +75,18 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
         maximum_payload_bytes: 4096,
         selected_scope: pending.reference_scope(),
         nonce: [9; 32],
+        producer_nonce: [12; 32],
         issued_at_millis: 10,
         expires_at_millis: 110,
     };
     let owner_signature = owner_key.sign(
         &conduit_body::current_member_payload_challenge_transcript(&challenge),
     );
-    let sign = |c: &CurrentMemberPayloadChallenge, now| {
+    let fresh = || PendingProducerChallenge {
+        nonce: [12; 32],
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+    };
+    let sign = |c: &CurrentMemberPayloadChallenge| {
         sign_pending_recording(
             &f.root,
             credential,
@@ -90,10 +95,10 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
             &pending,
             c,
             &owner_signature,
-            now,
+            fresh(),
         )
     };
-    let signature = sign(&challenge, 20).unwrap();
+    let signature = sign(&challenge).unwrap();
     let digest =
         conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
             .unwrap();
@@ -103,6 +108,40 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
             .unwrap()
             .sign(&digest)
     );
+    // The producer and Owner use unrelated monotonic epochs. A valid Owner
+    // challenge with a distant Owner epoch still matches this local request.
+    let mut distant = challenge.clone();
+    distant.issued_at_millis = u64::MAX - 100;
+    distant.expires_at_millis = u64::MAX;
+    let distant_signature = owner_key.sign(
+        &conduit_body::current_member_payload_challenge_transcript(&distant),
+    );
+    assert!(sign_pending_recording(
+        &f.root,
+        credential,
+        actual,
+        context(),
+        &pending,
+        &distant,
+        &distant_signature,
+        fresh(),
+    )
+    .is_ok());
+    let foreign_request = PendingProducerChallenge {
+        nonce: [13; 32],
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+    };
+    assert!(sign_pending_recording(
+        &f.root,
+        credential,
+        actual,
+        context(),
+        &pending,
+        &challenge,
+        &owner_signature,
+        foreign_request,
+    )
+    .is_err());
     for change in 0..10 {
         let mut wrong = challenge.clone();
         match change {
@@ -117,9 +156,23 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
             8 => wrong.maximum_payload_bytes = 4097,
             _ => wrong.expires_at_millis = 70_000,
         }
-        assert!(sign(&wrong, 20).is_err(), "change {change}");
+        assert!(sign(&wrong).is_err(), "change {change}");
     }
-    assert!(sign(&challenge, 110).is_err());
+    let expired = PendingProducerChallenge {
+        nonce: [12; 32],
+        deadline: std::time::Instant::now(),
+    };
+    assert!(sign_pending_recording(
+        &f.root,
+        credential,
+        actual,
+        context(),
+        &pending,
+        &challenge,
+        &owner_signature,
+        expired,
+    )
+    .is_err());
     assert!(sign_pending_recording(
         &f.root,
         credential,
@@ -128,7 +181,7 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
         &pending,
         &challenge,
         &[0; 64],
-        20
+        fresh()
     )
     .is_err());
     let changed_plan: PlanId = "plan/other".into();
@@ -146,10 +199,10 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
         &pending,
         &challenge,
         &owner_signature,
-        20
+        fresh()
     )
     .is_err());
     std::fs::remove_file(f.root.join("body/member-contact.json")).unwrap();
-    assert!(sign(&challenge, 20).is_err());
+    assert!(sign(&challenge).is_err());
     assert!(!pending.content().is_empty());
 }

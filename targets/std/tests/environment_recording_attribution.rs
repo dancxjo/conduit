@@ -117,6 +117,7 @@ fn current_member_signature_binds_exact_snapshot_bytes_and_selected_reference() 
             4096,
             scope,
             [9; 32],
+            [12; 32],
             10,
             100,
         )

@@ -83,16 +83,19 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
         );
     owner.attach_residence(selected.clone()).unwrap();
     let owner_peer = owner.member_carrier_peer().unwrap();
-    let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let (challenge, owner_signature) = owner
+        .begin_member_recording(&carrier.session_id, [12; 32])
+        .unwrap();
     conduit_body::verify_current_member_payload_challenge(
         &challenge,
         &owner_peer,
         &owner_signature,
-        crate::durable_host::current_time_millis().unwrap(),
     )
     .unwrap();
     assert_eq!(challenge.selected_scope, pending.reference_scope());
-    assert!(owner.begin_member_recording(&carrier.session_id).is_err());
+    assert!(owner
+        .begin_member_recording(&carrier.session_id, [12; 32])
+        .is_err());
     let signed = key.sign(
         &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
             .unwrap(),
@@ -105,7 +108,9 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
         .authenticate_member_recording(&carrier.session_id, pending.content().as_bytes(), &signed)
         .is_err());
 
-    let (challenge, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let (challenge, _) = owner
+        .begin_member_recording(&carrier.session_id, [12; 32])
+        .unwrap();
     let signed = key.sign(
         &conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
             .unwrap(),
@@ -119,7 +124,9 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
     assert!(owner
         .inspect_current_member_carrier(&carrier.session_id)
         .is_ok());
-    let (changed_scope, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let (changed_scope, _) = owner
+        .begin_member_recording(&carrier.session_id, [12; 32])
+        .unwrap();
     let old_signature = key.sign(
         &conduit_body::current_member_payload_transcript(
             &changed_scope,
@@ -160,7 +167,9 @@ fn selected_member_recording_authenticates_once_and_refusal_preserves_carrier() 
             &old_signature
         )
         .is_err());
-    let (stale, _) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let (stale, _) = owner
+        .begin_member_recording(&carrier.session_id, [12; 32])
+        .unwrap();
     let stale_signature = key.sign(
         &conduit_body::current_member_payload_transcript(&stale, pending.content().as_bytes())
             .unwrap(),

@@ -160,12 +160,14 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
     owner
         .complete_current_member_carrier(&carrier, signature(&carrier, &key))
         .unwrap();
-    let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let request = crate::durable_host::membership::PendingProducerChallenge::begin().unwrap();
+    let (challenge, owner_signature) = owner
+        .begin_member_recording(&carrier.session_id, request.nonce())
+        .unwrap();
     conduit_body::verify_current_member_payload_challenge(
         &challenge,
         &owner.member_carrier_peer().unwrap(),
         &owner_signature,
-        crate::durable_host::current_time_millis().unwrap(),
     )
     .unwrap();
     let signature = crate::durable_host::membership::sign_pending_recording(
@@ -176,7 +178,7 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         &pending,
         &challenge,
         &owner_signature,
-        crate::durable_host::current_time_millis().unwrap(),
+        request,
     )
     .unwrap();
     let mut changed = pending.content().as_bytes().to_vec();
@@ -195,7 +197,10 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         .is_none());
     assert!(owner.session.realization().is_none());
     assert_eq!(pending.content().len(), changed.len());
-    let (challenge, owner_signature) = owner.begin_member_recording(&carrier.session_id).unwrap();
+    let request = crate::durable_host::membership::PendingProducerChallenge::begin().unwrap();
+    let (challenge, owner_signature) = owner
+        .begin_member_recording(&carrier.session_id, request.nonce())
+        .unwrap();
     let signature = crate::durable_host::membership::sign_pending_recording(
         &producer.root,
         &credential,
@@ -204,7 +209,7 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         &pending,
         &challenge,
         &owner_signature,
-        crate::durable_host::current_time_millis().unwrap(),
+        request,
     )
     .unwrap();
     let attributed = owner
