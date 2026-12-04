@@ -236,22 +236,15 @@ mod tests {
         identity
             .placements
             .push((conduit_kernel::NodeId(1), placement.placement_id.clone()));
-        let mut effect = crate::installed_std::RecordingTestHost::prepare_recording(
-            &identity,
-            &placement,
-            &selection,
-            JSON_SNAPSHOT_BASE,
-            context(),
-            &contract,
-            1,
-        )
-        .unwrap();
-        let (back, observer) =
-            conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
+        let (mut effect, back, observer) =
+            crate::installed_std::RecordingTestHost::prepare_recording(
+                &identity,
+                &placement,
+                &selection,
+                JSON_SNAPSHOT_BASE,
                 context(),
                 &contract,
                 1,
-                &reference,
             )
             .unwrap();
         super::kernel_test::publish(

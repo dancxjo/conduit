@@ -64,9 +64,9 @@ impl<'a> JsonSnapshotHost<'a> {
         }
         Ok(result)
     }
-    /// Prepare a recording's exact selected file effect at its lowered node.
-    /// The independently retained producer context binds the separate recording
-    /// Back; the file provider alone neither validates it nor proves commit.
+    /// Prepare one recording Back and its selected file effect together at the
+    /// lowered node, with the same independently retained producer context and
+    /// reference. The returned observer is evidence only after kernel commit.
     #[allow(dead_code)] // Body initialization will supply the retained selection.
     pub(crate) fn prepare_recording(
         identity: &KernelIdentityMap,
@@ -76,28 +76,53 @@ impl<'a> JsonSnapshotHost<'a> {
         producer: conduit_dht11_observation::recording::RecordingContext<'_>,
         contract: &conduit_dht11_observation::ObservationContract,
         samples: usize,
-    ) -> Result<Self, String> {
+    ) -> Result<
+        (
+            Self,
+            conduit_dht11_observation::recording_publication::RecordingSnapshotBack,
+            conduit_dht11_observation::recording_publication::RecordingCommitObserver,
+        ),
+        String,
+    > {
         let node = identity
             .node_for_placement(&placement.placement_id)
             .ok_or("recording snapshot placement was not lowered")?;
+        let context = || conduit_dht11_observation::recording::RecordingContext {
+            host: producer.host,
+            boot: producer.boot,
+            plan: producer.plan,
+            play: producer.play,
+        };
         let provider = PreparedJsonSnapshot::prepare_recording(
             selected,
             placement,
             expected_base,
-            producer,
+            context(),
             contract,
             samples,
         )
         .map_err(|error| format!("prepare selected recording snapshot: {error:?}"))?;
+        let (back, observer) =
+            conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
+                context(),
+                contract,
+                samples,
+                selected.reference(),
+            )
+            .map_err(|error| format!("prepare selected recording Back: {error:?}"))?;
         let [authority] = placement.authority.as_slice() else {
             return Err("recording snapshot requires one exact authority".into());
         };
-        Ok(Self {
-            node,
-            write: true,
-            authority: authority.clone(),
-            provider,
-        })
+        Ok((
+            Self {
+                node,
+                write: true,
+                authority: authority.clone(),
+                provider,
+            },
+            back,
+            observer,
+        ))
     }
     pub(super) fn contains_node(&self, node: NodeId) -> bool {
         self.node == node
