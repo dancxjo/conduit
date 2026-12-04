@@ -185,11 +185,95 @@ mod tests {
             .append(1, 12, RecordingDisposition::CaptureTimeout, None)
             .unwrap();
         let payload = snapshot.seal().unwrap().as_bytes();
-        let mut effect = prepare(&placement).unwrap();
-        assert_eq!(
-            effect.publish(&placement.authority[0], payload).unwrap(),
-            encoded
+        let mut foreign = payload.to_vec();
+        let host_field = b"\"host\":\"";
+        let offset = foreign
+            .windows(host_field.len())
+            .position(|part| part == host_field)
+            .unwrap()
+            + host_field.len();
+        foreign[offset] = if foreign[offset] == b'6' { b'7' } else { b'6' };
+        let (foreign_back, foreign_observer) =
+            conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
+                context(),
+                &contract,
+                1,
+                &reference,
+            )
+            .unwrap();
+        super::kernel_test::publish(
+            foreign_back,
+            &foreign_observer,
+            &foreign,
+            &encoded,
+            true,
+            |_, _| panic!("foreign producer content reached the file Host Call"),
+        );
+        assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+        let mut identity = conduit_plan_lowering::lowering::KernelIdentityMap {
+            plan_id: "plan/owner".into(),
+            fragment_id: "fragment/owner".into(),
+            placements: vec![(conduit_kernel::NodeId(1), placement.placement_id.clone())],
+            ports: vec![],
+            connections: vec![],
+            remote_endpoints: vec![],
+            fore_endpoints: vec![],
+            host_calls: vec![],
+            resources: vec![],
+            resource_connections: vec![],
+        };
+        identity.placements.clear();
+        assert!(crate::installed_std::RecordingTestHost::prepare_recording(
+            &identity,
+            &placement,
+            &selection,
+            JSON_SNAPSHOT_BASE,
+            context(),
+            &contract,
+            1,
+        )
+        .is_err());
+        identity
+            .placements
+            .push((conduit_kernel::NodeId(1), placement.placement_id.clone()));
+        let mut effect = crate::installed_std::RecordingTestHost::prepare_recording(
+            &identity,
+            &placement,
+            &selection,
+            JSON_SNAPSHOT_BASE,
+            context(),
+            &contract,
+            1,
+        )
+        .unwrap();
+        let (back, observer) =
+            conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
+                context(),
+                &contract,
+                1,
+                &reference,
+            )
+            .unwrap();
+        super::kernel_test::publish(
+            back,
+            &observer,
+            payload,
+            &encoded,
+            false,
+            |request, bytes| {
+                let mut foreign_node = request;
+                foreign_node.node = conduit_kernel::NodeId(9);
+                assert!(effect.execute(foreign_node, bytes).is_err());
+                let mut foreign_call = request;
+                foreign_call.call = conduit_kernel::HostCallId(1);
+                assert!(effect.execute(foreign_call, bytes).is_err());
+                assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+                effect.execute(request, bytes).map(|output| output.to_vec())
+            },
         );
         assert!(std::fs::read_dir(root.path()).unwrap().next().is_some());
     }
 }
+
+#[cfg(test)]
+mod kernel_test;

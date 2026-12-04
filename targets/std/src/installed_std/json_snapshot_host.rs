@@ -9,7 +9,7 @@ use conduit_kernel::{
 };
 use conduit_plan_lowering::lowering::{KernelIdentityMap, LoweredHostCall};
 
-pub(super) struct JsonSnapshotHost<'a> {
+pub(crate) struct JsonSnapshotHost<'a> {
     node: NodeId,
     write: bool,
     authority: AuthorityBinding,
@@ -64,10 +64,45 @@ impl<'a> JsonSnapshotHost<'a> {
         }
         Ok(result)
     }
+    /// Prepare a recording's exact selected file effect at its lowered node.
+    /// The independently retained producer context binds the separate recording
+    /// Back; the file provider alone neither validates it nor proves commit.
+    #[allow(dead_code)] // Body initialization will supply the retained selection.
+    pub(crate) fn prepare_recording(
+        identity: &KernelIdentityMap,
+        placement: &conduit_core::PlannedGear,
+        selected: &'a SelectedJsonSnapshotResidence,
+        expected_base: &str,
+        producer: conduit_dht11_observation::recording::RecordingContext<'_>,
+        contract: &conduit_dht11_observation::ObservationContract,
+        samples: usize,
+    ) -> Result<Self, String> {
+        let node = identity
+            .node_for_placement(&placement.placement_id)
+            .ok_or("recording snapshot placement was not lowered")?;
+        let provider = PreparedJsonSnapshot::prepare_recording(
+            selected,
+            placement,
+            expected_base,
+            producer,
+            contract,
+            samples,
+        )
+        .map_err(|error| format!("prepare selected recording snapshot: {error:?}"))?;
+        let [authority] = placement.authority.as_slice() else {
+            return Err("recording snapshot requires one exact authority".into());
+        };
+        Ok(Self {
+            node,
+            write: true,
+            authority: authority.clone(),
+            provider,
+        })
+    }
     pub(super) fn contains_node(&self, node: NodeId) -> bool {
         self.node == node
     }
-    pub(super) fn execute(
+    pub(crate) fn execute(
         &mut self,
         request: HostCallRequest,
         input: &[u8],

@@ -157,6 +157,8 @@ pub(crate) use json_snapshot_back::prepare_json_snapshot_for_allocation_test;
 mod durable_state_host;
 #[cfg(target_os = "linux")]
 mod json_snapshot_host;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use json_snapshot_host::JsonSnapshotHost as RecordingTestHost;
 mod model_infer_back;
 mod model_work_back;
 mod model_work_host;
