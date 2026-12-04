@@ -97,6 +97,10 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     conduit_semantic_catalog::install_ambient_home_face_kind(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_quantity_observation_face_kind(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_reported_generation_face_kind(&mut startup, &mut profiles)?;
+    conduit_semantic_catalog::install_environment_recording_publish_kind(
+        &mut startup,
+        &mut profiles,
+    )?;
     conduit_semantic_catalog::install_environment_recording_history_kind(
         &mut startup,
         &mut profiles,
