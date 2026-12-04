@@ -1,9 +1,13 @@
 //! Shared finite private carrier: bounded slice serialization, allocation-free
 //! preflight, then ordinary typed deserialization of retained immutable bytes.
 mod decoder;
+mod ordinal_plan;
 mod packing;
 mod preflight;
 use super::Refusal;
+pub(super) use ordinal_plan::OrdinalPlan;
+#[cfg(test)]
+pub(super) mod text_work;
 use serde::{Serialize, de::DeserializeOwned};
 
 pub(super) fn encode<T: Serialize>(value: &T, output: &mut [u8]) -> Result<usize, Refusal> {

@@ -78,3 +78,72 @@ fn preflight_and_typed_skip_share_the_exact_container_depth_bound() {
         }
     }
 }
+
+#[test]
+fn ordinal_identifiers_preserve_normal_schema_errors_and_enum_payloads() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fields {
+        choice: Choice,
+        count: u64,
+    }
+    use ciborium::Value as V;
+    fn uint(n: u64) -> V {
+        V::Integer(n.into())
+    }
+    fn bytes(value: V) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        ciborium::ser::into_writer(&value, &mut bytes).unwrap();
+        bytes
+    }
+    let unit = || V::Map(vec![(uint(0), V::Null)]);
+    let record = |choice| V::Map(vec![(uint(0), choice), (uint(1), uint(42))]);
+    for (encoded, choice) in [
+        (unit(), Choice::Unit),
+        (V::Map(vec![(uint(1), uint(77))]), Choice::Newtype(77)),
+        (
+            V::Map(vec![(
+                V::Text("Tuple".into()),
+                V::Array(vec![uint(9), V::Bool(true)]),
+            )]),
+            Choice::Tuple(9, true),
+        ),
+    ] {
+        let value = record(encoded);
+        assert_eq!(
+            decode::<Fields>(&bytes(value)).unwrap(),
+            Fields { choice, count: 42 }
+        );
+    }
+    // A numeric unit discriminant cannot invent a required payload, and an
+    // unknown discriminant retains the ordinary enum's unknown-variant refusal.
+    for choice in [
+        uint(0),
+        uint(1),
+        uint(2),
+        uint(3),
+        uint(99),
+        V::Map(vec![(uint(0), uint(7))]),
+        V::Map(vec![(uint(1), V::Null)]),
+        V::Map(vec![(uint(2), V::Null)]),
+        V::Map(vec![(uint(3), V::Null)]),
+        V::Map(vec![(uint(99), V::Null)]),
+    ] {
+        assert!(decode::<Fields>(&bytes(record(choice))).is_err());
+    }
+    let mut value = record(unit());
+    value
+        .as_map_mut()
+        .unwrap()
+        .push((V::Text("choice".into()), unit()));
+    assert!(decode::<Fields>(&bytes(value)).is_err());
+    assert!(decode::<Fields>(&bytes(V::Map(vec![(uint(0), unit())]))).is_err());
+    assert!(
+        decode::<Fields>(&bytes(V::Map(vec![
+            (uint(0), unit()),
+            (uint(1), uint(42)),
+            (uint(99), uint(5))
+        ])))
+        .is_err()
+    );
+}

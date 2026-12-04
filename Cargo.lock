@@ -3154,6 +3154,7 @@ version = "0.1.0"
 dependencies = [
  "ciborium",
  "conduit-body",
+ "conduit-conduitos-mask-offer",
  "conduit-core",
  "conduit-face",
  "conduit-human",

@@ -26,7 +26,11 @@ impl<'a> ContentIndex<'a> {
     }
 }
 /// Packed fingerprint/u16 offsets into one immutable borrowed slice.
-/// Fingerprints only select candidates; full key and value equality decide membership.
+/// Fingerprints only select candidates; complete value equality decides membership.
+/// This private index's production projections select fields included in each
+/// value's exact PartialEq: subject identity, relationship source/target, and
+/// property subject/name. Equal values therefore have equal projected keys.
+/// Never use a projection or equality implementation that violates this law.
 /// Integer sorting avoids repeatedly traversing long shared identity prefixes.
 pub(super) struct Index<'a, T, const N: usize> {
     values: &'a [T],
@@ -69,15 +73,15 @@ impl<'a, T: PartialEq, const N: usize> Index<'a, T, N> {
         let mut prefixes = FingerprintPrefix::new();
         values.iter().all(|value| {
             let key = (self.key)(value);
-            self.contains_fingerprint(value, key, prefixes.fingerprint(key))
+            self.contains_fingerprint(value, prefixes.fingerprint(key))
         })
     }
     #[cfg(test)]
     fn contains(&self, value: &T) -> bool {
         let key = (self.key)(value);
-        self.contains_fingerprint(value, key, fingerprint(key))
+        self.contains_fingerprint(value, fingerprint(key))
     }
-    fn contains_fingerprint(&self, value: &T, key: (&str, &str), fingerprint: u16) -> bool {
+    fn contains_fingerprint(&self, value: &T, fingerprint: u16) -> bool {
         let bucket = usize::from(fingerprint >> BUCKET_SHIFT);
         let start = usize::from(self.bucket_offsets[bucket]);
         let end = usize::from(self.bucket_offsets[bucket + 1]);
@@ -91,7 +95,9 @@ impl<'a, T: PartialEq, const N: usize> Index<'a, T, N> {
             .any(|candidate| {
                 #[cfg(test)]
                 VALUE_COMPARISONS.with(|count| count.set(count.get() + 1));
-                (self.key)(candidate) == key && candidate == value
+                // Exact equality includes the projected fields. Re-projecting and
+                // comparing their strings would duplicate part of this check.
+                candidate == value
             })
     }
 }
@@ -252,3 +258,7 @@ mod tests {
 #[cfg(test)]
 #[path = "index_prefix_tests.rs"]
 mod prefix_tests;
+
+#[cfg(test)]
+#[path = "index_equality_work_tests.rs"]
+mod equality_work_tests;

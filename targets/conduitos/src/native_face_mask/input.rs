@@ -125,6 +125,15 @@ impl NativeFaceMask {
             return Err(NativeFaceMaskError::InputUnavailable);
         }
         self.input_refusal = None;
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.page_drag_offset() != 0 || scene.reading_settle_pending())
+        {
+            self.cancel_pointer_gesture(display)?;
+            return Ok(NativeFaceMaskInput::Unchanged);
+        }
+
         let route = self
             .compositor
             .route_pointer(x, y, true)
@@ -163,10 +172,9 @@ impl NativeFaceMask {
             return Err(NativeFaceMaskError::InputUnavailable);
         }
         if press_edge
-            && self
-                .scene
-                .as_ref()
-                .is_some_and(|scene| scene.page_drag_offset() != 0)
+            && self.scene.as_ref().is_some_and(|scene| {
+                scene.page_drag_offset() != 0 || scene.reading_settle_pending()
+            })
         {
             self.cancel_pointer_gesture(display)?;
             return Ok(NativeFaceMaskInput::Unchanged);
