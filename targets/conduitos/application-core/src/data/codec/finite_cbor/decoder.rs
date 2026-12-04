@@ -66,6 +66,17 @@ impl<'de> Decoder<'de> {
         super::text_work::text(n);
         core::str::from_utf8(self.take(usize::try_from(n).map_err(|_| Error)?)?).map_err(|_| Error)
     }
+    // Field/variant ordinals are unsigned identifiers, not arbitrary numeric
+    // values. Share header work instead of instantiating the full signed/u128
+    // numeric visitor for every ordinary model's field identifier.
+    #[inline(never)]
+    fn identifier_unsigned(&mut self) -> Result<u64, Error> {
+        let (major, value, _) = self.header()?;
+        if major != 0 {
+            return Err(Error);
+        }
+        Ok(value)
+    }
     fn integer<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
         let (major, n, _) = self.header()?;
         let (negative, magnitude) = match major {
@@ -267,7 +278,7 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
     strings!(deserialize_str, deserialize_string);
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         if self.peek()? >> 5 == 0 {
-            self.integer(visitor)
+            visitor.visit_u64(self.identifier_unsigned()?)
         } else {
             #[cfg(test)]
             super::text_work::identifier();
@@ -371,12 +382,6 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        if self.peek()? >> 5 == 0 {
-            return visitor.visit_enum(Variant {
-                decoder: self,
-                unit: true,
-            });
-        }
         if self.peek()? >> 5 == 3 {
             return visitor.visit_enum(de::value::BorrowedStrDeserializer::<Error>::new(
                 self.text()?,
@@ -387,10 +392,7 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
             return Err(Error);
         }
         self.depth += 1;
-        let result = visitor.visit_enum(Variant {
-            decoder: self,
-            unit: false,
-        });
+        let result = visitor.visit_enum(Variant(self));
         self.depth -= 1;
         result
     }
@@ -401,48 +403,32 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         false
     }
 }
-struct Variant<'a, 'de> {
-    decoder: &'a mut Decoder<'de>,
-    unit: bool,
-}
+struct Variant<'a, 'de>(&'a mut Decoder<'de>);
 impl<'a, 'de> EnumAccess<'de> for Variant<'a, 'de> {
     type Error = Error;
     type Variant = Self;
     fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
-        let variant = seed.deserialize(&mut *self.decoder)?;
+        let variant = seed.deserialize(&mut *self.0)?;
         Ok((variant, self))
     }
 }
 impl<'de> VariantAccess<'de> for Variant<'_, 'de> {
     type Error = Error;
     fn unit_variant(self) -> Result<(), Error> {
-        if self.unit {
-            Ok(())
-        } else {
-            Deserialize::deserialize(&mut *self.decoder)
-        }
+        Deserialize::deserialize(&mut *self.0)
     }
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
-        if self.unit {
-            return Err(Error);
-        }
-        seed.deserialize(self.decoder)
+        seed.deserialize(self.0)
     }
     fn tuple_variant<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value, Error> {
-        if self.unit {
-            return Err(Error);
-        }
-        self.decoder.sequence(visitor)
+        self.0.sequence(visitor)
     }
     fn struct_variant<V: Visitor<'de>>(
         self,
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        if self.unit {
-            return Err(Error);
-        }
-        self.decoder.map(visitor)
+        self.0.map(visitor)
     }
 }
 // Exact IEEE binary16 -> binary32, including subnormals. Preflight rejects

@@ -76,7 +76,9 @@ impl<S: Serializer> Serializer for Encoder<S> {
         index: u32,
         _: &'static str,
     ) -> Result<Self::Ok, Self::Error> {
-        self.0.serialize_u32(index)
+        let mut map = self.0.serialize_map(Some(1))?;
+        map.serialize_entry(&index, &())?;
+        map.end()
     }
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,

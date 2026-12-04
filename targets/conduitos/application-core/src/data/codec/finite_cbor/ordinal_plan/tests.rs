@@ -92,7 +92,7 @@ fn canonical() -> Canonical {
 }
 #[test]
 fn numeric_simple_variants_and_named_compound_variants_recurse_without_payload_tree() {
-    assert_eq!(encoded(&Variant::Unit), number(0));
+    assert_eq!(map(encoded(&Variant::Unit)), vec![(number(0), Value::Null)]);
     let newtype = map(encoded(&Variant::Newtype(canonical())));
     assert_eq!(newtype[0].0, number(1));
     assert_eq!(map(newtype[0].1.clone())[0].0, number(0));
