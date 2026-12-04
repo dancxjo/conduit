@@ -57,7 +57,7 @@ impl NativeFaceScene {
     }
 
     pub fn cancel_pointer_gesture(&mut self) -> bool {
-        self.input.pointer.take().is_some()
+        self.input.pointer.take().is_some() | self.cancel_reading_settle()
     }
 
     /// A tap permanently loses its target after eight logical pixels or leaving
@@ -88,6 +88,10 @@ impl NativeFaceScene {
             } else {
                 FaceSceneInput::Unchanged
             });
+        }
+        if self.reading_settle_pending() {
+            self.cancel_pointer_gesture();
+            return Ok(FaceSceneInput::Changed);
         }
         if !press_edge && self.input.pointer.is_none() {
             return Ok(FaceSceneInput::Unchanged);
@@ -176,6 +180,7 @@ impl NativeFaceScene {
         {
             let before = self.page;
             self.turn_page(dx < 0);
+            self.begin_reading_settle(before, tap.offset, tap.show);
             return Ok(
                 if self.page != before || tap.offset != 0 || previous_offset != 0 {
                     FaceSceneInput::Changed
@@ -188,6 +193,7 @@ impl NativeFaceScene {
             // Only a completed tap enters the existing semantic input path.
             self.pointer(x, y, show, sequence)
         } else {
+            self.begin_reading_settle(self.page, tap.offset, tap.show);
             Ok(if lost_target || tap.offset != 0 || previous_offset != 0 {
                 FaceSceneInput::Changed
             } else {

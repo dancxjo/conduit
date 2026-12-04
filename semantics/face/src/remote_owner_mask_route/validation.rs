@@ -284,8 +284,7 @@ pub(super) fn validate_mask_basis(
     host: &RemoteMaskHostBasis,
     planned: &PlannedMaskPlot,
 ) -> Result<(), RemoteOwnerMaskRouteError> {
-    if !conduit_core::verify_plan(&planned.plan)
-        || PlannedMaskPlot::admit(&planned.mask, &planned.plan).is_err()
+    if PlannedMaskPlot::validate_parts(&planned.mask, &planned.plan).is_err()
         || planned.plan.fragments.is_empty()
         || planned.plan.fragments.iter().any(|fragment| {
             fragment.host_id != host.host_id

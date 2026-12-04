@@ -8,7 +8,17 @@ impl NativeFaceScene {
     }
 
     pub fn frame(&self) -> Result<FaceFrame<'_>, FaceSceneError> {
-        if let Some(picture) = self.picture_page()? {
+        self.frame_at_page(self.page)
+    }
+
+    /// Render one existing reading page without changing selection or input.
+    /// Alternate pages carry no interactive hits or provisional focus hints.
+    pub fn frame_at_page(&self, page: usize) -> Result<FaceFrame<'_>, FaceSceneError> {
+        if page >= self.pages() {
+            return Err(FaceSceneError::InvalidExtent);
+        }
+        let active = page == self.page;
+        if let Some(picture) = self.picture_page_at_page(page)? {
             return Ok(picture);
         }
         let mut chrome = chrome::Chrome::prepare_selected(
@@ -54,9 +64,9 @@ impl NativeFaceScene {
             .and_then(|command| command.with_text_role(chrome.heading_role)),
         )?;
         let page_marker = if chrome.compact {
-            alloc::format!("{}/{}", self.page + 1, self.pages())
+            alloc::format!("{}/{}", page + 1, self.pages())
         } else {
-            alloc::format!("{} / {}", self.page + 1, self.pages())
+            alloc::format!("{} / {}", page + 1, self.pages())
         };
         push(
             &mut scene,
@@ -74,8 +84,7 @@ impl NativeFaceScene {
                 LayoutRect {
                     x: SPACE_XL as i16,
                     y: (chrome.top - 4) as i16,
-                    width: (((u64::from(self.screen.width - SPACE_XL * 2))
-                        * (self.page + 1) as u64
+                    width: (((u64::from(self.screen.width - SPACE_XL * 2)) * (page + 1) as u64
                         / self.pages() as u64)
                         .max(1)) as u16,
                     height: 2,
@@ -91,7 +100,7 @@ impl NativeFaceScene {
                 &mut scene,
                 &self.face,
                 self.screen,
-                self.page,
+                page,
                 self.look_corners.map(|c| c.panel),
             )?;
         }
@@ -111,11 +120,11 @@ impl NativeFaceScene {
             layout::append_region_surfaces(
                 &mut scene,
                 self.rows(),
-                self.page,
+                page,
                 self.screen,
                 self.look_corners.map(|c| c.panel),
             )?;
-            for row in self.rows().iter().filter(|row| row.page == self.page) {
+            for row in self.rows().iter().filter(|row| row.page == page) {
                 layout::append_panel_chrome(
                     &mut scene,
                     row,
@@ -129,7 +138,7 @@ impl NativeFaceScene {
         for row in self
             .rows()
             .iter()
-            .filter(|row| !editor_visible && !self.showing_diagram && row.page == self.page)
+            .filter(|row| !editor_visible && !self.showing_diagram && row.page == page)
         {
             continuation = LayoutContinuation::merge(continuation, row.continuation);
             let available = self.interaction_admitted
@@ -138,10 +147,11 @@ impl NativeFaceScene {
                         .availability
                         .is_available()
                 });
-            let focused = self.pressed_control().is_none()
+            let focused = active
+                && self.pressed_control().is_none()
                 && ((available && row.control == self.focus)
                     || (!focus_marked && self.graph_subject_focused(row.subject_index)));
-            let pressed = available && row.control == self.pressed_control();
+            let pressed = active && available && row.control == self.pressed_control();
             let outline = if focused || pressed {
                 GraphicsPaintRole::Focus
             } else {
@@ -182,7 +192,7 @@ impl NativeFaceScene {
                     .and_then(|command| command.with_text_role(row.role)),
                 )?;
             }
-            if available {
+            if available && active {
                 let control = row.control.ok_or(FaceSceneError::UnknownControl)?;
                 let action = &self.face.actions[control.action];
                 hits.push(FaceHit {
@@ -193,7 +203,7 @@ impl NativeFaceScene {
                 });
             }
         }
-        let preview = if self.local_notice.is_none() {
+        let preview = if active && self.local_notice.is_none() {
             self.input
                 .preview(self.focus, &chrome, self.text_scale_percent)?
         } else {
@@ -245,7 +255,7 @@ impl NativeFaceScene {
                         "Read only · F2".into()
                     }
                 } else if self.showing_diagram {
-                    diagram::link_notice(&self.face, self.screen, self.page)
+                    diagram::link_notice(&self.face, self.screen, page)
                 } else if !self.interaction_admitted && self.has_diagram() {
                     "Read only · PgUp/PgDn pages · F2 facts · F3 Patchbay".into()
                 } else if !self.interaction_admitted {
@@ -260,8 +270,18 @@ impl NativeFaceScene {
                     "PgUp/PgDn pages · Tab next · Enter act · F2 inspect".into()
                 }
             });
-        if let Some(controls) = self.page_controls()? {
-            self.append_page_controls(&mut scene, controls, chrome.compact, show_look_hint)?;
+        if let Some(controls) = self.page_controls_at_page(page)? {
+            if active {
+                self.append_page_controls(&mut scene, controls, chrome.compact, show_look_hint)?;
+            } else {
+                self.append_page_controls_for_page(
+                    &mut scene,
+                    controls,
+                    chrome.compact,
+                    show_look_hint,
+                    page,
+                )?;
+            }
         } else {
             chrome.admit_footer(&footer, self.text_scale_percent)?;
             push(
@@ -290,7 +310,7 @@ impl NativeFaceScene {
             scene,
             face_id: &self.face.identity,
             revision: self.face.revision,
-            page: self.page,
+            page,
             pages: self.pages(),
             hits,
         })

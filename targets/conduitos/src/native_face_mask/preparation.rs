@@ -410,6 +410,7 @@ impl NativeFaceMask {
             },
             component_fallback: None,
             encounter_pending: false,
+            reading_settle_enabled: false,
         })
     }
 }
