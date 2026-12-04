@@ -45,7 +45,7 @@ impl ProbeHeap {
     }
     /// Bench-only post-Play preparation; no allocation permission during Play.
     /// SAFETY: the caller must have drained and dropped the sole kernel first.
-    #[cfg(feature = "kernel-evaluation")]
+    #[cfg(all(feature = "kernel-evaluation", not(feature = "appliance-evaluation")))]
     pub unsafe fn prepare_after_drained_play(&self) {
         critical_section::with(|cs| self.0.borrow(cs).borrow_mut().sealed = false);
     }

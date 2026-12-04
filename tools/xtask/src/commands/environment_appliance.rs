@@ -7,6 +7,14 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
     for operation in ["test", "clippy"] {
         for proof in [
             &["conduit-plot", "--test", "checked_workset"][..],
+            &["conduit-plot", "--test", "expression_program_compare"],
+            &[
+                "conduit-semantic-catalog",
+                "--features",
+                "kernel-step",
+                "--test",
+                "ready_operation_selection",
+            ],
             &[
                 "conduit-semantic-catalog",
                 "--features",
@@ -63,6 +71,43 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
                 "--features",
                 "appliance",
                 "--lib",
+            ]),
+    )
+}
+
+/// Optional 32-bit Linux allocator qualification; never a physical-device claim.
+pub(super) fn memory(root: &Path) -> Result<(), Box<dyn Error>> {
+    if !cfg!(all(
+        target_os = "linux",
+        any(target_arch = "x86", target_arch = "x86_64")
+    )) {
+        return Err(
+            "appliance-memory requires an x86 Linux host capable of running i686 Linux executables"
+                .into(),
+        );
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    super::execute(
+        Command::new("cargo")
+            .current_dir(root)
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_LINKER", "rust-lld")
+            .args([
+                "test",
+                "--locked",
+                "--manifest-path",
+                "bodies/environment/runtime/Cargo.toml",
+                "--features",
+                "construction",
+                "--target",
+                "i686-unknown-linux-musl",
+                "--test",
+                "appliance_kernel",
+                "--",
+                "--nocapture",
+                "--test-threads=1",
             ]),
     )
 }
