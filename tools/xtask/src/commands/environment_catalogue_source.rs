@@ -1,4 +1,4 @@
-//! Authored catalogue checkpoint and exact shared read-only seed; Source proof only.
+//! Authored catalogue checkpoint, read-only seed and matching law; Source proof only.
 use std::{error::Error, io::Write, path::Path, process::Command};
 
 pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
@@ -12,6 +12,8 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
             manifest,
             "--test",
             "catalogue_checkpoint",
+            "--test",
+            "catalogue_match",
         ])
         .output()?;
     std::io::stdout().write_all(&output.stdout)?;
@@ -26,6 +28,12 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
     {
         return Err("catalogue Source proof did not execute its seven required checks".into());
     }
+    if !stdout
+        .lines()
+        .any(|line| line.starts_with("test result: ok. 3 passed; 0 failed; 0 ignored;"))
+    {
+        return Err("catalogue Source proof did not execute its three matching-law checks".into());
+    }
     let status = Command::new("cargo")
         .current_dir(root)
         .args([
@@ -35,6 +43,8 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
             manifest,
             "--test",
             "catalogue_checkpoint",
+            "--test",
+            "catalogue_match",
             "--",
             "-D",
             "warnings",
