@@ -139,10 +139,54 @@ impl PortableExpressionProgram {
         Ok(bytes)
     }
 
+    /// Compare the complete existing canonical encoding without retaining a
+    /// second program-sized byte buffer. Nested encoders keep their own rules.
+    pub(crate) fn canonical_matches(
+        &self,
+        expected: &[u8],
+    ) -> Result<bool, PortableExpressionProgramRefusal> {
+        let mut encoded = ProgramSink {
+            storage: ProgramStorage::Compare {
+                expected,
+                equal: true,
+            },
+            length: 0,
+        };
+        self.encode(&mut encoded)?;
+        let ProgramStorage::Compare { equal, .. } = encoded.storage else {
+            unreachable!("comparison sink")
+        };
+        Ok(equal && encoded.length == expected.len())
+    }
+
     pub fn canonical_hex(&self) -> Result<String, PortableExpressionProgramRefusal> {
         let length = self.canonical_size()?;
+        self.write_canonical_hex(String::with_capacity(length * 2), length)
+    }
+
+    /// Recompute canonical bytes into already admitted owning storage. Capacity
+    /// shortage refuses before encoding; caller text is cleared, never trusted.
+    pub fn canonical_hex_with_storage(
+        &self,
+        storage: String,
+    ) -> Result<String, PortableExpressionProgramRefusal> {
+        let length = self.canonical_size()?;
+        self.write_canonical_hex(storage, length)
+    }
+    fn write_canonical_hex(
+        &self,
+        mut storage: String,
+        length: usize,
+    ) -> Result<String, PortableExpressionProgramRefusal> {
+        let required = length
+            .checked_mul(2)
+            .ok_or(PortableExpressionProgramRefusal::TooLarge)?;
+        if storage.capacity() < required {
+            return Err(PortableExpressionProgramRefusal::TooLarge);
+        }
+        storage.clear();
         let mut encoded = ProgramSink {
-            storage: ProgramStorage::Hex(String::with_capacity(length * 2)),
+            storage: ProgramStorage::Hex(storage),
             length: 0,
         };
         self.encode(&mut encoded)?;
@@ -156,23 +200,28 @@ impl PortableExpressionProgram {
 // Counting and writing share the exact same serialization walk. Preparation
 // admits the complete byte buffer once, without allocating a disposable copy
 // or growing it while the typed program is also retained.
-enum ProgramStorage {
+enum ProgramStorage<'a> {
     Count,
+    Compare { expected: &'a [u8], equal: bool },
     Bytes(Vec<u8>),
     Hex(String),
 }
-struct ProgramSink {
-    storage: ProgramStorage,
+struct ProgramSink<'a> {
+    storage: ProgramStorage<'a>,
     length: usize,
 }
-impl ProgramSink {
+impl ProgramSink<'_> {
     fn push(&mut self, byte: u8) {
         self.extend_from_slice(core::slice::from_ref(&byte));
     }
     fn extend_from_slice(&mut self, value: &[u8]) {
+        let start = self.length;
         self.length = self.length.saturating_add(value.len());
         match &mut self.storage {
             ProgramStorage::Count => {}
+            ProgramStorage::Compare { expected, equal } => {
+                *equal &= expected.get(start..self.length) == Some(value);
+            }
             ProgramStorage::Bytes(bytes) => bytes.extend_from_slice(value),
             ProgramStorage::Hex(text) => {
                 const HEX: &[u8; 16] = b"0123456789abcdef";
