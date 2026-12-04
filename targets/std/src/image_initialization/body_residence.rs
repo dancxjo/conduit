@@ -22,6 +22,7 @@ use std::{
 };
 mod owned;
 mod recipes;
+mod recording;
 mod selection_validation;
 use recipes::{canonical_reference_matches, entries, recipe_scratch, validate_recipe};
 use selection_validation::validate_current;
@@ -39,6 +40,7 @@ pub(crate) struct InitialBodyResidence {
     witnesses: Vec<Witness>,
     source: (SourceDocumentId, CheckedPlotId, ExpandedPlotId),
     selected: Option<Arc<SelectedJsonSnapshotResidence>>,
+    recording: Option<Arc<crate::RecordingSelection>>,
     root: File,
     canonical: PathBuf,
     execution: PathBuf,
@@ -47,6 +49,9 @@ pub(crate) struct InitialBodyResidence {
     _memory: ImageMemoryLease,
 }
 impl InitialBodyResidence {
+    pub(crate) fn recording(&self) -> Option<&crate::RecordingSelection> {
+        self.recording.as_deref()
+    }
     pub(crate) fn software_for(&self, placement: &PlannedGear) -> Option<&CapabilityOffer> {
         let witness = self
             .witnesses
@@ -121,7 +126,7 @@ impl InitialBodyResidence {
             return Err("Body State root differs from initialized directory".into());
         }
         if let Some(selected) = &self.selected {
-            validate_current(selected, &self.host, &self.boot)?;
+            validate_current(selected, &self.host, &self.boot, self.recording.is_some())?;
         }
         Ok(())
     }
@@ -143,7 +148,7 @@ impl StdHost {
     ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let (owner, memory) = prepare(
-            &config, image, catalog, checked, source, software, state_root, selected,
+            &config, image, catalog, checked, source, software, state_root, selected, None,
         )?;
         Self::from_selected_initial_bases(
             config.clone(),
@@ -168,6 +173,7 @@ fn prepare<'a>(
     software: &[CapabilityOffer],
     state_root: &Path,
     selected: Option<Arc<SelectedJsonSnapshotResidence>>,
+    recording: Option<Arc<crate::RecordingSelection>>,
 ) -> Result<(InitialBodyResidence, StagedImageMemory<'a>), String> {
     let memory = StagedImageMemory::verified(config, image, checked, catalog)?;
     if source.expanded.gears.is_empty()
@@ -196,12 +202,20 @@ fn prepare<'a>(
         .base_selections
         .iter()
         .find(|b| b.kind == JSON_SNAPSHOT_BASE);
+    if recording.is_some() && selected.is_none() {
+        return Err("Body recording requires selected JSON custody".into());
+    }
     if json_base.is_some() != selected.is_some() {
         return Err("Body JSON requires actual selected directory custody".into());
     }
     if let Some(selection) = &selected {
         let base = exact_base(image, JSON_SNAPSHOT_BASE, JSON_SNAPSHOT_DIRECTORY_DRIVER)?;
-        validate_current(selection, &config.host_id, &config.boot_id)?;
+        validate_current(
+            selection,
+            &config.host_id,
+            &config.boot_id,
+            recording.is_some(),
+        )?;
         if selection.base_id().as_str() != base.id {
             return Err("Body JSON selection differs from resolved IMAGE Base".into());
         }
@@ -251,6 +265,16 @@ fn prepare<'a>(
     let mut bytes = core::mem::size_of::<InitialBodyResidence>()
         + ImageMemoryLease::owned_backing_bytes()
         + 2 * core::mem::size_of::<usize>();
+    if let Some(producer) = &recording {
+        bytes = bytes
+            .checked_add(
+                producer
+                    .retained_backing_bytes()
+                    .ok_or("recording producer backing overflow")?,
+            )
+            .and_then(|n| n.checked_add(2 * core::mem::size_of::<usize>()))
+            .ok_or("recording producer backing overflow")?;
+    }
     bytes = bytes
         .checked_add(source.expanded.gears.len() * core::mem::size_of::<Witness>())
         .ok_or("Body witness overflow")?;
@@ -282,7 +306,7 @@ fn prepare<'a>(
     // Additional recipe scratch and Base/Resource envelope ownership are filled
     // by the reviewed receipt helpers before the first constructor allocation.
     let envelopes = owned::base_envelopes(config, image, selected.as_deref())?;
-    let scratch = recipe_scratch(source, software)?
+    let scratch = recipe_scratch(source, software, recording.as_deref())?
         .checked_add(owned::projection_owners(
             config,
             image,
@@ -326,12 +350,22 @@ fn prepare<'a>(
             .next()
             .filter(|_| offers.next().is_none())
             .ok_or("Body software specialization is absent or ambiguous")?;
-        validate_recipe(gear, offer, selected.as_deref())?;
+        validate_recipe(gear, offer, selected.as_deref(), recording.as_deref())?;
         witnesses.push(Witness {
             gear: gear.gear_id.clone(),
             offer: offer.clone(),
             configuration: gear.configuration.clone(),
         });
+    }
+    let recording_witnesses = witnesses
+        .iter()
+        .filter(|w| {
+            w.offer.implementation.implementation_id.as_str()
+                == crate::json_snapshot_selection::recording::IMPLEMENTATION
+        })
+        .count();
+    if recording_witnesses != usize::from(recording.is_some()) {
+        return Err("Body recording requires one exact initialized recording Back".into());
     }
     if software
         .iter()
@@ -352,6 +386,7 @@ fn prepare<'a>(
                 source.expanded.expanded_plot_id.clone(),
             ),
             selected,
+            recording,
             root,
             canonical,
             execution,

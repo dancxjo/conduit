@@ -5,7 +5,6 @@ use conduit_dht11_observation::{recording::RecordingContext, ObservationContract
 impl<'a> PreparedJsonSnapshot<'a> {
     /// The caller retains independently selected producer provenance and the
     /// original directory authority. This prepares no recording Back or ACK.
-    #[allow(dead_code)] // Called by the recording-specific Body realization.
     pub(crate) fn prepare_recording(
         selection: &'a SelectedJsonSnapshotResidence,
         placement: &PlannedGear,

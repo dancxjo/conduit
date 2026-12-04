@@ -5,6 +5,7 @@ pub(super) fn validate_current(
     selected: &SelectedJsonSnapshotResidence,
     host: &HostId,
     boot: &BootId,
+    recording: bool,
 ) -> Result<(), String> {
     let r = selected.reference();
     r.validate()
@@ -16,12 +17,19 @@ pub(super) fn validate_current(
         JSON_SNAPSHOT_READ_CALL => false,
         _ => return Err("Body JSON operation is unsupported".into()),
     };
-    let implementation = if write {
+    if recording && !write {
+        return Err("Body recording requires publication authority".into());
+    }
+    let implementation = if recording {
+        crate::json_snapshot_selection::recording::IMPLEMENTATION
+    } else if write {
         JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
     } else {
         JSON_SNAPSHOT_READ_IMPLEMENTATION
     };
-    let kind = if write {
+    let kind = if recording {
+        conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND
+    } else if write {
         conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND
     } else {
         conduit_semantic_catalog::SNAPSHOT_READ_KIND

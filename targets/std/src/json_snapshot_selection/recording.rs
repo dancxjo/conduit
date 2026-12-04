@@ -18,13 +18,13 @@ use conduit_std_offers::{
     JSON_SNAPSHOT_PUBLISH_CALL,
 };
 
-const IMPLEMENTATION: &str = "std/file-environment-recording-publish@1";
+pub(crate) const IMPLEMENTATION: &str = "std/file-environment-recording-publish@1";
 const ARTIFACT: &str = "conduit-std-host/file-environment-recording@1";
 
 /// Independently retained producer facts and checked schema for one finite
 /// recording shape. This value grants no membership, Line, storage or ACK.
 /// Its owner must fund its retained bytes separately from the selected Back.
-pub(crate) struct RecordingSelection {
+pub struct RecordingSelection {
     host: HostId,
     boot: BootId,
     plan: PlanId,
@@ -33,8 +33,7 @@ pub(crate) struct RecordingSelection {
     samples: usize,
 }
 impl RecordingSelection {
-    #[allow(dead_code)] // Root will retain this through the selected Body Play.
-    pub(crate) fn new(
+    pub fn new(
         host: HostId,
         boot: BootId,
         plan: PlanId,
@@ -71,9 +70,23 @@ impl RecordingSelection {
     pub(crate) fn samples(&self) -> usize {
         self.samples
     }
+    /// Describe the exact selected offer; this neither grants nor starts it.
+    pub fn offer_for(
+        &self,
+        content: ResourceContentRequirement,
+        reference: &BoundedResourceRef,
+    ) -> Result<CapabilityOffer, String> {
+        offer(
+            content,
+            reference,
+            self.context(),
+            &self.contract,
+            self.samples,
+        )
+    }
     /// Includes inline selection and reachable owned allocations, but excludes
     /// independently owned reference, Back, observer and construction scratch.
-    pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
+    pub fn retained_backing_bytes(&self) -> Option<usize> {
         core::mem::size_of::<Self>()
             .checked_add(self.host.0.capacity())?
             .checked_add(self.boot.0.capacity())?
@@ -86,7 +99,6 @@ impl RecordingSelection {
 /// Construct only descriptive facts for the exact content and finite backing.
 /// The actual Host, authority, directory and producer context remain separately
 /// retained; this function neither installs an offer nor issues a grant.
-#[allow(dead_code)] // Admission waits for actual initialized Back custody.
 pub(crate) fn offer(
     content: ResourceContentRequirement,
     reference: &BoundedResourceRef,

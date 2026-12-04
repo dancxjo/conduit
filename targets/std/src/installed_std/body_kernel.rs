@@ -66,6 +66,9 @@ pub(crate) struct BodyKernel<'a> {
     native_source: Option<native_source::NativeSourceRoute<'a>>,
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
     residences: residence::BodyResidences<'a>,
+    #[cfg(target_os = "linux")]
+    recording_observer:
+        Option<conduit_dht11_observation::recording_publication::RecordingCommitObserver>,
     scheduler: Box<InstalledScheduler>,
     fore: BodyForeRoute<'a>,
     activations: Vec<LoweredFragmentActivations>,

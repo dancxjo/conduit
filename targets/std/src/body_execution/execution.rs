@@ -428,6 +428,8 @@ impl StdHost {
                 queue.mark_play_terminal();
             }
             Ok(BodyRunReport {
+                #[cfg(target_os = "linux")]
+                recording_observer: result.recording_observer,
                 startup_chimes: result.startup_chimes,
                 play,
                 wake_at_start,

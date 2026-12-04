@@ -116,6 +116,9 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     ] {
         unit_tests(root, package, filter, minimum)?;
     }
+    // The distinct recording profile must select its Back and retain the
+    // committed observer; generic JSON recovery does not prove that path.
+    tests(root, "conduit-std-host", "recording_image", 3, None)?;
     // Selected Text shares snapshot call identities with JSON. Preserve its
     // ordinary Body handler while the new residences dispatch only owned nodes.
     tests(root, "conduit-std-host", "text_file_play", 4, None)?;

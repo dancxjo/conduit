@@ -63,7 +63,23 @@ impl<M: Copy> CommittedGeneration<M> {
         }
     }
 }
+impl<M: Copy> core::fmt::Debug for SnapshotCommitObserver<M> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("SnapshotCommitObserver")
+            .finish_non_exhaustive()
+    }
+}
 impl<M: Copy> SnapshotCommitObserver<M> {
+    /// Conservative shared heap backing, excluding this inline handle.
+    pub fn retained_backing_bytes(&self) -> Option<usize> {
+        let padding = align_of::<CommittedGeneration<M>>().checked_sub(1)?;
+        size_of::<usize>()
+            .checked_mul(2)?
+            .checked_add(padding)?
+            .checked_add(size_of::<CommittedGeneration<M>>())?
+            .checked_add(self.0.reference.capacity())
+    }
     pub fn committed(&self) -> Option<M> {
         self.0.committed_content().map(|content| content.metadata)
     }

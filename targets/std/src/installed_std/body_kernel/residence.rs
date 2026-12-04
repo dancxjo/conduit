@@ -3,6 +3,13 @@ use super::*;
 use crate::body_execution::residence::ResidenceContext;
 use conduit_plan_lowering::lowering::{LoweredPlanFragment, LoweredState};
 
+#[cfg(target_os = "linux")]
+mod recording;
+#[cfg(target_os = "linux")]
+pub(super) use recording::prepare_recording;
+
+pub(super) const RECORDING_IMPLEMENTATION: &str = "std/file-environment-recording-publish@1";
+
 pub(super) struct BodyResidences<'a> {
     states: Vec<Option<crate::state_value::InstalledDurableStateHost>>,
     #[cfg(target_os = "linux")]
@@ -68,6 +75,9 @@ impl<'a> BodyResidences<'a> {
         fragments: &[&PlanFragment],
         partitions: &[LoweredPlanFragment],
         context: Option<ResidenceContext<'a, '_>>,
+        #[cfg(target_os = "linux")] recording_host: Option<
+            super::super::json_snapshot_host::JsonSnapshotHost<'a>,
+        >,
     ) -> Result<Self, String> {
         let count = if context.is_some() {
             fragments.iter().map(|f| f.placements.len()).sum()
@@ -76,7 +86,7 @@ impl<'a> BodyResidences<'a> {
         };
         let mut states = (0..count).map(|_| None).collect::<Vec<_>>();
         #[cfg(target_os = "linux")]
-        let mut json = None;
+        let mut json = recording_host;
         #[cfg(not(target_os = "linux"))]
         if fragments.iter().flat_map(|f| &f.placements).any(|p| {
             matches!(

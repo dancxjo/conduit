@@ -67,7 +67,6 @@ impl<'a> JsonSnapshotHost<'a> {
     /// Prepare one recording Back and its selected file effect together at the
     /// lowered node, with the same independently retained producer context and
     /// reference. The returned observer is evidence only after kernel commit.
-    #[allow(dead_code)] // Body initialization will supply the retained selection.
     pub(super) fn prepare_recording(
         identity: &KernelIdentityMap,
         placement: &conduit_core::PlannedGear,

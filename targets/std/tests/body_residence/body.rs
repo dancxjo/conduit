@@ -35,7 +35,8 @@ pub fn plan(
         } else {
             match port.value_kind.as_str() {
                 RESOURCE_REFERENCE_INFO_ID => MAXIMUM_RESOURCE_REFERENCE_ENCODED_BYTES as u32,
-                conduit_web::JSON_TEXT_INFO_ID => 4096,
+                conduit_web::JSON_TEXT_INFO_ID
+                | conduit_semantic_catalog::RECORDING_CHUNK_INFO_ID => 4096,
                 unknown => panic!("unreviewed fixture Cord type {unknown}"),
             }
         };
