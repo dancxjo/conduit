@@ -1,13 +1,15 @@
 //! Private publication transfer; the complete ordinary Plan stays typed.
 //! Carry complete ordinary models through bounded CBOR, as the native Crèche
 //! already does. Public JSON and canonical admission remain unchanged.
+//! V3 compacts only inner Plan field/variant identifiers through Serde ordinals;
+//! the complete ordinary Plan and each current Face/Show still cross admission.
 mod show;
 use super::{Command, Refusal, finite_cbor};
 use conduit_body::BodyId;
 use conduit_face::{Face, FaceContributionBasis};
 use serde::{Deserialize, Serialize};
 
-const MAGIC: &[u8] = b"CAPP\x02";
+const MAGIC: &[u8] = b"CAPP\x03";
 // Existing finite expanded Plan-value ceiling, measured in this private carrier.
 const MAX_PLAN_CBOR_BYTES: usize = 256 * 1024;
 

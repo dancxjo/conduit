@@ -429,3 +429,6 @@ fn borrowed_show_basis_keeps_partial_provenance_and_public_refusal_order() {
         );
     }
 }
+
+#[path = "interaction_validation/checked_face.rs"]
+mod checked_face;
