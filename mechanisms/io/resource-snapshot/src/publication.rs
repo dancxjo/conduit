@@ -5,7 +5,10 @@ use conduit_kernel::{
     scheduler::{HostCallBack, StepBack, StepInputBytes, StepIo, StepOutcome},
     Failure, FailureCode, HostCallDisposition, PortId,
 };
-use core::cell::Cell;
+use core::{
+    cell::Cell,
+    mem::{align_of, size_of},
+};
 /// Domain validation retains its prepared workspace and returns finite metadata.
 /// Recurring validation must use its admitted storage and work without growth.
 pub trait SnapshotContentValidator {
@@ -64,6 +67,31 @@ pub struct SnapshotPublicationBack<V: SnapshotContentValidator> {
     cancelled: bool,
 }
 impl<V: SnapshotContentValidator> SnapshotPublicationBack<V> {
+    /// Upper bound for the shared observer allocation and its encoded reference.
+    /// Validator storage, caller-owned input, and inline Back storage are separate.
+    /// Cloned observers share this same allocation rather than funding it twice.
+    pub fn observer_backing_bound(reference_bytes: usize) -> Option<usize> {
+        if reference_bytes == 0 {
+            return None;
+        }
+        let padding = align_of::<CommittedGeneration<V::Metadata>>().checked_sub(1)?;
+        size_of::<usize>()
+            .checked_mul(2)?
+            .checked_add(padding)?
+            .checked_add(size_of::<CommittedGeneration<V::Metadata>>())?
+            .checked_add(reference_bytes)
+    }
+
+    /// Conservative heap charge for the shared observer, excluding validator storage.
+    pub fn observer_backing_bytes(&self) -> Option<usize> {
+        Self::observer_backing_bound(self.observer.0.reference.capacity())
+    }
+
+    /// Inspect the prepared validator without permitting mutation of its workspace.
+    pub fn validator(&self) -> &V {
+        &self.validator
+    }
+
     /// Trusted preparation supplies the exact admitted generation's encoded output,
     /// finite input extent and domain validator. The caller separately admits
     /// construction memory, validator workspace and recurring work.

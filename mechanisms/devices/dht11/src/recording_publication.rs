@@ -2,8 +2,8 @@
 //! retry, grant issuer or synthetic durable acknowledgement lives here.
 use crate::{
     recording::{
-        PreparedRecordingReader, PreparedRecordingSnapshot, RecordingContext,
-        RecordingSnapshotRefusal, MAXIMUM_CHUNK_BYTES,
+        PreparedRecordingChunk, PreparedRecordingReader, PreparedRecordingSnapshot,
+        RecordingContext, RecordingSnapshotRefusal, MAXIMUM_CHUNK_BYTES,
     },
     ObservationContract,
 };
@@ -51,6 +51,34 @@ pub struct RecordingSnapshotBack {
     inner: SnapshotPublicationBack<RecordingValidator>,
 }
 impl RecordingSnapshotBack {
+    /// Heap charged before selecting this Back. The caller separately funds the
+    /// ObservationContract, inline Back, kernel values, Host Call and directory.
+    /// At most a prepared snapshot and a reader-preparation chunk coexist; both
+    /// exact encoded-reference copies and the shared observer are included.
+    pub fn preparation_backing_bound(
+        contract: &ObservationContract,
+        reference: &BoundedResourceRef,
+    ) -> Option<usize> {
+        let encoded_reference_bytes = reference.encoded_len().ok()?;
+        PreparedRecordingChunk::preparation_backing_bound(contract)?
+            .checked_mul(2)?
+            .checked_add(encoded_reference_bytes)?
+            .checked_add(
+                SnapshotPublicationBack::<RecordingValidator>::observer_backing_bound(
+                    encoded_reference_bytes,
+                )?,
+            )
+    }
+
+    /// Heap retained by this Back and its shared observer, excluding inline Self.
+    pub fn retained_backing_bytes(&self) -> Option<usize> {
+        self.inner
+            .validator()
+            .reader
+            .retained_backing_bytes()?
+            .checked_add(self.inner.observer_backing_bytes()?)
+    }
+
     pub fn commit_observer(&self) -> RecordingCommitObserver {
         self.inner.commit_observer()
     }

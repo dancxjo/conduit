@@ -429,3 +429,6 @@ fn execute_generation(result: ResultFixture, version: u8, first: u64) -> Recordi
     }
     observer
 }
+
+#[path = "recording_publication/backing.rs"]
+mod backing;
