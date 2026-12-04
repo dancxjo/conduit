@@ -104,6 +104,7 @@ fn run(foreign: bool, precancel: bool) {
         host::initialize_recording(&compiled, root.path(), "boot/owner", selection, producer)
             .unwrap();
     let selection = selection.unwrap();
+    let owner_identity = owner.prepare_startup_owner_identity().unwrap();
     let planned = body::plan(&compiled, owner.advertisement(), Some(&selection));
     let session = body::session(planned, None, 1, "recording");
     let mut snapshot =
@@ -167,9 +168,20 @@ fn run(foreign: bool, precancel: bool) {
         "{:?}",
         report.report()
     );
-    let committed = report
-        .recording_commit_matches(&encoded, content)
-        .expect("committed exact recording");
+    let committed = owner_identity
+        .recording_commit_matches(&report, &encoded, content)
+        .expect("committed exact recording owned by this IMAGE");
+    let other_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(other_root.path().join("state")).unwrap();
+    let other_source = source::compile(None);
+    let (other_host, _) =
+        host::initialize(&other_source, other_root.path(), "boot/owner", None).unwrap();
+    let other_identity = other_host.prepare_startup_owner_identity().unwrap();
+    assert_eq!(other_identity.peer().host_id, owner_identity.peer().host_id);
+    assert_eq!(other_identity.peer().boot_id, owner_identity.peer().boot_id);
+    assert!(other_identity
+        .recording_commit_matches(&report, &encoded, content)
+        .is_none());
     assert_eq!(
         (
             committed.first_sequence,

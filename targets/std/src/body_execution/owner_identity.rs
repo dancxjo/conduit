@@ -91,6 +91,26 @@ impl StartupOwnerIdentity {
         &self.peer
     }
 
+    /// Match one exact recording committed by this identity's original IMAGE.
+    /// This is local evidence only: current membership, a planned Line and
+    /// authority to acknowledge or retire producer custody remain separate.
+    #[cfg(target_os = "linux")]
+    pub fn recording_commit_matches(
+        &self,
+        report: &super::ImageBodyRunReport,
+        reference: &[u8],
+        content: &[u8],
+    ) -> Option<conduit_dht11_observation::recording_publication::RecordedRange> {
+        if !self
+            ._memory
+            .as_ref()?
+            .shares_original_counter(&report._memory)
+        {
+            return None;
+        }
+        report.recording_commit_matches(reference, content)
+    }
+
     /// Sign a finite carrier challenge for retained current-member continuity.
     pub fn sign_current_member_carrier(
         &self,
