@@ -13,6 +13,7 @@ pub fn pure_expression_contract(
     expression_contract(program, definition)
 }
 
+#[cfg(feature = "kernel-step")]
 pub fn pure_expression_contract_with_storage(
     program: &conduit_plot::PortableExpressionProgram,
     temporal: PortTemporal,
