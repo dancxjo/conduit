@@ -28,6 +28,9 @@ pub(crate) enum HostServiceCommand {
         /// Existing canonical Make IMAGE matching this exact checked configuration.
         #[arg(long, requires = "configuration", conflicts_with = "clear")]
         image: Option<PathBuf>,
+        /// Explicit one-Plot State/JSON Source; prepare its IMAGE for the next Linux Boot.
+        #[arg(long, requires = "configuration", conflicts_with = "clear")]
+        residence_source: Option<PathBuf>,
         /// Explicitly remove retained checked initialization.
         #[arg(long)]
         clear: bool,
