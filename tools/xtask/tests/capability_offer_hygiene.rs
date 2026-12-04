@@ -1,5 +1,7 @@
 #[path = "support/gear_constructor_name.rs"]
 mod gear_constructor_name;
+#[path = "support/portable_capability_boundary.rs"]
+mod portable_capability_boundary;
 
 use std::{fs, path::Path};
 
@@ -759,14 +761,7 @@ fn portable_capability_offers_cannot_bypass_the_checked_construction_boundary() 
         .parent()
         .and_then(Path::parent)
         .expect("xtask is beneath repository tools");
-    let permitted = [
-        ("architecture/core/src/capability_offer.rs", 2usize),
-        // This is ConduitOS's separate allocation-free machine record, not
-        // conduit_core::CapabilityOffer.
-        ("targets/conduitos/src/offer.rs", 2),
-        ("targets/conduitos/src/text_offer.rs", 6),
-        ("targets/conduitos/src/tour_timer_offer.rs", 3),
-    ];
+    let permitted = portable_capability_boundary::PERMITTED_CONSTRUCTORS;
     let mut files = Vec::new();
     collect_rust_files(repository, &mut files);
     let mut violations = Vec::new();

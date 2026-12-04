@@ -1,10 +1,14 @@
-//! A transcript is the only simulated device. Source, publication, binding and
-//! execution are the ordinary implementations; no fixture observer actors.
+//! Transcript capture and deterministic clock completions are CPU fixtures.
+//! Source, publication, binding and execution use the ordinary implementations.
 #![cfg(feature = "construction")]
 #[path = "../../../../architecture/plot/tests/common/allocation_probe.rs"]
 mod allocation_probe;
+#[path = "appliance_support/allocation_replay.rs"]
+mod allocation_replay;
+#[path = "appliance_support/allocation_sizes.rs"]
+mod allocation_sizes;
 #[global_allocator]
-static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+static ALLOCATOR: allocation_sizes::Allocator = allocation_sizes::Allocator;
 #[allow(
     dead_code,
     reason = "the shared pulse transcript also supports assigned projections"
@@ -15,6 +19,10 @@ mod plan {
     pub const PREFIX: &str = "fixture/environment";
 }
 mod appliance_support;
+#[path = "appliance_support/make_material.rs"]
+mod make_material_tests;
+#[path = "appliance_support/preparation.rs"]
+mod preparation_tests;
 #[allow(
     dead_code,
     reason = "the shared provider also exercises assignment admission"
@@ -28,18 +36,11 @@ mod software_tests;
 use conduit_core as c;
 use conduit_environment_runtime::appliance::ApplianceBack as Driver;
 use conduit_environment_runtime::{
-    construction::compile, publication::PublicationChannel as Channel, CaptureBack,
+    construction::compile, publication::PublicationChannel as Channel,
 };
-use conduit_kernel::{
-    self as k,
-    scheduler::{FixedScheduler, SchedulerStatus},
-    ValueStorage,
-};
-use conduit_semantic_catalog::PreparedCanonicalSelector;
+use conduit_kernel::{self as k, scheduler::SchedulerStatus, ValueStorage};
 const N: usize = 15;
 const C: usize = 14;
-const P: usize = conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PORTS_PER_NODE;
-const R: usize = N * P;
 #[test]
 fn a_ready_capability_does_not_replace_authority_or_missing_implementations() {
     let source = compile(1, 0).unwrap();
@@ -60,19 +61,42 @@ fn a_ready_capability_does_not_replace_authority_or_missing_implementations() {
 #[test]
 fn authored_appliance_commits_all_sensor_outcomes_through_the_production_kernel() {
     for scenario in 0..=6 {
-        run(scenario, false);
+        run(scenario, TestProfile::Single);
     }
 }
 #[test]
 fn full_authored_overnight_workload_drains_with_a_small_value_store() {
     // Deterministic CPU clock completions; no physical sixteen-hour claim.
     for scenario in 0..=6 {
-        run(scenario, true);
+        run(scenario, TestProfile::Overnight);
     }
 }
-fn run(scenario: usize, overnight: bool) {
+#[test]
+fn compiled_make_material_commits_all_capture_outcomes_without_play_allocation() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Make);
+    }
+}
+#[test]
+fn consumed_make_material_commits_all_capture_outcomes_without_play_allocation() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Consumed);
+    }
+}
+enum TestProfile {
+    Single,
+    Overnight,
+    Make,
+    Consumed,
+}
+fn run(scenario: usize, profile: TestProfile) {
+    let overnight = matches!(profile, TestProfile::Overnight);
+    let consumed = matches!(profile, TestProfile::Consumed);
+    let from_make = matches!(profile, TestProfile::Make | TestProfile::Consumed);
     let source = if overnight {
         conduit_environment_runtime::construction::compile_default().unwrap()
+    } else if from_make {
+        compile(4, 3000).unwrap()
     } else {
         compile(1, 0).unwrap()
     };
@@ -110,95 +134,75 @@ fn run(scenario: usize, overnight: bool) {
         );
     }
     assert_eq!((lowered.nodes.len(), lowered.cords.len()), (N, C));
-    let (mut owner, pulse_node) =
-        pulse_budget::bind_budget(ready, &plan, &lowered, count.try_into().unwrap()).unwrap();
-    let nodes = core::array::from_fn(|i| {
-        let rich = lowered.node_specs[i];
-        assert!(rich.input_cords[P..].iter().all(Option::is_none));
-        conduit_kernel::scheduler::NodeSpec {
-            input_cords: core::array::from_fn(|port| rich.input_cords[port]),
-            maximum_step_fuel: rich.maximum_step_fuel,
-        }
-    });
-    let cords = core::array::from_fn(|i| lowered.cords[i].spec);
-    let mut routes = k::FixedRoutes::<R, C>::new(P as u16);
-    for route in &lowered.routes {
-        routes
-            .install(
-                route.source_node,
-                route.source_port,
-                route.range,
-                &route.targets,
+    let mut ready = Some(ready);
+    let mut native_owner = None;
+    let prepared = if consumed {
+        use conduit_environment_runtime::appliance::make_material::ApplianceMakeMaterial;
+        let material = ApplianceMakeMaterial::from_checked(&source, plan.clone()).unwrap();
+        let frames: Vec<_> = material
+            .placements()
+            .iter()
+            .map(appliance_support::compact_frame)
+            .collect();
+        let bytes = serde_json::to_vec(&material).unwrap();
+        let material: ApplianceMakeMaterial = serde_json::from_slice(&bytes).unwrap();
+        // Exact checked CPU fixture artifact; electrical authority remains the
+        // separate actual retained provider binding before Plan retirement.
+        let staged = unsafe { material.stage_for_boot(pulse::identity().boot_id) }.unwrap();
+        assert_eq!(staged.plan(), &plan);
+        native_owner = Some(
+            pulse_budget::bind_budget(
+                ready.take().unwrap(),
+                staged.plan(),
+                &staged.layout().lowered,
+                count.try_into().unwrap(),
             )
+            .unwrap(),
+        );
+        let prepared = staged
+            .retire_plan()
+            .prepare(|placement| {
+                let (_, bytes) = frames.iter().find(|(id, _)| id == placement).ok_or(
+                    conduit_environment_runtime::appliance::preparation::PreparationRefusal::Source,
+                )?;
+                serde_json::from_slice(bytes).map_err(|_| {
+                    conduit_environment_runtime::appliance::preparation::PreparationRefusal::Source
+                })
+            })
             .unwrap();
-    }
-    routes.seal().unwrap();
-    let mut calls = k::FixedHostCallBindings::<N>::new(1);
-    for call in &lowered.host_calls {
-        calls.install(call.node, call.binding).unwrap();
-    }
-    calls.seal().unwrap();
-    let mut values = conduit_environment_runtime::appliance::prepare_value_storage().unwrap();
+        assert_eq!(prepared.scope.plan_id, plan.plan_id);
+        prepared.prepared
+    } else if from_make {
+        use conduit_environment_runtime::appliance::make_material::ApplianceMakeMaterial;
+        let material = ApplianceMakeMaterial::from_checked(&source, plan.clone()).unwrap();
+        let bytes = serde_json::to_vec(&material).unwrap();
+        let material: ApplianceMakeMaterial = serde_json::from_slice(&bytes).unwrap();
+        // This CPU Root created the checked artifact itself. Actual native
+        // possession is still bound independently below, after preparation.
+        let prepared = unsafe { material.prepare_for_boot(pulse::identity().boot_id) }.unwrap();
+        assert_eq!(prepared.plan, plan);
+        prepared.prepared
+    } else {
+        conduit_environment_runtime::appliance::preparation::prepare(&source, &plan, &mut software)
+            .unwrap()
+    };
+    let (mut owner, pulse_node) = native_owner.unwrap_or_else(|| {
+        pulse_budget::bind_budget(
+            ready.take().unwrap(),
+            &plan,
+            &prepared.lowered,
+            count.try_into().unwrap(),
+        )
+        .unwrap()
+    });
+    assert_eq!(pulse_node, prepared.pulse_node);
     assert_eq!(
-        values.reserved_storage_bytes(),
+        prepared.kernel.values().reserved_storage_bytes(),
         conduit_environment_runtime::appliance::value_storage_bytes().unwrap()
     );
-    let sign_bytes = lowered.sign_bytes;
-    let sign_slots = lowered.sign_items.max(
-        u16::try_from(
-            (lowered.sign_bytes as usize).div_ceil(core::mem::size_of::<k::KernelEvent>()),
-        )
-        .unwrap(),
-    );
-    let tick_node = lowered
-        .nodes
-        .iter()
-        .find(|node| {
-            plan.fragments[0].placements.iter().any(|gear| {
-                gear.placement_id == node.placement_id
-                    && gear.kind_id.as_str() == conduit_time::TICK_KIND
-            })
-        })
-        .unwrap()
-        .node;
-    let (drivers, mut selectors, values) = {
-        let wait = values
-            .store(&c::encode_monotonic_duration(period_ms))
-            .unwrap();
-        let mut selectors: [Option<PreparedCanonicalSelector>; N] = core::array::from_fn(|_| None);
-        let mut drivers: [Option<Driver>; N] = core::array::from_fn(|_| None);
-        for placement in &plan.fragments[0].startup_order {
-            let i = usize::from(lowered.identity.node_for_placement(placement).unwrap().0);
-            let gear = plan.fragments[0]
-                .placements
-                .iter()
-                .find(|g| &g.placement_id == placement)
-                .unwrap();
-            drivers[i] = Some(if gear.kind_id.as_str() == conduit_time::TICK_KIND {
-                Driver::Tick(conduit_time::TickBack::counted(wait, count).unwrap())
-            } else if gear.kind_id.as_str() == conduit_pulse_capture::PULSE_READ_KIND {
-                Driver::Native(CaptureBack::pulse(1024))
-            } else {
-                let prepared = software
-                    .take_selected(&plan.fragments[0], placement)
-                    .unwrap();
-                selectors[i] = prepared.selector;
-                prepared.driver
-            });
-        }
-        (drivers.map(Option::unwrap), selectors, values)
-    };
-    let mut kernel = FixedScheduler::<_, _, _, N, C, P, C, R, C, N, N>::new_boxed_with_active_counts_and_host_calls(
-        N, C,
-        nodes,
-        cords,
-        routes,
-        calls,
-        drivers,
-        values,
-        k::HostedSignLog::new(sign_slots, sign_bytes).unwrap(),
-    )
-    .unwrap();
+    let mut kernel = prepared.kernel;
+    let mut selectors = prepared.selectors;
+    let tick_node = prepared.tick_node;
     let mut drained = false;
     let mut waits = 0_u64;
     let mut peak_items = 0;
