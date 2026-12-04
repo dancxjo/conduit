@@ -681,6 +681,8 @@ pub(crate) struct DurableJoinProof {
     pub(crate) observed_at_millis: u64,
 }
 
+#[path = "durable_host_control/member_carrier_dispatch.rs"]
+mod member_carrier_dispatch;
 #[path = "durable_host_control/request.rs"]
 mod request;
 use request::Request;
@@ -1425,18 +1427,6 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
     }
     let truth = runtime.truth();
     match request {
-        Request::BodyMemberCarrierReceiver { protocol, .. } if protocol == PROTOCOL => {
-            match &mut runtime.host {
-                HostSource::Body { owner, .. } => owner
-                    .prepare_current_member_carrier_receiver()
-                    .map(|peer| Response::BodyMemberCarrierReceiver {
-                        protocol: PROTOCOL,
-                        peer,
-                    })
-                    .unwrap_or_else(|code| refused(&code)),
-                _ => refused("installed Host does not own original Body identity"),
-            }
-        }
         Request::StartupMember {
             protocol, command, ..
         } if protocol == PROTOCOL => {
@@ -1695,50 +1685,12 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 credential,
             })
             .unwrap_or_else(|code| refused(&code)),
-        Request::BodyMemberCarrierBegin {
-            protocol,
-            credential,
-            advertisement,
-            line,
-            security,
-            expires_at_millis,
-            maximum_frames,
-            ..
-        } if protocol == PROTOCOL => runtime
-            .owned_body_member_carrier_begin(
-                &credential,
-                &advertisement,
-                line,
-                security,
-                expires_at_millis,
-                maximum_frames,
-            )
-            .map(
-                |(challenge, signature)| Response::BodyMemberCarrierChallenge {
-                    protocol: PROTOCOL,
-                    challenge: Box::new(challenge),
-                    signature: signature.to_vec(),
-                },
-            )
-            .unwrap_or_else(|code| refused(&code)),
-        Request::BodyMemberCarrierComplete {
-            protocol,
-            challenge,
-            signature,
-            ..
-        } if protocol == PROTOCOL => runtime
-            .owned_body_member_carrier_complete(&challenge, signature)
-            .map(|inspection| Response::BodyMemberCarrierInspection {
-                protocol: PROTOCOL,
-                inspection: Box::new(inspection),
-            })
-            .unwrap_or_else(|code| refused(&code)),
-        Request::BodyMemberCarrierRetire {
-            protocol, session, ..
-        } if protocol == PROTOCOL => runtime
-            .owned_body_member_carrier_retire(&session)
-            .map(|()| Response::BodyMemberCarrierRetired { protocol: PROTOCOL })
-            .unwrap_or_else(|code| refused(&code)),
+        request @ (Request::BodyMemberCarrierReceiver { .. }
+        | Request::BodyMemberCarrierBegin { .. }
+        | Request::BodyMemberCarrierComplete { .. }
+        | Request::BodyMemberCarrierRetire { .. }) => {
+            member_carrier_dispatch::handle(request, runtime)
+        }
         Request::BodyMemberLeave {
             protocol,
             credential,
