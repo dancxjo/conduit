@@ -363,7 +363,11 @@ impl DurableHostRuntime {
             unreachable!()
         };
         let previous_generation = host.advertisement().offer_generation;
-        let owner = crate::durable_host::owner::resume_service(*host, root)?;
+        let mut owner = crate::durable_host::owner::resume_service(*host, root)?;
+        #[cfg(target_os = "linux")]
+        if let Some(selection) = self.residence.clone() {
+            owner.attach_residence(selection)?;
+        }
         let current = owner.host.advertisement();
         if current.offer_generation != previous_generation {
             crate::durable_host::refresh_offer_generation(

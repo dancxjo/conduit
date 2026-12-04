@@ -11,6 +11,9 @@ use admission_custody::AdmissionUpdate;
 mod archive;
 #[path = "state_execution_custody.rs"]
 mod execution_custody;
+#[path = "state_retention.rs"]
+mod retention;
+use retention::retain_inner;
 #[path = "state_transaction.rs"]
 mod transaction;
 #[path = "state_workset_sources.rs"]
@@ -264,101 +267,6 @@ pub(super) fn retire_admissions(
     admission_custody::retire(root, session, last_execution, manager)
 }
 
-fn retain_inner(
-    root: &Path,
-    biography: &BodyBiographyEvidence,
-    last_execution: Option<&serde_json::Value>,
-    admissions: AdmissionUpdate<'_>,
-    source: SourceUpdate<'_>,
-    todo_selection: Option<&super::super::selected_todo::Selection>,
-    archives: &[BodyBiographyArchiveSegment],
-) -> Result<(), String> {
-    recover(root)?;
-    source.validate_transition(root, biography)?;
-    validate_archive_segments(root, biography, archives)?;
-    source.validate(root, biography)?;
-    if serde_json::to_vec(&last_execution)
-        .map_err(|e| e.to_string())?
-        .len()
-        > 128 * 1024
-    {
-        return Err("owner execution receipt storage bound exhausted".into());
-    }
-    biography
-        .validate()
-        .map_err(|e| format!("invalid biography: {e:?}"))?;
-    let bytes = serde_json::to_vec_pretty(biography).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAXIMUM_STATE / 2 {
-        return Err("owner biography storage bound exhausted".into());
-    }
-    let mut installation = read_installation(&root.join("installation.json"))?;
-    if let Some(selection) = todo_selection {
-        selection.validate()?;
-        let prior = installation
-            .selected_todo_checkpoint
-            .as_ref()
-            .ok_or("owner transaction has no installed Todo selection")?;
-        if prior.root() != selection.root()
-            || prior.content().identity != selection.content().identity
-            || prior.content().version == selection.content().version
-        {
-            return Err("owner transaction changed the wrong Todo residence".into());
-        }
-        installation.selected_todo_checkpoint = Some(selection.clone());
-    }
-    if installation.joined_body_state.is_some()
-        || installation
-            .body_state
-            .as_ref()
-            .is_some_and(|b| b.body_id != biography.body_id.as_str())
-    {
-        return Err("installed Host already belongs to another Body".into());
-    }
-    let directory = root.join("body");
-    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    restrict_directory(&directory)?;
-    installation.body_state = Some(BodyBinding {
-        body_id: biography.body_id.as_str().into(),
-        biography_sha256: digest(&bytes),
-        biography_path: directory.join("biography.json").display().to_string(),
-    });
-    if new_play_started(root, biography)? {
-        execution_custody::require_capacity(
-            root,
-            &installation.host_id,
-            biography.body_id.as_str(),
-            1,
-        )?;
-    }
-    let execution_custody = execution_custody::prepare(
-        root,
-        &installation.host_id,
-        biography.body_id.as_str(),
-        last_execution,
-    )?;
-    let transaction = transaction::View {
-        schema: "conduit.body/owner-transaction@1",
-        biography,
-        installation: &installation,
-        last_execution,
-        execution_custody: Some(&execution_custody),
-        admissions: admissions.manager,
-        admission_custody: admissions.custody.as_ref(),
-        source: source.single(),
-        workset_sources: source.workset(),
-        archives,
-    };
-    if serde_json::to_vec(&transaction)
-        .map_err(|e| e.to_string())?
-        .len() as u64
-        > MAXIMUM_STATE
-    {
-        return Err("owner transaction storage bound exhausted".into());
-    }
-    write_json_atomic(&directory.join("owner-transaction.json"), &transaction)?;
-    recover(root)
-}
-
 fn validate_source(biography: &BodyBiographyEvidence, source: &[u8]) -> Result<(), String> {
     if source.len() > super::MAXIMUM_SOURCE as usize {
         return Err("owner source storage bound exhausted".into());
@@ -488,6 +396,47 @@ fn new_play_started(root: &Path, biography: &BodyBiographyEvidence) -> Result<bo
         .flat_map(|w| &w.plans)
         .filter_map(|p| p.active_play_id.as_ref())
         .any(|play| !old.contains(play)))
+}
+
+/// Publish one reviewed stopped Source/equipment transition in the existing WAL.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn retain_residence_revision(
+    root: &Path,
+    session: &mut BodyLifecycleSession,
+    expected: &BodyBiographyEvidence,
+    sources: &WorksetSources,
+    last_execution: Option<&serde_json::Value>,
+    admissions: Option<&conduit_body::AdmissionManager>,
+    prior: &crate::durable_host::selected_host_configuration::Selection,
+    replacement: &crate::durable_host::selected_host_configuration::Selection,
+) -> Result<(), String> {
+    if session.realization().is_some() {
+        return Err("residence transition has an active realization".into());
+    }
+    let head = session
+        .pending_archives()
+        .last()
+        .map(|segment| segment.digest);
+    retention::retain_selected(
+        root,
+        session.evidence(),
+        last_execution,
+        admissions.into(),
+        SourceUpdate::Revision(sources, expected),
+        None,
+        session.pending_archives(),
+        Some(retention::ResidenceUpdate {
+            expected: prior,
+            replacement,
+        }),
+    )?;
+    if let Some(head) = head {
+        session
+            .acknowledge_archives(head)
+            .map_err(|e| format!("acknowledge residence archives: {e:?}"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

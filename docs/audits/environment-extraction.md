@@ -974,3 +974,39 @@ WASM compilation. These are local deterministic/file/compositor results. They
 do not qualify two genuine producer Hosts, freshness expiry, configured Looks,
 authenticated recorder acceptance/retirement, physical scanout or stable release.
 The ordinary full64 Owner/browser evidence remains a separate recorded gate.
+
+## Explicit installed Owner residence, in development
+
+The existing selected State/JSON residence now has a foreground product consumer.
+`conduit host service configure … --residence-source …` checks the explicit Host
+and workset Source with Make and retains their exact IMAGE. `conduit body own`
+then keeps the original initialized State directory and JSON provider custody
+through ordinary Body planning and execution. Generic ResourceRef/JsonText
+meanings are available to the product checker; their presence grants no storage
+or initialized Back. This finite Linux profile admits one Body-lived optional
+reference State, its selected JSON publication and the reference constructor.
+
+An explicit stopped publication-to-readonly transition preserves the exact State
+identity, Type, initializer, bound and selected State/timer equipment. It prepares
+a genuinely fresh Host Boot and checks the new ordinary Plan before publishing
+selection, complete workset Sources, same-Body biography, archives and prior
+execution custody through the existing Owner journal. Startup's exact Source pin
+remains intact. Configuration recovers a pending journal before validating a
+potentially stale installation binding; the installation's separate 64 KiB
+reader frame is enforced before journal publication.
+
+`cargo xtask prove environment residence-owner` passes six named public CLI
+cases using the actual release-sized executable and synthetic release/admission
+metadata, plus a focused installation-growth refusal test. They cover exact
+publication, occupied-generation preservation, neutral readonly recovery,
+Source/reference/State/root refusals, same-Body recovered Current under new Boots,
+retained execution history and interrupted tuple/Source-inventory replay. Strict
+Conduit binary/test lint and compilation of all test targets pass locally.
+
+The result preserves the kernel's actual terminal/failure/cleanup facts. Its
+owned output-observation stop is distinct from a deadline; a returned storage
+reference is not authenticated producer acceptance. A failed occupied publication
+can leave one unselected candidate while preserving published bytes and State;
+that is not a cleanup-success claim. These are local Linux CPU/file/process
+results, not Candidate, merged-source, accepted-release, general resident-service,
+physical producer or authoritative producer retirement qualification.
