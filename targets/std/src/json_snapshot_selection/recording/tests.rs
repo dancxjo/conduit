@@ -91,6 +91,8 @@ impl Selected {
 
 #[test]
 fn recording_offer_keeps_typed_meaning_and_funds_its_own_backing() {
+    fn assert_send<T: Send>() {}
+    assert_send::<RecordingSnapshotBack>();
     let selected = Selected::prepare();
     let actual = selected.offer().unwrap();
     let kind = conduit_semantic_catalog::environment_recording_publish_kind().unwrap();
