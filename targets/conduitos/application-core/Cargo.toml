@@ -25,3 +25,4 @@ harness = false
 
 [dev-dependencies]
 conduit-planner = { path = "../../../architecture/planner" }
+conduit-conduitos-mask-offer = { path = "../mask-offer" }

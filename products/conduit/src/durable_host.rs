@@ -46,7 +46,7 @@ mod linux_direct_display;
 mod runtime_marker;
 pub(crate) use runtime_marker::refresh_offer_generation;
 #[path = "durable_host/selected_host_configuration.rs"]
-mod selected_host_configuration;
+pub(crate) mod selected_host_configuration;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use selected_host_configuration::environment_recording_history64_host_fixture;
 #[cfg(all(test, target_os = "linux"))]
@@ -128,13 +128,15 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
         HostServiceCommand::Configure {
             configuration,
             image,
+            residence_source,
             clear,
             state_dir,
-        } => selected_host_configuration::configure_with_image(
+        } => selected_host_configuration::configure_with_residence(
             &state_dir,
             configuration.as_deref(),
             clear,
             image.as_deref(),
+            residence_source.as_deref(),
         ),
         HostServiceCommand::Install {
             manifest,

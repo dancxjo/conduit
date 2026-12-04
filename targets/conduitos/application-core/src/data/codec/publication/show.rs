@@ -1,4 +1,5 @@
 //! Lossless private carriers; the complete ordinary Plan is never mirrored.
+use super::super::finite_cbor::OrdinalPlan;
 use conduit_core::{Plan, PlanId, PlotIdentity};
 use conduit_face::{FaceContentId, MaskPlot, MaskShow, MaskShowId, PlannedMaskPlot, Show};
 use serde::{Deserialize, Serialize};
@@ -6,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 struct PlannedRef<'a> {
     mask: &'a MaskPlot,
-    plan: &'a Plan,
+    plan: OrdinalPlan<'a>,
 }
 #[derive(Serialize)]
 pub(super) struct ShowRef<'a> {
@@ -30,7 +31,7 @@ impl<'a> From<&'a MaskShow> for ShowRef<'a> {
             face_revision: value.face_revision,
             planned_mask: PlannedRef {
                 mask: &value.planned_mask.mask,
-                plan: &value.planned_mask.plan,
+                plan: OrdinalPlan(&value.planned_mask.plan),
             },
             show: &value.show,
         }

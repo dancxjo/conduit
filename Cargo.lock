@@ -1638,6 +1638,7 @@ dependencies = [
  "conduit-workspace-make",
  "conduitos",
  "getrandom 0.3.4",
+ "libc",
  "patchbay-application",
  "patchbay-hosted",
  "patchbay-svg-mask",
@@ -3169,6 +3170,7 @@ version = "0.1.0"
 dependencies = [
  "ciborium",
  "conduit-body",
+ "conduit-conduitos-mask-offer",
  "conduit-core",
  "conduit-face",
  "conduit-human",
