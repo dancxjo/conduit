@@ -62,7 +62,20 @@ impl<'de> Decoder<'de> {
         if major != 3 {
             return Err(Error);
         }
+        #[cfg(test)]
+        super::text_work::text(n);
         core::str::from_utf8(self.take(usize::try_from(n).map_err(|_| Error)?)?).map_err(|_| Error)
+    }
+    // Field/variant ordinals are unsigned identifiers, not arbitrary numeric
+    // values. Share header work instead of instantiating the full signed/u128
+    // numeric visitor for every ordinary model's field identifier.
+    #[inline(never)]
+    fn identifier_unsigned(&mut self) -> Result<u64, Error> {
+        let (major, value, _) = self.header()?;
+        if major != 0 {
+            return Err(Error);
+        }
+        Ok(value)
     }
     fn integer<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value, Error> {
         let (major, n, _) = self.header()?;
@@ -262,7 +275,16 @@ impl<'de> de::Deserializer<'de> for &mut Decoder<'de> {
         deserialize_u64,
         deserialize_u128
     );
-    strings!(deserialize_str, deserialize_string, deserialize_identifier);
+    strings!(deserialize_str, deserialize_string);
+    fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if self.peek()? >> 5 == 0 {
+            visitor.visit_u64(self.identifier_unsigned()?)
+        } else {
+            #[cfg(test)]
+            super::text_work::identifier();
+            visitor.visit_borrowed_str(self.text()?)
+        }
+    }
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         match self.take(1)?[0] {
             0xf4 => visitor.visit_bool(false),

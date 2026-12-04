@@ -6,6 +6,8 @@ use conduit_face::{FaceBasis, FaceRole, FaceSubject, MaskShow};
 #[rustfmt::skip]
 #[path = "../../../../../../../semantics/face/tests/common/mod.rs"]
 mod mask_fixture;
+#[path = "tests/ordinal_plan.rs"]
+mod ordinal_plan;
 
 fn fixture() -> Command {
     let body = serde_json::from_str("\"body/publication-codec\"").unwrap();
@@ -93,15 +95,17 @@ fn complete_plan_round_trip_preserves_public_json_and_canonical_validation() {
 #[test]
 fn old_private_publication_refuses_and_other_command_bytes_stay_exact() {
     let command = fixture();
-    let mut old_version = encode_command(&command).unwrap();
-    assert!(old_version.starts_with(MAGIC));
-    old_version[MAGIC.len() - 1] = 1;
-    assert!(
-        Workspace::new()
-            .unwrap()
-            .decode_command(&old_version)
-            .is_err()
-    );
+    for version in [1, 2] {
+        let mut old_version = encode_command(&command).unwrap();
+        assert!(old_version.starts_with(MAGIC));
+        old_version[MAGIC.len() - 1] = version;
+        assert!(
+            Workspace::new()
+                .unwrap()
+                .decode_command(&old_version)
+                .is_err()
+        );
+    }
     let legacy = super::super::encode_with(&command, transport_codec::encode_to_slice).unwrap();
     assert!(Workspace::new().unwrap().decode_command(&legacy).is_err());
     let input = encode_command(&Command::PatchbayConsume {
@@ -166,8 +170,6 @@ fn malformed_prefix_duplicate_fields_and_trailing_values_refuse() {
     ciborium::ser::into_writer(&value, &mut duplicate).unwrap();
     assert_eq!(super::preflight(&duplicate), Ok(()));
     assert!(super::decode_preflighted(&duplicate).is_err());
-    let result: Result<Owned, _> = ciborium::de::from_reader(&duplicate[MAGIC.len()..]);
-    assert!(alloc::format!("{:?}", result.err().unwrap()).contains("duplicate field"));
 }
 
 #[test]
