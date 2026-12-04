@@ -1685,12 +1685,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 credential,
             })
             .unwrap_or_else(|code| refused(&code)),
-        request @ (Request::BodyMemberCarrierReceiver { .. }
-        | Request::BodyMemberCarrierBegin { .. }
-        | Request::BodyMemberCarrierComplete { .. }
-        | Request::BodyMemberCarrierRetire { .. }) => {
-            member_carrier_dispatch::handle(request, runtime)
-        }
+        request if request.is_member_carrier() => member_carrier_dispatch::handle(request, runtime),
         Request::BodyMemberLeave {
             protocol,
             credential,

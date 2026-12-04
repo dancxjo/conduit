@@ -381,6 +381,16 @@ pub(super) enum Request {
 }
 
 impl Request {
+    pub(super) fn is_member_carrier(&self) -> bool {
+        matches!(
+            self,
+            Request::BodyMemberCarrierReceiver { .. }
+                | Request::BodyMemberCarrierBegin { .. }
+                | Request::BodyMemberCarrierComplete { .. }
+                | Request::BodyMemberCarrierRetire { .. }
+        )
+    }
+
     pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
         match self {
             #[cfg(target_os = "linux")]
