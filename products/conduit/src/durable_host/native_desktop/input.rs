@@ -1,0 +1,200 @@
+//! Every genuine normalized occurrence retains its original ordering and edge.
+use super::*;
+use conduit_semantic_catalog::NormalizedPointerSample;
+#[derive(Default)]
+pub(super) struct PointerHistory {
+    pub(super) pressed: bool,
+    sequence: Option<u64>,
+}
+impl PointerHistory {
+    pub(super) fn observe(&mut self, sample: &NormalizedPointerSample) -> Result<bool, String> {
+        if !(0..=1_000_000).contains(&sample.position_x)
+            || !(0..=1_000_000).contains(&sample.position_y)
+            || sample.dropped != 0
+            || sample.coalesced != 0
+            || sample.queue_capacity != 1
+            || self
+                .sequence
+                .is_some_and(|previous| sample.sequence <= previous)
+        {
+            return Err("native pointer bounds or ordered transition custody lost".into());
+        }
+        let press = sample.primary_pressed && !self.pressed;
+        self.pressed = sample.primary_pressed;
+        self.sequence = Some(sample.sequence);
+        Ok(press)
+    }
+}
+impl NativeDesktop {
+    pub(super) fn input(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+        event: NativeInput,
+    ) -> Result<(), String> {
+        let press = if let NativeInput::Pointer(sample) = &event {
+            self.history.observe(sample)?
+        } else {
+            false
+        };
+        if self.input_fence || !self.available {
+            if !self.fence_reported && (press || matches!(event, NativeInput::Key(_))) {
+                eprintln!("native input refused: queued without its acknowledged current Show");
+                self.fence_reported = true;
+            }
+            return Ok(());
+        }
+        let held = defer_held_feedback(&event, press);
+        if !held {
+            self.flush(runtime, output)?;
+        }
+        let sequence = self
+            .input_sequence
+            .checked_add(1)
+            .ok_or("native input sequence exhausted")?;
+        self.input_sequence = sequence;
+        let model = self.model.as_ref().ok_or("native model absent")?;
+        let shown = model.get().shown.as_ref().ok_or("native Show absent")?;
+        self.carrier
+            .as_ref()
+            .ok_or("native carrier absent")?
+            .get()
+            .check_show(shown)?;
+        let submitted =
+            runtime
+                .presentation_host_mut()?
+                .with_selected_native_mask(output, |session| {
+                    if session.show() != Some(shown) {
+                        return Err("native input Show differs from owner acknowledgement".into());
+                    }
+                    let result = match event {
+                        NativeInput::Pointer(sample) => {
+                            let scene = session.scene().ok_or("native Scene absent")?;
+                            let bounds = scene.bounds();
+                            let x = (sample.position_x as u64
+                                * u64::from(bounds.width.saturating_sub(1))
+                                / 1_000_000) as u32;
+                            let y = (sample.position_y as u64
+                                * u64::from(bounds.height.saturating_sub(1))
+                                / 1_000_000) as u32;
+                            session.pointer_sample(x, y, sample.primary_pressed, press, sequence)
+                        }
+                        NativeInput::Key(key) => session.key(key, sequence),
+                        _ => return Ok(None),
+                    };
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(
+                            error @ conduitos::native_face_mask::NativeFaceMaskError::Scene(
+                                conduitos::native_face_scene::FaceSceneError::IncompleteInput
+                                | conduitos::native_face_scene::FaceSceneError::InputBound
+                                | conduitos::native_face_scene::FaceSceneError::UnavailableAction
+                                | conduitos::native_face_scene::FaceSceneError::UnsupportedInput,
+                            ),
+                        ) => {
+                            let conduitos::native_face_mask::NativeFaceMaskError::Scene(reason) =
+                                error
+                            else {
+                                unreachable!()
+                            };
+                            if !session
+                                .present_local_refusal(reason)
+                                .map_err(|error| error.as_str().to_string())?
+                            {
+                                return Err(error.as_str().to_string());
+                            }
+                            session
+                                .flush()
+                                .map_err(|error| error.as_str().to_string())?;
+                            return Ok(None);
+                        }
+                        Err(error) => return Err(error.as_str().to_string()),
+                    };
+                    match result {
+                        FaceSceneInput::Submitted { interaction, .. } => {
+                            session
+                                .flush()
+                                .map_err(|error| error.as_str().to_string())?;
+                            session
+                                .submit(*interaction)
+                                .map(Some)
+                                .map_err(|error| error.as_str().to_string())
+                        }
+                        _ => {
+                            if !held {
+                                session
+                                    .flush()
+                                    .map_err(|error| error.as_str().to_string())?;
+                            }
+                            Ok(None)
+                        }
+                    }
+                })?;
+        if let Some(correlation) = submitted {
+            self.available = false;
+            let result = self
+                .carrier
+                .as_mut()
+                .ok_or("native carrier absent")?
+                .with_mut(|carrier| carrier.action(shown, correlation.interaction));
+            // The completed occurrence is consumed even when outcome is unknown.
+            if let Err(error) = result {
+                eprintln!("native action refused or uncertain; no replay:{error:.160}");
+            }
+            self.next_refresh = Instant::now();
+            if let Err(error) = self.refresh(runtime, output) {
+                self.retire_for_reconnect(runtime, output)?;
+                eprintln!("native desktop action refresh refused:{error:.160}");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn defer_held_feedback(event: &NativeInput, press: bool) -> bool {
+    matches!(event,NativeInput::Pointer(sample) if sample.primary_pressed && !press)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(sequence: u64, pressed: bool) -> NormalizedPointerSample {
+        NormalizedPointerSample {
+            position_x: 500_000,
+            position_y: 500_000,
+            delta_x: 0,
+            delta_y: 0,
+            primary_pressed: pressed,
+            coalesced: 0,
+            dropped: 0,
+            queue_capacity: 1,
+            sequence,
+        }
+    }
+    #[test]
+    fn every_sample_checks_custody_and_only_held_feedback_defers() {
+        let mut history = PointerHistory::default();
+        let mut trace = Vec::new();
+        for (sequence, pressed) in [(1, true), (2, true), (3, true), (4, false)] {
+            let sample = sample(sequence, pressed);
+            let press = history.observe(&sample).unwrap();
+            trace.push((
+                press,
+                defer_held_feedback(&NativeInput::Pointer(sample), press),
+            ));
+        }
+        assert_eq!(
+            trace,
+            [(true, false), (false, true), (false, true), (false, false)]
+        );
+        assert!(!history.pressed);
+        assert!(history.observe(&sample(4, true)).is_err());
+        for (dropped, coalesced, capacity) in [(1, 0, 1), (0, 1, 1), (0, 0, 2)] {
+            let mut sample = sample(5, true);
+            sample.dropped = dropped;
+            sample.coalesced = coalesced;
+            sample.queue_capacity = capacity;
+            assert!(history.observe(&sample).is_err());
+            assert!(!history.pressed);
+        }
+    }
+}

@@ -27,6 +27,8 @@ mod lifecycle_evidence;
 
 #[path = "native_face_mask/input.rs"]
 mod input;
+#[cfg(not(target_os = "none"))]
+pub(crate) use input::refusal_notice;
 #[path = "native_face_mask/reading_presentation.rs"]
 mod reading_presentation;
 #[path = "native_face_mask/scanout.rs"]

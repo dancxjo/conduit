@@ -293,7 +293,7 @@ impl NativeFaceMask {
     }
 }
 
-fn refusal_notice(error: FaceSceneError) -> Option<&'static str> {
+pub(crate) fn refusal_notice(error: FaceSceneError) -> Option<&'static str> {
     match error {
         FaceSceneError::StaleFace => Some("Stale: refresh"),
         FaceSceneError::UnknownControl => Some("Refresh"),

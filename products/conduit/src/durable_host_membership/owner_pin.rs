@@ -1,28 +1,28 @@
-//! Read only the independently selected existing member-contact owner pin.
-//! No resolution, transport, installation, key creation or membership mutation.
+//! Independently selected contact scope and explicit pinned-listener preparation.
+//! Contact metadata never authenticates membership or grants execution authority.
 use super::*;
 use conduit_body::{FederationPeer, RendezvousAuthentication};
 use std::net::SocketAddr;
 const SCHEMA: &str = "conduit.body/member-contact@1";
-const MAXIMUM_CONTACT_BYTES: u64 = 16 * 1024;
+pub(in crate::durable_host) const MAXIMUM_CONTACT_BYTES: u64 = 16 * 1024;
 const CONTACT_PATH: &str = "body/member-contact.json";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MemberContact {
-    schema: String,
-    body_id: conduit_body::BodyId,
-    part_id: conduit_body::PartId,
-    host_id: conduit_core::HostId,
-    owner: FederationPeer,
-    reachability: String,
-    authentication: RendezvousAuthentication,
-    reconnect_after_millis: u64,
-    attempt_timeout_millis: u32,
-    maximum_attempts: u8,
+pub(in crate::durable_host) struct MemberContact {
+    pub schema: String,
+    pub body_id: conduit_body::BodyId,
+    pub part_id: conduit_body::PartId,
+    pub host_id: conduit_core::HostId,
+    pub owner: FederationPeer,
+    pub reachability: String,
+    pub authentication: RendezvousAuthentication,
+    pub reconnect_after_millis: u64,
+    pub attempt_timeout_millis: u32,
+    pub maximum_attempts: u8,
 }
 
 impl MemberContact {
-    fn address(&self) -> Result<SocketAddr, String> {
+    pub(in crate::durable_host) fn address(&self) -> Result<SocketAddr, String> {
         let address: SocketAddr = self
             .reachability
             .strip_prefix("wss://")
@@ -34,7 +34,10 @@ impl MemberContact {
         Ok(address)
     }
 
-    fn validate(&self, credential: &MembershipCredential) -> Result<(), String> {
+    pub(in crate::durable_host) fn validate(
+        &self,
+        credential: &MembershipCredential,
+    ) -> Result<(), String> {
         self.address()?;
         if self.reachability.len() > 256
             || self.schema != SCHEMA
@@ -63,6 +66,10 @@ impl MemberContact {
 }
 
 pub(in crate::durable_host) fn selected_owner(state: &Path) -> Result<FederationPeer, String> {
+    Ok(selected_contact(state)?.owner)
+}
+
+pub(in crate::durable_host) fn selected_contact(state: &Path) -> Result<MemberContact, String> {
     let path = state.join(CONTACT_PATH);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_file() => (),
@@ -75,7 +82,7 @@ pub(in crate::durable_host) fn selected_owner(state: &Path) -> Result<Federation
     let installation = read_installation(&state.join("installation.json"))?;
     let credential = super::load_joined_credential(state, &installation)?;
     contact.validate(&credential)?;
-    Ok(contact.owner)
+    Ok(contact)
 }
 pub(in crate::durable_host) fn install_member_contact(
     state: &Path,
@@ -115,11 +122,11 @@ fn server_identity(url: &str) -> Result<String, String> {
     Ok(identity.into())
 }
 
-/// Explicit finite export: the listener proves its selected address/certificate,
-/// then closes. The public descriptor does not promise a continuing service.
+/// Bind only after the selected retained member and explicit network inputs
+/// have been checked. The returned contact is public metadata, not admission.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
-pub(in crate::durable_host) fn export_member_contact(
+pub(in crate::durable_host) fn prepare_member_contact(
     state: &Path,
     credential_path: &Path,
     bind: SocketAddr,
@@ -127,8 +134,18 @@ pub(in crate::durable_host) fn export_member_contact(
     certificate: &Path,
     private_key: &Path,
     authorize: bool,
-) -> Result<(), String> {
-    use std::io::Write;
+    maximum_frame_bytes: u32,
+) -> Result<
+    (
+        MemberContact,
+        MembershipCredential,
+        conduit_std_host::secure_websocket::SecureWebSocketListener,
+    ),
+    String,
+> {
+    if maximum_frame_bytes == 0 || u64::from(maximum_frame_bytes) > MAXIMUM_BODY_ADMISSION_BYTES {
+        return Err("member contact frame bound is invalid".into());
+    }
     if !authorize {
         return Err("exporting a member contact requires --authorize-route".into());
     }
@@ -161,7 +178,7 @@ pub(in crate::durable_host) fn export_member_contact(
         bind,
         certificate,
         private_key,
-        16 * 1024,
+        maximum_frame_bytes,
         true,
     )
     .map_err(|_| "member contact export TLS bind failed")?;
@@ -188,6 +205,33 @@ pub(in crate::durable_host) fn export_member_contact(
         maximum_attempts: 2,
     };
     contact.validate(&selected)?;
+    Ok((contact, selected, listener))
+}
+
+/// Explicit finite export: the listener proves its selected address/certificate,
+/// then closes. The public descriptor does not promise a continuing service.
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+pub(in crate::durable_host) fn export_member_contact(
+    state: &Path,
+    credential_path: &Path,
+    bind: SocketAddr,
+    public_url: &str,
+    certificate: &Path,
+    private_key: &Path,
+    authorize: bool,
+) -> Result<(), String> {
+    use std::io::Write;
+    let (contact, _, listener) = prepare_member_contact(
+        state,
+        credential_path,
+        bind,
+        public_url,
+        certificate,
+        private_key,
+        authorize,
+        MAXIMUM_CONTACT_BYTES as u32,
+    )?;
     let bytes = serde_json::to_vec(&contact).map_err(|_| "member contact encoding failed")?;
     if bytes.len() as u64 > MAXIMUM_CONTACT_BYTES {
         return Err("member contact exceeds its finite bound".into());

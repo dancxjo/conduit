@@ -15,6 +15,10 @@ use crate::display::{
     typography::{TextLayout, Typography},
 };
 
+#[path = "native_face_scene/memory.rs"]
+mod memory;
+pub use memory::{NativeSceneMemory, NativeSceneMemoryRefusal};
+
 #[path = "native_face_scene/boolean_choice.rs"]
 mod boolean_choice;
 #[path = "native_face_scene/continuation.rs"]

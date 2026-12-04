@@ -72,8 +72,13 @@ impl SelectedNativeMaskBase {
             .map(|images| images::NativeMaskImages::initialize(host, &entry, images))
             .transpose()?;
         Ok(Self {
-            _kernel: kernel,
-            _raster: raster,
+            kernel: Some(kernel),
+            raster: Some(raster),
+            owner: None,
+            failed: false,
+            reservation: None,
+            preparation_heap: None,
+            admission_heap: None,
             input,
             images,
             _provider: provider,

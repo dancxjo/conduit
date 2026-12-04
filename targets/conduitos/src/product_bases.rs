@@ -14,6 +14,12 @@ pub use crate::native_mask_play::{
     UnboundNativeMaskStorage,
 };
 
+#[cfg(all(feature = "native-compositor-core", not(target_os = "none")))]
+#[path = "prepared_native_mask.rs"]
+mod prepared_native_mask;
+#[cfg(all(feature = "native-compositor-core", not(target_os = "none")))]
+pub use prepared_native_mask::{NoNativeMaskImages, PreparedNativeMask, PreparedNativeMaskImages};
+
 pub use crate::native_surface_provider::{
     InitializedNativeOutput, NativeSurfaceProvider, SurfaceProviderError,
 };

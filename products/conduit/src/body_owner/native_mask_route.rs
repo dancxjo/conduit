@@ -232,7 +232,7 @@ impl Owner {
                 interaction_line,
             )?
         } else {
-            conduit_conduitos_mask_offer::prepare_advertised_native_stage_from_offer(
+            profile::prepare_native_stage(
                 native_offer,
                 component_selection.map(|(look, recipe)| (look.into(), recipe)),
             )

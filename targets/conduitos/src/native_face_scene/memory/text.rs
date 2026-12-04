@@ -1,0 +1,192 @@
+//! Flat document wording census; all sizes are UTF-8 byte upper bounds.
+use super::*;
+use conduit_face::FaceActionAvailability;
+
+pub(super) struct Census {
+    pub clauses: usize,
+    pub detail_bytes: usize,
+    pub primary_items: usize,
+    pub primary_bytes: usize,
+    pub format_scratch: usize,
+}
+fn name(face: &Face, id: &str) -> Result<usize> {
+    face.subjects
+        .iter()
+        .find(|s| s.identity == id)
+        .map(|s| s.name.len())
+        .ok_or(NativeSceneMemoryRefusal::Unsupported)
+}
+pub(super) fn census(face: &Face) -> Result<Census> {
+    let clauses = sum([
+        face.subjects.len(),
+        face.relationships.len(),
+        face.properties.len(),
+        face.text.len(),
+        face.actions.len(),
+        face.disclosures.len(),
+        face.temporal_references.len(),
+        face.temporal_facts.len(),
+    ])?;
+    if clauses > conduit_face::MAX_FACE_UTTERANCE_CLAUSES {
+        return Err(NativeSceneMemoryRefusal::Unsupported);
+    }
+    let mut detail = 0;
+    let mut primary = 0;
+    let mut largest_value = 0;
+    let mut largest_role = 0;
+    for s in &face.subjects {
+        let role = match &s.role {
+            FaceRole::Semantic(k) => add("Role ".len(), k.as_str().len())?,
+            _ => "Manifestation".len(),
+        };
+        largest_role = largest_role.max(role);
+        detail = add(detail, sum([role, s.name.len(), ": .".len()])?)?;
+        primary = add(primary, add(s.name.len(), "Incomplete · ".len())?)?;
+    }
+    for r in &face.relationships {
+        let kind = match &r.kind {
+            conduit_face::FaceRelationshipKind::Semantic(k) => k.as_str().len(),
+            _ => 0,
+        };
+        detail = add(
+            detail,
+            sum([
+                name(face, &r.source)?,
+                name(face, &r.target)?,
+                kind,
+                " has relationship  to .".len(),
+            ])?,
+        )?;
+    }
+    let mut typed = 0;
+    // A quantity decimal has at most39 coefficient digits,256 inserted zeros,
+    // sign/decimal framing, and a128-byte Unit symbol. Other typed wording is
+    // the bounded Kind identity plus a decimal byte count and literal suffix.
+    let quantity = 40 + 256 + 2 + conduit_core::DEFINITION_NAME_BYTES + 1;
+    for p in &face.properties {
+        let value = match &p.value {
+            FacePropertyValue::Identity(s) => add("identity ".len(), s.len())?,
+            FacePropertyValue::BaseImplementationId(s) => {
+                add("base implementation ".len(), s.as_str().len())?
+            }
+            FacePropertyValue::Text(s) => add(mul(s.len(), 6)?, "text \"\"".len())?,
+            FacePropertyValue::Count(_) => 20 + "count ".len(),
+            FacePropertyValue::Signed(_) => 20 + "signed value ".len(),
+            FacePropertyValue::Flag(_) => "flag false".len(),
+            FacePropertyValue::Content(_) => {
+                2 * conduit_core::MAXIMUM_RESOURCE_REFERENCE_IDENTITY_BYTES
+                    + 2 * 20
+                    + "bounded content of profile , access class ,  bytes, and  items".len()
+            }
+            FacePropertyValue::TypedValue { contract, .. } => {
+                typed += 1;
+                let value = quantity
+                    .max(contract.value_kind.as_str().len() + 20 + ":  canonical bytes".len());
+                primary = add(primary, sum([p.name.len(), value, ": ".len()])?)?;
+                value
+            }
+            FacePropertyValue::ValueContract(_) => {
+                return Err(NativeSceneMemoryRefusal::Unsupported);
+            }
+        };
+        largest_value = largest_value.max(value);
+        detail = add(
+            detail,
+            sum([
+                name(face, &p.subject)?,
+                p.name.len(),
+                value,
+                " has property : .".len(),
+            ])?,
+        )?;
+    }
+    for t in &face.text {
+        detail = add(detail, t.text.len())?;
+        primary = add(primary, t.text.len())?;
+    }
+    for d in &face.disclosures {
+        detail = add(
+            detail,
+            add(name(face, &d.subject)?, "Exact provenance: .".len())?,
+        )?;
+    }
+    for a in &face.actions {
+        let availability = match &a.availability {
+            FaceActionAvailability::Available => 0,
+            FaceActionAvailability::Unavailable {
+                reason_code,
+                explanation,
+            }
+            | FaceActionAvailability::Refused {
+                reason_code,
+                explanation,
+            } => add(reason_code.len(), explanation.len())?,
+        };
+        detail = add(
+            detail,
+            sum([
+                a.name.len(),
+                name(face, &a.target)?,
+                availability,
+                "Unavailable action: , for . Reason : ".len(),
+            ])?,
+        )?;
+        primary = add(
+            primary,
+            sum([
+                a.name.len(),
+                availability,
+                " · View only on this host · Unavailable:  ()".len(),
+            ])?,
+        )?;
+    }
+    for reference in &face.temporal_references {
+        detail=add(detail,sum([reference.identity.len(),reference.instant.clock_basis.as_str().len(),
+            3*40,"Time reference  is tick  on  at InternationalAtomic scale, resolution  ticks, uncertainty  ticks.".len()])?)?;
+    }
+    for fact in &face.temporal_facts {
+        detail = add(
+            detail,
+            sum([
+                name(face, &fact.subject)?,
+                fact.source.clock_basis.as_str().len(),
+                fact.reference.len(),
+                fact.sign_id.as_ref().map_or(0, |s| s.as_str().len()),
+                3 * 40,
+                " was observed at tick  on . Between  and  ticks before relative to ; Sign .".len(),
+            ])?,
+        )?;
+    }
+    let primary_items = sum([
+        face.subjects.len(),
+        face.text.len(),
+        mul(typed, 2)?,
+        face.actions.len(),
+    ])?;
+    // At Info subjects the typed value and its label are two separate items.
+    // Their sum is no larger than the combined label/value bound above.
+    if detail > layout::MAX_DOCUMENT_BYTES || primary > layout::MAX_DOCUMENT_BYTES {
+        return Err(NativeSceneMemoryRefusal::Unsupported);
+    }
+    let format_scratch = sum([
+        string_capacity(largest_role, 1)?,
+        string_capacity(largest_value, 1)?,
+        // Quantity's digits, optional zero run, expanded decimal and Unit string.
+        string_capacity(40, 1)?,
+        256,
+        string_capacity(40 + 256 + 2, 1)?,
+        string_capacity(conduit_core::DEFINITION_NAME_BYTES, 1)?,
+        // Temporal relation and optional Sign suffix coexist with final wording.
+        string_capacity(2 * 40 + "Between  and  ticks before".len(), 1)?,
+        string_capacity(conduit_face::MAX_FACE_ID_BYTES + "; Sign ".len(), 1)?,
+        // Stable sort compares two newly formatted relationship-kind keys.
+        2 * (2 * conduit_face::MAX_FACE_ID_BYTES + 8),
+    ])?;
+    Ok(Census {
+        clauses,
+        detail_bytes: detail,
+        primary_items,
+        primary_bytes: primary,
+        format_scratch,
+    })
+}
