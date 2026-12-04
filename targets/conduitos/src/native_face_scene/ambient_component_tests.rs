@@ -475,7 +475,7 @@ fn short_tile_keeps_clock_content_together_or_refuses_geometry() {
     }
 }
 
-fn picture_fixture() -> Face {
+pub(super) fn picture_fixture() -> Face {
     use conduit_core::{Quantity, TEMPERATURE_INFO_ID, Unit};
     let mut face = fixture();
     let value = Quantity::from_decimal(8400, -3, Unit::Celsius)
@@ -589,7 +589,7 @@ fn picture_frame_draws_photo_and_local_weather_and_preserves_every_reader_page()
         Some(Unit::Fahrenheit),
     )
     .unwrap();
-    assert!(scene.picture_page().unwrap().is_none());
+    assert!(scene.picture_page_at_page(scene.page()).unwrap().is_none());
     assert_eq!(scene.face(), &malformed);
 }
 
@@ -665,7 +665,7 @@ fn picture_clock_continues_with_stale_or_missing_weather() {
                 Some(Unit::Celsius),
             )
             .unwrap();
-            let frame = scene.picture_page().unwrap().unwrap();
+            let frame = scene.picture_page_at_page(scene.page()).unwrap().unwrap();
             let commands = frame.scene.commands();
             assert!(
                 commands.iter().any(|c| c.payload() == weather_line),

@@ -266,6 +266,77 @@ impl NativeCompositor {
                 images.ok_or(DisplayError::ImageUnsupported)?.resolve(key)?;
             }
         }
+        self.raster_surface_with(
+            face,
+            manifestation,
+            surface_id,
+            display_base_id,
+            Some(scene),
+            mode,
+            |buffer, previous, expression, look| {
+                #[cfg(feature = "native-compositor-core")]
+                let typography = super::paint::visual_look_typography(expression, look)?;
+                #[cfg(feature = "native-compositor-core")]
+                let display = {
+                    let format = buffer.format();
+                    super::raster_reuse::raster(buffer, scene, previous, |buffer, replay| {
+                        if let Some(images) = images {
+                            crate::display::typography::render_scene_selected_with_images(
+                                buffer,
+                                replay,
+                                |_, command| command.text_role().into(),
+                                expression.map_or(100, |value| value.expression.text_scale_percent),
+                                typography,
+                                |role| {
+                                    super::paint::visual_look_paint(format, role, expression, look)
+                                },
+                                images,
+                            )
+                        } else {
+                            crate::display::typography::render_scene_selected(
+                                buffer,
+                                replay,
+                                |_, command| command.text_role().into(),
+                                expression.map_or(100, |value| value.expression.text_scale_percent),
+                                typography,
+                                |role| {
+                                    super::paint::visual_look_paint(format, role, expression, look)
+                                },
+                            )
+                        }
+                    })?
+                };
+                #[cfg(not(feature = "native-compositor-core"))]
+                let display =
+                    super::raster_reuse::raster(buffer, scene, previous, |buffer, replay| {
+                        match images {
+                            Some(images) => {
+                                crate::display::render_scene_with_images(buffer, replay, images)
+                            }
+                            None => render_scene(buffer, replay),
+                        }
+                    })?;
+                Ok(display)
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn raster_surface_with(
+        &mut self,
+        face: &Face,
+        manifestation: &Manifestation,
+        surface_id: &str,
+        display_base_id: &HostBaseId,
+        scene: Option<&GraphicsScene>,
+        mode: RasterMode,
+        render: impl FnOnce(
+            &mut SurfaceBuffer,
+            Option<&GraphicsScene>,
+            Option<&conduit_face::AdmittedVisualExpression>,
+            Option<&conduit_face::LookInfo>,
+        ) -> Result<crate::display::DisplayReceipt, NativeCompositorError>,
+    ) -> Result<&CompositionReceipt, NativeCompositorError> {
         let surface = self
             .surfaces
             .iter_mut()
@@ -286,11 +357,6 @@ impl NativeCompositor {
                 return Err(NativeCompositorError::StaleSurfaceRevision);
             }
         }
-        #[cfg(feature = "native-compositor-core")]
-        let typography = super::paint::visual_look_typography(
-            surface.visual_expression.as_ref(),
-            surface.visual_look.as_ref(),
-        )?;
         // A failed raster update must not leave the old revision routable.
         let previous = surface.raster_scene.take().filter(|_| {
             surface.receipt.as_ref().is_some_and(|receipt| {
@@ -298,50 +364,18 @@ impl NativeCompositor {
                     && receipt.visual_look == surface.visual_look
             })
         });
-        let cacheable = super::raster_reuse::canonical(scene);
+        let cacheable = scene.is_some_and(super::raster_reuse::canonical);
         let previous = previous.as_ref().filter(|_| cacheable);
         surface.receipt = None;
         surface.input_ready = false;
         self.scanout_pixels = [0; MAX_COMPOSITOR_SURFACES];
-        #[cfg(feature = "native-compositor-core")]
-        let display = {
-            let format = surface.buffer.format();
-            let expression = surface.visual_expression.as_ref();
-            let look = surface.visual_look.as_ref();
-            super::raster_reuse::raster(&mut surface.buffer, scene, previous, |buffer, replay| {
-                if let Some(images) = images {
-                    crate::display::typography::render_scene_selected_with_images(
-                        buffer,
-                        replay,
-                        |_, command| command.text_role().into(),
-                        expression.map_or(100, |value| value.expression.text_scale_percent),
-                        typography,
-                        |role| super::paint::visual_look_paint(format, role, expression, look),
-                        images,
-                    )
-                } else {
-                    crate::display::typography::render_scene_selected(
-                        buffer,
-                        replay,
-                        |_, command| command.text_role().into(),
-                        expression.map_or(100, |value| value.expression.text_scale_percent),
-                        typography,
-                        |role| super::paint::visual_look_paint(format, role, expression, look),
-                    )
-                }
-            })?
-        };
-        #[cfg(not(feature = "native-compositor-core"))]
-        let display =
-            super::raster_reuse::raster(&mut surface.buffer, scene, previous, |buffer, replay| {
-                match images {
-                    Some(images) => {
-                        crate::display::render_scene_with_images(buffer, replay, images)
-                    }
-                    None => render_scene(buffer, replay),
-                }
-            })?;
-        surface.raster_scene = cacheable.then_some(*scene);
+        let display = render(
+            &mut surface.buffer,
+            previous,
+            surface.visual_expression.as_ref(),
+            surface.visual_look.as_ref(),
+        )?;
+        surface.raster_scene = scene.filter(|_| cacheable).copied();
         surface.binding = Some(SurfaceBinding {
             manifestation_id: manifestation.manifestation_id.clone(),
             plan_id: manifestation.plan_id.clone(),
@@ -437,3 +471,6 @@ mod metric_consumer_tests;
 #[cfg(all(test, feature = "native-compositor-core"))]
 #[path = "surface_update/image_tests.rs"]
 mod image_tests;
+
+#[path = "surface_update/page_repaint.rs"]
+mod page_repaint;

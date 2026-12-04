@@ -107,6 +107,19 @@ pub struct CheckedFace {
 }
 
 impl CheckedFace {
+    /// Validate an existing owned revision once, retaining its immutable owners.
+    /// This establishes content provenance, never interaction authority.
+    pub fn validate_existing(face: Face) -> Result<Self, FaceError> {
+        face.validate()?;
+        Ok(Self { face })
+    }
+
+    /// Validate every Show field against this still-immutable checked revision.
+    /// Only repeated validation of the Face content itself is omitted.
+    pub fn validate_show(&self, show: &crate::MaskShow) -> Result<(), crate::MaskShowError> {
+        show.validate_validated(&crate::mask_show::ValidatedFace::from_constructed(self))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_semantics(
         revision: u64,

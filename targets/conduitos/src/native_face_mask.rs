@@ -27,6 +27,8 @@ mod lifecycle_evidence;
 
 #[path = "native_face_mask/input.rs"]
 mod input;
+#[path = "native_face_mask/reading_presentation.rs"]
+mod reading_presentation;
 #[path = "native_face_mask/scanout.rs"]
 mod scanout;
 
@@ -123,6 +125,7 @@ pub struct NativeFaceMask {
     visual_constraints: conduit_face::VisualUserConstraints,
     component_fallback: Option<String>,
     encounter_pending: bool,
+    reading_settle_enabled: bool,
 }
 
 #[path = "native_face_mask/configured.rs"]
@@ -319,6 +322,12 @@ impl NativeFaceMask {
             scene.disable_local_input();
         }
         scene.set_local_creche_preferences(self.local_creche_preferences);
+        let allow_settle = self.reading_settle_enabled
+            && !self.visual_constraints.reduced_motion
+            && self.visual_look.as_ref().is_none_or(|look| {
+                look.admitted().visual.expression.motion != conduit_face::VisualMotion::None
+            });
+        scene.set_reading_settle_enabled(allow_settle);
         self.restore_pending_encounter(&mut scene)?;
         let frame = scene.frame().map_err(NativeFaceMaskError::Scene)?;
         let front_subject = if let Some(subject) = plot_owner_subject {
@@ -415,35 +424,6 @@ impl NativeFaceMask {
         self.interaction_admitted = interaction_admitted;
         Ok(composition)
     }
-
-    fn repaint(
-        &mut self,
-        display: &mut impl PixelTarget,
-    ) -> Result<CompositionReceipt, NativeFaceMaskError> {
-        let show = self.show().ok_or(NativeFaceMaskError::Face)?.clone();
-        let scene = self.scene.as_ref().ok_or(NativeFaceMaskError::Face)?;
-        let frame = scene.frame().map_err(NativeFaceMaskError::Scene)?;
-        let receipt = self
-            .compositor
-            .repaint_mask_surface(scene.face(), &show, &self.display_base_id, &frame.scene)
-            .map_err(NativeFaceMaskError::Compositor)?
-            .clone();
-        // Placement reuses the admitted raster at identical dimensions. The
-        // semantic Show stays fixed while local reading follows the pointer.
-        self.compositor
-            .place_surface(&self.surface_id, scene.page_drag_bounds(), 0)
-            .map_err(NativeFaceMaskError::Compositor)?;
-        self.compose_and_commit(display)?;
-        if self
-            .compositor
-            .scanout_acknowledgement(&receipt, show.face_revision)
-            .is_none()
-        {
-            self.session.take();
-            return Err(NativeFaceMaskError::Face);
-        }
-        Ok(receipt)
-    }
 }
 
 #[cfg(test)]
@@ -476,3 +456,7 @@ mod swipe_tests;
 #[cfg(test)]
 #[path = "native_face_mask/drag_tests.rs"]
 mod drag_tests;
+
+#[cfg(test)]
+#[path = "native_face_mask/stitched_tests.rs"]
+mod stitched_tests;
