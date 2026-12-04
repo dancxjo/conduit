@@ -909,7 +909,6 @@ all-feature library lint. Formatting, all twenty-nine remaining standalone lock
 preflights and evidence retention pass. This is source/dependency retirement,
 not an additional membership, recorder or physical acceptance claim.
 
-
 ## Explicit selected software metadata preparation, in development
 
 The opt-in `offer-images` feature of shared embedded Make prepares current Wire
@@ -941,6 +940,203 @@ packages pass strict all-target lint and optional-feature-disabled compilation.
 The exact workspace shard feature-coverage guard, formatting, all standalone
 locked dependency graph preflights and evidence retention pass. These local
 metadata results precede Candidate admission and merged-source Integration.
+
+## Application-owned preparation closure, in development
+
+The authored appliance's fixed-kernel composition now belongs to the application
+preparation module, rather than its kernel test. Make compiles the explicit
+four-sample, 3000 ms Source with the ordinary planner and selected shared
+implementations. Channel policy and reviewed fixed geometry remain application
+choices; no environmental defaults enter the shared compiler.
+
+`cargo xtask prove dht11 build-appliance` builds a separate RP2040 diagnostic
+caller of that composition. Its code retains the actual Pico pulse provider,
+independently issues current-Boot/Plan/Play possession for four operations, and
+binds it while the complete verified Plan exists. The caller completes real
+monotonic waits and capture requests through the existing kernel. USB output is
+post-Play and is not required to start or pace the workload. Existing bench and
+HTTP profiles retain their separate entrances.
+
+The immutable Make material belongs to the independently trusted complete
+firmware artifact. Deserialization and digests establish neither origin nor
+native authority. Preparation verifies the complete Plan, retains opaque exact
+placement pins, and retires the rich Plan before constructing software and the
+kernel. Per-placement flash frames omit the duplicate expected semantic contract;
+final transfer checks the original full pin against the initialized Back's
+actual contract and moved configuration, then applies the existing exact owner
+and one-time transfer checks. A changed frame refuses before factory allocation.
+Late preparation refusal is terminal and promises no rollback.
+
+The application prepares its audited effect-free software constructors in stable
+largest-configuration-first order, placing every result at its unchanged lowered
+node. Execution tables and native effects are not reordered. Replaced template
+Boot strings stay inert through native binding and are retired with the Plan;
+this prevents retained identities from fragmenting the reclaimed rich-Plan
+storage. Canonical expression checks use the same complete encoder against
+borrowed bytes, and canonical Kind output storage is reserved before temporary
+program decoding. Neither optimization skips validation or changes canonical identity rules.
+
+`cargo xtask prove environment appliance-memory` owns the 32-bit CPU
+qualification. Its checkpoint passes all nineteen appliance-kernel checks, including
+seven capture scenarios through rich Source, complete Make and consuming Make
+callers, the full 960-event workload, and zero observed recurring allocations.
+The fresh-Boot preparation trace also replays into the firmware's pinned
+linked-list allocator at its unchanged 196 KiB capacity: peak allocator use is
+198,620 bytes, leaving 2,084 bytes. Its independently counted requested-byte peak
+is 197,524 bytes. The CPU fixture follows native-owner-first construction and
+boxed staging, with the real issuance policy and a deterministic fixture key.
+This is CPU ABI/allocator evidence, not Cortex alignment/stack, PIO/DMA timing,
+physical wiring, installed execution or hardware acceptance.
+
+The supported appliance qualification includes the compact custody/refusal,
+canonical encoding/storage, Source/Plan, sampling and no-default-feature checks.
+Final source lint, build and integration qualification remain separate gates.
+Authenticated recorder acceptance/retirement and recovery, live producer
+membership, physical operation and accepted release remain unfinished.
+## Authored catalogue matching, in development
+
+The application keeps its pending-generation/catalogue relationship in
+`bodies/environment/profiles/catalogue-match.conduit`. It uses the existing
+checked record, optional, conditional and exact ResourceRef equality operations;
+there is no environmental Kind registration, native factory or product compiler
+dependency on the Body. A matching result preserves the original pending facts.
+An absent or different catalogue and invalid finite sequence facts do not match.
+Valid gaps retain their original range and sample count; matching does not turn
+them into a claim that every intervening observation exists.
+
+This is an application law, not a commit receipt or producer acknowledgement.
+Its supplied Current must still come from the actual selected State, and its
+pending facts must still belong to the retained producer generation. An actual
+caller must validate the catalogue against genuine chunk publications,
+authenticate the exact returned payload under independent current authority,
+and perform producer-owned retirement and fresh-process recovery. The law alone
+does none of those things; it has no replay, storage or authority state.
+
+The existing `cargo xtask prove environment catalogue-source` entrance owns
+the checked/expanded/prepared-expression proof. Installed recipe admission and
+the authenticated producer path remain open under #6465.
+
+Fresh qualification passes all seven existing checkpoint checks and all three
+matching-law checks, including exact original facts, absent/foreign references,
+metadata aliases, singleton and gapped ranges, maximum-u64 boundaries and
+allocation-free prepared execution. Strict lint of both test targets,
+workspace/application formatting and evidence retention pass. These are
+Source/prepared-expression results, not installed catalogue or producer proof.
+
+## Actual catalogue State-to-law handoff, in development
+
+The real selected-IMAGE catalogue run's complete initial and post-commit Current
+frames feed the authored catalogue-matching law. The CPU Root uses a prepared
+record composer to copy the actual Current Type and value node unchanged into
+the law's candidate envelope. The pending-generation facts remain independently
+supplied fixtures; the test does not replace Current with a reconstructed
+reference or claim that those fixtures came from a real producer.
+
+A second ordinary Body/Wake/Plan executes that Source through BodyKernel on the
+same Body. This second Play uses the existing non-IMAGE path and its exact
+planned generic expression offer; it does not extend the selected-IMAGE funded
+recipe catalog. The existing allocation measurement covers the first selected-IMAGE
+Play; this proof makes no whole-Play allocation claim for the non-IMAGE path.
+The handoff between Plays is explicit Root orchestration, not
+an invented Cord between independent Plays or an implicit Current-to-Value
+coercion. Empty Current does not match, actual committed Current preserves the
+pending facts, and an unrelated prospective catalogue cannot replace that
+original Current to force a match.
+
+This extends actual file/State output into the authored law. Prior chunk
+publication, catalogue-to-chunk validation, producer/member custody,
+authentication, replay protection, retirement and fresh-process recorder
+recovery remain open. Existing fresh-process State readback remains its own
+proof; it does not establish this complete recorder path or a selected-IMAGE
+second Play.
+
+Fresh `cargo xtask prove environment catalogue-body` qualification passes all
+six regular checks and the explicit fresh-process State recovery child, followed
+by strict owning-target lint. The two new checks execute the actual initial and
+committed Current through the later Body Plays; the existing four checks retain
+their original selected-residence, failure and recovery obligations.
+
+## Stored recording to catalogue and law, in development
+
+A separate native CPU cohort seals a shared DHT recording chunk containing
+available quantities, an explicit capture timeout and a sequence gap. The
+application's `chunk-checkpoint.conduit` uses the existing generic JSON snapshot
+Back and a distinct Body-lived chunk-reference State. The returned reference
+comes from actual committed Current. An independently selected read operation
+then reads that stored chunk; exact bytes, original context, quantities, timeout,
+order and gap are validated before catalogue publication. The catalogue contains
+that returned chunk reference, and its actual committed State output reaches the
+existing authored law in a later ordinary same-Body Play. Pending facts derive
+from the validated chunk and independently retained synthetic context.
+
+An occupied-slot case attempts different valid chunk bytes at an already
+occupied immutable reference. It requires the existing typed failure, no new
+Current event, unchanged committed files and actual recovery of the old
+catalogue seed. Failure may terminate before initial Current delivery; any
+initial value that does arrive must still be the old chunk reference. This
+negative case validates encoder bytes during setup instead of repeating the
+positive case's independent read Play. It retains the failed lifecycle and real
+recovery while staying within the existing finite biography bound. The initial
+five-Wake attempt was refused before its recovery Play with sign-capacity
+exhaustion; no bound was raised and no history was rolled back.
+
+These are actual generic snapshot/file/Body execution paths over synthetic
+acquisition and CPU admission fixtures. They do not use or fabricate a DHT
+publication observer, qualify the separate selected Recorder Back/producer
+binding, authenticate an acceptance or retire a producer generation. Independent
+readback is proved in the positive case, not inferred for the occupied-slot
+setup. Non-IMAGE matching keeps its prior allocation-proof limitation. Physical
+capture, authenticated acceptance/retirement and complete fresh-process recorder
+recovery remain open.
+
+Fresh `cargo xtask prove environment catalogue-body` qualification passes eight
+regular checks and the explicit fresh-process State-recovery child, followed by
+strict owning-target lint. The two recording checks include the actual stored
+chunk readback/catalogue/law path and occupied-publication preservation. The
+existing first-Play allocation checks remain active; later non-IMAGE matching
+retains its stated measurement gap. Formatting passes.
+
+## Fresh-process stored-recording chain, in development
+
+A further CPU qualification connects the actual chunk/catalogue publications
+above to a fresh process and independently initialized Boot. The parent drops
+its prepared Hosts, Backs, Body and pending-generation values before starting
+the child. The child's selected read Play obtains the same Body's durable
+catalogue Current and its original immutable catalogue file. The file selection
+uses the parent's committed-reference witness; the independently recovered
+Current must equal it. Its reference Fore has no cord into the seed. The actual
+catalogue bytes supply the chunk reference
+for a second independently selected read; the original chunk bytes, context,
+quantities, timeout and gap are validated before rebuilding pending facts.
+Those facts must equal the parent's retained canonical assertion. The complete
+actual Current frame then feeds the ordinary authored matching Play on the same
+Body. Every original file remains unchanged through recovery and matching.
+
+The initial longer chain encountered the existing finite Body sign limit.
+The fixture now retains the actual workload transitions and complete terminal
+Wakes through the existing biography APIs. Before child preparation, it seals
+completed Wakes into digest-linked archive segments and synchronizes those
+segments with their active evidence in one atomic checkpoint. It reloads and
+validates that checkpoint before passing on the compacted Body. The child
+validates the archive chain and appends its genuine read/matching lifecycle
+in memory. This preserves the existing sign bound, Body identity and State
+identities; it neither discards history nor introduces an execution kernel.
+
+The focused parent and explicitly invoked child checks pass. This extends
+fresh-process CPU/file/Body evidence to the stored-recording chain; the original
+unchanged read-only Source recovery remains separately checked. Acquisition,
+original producer context, storage grants and membership remain fixtures.
+It does not implement an installed recorder ingress, authenticate a return,
+retire a producer generation or establish physical or accepted-release proof.
+
+Current-source `cargo xtask prove environment catalogue-body` passes all nine
+regular checks and both explicitly invoked fresh-process helpers, followed by
+strict owning-target lint. The two child helpers remain ignored in the parent
+census because their parents supply the required process inputs. Formatting and
+the evidence-retention guard pass. The separate shared Body-residence gate
+also passes its nine regular execution checks and explicit recovery child,
+six initialization/directory checks, and four existing Text publication/read
+checks for the preparation-helper extraction used by this fixture.
 
 
 ## Explicit installed Owner residence, in development

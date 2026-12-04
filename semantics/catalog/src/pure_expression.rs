@@ -10,6 +10,23 @@ pub fn pure_expression_contract(
     temporal: PortTemporal,
 ) -> Result<Kind, conduit_core::StructuredInfoRefusal> {
     let definition = conduit_plot::portable_expression_definition(program, temporal)?;
+    expression_contract(program, definition)
+}
+
+#[cfg(feature = "kernel-step")]
+pub fn pure_expression_contract_with_storage(
+    program: &conduit_plot::PortableExpressionProgram,
+    temporal: PortTemporal,
+    storage: alloc::string::String,
+) -> Result<Kind, conduit_core::StructuredInfoRefusal> {
+    let definition =
+        conduit_plot::portable_expression_definition_with_storage(program, temporal, storage)?;
+    expression_contract(program, definition)
+}
+fn expression_contract(
+    program: &conduit_plot::PortableExpressionProgram,
+    definition: conduit_plot::KindProjection,
+) -> Result<Kind, conduit_core::StructuredInfoRefusal> {
     Ok(Kind {
         startup_parameters: vec![FrontStartupParameter {
             name: "program".into(),
