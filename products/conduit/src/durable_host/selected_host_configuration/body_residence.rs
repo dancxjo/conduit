@@ -140,6 +140,7 @@ pub(super) fn reference(encoded: &str) -> Result<BoundedResourceRef, String> {
 fn ports(
     source: &ExpandedAuthoringPlot,
     publish: bool,
+    recording: bool,
 ) -> Result<(Option<PortId>, PortId), String> {
     source
         .expanded
@@ -187,7 +188,7 @@ fn ports(
     }
     let input = if publish {
         let [input] = source.input_bindings.as_slice() else {
-            return Err("publication requires exactly one JsonText Fore".into());
+            return Err("publication requires exactly one typed input Fore".into());
         };
         let gear = source
             .expanded
@@ -200,12 +201,23 @@ fn ports(
             .iter()
             .find(|p| p.port_id == input.gear_port_id)
             .ok_or("JSON input port absent")?;
-        if gear.kind_id.as_str() != conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND
-            || port.value_kind.as_str() != conduit_web::JSON_TEXT_INFO_ID
+        let (expected_kind, expected_value) = if recording {
+            (
+                conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND,
+                conduit_semantic_catalog::RECORDING_CHUNK_INFO_ID,
+            )
+        } else {
+            (
+                conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND,
+                conduit_web::JSON_TEXT_INFO_ID,
+            )
+        };
+        if gear.kind_id.as_str() != expected_kind
+            || port.value_kind.as_str() != expected_value
             || port.temporal != PortTemporal::Value
             || input.track != ConnectionTrack::Payload
         {
-            return Err("residence input is not the selected JsonText publication Fore".into());
+            return Err("residence input is not the selected publication Fore".into());
         }
         Some(input.front_port_id.clone())
     } else {
@@ -228,6 +240,19 @@ pub(super) fn initialize(
     source: &ExpandedAuthoringPlot,
     software: &[CapabilityOffer],
 ) -> Result<(StdHost, Arc<ResidenceSelection>), String> {
+    initialize_selected(config, image, catalog, checked, source, software, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn initialize_selected(
+    config: StdHostConfig,
+    image: &HostImage,
+    catalog: &MakeCatalog,
+    checked: &CheckedHostConfiguration,
+    source: &ExpandedAuthoringPlot,
+    software: &[CapabilityOffer],
+    producer: Option<Arc<conduit_std_host::RecordingSelection>>,
+) -> Result<(StdHost, Arc<ResidenceSelection>), String> {
     if !selected(checked) {
         return Err("explicit Body State residence Base absent".into());
     }
@@ -239,7 +264,7 @@ pub(super) fn initialize(
         .bases
         .iter()
         .any(|b| b.kind == JSON_SNAPSHOT_BASE);
-    let (input, output) = ports(source, publish)?;
+    let (input, output) = ports(source, publish, producer.is_some())?;
     let selected = if publish {
         if field(checked, JSON_SNAPSHOT_BASE, "operation")? != "publish"
             || field(checked, JSON_SNAPSHOT_BASE, "admission")? != "operator-admitted"
@@ -260,10 +285,20 @@ pub(super) fn initialize(
             grant_id: format!("root/body-json/{}", config.boot_id.as_str()).into(),
             contract_id: JSON_SNAPSHOT_AUTHORITY.into(),
             host_call_contract_id: JSON_SNAPSHOT_PUBLISH_CALL.into(),
-            subject_kind: conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND.into(),
+            subject_kind: if producer.is_some() {
+                conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND
+            } else {
+                conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND
+            }
+            .into(),
             host_id: config.host_id.clone(),
             boot_id: config.boot_id.clone(),
-            capability_id: JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION.into(),
+            capability_id: if producer.is_some() {
+                "std/file-environment-recording-publish@1"
+            } else {
+                JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+            }
+            .into(),
         };
         if grant.grant_id.as_str().len() > JSON_SNAPSHOT_MAXIMUM_ID_BYTES {
             return Err("current Boot cannot fit exact residence authority identity".into());
@@ -295,16 +330,30 @@ pub(super) fn initialize(
     };
     let host_id = config.host_id.clone();
     let boot_id = config.boot_id.clone();
-    let host = StdHost::from_selected_body_residence_image(
-        config,
-        image,
-        catalog,
-        checked,
-        source,
-        software,
-        &state_root,
-        selected.clone(),
-    )?;
+    let host = if let Some(producer) = producer {
+        StdHost::from_selected_recording_body_residence_image(
+            config,
+            image,
+            catalog,
+            checked,
+            source,
+            software,
+            &state_root,
+            selected.clone().ok_or("recording directory absent")?,
+            producer,
+        )?
+    } else {
+        StdHost::from_selected_body_residence_image(
+            config,
+            image,
+            catalog,
+            checked,
+            source,
+            software,
+            &state_root,
+            selected.clone(),
+        )?
+    };
     let custody = Arc::new(ResidenceSelection {
         state_root,
         selected,
@@ -360,6 +409,28 @@ pub(crate) fn initialized_test_fixture(
         &prepared.checked,
         &prepared.source,
         &prepared.software,
+    )?;
+    Ok((host, selected, prepared.source))
+}
+
+/// CPU fixture only: actual member/Line selection is not yet wired here.
+#[cfg(test)]
+pub(crate) fn initialized_recording_test_fixture(
+    config: StdHostConfig,
+    host_source: &str,
+    workset_source: &str,
+    producer: Arc<conduit_std_host::RecordingSelection>,
+) -> Result<(StdHost, Arc<ResidenceSelection>, ExpandedAuthoringPlot), String> {
+    let prepared =
+        super::residence_workset::prepare_recording(host_source, workset_source, None, &producer)?;
+    let (host, selected) = initialize_selected(
+        config,
+        &prepared.image,
+        &prepared.catalog,
+        &prepared.checked,
+        &prepared.source,
+        &prepared.software,
+        Some(producer),
     )?;
     Ok((host, selected, prepared.source))
 }

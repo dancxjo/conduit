@@ -11,15 +11,53 @@ use conduit_dht11_observation::{
 use conduit_std_host::StdHostConfig;
 use std::path::Path;
 
-fn sources(root: &Path, reference: &BoundedResourceRef) -> (String, String) {
+fn sources(
+    root: &Path,
+    reference: &BoundedResourceRef,
+    producer: Option<&conduit_std_host::RecordingSelection>,
+) -> (String, String) {
     let hex: String = reference
         .encode()
         .unwrap()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let source = format!("plot present-reference (\n >> reference: ResourceRef\n selected: ResourceRef? >>\n) {{\n reference >> (some(.)) >> selected\n}}\nplot neutral-residence (\n >> payload: JsonText\n current: $ResourceRef? >>\n) {{\n publication: resource/publish-json-snapshot(\"{hex}\")\n present: present-reference\n seed: keep ResourceRef? <= 1KiB for life\n payload >> publication.source\n publication.value >> present.reference\n present.selected >> seed\n seed >> current\n}}\n");
-    let json_bytes = u64::from(conduit_std_offers::JSON_SNAPSHOT_PREPARATION_BYTES);
+    let (payload_type, kind) = if producer.is_some() {
+        (
+            "RecordingChunk <= 4096B",
+            "environment/publish-recording-chunk",
+        )
+    } else {
+        ("JsonText", "resource/publish-json-snapshot")
+    };
+    let source = format!("plot present-reference (\n >> reference: ResourceRef\n selected: ResourceRef? >>\n) {{\n reference >> (some(.)) >> selected\n}}\nplot neutral-residence (\n >> payload: {payload_type}\n current: $ResourceRef? >>\n) {{\n publication: {kind}(\"{hex}\")\n present: present-reference\n seed: keep ResourceRef? <= 1KiB for life\n payload >> publication.source\n publication.value >> present.reference\n present.selected >> seed\n seed >> current\n}}\n");
+    let content = ResourceContentRequirement {
+        identity: reference.identity,
+        version: reference.lifetime.version,
+        content_profile: reference.content_profile.clone(),
+        maximum_bytes: 4096,
+        maximum_items: 1,
+        retention: ResourceRetention::ExternalDurable,
+        sharing: ResourceSharing::SingleWriterPublished,
+        access: ResourceAccessMode::WriteCandidatePublish,
+        generation_slots: 1,
+        reader_leases: 1,
+        publication_slots: 1,
+        sensitive: true,
+    };
+    let offer = if let Some(producer) = producer {
+        producer.offer_for(content, reference).unwrap()
+    } else {
+        conduit_std_offers::json_snapshot_offer(content).unwrap()
+    };
+    let json_bytes = u64::from(
+        offer
+            .resource_requirements
+            .iter()
+            .find(|requirement| requirement.class_id.as_str() == RUNTIME_MEMORY_RESOURCE_CLASS)
+            .unwrap()
+            .units,
+    );
     let state_bytes = 64 * 1024 * 1024 - json_bytes;
     let host = format!(
         r#"host neutral-residence {{
@@ -49,6 +87,15 @@ fn sources(root: &Path, reference: &BoundedResourceRef) -> (String, String) {
 
 #[test]
 fn authenticated_chunk_reaches_independently_selected_residence_publication() {
+    run(false);
+}
+
+#[test]
+fn authenticated_chunk_commits_in_the_same_owner_recording_image() {
+    run(true);
+}
+
+fn run(recording: bool) {
     let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
         "recording-residence",
         "test",
@@ -105,18 +152,41 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         .append(1, 10, RecordingDisposition::CaptureTimeout, None)
         .unwrap();
     let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
-    let (host_source, source_text) = sources(&root, &reference);
-    let (host, selection, source) =
-        crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
-            StdHostConfig {
-                host_id: "host/owner-test".into(),
-                boot_id: "boot/recording-owner".into(),
-                offer_generation: OfferGeneration(1),
-            },
-            &host_source,
-            &source_text,
+    let selected_producer = std::sync::Arc::new(
+        conduit_std_host::RecordingSelection::new(
+            producer_host.clone(),
+            producer_boot.clone(),
+            plan.clone(),
+            play.clone(),
+            ObservationContract::prepare().unwrap(),
+            1,
         )
-        .unwrap();
+        .unwrap(),
+    );
+    let (host_source, source_text) = sources(
+        &root,
+        &reference,
+        recording.then_some(selected_producer.as_ref()),
+    );
+    let config = StdHostConfig {
+        host_id: "host/owner-test".into(),
+        boot_id: "boot/recording-owner".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    if recording {
+        assert!(crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
+            config.clone(), &host_source, &source_text,
+        ).is_err(), "recording Source must not acquire ambient producer selection");
+    }
+    let (host, selection, source) = if recording {
+        crate::durable_host::selected_host_configuration::body_residence::initialized_recording_test_fixture(
+            config, &host_source, &source_text, selected_producer,
+        )
+    } else {
+        crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
+            config, &host_source, &source_text,
+        )
+    }.unwrap();
     let mut owner = Owner::open(host, resident(&source), None, "Recording fixture").unwrap();
     owner.attach_residence(selection).unwrap();
     owner.persist(&root).unwrap();
@@ -236,6 +306,32 @@ fn authenticated_chunk_reaches_independently_selected_residence_publication() {
         }
         _ => panic!("selected publication did not commit"),
     }
+    let identity = owner
+        .member_carrier_identity
+        .as_ref()
+        .expect("actual Owner identity");
+    let encoded = reference.encode().unwrap();
+    let commit = identity.recording_commit_matches(&result.report, &encoded, &bytes);
+    if recording {
+        let range = commit.expect("same Owner IMAGE committed attributed original content");
+        assert_eq!(
+            (range.first_sequence, range.last_sequence, range.samples),
+            (1, 1, 1)
+        );
+        let mut foreign_reference = encoded.clone();
+        foreign_reference[0] ^= 1;
+        assert!(identity
+            .recording_commit_matches(&result.report, &foreign_reference, &bytes)
+            .is_none());
+    } else {
+        assert!(
+            commit.is_none(),
+            "generic JSON never claims recording Back commit"
+        );
+    }
+    owner
+        .inspect_current_member_carrier(&carrier.session_id)
+        .unwrap();
     let files: Vec<_> = std::fs::read_dir(root.join("snapshots"))
         .unwrap()
         .map(|e| std::fs::read(e.unwrap().path()).unwrap())
