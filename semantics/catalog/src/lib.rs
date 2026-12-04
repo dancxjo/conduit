@@ -603,4 +603,7 @@ pub use portable_operation::{
 #[cfg(feature = "kernel-step")]
 mod ready_backs;
 #[cfg(feature = "kernel-step")]
-pub use ready_backs::{ReadyBacks, ReadyOperation, ReadySoftwareOffers, SoftwareRefusal};
+pub use ready_backs::{
+    prepare_selected_operations, PreparedOperationFacts, PreparedOperationSelection, ReadyBacks,
+    ReadyOperation, ReadyOperationSelection, ReadySoftwareOffers, SoftwareRefusal,
+};

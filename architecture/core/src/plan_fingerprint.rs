@@ -35,7 +35,8 @@ fn push_optional_string(
 
 mod fragment;
 pub use fragment::{
-    compute_fragment_id, FragmentFingerprintBuilder, FragmentFingerprintHeader,
+    compute_fragment_id, planned_gear_digest, planned_gear_digest_with_contract,
+    planned_gear_digest_with_operation, FragmentFingerprintBuilder, FragmentFingerprintHeader,
     FragmentFingerprintRefusal, FragmentFingerprintTail,
 };
 

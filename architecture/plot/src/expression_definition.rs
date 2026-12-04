@@ -142,6 +142,27 @@ pub fn portable_expression_definition(
     expression_definition_from_encoding(input, output, encoded_program, temporal)
 }
 
+/// Same ordinary definition using caller-prepared canonical output storage.
+/// Supplied text is never a checked encoding: the program is encoded again.
+pub fn portable_expression_definition_with_storage(
+    program: &PortableExpressionProgram,
+    temporal: PortTemporal,
+    storage: alloc::string::String,
+) -> Result<KindProjection, StructuredInfoRefusal> {
+    let encoded_program = program
+        .canonical_hex_with_storage(storage)
+        .map_err(|refusal| match refusal {
+            crate::PortableExpressionProgramRefusal::InvalidType(refusal) => refusal,
+            _ => StructuredInfoRefusal::MalformedCanonicalEncoding,
+        })?;
+    expression_definition_from_encoding(
+        expression_port_kind(&program.input_type)?,
+        expression_port_kind(&program.output_type)?,
+        encoded_program,
+        temporal,
+    )
+}
+
 fn expression_definition_from_encoding(
     input: conduit_core::KindId,
     output: conduit_core::KindId,

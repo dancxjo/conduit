@@ -300,6 +300,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "conduit-environment-runtime"
+version = "0.1.0"
+dependencies = [
+ "conduit-core",
+ "conduit-dht11-observation",
+ "conduit-kernel",
+ "conduit-plan-lowering",
+ "conduit-planner",
+ "conduit-plot",
+ "conduit-pulse-capture",
+ "conduit-semantic-catalog",
+ "conduit-time",
+ "conduit-tm1637-protocol",
+ "conduit-typed-retention",
+ "serde",
+]
+
+[[package]]
 name = "conduit-face"
 version = "0.1.0"
 dependencies = [
@@ -371,6 +389,7 @@ dependencies = [
  "conduit-embedded-build",
  "conduit-environment-face",
  "conduit-environment-http",
+ "conduit-environment-runtime",
  "conduit-face",
  "conduit-kernel",
  "conduit-plan-lowering",
@@ -401,6 +420,7 @@ dependencies = [
  "linked_list_allocator",
  "panic-halt",
  "portable-atomic",
+ "serde",
  "serde_json",
  "sha2",
  "static_cell",
@@ -560,8 +580,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "conduit-tm1637-protocol"
+version = "0.1.0"
+dependencies = [
+ "conduit-core",
+ "conduit-plot",
+]
+
+[[package]]
 name = "conduit-tm1637-wire"
 version = "0.1.0"
+
+[[package]]
+name = "conduit-typed-retention"
+version = "0.1.0"
+dependencies = [
+ "conduit-core",
+ "conduit-kernel",
+]
 
 [[package]]
 name = "conduit-web"

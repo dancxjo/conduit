@@ -1,3 +1,5 @@
+#[path = "appliance_image.rs"]
+mod appliance_image;
 #[path = "kernel_image.rs"]
 mod kernel_image;
 fn main() {
@@ -15,7 +17,9 @@ fn main() {
     println!("cargo:rustc-link-arg=--nmagic");
     println!("cargo:rerun-if-changed=../../deployment/browser/flash-layout.mjs");
     prepare_source(&out);
-    if std::env::var_os("CARGO_FEATURE_KERNEL_EVALUATION").is_some() {
+    if std::env::var_os("CARGO_FEATURE_APPLIANCE_EVALUATION").is_some() {
+        appliance_image::prepare(&out);
+    } else if std::env::var_os("CARGO_FEATURE_KERNEL_EVALUATION").is_some() {
         kernel_image::prepare(&out);
     }
 }
@@ -65,6 +69,7 @@ fn prepare_source(out: &std::path::Path) {
         "src/kernel_execution.rs",
         "src/kernel_back.rs",
         "src/kernel_authority.rs",
+        "src/kernel_authority_policy.rs",
         "src/kernel_report.rs",
         "src/kernel_manifest.rs",
         "../../../../bodies/environment/profiles/sampling.conduit",
@@ -82,8 +87,13 @@ fn prepare_source(out: &std::path::Path) {
         "../../../../plots/seven-segment-mask/src/projection.rs",
         "src/kernel_fault.rs",
         "kernel_image.rs",
+        "../../../../architecture/core/src/lib.rs",
         "../../../../architecture/core/src/plan_fingerprint.rs",
         "../../../../architecture/core/src/plan_fingerprint/fragment.rs",
+        "../../../../architecture/plot/src/expression_program.rs",
+        "../../../../architecture/plot/src/expression_program_decode.rs",
+        "../../../../architecture/plot/src/expression_definition.rs",
+        "../../../../semantics/catalog/src/pure_expression.rs",
         "../../../../plots/device-protocols/dht11-read.conduit",
         "../../../../plots/device-protocols/dht11-observe.conduit",
         "../../../../mechanisms/devices/dht11/Cargo.toml",
@@ -100,6 +110,37 @@ fn prepare_source(out: &std::path::Path) {
         println!("cargo:rerun-if-changed={file}");
         build_hash.update(std::fs::read(file).unwrap());
     }
+    if std::env::var_os("CARGO_FEATURE_APPLIANCE_EVALUATION").is_some() {
+        for file in [
+            "appliance_image.rs",
+            "src/appliance_probe.rs",
+            "src/appliance_native.rs",
+            "../../../../bodies/environment/runtime/Cargo.toml",
+            "../../../../bodies/environment/runtime/src/appliance.rs",
+            "../../../../bodies/environment/runtime/src/appliance/make_material.rs",
+            "../../../../bodies/environment/runtime/src/appliance/software_make.rs",
+            "../../../../bodies/environment/runtime/src/appliance/software.rs",
+            "../../../../bodies/environment/runtime/src/appliance/preparation.rs",
+            "../../../../bodies/environment/runtime/src/appliance/value_storage.rs",
+            "../../../../bodies/environment/runtime/src/construction.rs",
+            "../../../../bodies/environment/runtime/src/construction_value_extents.rs",
+            "../../../../bodies/environment/profiles/appliance.conduit",
+            "../../../../architecture/core/src/capability_offer.rs",
+            "../../../../architecture/core/src/capability_offer/builder.rs",
+            "../../../../semantics/catalog/src/lib.rs",
+            "../../../../semantics/catalog/src/portable_operation.rs",
+            "../../../../semantics/catalog/src/ready_backs.rs",
+            "../../../../semantics/catalog/src/ready_backs/selection.rs",
+            "../../../../architecture/core/src/plan_fingerprint/fragment/placement.rs",
+            "../../../../bodies/environment/runtime/src/appliance/make_consuming.rs",
+            "../../../../bodies/environment/runtime/src/appliance/preparation_layout.rs",
+            "../../../../bodies/environment/runtime/src/appliance/software_stream.rs",
+        ] {
+            println!("cargo:rerun-if-changed={file}");
+            build_hash.update(std::fs::read(file).unwrap());
+        }
+    }
+    build_hash.update(std::env::var("CARGO_FEATURE_APPLIANCE_EVALUATION").unwrap_or_default());
     build_hash.update(std::env::var("CARGO_FEATURE_HTTP_AP").unwrap_or_default());
     build_hash.update(std::env::var("CARGO_FEATURE_DISPLAY_WIRE").unwrap_or_default());
     build_hash.update(std::env::var("CARGO_FEATURE_SOURCE_EVALUATION").unwrap_or_default());

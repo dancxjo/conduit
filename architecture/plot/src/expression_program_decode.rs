@@ -42,7 +42,7 @@ impl PortableExpressionProgram {
             output_type,
             root,
         };
-        if value.canonical_bytes()?.as_slice() != encoded {
+        if !value.canonical_matches(encoded)? {
             return Err(PortableExpressionProgramRefusal::MalformedEncoding);
         }
         Ok(value)

@@ -27,6 +27,11 @@ mod http_ap;
 mod http_radio;
 #[cfg(feature = "http-ap")]
 use conduit_environment_http as http_view;
+#[cfg(all(
+    feature = "appliance-evaluation",
+    any(feature = "http-ap", feature = "display-wire")
+))]
+compile_error!("appliance-evaluation is an explicit separate profile");
 mod usb_link;
 // Reuse the exact lifecycle challenge/ACK and reboot implementation.
 #[path = "../../../firmware/pico-w-signal/src/bootsel.rs"]
@@ -38,17 +43,21 @@ mod bootsel;
 mod signal_image {
     pub const FIRMWARE_BUILD_ID: &str = env!("CONDUIT_DHT11_BUILD_ID");
 }
+#[cfg(feature = "appliance-evaluation")]
+mod appliance_native;
+#[cfg(feature = "appliance-evaluation")]
+mod appliance_probe;
 #[cfg(feature = "kernel-evaluation")]
 mod kernel_authority;
-#[cfg(feature = "kernel-evaluation")]
+#[cfg(all(feature = "kernel-evaluation", not(feature = "appliance-evaluation")))]
 mod kernel_back;
 #[cfg(any(feature = "kernel-evaluation", feature = "display-wire"))]
 mod kernel_fault;
-#[cfg(feature = "kernel-evaluation")]
+#[cfg(all(feature = "kernel-evaluation", not(feature = "appliance-evaluation")))]
 mod kernel_manifest;
-#[cfg(feature = "kernel-evaluation")]
+#[cfg(all(feature = "kernel-evaluation", not(feature = "appliance-evaluation")))]
 mod kernel_probe;
-#[cfg(feature = "kernel-evaluation")]
+#[cfg(all(feature = "kernel-evaluation", not(feature = "appliance-evaluation")))]
 mod kernel_report;
 #[cfg(feature = "source-evaluation")]
 mod probe_heap;
@@ -274,8 +283,14 @@ async fn main(_spawner: Spawner) {
             let _ = bootsel::wait_for_request(&mut link).await;
         }
     };
-    #[cfg(all(feature = "kernel-evaluation", not(feature = "http-ap")))]
+    #[cfg(all(
+        feature = "kernel-evaluation",
+        not(feature = "http-ap"),
+        not(feature = "appliance-evaluation")
+    ))]
     let diagnostic = kernel_probe::run(electrical, &mut link);
+    #[cfg(feature = "appliance-evaluation")]
+    let diagnostic = appliance_probe::run(electrical, &mut link);
     #[cfg(feature = "http-ap")]
     let diagnostic = kernel_probe::run(electrical, &mut link, network);
     #[cfg(feature = "display-wire")]
