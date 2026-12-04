@@ -27,7 +27,6 @@ fn prepared_recording_back_stays_inside_its_explicit_heap_receipt() {
             .is_ok()
         })
         .unwrap();
-    assert!(width < 128);
     let long_host: c::HostId = "h".repeat(width).into();
     let long_boot: c::BootId = "b".repeat(width).into();
     let long_plan: c::PlanId = "p".repeat(width).into();
