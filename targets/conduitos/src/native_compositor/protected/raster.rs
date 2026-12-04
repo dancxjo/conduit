@@ -193,6 +193,42 @@ impl NativeCompositor {
         scene: &GraphicsScene,
         mode: Mode,
     ) -> Result<&CompositionReceipt, NativeCompositorError> {
+        self.raster_with(face, m, id, mode, |lease, expression, visual_look| {
+            #[cfg(feature = "native-compositor-core")]
+            let typography = super::super::paint::visual_look_typography(expression, visual_look)?;
+            #[cfg(feature = "native-compositor-core")]
+            use crate::display::PixelTarget;
+            #[cfg(feature = "native-compositor-core")]
+            let format = lease.format();
+            #[cfg(feature = "native-compositor-core")]
+            let receipt = crate::display::typography::render_scene_selected(
+                lease,
+                scene,
+                |_, command| command.text_role().into(),
+                expression.map_or(100, |e| e.expression.text_scale_percent),
+                typography,
+                |role| {
+                    super::super::paint::visual_look_paint(format, role, expression, visual_look)
+                },
+            )?;
+            #[cfg(not(feature = "native-compositor-core"))]
+            let receipt = crate::display::render_scene(lease, scene)?;
+            Ok(receipt)
+        })
+    }
+
+    fn raster_with(
+        &mut self,
+        face: &Face,
+        m: &Manifestation,
+        id: &str,
+        mode: Mode,
+        render: impl FnOnce(
+            &mut crate::protected_compositor::raster_staging::RasterLease<'_>,
+            Option<&conduit_face::AdmittedVisualExpression>,
+            Option<&conduit_face::LookInfo>,
+        ) -> Result<crate::display::DisplayReceipt, NativeCompositorError>,
+    ) -> Result<&CompositionReceipt, NativeCompositorError> {
         let i = self.index(id)?;
         self.check_revision(i, face, m, mode)?;
         let sequence = self.surfaces[i]
@@ -203,9 +239,6 @@ impl NativeCompositor {
         let bounds = self.surfaces[i].bounds;
         let expression = self.surfaces[i].expression.clone();
         let visual_look = self.surfaces[i].visual_look.clone();
-        #[cfg(feature = "native-compositor-core")]
-        let typography =
-            super::super::paint::visual_look_typography(expression.as_ref(), visual_look.as_ref())?;
         self.invalidate();
         self.surfaces[i].receipt = None;
         if let Err(error) = self.unit(Request::BeginUpload {
@@ -236,28 +269,7 @@ impl NativeCompositor {
                 .map_err(|_| NativeCompositorError::ServiceBusy)?;
             owner
                 .with_raster(bounds.width, bounds.height, |sessions, lease| {
-                    use crate::display::PixelTarget;
-                    let format = lease.format();
-                    #[cfg(feature = "native-compositor-core")]
-                    let receipt = crate::display::typography::render_scene_selected(
-                        lease,
-                        scene,
-                        |_, command| command.text_role().into(),
-                        expression
-                            .as_ref()
-                            .map_or(100, |e| e.expression.text_scale_percent),
-                        typography,
-                        |role| {
-                            super::super::paint::visual_look_paint(
-                                format,
-                                role,
-                                expression.as_ref(),
-                                visual_look.as_ref(),
-                            )
-                        },
-                    )?;
-                    #[cfg(not(feature = "native-compositor-core"))]
-                    let receipt = crate::display::render_scene(lease, scene)?;
+                    let receipt = render(lease, expression.as_ref(), visual_look.as_ref())?;
                     // The full packed arena is finite; preparation copies at most
                     // MAX_COMPOSITOR_PIXELS unchanged pixels in bounded entries.
                     let mut prepared = false;
@@ -359,3 +371,6 @@ fn manifestation_error(error: conduit_face::ManifestationError) -> NativeComposi
         NativeCompositorError::ManifestationInvalid
     }
 }
+
+#[path = "raster/page_repaint.rs"]
+mod page_repaint;

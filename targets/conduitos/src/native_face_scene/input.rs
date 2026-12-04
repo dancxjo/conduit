@@ -44,6 +44,7 @@ mod command_draft;
 
 impl NativeFaceScene {
     pub(crate) fn disable_local_input(&mut self) {
+        self.cancel_pointer_gesture();
         self.local_input_available = false;
         self.interaction_admitted = false;
     }
@@ -111,6 +112,10 @@ impl NativeFaceScene {
             return Err(FaceSceneError::UnsupportedInput);
         }
         self.check_show(show)?;
+        if self.page_drag_offset() != 0 || self.reading_settle_pending() {
+            self.cancel_pointer_gesture();
+            return Ok(FaceSceneInput::Changed);
+        }
         if let Some(changed) = self.pointer_page(x, y)? {
             return Ok(if changed {
                 FaceSceneInput::Changed
@@ -451,7 +456,8 @@ impl NativeFaceScene {
         if self.input.submitted || show.show.lifecycle != ManifestationLifecycle::Available {
             return Err(FaceSceneError::StaleFace);
         }
-        show.validate(&self.face)
+        self.face
+            .validate_show(show)
             .map_err(|_| FaceSceneError::StaleFace)
     }
 

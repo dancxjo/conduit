@@ -792,3 +792,6 @@ fn seven_segment_source_is_an_ordinary_mask_with_one_role_boundary() {
 
 #[path = "mask_plot/wire.rs"]
 mod wire;
+
+#[path = "mask_plot/borrowed_validation.rs"]
+mod borrowed_validation;

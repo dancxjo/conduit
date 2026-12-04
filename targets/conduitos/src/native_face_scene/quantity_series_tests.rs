@@ -6,7 +6,7 @@ mod common;
 fn ordinary_quantity_series_prepares_owned_points_and_complete_reader() {
     let face = common::fixture();
     let scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
-    assert_eq!(scene.face, face);
+    assert_eq!(scene.face(), &face);
     assert_eq!(scene.quantity_series.len(), 1);
     let series = &scene.quantity_series[0];
     assert_eq!(series.points.len(), 2);
@@ -54,7 +54,7 @@ fn malformed_series_keeps_original_reading_without_a_plot() {
     let scene = NativeFaceScene::prepare(face.clone(), 320, 240).unwrap();
     assert!(scene.quantity_series.is_empty());
     assert!(scene.primary.iter().all(|row| row.plot.is_none()));
-    assert_eq!(scene.face, face);
+    assert_eq!(scene.face(), &face);
     assert!(
         scene
             .primary

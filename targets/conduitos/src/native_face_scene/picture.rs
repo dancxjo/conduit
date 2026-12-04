@@ -261,11 +261,14 @@ impl NativeFaceScene {
         })
     }
 
-    pub(super) fn picture_page(&self) -> Result<Option<FaceFrame<'_>>, FaceSceneError> {
+    pub(super) fn picture_page_at_page(
+        &self,
+        page_index: usize,
+    ) -> Result<Option<FaceFrame<'_>>, FaceSceneError> {
         let Some(page) = &self.picture_frame else {
             return Ok(None);
         };
-        if self.page != 0
+        if page_index != 0
             || self.showing_details
             || self.showing_diagram
             || self.has_pending_input()
@@ -282,7 +285,7 @@ impl NativeFaceScene {
         if let Some(overlay) = &page.overlay {
             overlay.draw(&mut scene, screen)?;
         }
-        if let Some(controls) = self.page_controls()? {
+        if let Some(controls) = self.page_controls_at_page(page_index)? {
             let label = "Next page";
             let style = self.typography.style(GraphicsTextRole::Label.into());
             let metrics = crate::display::typography::intrinsic_text_metrics(

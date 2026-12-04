@@ -329,7 +329,7 @@ fn real_face_scene_uses_existing_frame_hits_and_resource_admission() {
         .filter_map(|row| row.control.map(|c| (c.action, c.argument)))
         .collect();
     assert_eq!(actual, expected);
-    assert_eq!(&scene.face, &face);
+    assert_eq!(scene.face(), &face);
     assert_geometry(&scene.primary, 1000, 750);
 }
 
