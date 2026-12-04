@@ -24,7 +24,7 @@ const ARTIFACT: &str = "conduit-std-host/file-environment-recording@1";
 /// The actual Host, authority, directory and producer context remain separately
 /// retained; this function neither installs an offer nor issues a grant.
 #[allow(dead_code)] // Admission waits for actual initialized Back custody.
-pub(super) fn offer(
+pub(crate) fn offer(
     content: ResourceContentRequirement,
     reference: &BoundedResourceRef,
     producer: RecordingContext<'_>,
