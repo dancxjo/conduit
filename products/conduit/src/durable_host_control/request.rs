@@ -379,3 +379,70 @@ pub(super) enum Request {
         result: Box<conduit_std_host::worker_text_result::WorkerTextResult>,
     },
 }
+
+impl Request {
+    pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Request::Notebook { token, .. } => token,
+            Request::Status { token, .. }
+            | Request::BodyInspect { token, .. }
+            | Request::BodyInvite { token, .. }
+            | Request::BodyPrepareInvitationRoute { token, .. }
+            | Request::BodyAdmit { token, .. }
+            | Request::BodyBrowserStart { token, .. }
+            | Request::BodyBrowserBegin { token, .. }
+            | Request::BodyBrowserComplete { token, .. }
+            | Request::BodyBrowserOffer { token, .. }
+            | Request::BodyBrowserMaskRoute { token, .. }
+            | Request::BodyBrowserShow { token, .. }
+            | Request::BodyBrowserComponentMask { token, .. }
+            | Request::BodyBrowserWardrobe { token, .. }
+            | Request::BodyBrowserAbort { token, .. }
+            | Request::BodyBrowserCancel { token, .. }
+            | Request::BodyBrowserLeave { token, .. }
+            | Request::BodyMemberCarrierBegin { token, .. }
+            | Request::BodyMemberCarrierComplete { token, .. }
+            | Request::BodyMemberCarrierRetire { token, .. }
+            | Request::BodyMemberLeave { token, .. }
+            | Request::BodyReturn { token, .. }
+            | Request::BodyMemberReturnBegin { token, .. }
+            | Request::BodyMemberReturnComplete { token, .. }
+            | Request::Face { token, .. }
+            | Request::BodyLocalFace { token, .. }
+            | Request::BodyClaimAlarm { token, .. }
+            | Request::BodySettleAlarm { token, .. }
+            | Request::BodyLocalWardrobe { token, .. }
+            | Request::BodyNativeMaskRoute { token, .. }
+            | Request::BodyNativeComponentMask { token, .. }
+            | Request::BodyNativeMaskShow { token, .. }
+            | Request::BirthWidgetFace { token, .. }
+            | Request::BirthInteraction { token, .. }
+            | Request::BodyInteraction { token, .. }
+            | Request::BodyBrowserInteraction { token, .. }
+            | Request::BodyNativeGuestInteraction { token, .. }
+            | Request::BodyStart { token, .. }
+            | Request::BodyStartRenewing { token, .. }
+            | Request::BodyLull { token, .. }
+            | Request::Join { token, .. }
+            | Request::InstallBodyContext { token, .. }
+            | Request::ObserveLocalModelPool { token, .. }
+            | Request::BodyMemberCarrierReceiver { token, .. }
+            | Request::StartupMember { token, .. }
+            | Request::PrepareRemote { token, .. }
+            | Request::PreparePoolMember { token, .. }
+            | Request::ExchangeRemote { token, .. }
+            | Request::ReleaseRemote { token, .. }
+            | Request::InspectWorkerText { token, .. }
+            | Request::CompleteWorkerText { token, .. } => token,
+            #[cfg(all(test, feature = "member-return-prototype"))]
+            Request::BodyMemberImageReturn { token, .. } => token,
+            #[cfg(unix)]
+            Request::BodyAttachedTerminalInteraction { token, .. } => token,
+            #[cfg(unix)]
+            Request::BodyAttachedTerminalWardrobe { token, .. } => token,
+            #[cfg(unix)]
+            Request::BodyAttachedTerminalRefreshShow { token, .. } => token,
+        }
+    }
+}
