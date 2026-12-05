@@ -9,10 +9,14 @@ use conduit_core::OfferGeneration;
 use conduit_std_host::{StdHost, StdHostConfig};
 
 fn selected(owner: &mut Owner, root: &Path) -> StartupMemberSelection {
+    selected_named(owner, root, "startup-member")
+}
+
+fn selected_named(owner: &mut Owner, root: &Path, name: &str) -> StartupMemberSelection {
     let invitation = owner.issue_invitation(root, 60, None).unwrap();
     let host = StdHost::new_with_config(StdHostConfig {
-        host_id: "host/startup-member".into(),
-        boot_id: "boot/startup-member".into(),
+        host_id: format!("host/{name}").into(),
+        boot_id: format!("boot/{name}").into(),
         offer_generation: OfferGeneration(1),
     });
     let advertisement = host.advertisement().clone();
@@ -137,5 +141,81 @@ fn expired_candidate_and_foreign_authority_refuse_before_planning() {
     });
     assert!(selection.validate(&actual, 1000).is_err());
     assert!(owner.session.realization().is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn fragment_member_planning_preserves_the_retained_workset_across_two_current_hosts() {
+    use super::fragment_planning::FragmentPlotSelection;
+    let (root, mut owner) = super::super::service_workset_tests::fixture();
+    let first = selected(&mut owner, &root);
+    let second = selected_named(&mut owner, &root, "second-startup-member");
+    let members = [&first, &second];
+    let expected = owner.session.evidence().body.workset.clone();
+    let sources = super::super::super::retained_source::workset(&root)
+        .unwrap()
+        .unwrap();
+    let choices: Vec<_> = sources
+        .iter()
+        .zip(members)
+        .map(|(source, member)| {
+            conduit_planner::default_expanded_placements(
+                &source.plot.expanded,
+                std::slice::from_ref(&member.member.host_advertisement),
+            )
+            .unwrap()
+        })
+        .collect();
+    let connection_bases = BTreeMap::new();
+    let line_candidates = BTreeMap::new();
+    let fore_limits = BTreeMap::new();
+    let bases = ["conduit.base/local@1".into()];
+    let plots: Vec<_> = sources
+        .iter()
+        .zip(&choices)
+        .map(|(source, placements)| FragmentPlotSelection {
+            source: &source.source,
+            checked: &source.plot,
+            placements,
+            bases: &bases,
+            options: conduit_planner::PlanningOptions {
+                connection_bases: &connection_bases,
+                line_candidates: &line_candidates,
+                connection_item_capacity: conduit_core::DEFAULT_CONNECTION_ITEM_CAPACITY,
+                connection_byte_capacity: conduit_core::DEFAULT_CONNECTION_BYTE_CAPACITY,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+            fore_limits: &fore_limits,
+        })
+        .collect();
+    assert!(owner
+        .plan_fragment_member_workset(&members, &plots[..1], 1000)
+        .is_err());
+    assert!(owner
+        .plan_fragment_member_workset(&[&first, &first], &plots, 1000)
+        .is_err());
+    assert!(owner.session.realization().is_none());
+    owner
+        .plan_fragment_member_workset(&members, &plots, 1000)
+        .unwrap();
+    let proposed = owner.session.realization().unwrap();
+    assert_eq!(proposed.plan.workset, expected);
+    assert!(proposed.play.is_none());
+    let assigned: std::collections::BTreeSet<_> = proposed
+        .plan
+        .plots
+        .iter()
+        .flat_map(|plot| &plot.plan.fragments)
+        .map(|fragment| &fragment.host_id)
+        .collect();
+    assert_eq!(
+        assigned,
+        members
+            .iter()
+            .map(|member| &member.member.host_advertisement.host_id)
+            .collect()
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

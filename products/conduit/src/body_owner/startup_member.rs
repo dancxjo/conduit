@@ -16,6 +16,8 @@ mod execution;
 #[path = "startup_member/fragments.rs"]
 mod fragments;
 pub(super) use execution::MemberWorker;
+#[path = "startup_member/fragment_planning.rs"]
+mod fragment_planning;
 #[path = "startup_member/identity.rs"]
 mod identity;
 #[path = "startup_member/terminal_retention.rs"]
