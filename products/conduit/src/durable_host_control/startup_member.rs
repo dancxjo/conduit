@@ -45,6 +45,10 @@ pub(crate) enum Command {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         biography: Box<BodyBiographyEvidence>,
     },
+    CancelFragments {
+        session_id: [u8; 32],
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
     AbortFragments {
         session_id: [u8; 32],
         global_play: BodyPlayIdentity,
@@ -94,6 +98,9 @@ pub(crate) enum Reply {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
     FragmentsCommitted {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
+    FragmentsCancelled {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
     FragmentsAborted {
@@ -205,6 +212,7 @@ impl DurableHostRuntime {
             Command::Prepare { session_id, .. }
             | Command::PrepareFragments { session_id, .. }
             | Command::CommitFragments { session_id, .. }
+            | Command::CancelFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
                 session_id,
@@ -263,6 +271,11 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.commit_fragments(&self.host, root, receipt, &biography)
+            }
+            Command::CancelFragments { receipt, .. } => {
+                current.cancel_fragments(&mut self.host, &receipt)?;
+                self.startup_member = None;
+                Ok(Reply::FragmentsCancelled { receipt })
             }
             Command::AbortFragments { global_play, .. } => {
                 current.abort_fragments(&mut self.host, &global_play)?;

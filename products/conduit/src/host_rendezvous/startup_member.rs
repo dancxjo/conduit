@@ -23,7 +23,9 @@ pub(super) fn serve(
     loop {
         let release = matches!(
             &command,
-            Command::Release { .. } | Command::AbortFragments { .. }
+            Command::Release { .. }
+                | Command::AbortFragments { .. }
+                | Command::CancelFragments { .. }
         );
         let reply = if let (
             Command::Poll {
@@ -57,7 +59,9 @@ pub(super) fn serve(
         if release
             && matches!(
                 reply,
-                Reply::Released { .. } | Reply::FragmentsAborted { .. }
+                Reply::Released { .. }
+                    | Reply::FragmentsAborted { .. }
+                    | Reply::FragmentsCancelled { .. }
             )
         {
             return line.close();

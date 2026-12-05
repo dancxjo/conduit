@@ -97,6 +97,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     let mut f = hosted_fragment_fixture();
     authenticate(&mut f);
     let scope = f.session.realization().unwrap();
+    let original = scope.plan.plots[0].plan.fragments[0].clone();
     let id = f.wire_session.id;
     let global_play = f.challenge.global_play.clone();
     let Reply::FragmentsPrepared { receipt } = f
@@ -158,7 +159,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     );
     assert!(f
         .runtime
-        .startup_member_command(commit(receipt, biography))
+        .startup_member_command(commit(receipt.clone(), biography))
         .is_err());
     assert!(f
         .runtime
@@ -167,7 +168,10 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
             global_play
         })
         .is_err());
-    f.runtime.startup_member.as_mut().unwrap().authentication = Authentication::Failed;
+    let authenticated = std::mem::replace(
+        &mut f.runtime.startup_member.as_mut().unwrap().authentication,
+        Authentication::Failed,
+    );
     assert!(f
         .runtime
         .startup_member_command(Command::BeginResume {
@@ -176,4 +180,26 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         })
         .is_err());
     assert!(f.runtime.startup_member_custody_retained());
+    f.runtime.startup_member.as_mut().unwrap().authentication = authenticated;
+    let mut wrong = receipt.clone();
+    wrong.fragments[0].play.play_sequence += 1;
+    assert!(f
+        .runtime
+        .startup_member_command(Command::CancelFragments {
+            session_id: id,
+            receipt: wrong
+        })
+        .is_err());
+    assert!(f.runtime.startup_member_custody_retained());
+    assert!(matches!(
+        f.runtime.startup_member_command(Command::CancelFragments {
+            session_id: id,
+            receipt: receipt.clone(),
+        }).unwrap(),
+        Reply::FragmentsCancelled { receipt: cancelled } if cancelled == receipt
+    ));
+    assert!(!f.runtime.startup_member_custody_retained());
+    let replacement = f.runtime.host.prepare_remote_fragment(&original).unwrap();
+    assert_ne!(replacement.identity(), &receipt.fragments[0].play);
+    f.runtime.host.release_remote_fragment(replacement).unwrap();
 }

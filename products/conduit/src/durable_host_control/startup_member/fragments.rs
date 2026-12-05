@@ -79,9 +79,36 @@ impl MemberRun {
         }
         self.active_fragments =
             host.commit_member_fragment_preparation(prepared, plan, &committed)?;
-        self.fragments.take();
         self.scope.take();
         Ok(Reply::FragmentsCommitted { receipt })
+    }
+
+    /// This actor has retained the committed runtimes without dispatching Host
+    /// Calls or Lines. Cancel each kernel before releasing any reservation.
+    pub(super) fn cancel_fragments(
+        &mut self,
+        host: &mut StdHost,
+        receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
+        let current = host.advertisement();
+        if self.active_fragments.is_empty()
+            || self
+                .fragments
+                .as_ref()
+                .is_none_or(|ticket| ticket.receipt() != receipt)
+            || receipt.host_id != current.host_id
+            || receipt.boot_id != current.boot_id
+            || receipt.offer_generation != current.offer_generation
+        {
+            return Err("startup cancellation differs from committed member fragments".into());
+        }
+        for fragment in &mut self.active_fragments {
+            fragment.runtime_mut().cancel()?;
+        }
+        while let Some(fragment) = self.active_fragments.pop() {
+            host.release_remote_fragment(fragment)?;
+        }
+        Ok(())
     }
 
     pub(super) fn abort_fragments(
@@ -89,6 +116,9 @@ impl MemberRun {
         host: &mut StdHost,
         global_play: &BodyPlayIdentity,
     ) -> Result<(), String> {
+        if self.scope.is_none() {
+            return Err("startup abort requires uncommitted preparation".into());
+        }
         let prepared = self
             .fragments
             .as_mut()
