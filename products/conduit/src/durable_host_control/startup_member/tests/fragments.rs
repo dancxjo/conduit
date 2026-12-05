@@ -92,6 +92,24 @@ fn selected_image_fragment_prepare_refuses_unsupported_remote_shape() {
         matches!(result, Err(error) if error.contains("remote fragment exceeds the installed std kernel profile"))
     );
     assert!(!f.runtime.startup_member_custody_retained());
+    let play = f.challenge.global_play.clone();
+    let id = f.wire_session.id;
+    let wrong = BodyPlayIdentity::bind(&scope.plan, play.play_sequence + 1);
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: wrong,
+        })
+        .is_err());
+    assert!(matches!(
+        f.runtime.startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: play.clone(),
+        }).unwrap(),
+        Reply::FragmentsAborted { session_id, global_play } if session_id == id && global_play == play
+    ));
+    assert!(f.runtime.startup_member.is_none());
 }
 
 #[test]

@@ -293,7 +293,11 @@ impl DurableHostRuntime {
                 Ok(Reply::FragmentsCancelled { receipt })
             }
             Command::AbortFragments { global_play, .. } => {
-                current.abort_fragments(&mut self.host, &global_play)?;
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.abort_fragments(&mut self.host, root, &global_play)?;
                 self.startup_member = None;
                 Ok(Reply::FragmentsAborted {
                     session_id,

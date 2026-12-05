@@ -169,18 +169,25 @@ impl MemberRun {
     pub(super) fn abort_fragments(
         &mut self,
         host: &mut StdHost,
+        root: &Path,
         global_play: &BodyPlayIdentity,
     ) -> Result<(), String> {
-        if self.scope.is_none() {
-            return Err("startup abort requires uncommitted preparation".into());
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        if &authenticated.global_play != global_play {
+            return Err("abort belongs to a different authenticated Body Play".into());
         }
-        let prepared = self
-            .fragments
-            .as_mut()
-            .ok_or("startup fragment preparation is absent")?;
-        if &prepared.receipt().global_play != global_play {
-            return Err("abort belongs to a different member fragment preparation".into());
+        if self.prepared.is_some() || self.active_fragments.is_some() {
+            return Err("startup abort requires uncommitted fragment custody".into());
         }
-        host.release_member_fragment_preparation(prepared)
+        match (&self.scope, &mut self.fragments) {
+            (None, None) => Ok(()),
+            (Some(_), Some(prepared)) if &prepared.receipt().global_play == global_play => {
+                host.release_member_fragment_preparation(prepared)
+            }
+            _ => Err("abort differs from retained fragment custody".into()),
+        }
     }
 }
