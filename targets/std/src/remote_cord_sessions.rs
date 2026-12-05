@@ -1,6 +1,8 @@
 //! Generic exact session preparation for remote Cords in an admitted std fragment.
 
 pub mod member;
+mod member_workspace;
+pub use member_workspace::{MemberCordWorkspace, MemberCordWorkspaceLayout};
 mod owned_layout;
 pub use owned_layout::RemoteCordSessionLayout;
 

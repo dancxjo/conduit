@@ -264,3 +264,69 @@ fn plaintext_cannot_be_promoted_to_an_authenticated_member_cord() {
         Err(MemberCordRefusal::Preparation)
     ));
 }
+
+#[test]
+fn workspace_funds_exact_frames_on_the_original_current_host() {
+    use crate::kernel_preparation::ImageMemoryLease;
+    use std::sync::atomic::Ordering;
+
+    let (wake, plan) = fixture(LineSecurity::AuthenticatedEncrypted);
+    let prepared = prepare(&wake, &plan, 2, 7).unwrap();
+    let actual = conduit_signal_conformance::distributed_std_source_advertisement();
+    let limits = SessionLimits {
+        maximum_payload_bytes: 1_024,
+        maximum_frames_per_direction: 16,
+        maximum_bytes_per_direction: 32_768,
+    };
+    let layout = prepared.workspace_layout(limits).unwrap();
+    let required = layout.backing_bytes() + ImageMemoryLease::owned_backing_bytes();
+    let make = |heap_bytes: usize| {
+        let mut host = crate::StdHost::from_advertisement(actual.clone()).unwrap();
+        host.kernel_resources
+            .bind_image_bounds(&conduit_host_make::HostBounds {
+                static_memory_bytes: 1,
+                heap_arena_bytes: heap_bytes as u64,
+                queue_items: 1,
+                buffered_bytes: 1,
+                active_instances: 1,
+                operation_slots: 1,
+                timer_slots: 1,
+                line_sessions: 1,
+                evidence_items: 1,
+            })
+            .unwrap();
+        host
+    };
+    let baseline = make(2 * required)
+        .kernel_resources
+        .image_memory_observer()
+        .load(Ordering::Acquire);
+    let short = make(baseline + required - 1);
+    let observed = short.kernel_resources.image_memory_observer();
+    let baseline = observed.load(Ordering::Acquire);
+    assert!(matches!(
+        short.prepare_member_cord_workspace(&prepared, limits),
+        Err(MemberCordRefusal::Workspace)
+    ));
+    assert_eq!(observed.load(Ordering::Acquire), baseline);
+
+    let host = make(baseline + required);
+    let observed = host.kernel_resources.image_memory_observer();
+    let baseline = observed.load(Ordering::Acquire);
+    let probe = crate::allocation_probe::begin();
+    let workspace = host
+        .prepare_member_cord_workspace(&prepared, limits)
+        .unwrap();
+    assert_eq!(probe.finish_bytes(), required);
+    assert_eq!(observed.load(Ordering::Acquire), baseline + required);
+    drop(workspace);
+    assert_eq!(observed.load(Ordering::Acquire), baseline);
+
+    let mut stale = actual;
+    stale.offer_generation.0 += 1;
+    let stale_host = crate::StdHost::from_advertisement(stale).unwrap();
+    assert!(matches!(
+        stale_host.prepare_member_cord_workspace(&prepared, limits),
+        Err(MemberCordRefusal::Preparation)
+    ));
+}

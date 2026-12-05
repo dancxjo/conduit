@@ -1,17 +1,21 @@
 //! Bind one selected member Cord to its two prepared executions before IO.
 use conduit_body::PreparedBodyFragment;
-use conduit_core::{bind_active_play, ActivePlayIdentity, ConnectionId, LineSecurity};
+use conduit_core::{
+    bind_active_play, ActivePlayIdentity, ConnectionId, HostAdvertisement, LineSecurity,
+    OfferGeneration,
+};
 use conduit_kernel::RemoteEndpointId;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_protected_line::{
-    EndpointBinding, ProtectedLineError, ProtectedSession, Role,
-    SessionBinding as ProtectedBinding, SessionDisposition,
+    CarrierFailure, EndpointBinding, ProtectedLineError, ProtectedSession, Role,
+    SessionBinding as ProtectedBinding, SessionDisposition, SessionEvidence, SessionLimits,
 };
 use conduit_wire::{
     decode_session_frame, encode_session_frame_into, SessionBinding, SessionFrame, SessionMessage,
     WireError,
 };
 
+use super::MemberCordWorkspaceLayout;
 use super::RemoteCordSession;
 use crate::AdmittedRemoteFragment;
 use sha2::{Digest, Sha256};
@@ -21,6 +25,8 @@ use std::fmt::Write as _;
 pub enum MemberCordRefusal {
     Preparation,
     Channel,
+    Workspace,
+    Carrier(CarrierFailure),
     Wire(WireError),
     Transport(ProtectedLineError),
 }
@@ -32,6 +38,8 @@ pub struct PreparedMemberCord {
     protected: ProtectedBinding,
     source_play: ActivePlayIdentity,
     sink_play: ActivePlayIdentity,
+    source_offer: OfferGeneration,
+    sink_offer: OfferGeneration,
 }
 
 impl PreparedMemberCord {
@@ -115,11 +123,54 @@ impl PreparedMemberCord {
             protected,
             source_play: source_play.clone(),
             sink_play: sink_play.clone(),
+            source_offer: source_fragment.offer_generation,
+            sink_offer: sink_fragment.offer_generation,
         })
     }
 
     pub fn protected_binding(&self) -> &ProtectedBinding {
         &self.protected
+    }
+
+    pub fn workspace_layout(
+        &self,
+        limits: SessionLimits,
+    ) -> Result<MemberCordWorkspaceLayout, MemberCordRefusal> {
+        let frame_bytes = limits
+            .maximum_frame_bytes()
+            .map_err(MemberCordRefusal::Transport)?;
+        let plaintext_bytes = limits.maximum_payload_bytes as usize;
+        let required = self
+            .wire
+            .required_frame_capacity()
+            .map_err(MemberCordRefusal::Wire)?;
+        if plaintext_bytes < required
+            || frame_bytes > self.wire.attachment.limits.maximum_frame_bytes as usize
+        {
+            return Err(MemberCordRefusal::Channel);
+        }
+        Ok(MemberCordWorkspaceLayout {
+            plaintext_bytes,
+            frame_bytes,
+        })
+    }
+
+    pub(super) fn current_role(
+        &self,
+        current: &HostAdvertisement,
+    ) -> Result<Role, MemberCordRefusal> {
+        [
+            (Role::Initiator, &self.source_play, self.source_offer),
+            (Role::Responder, &self.sink_play, self.sink_offer),
+        ]
+        .into_iter()
+        .find_map(|(role, play, offer)| {
+            (play.host_id == current.host_id
+                && play.boot_id == current.boot_id
+                && offer == current.offer_generation)
+                .then_some(role)
+        })
+        .ok_or(MemberCordRefusal::Preparation)
     }
 
     pub fn admit(
@@ -149,18 +200,12 @@ impl PreparedMemberCord {
             return Err(MemberCordRefusal::Preparation);
         }
         let evidence = channel.evidence();
-        let required = self
-            .wire
-            .required_frame_capacity()
-            .map_err(MemberCordRefusal::Wire)?;
+        self.workspace_layout(evidence.limits)?;
         if evidence.binding != &self.protected
             || evidence.role != expected_role
             || evidence.disposition != SessionDisposition::Open
             || evidence.sent_frames != 0
             || evidence.received_frames != 0
-            || (evidence.limits.maximum_payload_bytes as usize) < required
-            || channel.maximum_frame_bytes()
-                > self.wire.attachment.limits.maximum_frame_bytes as usize
         {
             return Err(MemberCordRefusal::Channel);
         }
@@ -193,6 +238,20 @@ pub struct ProtectedMemberCord {
 }
 
 impl ProtectedMemberCord {
+    pub(super) fn channel_evidence(&self) -> SessionEvidence<'_> {
+        self.channel.evidence()
+    }
+
+    pub(super) fn close_channel(&mut self) {
+        self.channel.close();
+    }
+
+    pub(super) fn require_local_play(
+        &self,
+        local: &AdmittedRemoteFragment,
+    ) -> Result<(), MemberCordRefusal> {
+        self.check_play(local.identity())
+    }
     /// Encode and admit using the original installed Cord state machine.
     /// The caller provides admitted plaintext and carrier buffers up front.
     pub fn send(
