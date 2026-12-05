@@ -3,7 +3,7 @@ use super::{host, FixedClock};
 use crate::{AdmittedRemoteFragment, StdHost};
 use conduit_body::{
     Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity,
-    Wake,
+    PreparedBodyFragment, Wake,
 };
 use conduit_core::{HostAdvertisement, MonotonicInstant, SignId};
 
