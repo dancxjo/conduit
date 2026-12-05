@@ -138,7 +138,27 @@ test("focus loss is recoverable while page loss is terminal", async ({ page }) =
   await focusPending;
   await expect(page.locator("#keyboard")).toHaveText("FocusLost");
 
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const whileHidden = await page.evaluate(async () => {
+    const { adapter } = globalThis.__conduitHumanInput;
+    const code = () => adapter.nextKeyboard().catch(error => error.code);
+    window.dispatchEvent(new Event("focus"));
+    const pending = code();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+      const hidden = await pending;
+      window.dispatchEvent(new Event("blur"));
+      const blurred = await code();
+      window.dispatchEvent(new Event("focus"));
+      const refocused = await code();
+      return [hidden, blurred, refocused];
+    } finally {
+      delete document.visibilityState;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+  });
+  expect(whileHidden).toEqual(["PageInactive", "PageInactive", "PageInactive"]);
+
   const pagePending = page.evaluate(() => globalThis.__conduitHumanInput.acquireKeyboard());
   await page.evaluate(async () => {
     const { openBrowserHumanInput } = await import("/targets/browser/host/assets/browser-human-input.mjs");
