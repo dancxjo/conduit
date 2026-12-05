@@ -372,14 +372,56 @@ fn run(recording: bool, installed_route: bool) {
                 &acceptance,
             )
             .is_err());
+        owner
+            .retire_current_member_carrier(&carrier.session_id)
+            .unwrap();
+        owner.member_leave(&root, &credential).unwrap();
+        let mut returned_advertisement = advertisement.clone();
+        returned_advertisement.boot_id = "boot/admitted-recording-recovery".into();
+        returned_advertisement.offer_generation.0 += 1;
+        let return_challenge = owner
+            .begin_member_return(&credential, &returned_advertisement)
+            .unwrap();
+        let proof = crate::durable_host::membership::sign_return_challenge(
+            &producer.root,
+            &credential,
+            &returned_advertisement,
+            &return_challenge,
+            crate::durable_host::current_time_millis().unwrap(),
+        )
+        .unwrap();
+        let returned = owner.complete_member_return(&root, &proof).unwrap();
+        crate::durable_host::membership::retain_returned_membership(
+            &producer.root,
+            &credential,
+            &returned,
+            &returned_advertisement,
+        )
+        .unwrap();
+        let (new_carrier, _) = begin(&mut owner, &returned, &returned_advertisement);
+        owner
+            .complete_current_member_carrier(&new_carrier, signature(&new_carrier, &key))
+            .unwrap();
+        let (recovered_play, recovered_signature) = owner
+            .recover_member_recording_acceptance(
+                &root,
+                &new_carrier.session_id,
+                pending.content().as_bytes(),
+                retained_attempt.signature(),
+            )
+            .unwrap();
+        assert_eq!(
+            (&recovered_play, recovered_signature),
+            (&committed_play, acceptance)
+        );
         let verified = retained_attempt
             .verify_recovered_acceptance(
                 &producer.root,
-                &credential,
-                &advertisement,
+                &returned,
+                &returned_advertisement,
                 &pending,
-                &committed_play,
-                &acceptance,
+                &recovered_play,
+                &recovered_signature,
             )
             .unwrap();
         residence.retire(&verified).unwrap();
