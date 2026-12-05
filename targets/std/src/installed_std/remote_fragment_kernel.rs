@@ -129,7 +129,7 @@ impl InstalledRemoteFragment {
         Self::prepare_lowered(fragment, lowered, play_sequence, retention)
     }
 
-    fn prepare_lowered(
+    pub(crate) fn prepare_lowered(
         fragment: &PlanFragment,
         lowered: LoweredPlanFragment,
         play_sequence: u64,

@@ -1,0 +1,81 @@
+//! Selected IMAGE funding for one checked remote fragment.
+use super::*;
+use crate::{kernel_preparation::ImageMemoryLease, RemoteSignRetention};
+use conduit_body::PreparedBodyFragment;
+use conduit_plan_lowering::lowering::{
+    lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
+};
+
+impl StdHost {
+    /// Reserve both allocation phases against the original IMAGE before
+    /// creating an owned runtime. Member collection and transport leases are
+    /// separate and must remain in scope before publishing any Prepared receipt.
+    #[allow(dead_code)] // Member collection and transport funding are being connected.
+    pub(crate) fn prepare_funded_remote_fragment(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        let fragment = scope.fragment();
+        self.kernel_resources.preflight_image_shape([fragment])?;
+        let lowering_bytes = prepared_body_fragment_lowering_bytes(scope)
+            .map_err(|e| format!("funded remote lowering layout: {e:?}"))?;
+        let lowering_lease = self.kernel_resources.fund_tick_preparation(
+            lowering_bytes
+                .checked_add(ImageMemoryLease::owned_backing_bytes())
+                .ok_or("funded remote lowering backing overflow")?,
+        )?;
+        let lowered = lower_prepared_body_fragment(scope, lowering_bytes)
+            .map_err(|e| format!("funded remote lowering: {e:?}"))?;
+        let retention = RemoteSignRetention::default();
+        let runtime_bytes =
+            InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
+        let reservation_bytes = self
+            .kernel_resources
+            .remote_reservation_backing_bytes(fragment)?;
+        // Only one issued identity survives: move it into the admitted fragment.
+        let identity_bytes = 64usize
+            .checked_add(fragment.plan_id.as_str().len())
+            .and_then(|bytes| bytes.checked_add(fragment.host_id.as_str().len()))
+            .and_then(|bytes| bytes.checked_add(fragment.boot_id.as_str().len()))
+            .ok_or("funded remote identity backing overflow")?;
+        let runtime_lease = self.kernel_resources.fund_tick_preparation(
+            runtime_bytes
+                .checked_add(reservation_bytes)
+                .and_then(|bytes| bytes.checked_add(identity_bytes))
+                .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
+                .ok_or("funded remote runtime backing overflow")?,
+        )?;
+        let reservation = self.kernel_resources.reserve_funded_remote_fragment(
+            &self.advertisement,
+            fragment,
+            &lowered,
+            &runtime_lease,
+        )?;
+        let prepared = (|| {
+            let play = self.issue_kernel_play(fragment)?;
+            let runtime = InstalledRemoteFragment::prepare_lowered(
+                fragment,
+                lowered,
+                play.identity().play_sequence,
+                retention,
+            )?;
+            Ok((play.identity, runtime))
+        })();
+        match prepared {
+            Ok((identity, runtime)) => Ok(AdmittedRemoteFragment {
+                runtime,
+                reservation: Some(reservation),
+                identity,
+                offer_generation: self.advertisement.offer_generation,
+                body_time: None,
+                clock_quality: None,
+                last_clock_sample: None,
+                _image_memory: Some([lowering_lease, runtime_lease]),
+            }),
+            Err(error) => {
+                self.kernel_resources.release(reservation)?;
+                Err(error)
+            }
+        }
+    }
+}

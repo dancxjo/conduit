@@ -15,6 +15,8 @@ use conduit_core::{
 use conduit_kernel::scheduler::{HostCallRequest, SchedulerStatus};
 use core::ops::{Deref, DerefMut};
 
+mod funded;
+
 pub struct AdmittedRemoteFragment {
     runtime: InstalledRemoteFragment,
     reservation: Option<KernelResourceReservation>,
@@ -23,6 +25,7 @@ pub struct AdmittedRemoteFragment {
     body_time: Option<(BodyTimeRequirement, BodyHostTimeAdmission)>,
     clock_quality: Option<BodyTimeQuality>,
     last_clock_sample: Option<conduit_core::MonotonicInstant>,
+    _image_memory: Option<[crate::kernel_preparation::ImageMemoryLease; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +283,7 @@ impl StdHost {
             body_time: None,
             clock_quality: None,
             last_clock_sample: None,
+            _image_memory: None,
         })
     }
 

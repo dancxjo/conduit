@@ -55,7 +55,7 @@ mod tests {
         let source = include_str!("../../../../../plots/clock/main.conduit");
         let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
         let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
-        let host = crate::StdHost::new();
+        let mut host = crate::StdHost::new();
         let plan = host.plan_expanded_local(&expanded).unwrap();
         let fragment = &plan.fragments[0];
         let lowered = lower_plan_fragment(fragment).unwrap();
@@ -66,8 +66,52 @@ mod tests {
                 .unwrap();
         assert_eq!(layout_probe.finish_bytes(), 0);
         let preparation_probe = crate::allocation_probe::begin();
-        let _runtime =
+        let runtime =
             InstalledRemoteFragment::prepare_lowered(fragment, lowered, 1, retention).unwrap();
         assert_eq!(preparation_probe.finish_bytes(), expected);
+        drop(runtime);
+
+        use conduit_body::{
+            Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
+            ResidentPlot,
+        };
+        use std::sync::atomic::Ordering;
+        let plot = ResidentPlot::new(
+            plan.source_document_id.clone(),
+            plan.checked_plot_id.clone(),
+        );
+        let body = Body::born_with_plots(
+            BodyWorkset::from_plots([plot.clone()]).unwrap(),
+            1,
+            "born".into(),
+        )
+        .unwrap();
+        let wake = body.wake(1, "woke".into()).unwrap().1;
+        let plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+        let play = BodyPlayIdentity::bind(&plan, 1);
+        host.kernel_resources
+            .bind_image_bounds(&conduit_host_make::HostBounds {
+                static_memory_bytes: 1,
+                heap_arena_bytes: 64 * 1024 * 1024,
+                queue_items: 4096,
+                buffered_bytes: 16 * 1024 * 1024,
+                active_instances: 512,
+                operation_slots: 256,
+                timer_slots: 128,
+                line_sessions: 64,
+                evidence_items: 4096,
+            })
+            .unwrap();
+        let scope =
+            PreparedBodyFragment::prepare_for_host(&wake, &plan, &play, host.advertisement())
+                .unwrap();
+        let observed = host.kernel_resources.image_memory_observer();
+        let baseline = observed.load(Ordering::Acquire);
+        let probe = crate::allocation_probe::begin();
+        let admitted = host.prepare_funded_remote_fragment(scope).unwrap();
+        assert!(probe.finish_bytes() <= observed.load(Ordering::Acquire) - baseline);
+        assert!(admitted.identity().has_canonical_id());
+        host.release_remote_fragment(admitted).unwrap();
+        assert_eq!(observed.load(Ordering::Acquire), baseline);
     }
 }
