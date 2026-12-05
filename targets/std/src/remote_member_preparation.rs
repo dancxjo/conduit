@@ -1,7 +1,10 @@
 //! Fund the complete local assignment of one installed member before global start.
 use crate::{body_execution::CommittedBodyStartup, kernel_preparation::ImageMemoryLease};
 use crate::{AdmittedRemoteFragment, StdHost, TimerAdapter};
-use conduit_body::{BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity, PreparedBodyFragment, Wake};
+use conduit_body::{
+    BodyFragmentTimeAdmission, BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity,
+    PreparedBodyFragment, Wake,
+};
 use conduit_core::{ActivePlayIdentity, BootId, FragmentId, HostId, OfferGeneration};
 use serde::{Deserialize, Serialize};
 mod owner;
@@ -91,6 +94,57 @@ impl StdHost {
                 "member fragments require the exact BodyTime admission when planned".into(),
             );
         }
+        let selected_image = self.kernel_resources.has_image_bounds();
+        self.prepare_member_assignment(scope, |host, fragment_scope| {
+            let fragment = fragment_scope.fragment();
+            match body_time {
+                Some(admission) if selected_image => {
+                    host.prepare_funded_remote_body_time(fragment_scope, admission, timer)
+                }
+                Some(admission) => {
+                    host.prepare_remote_fragment_with_body_time(plan, admission, fragment, timer)
+                }
+                None if selected_image => host.prepare_funded_remote_fragment(fragment_scope),
+                None => host.prepare_remote_fragment(fragment),
+            }
+        })
+    }
+
+    /// Prepare the complete selected IMAGE member assignment from local BodyTime evidence.
+    pub fn prepare_member_fragments_with_local_body_time(
+        &mut self,
+        wake: &Wake,
+        admission: &BodyFragmentTimeAdmission<'_>,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<PreparedMemberFragments, String> {
+        let clock = admission.host();
+        if !self.kernel_resources.has_image_bounds()
+            || clock.host_id() != &self.advertisement.host_id
+            || clock.boot_id() != &self.advertisement.boot_id
+        {
+            return Err("local BodyTime admission requires this selected member IMAGE".into());
+        }
+        let scope = admission.scope();
+        let scope = PreparedBodyFragment::prepare_for_host(
+            wake,
+            scope.plan(),
+            scope.play(),
+            &self.advertisement,
+        )
+        .map_err(|_| "Body Plan has no exact assignment to this current member")?;
+        self.prepare_member_assignment(scope, |host, fragment_scope| {
+            host.prepare_funded_remote_clock(fragment_scope, clock, timer)
+        })
+    }
+
+    fn prepare_member_assignment<'a>(
+        &mut self,
+        scope: PreparedBodyFragment<'a>,
+        mut prepare_fragment: impl FnMut(
+            &mut Self,
+            PreparedBodyFragment<'a>,
+        ) -> Result<AdmittedRemoteFragment, String>,
+    ) -> Result<PreparedMemberFragments, String> {
         // The immutable witness already checked every local entry for ambiguity.
         let count = scope.local_fragments().flatten().count();
         let selected_image = self.kernel_resources.has_image_bounds();
@@ -108,7 +162,7 @@ impl StdHost {
         };
         let mut ticket = PreparedMemberFragments {
             receipt: MemberFragmentPreparationReceipt {
-                global_play: play.clone(),
+                global_play: scope.play().clone(),
                 host_id: self.advertisement.host_id.clone(),
                 boot_id: self.advertisement.boot_id.clone(),
                 offer_generation: self.advertisement.offer_generation,
@@ -119,17 +173,7 @@ impl StdHost {
         };
         for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
-            let admitted = match body_time {
-                Some(admission) if selected_image => {
-                    self.prepare_funded_remote_body_time(scope, admission, timer)
-                }
-                Some(admission) => {
-                    self.prepare_remote_fragment_with_body_time(plan, admission, fragment, timer)
-                }
-                None if selected_image => self.prepare_funded_remote_fragment(scope),
-                None => self.prepare_remote_fragment(fragment),
-            };
-            match admitted {
+            match prepare_fragment(self, scope) {
                 Ok(admitted) => {
                     ticket.receipt.fragments.push(FragmentPreparationReceipt {
                         fragment_id: fragment.fragment_id.clone(),

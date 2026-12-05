@@ -67,13 +67,23 @@ impl StdHost {
         if admission.plan_id() != &plan.plan_id {
             return Err("BodyTime admission belongs to a different Body Plan".into());
         }
-        let requirement = plan
-            .body_time_requirement
-            .as_ref()
-            .ok_or("BodyTime requirement absent")?;
         let local = admission
             .for_host(&self.advertisement.host_id, &self.advertisement.boot_id)
             .ok_or("BodyTime admission does not include this Host/Boot")?;
+        self.prepare_funded_remote_clock(scope, local, timer)
+    }
+
+    pub(crate) fn prepare_funded_remote_clock(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+        local: &BodyHostTimeAdmission,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        let requirement = scope
+            .plan()
+            .body_time_requirement
+            .as_ref()
+            .ok_or("BodyTime requirement absent")?;
         let correlation = local.correlation();
         let (transport, scheduler) = local.execution_bounds();
         let last_ticks =

@@ -82,6 +82,24 @@ fn body_time_plan_admits_every_host_and_refuses_missing_or_duplicate_evidence() 
         transport_uncertainty: MonotonicDuration::new(1, TemporalScale::Milliseconds),
         scheduler_uncertainty: MonotonicDuration::new(1, TemporalScale::Milliseconds),
     });
+    let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
+    let fragment = body_plan.plots[0]
+        .plan
+        .fragments
+        .iter()
+        .find(|fragment| fragment.host_id == HostId::from("host-a"))
+        .unwrap();
+    let scope =
+        conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, fragment).unwrap();
+    let local = scope.admit_local_body_time(evidence[0]).unwrap();
+    assert_eq!(local.scope().play(), &play);
+    assert_eq!(local.scope().fragment(), fragment);
+    assert_eq!(local.host().correlation(), &correlations[0]);
+    assert!(matches!(
+        scope.admit_local_body_time(evidence[1]),
+        Err(BodyPlanTimeRefusal::UnknownHost(host, boot))
+            if host == HostId::from("host-b") && boot == BootId::from("host-b-boot")
+    ));
     let admitted = body_plan.admit_body_time(&evidence).unwrap();
     assert_eq!(admitted.plan_id(), &body_plan.plan_id);
     assert_eq!(admitted.hosts().len(), 2);
