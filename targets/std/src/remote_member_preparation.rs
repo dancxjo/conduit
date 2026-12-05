@@ -46,8 +46,9 @@ pub struct CommittedMemberFragments {
     tcp_cords: Option<tcp::MemberTcpCords>,
 }
 
+#[cfg(test)]
 impl CommittedMemberFragments {
-    pub fn pop(&mut self) -> Option<AdmittedRemoteFragment> {
+    pub(crate) fn pop(&mut self) -> Option<AdmittedRemoteFragment> {
         self.fragments.pop()
     }
 }
