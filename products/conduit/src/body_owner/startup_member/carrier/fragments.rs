@@ -13,6 +13,11 @@ pub(super) enum FragmentCommand<'a> {
         plan: &'a BodyPlan,
         global_play: &'a BodyPlayIdentity,
     },
+    #[serde(rename = "ConfirmFragmentCords")]
+    ConfirmCords {
+        session_id: [u8; 32],
+        receipt: &'a MemberFragmentPreparationReceipt,
+    },
     #[serde(rename = "CommitFragments")]
     Commit {
         session_id: [u8; 32],
@@ -56,6 +61,20 @@ impl Carrier {
                 Ok(*receipt)
             }
             _ => Err("startup fragment preparation differs from the current member or Play".into()),
+        }
+    }
+
+    pub(in super::super) fn confirm_fragment_cords(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
+        self.send_command(&FragmentCommand::ConfirmCords {
+            session_id: self.session_id,
+            receipt,
+        })?;
+        match self.receive()? {
+            Reply::FragmentCordsReady { receipt: actual } if actual.as_ref() == receipt => Ok(()),
+            _ => Err("startup Cord readiness differs from the fragment preparation".into()),
         }
     }
 

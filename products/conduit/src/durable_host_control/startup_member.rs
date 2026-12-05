@@ -40,6 +40,10 @@ pub(crate) enum Command {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     },
+    ConfirmFragmentCords {
+        session_id: [u8; 32],
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
     CommitFragments {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
@@ -95,6 +99,9 @@ pub(crate) enum Reply {
         receipt: Box<DelegatedBodyPreparationReceipt>,
     },
     FragmentsPrepared {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
+    FragmentCordsReady {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
     FragmentsCommitted {
@@ -211,6 +218,7 @@ impl DurableHostRuntime {
         let (session_id, preparation_id) = match &command {
             Command::Prepare { session_id, .. }
             | Command::PrepareFragments { session_id, .. }
+            | Command::ConfirmFragmentCords { session_id, .. }
             | Command::CommitFragments { session_id, .. }
             | Command::CancelFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
@@ -262,6 +270,13 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
+            }
+            Command::ConfirmFragmentCords { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.confirm_fragment_cords(&self.host, root, receipt)
             }
             Command::CommitFragments {
                 receipt, biography, ..

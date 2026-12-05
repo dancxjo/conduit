@@ -270,7 +270,7 @@ impl Owner {
     /// Commit only after every authenticated assignment is accounted for and
     /// Started is durably retained. The caller keeps custody of every carrier
     /// and receipt across an uncertain send or response.
-    pub(super) fn commit_prepared_fragment_members(
+    fn commit_prepared_fragment_members(
         &mut self,
         root: &Path,
         members: &mut [PreparedFragmentMember<'_>],
@@ -310,6 +310,9 @@ impl Owner {
             .map_err(super::debug)?;
         // Refuse an oversized Commit while all members still hold preparations.
         encode_all(members, projected.evidence())?;
+        for member in members.iter_mut() {
+            member.carrier.confirm_fragment_cords(&member.receipt)?;
+        }
         super::super::continuing::startup::retain_acknowledgment(self, root, play, wake)?;
 
         let lengths = encode_all(members, self.session.evidence())?;

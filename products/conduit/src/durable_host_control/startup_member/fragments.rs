@@ -82,6 +82,32 @@ impl MemberRun {
         host.retain_member_tcp_cord(ticket, fragment, cord, connection)
     }
 
+    pub(super) fn confirm_fragment_cords(
+        &self,
+        host: &StdHost,
+        root: &Path,
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    ) -> Result<Reply, String> {
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        if self.scope.is_none() || self.active_fragments.is_some() {
+            return Err("member Cord readiness requires an uncommitted preparation".into());
+        }
+        let prepared = self
+            .fragments
+            .as_ref()
+            .ok_or("startup fragment preparation is absent")?;
+        if prepared.receipt() != receipt.as_ref() {
+            return Err(
+                "member Cord readiness differs from the retained fragment preparation".into(),
+            );
+        }
+        prepared.require_planned_cord_coverage()?;
+        Ok(Reply::FragmentCordsReady { receipt })
+    }
+
     pub(super) fn commit_fragments(
         &mut self,
         host: &StdHost,
