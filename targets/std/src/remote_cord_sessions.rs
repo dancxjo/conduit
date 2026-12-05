@@ -1,5 +1,7 @@
 //! Generic exact session preparation for remote Cords in an admitted std fragment.
 
+pub mod member;
+
 use conduit_core::{PlanFragment, PlannedConnection};
 use conduit_kernel::{CordId, RemoteEndpointId};
 use conduit_plan_lowering::lowering::{

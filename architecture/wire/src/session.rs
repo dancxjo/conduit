@@ -367,14 +367,18 @@ impl SessionBinding {
         }
         let maximum_frame = usize::try_from(self.attachment.limits.maximum_frame_bytes)
             .map_err(|_| WireError::InvalidLimits)?;
-        let maximum_payload = usize::try_from(self.limits.maximum_payload_bytes)
-            .map_err(|_| WireError::InvalidLimits)?;
-        if hello_encoded_len(self)? > maximum_frame
-            || offered_encoded_len(self, maximum_payload)? > maximum_frame
-        {
+        if self.required_frame_capacity()? > maximum_frame {
             return Err(WireError::InvalidLimits);
         }
         Ok(())
+    }
+
+    /// Plaintext capacity required by the largest admissible session frame.
+    /// A protected transport must also budget its own framing overhead.
+    pub fn required_frame_capacity(&self) -> Result<usize, WireError> {
+        let maximum_payload = usize::try_from(self.limits.maximum_payload_bytes)
+            .map_err(|_| WireError::InvalidLimits)?;
+        Ok(hello_encoded_len(self)?.max(offered_encoded_len(self, maximum_payload)?))
     }
 
     pub fn identity(&self) -> SessionIdentity<'_> {
