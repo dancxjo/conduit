@@ -258,6 +258,49 @@ impl KernelResourceLedger {
         }
         Ok(reservations)
     }
+    /// Native Root has independently admitted the complete factory/Scene/Face
+    /// peak. Still measure ordinary lowering and ledger clones from borrowed
+    /// Plan shape before those allocations, then use the canonical final ledger.
+    #[cfg(all(target_os = "linux", feature = "linux-display"))]
+    pub(crate) fn reserve_funded_native_mask(
+        &mut self,
+        advertisement: &HostAdvertisement,
+        plan: &Plan,
+        factory_lease: &ImageMemoryLease,
+    ) -> Result<(Vec<KernelResourceReservation>, ImageMemoryLease), String> {
+        self.require_input_memory_owner(factory_lease)?;
+        let profile = conduit_plan_lowering::lowering::KernelStorageProfile::new(
+            conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PORTS_PER_NODE,
+        )
+        .map_err(|_| "native Mask fixed storage profile")?;
+        let layout =
+            conduit_plan_lowering::fragment_set::lower_local_fragment_set_layout_from_plans(
+                &[plan],
+                profile,
+                crate::installed_std::body_kernel::funded::bounds(),
+            )
+            .map_err(|error| {
+                format!("native Mask borrowed lowering footprint refused:{error:?}")
+            })?;
+        let required = layout
+            .peak_owned_bytes
+            .checked_add(self.tick_reservation_backing_bytes(&[(plan, false)])?)
+            .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))
+            .ok_or("native Mask admission footprint overflow")?;
+        // Factory-owned Plan/Face/Scene remain live: these are ADDITIONAL
+        // known admission tables, never bytes borrowed from its existing lease.
+        // Retain this conservative whole charge with the final reservation so
+        // token vectors do not become uncharged after staged lowering retires.
+        let admission_lease = self.fund_tick_preparation(required)?;
+        let reservations = self.reserve_funded_body(
+            advertisement,
+            &[(plan, false)],
+            &BodyMemoryReceipt::prepared_tick(required),
+            &admission_lease,
+            profile,
+        )?;
+        Ok((reservations, admission_lease))
+    }
     #[cfg(test)]
     pub(crate) fn image_memory_observer(&self) -> Arc<AtomicUsize> {
         self.image_memory.as_ref().unwrap().clone()

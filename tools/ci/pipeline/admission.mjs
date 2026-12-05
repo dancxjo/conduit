@@ -27,6 +27,13 @@ export function nativeRisk(paths) {
     || /^(?:semantics\/face|plots\/birth)\/(?:.*\.rs|Cargo\.(?:toml|lock))$/.test(name));
 }
 
+// Optional hosted input code is not compiled by the ordinary CLI feature set.
+// Keep its interfaces checked on Linux without claiming SDL/KMSDRM operation.
+export function hostedDesktopRisk(paths) {
+  return paths.some(name => /^(?:targets\/(?:std|conduitos)\/.*(?:\.rs|Cargo\.toml)$|products\/conduit\/src\/(?:durable_host(?:_presentation|_membership|_control)?(?:\/|\.rs)|durable_body_join_route(?:\/|\.rs)|body_owner(?:\/|\.rs)|cli(?:\/|\.rs)|main\.rs)|semantics\/face\/|architecture\/plan-lowering\/)/.test(name)
+    || name === 'products/conduit/Cargo.toml' || name === 'targets/std/src/lib.rs');
+}
+
 export function admissionPlan(paths, metadata, root) {
   if (!Array.isArray(paths) || paths.some(name => typeof name !== 'string')) throw new TypeError('invalid changed paths');
   const runtimePaths = paths.filter(name => !preflightOnly(name));
@@ -87,6 +94,10 @@ export function runAdmission(paths, metadata, root, run, { workspaceChecked = fa
   else if (featureArguments.length) {
     // Explicit consumer features must also be linted after parallel package proof.
     run('cargo', ['clippy', '--locked', ...['conduit-language', 'conduitos'].filter(name => plan.packages.includes(name)).flatMap(name => ['-p', name]), '--all-targets', ...featureArguments, '--', '-D', 'warnings']);
+  }
+  if (process.platform === 'linux' && metadata.packages.some(pkg => pkg.name === 'conduit')
+      && (plan.broad || hostedDesktopRisk(runtimePaths))) {
+    run('cargo', ['check', '--locked', '-p', 'conduit', '--features', 'native-display', '--all-targets']);
   }
   const catalogChanges = runtimePaths.filter(name => name.startsWith('semantics/catalog/') && !name.endsWith('.md'));
   const numericalCatalog = !plan.broad && catalogChanges.length > 0 && catalogChanges.every(name =>

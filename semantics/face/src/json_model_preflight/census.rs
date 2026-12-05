@@ -38,6 +38,12 @@ pub(crate) fn generic_mask_plan_json_shape(
     scan(bytes, Grammar::GenericPlan)
 }
 
+pub(crate) fn native_mask_plan_json_shape(
+    bytes: &[u8],
+) -> Result<JsonModelShape, JsonModelRefusal> {
+    scan(bytes, Grammar::NativePlan)
+}
+
 fn scan(bytes: &[u8], grammar: Grammar) -> Result<JsonModelShape, JsonModelRefusal> {
     if bytes.is_empty() || bytes.len() > MAX_JSON_MODEL_BYTES {
         return Err(JsonModelRefusal::Capacity);

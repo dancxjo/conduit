@@ -384,3 +384,7 @@ fn expired_browser_window_allows_replacement_before_its_worker_cleans_up() {
     owner.browser_cancel_window(&root, &next.window_id).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[path = "current_native_desktop_tests.rs"]
+mod current_native_desktop_tests;

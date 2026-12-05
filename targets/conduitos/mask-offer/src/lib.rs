@@ -31,9 +31,11 @@ mod implementation_closure;
 pub use implementation_closure::*;
 mod configured;
 mod layout_configured;
+mod selected_host;
 mod storage_profile;
 pub use configured::*;
 pub use layout_configured::*;
+pub use selected_host::prepare_selected_host_native_stage_from_offer;
 pub use storage_profile::*;
 
 pub const MASK_BYTES: usize = 48 * 1024;
@@ -80,6 +82,15 @@ fn prepare_stage_for_profile(
     profile: NativeMaskStorageProfile,
 ) -> Result<MaskStage, MaskOfferError> {
     profile.admit_host(advertisement, "renderer-conduitos")?;
+    prepare_admitted_stage(adapter, advertisement, profile)
+}
+
+// Profile and exact native closure admission precede this common planner.
+fn prepare_admitted_stage(
+    adapter: Adapter,
+    advertisement: &HostAdvertisement,
+    profile: NativeMaskStorageProfile,
+) -> Result<MaskStage, MaskOfferError> {
     let mut catalog = ProfileCatalog::new();
     for projection in [
         renderer_kind_projection(),

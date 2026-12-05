@@ -1,0 +1,179 @@
+//! Requested heap for the closed default/flat/no-argument Scene family.
+//! Face ownership, Mask Plan/Show ownership, serializers, lowering, fixed kernel
+//! and raster stores are separate. This is not allocator metadata or RSS.
+use super::*;
+use conduit_face::{FacePropertyValue, FaceRole, FaceUtteranceClause};
+use core::mem::size_of;
+#[path = "memory/provenance.rs"]
+mod provenance;
+#[path = "memory/text.rs"]
+mod text;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeSceneMemory {
+    /// Scene-owned rows/text, local notice and runtime frame/input workspace.
+    pub retained_bytes: usize,
+    /// Additional preparation high water including temporary utterance/document owners.
+    pub preparation_peak_bytes: usize,
+    /// Included in both fields; two pages may coexist during stitched drawing.
+    pub frame_scratch_bytes: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeSceneMemoryRefusal {
+    Unsupported,
+    Overflow,
+    Extent,
+}
+impl NativeSceneMemoryRefusal {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Unsupported => "native-scene-memory-profile-unsupported",
+            Self::Overflow => "native-scene-memory-overflow",
+            Self::Extent => "native-scene-memory-extent",
+        }
+    }
+}
+type Result<T> = core::result::Result<T, NativeSceneMemoryRefusal>;
+fn add(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b).ok_or(NativeSceneMemoryRefusal::Overflow)
+}
+fn mul(a: usize, b: usize) -> Result<usize> {
+    a.checked_mul(b).ok_or(NativeSceneMemoryRefusal::Overflow)
+}
+fn sum(values: impl IntoIterator<Item = usize>) -> Result<usize> {
+    values.into_iter().try_fold(0, add)
+}
+// Pinned alloc Vec growth: at most doubling plus the minimum initial allocation.
+// Three lengths include the old allocation during a moving reallocation.
+fn vector_peak<T>(items: usize) -> Result<usize> {
+    mul(add(mul(items, 3)?, 8)?, size_of::<T>())
+}
+fn vector_retained<T>(items: usize) -> Result<usize> {
+    mul(add(mul(items, 2)?, 4)?, size_of::<T>())
+}
+fn string_capacity(bytes: usize, strings: usize) -> Result<usize> {
+    add(mul(bytes, 2)?, mul(strings, 8)?)
+}
+
+impl NativeFaceScene {
+    /// Allocation-free admission input for `prepare_with_input` at default100%
+    /// Editorial metrics. No configured recipe/Look, graph, quantity-series,
+    /// argument drafts or generated contract formatter is admitted by this receipt.
+    /// Content references remain readable metadata; the default Scene has no
+    /// PicturePage and this receipt grants no image pixel access.
+    pub fn default_preparation_memory(
+        face: &Face,
+        width: u16,
+        height: u16,
+    ) -> Result<NativeSceneMemory> {
+        if width < 320 || height < 240 || width > 16_384 || height > 16_384 {
+            return Err(NativeSceneMemoryRefusal::Extent);
+        }
+        if !cfg!(target_has_atomic="ptr") || !face.composition.is_empty()
+            || face.actions.iter().any(|a| !a.arguments.is_empty())
+            || face.subjects.iter().any(|s| matches!(s.role,FaceRole::Gear|FaceRole::Port|FaceRole::Cord)
+                || matches!(&s.role, FaceRole::Semantic(k) if k.as_str()==conduit_face::QUANTITY_SERIES_ROLE))
+            || face.properties.iter().any(|p| match &p.value {
+                FacePropertyValue::ValueContract(_) => true,
+                FacePropertyValue::TypedValue{contract,..} => !contract.constraints.is_empty()
+                    || matches!(conduit_core::primitive_info_kind(contract.value_kind.as_str()),
+                        Some(conduit_core::PrimitiveInfoKind::MathematicalValue|conduit_core::PrimitiveInfoKind::MathematicalAngle)),
+                _=>false,
+            }) {
+            return Err(NativeSceneMemoryRefusal::Unsupported);
+        }
+        let counts = text::census(face)?;
+        let primary_rows = counts.primary_bytes.min(layout::MAX_ROWS);
+        let detail_rows = counts.detail_bytes.min(layout::MAX_ROWS);
+        let row_text = add(counts.primary_bytes, counts.detail_bytes)?;
+        let rows = sum([
+            vector_retained::<layout::Row>(primary_rows)?,
+            vector_retained::<layout::Row>(detail_rows)?,
+            row_text,
+        ])?;
+        // Default frame has a twenty-hit Vec, a two-usize page marker and a
+        // bounded footer/notice String. GraphicsScene's48 commands are inline.
+        let one_frame = sum([
+            mul(layout::MAX_PAGE_ROWS, size_of::<FaceHit<'static>>())?,
+            string_capacity(2 * 20 + " / ".len(), 1)?,
+            string_capacity(conduit_face::MAX_GRAPHICS_TEXT_BYTES, 1)?,
+        ])?;
+        let frame_scratch_bytes = mul(one_frame, 2)?;
+        // No-arg input has no draft Vec payload. A submitted interaction owns
+        // five identity strings, one named next-focus identity, its box and one
+        // fixed8192-byte encoded occurrence. Notice storage is at most96 bytes.
+        let input = sum([
+            96,
+            size_of::<FaceInteraction>(),
+            6 * conduit_face::MAX_FACE_ID_BYTES,
+            conduit_face::MAX_FACE_INTERACTION_BYTES,
+        ])?;
+        let retained_bytes = sum([rows, input, frame_scratch_bytes])?;
+        // The utterance planner's stable sorting and subject ordering tables,
+        // its three context partitions, and final clause extension are separate
+        // owners. Charge all phase backings, even where their lifetimes do not overlap.
+        let clauses = counts.clauses;
+        let utterance_tables = sum([
+            vector_peak::<FaceUtteranceClause>(clauses)?,
+            vector_retained::<FaceUtteranceClause>(clauses)?,
+            vector_retained::<FaceUtteranceClause>(clauses)?,
+            3 * 4 * size_of::<FaceUtteranceClause>(),
+            mul(2 * clauses, size_of::<(usize, usize)>())?,
+            mul(3 * face.subjects.len(), size_of::<String>())?,
+        ])?;
+        let provenance_ids = mul(
+            add(face.subjects.len(), face.actions.len())?,
+            conduit_face::MAX_FACE_ID_BYTES,
+        )?;
+        let utterance_strings = sum([
+            string_capacity(counts.detail_bytes, clauses)?,
+            provenance_ids,
+            mul(face.subjects.len(), conduit_face::MAX_FACE_ID_BYTES)?,
+            conduit_face::MAX_FACE_ID_BYTES,
+        ])?;
+        let documents = sum([
+            vector_peak::<document::Item>(counts.primary_items)?,
+            mul(clauses, size_of::<document::Item>())?,
+            string_capacity(counts.primary_bytes, counts.primary_items)?,
+            counts.detail_bytes,
+        ])?;
+        let row_growth = mul(primary_rows.max(detail_rows), size_of::<layout::Row>())?;
+        let preparation_peak_bytes = sum([
+            retained_bytes,
+            utterance_tables,
+            utterance_strings,
+            documents,
+            row_growth,
+            provenance::workspace()?,
+            counts.format_scratch,
+        ])?;
+        Ok(NativeSceneMemory {
+            retained_bytes,
+            preparation_peak_bytes,
+            frame_scratch_bytes,
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn default_flat_policy_is_finite_and_does_not_admit_argument_or_graph_families() {
+        let mut face = super::super::tests::face(7);
+        assert_eq!(
+            NativeFaceScene::default_preparation_memory(&face, 640, 480),
+            Err(NativeSceneMemoryRefusal::Unsupported)
+        );
+        for a in &mut face.actions {
+            a.arguments.clear();
+        }
+        let memory = NativeFaceScene::default_preparation_memory(&face, 640, 480).unwrap();
+        assert!(memory.preparation_peak_bytes >= memory.retained_bytes);
+        assert!(memory.frame_scratch_bytes > 0);
+        face.subjects[0].role = FaceRole::Gear;
+        assert_eq!(
+            NativeFaceScene::default_preparation_memory(&face, 640, 480),
+            Err(NativeSceneMemoryRefusal::Unsupported)
+        );
+    }
+}

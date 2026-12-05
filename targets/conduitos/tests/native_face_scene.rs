@@ -9,4 +9,7 @@ mod native_workset {
     };
 }
 #[path = "../src/native_face_scene.rs"]
+// This harness embeds the Scene to attach its allocator probe. Public memory
+// policy exports are exercised by native_scene_memory, not this private copy.
+#[allow(dead_code, unused_imports)]
 mod native_face_scene;

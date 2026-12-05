@@ -34,6 +34,7 @@ pub struct Scanout<'a> {
     live: bool,
     input_ready: bool,
     input_owner: Option<PreparedNativeInput>,
+    pointer: input::pointer::Pointer,
     initialized: InitializedDisplay,
 }
 impl<'a> Scanout<'a> {
@@ -57,6 +58,7 @@ impl<'a> Scanout<'a> {
             live: true,
             input_ready: false,
             input_owner: None,
+            pointer: input::pointer::Pointer::default(),
             initialized,
         })
     }
@@ -183,6 +185,13 @@ pub fn with_kmsdrm<T>(
 ) -> Result<T, String> {
     if !sdl2::hint::set("SDL_VIDEODRIVER", KMSDRM_DRIVER) {
         return Err("kmsdrm-driver-selection-refused".into());
+    }
+    // Physical finger and mouse observations stay distinct; synthetic cross-
+    // device events must not turn one contact into two actions.
+    if !sdl2::hint::set("SDL_TOUCH_MOUSE_EVENTS", "0")
+        || !sdl2::hint::set("SDL_MOUSE_TOUCH_EVENTS", "0")
+    {
+        return Err("touch-pointer-selection-refused".into());
     }
     let sdl = sdl2::init()?;
     let video = sdl.video()?;

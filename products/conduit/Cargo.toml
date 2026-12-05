@@ -8,10 +8,11 @@ default-run = "conduit"
 default = []
 # Explicit source-only prototype; installed IMAGE return remains refused.
 member-return-prototype = ["conduit-body/member-return-images", "conduit-wire/offer-images", "conduit-std-host/member-return-prototype"]
-native-display = ["dep:conduit-linux-display", "conduit-std-host/linux-display"]
+native-display = ["dep:conduit-linux-display", "dep:conduitos", "conduit-std-host/linux-display"]
 base-linear-framebuffer = ["native-display"]
 
 [dependencies]
+conduitos = { path = "../../targets/conduitos", default-features = false, features = ["native-compositor-core"], optional = true }
 conduit-commons-plot = { path = "../../plots/commons" }
 clap = { version = "4", features = ["derive"] }
 conduit-alife = { path = "../../semantics/alife" }

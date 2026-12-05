@@ -2,7 +2,6 @@
 use super::*;
 use conduit_kernel::RequestId;
 use conduit_kernel::scheduler::prepared_session::{OwnedValueBoundary, PreparedKernelSession};
-#[cfg(test)]
 use conduit_kernel::{SignSink, scheduler::prepared_session::DrainedInvocation};
 use core::ops::Deref;
 pub(super) type Session = PreparedKernelSession<
@@ -123,14 +122,13 @@ impl RetainedNativeMaskStorage {
         })
     }
     #[cfg(test)]
-    pub(super) fn backing_identity(&self) -> usize {
+    pub(crate) fn backing_identity(&self) -> usize {
         (self.session.kernel() as *const Scheduler) as usize
     }
 
     pub fn backing(&self) -> NativeMaskBackingReceipt {
         self.backing
     }
-    #[cfg(test)]
     pub(super) fn rearm(
         &mut self,
     ) -> Result<DrainedInvocation<FixedSignLog<SIGNS>>, NativeMaskPlayError> {
@@ -164,7 +162,6 @@ impl RetainedNativeMaskStorage {
 pub(super) enum MaskScheduler {
     Ephemeral(alloc::boxed::Box<Scheduler>),
     Retained(RetainedNativeMaskStorage),
-    #[cfg(test)]
     Retired,
 }
 impl Deref for MaskScheduler {
@@ -173,7 +170,6 @@ impl Deref for MaskScheduler {
         match self {
             Self::Ephemeral(value) => value,
             Self::Retained(value) => value.session.kernel(),
-            #[cfg(test)]
             Self::Retired => panic!("retired native Mask has no scheduler"),
         }
     }
@@ -204,7 +200,6 @@ impl MaskScheduler {
     pub(super) fn interaction_request(&self) -> RequestId {
         RequestId(self.renderer_request().0 + 1)
     }
-    #[cfg(test)]
     pub(super) fn take_storage(
         &mut self,
     ) -> Result<RetainedNativeMaskStorage, NativeMaskPlayError> {
@@ -223,7 +218,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.step(),
             Self::Retained(value) => value.session.step(),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -231,7 +225,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.cancel(),
             Self::Retained(value) => value.session.cancel(),
-            #[cfg(test)]
             Self::Retired => Ok(()),
         }
     }
@@ -241,7 +234,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.next_host_request(),
             Self::Retained(value) => value.session.next_host_request(),
-            #[cfg(test)]
             Self::Retired => None,
         }
     }
@@ -252,7 +244,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.store_host_value(bytes),
             Self::Retained(value) => value.session.store_host_value(bytes),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -265,7 +256,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.complete_host_call(node, request, outcome),
             Self::Retained(value) => value.session.complete_host_call(node, request, outcome),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -284,7 +274,6 @@ impl MaskScheduler {
             Self::Retained(value) => value
                 .session
                 .admit_owned_input(endpoint, cord, sequence, bytes),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -296,7 +285,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.close_remote_input(endpoint, cord),
             Self::Retained(value) => value.session.close_owned_input(endpoint, cord),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -311,7 +299,6 @@ impl MaskScheduler {
         match self {
             Self::Ephemeral(value) => value.remote_egress_offer(endpoint, cord),
             Self::Retained(value) => value.session.owned_output(endpoint, cord),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
@@ -326,7 +313,6 @@ impl MaskScheduler {
                 .remote_egress_accept(endpoint, cord, sequence)
                 .and_then(|()| value.remote_egress_delivered(endpoint, cord, sequence)),
             Self::Retained(value) => value.session.accept_owned_output(endpoint, cord, sequence),
-            #[cfg(test)]
             Self::Retired => Err(conduit_kernel::scheduler::SchedulerError::Cancelled),
         }
     }
