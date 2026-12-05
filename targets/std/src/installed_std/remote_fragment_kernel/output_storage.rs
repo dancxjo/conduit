@@ -20,3 +20,36 @@ pub(super) fn output_buffer_sizes(lowered: &LoweredPlanFragment) -> (usize, usiz
     }
     (text_bytes, model_bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::installed_std::{
+        body_chat_prompt_back, generated_speech_commit_back, recognized_turn_commit_back,
+        speech_recognition_adapter_back, whisper_language::WhisperLanguages,
+    };
+
+    #[test]
+    fn remote_signal_fragments_do_not_allocate_unselected_output_adapters() {
+        let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        for fragment in &exact.plan.fragments {
+            let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+            let probe = crate::allocation_probe::begin();
+            let scratch = output_buffer_sizes(&lowered);
+            let chat = body_chat_prompt_back::prepare_hosts(fragment);
+            let generated = generated_speech_commit_back::prepare_hosts(fragment).unwrap();
+            let recognized = recognized_turn_commit_back::prepare_hosts(fragment);
+            let windows = speech_recognition_adapter_back::prepare_window_hosts(fragment);
+            let results = speech_recognition_adapter_back::prepare_result_hosts(fragment);
+            let languages = WhisperLanguages::prepare(fragment, &lowered.identity).unwrap();
+            assert_eq!(probe.finish_bytes(), 0);
+            assert_eq!(scratch, (0, 0));
+            assert!(chat.is_empty());
+            assert!(generated.is_empty());
+            assert!(recognized.is_empty());
+            assert!(windows.is_empty());
+            assert!(results.is_empty());
+            assert!(languages.get(conduit_kernel::NodeId(0)).is_err());
+        }
+    }
+}

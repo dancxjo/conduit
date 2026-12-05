@@ -117,14 +117,17 @@ impl RecognizedTurnCommitHost {
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<RecognizedTurnCommitHost>> {
+    let selected = |placement: &conduit_core::PlannedGear| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+    };
+    if !fragment.placements.iter().any(selected) {
+        return Vec::new();
+    }
     fragment
         .placements
         .iter()
-        .map(|placement| {
-            (placement.implementation_id.as_str()
-                == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION)
-                .then(RecognizedTurnCommitHost::new)
-        })
+        .map(|placement| selected(placement).then(RecognizedTurnCommitHost::new))
         .collect()
 }
 

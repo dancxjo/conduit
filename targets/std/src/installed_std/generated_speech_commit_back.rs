@@ -224,13 +224,18 @@ impl GeneratedSpeechCommitHost {
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<GeneratedSpeechCommitHost>>, String> {
+    let selected = |placement: &conduit_core::PlannedGear| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+    };
+    if !fragment.placements.iter().any(selected) {
+        return Ok(Vec::new());
+    }
     fragment
         .placements
         .iter()
         .map(|placement| {
-            if placement.implementation_id.as_str()
-                == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-            {
+            if selected(placement) {
                 GeneratedSpeechCommitHost::new(placement.gear_id.as_str()).map(Some)
             } else {
                 Ok(None)
