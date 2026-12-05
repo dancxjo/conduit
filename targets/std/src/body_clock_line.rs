@@ -51,7 +51,7 @@ pub fn establish_body_clock_tcp_session(
 ) -> Result<ProtectedSession, BodyClockLineRefusal> {
     let mut ephemeral_private_key = [0; 32];
     getrandom::fill(&mut ephemeral_private_key).map_err(|_| BodyClockLineRefusal::Entropy)?;
-    let mut carrier = TcpClockCarrier {
+    let mut carrier = ProtectedTcpFrameCarrier {
         stream,
         timeout: Duration::from_millis(u64::from(policy.handshake_timeout_millis)),
     };
@@ -66,14 +66,24 @@ pub fn establish_body_clock_tcp_session(
     .map_err(BodyClockLineRefusal::Transport)
 }
 
-struct TcpClockCarrier<'a> {
+/// Bounded framing over an explicitly selected TCP stream. The protected
+/// session supplies authentication; this adapter does not establish trust.
+pub struct ProtectedTcpFrameCarrier<'a> {
     stream: &'a mut TcpStream,
     timeout: Duration,
 }
 
-impl ProtectedFrameCarrier for TcpClockCarrier<'_> {
+impl<'a> ProtectedTcpFrameCarrier<'a> {
+    pub fn new(stream: &'a mut TcpStream, timeout: Duration) -> Self {
+        Self { stream, timeout }
+    }
+}
+
+impl ProtectedFrameCarrier for ProtectedTcpFrameCarrier<'_> {
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), CarrierFailure> {
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(CarrierFailure::TimedOut)?;
         write_frame(self.stream, frame, deadline).map_err(carrier_failure)
     }
 
@@ -82,10 +92,12 @@ impl ProtectedFrameCarrier for TcpClockCarrier<'_> {
         output: &mut [u8],
         timeout_millis: u32,
     ) -> Result<usize, CarrierFailure> {
+        let timeout = self
+            .timeout
+            .min(Duration::from_millis(u64::from(timeout_millis)));
         let deadline = Instant::now()
-            + self
-                .timeout
-                .min(Duration::from_millis(u64::from(timeout_millis)));
+            .checked_add(timeout)
+            .ok_or(CarrierFailure::TimedOut)?;
         let length =
             read_frame_length(self.stream, output.len(), deadline).map_err(carrier_failure)?;
         read_until(self.stream, &mut output[..length], deadline).map_err(carrier_failure)?;
@@ -1200,7 +1212,7 @@ mod tests {
         let peer_body = body.clone();
         let peer = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut carrier = TcpClockCarrier {
+            let mut carrier = ProtectedTcpFrameCarrier {
                 stream: &mut stream,
                 timeout: clock_timeout(&peer_policy).unwrap(),
             };
@@ -1222,7 +1234,7 @@ mod tests {
                 .unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        let mut carrier = TcpClockCarrier {
+        let mut carrier = ProtectedTcpFrameCarrier {
             stream: &mut stream,
             timeout: clock_timeout(&policy).unwrap(),
         };

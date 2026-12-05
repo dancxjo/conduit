@@ -6,9 +6,10 @@ use conduit_core::{
 use conduit_kernel::RemoteEndpointId;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_protected_line::{
-    CarrierFailure, EndpointBinding, ProtectedLineError, ProtectedSession,
-    RelayCandidateDescriptor, RelayCandidateError, RelayEndpointRole, Role,
-    SessionBinding as ProtectedBinding, SessionDisposition, SessionEvidence, SessionLimits,
+    establish_protected_session, CarrierFailure, EndpointBinding, ProtectedFrameCarrier,
+    ProtectedLineError, ProtectedSession, ProtectedSessionPolicy, RelayCandidateDescriptor,
+    RelayCandidateError, RelayEndpointRole, Role, SessionBinding as ProtectedBinding,
+    SessionDisposition, SessionEvidence, SessionLimits,
 };
 use conduit_wire::{
     decode_session_frame, encode_session_frame_into, SessionBinding, SessionFrame, SessionMessage,
@@ -209,6 +210,36 @@ impl PreparedMemberCord {
         .ok_or(MemberCordRefusal::Preparation)
     }
 
+    /// Establish the protected channel on the already selected carrier before
+    /// Started. The original runtime and its endpoint must exist before any
+    /// handshake frame can use the carrier.
+    pub fn establish_on_carrier(
+        self,
+        local: &AdmittedRemoteFragment,
+        endpoint: RemoteEndpointId,
+        carrier: &mut impl ProtectedFrameCarrier,
+        policy: ProtectedSessionPolicy,
+        preshared_key: [u8; 32],
+        ephemeral_private_key: [u8; 32],
+    ) -> Result<ProtectedMemberCord, MemberCordRefusal> {
+        let session = local
+            .sessions()
+            .get(endpoint)
+            .ok_or(MemberCordRefusal::Preparation)?;
+        let role = self.endpoint_role(local.identity(), session)?;
+        self.workspace_layout(policy.traffic)?;
+        let channel = establish_protected_session(
+            carrier,
+            role,
+            &self.protected,
+            policy,
+            preshared_key,
+            ephemeral_private_key,
+        )
+        .map_err(MemberCordRefusal::Transport)?;
+        self.admit_endpoint(channel, local.identity(), session)
+    }
+
     pub fn admit(
         self,
         channel: ProtectedSession,
@@ -228,13 +259,7 @@ impl PreparedMemberCord {
         local_play: &ActivePlayIdentity,
         session: &RemoteCordSession,
     ) -> Result<ProtectedMemberCord, MemberCordRefusal> {
-        let (expected_role, expected_play) = match session.direction {
-            RemoteCordDirection::Egress => (Role::Initiator, &self.source_play),
-            RemoteCordDirection::Ingress => (Role::Responder, &self.sink_play),
-        };
-        if local_play != expected_play || session.binding() != &self.wire {
-            return Err(MemberCordRefusal::Preparation);
-        }
+        let expected_role = self.endpoint_role(local_play, session)?;
         let evidence = channel.evidence();
         self.workspace_layout(evidence.limits)?;
         if evidence.binding != &self.protected
@@ -251,6 +276,21 @@ impl PreparedMemberCord {
             binding: self.wire,
             channel,
         })
+    }
+
+    fn endpoint_role(
+        &self,
+        local_play: &ActivePlayIdentity,
+        session: &RemoteCordSession,
+    ) -> Result<Role, MemberCordRefusal> {
+        let (role, expected_play) = match session.direction {
+            RemoteCordDirection::Egress => (Role::Initiator, &self.source_play),
+            RemoteCordDirection::Ingress => (Role::Responder, &self.sink_play),
+        };
+        if local_play != expected_play || session.binding() != &self.wire {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        Ok(role)
     }
 }
 
