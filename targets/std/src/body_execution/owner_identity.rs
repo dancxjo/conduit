@@ -131,13 +131,55 @@ impl StartupOwnerIdentity {
         attributed: &conduit_body::AttributedCurrentMemberPayload<'_>,
     ) -> Result<[u8; 64], String> {
         let challenge = attributed.challenge();
+        if challenge.receiver != self.peer || &challenge.member != member.peer() {
+            return Err("recording acceptance differs from attributed Owner or member".into());
+        }
+        self.sign_recording_commit(member, report, reference, challenge, attributed.payload())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn sign_recovered_recording_acceptance(
+        &self,
+        member: &CurrentMemberContinuity,
+        report: &super::ImageBodyRunReport,
+        reference: &conduit_core::BoundedResourceRef,
+        challenge: &conduit_body::CurrentMemberPayloadChallenge,
+        payload: &[u8],
+        producer_signature: &[u8],
+    ) -> Result<[u8; 64], String> {
+        if challenge.receiver.host_id != self.peer.host_id
+            || challenge.receiver.verifying_key != self.peer.verifying_key
+            || challenge.member.host_id != member.peer().host_id
+            || challenge.member.verifying_key != member.peer().verifying_key
+        {
+            return Err(
+                "recording recovery differs from current Owner or member continuity".into(),
+            );
+        }
+        conduit_body::verify_current_member_payload_signature(
+            challenge,
+            &member.peer().verifying_key,
+            payload,
+            producer_signature,
+        )
+        .map_err(|error| format!("verify recovered recording signature: {error:?}"))?;
+        self.sign_recording_commit(member, report, reference, challenge, payload)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sign_recording_commit(
+        &self,
+        member: &CurrentMemberContinuity,
+        report: &super::ImageBodyRunReport,
+        reference: &conduit_core::BoundedResourceRef,
+        challenge: &conduit_body::CurrentMemberPayloadChallenge,
+        payload: &[u8],
+    ) -> Result<[u8; 64], String> {
         let play = &report.report().play;
         let selected_scope =
             conduit_dht11_observation::recording::recording_reference_scope(reference)
                 .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
-        if challenge.receiver != self.peer
-            || &challenge.member != member.peer()
-            || &challenge.body_id != member.body_id()
+        if &challenge.body_id != member.body_id()
             || &challenge.part_id != member.part_id()
             || challenge.body_id != play.body_id
             || challenge.payload_contract != "environment/recording-chunk@1"
@@ -148,11 +190,11 @@ impl StartupOwnerIdentity {
         let encoded = reference
             .encode()
             .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
-        self.recording_commit_matches(report, &encoded, attributed.payload())
+        self.recording_commit_matches(report, &encoded, payload)
             .ok_or("recording acceptance has no exact selected IMAGE commit")?;
         let transcript = conduit_body::current_member_payload_acceptance_transcript(
             challenge,
-            attributed.payload(),
+            payload,
             &play.active_play_id,
         )
         .map_err(|e| format!("recording acceptance transcript: {e:?}"))?;

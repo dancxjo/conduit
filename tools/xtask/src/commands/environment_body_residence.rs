@@ -125,6 +125,54 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Installed Recorder publication and fresh-Boot recovery on real pinned TLS.
+/// The sample acquisition and process interruption are software fixtures.
+pub(super) fn installed_recording(
+    root: &Path,
+    conduit_bin: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    if !cfg!(target_os = "linux") {
+        return Err("installed Recorder qualification requires Linux".into());
+    }
+    let conduit_bin = conduit_bin.map(Path::canonicalize).transpose()?;
+    for case in [
+        "installed_producer_publishes_and_retires_on_pinned_tls",
+        "fresh_boot_after_recorder_effect_recovers_and_retires_exact_generation",
+        "fresh_boot_recovers_signed_recording_that_never_reached_owner",
+        "selected_owner_route_returns_acceptance_only_for_the_retained_source_commit",
+    ] {
+        let name =
+            format!("durable_host::owner::controller::tests::member_carrier::publication::{case}");
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(root)
+            .args([
+                "test", "--locked", "-p", "conduit", "--bin", "conduit", &name, "--", "--exact",
+            ])
+            .env_remove("CONDUIT_RECORDING_PROOF_BIN");
+        if let Some(binary) = &conduit_bin {
+            command.env("CONDUIT_RECORDING_PROOF_BIN", binary);
+        }
+        let result = command.output()?;
+        std::io::stdout().write_all(&result.stdout)?;
+        std::io::stderr().write_all(&result.stderr)?;
+        let output = String::from_utf8_lossy(&result.stdout);
+        let summary = output
+            .lines()
+            .rfind(|line| line.starts_with("test result:"));
+        if !result.status.success()
+            || !summary.is_some_and(|line| {
+                line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
+            })
+            || !output.contains("recording_recovery_producer_process ... ok")
+            || !output.contains("fresh_producer_process_recovers_exact_retired_reference ... ok")
+        {
+            return Err(format!("installed Recorder qualification failed: {case}").into());
+        }
+    }
+    Ok(())
+}
+
 fn unit_tests(
     root: &Path,
     package: &str,

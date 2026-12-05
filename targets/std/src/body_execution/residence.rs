@@ -8,6 +8,9 @@ pub struct BodyExecutionResidence<'a> {
     pub state_root: &'a Path,
     #[cfg(target_os = "linux")]
     pub json_snapshot: Option<&'a crate::json_snapshot_file::SelectedJsonSnapshotResidence>,
+    /// Root-selected digest of the one authenticated chunk eligible for recovery.
+    #[cfg(target_os = "linux")]
+    pub recording_recovery_digest: Option<[u8; 32]>,
     pub current_output_capacity: u16,
 }
 impl BodyExecutionResidence<'_> {

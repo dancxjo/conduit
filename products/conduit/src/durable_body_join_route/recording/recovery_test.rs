@@ -6,6 +6,10 @@ use crate::durable_host_control::environment_history_fixture::{
 };
 use conduit_body::MembershipCredential;
 use conduit_core::HostAdvertisement;
+use conduit_dht11_observation::{
+    recording::{PendingRecordingSnapshot, RecordingContext},
+    ObservationContract,
+};
 use std::{
     fs,
     sync::atomic::{AtomicBool, Ordering},
@@ -18,6 +22,65 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
     producer_root: &Path,
     credential: &MembershipCredential,
     actual: &HostAdvertisement,
+) {
+    run_on_pinned_tls(owner, owner_root, producer_root, credential, actual, None);
+}
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::durable_host) struct PublicationFixture {
+    plan: conduit_core::PlanId,
+    play: ActivePlayId,
+    reference: Vec<u8>,
+    content: String,
+}
+
+impl PublicationFixture {
+    pub(in crate::durable_host) fn new(
+        context: RecordingContext<'_>,
+        pending: &PendingRecordingSnapshot,
+    ) -> Self {
+        Self {
+            plan: context.plan.clone(),
+            play: context.play.clone(),
+            reference: pending.expected_reference().to_vec(),
+            content: pending.content().into(),
+        }
+    }
+
+    fn publish(
+        self,
+        root: &Path,
+        actual: &HostAdvertisement,
+        encounter: &MemberEncounter,
+    ) -> Result<(), String> {
+        let context = || RecordingContext {
+            host: &actual.host_id,
+            boot: &actual.boot_id,
+            plan: &self.plan,
+            play: &self.play,
+        };
+        let reference = conduit_core::BoundedResourceRef::decode(&self.reference)
+            .map_err(|error| format!("fixture reference: {error:?}"))?;
+        let pending = PendingRecordingSnapshot::recover(
+            context(),
+            &ObservationContract::prepare().unwrap(),
+            1,
+            &reference,
+            &self.reference,
+            &self.content,
+        )
+        .map_err(|error| format!("fixture generation: {error:?}"))?;
+        super::publish_pending(root, actual, encounter, context(), &pending, None).map(|_| ())
+    }
+}
+
+pub(in crate::durable_host) fn run_on_pinned_tls(
+    owner: Owner,
+    owner_root: &Path,
+    producer_root: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+    publication: Option<PublicationFixture>,
 ) {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -56,7 +119,11 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
         candidate,
     };
     let fixture = producer_root.join("recording-recovery-process.json");
-    fs::write(&fixture, serde_json::to_vec(&(actual, &encounter)).unwrap()).unwrap();
+    fs::write(
+        &fixture,
+        serde_json::to_vec(&(actual, &encounter, publication)).unwrap(),
+    )
+    .unwrap();
     std::thread::scope(|scope| {
         let exchange = scope.spawn(move || {
             let endpoint = owner_root.join("control.sock");
@@ -112,11 +179,18 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
 fn recording_recovery_producer_process() {
     let fixture =
         std::path::PathBuf::from(std::env::var_os("CONDUIT_RECORDING_RECOVERY_PROCESS").unwrap());
-    let (actual, encounter): (HostAdvertisement, MemberEncounter) =
-        serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
+    let (actual, encounter, publication): (
+        HostAdvertisement,
+        MemberEncounter,
+        Option<PublicationFixture>,
+    ) = serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
     // The producer test installation may be deep enough to exceed sun_path.
     // Both producer endpoints use the same installed directory via its cwd.
     let root = Path::new(".");
+    if let Some(publication) = publication {
+        publication.publish(root, &actual, &encounter).unwrap();
+        return;
+    }
     let descriptor = root.join("recovery-encounter.json");
     fs::write(&descriptor, serde_json::to_vec(&encounter).unwrap()).unwrap();
     crate::durable_host_control::ensure_secret(root).unwrap();
@@ -152,8 +226,21 @@ fn recording_recovery_producer_process() {
                 service.join().unwrap()
             );
         }
-        let result =
-            super::super::return_client::return_installed_member(root, &descriptor, true, true);
+        let result = if let Some(binary) = std::env::var_os("CONDUIT_RECORDING_PROOF_BIN") {
+            let output = std::process::Command::new(binary)
+                .args(["body", "return", "--state-dir", ".", "--descriptor"])
+                .arg(&descriptor)
+                .args(["--authorize-return", "--recover-recording"])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+        } else {
+            super::super::return_client::return_installed_member(root, &descriptor, true, true)
+        };
         finished.store(true, Ordering::Release);
         assert_eq!(
             service.join().unwrap().unwrap_err(),

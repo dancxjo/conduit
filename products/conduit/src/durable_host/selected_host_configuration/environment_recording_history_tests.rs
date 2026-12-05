@@ -110,6 +110,7 @@ fn selection(checked: &CheckedHostConfiguration, image: &HostImage) -> Selection
         configuration_id: checked.configuration_id().into(),
         host_image: Some(image.clone()),
         residence_source: None,
+        recording_producer: None,
     }
 }
 fn initialize(selected: &Selection) -> Result<StdHost, String> {

@@ -1,6 +1,13 @@
 //! Current-member recording attribution against selected Owner custody.
 use super::*;
 
+#[path = "recording/attempt.rs"]
+mod attempt;
+#[path = "recording/issued.rs"]
+mod issued;
+#[path = "recording/recovery.rs"]
+mod recovery;
+
 const ACCEPTANCE_SCHEMA: &str = "conduit.body/retained-recording-acceptance@1";
 const MAXIMUM_ACCEPTANCE_BYTES: u64 = 12 * 1024;
 
@@ -17,6 +24,25 @@ struct RetainedRecordingAcceptance {
 }
 
 impl Owner {
+    pub(crate) fn begin_installed_member_recording(
+        &mut self,
+        root: &std::path::Path,
+        session: &conduit_core::LinkBindingId,
+        producer_nonce: [u8; 32],
+    ) -> Result<(conduit_body::CurrentMemberPayloadChallenge, [u8; 64]), String> {
+        self.residence
+            .as_ref()
+            .and_then(|selection| selection.recording_producer())
+            .ok_or("member recording publication requires a selected Recorder")?;
+        if attempt::RecordingAttempt::load(root)?.is_some() {
+            return Err("selected Recorder has an unfinished authenticated attempt".into());
+        }
+        let (challenge, signature) = self.begin_member_recording(session, producer_nonce)?;
+        let resident = self.resident.as_ref().ok_or("recording Source absent")?;
+        issued::retain(root, resident, &challenge, &signature)?;
+        Ok((challenge, signature))
+    }
+
     /// Issue one challenge for the exact current member and selected JSON
     /// residence. A signed payload remains attribution, not publication approval.
     #[cfg(target_os = "linux")]
@@ -62,6 +88,10 @@ impl Owner {
             .member
             .clone();
         self.require_current_native_member(&member)?;
+        selection.require_recording_producer(
+            &member.host_advertisement.host_id,
+            &member.host_advertisement.boot_id,
+        )?;
         let witness = self
             .admissions
             .as_ref()
@@ -117,19 +147,57 @@ impl Owner {
         signature: &[u8],
         maximum_millis: u64,
     ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+        self.publish_member_recording_with_boundary(
+            root,
+            session,
+            payload,
+            signature,
+            maximum_millis,
+            |_| {},
+        )
+    }
+
+    pub(in super::super) fn publish_member_recording_with_boundary(
+        &mut self,
+        root: &std::path::Path,
+        session: &conduit_core::LinkBindingId,
+        payload: &[u8],
+        signature: &[u8],
+        maximum_millis: u64,
+        before_terminal_journal: impl FnOnce(&super::super::residence::ResidenceOutcome),
+    ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
         if !(1..=60_000).contains(&maximum_millis) {
             return Err("recording publication requires a finite residence deadline".into());
         }
+        let residence = self
+            .residence
+            .clone()
+            .ok_or("member recording publication requires a selected Recorder")?;
+        let producer = residence
+            .recording_producer()
+            .ok_or("member recording publication requires a selected Recorder")?;
         let attributed = self.authenticate_member_recording(session, payload, signature)?;
+        producer.validate_generation(attributed.payload())?;
         let source = super::super::super::retained_source::checked(root)?
             .ok_or("retained recording Source is absent")?;
+        self.ensure_execution_retained(root)?;
         self.plan_selected_residence(&source)?;
+        let attempt = attempt::RecordingAttempt::new(
+            &source.expanded.source_document_id,
+            &source.expanded.checked_plot_id,
+            &attributed,
+            signature,
+        )?;
+        attempt.retain(root)?;
+        issued::clear_matching(root, attempt.challenge())?;
         let mut reply = None;
         self.run_selected_residence_with_receipt(
             root,
             Some(attributed.payload().to_vec()),
             maximum_millis,
+            None,
             |owner, outcome| {
+                before_terminal_journal(outcome);
                 let retained =
                     owner.recording_acceptance(session, signature, &attributed, outcome)?;
                 let acceptance = retained
@@ -148,7 +216,9 @@ impl Owner {
                     .map_err(|error| error.to_string())
             },
         )?;
-        reply.ok_or_else(|| "recording acceptance missing after retained execution".into())
+        let reply = reply.ok_or("recording acceptance missing after retained execution")?;
+        attempt.clear(root)?;
+        Ok(reply)
     }
 
     #[cfg(target_os = "linux")]
@@ -204,102 +274,6 @@ impl Owner {
         })
     }
 
-    /// Recover the original signed reply for a currently authenticated
-    /// member. This does not re-publish, refresh the original attempt, or
-    /// sign another acceptance.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn recover_member_recording_acceptance(
-        &self,
-        root: &std::path::Path,
-        session: &conduit_core::LinkBindingId,
-        payload: &[u8],
-        producer_signature: &[u8],
-    ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
-        self.inspect_current_member_carrier(session)?;
-        let active = self
-            .member_carrier
-            .as_ref()
-            .and_then(|custody| custody.active.as_ref())
-            .ok_or("recording recovery carrier absent")?;
-        self.require_current_native_member(&active.member)?;
-        let witness = self
-            .admissions
-            .as_ref()
-            .ok_or("member admission custody absent")?
-            .current_member_continuity(
-                &self.session.evidence().membership,
-                &active.member.credential.part_id,
-                &active.member.host_advertisement,
-            )
-            .map_err(|error| format!("recording recovery member: {error:?}"))?;
-        if producer_signature.len() != 64 {
-            return Err("invalid recording recovery signature length".into());
-        }
-        let history = super::super::state::execution_history(root)?;
-        let receipts = history["receipts"]
-            .as_array()
-            .ok_or("execution history receipts absent")?;
-        let signed_attempt = serde_json::json!(producer_signature);
-        let mut matching = receipts
-            .iter()
-            .rev()
-            .filter_map(|receipt| receipt.get("recording_acceptance"))
-            .filter(|value| value["producer_signature"] == signed_attempt);
-        let retained: RetainedRecordingAcceptance = if let Some(value) = matching.next() {
-            if matching.next().is_some() {
-                return Err("multiple retained acceptances for the original signed attempt".into());
-            }
-            serde_json::from_value(value.clone())
-        } else {
-            // Read the earlier dedicated receipt format for existing roots.
-            let bytes = crate::durable_host::bounded_read(
-                &root.join("body/recording-acceptance.json"),
-                MAXIMUM_ACCEPTANCE_BYTES,
-            )?;
-            serde_json::from_slice(&bytes)
-        }
-        .map_err(|error| format!("decode recording acceptance: {error}"))?;
-        let challenge = &retained.challenge;
-        let current_owner = self.member_carrier_peer()?;
-        if retained.schema != ACCEPTANCE_SCHEMA
-            || &challenge.body_id != witness.body_id()
-            || &challenge.part_id != witness.part_id()
-            || challenge.member.host_id != witness.peer().host_id
-            || challenge.member.verifying_key != witness.peer().verifying_key
-            || challenge.receiver.host_id != current_owner.host_id
-            || challenge.receiver.verifying_key != current_owner.verifying_key
-            || challenge.payload_contract != "environment/recording-chunk@1"
-            || producer_signature.len() != 64
-            || retained.producer_signature != producer_signature
-        {
-            return Err("recording recovery differs from the original signed attempt".into());
-        }
-        let transcript = conduit_body::current_member_payload_acceptance_transcript(
-            challenge,
-            payload,
-            &retained.accepting_play,
-        )
-        .map_err(|error| format!("recover recording acceptance transcript: {error:?}"))?;
-        if transcript != retained.transcript {
-            return Err("recording recovery payload differs from the committed receipt".into());
-        }
-        conduit_body::verify_current_member_payload_acceptance(
-            challenge,
-            &challenge.receiver,
-            payload,
-            &retained.accepting_play,
-            &retained.acceptance_signature,
-        )
-        .map_err(|error| format!("recover signed recording acceptance: {error:?}"))?;
-        Ok((
-            retained.accepting_play,
-            retained
-                .acceptance_signature
-                .try_into()
-                .map_err(|_| "retained recording acceptance signature length")?,
-        ))
-    }
-
     /// Consume a matching attempt before decoding or effects. Current member,
     /// carrier and selected reference are independently checked again.
     #[cfg(target_os = "linux")]
@@ -333,6 +307,10 @@ impl Owner {
         if !selection.matches_host(self.host.advertisement()) {
             return Err("recording residence changed".into());
         }
+        selection.require_recording_producer(
+            &pending.member.host_advertisement.host_id,
+            &pending.member.host_advertisement.boot_id,
+        )?;
         let reference = selection
             .json()
             .ok_or("recording publication not selected")?
