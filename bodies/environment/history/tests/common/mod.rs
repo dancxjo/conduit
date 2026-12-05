@@ -24,3 +24,28 @@ pub fn prepared(chunks: u16) -> PreparedHistoryFace {
     PreparedHistoryFace::prepare(context(), &ObservationContract::prepare().unwrap(), chunks)
         .unwrap()
 }
+
+#[allow(dead_code)] // Shared by the history interpretation proof targets.
+pub fn face(fragment: conduit_face::FaceFragment) -> conduit_face::Face {
+    let basis = basis();
+    conduit_face::Face::new_with_semantics(
+        1,
+        conduit_face::FaceBasis {
+            body_id: None,
+            wake_id: None,
+            source_document_id: Some("source/history-proof".into()),
+            checked_plot_id: Some(basis.checked_plot_id),
+            expanded_plot_id: Some("expanded/history-proof".into()),
+            plan_id: Some(basis.plan_id),
+            active_play_id: Some(basis.active_play_id),
+            sign_ids: vec![],
+        },
+        fragment.subjects,
+        fragment.relationships,
+        fragment.properties,
+        vec![],
+        vec![],
+        vec![],
+    )
+    .unwrap()
+}

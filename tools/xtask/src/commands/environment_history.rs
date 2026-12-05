@@ -17,8 +17,6 @@ pub(super) fn dispatch(root: &Path, args: &[String]) -> Option<Result<(), Box<dy
         [name] if name == "history-shared-native" => Some(shared_native(root)),
         [name] if name == "history-root-startup" => Some(root_startup(root)),
         [name] if name == "history-target" => Some(target(root)),
-        [name] if name == "history-browser" => Some(browser(root)),
-        [name] if name == "history-preview" => Some(preview(root)),
         _ => None,
     }
 }
@@ -147,37 +145,6 @@ fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
 fn target(root: &Path) -> Result<(), Box<dyn Error>> {
     super::execute(command(root, "check").args(["--lib", "--target", "wasm32-unknown-unknown"]))
 }
-fn preview(root: &Path) -> Result<(), Box<dyn Error>> {
-    super::execute(
-        command(root, "run")
-            .args(["--example", "preview", "--"])
-            .arg(root.join("target/environment-history-preview")),
-    )
-}
-
-fn browser(root: &Path) -> Result<(), Box<dyn Error>> {
-    preview(root)?;
-    let cli = root.join("proof/browser/node_modules/@playwright/test/cli.js");
-    if !cli.is_file() {
-        super::execute(Command::new("npm").current_dir(root).args([
-            "--prefix",
-            "proof/browser",
-            "ci",
-            "--ignore-scripts",
-            "--prefer-offline",
-        ]))?;
-    }
-    super::execute(Command::new("node").current_dir(root).arg(cli).args([
-        "test",
-        "--config",
-        "proof/browser/environment-history.config.mjs",
-        "--project",
-        "chromium",
-        "--workers=1",
-        "--retries=0",
-    ]))
-}
-
 // Exact display rounding only: no Look wire, device or live Host migration.
 fn quantity_rounding(root: &Path) -> Result<(), Box<dyn Error>> {
     super::execute(Command::new("cargo").current_dir(root).args([

@@ -2085,19 +2085,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "conduit-environment-runtime"
-version = "0.1.0"
-dependencies = [
- "conduit-core",
- "conduit-dht11-observation",
- "conduit-kernel",
- "conduit-plot",
- "conduit-semantic-catalog",
- "conduit-tm1637-protocol",
- "conduit-typed-retention",
-]
-
-[[package]]
 name = "conduit-face"
 version = "0.1.0"
 dependencies = [
@@ -3116,7 +3103,6 @@ dependencies = [
  "conduit-data",
  "conduit-dht11-observation",
  "conduit-environment-history",
- "conduit-environment-runtime",
  "conduit-face",
  "conduit-home-model",
  "conduit-human",
