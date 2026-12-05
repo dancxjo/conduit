@@ -150,6 +150,15 @@ pub(crate) fn wake_bytes(wake: &Wake) -> Result<usize, String> {
 }
 pub(crate) fn result_bytes(report: &BodyRunReport) -> Result<usize, String> {
     let mut bytes = lifecycle_bytes(&report.play, &report.wake_at_start, &report.terminal_sign)?;
+    #[cfg(target_os = "linux")]
+    if let Some(observer) = &report.recording_observer {
+        add(
+            &mut bytes,
+            observer
+                .retained_backing_bytes()
+                .ok_or("recording observer backing overflow")?,
+        )?;
+    }
     for map in &report.partitions {
         add(&mut bytes, identities(map)?)?;
     }

@@ -9,7 +9,7 @@ use conduit_kernel::{
 };
 use conduit_plan_lowering::lowering::{KernelIdentityMap, LoweredHostCall};
 
-pub(super) struct JsonSnapshotHost<'a> {
+pub(crate) struct JsonSnapshotHost<'a> {
     node: NodeId,
     write: bool,
     authority: AuthorityBinding,
@@ -64,10 +64,61 @@ impl<'a> JsonSnapshotHost<'a> {
         }
         Ok(result)
     }
+    /// Prepare one recording Back and its selected file effect together at the
+    /// lowered node, with the same independently retained producer context and
+    /// reference. The returned observer is evidence only after kernel commit.
+    pub(super) fn prepare_recording(
+        identity: &KernelIdentityMap,
+        placement: &conduit_core::PlannedGear,
+        selected: &'a SelectedJsonSnapshotResidence,
+        expected_base: &str,
+        producer: &crate::json_snapshot_selection::recording::RecordingSelection,
+    ) -> Result<
+        (
+            Self,
+            super::back::InstalledBack,
+            conduit_dht11_observation::recording_publication::RecordingCommitObserver,
+        ),
+        String,
+    > {
+        let node = identity
+            .node_for_placement(&placement.placement_id)
+            .ok_or("recording snapshot placement was not lowered")?;
+        let provider = PreparedJsonSnapshot::prepare_recording(
+            selected,
+            placement,
+            expected_base,
+            producer.context(),
+            producer.contract(),
+            producer.samples(),
+        )
+        .map_err(|error| format!("prepare selected recording snapshot: {error:?}"))?;
+        let (back, observer) =
+            conduit_dht11_observation::recording_publication::RecordingSnapshotBack::prepare(
+                producer.context(),
+                producer.contract(),
+                producer.samples(),
+                selected.reference(),
+            )
+            .map_err(|error| format!("prepare selected recording Back: {error:?}"))?;
+        let [authority] = placement.authority.as_slice() else {
+            return Err("recording snapshot requires one exact authority".into());
+        };
+        Ok((
+            Self {
+                node,
+                write: true,
+                authority: authority.clone(),
+                provider,
+            },
+            super::back::InstalledBack::RecordingSnapshot(Box::new(back)),
+            observer,
+        ))
+    }
     pub(super) fn contains_node(&self, node: NodeId) -> bool {
         self.node == node
     }
-    pub(super) fn execute(
+    pub(crate) fn execute(
         &mut self,
         request: HostCallRequest,
         input: &[u8],
@@ -129,4 +180,32 @@ pub(super) fn complete(
     scheduler
         .complete_host_call(request.node, request.request, outcome)
         .map_err(|error| format!("complete JSON snapshot operation: {error:?}"))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_recording_test<'a>(
+    identity: &KernelIdentityMap,
+    placement: &conduit_core::PlannedGear,
+    selected: &'a SelectedJsonSnapshotResidence,
+    expected_base: &str,
+    producer: &crate::json_snapshot_selection::recording::RecordingSelection,
+) -> Result<
+    (
+        JsonSnapshotHost<'a>,
+        impl conduit_kernel::scheduler::StepBack<1>,
+        conduit_dht11_observation::recording_publication::RecordingCommitObserver,
+        usize,
+    ),
+    String,
+> {
+    let (host, back, observer) = JsonSnapshotHost::prepare_recording(
+        identity,
+        placement,
+        selected,
+        expected_base,
+        producer,
+    )?;
+    let retained = back.allocation_capacity();
+    Ok((host, back, observer, retained))
 }

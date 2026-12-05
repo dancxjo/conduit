@@ -43,29 +43,8 @@ fn return_over_tls(
     actual: &HostAdvertisement,
     encounter: &MemberEncounter,
 ) -> Result<MembershipCredential, String> {
+    validate_member_encounter(prior, actual, encounter)?;
     let candidate = &encounter.candidate;
-    if encounter.schema != MEMBER_ROUTE_SCHEMA
-        || encounter.body_id != prior.body_id
-        || encounter.part_id != prior.part_id
-        || encounter.host_id != prior.host_id
-        || actual.host_id != prior.host_id
-        || candidate.line_family != RendezvousLineFamily::AuthenticatedTlsStream
-        || candidate.expires_at_millis <= current_time_millis()?
-        || candidate
-            .expires_at_millis
-            .saturating_sub(current_time_millis()?)
-            > 600_000
-        || candidate.authentication.transport_binding_sha256 == [0; 32]
-        || candidate.authentication.server_identity
-            != route_server_identity(&candidate.reachability)?
-        || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
-        || !(1..=2).contains(&candidate.maximum_attempts)
-    {
-        return Err(
-            "member return descriptor differs from retained Body/Part/Host or finite TLS route"
-                .into(),
-        );
-    }
     let mut result = Err("member return had no authenticated exchange".into());
     for _ in 0..candidate.maximum_attempts {
         if current_time_millis()? >= candidate.expires_at_millis {
@@ -77,6 +56,37 @@ fn return_over_tls(
         }
     }
     result
+}
+
+pub(super) fn validate_member_encounter(
+    prior: &MembershipCredential,
+    actual: &HostAdvertisement,
+    encounter: &MemberEncounter,
+) -> Result<Duration, String> {
+    let candidate = &encounter.candidate;
+    let remaining = candidate
+        .expires_at_millis
+        .saturating_sub(current_time_millis()?);
+    if encounter.schema != MEMBER_ROUTE_SCHEMA
+        || encounter.body_id != prior.body_id
+        || encounter.part_id != prior.part_id
+        || encounter.host_id != prior.host_id
+        || actual.host_id != prior.host_id
+        || candidate.line_family != RendezvousLineFamily::AuthenticatedTlsStream
+        || !(1..=600_000).contains(&remaining)
+        || candidate.authentication.transport_binding_sha256 == [0; 32]
+        || candidate.authentication.server_identity
+            != route_server_identity(&candidate.reachability)?
+        || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
+        || !(1..=2).contains(&candidate.maximum_attempts)
+    {
+        return Err(
+            "member encounter differs from retained Body/Part/Host or finite TLS route".into(),
+        );
+    }
+    Ok(Duration::from_millis(
+        remaining.min(u64::from(candidate.attempt_timeout_millis)),
+    ))
 }
 
 fn exchange(

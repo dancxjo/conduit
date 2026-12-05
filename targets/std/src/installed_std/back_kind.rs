@@ -194,6 +194,8 @@ pub(super) enum InstalledBack {
     DataSaveText(DataTextBack),
     DataLoadText(DataTextBack),
     JsonSnapshot(JsonSnapshotBack),
+    #[cfg(target_os = "linux")]
+    RecordingSnapshot(Box<conduit_dht11_observation::recording_publication::RecordingSnapshotBack>),
     LogicCompareScalar(LogicCompareScalarBack),
     LogicNot(LogicNotBack),
     LogicSelectScalar(LogicSelectScalarBack),

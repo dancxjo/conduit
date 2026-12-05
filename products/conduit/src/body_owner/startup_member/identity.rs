@@ -4,6 +4,7 @@ use conduit_body::FederationPeer;
 use conduit_std_host::body_execution::StartupOwnerChallenge;
 
 impl Owner {
+    #[cfg(any(test, not(unix)))]
     pub(crate) fn prepare_current_member_carrier_receiver(
         &mut self,
     ) -> Result<FederationPeer, String> {
@@ -14,6 +15,27 @@ impl Owner {
         if self.member_carrier_identity.is_none() {
             let identity = self.host.prepare_startup_owner_identity()?;
             self.member_carrier_identity = Some(identity);
+        }
+        self.member_carrier_peer()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn prepare_installed_member_carrier_receiver(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Result<FederationPeer, String> {
+        self.require_workset_recovered()?;
+        if self.host.is_playing() || self.session.realization().is_some() {
+            return Err("original owner identity setup requires an idle owner".into());
+        }
+        if self.member_carrier_identity.is_none() {
+            let key = crate::durable_host::membership::load_or_create_owner_key(
+                root,
+                &self.session.evidence().body_id,
+                &self.host.advertisement().host_id,
+            )?;
+            self.member_carrier_identity =
+                Some(self.host.prepare_startup_owner_identity_with_key(key)?);
         }
         self.member_carrier_peer()
     }

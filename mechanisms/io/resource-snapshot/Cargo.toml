@@ -10,6 +10,7 @@ conduit-kernel = { path = "../../../architecture/kernel", optional = true }
 
 [features]
 kernel-step = ["dep:conduit-kernel"]
+std = []
 
 [dev-dependencies]
 conduit-kernel = { path = "../../../architecture/kernel", features = ["step-test-support"] }

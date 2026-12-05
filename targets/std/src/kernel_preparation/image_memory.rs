@@ -36,6 +36,12 @@ impl ImageMemoryLease {
     pub(crate) fn owned_backing_bytes() -> usize {
         core::mem::size_of::<ImageMemoryCharge>() + 2 * core::mem::size_of::<usize>()
     }
+    /// Two independent charges belong to the same original selected IMAGE.
+    /// Equal public Host or Boot labels do not establish this relationship.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn shares_original_counter(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner.used, &other.inner.used)
+    }
     pub(crate) fn reserved_bytes(&self) -> usize {
         self.inner.bytes.load(Ordering::Acquire)
     }

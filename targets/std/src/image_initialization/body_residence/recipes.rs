@@ -27,6 +27,7 @@ fn program(gear: &CheckedGear) -> Result<&str, String> {
 pub(super) fn recipe_scratch(
     source: &ExpandedAuthoringPlot,
     software: &[CapabilityOffer],
+    recording: Option<&crate::RecordingSelection>,
 ) -> Result<usize, String> {
     let mut bytes = 0usize;
     let mut states = 0;
@@ -65,6 +66,16 @@ pub(super) fn recipe_scratch(
                 snapshots += 1;
                 JSON_SNAPSHOT_PREPARATION_BYTES as usize
             }
+            crate::json_snapshot_selection::recording::IMPLEMENTATION => {
+                snapshots += 1;
+                let _producer = recording.ok_or("recording producer selection absent")?;
+                offer
+                    .resource_requirements
+                    .iter()
+                    .find(|r| r.class_id.as_str() == RUNTIME_MEMORY_RESOURCE_CLASS)
+                    .map(|r| r.units as usize)
+                    .ok_or("recording scratch requirement absent")?
+            }
             _ => return Err("Body software implementation is not a reviewed recipe".into()),
         };
         bytes = bytes
@@ -80,6 +91,7 @@ pub(super) fn validate_recipe(
     gear: &CheckedGear,
     offer: &CapabilityOffer,
     selected: Option<&SelectedJsonSnapshotResidence>,
+    recording: Option<&crate::RecordingSelection>,
 ) -> Result<(), String> {
     let expected = match offer.implementation.implementation_id.as_str() {
         STATE_VALUE_DURABLE_STD_IMPLEMENTATION => {
@@ -150,10 +162,23 @@ pub(super) fn validate_recipe(
             )
             .build()
         }
-        JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION | JSON_SNAPSHOT_READ_IMPLEMENTATION => {
+        JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+        | JSON_SNAPSHOT_READ_IMPLEMENTATION
+        | crate::json_snapshot_selection::recording::IMPLEMENTATION => {
             let selected = selected.ok_or("Body JSON recipe lacks retained selection")?;
             let content = content(selected);
-            let expected = json_snapshot_offer(content)?;
+            let expected = if offer.implementation.implementation_id.as_str()
+                == crate::json_snapshot_selection::recording::IMPLEMENTATION
+            {
+                recording
+                    .ok_or("recording producer selection absent")?
+                    .offer_for(content, selected.reference())?
+            } else {
+                if recording.is_some() {
+                    return Err("recording selection requires recording Back".into());
+                }
+                json_snapshot_offer(content)?
+            };
             let [ConfigurationEntry {
                 key,
                 value: ConfigurationValue::Text(reference),
@@ -219,6 +244,20 @@ pub(super) fn entries(
     {
         return Err("Body directory preparation pools must be explicit and distinct".into());
     }
+    let json_memory = software
+        .iter()
+        .filter(|offer| {
+            matches!(
+                offer.implementation.implementation_id.as_str(),
+                JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+                    | JSON_SNAPSHOT_READ_IMPLEMENTATION
+                    | crate::json_snapshot_selection::recording::IMPLEMENTATION
+            )
+        })
+        .flat_map(|offer| offer.resource_requirements.iter())
+        .find(|requirement| requirement.class_id.as_str() == RUNTIME_MEMORY_RESOURCE_CLASS)
+        .map(|requirement| requirement.units)
+        .unwrap_or(JSON_SNAPSHOT_PREPARATION_BYTES);
     let mut preparation_counts = [0usize; 2];
     let mut entries = Vec::with_capacity(1 + usize::from(selected.is_some()));
     let mut standalone = Vec::with_capacity(1);
@@ -247,7 +286,9 @@ pub(super) fn entries(
         for offer in software {
             if matches!(
                 offer.implementation.implementation_id.as_str(),
-                JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION | JSON_SNAPSHOT_READ_IMPLEMENTATION
+                JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+                    | JSON_SNAPSHOT_READ_IMPLEMENTATION
+                    | crate::json_snapshot_selection::recording::IMPLEMENTATION
             ) {
                 json.capabilities.push(offer.clone());
             }
@@ -269,9 +310,7 @@ pub(super) fn entries(
                 if pool.id == state_preparation {
                     preparation_counts[0] += 1;
                     state_entry.resources.push(resource);
-                } else if json_preparation == Some(pool.id.as_str())
-                    && pool.slots >= JSON_SNAPSHOT_PREPARATION_BYTES
-                {
+                } else if json_preparation == Some(pool.id.as_str()) && pool.slots >= json_memory {
                     preparation_counts[1] += 1;
                     json_entry
                         .as_mut()

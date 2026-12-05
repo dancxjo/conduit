@@ -129,3 +129,99 @@ pub(crate) fn retire_carrier(state: &Path, session: LinkBindingId) -> Result<(),
         _ => Err("wrong member carrier retirement response".into()),
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn begin_recording(
+    state: &Path,
+    session: LinkBindingId,
+    producer_nonce: [u8; 32],
+) -> Result<(conduit_body::CurrentMemberPayloadChallenge, [u8; 64]), String> {
+    match call(
+        state,
+        Request::MemberRecordingBegin {
+            protocol: PROTOCOL,
+            token: token(state)?,
+            session,
+            producer_nonce,
+        },
+    )? {
+        Response::MemberRecordingChallenge {
+            protocol: PROTOCOL,
+            challenge,
+            signature,
+        } => Ok((
+            *challenge,
+            signature
+                .try_into()
+                .map_err(|_| "recording challenge signature size")?,
+        )),
+        Response::Refused { code, .. } => Err(code),
+        _ => Err("wrong recording challenge response".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn publish_recording(
+    state: &Path,
+    session: LinkBindingId,
+    payload: String,
+    signature: Vec<u8>,
+    maximum_millis: u64,
+) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+    match call(
+        state,
+        Request::MemberRecordingPublish {
+            protocol: PROTOCOL,
+            token: token(state)?,
+            session,
+            payload,
+            signature,
+            maximum_millis,
+        },
+    )? {
+        Response::MemberRecordingAccepted {
+            protocol: PROTOCOL,
+            play,
+            signature,
+        } => Ok((
+            play,
+            signature
+                .try_into()
+                .map_err(|_| "recording acceptance signature size")?,
+        )),
+        Response::Refused { code, .. } => Err(code),
+        _ => Err("wrong recording acceptance response".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn recover_recording(
+    state: &Path,
+    session: LinkBindingId,
+    payload: String,
+    signature: Vec<u8>,
+) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+    match call(
+        state,
+        Request::MemberRecordingRecover {
+            protocol: PROTOCOL,
+            token: token(state)?,
+            session,
+            payload,
+            signature,
+        },
+    )? {
+        Response::MemberRecordingAccepted {
+            protocol: PROTOCOL,
+            play,
+            signature,
+        } => Ok((
+            play,
+            signature
+                .try_into()
+                .map_err(|_| "recording acceptance signature size")?,
+        )),
+        Response::Refused { code, .. } => Err(code),
+        _ => Err("wrong recording recovery response".into()),
+    }
+}

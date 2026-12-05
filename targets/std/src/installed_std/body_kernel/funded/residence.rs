@@ -11,6 +11,7 @@ pub(super) fn supports_back(gear: &PlannedGear) -> bool {
             | conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
             | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
             | conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION
+            | super::super::residence::RECORDING_IMPLEMENTATION
     )
 }
 /// No decoder, offer reconstruction or owned configuration enters this census.
@@ -40,7 +41,8 @@ pub(in crate::installed_std::body_kernel) fn budget(
             })
         }
         conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
-        | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION => {
+        | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
+        | super::super::residence::RECORDING_IMPLEMENTATION => {
             let [call] = gear.host_calls.as_slice() else {
                 return Err("Body JSON requires one exact call".into());
             };
@@ -92,6 +94,23 @@ pub(super) fn backing_bytes(
                 .checked_add(conduit_core::MAXIMUM_RESOURCE_REFERENCE_ENCODED_BYTES)
                 .ok_or_else(|| "Body JSON provider and Back backing overflow".into())
         }
+        super::super::residence::RECORDING_IMPLEMENTATION => {
+            let mut memory = gear
+                .resources
+                .iter()
+                .filter(|r| r.class_id.as_str() == conduit_core::RUNTIME_MEMORY_RESOURCE_CLASS);
+            let selected = memory.next().ok_or("recording memory binding absent")?;
+            if memory.next().is_some()
+                || selected.protected.is_some()
+                || selected.compute.is_some()
+                || selected.content.is_some()
+            {
+                return Err("recording memory binding is not exact".into());
+            }
+            (selected.units as usize)
+                .checked_add(conduit_core::MAXIMUM_RESOURCE_REFERENCE_ENCODED_BYTES)
+                .ok_or_else(|| "recording backing overflow".into())
+        }
         conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION => {
             let receipt =
                 crate::flow_activation::PreparedLocalExpressionBack::qualified_program_storage(
@@ -133,6 +152,7 @@ pub(super) fn prepare_bound(
                 gear.implementation_id.as_str(),
                 conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
                     | conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
+                    | super::super::residence::RECORDING_IMPLEMENTATION
             )
         })
         .count();

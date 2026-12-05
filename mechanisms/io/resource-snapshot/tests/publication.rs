@@ -128,3 +128,43 @@ fn preparation_bounds_and_domain_refusals_do_not_publish() {
     );
     assert_eq!(observer.committed(), None);
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn hosted_observer_crosses_threads_only_after_the_back_output_commits() {
+    fn assert_send<T: Send>() {}
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send::<SnapshotPublicationBack<Bytes>>();
+    assert_send_sync::<conduit_resource_snapshot::SnapshotCommitObserver<u8>>();
+    let (mut back, observer) =
+        SnapshotPublicationBack::prepare(Bytes, 3, 16, b"ref".to_vec(), "test/bytes@1").unwrap();
+    let (phase_send, phase_receive) = std::sync::mpsc::sync_channel(0);
+    let (continue_send, continue_receive) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            assert_eq!(request(&mut back, b"abc"), StepOutcome::Progress);
+            commit(&mut back);
+            assert_eq!(completion(&mut back, false, 0, b"ref"), StepOutcome::Await);
+            phase_send.send(1).unwrap();
+            continue_receive.recv().unwrap();
+            assert_eq!(
+                completion(&mut back, true, 0, b"ref"),
+                StepOutcome::Progress
+            );
+            phase_send.send(2).unwrap();
+            continue_receive.recv().unwrap();
+            commit(&mut back);
+        });
+        assert_eq!(phase_receive.recv().unwrap(), 1);
+        assert_eq!(observer.committed(), None);
+        assert!(!observer.committed_content_matches(b"abc"));
+        continue_send.send(()).unwrap();
+        assert_eq!(phase_receive.recv().unwrap(), 2);
+        assert_eq!(observer.committed(), None);
+        continue_send.send(()).unwrap();
+        worker.join().unwrap();
+    });
+    assert_eq!(observer.committed(), Some(b'a'));
+    assert!(observer.committed_content_matches(b"abc"));
+    assert!(!observer.committed_content_matches(b"abd"));
+}

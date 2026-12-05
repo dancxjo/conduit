@@ -9,6 +9,7 @@ pub(super) fn serve_optional_face_snapshot(
     state_dir: &Path,
     member: &MemberPresentationBasis,
     encounter_expiry: Option<u64>,
+    authenticated_session: Option<&conduit_core::LinkBindingId>,
 ) -> Result<Option<return_route::Grant>, String> {
     use std::io::ErrorKind;
     let left = encounter_expiry.map_or(Ok(15_000), |expiry| {
@@ -33,6 +34,15 @@ pub(super) fn serve_optional_face_snapshot(
         }
         Err(error) => return Err(format!("receive owner Face request: {error:?}")),
     };
+    #[cfg(not(target_os = "linux"))]
+    let _ = authenticated_session;
+    #[cfg(target_os = "linux")]
+    if let (Some(session), Some(expiry)) = (authenticated_session, encounter_expiry) {
+        if super::recording::serve_if_requested(line, state_dir, session, expiry, &bytes[..length])?
+        {
+            return Ok(None);
+        }
+    }
     let (request, return_requested, mask) = return_route::decode_face_request(&bytes[..length])?;
     let credential = &member.credential;
     if !request.has_exact_basis()

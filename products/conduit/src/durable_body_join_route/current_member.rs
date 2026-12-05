@@ -53,6 +53,7 @@ pub(super) fn serve(
             state,
             &member,
             Some(expiry),
+            Some(&session),
         )? {
             super::super::return_route::serve(listener, state, &grant)?;
         }

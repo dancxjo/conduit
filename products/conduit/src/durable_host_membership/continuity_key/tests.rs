@@ -36,6 +36,22 @@ impl Fixture {
         )
         .unwrap();
     }
+    /// Install a real Owner-issued test admission in this synthetic host fixture.
+    pub(crate) fn replace_admission(
+        &mut self,
+        invitation: PortableInvitation,
+        request: PortableSpawnAdmissionRequest,
+        receipt: PortableAdmissionReceipt,
+    ) {
+        self.pending = PendingBodyJoin {
+            schema: "conduit.body/pending-join@1".into(),
+            invitation,
+            request,
+        };
+        self.receipt = receipt;
+        durable_host::write_json_atomic(&self.root.join("body/pending-join.json"), &self.pending)
+            .unwrap();
+    }
     pub(crate) fn verifying_key(&self) -> [u8; 32] {
         SpawnInvitationSecret::from_csprng_bytes(self.pending.invitation.secret)
             .unwrap()

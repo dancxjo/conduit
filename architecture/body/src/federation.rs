@@ -18,10 +18,14 @@ pub use challenge_slot::CurrentMemberChallengeSlot;
 mod current_member;
 pub use current_member::CurrentMemberReceivingSession;
 mod member_payload;
+mod payload_acceptance;
 pub use member_payload::{
     current_member_payload_challenge_transcript, current_member_payload_transcript,
     verify_current_member_payload_challenge, AttributedCurrentMemberPayload,
     CurrentMemberPayloadChallenge, IssuedCurrentMemberPayload,
+};
+pub use payload_acceptance::{
+    current_member_payload_acceptance_transcript, verify_current_member_payload_acceptance,
 };
 
 pub const MAXIMUM_FEDERATION_NONCE_BYTES: usize = 32;

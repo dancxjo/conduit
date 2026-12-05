@@ -736,6 +736,25 @@ protocol/rendering proof using original sealed-recording CPU inputs, not physica
 capture, producer acceptance or stable-release acceptance. A separate fresh
 native pair is only a typed rendering comparison oracle, never a replacement browser Host, Face or view.
 
+After the ordinary Mask history retirement merged into `dev`, the refreshed
+Recorder branch at `a0116c4119` built its Handbook from current source and passed
+`cargo xtask prove environment recording-owner64-browser`. Pinned Chromium
+ran one test with one worker and zero retries. A live Owner served both complete
+series, accepted the exact Show returned by the fresh WASM Mask, and retired
+the fixture service. The retained receipt records Chromium and WASM execution
+from sealed software inputs. Installed Recorder acknowledgment, physical
+acquisition and release acceptance remain open. Raw receipts and their
+checksums are retained outside Git.
+
+The Recorder recovery fixture also reopens the Owner with the same private
+signing key and a fresh Boot. The producer returns to current membership and
+explicitly selects the refreshed Owner contact before authenticating a new
+session. The Owner replays the exact acceptance already persisted for the
+original Recorder Play. A separate producer process reads the resulting
+retirement. This fixture covers a previously retained acceptance and the
+authenticated member state transitions. The installed TLS route and recovery
+after a commit that precedes acceptance persistence still require proof.
+
 The recorder commit-to-authenticated-acceptance/retirement and recovery vertical,
 physical producer custody/wiring, compiler/MCU stack integration and retirement
 of legacy consumers remain separate unfinished acceptance. None of these
