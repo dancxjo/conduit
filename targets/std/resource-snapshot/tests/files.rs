@@ -72,6 +72,40 @@ fn staged_generation_stays_private_until_publication() {
 }
 
 #[test]
+fn recovered_stage_requires_current_write_authority_and_exact_bytes() {
+    let root = Root::prepare();
+    let (original, reference) = fixture::placement("boot/original", true, 2);
+    {
+        let directory = root.directory();
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &original, &reference).unwrap();
+        let _retained = writer.stage(authority(&original), b"[]").unwrap();
+    }
+
+    let directory = root.directory();
+    let (current, _) = fixture::placement("boot/current", true, 2);
+    let mut writer = PreparedFileSnapshot::prepare(&directory, &current, &reference).unwrap();
+    assert!(matches!(
+        writer.recover_staged(authority(&original), b"[]"),
+        Err(E::Binding(SnapshotRefusal::StaleBoot))
+    ));
+    assert!(matches!(
+        writer.recover_staged(authority(&current), b"{}"),
+        Err(E::StagedRecordMismatch)
+    ));
+    let path = published_path(&root, &current, &reference);
+    assert!(!path.exists());
+    writer
+        .recover_staged(authority(&current), b"[]")
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert!(path.exists());
+    let (read, _) = fixture::placement("boot/current", false, 2);
+    let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
+    assert_eq!(reader.read(authority(&read)).unwrap(), b"[]");
+}
+
+#[test]
 fn wrong_authority_and_extent_refuse_before_filesystem_work_and_preserve_preparation() {
     let root = Root::prepare();
     let directory = root.directory();

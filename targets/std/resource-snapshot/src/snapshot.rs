@@ -24,6 +24,7 @@ pub enum FileSnapshotRefusal {
     Binding(SnapshotRefusal),
     InvalidKey,
     InvalidFile,
+    StagedRecordMismatch,
     AlreadyAttempted,
     CandidateNameExists,
     PublishedNameExists,
@@ -167,6 +168,30 @@ impl<'a> PreparedFileSnapshot<'a> {
         Ok(staged)
     }
 
+    /// Reopen a private candidate using current write authority and the exact
+    /// content expected by the caller's recovered transaction. This proves
+    /// storage correspondence only. The caller owns the commit decision.
+    pub fn recover_staged(
+        &mut self,
+        authority: &AuthorityBinding,
+        expected_content: &[u8],
+    ) -> Result<StagedFileSnapshot<'a>, FileSnapshotRefusal> {
+        if self.attempted {
+            return Err(FileSnapshotRefusal::AlreadyAttempted);
+        }
+        let expected = self.record.publication(authority, expected_content)?;
+        let length = Self::load_named_record(self.directory, &self.candidate, &mut self.buffer)?;
+        if &self.buffer[..length] != expected {
+            return Err(FileSnapshotRefusal::StagedRecordMismatch);
+        }
+        self.attempted = true;
+        Ok(StagedFileSnapshot {
+            directory: self.directory,
+            published: self.published.clone(),
+            candidate: self.candidate.clone(),
+        })
+    }
+
     fn write_candidate(
         &mut self,
         authority: &AuthorityBinding,
@@ -240,16 +265,23 @@ impl<'a> PreparedFileSnapshot<'a> {
         authority: &AuthorityBinding,
     ) -> Result<(), FileSnapshotRefusal> {
         self.record.check_read_binding(authority)?;
-        let file = self
-            .directory
-            .open(self.published.cstr(), libc::O_RDONLY)
-            .map_err(|e| {
-                if e.raw_os_error() == Some(libc::ENOENT) {
-                    FileSnapshotRefusal::Missing
-                } else {
-                    failure(IoStage::OpenRead, false, e)
-                }
-            })?;
+        self.buffer_len =
+            Self::load_named_record(self.directory, &self.published, &mut self.buffer)?;
+        Ok(())
+    }
+
+    fn load_named_record(
+        directory: &SnapshotDirectory,
+        name: &Name,
+        buffer: &mut [u8; MAXIMUM_RECORD_BYTES],
+    ) -> Result<usize, FileSnapshotRefusal> {
+        let file = directory.open(name.cstr(), libc::O_RDONLY).map_err(|e| {
+            if e.raw_os_error() == Some(libc::ENOENT) {
+                FileSnapshotRefusal::Missing
+            } else {
+                failure(IoStage::OpenRead, false, e)
+            }
+        })?;
         let metadata = file
             .metadata()
             .map_err(|e| failure(IoStage::Read, false, e))?;
@@ -263,7 +295,7 @@ impl<'a> PreparedFileSnapshot<'a> {
             let count = unsafe {
                 libc::read(
                     file.as_raw_fd(),
-                    self.buffer[read..length].as_mut_ptr().cast(),
+                    buffer[read..length].as_mut_ptr().cast(),
                     length - read,
                 )
             };
@@ -289,7 +321,6 @@ impl<'a> PreparedFileSnapshot<'a> {
         if count != 0 {
             return Err(FileSnapshotRefusal::InvalidFile);
         }
-        self.buffer_len = length;
-        Ok(())
+        Ok(length)
     }
 }
