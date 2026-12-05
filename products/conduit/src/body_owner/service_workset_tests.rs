@@ -168,3 +168,57 @@ fn insufficient_renewal_custody_refuses_before_wake() {
     assert_eq!(state::execution_history(&root).unwrap(), history);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn archived_execution_custody_restores_service_wake_on_the_same_body() {
+    let (root, mut owner) = fixture();
+    let before = owner.session.evidence().clone();
+    let live_capacity = state::execution_history(&root).unwrap()["capacity"]
+        .as_u64()
+        .unwrap();
+    for ordinal in 0..live_capacity {
+        let outcome = serde_json::json!({"body_id": before.body_id, "fixture_ordinal": ordinal});
+        state::retain(&root, &before, Some(&outcome), None).unwrap();
+    }
+    assert_eq!(
+        owner
+            .start_service_run(&root, 5_000, false, 0)
+            .err()
+            .as_deref(),
+        Some("execution custody capacity exhausted before Play")
+    );
+    assert_eq!(owner.session.evidence(), &before);
+    assert!(owner.session.realization().is_none());
+    assert!(!owner.host.is_playing());
+    let host_id = owner.host.advertisement().host_id.clone();
+    drop(owner);
+
+    let dry_run = state::retire_execution_prefix(&root, 2, None).unwrap();
+    state::retire_execution_prefix(&root, 2, dry_run["index_sha256"].as_str()).unwrap();
+    let fresh_host = conduit_std_host::StdHost::new_with_config(conduit_std_host::StdHostConfig {
+        host_id,
+        boot_id: "boot/workset-archive-recovery".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    });
+    let mut reopened = super::super::resume_service(fresh_host, &root).unwrap();
+    assert_eq!(reopened.session.evidence().body_id, before.body_id);
+    let mut worker = reopened.start_service_run(&root, 5_000, false, 0).unwrap();
+    assert_eq!(reopened.session.realization().unwrap().plan.plots.len(), 2);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !worker.progress(&mut reopened, &root).unwrap() {
+        assert!(Instant::now() < until, "recovered Play did not retire");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let outcome = state::execution(&root).unwrap().unwrap();
+    assert_eq!(
+        outcome["terminal"],
+        serde_json::json!(conduit_core::TerminalDisposition::Completed)
+    );
+    assert!(outcome["output_utf8"]
+        .as_str()
+        .unwrap()
+        .contains("second output"));
+    assert_eq!(state::load(&root).unwrap().unwrap().body_id, before.body_id);
+    fs::remove_dir_all(root).unwrap();
+}

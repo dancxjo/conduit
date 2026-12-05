@@ -268,6 +268,30 @@ cargo xtask make body prove-installed-patchbay --bundle /path/to/install-bundle 
   --handbook /path/to/site/handbook --output target/installed-patchbay-proof
 ```
 
+### Recover execution receipt capacity on installed Linux
+
+When the retained owner's execution receipt inventory is full, stop the Host
+service and archive a prefix of the live receipts. Keep the same installed
+state directory.
+
+```sh
+conduit body archive-execution --state-dir "$STATE" --receipts 64
+conduit body archive-execution --state-dir "$STATE" --receipts 64 \
+  --expected-index "$INDEX_SHA256"
+```
+
+Choose a count smaller than the live receipt count. Set `INDEX_SHA256` to
+the first command’s `index_sha256` output. The second command checks that
+the live custody index still matches the preview. The transfer preserves
+the receipt used by the current execution readback. It prints the committed
+archive digest and record count. Archive files remain in the installed Body
+state alongside its execution index. Keep them with the state when backing up
+the installation.
+
+Start the Host again and use the normal Body Start command. An interrupted
+transfer is recovered from the journal when the installed owner reopens its
+state.
+
 ### Ambient Home and Patchbay on installed macOS ARM64
 
 When the macOS release includes `macos-ambient.host.conduit` and its matching

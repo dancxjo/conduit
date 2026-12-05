@@ -308,6 +308,18 @@ pub(crate) struct InstalledTodoCheckpointOptions {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum BodyCommand {
+    /// Archive the oldest execution receipts of a stopped installed Host.
+    #[cfg(target_os = "linux")]
+    ArchiveExecution {
+        #[arg(long)]
+        state_dir: PathBuf,
+        /// Number of oldest live receipts to transfer to durable archive custody.
+        #[arg(long)]
+        receipts: usize,
+        /// Commit only the index shown by the archive preview. Omit to preview.
+        #[arg(long)]
+        expected_index: Option<String>,
+    },
     /// Rename an existing environmental Body through its signed Root transaction.
     Rename(crate::body_rename::Args),
     /// Write, save and reopen the installed owner's bounded text notebook.
