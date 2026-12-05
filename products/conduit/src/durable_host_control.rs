@@ -971,6 +971,8 @@ mod windows_listener;
 pub(crate) use service::serve;
 #[cfg(all(unix, feature = "native-display"))]
 pub(crate) use service::serve_with_foreground;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use service::serve_with_test_foreground;
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn serve(_state_dir: &Path, _runtime: DurableHostRuntime) -> Result<(), String> {
@@ -1660,9 +1662,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         Request::BodyReturn {
             protocol,
             encounter,
+            recover_recording,
             ..
         } if protocol == PROTOCOL => runtime
-            .return_member(*encounter)
+            .return_member(*encounter, recover_recording)
             .map(|credential| Response::BodyMemberReturned {
                 protocol: PROTOCOL,
                 credential,
