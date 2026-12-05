@@ -1279,8 +1279,11 @@ history. `--conduit-bin` exercises the release CLI for configuration and
 explicit member return. A separate process confirms the original generation
 retired and refuses a different reference. Receipt replay resolves the
 original signed attempt across the current execution index and its selected,
-verified archives. Corrupt archive data or an ambiguous match refuses
-recovery before another Recorder Play can start.
+verified archives. The archive recovery case publishes a real signed
+acceptance, places it in a verified archive, and checks that a fresh
+producer Boot retires the original generation over pinned TLS without
+adding a new execution receipt. Corrupt archive data or an ambiguous match
+refuses recovery before another Recorder Play can start.
 
 After pinned-TLS publication and retirement, the proof reopens that exact
 Recorder file through the ordinary selected History Source on a fresh Boot

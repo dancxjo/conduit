@@ -141,6 +141,7 @@ pub(super) fn installed_recording(
         "fresh_boot_after_recorder_effect_recovers_and_retires_exact_generation",
         "fresh_boot_recovers_signed_recording_that_never_reached_owner",
         "selected_owner_route_returns_acceptance_only_for_the_retained_source_commit",
+        "fresh_boot_recovers_and_retires_from_archived_recorder_acceptance",
     ] {
         let name =
             format!("durable_host::owner::controller::tests::member_carrier::publication::{case}");

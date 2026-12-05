@@ -122,8 +122,14 @@ fn fresh_boot_recovers_signed_recording_that_never_reached_owner() {
     run(true, Some(InstalledRoute::BeforePayload));
 }
 
+#[test]
+fn fresh_boot_recovers_and_retires_from_archived_recorder_acceptance() {
+    run(true, Some(InstalledRoute::Archived));
+}
+
 enum InstalledRoute {
     Retained,
+    Archived,
     Interrupted,
     Publish,
     BeforePayload,
@@ -477,6 +483,7 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     .unwrap();
     if let Some(route) = installed_route {
         let before_payload = matches!(route, InstalledRoute::BeforePayload);
+        let archived = matches!(route, InstalledRoute::Archived);
         residence.retain_attempt(&signed).unwrap();
         residence.retain_attempt(&signed).unwrap();
         assert!(residence
@@ -485,7 +492,7 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
         assert!(residence.retain_attempt(&prior_attempt).is_err());
         std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
         let committed = match route {
-            InstalledRoute::Retained => Some(
+            InstalledRoute::Retained | InstalledRoute::Archived => Some(
                 owner
                     .publish_member_recording(
                         &root,
@@ -578,7 +585,33 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
                 )
                 .is_err());
         }
+        if archived {
+            // Supply a later custody record so the ordinary offline transfer
+            // can retire the original, genuinely signed Recorder receipt.
+            owner
+                .retain_execution(
+                    &root,
+                    owner.session.clone(),
+                    serde_json::json!({
+                        "body_id": owner.session.evidence().body_id,
+                        "fixture": "later-execution-custody",
+                    }),
+                )
+                .unwrap();
+        }
         drop(owner);
+        if archived {
+            let preview = state::retire_execution_prefix(&root, 1, None).unwrap();
+            let index = preview["index_sha256"].as_str().unwrap();
+            state::retire_execution_prefix(&root, 1, Some(index)).unwrap();
+            let history = state::execution_history(&root).unwrap();
+            let [live] = history["receipts"].as_array().unwrap().as_slice() else {
+                panic!("only the later custody record should remain live");
+            };
+            assert_eq!(live["fixture"], "later-execution-custody");
+            assert!(live.get("recording_acceptance").is_none());
+            assert_eq!(history["retired_archives"].as_array().unwrap().len(), 1);
+        }
         let retained = state::load(&root).unwrap().unwrap();
         let (fresh_host, selection) = recovery::initialize_retained_recorder(
             &root,
@@ -715,7 +748,16 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
         let history = state::execution_history(&root).unwrap();
         let receipts = history["receipts"].as_array().unwrap();
         assert_eq!(receipts.len(), 1);
-        let acceptance = &receipts[0]["recording_acceptance"];
+        let archived_receipt = archived.then(|| {
+            let producer_signature = serde_json::json!(signed.signature().as_slice());
+            state::find_execution_receipt(&root, |receipt| {
+                receipt["recording_acceptance"]["producer_signature"] == producer_signature
+            })
+            .unwrap()
+            .unwrap()
+        });
+        let receipt = archived_receipt.as_ref().unwrap_or(&receipts[0]);
+        let acceptance = &receipt["recording_acceptance"];
         if let Some((committed_play, signature)) = committed {
             assert_eq!(history, history_before);
             assert_eq!(
