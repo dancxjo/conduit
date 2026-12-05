@@ -2,9 +2,9 @@
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
 use super::{carrier::Carrier, Owner, StartupMemberSelection};
-use conduit_body::BodyPlayIdentity;
+use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
     Prepared,
@@ -49,7 +49,109 @@ impl<'a> PreparedFragmentMember<'a> {
     }
 }
 
+/// A failed preparation response retains the exact carrier because the
+/// member may already own its prepared fragments.
+pub(super) struct FragmentMemberCohort<'a> {
+    prepared: Vec<PreparedFragmentMember<'a>>,
+    unacknowledged: Option<(Box<Carrier>, String)>,
+}
+
+impl FragmentMemberCohort<'_> {
+    pub(super) fn preparation_refusal(&self) -> Option<&str> {
+        self.unacknowledged
+            .as_ref()
+            .map(|(_, refusal)| refusal.as_str())
+    }
+}
+
 impl Owner {
+    /// Authenticate every selected member before sending any Prepare and
+    /// retain partial custody even when a Prepare reply cannot be verified.
+    pub(super) fn prepare_fragment_member_cohort<'a>(
+        &self,
+        members: &[&'a StartupMemberSelection],
+        maximum_millis: u64,
+    ) -> Result<FragmentMemberCohort<'a>, String> {
+        let proposal = self
+            .session
+            .realization()
+            .ok_or("member Body proposal is absent")?;
+        if self.host.is_playing() || proposal.play.is_some() || members.len() < 2 {
+            return Err(
+                "fragment cohort requires an idle Owner and multiple current members".into(),
+            );
+        }
+        let play = self
+            .host
+            .prospective_body_play(&proposal.wake, &proposal.plan)?;
+        if !(1..=super::super::continuing::MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
+            return Err("fragment cohort requires a finite service deadline".into());
+        }
+        let mut hosts = BTreeSet::new();
+        let mut covered = 0;
+        let mut total = 0;
+        for selection in members {
+            let current = &selection.member.host_advertisement;
+            if !hosts.insert(&current.host_id) {
+                return Err("fragment cohort repeats a selected Host".into());
+            }
+            let scope = PreparedBodyFragment::prepare_for_host(
+                &proposal.wake,
+                &proposal.plan,
+                &play,
+                current,
+            )
+            .map_err(|_| "fragment cohort has no exact current member assignment")?;
+            covered += scope.local_fragments().count();
+            total = scope.body_fragment_count();
+        }
+        if covered != total {
+            return Err("fragment cohort does not cover the exact Body assignment".into());
+        }
+        let mut carriers = Vec::with_capacity(members.len());
+        for &selection in members {
+            let mut carrier = Carrier::connect(self, selection)?;
+            carrier.authenticate(
+                self,
+                selection,
+                &proposal.wake,
+                &proposal.plan,
+                &play,
+                maximum_millis,
+            )?;
+            carriers.push((selection, carrier));
+        }
+        let mut cohort = FragmentMemberCohort {
+            prepared: Vec::with_capacity(members.len()),
+            unacknowledged: None,
+        };
+        for (selection, carrier) in carriers {
+            let mut carrier = Some(carrier);
+            match PreparedFragmentMember::prepare(self, selection, &mut carrier, &play) {
+                Ok(prepared) => cohort.prepared.push(prepared),
+                Err(refusal) => {
+                    cohort.unacknowledged = Some((
+                        carrier.expect("an unacknowledged carrier is retained"),
+                        refusal,
+                    ));
+                    break;
+                }
+            }
+        }
+        Ok(cohort)
+    }
+
+    pub(super) fn commit_fragment_member_cohort(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort<'_>,
+    ) -> Result<(), String> {
+        if let Some(refusal) = cohort.preparation_refusal() {
+            return Err(format!("member Prepare outcome is unknown: {refusal}"));
+        }
+        self.commit_prepared_fragment_members(root, &mut cohort.prepared)
+    }
+
     /// Commit only after every authenticated assignment is accounted for and
     /// Started is durably retained. The caller keeps custody of every carrier
     /// and receipt across an uncertain send or response.
