@@ -245,7 +245,7 @@ html:root[data-workspace-look]{background:var(--paper)}
   inline-size:100%; block-size:100% !important; min-block-size:0; object-fit:contain;
 }
 .room-display figcaption, .room-display [data-room-clock] { font:1rem/1.45 system-ui,sans-serif; }
-.room-display [data-room-clock] { text-align:center; }
+.room-display [data-room-clock] { max-block-size:45dvh; overflow:auto; text-align:center; }
 .signal-manifestation > output[data-face-kind="face/ambient-wallpaper-observation"] canvas {
   max-block-size:min(36vh, 21rem); object-fit:contain;
 }

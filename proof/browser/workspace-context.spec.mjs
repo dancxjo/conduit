@@ -222,7 +222,12 @@ test("a short room display shows the photograph and its credit together", async 
           </figure>
         </output>
       </div>
-      <div data-room-clock><time>09:00</time></div>
+      <div data-room-clock>
+        <time>09:00</time>
+        <details><summary>Clock and weather details</summary>
+          <p>2026-12-04 · 09:00 · America/Los_Angeles · Weather stale · Seattle · Clear · -1.25 °C · Example weather service · Observed 2026-12-04 08:00:00.001 UTC · Expires 2026-12-04 08:59:00.002 UTC</p>
+        </details>
+      </div>
     </dialog>
   `);
   await page.evaluate(() => document.querySelector("dialog").showModal());
@@ -233,4 +238,11 @@ test("a short room display shows the photograph and its credit together", async 
   await details.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("License", { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.setViewportSize({ width: 320, height: 200 });
+  const weather = page.getByText("Clock and weather details", { exact: true });
+  await weather.press("Enter");
+  await expect(weather.locator("..")).toHaveAttribute("open", "");
+  await expect(photo).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Return to Workspace" })).toBeInViewport({ ratio: 1 });
 });
