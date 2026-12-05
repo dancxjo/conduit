@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, io::Read, path::Path};
 mod carrier;
 #[path = "startup_member/execution.rs"]
 mod execution;
+#[path = "startup_member/fragments.rs"]
+mod fragments;
 pub(super) use execution::MemberWorker;
 #[path = "startup_member/identity.rs"]
 mod identity;
