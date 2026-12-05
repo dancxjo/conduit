@@ -149,11 +149,23 @@ fn empty_and_maximum_views_are_bounded_and_repeated_inspection_does_not_advance(
     )
     .unwrap();
     assert!(sealed.content_bytes() <= conduit_face::MAX_FACE_TOTAL_BYTES);
-    let graph = HistoryGraph::prepare(&sealed, HISTORY_SUBJECT).unwrap();
-    assert_eq!(graph.samples().len(), 16);
-    assert_eq!(graph.omitted(), 48);
-    assert!(graph.native_scene().unwrap().commands().len() <= 48);
-    assert!(graph.browser_html().len() < 24 * 1024);
+    let shared = common::face(
+        history
+            .series_contribution(basis(), HistoryFaceWindow::complete_chunk())
+            .unwrap(),
+    );
+    let series = conduit_face::PreparedQuantitySeries::prepare(
+        &shared,
+        "environment-history/series/temperature",
+        64,
+    )
+    .unwrap();
+    assert_eq!(series.samples().len(), 64);
+    assert_eq!(series.omitted_samples(), 0);
+    let plotted = series.project(None, 16).unwrap();
+    assert_eq!(plotted.points.len(), 16);
+    assert_eq!(plotted.omitted_points, 16);
+    assert_eq!(plotted.unavailable_samples, 32);
     assert_eq!(history.contribution(basis()).unwrap(), full);
     assert_eq!(history.recovered().samples, 64);
 }
@@ -229,11 +241,18 @@ fn explicit_tail_window_retains_full_recovery_and_boundary_failure_and_gap() {
         vec![],
     )
     .unwrap();
-    let graph = HistoryGraph::prepare(&sealed, HISTORY_SUBJECT).unwrap();
-    assert_eq!(graph.omitted(), 56);
-    assert_eq!(graph.samples().len(), 8);
-    assert_eq!(graph.samples()[0].gap_before(), Some((57, 58)));
-    assert!(graph.samples()[0].failure());
+    assert!(sealed.content_bytes() <= conduit_face::MAX_FACE_TOTAL_BYTES);
+    let shared = common::face(history.series_contribution(basis(), window).unwrap());
+    let series = conduit_face::PreparedQuantitySeries::prepare(
+        &shared,
+        "environment-history/series/temperature",
+        64,
+    )
+    .unwrap();
+    assert_eq!(series.omitted_samples(), 56);
+    assert_eq!(series.samples().len(), 8);
+    assert_eq!(series.samples()[0].gap_before, Some((57, 58)));
+    assert!(series.samples()[0].value.is_none());
     assert_eq!(history.contribution_window(basis(), window).unwrap(), tail);
     assert_eq!(history.contribution(basis()).unwrap(), complete);
     assert_eq!(history.recovered().samples, 64);

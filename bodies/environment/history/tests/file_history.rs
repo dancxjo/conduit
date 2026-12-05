@@ -14,7 +14,7 @@ use common::{basis, chunk, context};
 use conduit_dht11_observation::recording::PreparedRecordingSnapshot;
 use conduit_dht11_observation::recording_publication::RecordingSnapshotBack;
 use conduit_dht11_observation::ObservationContract;
-use conduit_environment_history::{HistoryGraph, PreparedCommittedHistoryFace, HISTORY_SUBJECT};
+use conduit_environment_history::{PreparedCommittedHistoryFace, HISTORY_SUBJECT};
 use conduit_face::{Face, FaceBasis, FaceFragment, FacePropertyValue as V};
 use conduit_linux_snapshot_store::{FileSnapshotRefusal, PreparedFileSnapshot};
 use conduit_resource_snapshot::{PreparedSnapshotRecord, PUBLISH_OPERATION, READ_OPERATION};
@@ -69,7 +69,7 @@ fn actual_file_publish_kernel_commit_reopen_and_both_masks_share_exact_recording
         operation.publish(&write.authority[0], bytes)
     })
     .unwrap();
-    let fragment = history.contribution(basis()).unwrap();
+    let fragment = history.series_contribution(basis()).unwrap();
     assert_eq!(history.recovered().samples, 3);
     assert_eq!(
         property(&fragment, "publication-evidence"),
@@ -80,17 +80,31 @@ fn actual_file_publish_kernel_commit_reopen_and_both_masks_share_exact_recording
         Some(&V::Content(encoded.clone()))
     );
     let semantic = face(fragment);
-    let graph = HistoryGraph::prepare(&semantic, HISTORY_SUBJECT).unwrap();
-    assert_eq!(graph.samples()[0].temperature_milli_c(), Some(19800));
-    assert_eq!(graph.samples()[0].humidity_milli_percent(), Some(59000));
-    assert!(graph.samples()[1].failure());
-    assert_eq!(graph.samples()[2].gap_before(), Some((3, 3)));
-    let html = graph.browser_html();
-    let native = graph.native_show().unwrap();
-    assert!(html.contains("missing sequences 3 through 3"));
-    assert_eq!(native.content_id, semantic.identity.as_str());
-    assert_eq!(native.revision, semantic.revision);
-    assert!(native.scene.commands().len() <= 48);
+    let temperature = conduit_face::PreparedQuantitySeries::prepare(
+        &semantic,
+        "environment-history/series/temperature",
+        64,
+    )
+    .unwrap();
+    let humidity = conduit_face::PreparedQuantitySeries::prepare(
+        &semantic,
+        "environment-history/series/relative-humidity",
+        64,
+    )
+    .unwrap();
+    assert_eq!(
+        temperature.samples()[0].value,
+        Some(conduit_core::Quantity::parse_plot_literal("19.8°C").unwrap())
+    );
+    assert_eq!(
+        humidity.samples()[0].value,
+        Some(conduit_core::Quantity::parse_plot_literal("59%").unwrap())
+    );
+    assert!(temperature.samples()[1].value.is_none());
+    assert_eq!(temperature.samples()[2].gap_before, Some((3, 3)));
+    let projected = temperature.project(None, 16).unwrap();
+    assert_eq!(projected.points.len(), 2);
+    assert_eq!(projected.unavailable_samples, 1);
     // Same retained resource identity/version, independently prepared authority
     // for a new Boot, and a new descriptor to the real directory.
     let (read, reopened_reference) = fixture::placement("boot/file-reader-new", false, extent);
@@ -108,11 +122,20 @@ fn actual_file_publish_kernel_commit_reopen_and_both_masks_share_exact_recording
     restored_history
         .read_next(std::str::from_utf8(restored).unwrap())
         .unwrap();
-    let restored_face = face(restored_history.contribution(basis()).unwrap());
-    let restored_graph = HistoryGraph::prepare(&restored_face, HISTORY_SUBJECT).unwrap();
-    assert_eq!(restored_graph.samples(), graph.samples());
-    assert_eq!(restored_graph.browser_html(), html);
-    assert_eq!(restored_graph.native_show().unwrap().scene, native.scene);
+    let restored_face = face(restored_history.series_contribution(basis()).unwrap());
+    for field in ["temperature", "relative-humidity"] {
+        let subject = format!("environment-history/series/{field}");
+        let before =
+            conduit_face::PreparedQuantitySeries::prepare(&semantic, &subject, 64).unwrap();
+        let after =
+            conduit_face::PreparedQuantitySeries::prepare(&restored_face, &subject, 64).unwrap();
+        assert_eq!(after.samples(), before.samples());
+        assert_eq!(after.producer(), before.producer());
+        assert_eq!(
+            after.project(None, 16).unwrap(),
+            before.project(None, 16).unwrap()
+        );
+    }
     assert_eq!(std::fs::read_dir(&root.path).unwrap().count(), 1);
 }
 #[test]
@@ -141,7 +164,7 @@ fn occupied_generation_fails_original_request_without_replacing_file_or_visible_
         |bytes| first_operation.publish(&write.authority[0], bytes),
     )
     .unwrap();
-    let accepted = first_history.contribution(basis()).unwrap();
+    let accepted = first_history.series_contribution(basis()).unwrap();
     let record = PreparedSnapshotRecord::prepare(&write, &reference).unwrap();
     let path = root
         .path
@@ -167,7 +190,10 @@ fn occupied_generation_fails_original_request_without_replacing_file_or_visible_
     ));
     assert_eq!(duplicate_history.recovered().samples, 0);
     assert_eq!(duplicate_observer.committed(), None);
-    assert_eq!(first_history.contribution(basis()).unwrap(), accepted);
+    assert_eq!(
+        first_history.series_contribution(basis()).unwrap(),
+        accepted
+    );
     assert_eq!(std::fs::read(&path).unwrap(), original_record);
     let (read, _) = fixture::placement("boot/file-reader-new", false, extent);
     let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
