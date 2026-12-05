@@ -160,8 +160,13 @@ fn one_raw_entry_stream_keeps_edges_and_fence_suppresses_historical_contact() {
     push(own, SDL_EventType::SDL_FINGERDOWN, (8, 1), (0.2, 0.3));
     push(own, SDL_EventType::SDL_FINGERMOTION, (8, 1), (0.4, 0.3));
     let mut cleared = false;
+    let mut fenced = 0;
     for _ in 0..8 {
-        let (event, empty) = output.poll_input_entry(&mut events, true).unwrap();
+        let (event, empty, time) = output.poll_input_entry(&mut events, true).unwrap();
+        if let Some(observation) = time {
+            assert!(matches!(observation, NativeInputObservation::Fenced(_)));
+            fenced += 1;
+        }
         assert!(!matches!(
             event,
             NativeInput::Pointer(_) | NativeInput::Key(_)
@@ -176,6 +181,7 @@ fn one_raw_entry_stream_keeps_edges_and_fence_suppresses_historical_contact() {
         cleared,
         "finite actual empty observation ends history barrier"
     );
+    assert_eq!(fenced, 2);
     assert!(claim.is_live());
     assert!(prepared.same_instance(&output.prepared_input().unwrap()));
     // The contact was already held when the new Show's barrier cleared.
@@ -186,9 +192,10 @@ fn one_raw_entry_stream_keeps_edges_and_fence_suppresses_historical_contact() {
     push(own, SDL_EventType::SDL_FINGERUP, (8, 2), (0.9, 0.3));
     let mut samples = Vec::new();
     for _ in 0..12 {
-        let (event, empty) = output.poll_input_entry(&mut events, false).unwrap();
+        let (event, empty, time) = output.poll_input_entry(&mut events, false).unwrap();
         if let NativeInput::Pointer(sample) = event {
             assert!(!empty, "an event is not the post-event empty witness");
+            assert!(matches!(time, Some(NativeInputObservation::Translated(_))));
             assert_eq!(
                 (sample.queue_capacity, sample.coalesced, sample.dropped),
                 (1, 0, 0)

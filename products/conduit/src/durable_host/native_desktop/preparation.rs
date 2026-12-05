@@ -29,6 +29,7 @@ impl NativeDesktop {
     ) -> Result<(), String> {
         self.capture_reading(runtime, output)?;
         self.available = false;
+        self.pending_input_feedback = None;
         self.carrier
             .as_mut()
             .ok_or("native carrier absent")?
@@ -114,6 +115,7 @@ impl NativeDesktop {
         self.play_sequence = sequence;
         self.admitted = true;
         self.available = false;
+        self.pending_input_feedback = None;
         self.model = Some(model);
         let model = self.model.as_mut().ok_or("native model absent")?;
         model.with_mut(|model| {
@@ -175,6 +177,7 @@ impl NativeDesktop {
         output: &mut Scanout<'_>,
     ) -> Result<(), String> {
         self.available = false;
+        self.pending_input_feedback = None;
         if self.admitted {
             let _ = self.capture_reading(runtime, output);
             let model = self

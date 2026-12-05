@@ -8,7 +8,9 @@ use crate::durable_host::{
 };
 use crate::durable_host_control::DurableHostRuntime;
 use conduit_face::MaskShow;
-use conduit_linux_display::{NativeInput, NativeInputRefusal, Scanout};
+use conduit_linux_display::{
+    NativeInput, NativeInputObservation, NativeInputRefusal, NativeInputTime, Scanout,
+};
 use conduit_std_host::selected_native_mask::FundedNativeContext;
 use conduitos::native_face_scene::{FaceSceneInput, NativeReadingPosition};
 use std::{
@@ -36,11 +38,14 @@ pub(super) struct NativeDesktop {
     state: PathBuf,
     history: input::PointerHistory,
     input_sequence: u64,
+    pending_input_feedback: Option<input::InputFeedback>,
     play_sequence: u64,
     admitted: bool,
     available: bool,
     input_fence: bool,
     fence_reported: bool,
+    fenced_input_count: u32,
+    oldest_fenced_input_ms: Option<u32>,
     next_refresh: Instant,
     reconnect: Duration,
     reading: Option<NativeReadingPosition>,
@@ -59,11 +64,14 @@ impl NativeDesktop {
             state: state.into(),
             history: input::PointerHistory::default(),
             input_sequence: 0,
+            pending_input_feedback: None,
             play_sequence: 0,
             admitted: false,
             available: false,
             input_fence: true,
             fence_reported: false,
+            fenced_input_count: 0,
+            oldest_fenced_input_ms: None,
             next_refresh: Instant::now(),
             reconnect: Duration::from_millis(contact.reconnect_after_millis),
             reading: None,
@@ -74,7 +82,13 @@ impl NativeDesktop {
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
-        mut next: impl FnMut(&mut Scanout<'_>, bool) -> Result<(NativeInput, bool), NativeInputRefusal>,
+        mut next: impl FnMut(
+            &mut Scanout<'_>,
+            bool,
+        ) -> Result<
+            (NativeInput, bool, Option<NativeInputObservation>),
+            NativeInputRefusal,
+        >,
     ) -> Result<(), String> {
         if let Some(carrier) = self.carrier.as_ref() {
             if carrier.get().check().is_err() || carrier.get().renewal_due() {
@@ -111,8 +125,22 @@ impl NativeDesktop {
         pump::drain(
             &mut turn,
             |turn| {
-                let (event, empty) = (turn.next)(turn.output, turn.desktop.input_fence)
-                    .map_err(|error| format!("native input/output lifetime lost:{error:?}"))?;
+                let (event, empty, observed_at) =
+                    (turn.next)(turn.output, turn.desktop.input_fence)
+                        .map_err(|error| format!("native input/output lifetime lost:{error:?}"))?;
+                let observed_at = match observed_at {
+                    Some(NativeInputObservation::Translated(time)) => Some(time),
+                    Some(NativeInputObservation::Fenced(time)) => {
+                        let desktop = &mut *turn.desktop;
+                        desktop.fenced_input_count = desktop.fenced_input_count.saturating_add(1);
+                        if let Some(age) = time.elapsed_millis() {
+                            desktop.oldest_fenced_input_ms =
+                                desktop.oldest_fenced_input_ms.max(Some(age));
+                        }
+                        None
+                    }
+                    None => None,
+                };
                 match event {
                     NativeInput::Idle => {
                         if empty {
@@ -120,6 +148,12 @@ impl NativeDesktop {
                                 // The adapter independently suppresses contacts held
                                 // across the barrier until their physical release.
                                 turn.desktop.history.pressed = false;
+                                let count = core::mem::take(&mut turn.desktop.fenced_input_count);
+                                let oldest =
+                                    core::mem::take(&mut turn.desktop.oldest_fenced_input_ms);
+                                if count != 0 {
+                                    eprintln!("native input fence discarded={count} max_sdl_age_ms={oldest:?}");
+                                }
                             }
                             turn.desktop.input_fence = false;
                             turn.desktop.fence_reported = false;
@@ -128,10 +162,13 @@ impl NativeDesktop {
                     }
                     NativeInput::Pending => Ok(pump::Entry::Ignored),
                     NativeInput::Quit => Err("native output lifetime ended".into()),
-                    event => Ok(pump::Entry::Occurrence(event)),
+                    event => Ok(pump::Entry::Occurrence((event, observed_at))),
                 }
             },
-            |turn, event| turn.desktop.input(turn.runtime, turn.output, event),
+            |turn, (event, observed_at)| {
+                turn.desktop
+                    .input(turn.runtime, turn.output, event, observed_at)
+            },
         )?;
         let this = &mut *turn.desktop;
         this.flush(turn.runtime, turn.output)?;
@@ -192,10 +229,13 @@ impl NativeDesktop {
                 if session.show() != Some(shown) {
                     return Err("native SDK Show differs from owner acknowledgement".into());
                 }
-                session
+                let presented = session
                     .flush()
-                    .map(|_| ())
-                    .map_err(|error| error.as_str().into())
+                    .map_err(|error| error.as_str().to_string())?;
+                if let Some(feedback) = self.pending_input_feedback.take() {
+                    feedback.report(presented.as_ref());
+                }
+                Ok(())
             })
     }
 }
