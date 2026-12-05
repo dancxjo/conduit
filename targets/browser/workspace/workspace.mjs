@@ -4,6 +4,7 @@ import { createBodyBirthRunner, createFirstHostRunner } from "./body-bootstrap.m
 import { readReviewedPlotInventory, openPlotSelection, persistedPlotSelection } from "./reviewed-plot-selection.mjs";
 import { openWorkspaceSession } from "./workspace-session.mjs";
 import { openWorkspacePlay } from "./workspace-play.mjs";
+import { bindRoomDisplay } from "./workspace-room.mjs";
 import { configureWorkspaceInput } from "./workspace-surface.mjs";
 import { openWorkspaceLibrary } from "./workspace-library.mjs";
 import { readWorkspaceHandoff, consumeWorkspaceHandoff } from "./workspace-handoff.mjs";
@@ -33,6 +34,12 @@ export async function startApplication(application) {
   const notice = root.querySelector('[data-workspace-notice]');
   const input = root.querySelector('#plot-input');
   const inspection = root.querySelector('#workspace-inspection');
+  const room = bindRoomDisplay(root);
+  const focusSurface = () => {
+    const entry = root.querySelector('[data-enter-room]');
+    if (!entry.hidden) entry.focus();
+    else if (!input.disabled && !input.hidden) input.focus();
+  };
   const details = inspection.querySelector('[data-inspection-content]');
   const wakeButton = root.querySelector('[data-wake-body]');
   const lullButton = root.querySelector('[data-lull-body]');
@@ -133,7 +140,7 @@ export async function startApplication(application) {
       else if (event.action === 'body.inspect-lifecycle') inspect('lifecycle');
       else if (event.action === 'body.open-library') { surface.hidden = true; inspection.hidden = true; library?.show(); }
       else if (event.action === 'body.invite-host') membership?.show();
-      else if (event.action === 'body.use-current') { surface.hidden = false; inspection.hidden = true; library?.hide(); if (!input.disabled) input.focus(); }
+      else if (event.action === 'body.use-current') { surface.hidden = false; inspection.hidden = true; library?.hide(); focusSurface(); }
       else fail(new Error('Unknown tutorial action'));
     };
     const submitMaskInteraction = event => {
@@ -260,8 +267,9 @@ export async function startApplication(application) {
     });
     const showSelected = () => {
       const plot = catalog.plots.find(item => item.checked_plot_id === selected);
-      const partition = session.evidence()?.realization?.plan.plots.find(item => item.plot.checked_plot_id === selected);
-      const maskPlacements = (session.evidence()?.realization?.plan.mask_topologies ?? [])
+      const plan = session.evidence()?.realization?.plan;
+      const partition = plan?.plots.find(item => item.plot.checked_plot_id === selected);
+      const maskPlacements = (plan?.mask_topologies ?? [])
         .filter(item => item.face?.plot?.checked_plot_id === selected)
         .flatMap(topology => topology.chains.slice(0, 1)
           .flatMap(chain => chain.plan.fragments.flatMap(fragment => fragment.placements)));
@@ -271,6 +279,7 @@ export async function startApplication(application) {
       root.querySelector('[data-current-plot-label]').textContent = plot?.title ?? 'Your plots';
       root.querySelector('[data-flow-label]').textContent = session.evidence()?.foreground_flow ?? 'Not yet planned';
       for (const button of activities.querySelectorAll('[data-checked-plot-id]')) button.setAttribute('aria-pressed', String(button.dataset.checkedPlotId === selected));
+      room.update(playback.state === 'Playing' && partition, plan);
       const visible = new Set(partition?.plan.fragments.flatMap(fragment => fragment.placements.map(placement => placement.placement_id)) ?? []);
       for (const placement of maskPlacements) visible.add(placement.placement_id);
       for (const output of root.querySelectorAll('[data-plot-output] > output')) output.hidden = !visible.has(output.dataset.placementId);
@@ -348,7 +357,7 @@ export async function startApplication(application) {
           session.selectPlot({ source_document_id: plot.source_document_id, checked_plot_id: plot.checked_plot_id }).catch(fail);
           library?.hide(); inspection.hidden = true; surface.hidden = false;
           showSelected();
-          if (!input.disabled) input.focus();
+          focusSurface();
         });
         return button;
       }));
@@ -431,7 +440,7 @@ export async function startApplication(application) {
         library.hide(); inspection.hidden = true;
         render();
         if (plot.entry !== 'stem/main' && (!installed || session.current().state === 'LULLED')) await play.wake(true);
-        if (!input.disabled && !input.hidden) input.focus();
+        focusSurface();
       } finally { editing = false; }
     };
     const removePlot = async (plot, expectedRevision) => {

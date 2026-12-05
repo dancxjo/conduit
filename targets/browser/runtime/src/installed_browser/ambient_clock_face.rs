@@ -63,14 +63,17 @@ fn present(placement: &PlannedGear, input: &[u8]) -> Result<BrowserHostResult, S
     })
 }
 
-pub(crate) fn text(input: &[u8]) -> Result<String, String> {
+pub(crate) fn readout(input: &[u8]) -> Result<(String, String), String> {
     let value = conduit_core::validate_canonical_structured_value(input)
         .map_err(|error| format!("decode ambient Face: {error:?}"))?;
     let date = label(field(value, "local_date")?)?;
     let time = label(field(value, "local_time")?)?;
     let timezone = label(field(value, "timezone")?)?;
     let weather = weather_text(field(value, "weather")?)?;
-    Ok(format!("{date} · {time} · {timezone} · {weather}"))
+    Ok((
+        time.to_owned(),
+        format!("{date} · {time} · {timezone} · {weather}"),
+    ))
 }
 
 type Observation<'a> = conduit_core::ValidatedCanonicalStructuredValue<'a>;

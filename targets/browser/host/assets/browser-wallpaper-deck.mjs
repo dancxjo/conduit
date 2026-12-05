@@ -45,3 +45,27 @@ export async function prepareBrowserWallpaperDeck({ fetch, latestDate, signal })
     },
   });
 }
+
+// Keep the disclosure control in place while the admitted photograph rotates.
+function displayInstant(ticks) {
+  const instant = new Date(Number(ticks));
+  return Number.isFinite(instant.getTime()) ? instant.toISOString() : `${ticks} ms since the Unix epoch`;
+}
+
+export function renderPhotoCaption(label, { title, caption, attribution, license, source,
+  selected_at_unix_ms, next_rotation_unix_ms }) {
+  if (!label.firstElementChild) {
+    const document = label.ownerDocument;
+    const credit = document.createElement("span");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Photo details";
+    details.append(summary, document.createElement("p"));
+    label.append(credit, details);
+  }
+  label.firstElementChild.textContent = [title, attribution].filter(Boolean).join(" · ");
+  const times = selected_at_unix_ms !== undefined && next_rotation_unix_ms !== undefined
+    ? `Selected ${displayInstant(selected_at_unix_ms)} · Next rotation ${displayInstant(next_rotation_unix_ms)}`
+    : "";
+  label.querySelector("p").textContent = [caption, source, license, times].filter(Boolean).join(" · ");
+}

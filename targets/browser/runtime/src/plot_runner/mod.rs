@@ -11,6 +11,7 @@ mod engine;
 mod gallery;
 mod host_abi;
 mod host_outcomes;
+mod manifestation;
 mod multihost;
 #[cfg(feature = "creche-surface")]
 mod patchbay_commands;
@@ -40,11 +41,11 @@ use conduit_core::{bind_active_play, bind_face, bind_sign, FaceIdentity, Plan, P
 #[cfg(test)]
 use conduit_planner::plan_expanded_canonical_with_options;
 use conduit_planner::{default_expanded_placements, PlanningOptions};
+use manifestation::decode_manifestation;
 pub(super) use protocol::refusal;
 use protocol::{
-    decode_manifestation, receipt, TourBackEvidence, TourButtonTransitionEffect, TourEffect,
-    TourGearEvidence, TourHostEffect, TourKeyEventEffect, TourProgress, TourReceipt,
-    TourTimerEffect,
+    receipt, TourBackEvidence, TourButtonTransitionEffect, TourEffect, TourGearEvidence,
+    TourHostEffect, TourKeyEventEffect, TourProgress, TourReceipt, TourTimerEffect,
 };
 use std::collections::BTreeMap;
 

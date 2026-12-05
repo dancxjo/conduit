@@ -26,7 +26,15 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
   const pressure = new Map();
   const heldKeys = new Array(256).fill(null);
   const pumping = new Set();
-  let heldButton = null, input = null, terminal = null, stopPointer = null;
+  // A release queued for one Plot cannot balance a press delivered to another.
+  const delivered = new Map();
+  for (const [placement, kind] of placementInputs) {
+    const plot = placementPlots.get(placement);
+    if (!delivered.has(plot)) delivered.set(plot, { button: false, pointer: false });
+    if (kind === "keyboard") delivered.get(plot).keys ??= new Uint8Array(256);
+  }
+  let suspended = false, generation = Symbol();
+  let heldButton = null, heldPointer = null, input = null, terminal = null, stopPointer = null;
   const fail = error => {
     if (terminal) return;
     terminal = error;
@@ -115,6 +123,11 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
       queue_capacity: 1,
     });
   };
+  const recordDelivered = (kind, event) => {
+    const state = delivered.get(event.delivery_plot);
+    if (kind === "keyboard") state.keys[event.canonical_bytes[0]] = Number(event.canonical_bytes[1] === 0);
+    else state[kind] = Boolean(event.pressed || event.primary_pressed);
+  };
   const deliver = (kind, event) => {
     if (!formIds.has(event.delivery_plot)) throw new BrowserInputRefusal("StalePlot", "input lacks its captured Plot identity");
     const plot = event.delivery_plot;
@@ -130,6 +143,7 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
     if (index >= 0) {
       const waiter = waiters.splice(index, 1)[0];
       increment(state, "delivered");
+      recordDelivered(kind, event);
       waiter.dispose(); waiter.resolve(event);
     } else {
       const queue = queueFor(kind, plot);
@@ -146,27 +160,57 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
     }
   };
   const pump = async kind => {
-    if (pumping.has(kind)) return;
+    if (terminal || suspended || pumping.has(kind)) return;
+    const activeGeneration = generation;
     pumping.add(kind);
     try {
       if (kind === "pointer") {
         stopPointer = input.observePointer((event, error) => {
-          if (terminal) return;
+          if (terminal || activeGeneration !== generation) return;
           try { if (error) throw error; deliver(kind, event); }
           catch (failure) { fail(failure); }
         });
         return;
       }
-      while (!terminal) {
+      while (!terminal && activeGeneration === generation) {
         const event = await (kind === "keyboard" ? input.nextKeyboard() : input.nextButton());
-        if (!terminal) deliver(kind, event);
+        if (!terminal && activeGeneration === generation) deliver(kind, event);
       }
-    } catch (error) { fail(error); }
+    } catch (error) { if (activeGeneration === generation) fail(error); }
   };
   return Object.freeze({
+    withdrawFocus(error) {
+      if (terminal) return;
+      if (error.code === "PageLost" || error.code === "InputContinuityLost") { fail(error); return; }
+      if (suspended) return;
+      suspended = true;
+      generation = Symbol();
+      stopPointer?.();
+      pumping.clear();
+      for (const [key, queue] of queues) {
+        increment(pressure.get(key), "dropped", queue.length);
+        clearQueue(queue);
+      }
+      heldKeys.fill(null);
+      heldButton = null;
+      heldPointer = null;
+      for (const [plot, state] of delivered) {
+        if (state.button || state.pointer || state.keys?.some(Boolean)) {
+          fail(new BrowserInputRefusal("InputContinuityLost",
+            `Input to ${plot} was interrupted with a press outstanding. This local Play cannot balance its release.`));
+          break;
+        }
+      }
+    },
+    resumeFocus() {
+      if (!suspended || terminal) return;
+      suspended = false;
+      for (const { kind } of waiters) void pump(kind);
+    },
     // Called at physical capture, before a queued event can outlive focus.
     capture(kind, value) {
       if (terminal) throw terminal;
+      if (suspended) return null;
       if (kind === "keyboard") {
         if (!(value instanceof Uint8Array) || value.length !== 3 || value[1] > 1) throw new BrowserInputRefusal("InvalidInput", "invalid routed key event");
         const [usage, phase] = value;
@@ -176,14 +220,17 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
         return plot;
       }
       if (kind === "button") {
+        if (!value.pressed && !heldButton) return null;
         const plot = heldButton ?? selected();
         if (!accepts(plot, kind)) return null;
         heldButton = value.pressed ? plot : null;
         return plot;
       }
       if (kind === "pointer") {
-        const plot = selected();
-        return accepts(plot, kind) ? plot : null;
+        const plot = heldPointer ?? selected();
+        if (!accepts(plot, kind)) return null;
+        heldPointer = value?.pressed ? plot : null;
+        return plot;
       }
       throw new BrowserInputRefusal("UnsupportedInput", "unsupported routed input kind");
     },
@@ -208,6 +255,7 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
       if (queue?.length) {
         const event = dequeue(queue);
         increment(streamPressure(kind, plot), "delivered");
+        recordDelivered(kind, event);
         return Promise.resolve(event);
       }
       if (waiters.length === 16) {
