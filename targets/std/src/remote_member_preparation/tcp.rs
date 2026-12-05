@@ -116,6 +116,44 @@ impl StdHost {
 }
 
 impl CommittedMemberFragments {
+    /// Advance at most one outbound and one inbound startup frame per
+    /// retained Cord. An active Cord leaves subsequent data on its socket.
+    #[cfg(unix)]
+    pub fn advance_retained_tcp_startup(&mut self, timeout_millis: u32) -> Result<bool, String> {
+        let expected: usize = self
+            .fragments
+            .iter()
+            .map(|fragment| fragment.sessions().len())
+            .sum();
+        if expected == 0 {
+            return Ok(true);
+        }
+        let cords = self
+            .tcp_cords
+            .as_mut()
+            .ok_or("committed TCP Cord custody absent")?;
+        if cords.slots.len() != expected || cords.slots.iter().any(Option::is_none) {
+            return Err("retained startup requires all original TCP Cords".into());
+        }
+        let mut ready = true;
+        for cord in cords.slots.iter_mut().flatten() {
+            let fragment = self
+                .fragments
+                .iter_mut()
+                .find(|fragment| {
+                    fragment
+                        .sessions()
+                        .iter()
+                        .any(|endpoint| cord.matches_endpoint(fragment, endpoint.endpoint))
+                })
+                .ok_or("retained TCP Cord lost its committed fragment")?;
+            ready &= cord
+                .advance_retained_startup(fragment, timeout_millis)
+                .map_err(|error| format!("advance retained TCP Cord startup: {error:?}"))?;
+        }
+        Ok(ready)
+    }
+
     /// Take the exact prepared Cord only after the original runtimes have
     /// crossed the retained Started boundary.
     pub fn activate_tcp_cord(

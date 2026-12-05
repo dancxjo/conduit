@@ -368,31 +368,54 @@ pub(super) fn check_tcp_ticket_custody(
     }
     assert!(cord.advance_startup(&mut active).unwrap());
     assert!(!cord.advance_startup(&mut active).unwrap());
-    let mut sink_cord = sink_active
-        .activate_tcp_cord(&sink_play, sink_endpoint)
-        .unwrap();
-    assert_eq!(
-        sink_cord.receive(&mut sink_active, 2000).unwrap(),
-        MemberCordEvent::Hello
-    );
-    assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
-    assert_eq!(
-        cord.receive(&mut active, 2000).unwrap(),
-        MemberCordEvent::Hello
-    );
-    assert!(cord.advance_startup(&mut active).unwrap());
-    assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
-    assert_eq!(
-        sink_cord.receive(&mut sink_active, 2000).unwrap(),
-        MemberCordEvent::Ready
-    );
-    assert_eq!(
-        cord.receive(&mut active, 2000).unwrap(),
-        MemberCordEvent::Ready
-    );
-    assert!(!cord.advance_startup(&mut active).unwrap());
-    assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
-    drop(sink_cord);
+    #[cfg(unix)]
+    {
+        assert!(active.advance_retained_tcp_startup(2000).is_err());
+        assert!(!sink_active.advance_retained_tcp_startup(2000).unwrap());
+        assert_eq!(
+            cord.receive(&mut active, 2000).unwrap(),
+            MemberCordEvent::Hello
+        );
+        assert!(cord.advance_startup(&mut active).unwrap());
+        assert!(sink_active.advance_retained_tcp_startup(2000).unwrap());
+        assert!(sink_active.advance_retained_tcp_startup(2000).unwrap());
+        assert_eq!(
+            cord.receive(&mut active, 2000).unwrap(),
+            MemberCordEvent::Ready
+        );
+        assert!(!cord.advance_startup(&mut active).unwrap());
+        let mut sink_cord = sink_active
+            .activate_tcp_cord(&sink_play, sink_endpoint)
+            .unwrap();
+        assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
+    }
+    #[cfg(not(unix))]
+    {
+        let mut sink_cord = sink_active
+            .activate_tcp_cord(&sink_play, sink_endpoint)
+            .unwrap();
+        assert_eq!(
+            sink_cord.receive(&mut sink_active, 2000).unwrap(),
+            MemberCordEvent::Hello
+        );
+        assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
+        assert_eq!(
+            cord.receive(&mut active, 2000).unwrap(),
+            MemberCordEvent::Hello
+        );
+        assert!(cord.advance_startup(&mut active).unwrap());
+        assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
+        assert_eq!(
+            sink_cord.receive(&mut sink_active, 2000).unwrap(),
+            MemberCordEvent::Ready
+        );
+        assert_eq!(
+            cord.receive(&mut active, 2000).unwrap(),
+            MemberCordEvent::Ready
+        );
+        assert!(!cord.advance_startup(&mut active).unwrap());
+        assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
+    }
     drop(cord);
     assert!(sink_host
         .release_committed_member_fragments(&mut active)

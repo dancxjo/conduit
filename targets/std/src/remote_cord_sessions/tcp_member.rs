@@ -73,6 +73,23 @@ impl PreparedTcpMemberCord {
             && self.transport.cord.require_local_play(fragment).is_ok()
     }
 
+    #[cfg(unix)]
+    pub(crate) fn advance_retained_startup(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        timeout_millis: u32,
+    ) -> Result<bool, MemberCordRefusal> {
+        self.transport.cord.require_local_play(fragment)?;
+        if self.transport.session_is_active(fragment)? {
+            return Ok(true);
+        }
+        self.transport.advance_startup(fragment)?;
+        if !self.transport.session_is_active(fragment)? {
+            self.transport.poll_receive(fragment, timeout_millis)?;
+        }
+        self.transport.session_is_active(fragment)
+    }
+
     /// Promote only after the original Host returns the committed runtimes.
     /// A refused activation leaves the caller's socket and buffers intact.
     pub fn activate(
@@ -100,24 +117,7 @@ impl CommittedTcpMemberCord {
         committed: &mut CommittedMemberFragments,
     ) -> Result<bool, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
-        let startup = local
-            .sessions()
-            .get(self.transport.cord.endpoint())
-            .ok_or(MemberCordRefusal::Preparation)?
-            .machine()
-            .outbound_startup();
-        let message = match startup {
-            Some(SessionStartupMessage::Hello) => None,
-            Some(SessionStartupMessage::Ready) => Some(SessionMessage::Ready),
-            None => return Ok(false),
-        };
-        self.transport.cord.send_via(
-            local,
-            &mut self.transport.workspace,
-            &mut self.transport.carrier,
-            message,
-        )?;
-        Ok(true)
+        self.transport.advance_startup(local)
     }
 
     pub fn send(
@@ -155,23 +155,7 @@ impl CommittedTcpMemberCord {
         timeout_millis: u32,
     ) -> Result<Option<MemberCordEvent>, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
-        match self.transport.carrier.read_ready() {
-            Ok(false) => Ok(None),
-            Ok(true) => self
-                .transport
-                .cord
-                .receive_and_apply_via(
-                    local,
-                    &mut self.transport.workspace,
-                    &mut self.transport.carrier,
-                    timeout_millis,
-                )
-                .map(Some),
-            Err(error) => {
-                self.transport.cord.close_channel();
-                Err(MemberCordRefusal::Carrier(error))
-            }
-        }
+        self.transport.poll_receive(local, timeout_millis)
     }
 
     pub fn receive(
@@ -190,6 +174,60 @@ impl CommittedTcpMemberCord {
 }
 
 impl TcpMemberCord {
+    #[cfg(unix)]
+    fn session_is_active(&self, local: &AdmittedRemoteFragment) -> Result<bool, MemberCordRefusal> {
+        Ok(local
+            .sessions()
+            .get(self.cord.endpoint())
+            .ok_or(MemberCordRefusal::Preparation)?
+            .machine()
+            .is_active())
+    }
+
+    fn advance_startup(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+    ) -> Result<bool, MemberCordRefusal> {
+        let startup = local
+            .sessions()
+            .get(self.cord.endpoint())
+            .ok_or(MemberCordRefusal::Preparation)?
+            .machine()
+            .outbound_startup();
+        let message = match startup {
+            Some(SessionStartupMessage::Hello) => None,
+            Some(SessionStartupMessage::Ready) => Some(SessionMessage::Ready),
+            None => return Ok(false),
+        };
+        self.cord
+            .send_via(local, &mut self.workspace, &mut self.carrier, message)?;
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    fn poll_receive(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        timeout_millis: u32,
+    ) -> Result<Option<MemberCordEvent>, MemberCordRefusal> {
+        match self.carrier.read_ready() {
+            Ok(false) => Ok(None),
+            Ok(true) => self
+                .cord
+                .receive_and_apply_via(
+                    local,
+                    &mut self.workspace,
+                    &mut self.carrier,
+                    timeout_millis,
+                )
+                .map(Some),
+            Err(error) => {
+                self.cord.close_channel();
+                Err(MemberCordRefusal::Carrier(error))
+            }
+        }
+    }
+
     fn committed_endpoint<'a>(
         &self,
         committed: &'a mut CommittedMemberFragments,
