@@ -11,16 +11,19 @@ const MAXIMUM_PUBLISH_FRAME: usize =
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 enum RecordingRequest {
-    RecordingBegin {
+    #[serde(rename = "RecordingBegin")]
+    Begin {
         schema: String,
         producer_nonce: [u8; 32],
     },
-    RecordingPublish {
+    #[serde(rename = "RecordingPublish")]
+    Publish {
         schema: String,
         payload: String,
         signature: Vec<u8>,
     },
-    RecordingRecover {
+    #[serde(rename = "RecordingRecover")]
+    Recover {
         schema: String,
         payload: String,
         signature: Vec<u8>,
@@ -30,12 +33,14 @@ enum RecordingRequest {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind")]
 enum RecordingResponse {
-    RecordingChallenge {
+    #[serde(rename = "RecordingChallenge")]
+    Challenge {
         schema: String,
         challenge: Box<conduit_body::CurrentMemberPayloadChallenge>,
         signature: Vec<u8>,
     },
-    RecordingAccepted {
+    #[serde(rename = "RecordingAccepted")]
+    Accepted {
         schema: String,
         play: ActivePlayId,
         signature: Vec<u8>,
@@ -53,11 +58,11 @@ pub(super) fn serve_if_requested(
         return Ok(false);
     }
     let (schema, producer_nonce) = match serde_json::from_slice(bytes) {
-        Ok(RecordingRequest::RecordingBegin {
+        Ok(RecordingRequest::Begin {
             schema,
             producer_nonce,
         }) => (schema, producer_nonce),
-        Ok(RecordingRequest::RecordingRecover {
+        Ok(RecordingRequest::Recover {
             schema,
             payload,
             signature,
@@ -74,7 +79,7 @@ pub(super) fn serve_if_requested(
             )?;
             send(
                 line,
-                &RecordingResponse::RecordingAccepted {
+                &RecordingResponse::Accepted {
                     schema: SCHEMA.into(),
                     play,
                     signature: signature.to_vec(),
@@ -91,7 +96,7 @@ pub(super) fn serve_if_requested(
         crate::durable_host_control::begin_recording(state, session.clone(), producer_nonce)?;
     send(
         line,
-        &RecordingResponse::RecordingChallenge {
+        &RecordingResponse::Challenge {
             schema: SCHEMA.into(),
             challenge: Box::new(challenge),
             signature: signature.to_vec(),
@@ -107,7 +112,7 @@ pub(super) fn serve_if_requested(
     let size = line
         .receive_binary(&mut frame)
         .map_err(|error| format!("receive recording payload: {error:?}"))?;
-    let RecordingRequest::RecordingPublish {
+    let RecordingRequest::Publish {
         schema,
         payload,
         signature,
@@ -130,7 +135,7 @@ pub(super) fn serve_if_requested(
     )?;
     send(
         line,
-        &RecordingResponse::RecordingAccepted {
+        &RecordingResponse::Accepted {
             schema: SCHEMA.into(),
             play,
             signature: signature.to_vec(),
@@ -225,7 +230,7 @@ pub(in crate::durable_host) fn publish_pending(
     if let Some(attempt) = retained_attempt {
         send(
             &mut line,
-            &RecordingRequest::RecordingRecover {
+            &RecordingRequest::Recover {
                 schema: SCHEMA.into(),
                 payload: pending.content().into(),
                 signature: attempt.signature().to_vec(),
@@ -246,12 +251,12 @@ pub(in crate::durable_host) fn publish_pending(
     let attempt = PendingProducerChallenge::begin()?;
     send(
         &mut line,
-        &RecordingRequest::RecordingBegin {
+        &RecordingRequest::Begin {
             schema: SCHEMA.into(),
             producer_nonce: attempt.nonce(),
         },
     )?;
-    let RecordingResponse::RecordingChallenge {
+    let RecordingResponse::Challenge {
         schema,
         challenge,
         signature,
@@ -275,7 +280,7 @@ pub(in crate::durable_host) fn publish_pending(
     residence.retain_attempt(&signed)?;
     send(
         &mut line,
-        &RecordingRequest::RecordingPublish {
+        &RecordingRequest::Publish {
             schema: SCHEMA.into(),
             payload: pending.content().into(),
             signature: signed.signature().to_vec(),
@@ -290,7 +295,7 @@ pub(in crate::durable_host) fn publish_pending(
 fn receive_acceptance(
     line: &mut SecureWebSocketClientLine,
 ) -> Result<(ActivePlayId, Vec<u8>), String> {
-    let RecordingResponse::RecordingAccepted {
+    let RecordingResponse::Accepted {
         schema,
         play,
         signature,

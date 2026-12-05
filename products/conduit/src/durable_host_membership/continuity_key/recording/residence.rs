@@ -17,7 +17,7 @@ enum Generation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prior_retirement: Option<Retirement>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        attempt: Option<RetainedAttempt>,
+        attempt: Option<Box<RetainedAttempt>>,
     },
     Retired(Retirement),
 }
@@ -186,10 +186,10 @@ impl RecordingResidence {
             producer_signature: signed.signature.to_vec(),
         };
         match attempt {
-            Some(existing) if existing == &next => self.sync_directory(),
+            Some(existing) if existing.as_ref() == &next => self.sync_directory(),
             Some(_) => Err("recording generation already owns another signed attempt".into()),
             None => {
-                *attempt = Some(next);
+                *attempt = Some(Box::new(next));
                 self.write(&generation)
             }
         }
@@ -206,7 +206,7 @@ impl RecordingResidence {
                 attempt,
                 ..
             }) if reference == pending.expected_reference() && content == pending.content() => {
-                Ok(attempt)
+                Ok(attempt.map(|attempt| *attempt))
             }
             _ => Err("recording recovery requires the exact pending generation".into()),
         }
