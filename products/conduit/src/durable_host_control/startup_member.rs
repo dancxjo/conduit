@@ -22,6 +22,8 @@ mod fragments;
 pub(crate) mod preflight;
 mod protocol;
 #[cfg(unix)]
+mod selected_clock;
+#[cfg(unix)]
 mod selected_tcp;
 mod signature;
 pub(crate) use protocol::{

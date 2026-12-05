@@ -24,6 +24,8 @@ pub(crate) struct CohortSelection {
     schema: String,
     members: Vec<StartupMemberSelection>,
     plots: Vec<PlotSelection>,
+    #[serde(default)]
+    body_time: Option<conduit_core::BodyTimeRequirement>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,6 +235,7 @@ impl Owner {
         self.plan_fragment_member_workset(
             &members,
             &choices,
+            selection.body_time,
             crate::durable_host::current_time_millis()?,
         )?;
         self.persist(root)?;

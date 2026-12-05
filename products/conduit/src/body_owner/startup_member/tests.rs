@@ -191,17 +191,24 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         })
         .collect();
     assert!(owner
-        .plan_fragment_member_workset(&members, &plots[..1], 1000)
+        .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
         .is_err());
     assert!(owner
-        .plan_fragment_member_workset(&[&first, &first], &plots, 1000)
+        .plan_fragment_member_workset(&[&first, &first], &plots, None, 1000)
         .is_err());
     assert!(owner.session.realization().is_none());
+    let requirement = conduit_core::BodyTimeRequirement::new(
+        owner.session.evidence().body.body_id.as_str().to_owned(),
+        conduit_core::BodyTimeTolerance::new(10, conduit_core::TemporalScale::Milliseconds),
+        conduit_core::MonotonicDuration::new(1, conduit_core::TemporalScale::Milliseconds),
+    )
+    .unwrap();
     owner
-        .plan_fragment_member_workset(&members, &plots, 1000)
+        .plan_fragment_member_workset(&members, &plots, Some(requirement.clone()), 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan.workset, expected);
+    assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
     assert!(proposed.play.is_none());
     assert_eq!(
         owner

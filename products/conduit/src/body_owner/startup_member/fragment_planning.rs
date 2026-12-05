@@ -21,6 +21,7 @@ impl Owner {
         &mut self,
         members: &[&StartupMemberSelection],
         plots: &[FragmentPlotSelection<'_>],
+        body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
     ) -> Result<(), String> {
         self.require_workset_recovered()?;
@@ -110,9 +111,18 @@ impl Owner {
             return Err("multi-host Plan does not use the exact selected member set".into());
         }
         let owner = self.host.advertisement();
-        self.session
-            .propose(partitions, &owner.host_id, &owner.boot_id)
-            .map_err(debug)?;
+        match body_time {
+            Some(requirement) => self.session.propose_with_body_time(
+                partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self
+                .session
+                .propose(partitions, &owner.host_id, &owner.boot_id),
+        }
+        .map_err(debug)?;
         Ok(())
     }
 }

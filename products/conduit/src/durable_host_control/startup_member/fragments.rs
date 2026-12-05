@@ -51,14 +51,30 @@ impl MemberRun {
         if local_fragments > STARTUP_MEMBER_MAXIMUM_CHIME_RECEIPTS {
             return Err("member fragment receipt exceeds the existing startup reply bound".into());
         }
-        // Installed clock admission is independent of the owner's request.
-        let prepared = host.prepare_member_fragments(
-            &wake,
-            &plan,
-            &global_play,
-            None,
-            &mut conduit_std_host::ThreadTimer,
-        )?;
+        let prepared = if plan.body_time_requirement.is_some() {
+            #[cfg(unix)]
+            {
+                super::selected_clock::prepare(
+                    host,
+                    root,
+                    &wake,
+                    &plan,
+                    &global_play,
+                    &self.session.member,
+                    authenticated.federation.expires_at_millis,
+                )?
+            }
+            #[cfg(not(unix))]
+            return Err("installed member BodyTime selection requires a Unix Host".into());
+        } else {
+            host.prepare_member_fragments(
+                &wake,
+                &plan,
+                &global_play,
+                None,
+                &mut conduit_std_host::ThreadTimer,
+            )?
+        };
         let receipt = Box::new(prepared.receipt().clone());
         self.scope = Some((wake, plan, global_play));
         self.fragments = Some(prepared);
