@@ -289,3 +289,34 @@ fn compact_receipt_remains_readable_when_pretty_storage_exceeds_index_bound() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_execution_custody_can_archive_a_verified_prefix_and_admit_the_next_outcome() {
+    let (root, bio) = fixture();
+    for ordinal in 0..execution_custody::MAX_RECEIPTS {
+        retain(&root, &bio, Some(&receipt(&bio, ordinal)), None).unwrap();
+    }
+    assert!(require_execution_capacity(&root).is_err());
+    let prior = execution_history(&root).unwrap();
+    let latest = execution(&root).unwrap();
+    assert!(retire_execution_prefix(&root, execution_custody::MAX_RECEIPTS, None).is_err());
+    let preview = retire_execution_prefix(&root, 2, None).unwrap();
+    let expected = preview["index_sha256"].as_str().unwrap();
+    let archived = retire_execution_prefix(&root, 2, Some(expected)).unwrap();
+    assert!(retire_execution_prefix(&root, 2, Some(expected)).is_err());
+    recover(&root).unwrap();
+    assert_eq!(execution(&root).unwrap(), latest);
+    let history = execution_history(&root).unwrap();
+    assert_eq!(history["retired_archives"], json!([archived]));
+    assert_eq!(
+        history["receipt_digests"].as_array().unwrap(),
+        &prior["receipt_digests"].as_array().unwrap()[2..]
+    );
+    require_execution_capacity_for(&root, 2).unwrap();
+    let next = receipt(&bio, execution_custody::MAX_RECEIPTS);
+    retain(&root, &bio, Some(&next), None).unwrap();
+    assert_eq!(execution(&root).unwrap(), Some(next));
+    assert_eq!(load(&root).unwrap().unwrap().body_id, bio.body_id);
+    fs::remove_dir_all(root).unwrap();
+}

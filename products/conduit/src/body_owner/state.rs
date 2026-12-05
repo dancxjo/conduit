@@ -58,6 +58,21 @@ struct Transaction {
 
 pub(super) fn recover(root: &Path) -> Result<(), String> {
     let file = root.join("body/owner-transaction.json");
+    let pending_transfer = match execution_custody::transfer_journal_path(root).symlink_metadata() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.to_string()),
+    };
+    if pending_transfer {
+        if file.exists() {
+            return Err("owner append and execution transfer journals overlap".into());
+        }
+        let installation = read_installation(&root.join("installation.json"))?;
+        let binding = installation
+            .body_state
+            .ok_or("execution transfer requires a retained Body")?;
+        execution_custody::recover_transfer(root, &installation.host_id, &binding.body_id)?;
+    }
     if !file.exists() {
         verify_retained_archive(root)?;
         return admission_custody::verify_retained(root);
@@ -446,3 +461,23 @@ mod execution_custody_tests;
 #[cfg(test)]
 #[path = "state_admission_custody_tests.rs"]
 mod admission_custody_tests;
+
+#[cfg(target_os = "linux")]
+pub(super) fn retire_execution_prefix(
+    root: &Path,
+    prefix: usize,
+    expected_index: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    recover(root)?;
+    let installation = read_installation(&root.join("installation.json"))?;
+    let binding = installation
+        .body_state
+        .ok_or("execution transfer requires a retained Body")?;
+    execution_custody::retire_prefix(
+        root,
+        &installation.host_id,
+        &binding.body_id,
+        prefix,
+        expected_index,
+    )
+}
