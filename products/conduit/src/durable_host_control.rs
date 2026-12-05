@@ -1408,6 +1408,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 | Request::BodyBrowserInteraction { .. }
                 | Request::BodyNativeGuestInteraction { .. }
                 | Request::BodyLull { .. }
+                | Request::BodyMaintenanceLull { .. }
                 | Request::BodyBrowserAbort { .. }
                 | Request::BodyBrowserCancel { .. }
                 | Request::BodyBrowserLeave { .. }
@@ -2017,16 +2018,24 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 renewals,
             })
             .unwrap_or_else(|code| refused(&code)),
-        Request::BodyLull { protocol, .. } if protocol == PROTOCOL => runtime
-            .request_owned_body_lull()
-            .map(
-                |(active_play_id, stop_requested)| Response::BodyLullRequested {
-                    protocol: PROTOCOL,
-                    active_play_id,
-                    stop_requested,
-                },
-            )
-            .unwrap_or_else(|code| refused(&code)),
+        request @ (Request::BodyLull { protocol, .. }
+        | Request::BodyMaintenanceLull { protocol, .. })
+            if protocol == PROTOCOL =>
+        {
+            runtime
+                .request_owned_body_lull_with_reservation(matches!(
+                    request,
+                    Request::BodyMaintenanceLull { .. }
+                ))
+                .map(
+                    |(active_play_id, stop_requested)| Response::BodyLullRequested {
+                        protocol: PROTOCOL,
+                        active_play_id,
+                        stop_requested,
+                    },
+                )
+                .unwrap_or_else(|code| refused(&code))
+        }
         Request::Join {
             protocol,
             expected_boot_id,
