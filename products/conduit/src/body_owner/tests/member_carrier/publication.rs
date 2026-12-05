@@ -336,6 +336,23 @@ fn run(recording: bool, installed_route: bool) {
             retained["acceptance_signature"],
             serde_json::json!(acceptance.to_vec())
         );
+        let replay = owner
+            .recover_member_recording_acceptance(
+                &root,
+                &carrier.session_id,
+                pending.content().as_bytes(),
+                signed.signature(),
+            )
+            .unwrap();
+        assert_eq!(replay, (committed_play.clone(), acceptance));
+        assert!(owner
+            .recover_member_recording_acceptance(
+                &root,
+                &carrier.session_id,
+                &changed,
+                signed.signature(),
+            )
+            .is_err());
         let verified = signed
             .verify_acceptance(&advertisement, &committed_play, &acceptance)
             .unwrap();

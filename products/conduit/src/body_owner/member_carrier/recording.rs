@@ -1,15 +1,19 @@
 //! Current-member recording attribution against selected Owner custody.
 use super::*;
 
+const ACCEPTANCE_SCHEMA: &str = "conduit.body/retained-recording-acceptance@1";
+const MAXIMUM_ACCEPTANCE_BYTES: u64 = 12 * 1024;
+
 /// The Owner keeps the signed receipt before transport can lose its reply.
-#[derive(serde::Serialize)]
-struct RetainedRecordingAcceptance<'a> {
-    schema: &'static str,
-    challenge: &'a conduit_body::CurrentMemberPayloadChallenge,
-    accepting_play: &'a conduit_core::ActivePlayId,
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetainedRecordingAcceptance {
+    schema: String,
+    challenge: conduit_body::CurrentMemberPayloadChallenge,
+    accepting_play: conduit_core::ActivePlayId,
     transcript: [u8; 32],
-    producer_signature: &'a [u8],
-    acceptance_signature: &'a [u8],
+    producer_signature: Vec<u8>,
+    acceptance_signature: Vec<u8>,
 }
 
 impl Owner {
@@ -161,18 +165,99 @@ impl Owner {
         )
         .map_err(|error| format!("recording acceptance transcript: {error:?}"))?;
         let retained = RetainedRecordingAcceptance {
-            schema: "conduit.body/retained-recording-acceptance@1",
-            challenge: attributed.challenge(),
-            accepting_play: play,
+            schema: ACCEPTANCE_SCHEMA.into(),
+            challenge: attributed.challenge().clone(),
+            accepting_play: play.clone(),
             transcript,
-            producer_signature: signature,
-            acceptance_signature: &acceptance,
+            producer_signature: signature.to_vec(),
+            acceptance_signature: acceptance.to_vec(),
         };
-        crate::durable_host::write_json_atomic(
+        let encoded = serde_json::to_vec(&retained)
+            .map_err(|error| format!("encode recording acceptance: {error}"))?;
+        if encoded.len() as u64 > MAXIMUM_ACCEPTANCE_BYTES {
+            return Err("recording acceptance exceeds finite residence".into());
+        }
+        crate::durable_host::write_bytes_atomic(
             &root.join("body/recording-acceptance.json"),
-            &retained,
+            &encoded,
         )?;
         Ok((play.clone(), acceptance))
+    }
+
+    /// Recover the original signed reply for a currently authenticated
+    /// member. This does not re-publish, refresh the original attempt, or
+    /// sign another acceptance.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // The joined recovery frame is being connected.
+    pub(crate) fn recover_member_recording_acceptance(
+        &self,
+        root: &std::path::Path,
+        session: &conduit_core::LinkBindingId,
+        payload: &[u8],
+        producer_signature: &[u8],
+    ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+        self.inspect_current_member_carrier(session)?;
+        let active = self
+            .member_carrier
+            .as_ref()
+            .and_then(|custody| custody.active.as_ref())
+            .ok_or("recording recovery carrier absent")?;
+        self.require_current_native_member(&active.member)?;
+        let witness = self
+            .admissions
+            .as_ref()
+            .ok_or("member admission custody absent")?
+            .current_member_continuity(
+                &self.session.evidence().membership,
+                &active.member.credential.part_id,
+                &active.member.host_advertisement,
+            )
+            .map_err(|error| format!("recording recovery member: {error:?}"))?;
+        let bytes = crate::durable_host::bounded_read(
+            &root.join("body/recording-acceptance.json"),
+            MAXIMUM_ACCEPTANCE_BYTES,
+        )?;
+        let retained: RetainedRecordingAcceptance = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("decode recording acceptance: {error}"))?;
+        let challenge = &retained.challenge;
+        let current_owner = self.member_carrier_peer()?;
+        if retained.schema != ACCEPTANCE_SCHEMA
+            || &challenge.body_id != witness.body_id()
+            || &challenge.part_id != witness.part_id()
+            || challenge.member.host_id != witness.peer().host_id
+            || challenge.member.verifying_key != witness.peer().verifying_key
+            || challenge.receiver.host_id != current_owner.host_id
+            || challenge.receiver.verifying_key != current_owner.verifying_key
+            || challenge.payload_contract != "environment/recording-chunk@1"
+            || producer_signature.len() != 64
+            || retained.producer_signature != producer_signature
+        {
+            return Err("recording recovery differs from the original signed attempt".into());
+        }
+        let transcript = conduit_body::current_member_payload_acceptance_transcript(
+            challenge,
+            payload,
+            &retained.accepting_play,
+        )
+        .map_err(|error| format!("recover recording acceptance transcript: {error:?}"))?;
+        if transcript != retained.transcript {
+            return Err("recording recovery payload differs from the committed receipt".into());
+        }
+        conduit_body::verify_current_member_payload_acceptance(
+            challenge,
+            &challenge.receiver,
+            payload,
+            &retained.accepting_play,
+            &retained.acceptance_signature,
+        )
+        .map_err(|error| format!("recover signed recording acceptance: {error:?}"))?;
+        Ok((
+            retained.accepting_play,
+            retained
+                .acceptance_signature
+                .try_into()
+                .map_err(|_| "retained recording acceptance signature length")?,
+        ))
     }
 
     /// Consume a matching attempt before decoding or effects. Current member,
