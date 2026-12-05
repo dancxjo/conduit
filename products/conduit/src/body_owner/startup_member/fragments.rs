@@ -9,6 +9,8 @@ use conduit_std_host::MemberFragmentPreparationReceipt;
 
 #[path = "fragments/cohort_completion.rs"]
 mod cohort_completion;
+#[path = "fragments/cohort_run.rs"]
+mod cohort_run;
 use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
@@ -63,6 +65,7 @@ pub(super) struct FragmentMemberCohort<'a> {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
+    run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember<'a>>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
@@ -98,6 +101,7 @@ impl Owner {
         if !(1..=super::super::continuing::MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
             return Err("fragment cohort requires a finite service deadline".into());
         }
+        let run = cohort_run::FragmentRun::new(maximum_millis)?;
         let mut hosts = BTreeSet::new();
         let mut covered = 0;
         let mut total = 0;
@@ -136,6 +140,7 @@ impl Owner {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
+            run,
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
         };

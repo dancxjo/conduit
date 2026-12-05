@@ -1,0 +1,134 @@
+//! Advance the selected cohort without inventing retries or terminal evidence.
+use super::*;
+use std::time::{Duration, Instant};
+
+const MEMBER_ROUND_INTERVAL: Duration = Duration::from_millis(25);
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Prepared,
+    CordStartup,
+    Execution,
+    Terminal,
+    Released,
+    Uncertain,
+}
+
+pub(super) struct FragmentRun {
+    phase: Phase,
+    deadline: Instant,
+    next_round: Instant,
+}
+
+impl FragmentRun {
+    pub(super) fn new(maximum_millis: u64) -> Result<Self, String> {
+        let now = Instant::now();
+        let deadline = now
+            .checked_add(Duration::from_millis(maximum_millis))
+            .ok_or("member cohort deadline overflow")?;
+        Ok(Self {
+            phase: Phase::Prepared,
+            deadline,
+            next_round: now,
+        })
+    }
+
+    fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {
+        if now >= self.deadline {
+            return Err("member cohort deadline expired with original custody retained".into());
+        }
+        Ok((now < self.next_round).then_some(self.next_round.min(self.deadline)))
+    }
+}
+
+pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCohortRunTurn {
+    Started,
+    StartingCords,
+    Running(FragmentRunProgress),
+    Waiting { until: Instant },
+    Released,
+}
+
+impl Owner {
+    /// Complete at most one authenticated round. The caller owns the original
+    /// cohort across refusal, stop, timeout and every uncertain response.
+    pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort<'_>,
+        control: &conduit_std_host::RunControl,
+    ) -> Result<FragmentCohortRunTurn, String> {
+        use FragmentCohortRunTurn as Turn;
+        let phase = cohort.run.phase;
+        match phase {
+            Phase::Released => return Ok(Turn::Released),
+            Phase::Uncertain => {
+                return Err("member cohort outcome is uncertain; original custody retained".into())
+            }
+            _ => {}
+        }
+        if control.stop_requested() {
+            return Err("member cohort stop requested; original custody retained".into());
+        }
+        if let Some(until) = cohort.run.ready_at(Instant::now())? {
+            return Ok(Turn::Waiting { until });
+        }
+
+        // A refused or lost reply does not authorize repeating an effect.
+        cohort.run.phase = Phase::Uncertain;
+        let (next, turn) = match phase {
+            Phase::Prepared => {
+                self.commit_fragment_member_cohort(root, cohort)?;
+                (Phase::CordStartup, Turn::Started)
+            }
+            Phase::CordStartup => {
+                let ready = self.advance_fragment_cohort_cords(cohort)?;
+                (
+                    if ready {
+                        Phase::Execution
+                    } else {
+                        Phase::CordStartup
+                    },
+                    Turn::StartingCords,
+                )
+            }
+            Phase::Execution => {
+                let progress = self.drive_fragment_cohort(cohort)?;
+                let next = if cohort.terminal_round.is_some() {
+                    Phase::Terminal
+                } else {
+                    Phase::Execution
+                };
+                (next, Turn::Running(progress))
+            }
+            Phase::Terminal => {
+                if !self.finish_fragment_cohort(root, cohort)? {
+                    return Err("member cohort release is unconfirmed".into());
+                }
+                (Phase::Released, Turn::Released)
+            }
+            Phase::Released | Phase::Uncertain => unreachable!("phase handled before dispatch"),
+        };
+        cohort.run.phase = next;
+        cohort.run.next_round = Instant::now()
+            .checked_add(MEMBER_ROUND_INTERVAL)
+            .ok_or("member cohort round deadline overflow")?;
+        Ok(turn)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proposed_member_run_has_one_absolute_deadline_and_never_replenishes_it() {
+        let mut run = FragmentRun::new(100).unwrap();
+        let start = run.next_round;
+        let later = start + Duration::from_millis(5);
+        run.next_round = start + MEMBER_ROUND_INTERVAL;
+        assert_eq!(run.ready_at(later).unwrap(), Some(run.next_round));
+        assert_eq!(run.ready_at(run.next_round).unwrap(), None);
+        assert!(run.ready_at(run.deadline).is_err());
+    }
+}
