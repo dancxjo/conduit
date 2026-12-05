@@ -1225,3 +1225,33 @@ can leave one unselected candidate while preserving published bytes and State;
 that is not a cleanup-success claim. These are local Linux CPU/file/process
 results, not Candidate, merged-source, accepted-release, general resident-service,
 physical producer or authoritative producer retirement qualification.
+
+## Installed member and Recorder checkpoint, 5 December 2026
+
+The development tree includes the installed member cohort entrance, selected
+protected Cords and the explicit member-local clock peer selection. The Owner
+retains the selected Plan and verifies each member's preparation before Commit.
+Member delivery and release retain exact execution evidence. The Owner keeps
+original custody when a terminal or release reply remains uncertain. See
+[#7244](https://github.com/dancxjo/conduit/pull/7244) and the wire-compatible
+startup selection lint repair [#7250](https://github.com/dancxjo/conduit/pull/7250).
+
+The selected Recorder Back verifies the original member's attributed generation
+against the installed IMAGE. The Owner retains the signed acceptance in the
+same execution journal as the terminal receipt. After a committed receipt, the
+software recovery fixture reopens the Owner and producer on fresh Boots,
+verifies the original acceptance for the exact generation and checks the
+producer's retained retirement. The producer refuses retirement when the
+generic JSON publication supplies no selected Recorder evidence. See
+[#7247](https://github.com/dancxjo/conduit/pull/7247).
+
+The remaining installed proof must start with an admitted sampler and exact
+acquisition time, carry its sealed generation through the authenticated member
+Line, exercise commit, acceptance and producer retirement, and resume across
+fresh Boots. It must cover the interruption between the Recorder's storage
+effect and the Owner's terminal journal. A bare on-disk chunk cannot establish
+the Recorder's committed kernel step or authorize retirement. Complete the
+same checked history graph on browser and native Masks with independent
+producer identities, gaps, staleness and units before retiring the earlier
+proof routes. These checkpoints cover software evidence. Physical acceptance
+remains open.
