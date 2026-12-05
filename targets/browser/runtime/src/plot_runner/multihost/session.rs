@@ -9,9 +9,8 @@ use super::protocol::{
     RecordTranscriptEntryProjection, RecordTranscriptProjection,
 };
 use crate::plot_runner::engine::{self, BrowserHostEffect, DriveStatus, PendingHostEffect};
-use crate::plot_runner::protocol::{
-    decode_manifestation, TourBackEvidence, TourEffect, TourGearEvidence,
-};
+use crate::plot_runner::manifestation::decode_manifestation;
+use crate::plot_runner::protocol::{TourBackEvidence, TourEffect, TourGearEvidence};
 use crate::source_interaction::SourceInteractionEvidence;
 use conduit_core::{
     bind_active_play, bind_face, bind_sign, ActivePlayId, FaceIdentity, PlanFragment,
@@ -425,7 +424,7 @@ impl Session {
             &placement.placement_id,
             u64::from(observation_sequence),
         );
-        let (unit_millis, segments, text) = decode_manifestation(manifestation)?;
+        let display = decode_manifestation(manifestation)?;
         self.latest_face = Some(face.clone());
         Ok(TourEffect {
             schema: "conduit.tour/manifestation-effect@3",
@@ -459,9 +458,10 @@ impl Session {
                 })
                 .collect(),
             realization_backs: Vec::<TourBackEvidence>::new(),
-            unit_millis,
-            segments,
-            text,
+            unit_millis: display.unit_millis,
+            segments: display.segments,
+            text: display.text,
+            local_time: display.local_time,
             application_view: None,
             wallpaper: None,
             source_interaction: Some(self.source_interaction.clone()),

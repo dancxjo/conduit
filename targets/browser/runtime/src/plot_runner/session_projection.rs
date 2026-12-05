@@ -338,7 +338,7 @@ impl TourSession {
                     &placement.placement_id,
                     u64::from(observation_sequence),
                 );
-                let (unit_millis, segments, text) = decode_manifestation(manifestation)?;
+                let display = decode_manifestation(manifestation)?;
                 let effect = TourEffect {
                     schema: "conduit.tour/manifestation-effect@3",
                     effect_kind: "manifestation",
@@ -372,9 +372,10 @@ impl TourSession {
                         .get(partition)
                         .ok_or("partition Back evidence is absent")?
                         .clone(),
-                    unit_millis,
-                    segments,
-                    text,
+                    unit_millis: display.unit_millis,
+                    segments: display.segments,
+                    text: display.text,
+                    local_time: display.local_time,
                     wallpaper: (manifestation.kind_id
                         == conduit_semantic_catalog::RESIDENT_WALLPAPER_FACE_KIND)
                         .then(|| {

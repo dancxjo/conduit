@@ -36,6 +36,7 @@ globalThis.__conduitBodyInput = Object.freeze({
     const surface = document.querySelector("#surface");
     for (let sequence = 0; sequence < count; sequence += 1) {
       surface.dispatchEvent(new PointerEvent("pointermove", {
+        isPrimary: true,
         bubbles: true,
         clientX: 1 + (sequence % 399),
         clientY: 1 + (sequence % 199),
