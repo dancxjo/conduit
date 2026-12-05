@@ -230,6 +230,13 @@ test("Ambient Home paints admitted pixels and keeps the photo credit with the cl
     await expect(home.locator("figcaption")).toContainText("Fixture photographer");
     await expect(home.locator("figcaption")).toContainText("License not supplied by provider");
     const inspection = await home.getAttribute("data-show-id");
+    const returnToHome = home.getByRole("button", { name: "Return to Home", exact: true });
+    const returnToWorkspace = room.getByRole("button", { name: "Return to Workspace", exact: true });
+    await expect(returnToHome).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(returnToWorkspace).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(returnToHome).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(home).toHaveAttribute("data-home-context", "room");
     await expect(home).not.toHaveAttribute("data-show-id", inspection);

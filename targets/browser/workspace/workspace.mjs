@@ -35,6 +35,17 @@ export async function startApplication(application) {
   const input = root.querySelector('#plot-input');
   const inspection = root.querySelector('#workspace-inspection');
   const room = bindRoomDisplay(root);
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+    const dialog = event.target.closest('.room-display[open]');
+    const last = dialog?.querySelector('[data-home-inspection]');
+    if (!last) return;
+    const first = dialog.querySelector('[data-exit-room]');
+    const [from, to] = event.shiftKey ? [first, last] : [last, first];
+    if (event.target !== from) return;
+    event.preventDefault();
+    to.focus();
+  });
   const focusSurface = () => {
     const entry = root.querySelector('[data-enter-room]');
     if (!entry.hidden) entry.focus();
