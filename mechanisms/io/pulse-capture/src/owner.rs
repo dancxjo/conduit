@@ -182,6 +182,21 @@ impl<P: PulseReadProvider> PulseHostCall<P> {
         request_id: RequestId,
         input: &[u8],
     ) -> Result<&[u8], PulseCallRefusal> {
+        self.invoke_observing_acquisition(node, call, request_id, input, |_, _| {})
+            .await
+    }
+
+    /// Observe the exact admitted request immediately before the native
+    /// provider begins. Refused request identity, geometry, or possession does
+    /// not invoke the observer. The native caller owns its Boot clock.
+    pub async fn invoke_observing_acquisition(
+        &mut self,
+        node: NodeId,
+        call: HostCallId,
+        request_id: RequestId,
+        input: &[u8],
+        observe: impl FnOnce(NodeId, RequestId),
+    ) -> Result<&[u8], PulseCallRefusal> {
         self.check_binding(node, call)?;
         if request_id != RequestId(self.next_request) {
             return Err(PulseCallRefusal::StaleRequest);
@@ -208,10 +223,13 @@ impl<P: PulseReadProvider> PulseHostCall<P> {
             lease: Some(lease),
         };
         let encoded = match geometry {
-            Some(request) => match self.provider.read(request).await {
-                Ok(capture) => self.codec.result(capture),
-                Err(_) => self.codec.geometry_refused(),
-            },
+            Some(request) => {
+                observe(node, request_id);
+                match self.provider.read(request).await {
+                    Ok(capture) => self.codec.result(capture),
+                    Err(_) => self.codec.geometry_refused(),
+                }
+            }
             None => self.codec.geometry_refused(),
         }
         .map_err(PulseCallRefusal::Codec);

@@ -314,11 +314,17 @@ pub async fn run(
             serviced = true;
             let input = kernel.host_value(request.input.value).unwrap();
             let bytes = if request.node == pulse_node {
-                sample_times[pulse_calls % 4] = Instant::now().as_millis();
+                let index = pulse_calls % sample_times.len();
                 pulse_calls += 1;
                 Some(
                     owner
-                        .invoke(request.node, request.call, request.request, input)
+                        .invoke_observing_acquisition(
+                            request.node,
+                            request.call,
+                            request.request,
+                            input,
+                            |_, _| sample_times[index] = Instant::now().as_millis(),
+                        )
                         .await
                         .unwrap(),
                 )
