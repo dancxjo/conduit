@@ -310,6 +310,9 @@ fn run(recording: bool, installed_route: bool) {
     )
     .unwrap();
     if installed_route {
+        residence.retain_attempt(&signed).unwrap();
+        residence.retain_attempt(&signed).unwrap();
+        assert!(residence.retain_attempt(&prior_attempt).is_err());
         std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
         let (committed_play, acceptance) = owner
             .publish_member_recording(

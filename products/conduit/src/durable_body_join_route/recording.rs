@@ -243,6 +243,7 @@ pub(in crate::durable_host) fn publish_pending(
         &signature,
         attempt,
     )?;
+    residence.retain_attempt(&signed)?;
     send(
         &mut line,
         &RecordingRequest::RecordingPublish {

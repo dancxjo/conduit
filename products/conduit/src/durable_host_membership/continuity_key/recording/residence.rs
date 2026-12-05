@@ -16,8 +16,17 @@ enum Generation {
         content: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prior_retirement: Option<Retirement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<RetainedAttempt>,
     },
     Retired(Retirement),
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(in crate::durable_host) struct RetainedAttempt {
+    pub(super) challenge: CurrentMemberPayloadChallenge,
+    pub(super) producer_signature: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -76,7 +85,48 @@ impl RecordingResidence {
                 reference: pending.expected_reference().to_vec(),
                 content: pending.content().into(),
                 prior_retirement: None,
+                attempt: None,
             }),
+        }
+    }
+
+    /// Retain the exact signed attempt before the producer writes it to the
+    /// carrier. A generation with an uncertain attempt cannot be re-signed.
+    pub(in crate::durable_host) fn retain_attempt(
+        &self,
+        signed: &SignedPendingRecording<'_>,
+    ) -> Result<(), String> {
+        if signed.state.join("body/recording-generation.json") != self.path {
+            return Err("recording attempt belongs to another installed member state".into());
+        }
+        let Some(mut generation @ Generation::Pending { .. }) = self.read()? else {
+            return Err("recording attempt requires a pending generation".into());
+        };
+        let Generation::Pending {
+            reference,
+            content,
+            attempt,
+            ..
+        } = &mut generation
+        else {
+            unreachable!("matched pending generation");
+        };
+        if reference.as_slice() != signed.pending.expected_reference()
+            || content.as_str() != signed.pending.content()
+        {
+            return Err("recording attempt differs from the retained generation".into());
+        }
+        let next = RetainedAttempt {
+            challenge: signed.challenge.clone(),
+            producer_signature: signed.signature.to_vec(),
+        };
+        match attempt {
+            Some(existing) if existing == &next => self.sync_directory(),
+            Some(_) => Err("recording generation already owns another signed attempt".into()),
+            None => {
+                *attempt = Some(next);
+                self.write(&generation)
+            }
         }
     }
 
@@ -105,12 +155,14 @@ impl RecordingResidence {
                     reference: next.expected_reference().to_vec(),
                     content: next.content().into(),
                     prior_retirement: Some(retirement),
+                    attempt: None,
                 })
             }
             Some(Generation::Pending {
                 reference,
                 content,
                 prior_retirement: Some(retirement),
+                ..
             }) if retirement.reference_scope == previous_scope
                 && reference == next.expected_reference()
                 && content == next.content() =>
