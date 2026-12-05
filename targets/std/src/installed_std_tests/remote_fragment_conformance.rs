@@ -525,16 +525,14 @@ fn run_body_time_qualified_tick() {
     )
     .unwrap();
     assert_eq!(plan.fragments.len(), 2);
-    let wake = Body::born(
+    let body = Body::born(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
         1,
         SignId::from("remote-tick/born"),
     )
-    .unwrap()
-    .wake(1, SignId::from("remote-tick/wake"))
-    .unwrap()
-    .1;
+    .unwrap();
+    let (awake, wake) = body.wake(1, SignId::from("remote-tick/wake")).unwrap();
     let requirement = BodyTimeRequirement::new(
         wake.body_id.as_str().into(),
         BodyTimeTolerance::new(10, TemporalScale::Milliseconds),
@@ -847,7 +845,20 @@ fn run_body_time_qualified_tick() {
         .unwrap();
     assert_eq!(prepared.receipt().global_play, play);
     assert_eq!(prepared.receipt().fragments.len(), 1);
-    selected
-        .release_member_fragment_preparation(&mut prepared)
+    let mut sink_prepared = sink_host
+        .prepare_member_fragments(
+            &wake,
+            &body_plan,
+            &play,
+            Some(&admission),
+            &mut FixedClock(samples[1].clone()),
+        )
         .unwrap();
+    member_preparation::check_tcp_ticket_custody(
+        (body, awake),
+        &wake,
+        &body_plan,
+        (&mut selected, &mut prepared),
+        (&mut sink_host, &mut sink_prepared),
+    );
 }

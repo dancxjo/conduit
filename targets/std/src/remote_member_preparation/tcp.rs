@@ -40,8 +40,15 @@ impl StdHost {
             .iter()
             .position(|part| &part.fragment_id == fragment_id)
             .ok_or("TCP Cord fragment is absent from the current preparation")?;
-        let local = ticket.fragments.get(index).ok_or("TCP Cord runtime is absent")?;
-        let count = ticket.fragments.iter().map(|fragment| fragment.sessions().len()).sum::<usize>();
+        let local = ticket
+            .fragments
+            .get(index)
+            .ok_or("TCP Cord runtime is absent")?;
+        let count = ticket
+            .fragments
+            .iter()
+            .map(|fragment| fragment.sessions().len())
+            .sum::<usize>();
         if ticket.tcp_cords.is_none() {
             let bytes = count
                 .checked_mul(core::mem::size_of::<Option<PreparedTcpMemberCord>>())
@@ -49,11 +56,25 @@ impl StdHost {
                 .ok_or("TCP Cord collection backing overflow")?;
             let memory = self.kernel_resources.fund_tick_preparation(bytes)?;
             let mut slots = Vec::new();
-            slots.try_reserve_exact(count).map_err(|_| "allocate TCP Cord collection")?;
-            ticket.tcp_cords = Some(MemberTcpCords { slots, _memory: memory });
+            slots
+                .try_reserve_exact(count)
+                .map_err(|_| "allocate TCP Cord collection")?;
+            ticket.tcp_cords = Some(MemberTcpCords {
+                slots,
+                _memory: memory,
+            });
         }
-        let slots = &mut ticket.tcp_cords.as_mut().expect("original TCP Cord collection").slots;
-        if slots.len() == count || slots.iter().flatten().any(|slot| slot.matches_endpoint(local, connection.endpoint)) {
+        let slots = &mut ticket
+            .tcp_cords
+            .as_mut()
+            .expect("original TCP Cord collection")
+            .slots;
+        if slots.len() == count
+            || slots
+                .iter()
+                .flatten()
+                .any(|slot| slot.matches_endpoint(local, connection.endpoint))
+        {
             return Err("TCP Cord endpoint is already retained or out of capacity".into());
         }
         let result = cord.prepare_on_tcp(
@@ -66,7 +87,9 @@ impl StdHost {
         );
         connection.preshared_key.fill(0);
         connection.ephemeral_private_key.fill(0);
-        slots.push(Some(result.map_err(|error| format!("prepare member TCP Cord: {error:?}"))?));
+        slots.push(Some(
+            result.map_err(|error| format!("prepare member TCP Cord: {error:?}"))?,
+        ));
         Ok(())
     }
 }
@@ -79,17 +102,31 @@ impl CommittedMemberFragments {
         play: &ActivePlayIdentity,
         endpoint: RemoteEndpointId,
     ) -> Result<CommittedTcpMemberCord, String> {
-        let local = self.fragments.iter().find(|fragment| fragment.identity() == play)
+        let local = self
+            .fragments
+            .iter()
+            .find(|fragment| fragment.identity() == play)
             .ok_or("committed TCP Cord fragment is absent")?;
-        let slots = &mut self.tcp_cords.as_mut().ok_or("committed TCP Cord custody absent")?.slots;
-        let index = slots.iter().position(|slot| {
-            slot.as_ref().is_some_and(|slot| slot.matches_endpoint(local, endpoint))
-        }).ok_or("committed TCP Cord endpoint is absent")?;
+        let slots = &mut self
+            .tcp_cords
+            .as_mut()
+            .ok_or("committed TCP Cord custody absent")?
+            .slots;
+        let index = slots
+            .iter()
+            .position(|slot| {
+                slot.as_ref()
+                    .is_some_and(|slot| slot.matches_endpoint(local, endpoint))
+            })
+            .ok_or("committed TCP Cord endpoint is absent")?;
         let mut prepared = slots[index].take();
         match PreparedTcpMemberCord::activate(&mut prepared, self) {
             Ok(cord) => Ok(cord),
             Err(error) => {
-                self.tcp_cords.as_mut().expect("committed TCP Cord custody").slots[index] = prepared;
+                self.tcp_cords
+                    .as_mut()
+                    .expect("committed TCP Cord custody")
+                    .slots[index] = prepared;
                 Err(format!("activate committed TCP Cord: {error:?}"))
             }
         }

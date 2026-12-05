@@ -181,25 +181,12 @@ pub(super) fn check_loopback_handshake(
     endpoint: conduit_kernel::RemoteEndpointId,
 ) {
     use crate::body_clock_line::ProtectedTcpFrameCarrier;
-    use conduit_protected_line::{
-        establish_protected_session, ProtectedSessionPolicy, Role, SessionLimits,
-    };
+    use conduit_protected_line::{establish_protected_session, Role};
     use std::{
         net::{TcpListener, TcpStream},
         time::Duration,
     };
-    let policy = ProtectedSessionPolicy {
-        traffic: SessionLimits {
-            maximum_payload_bytes: 1024,
-            maximum_frames_per_direction: 8,
-            maximum_bytes_per_direction: 8192,
-        },
-        maximum_simultaneous_sessions: 1,
-        maximum_pending_frames_per_session: 1,
-        handshake_work_units: 2,
-        handshake_timeout_millis: 2000,
-        idle_timeout_millis: 2000,
-    };
+    let policy = test_tcp_policy();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let binding = cord.protected_binding().clone();
@@ -223,4 +210,137 @@ pub(super) fn check_loopback_handshake(
         .unwrap();
     assert_eq!(channel.endpoint(), endpoint);
     peer.join().unwrap();
+}
+
+pub(super) fn check_tcp_ticket_custody(
+    biography: (Body, Body),
+    wake: &Wake,
+    plan: &BodyPlan,
+    source: (&mut StdHost, &mut crate::PreparedMemberFragments),
+    sink: (&mut StdHost, &mut crate::PreparedMemberFragments),
+) {
+    use crate::{
+        body_clock_line::ProtectedTcpFrameCarrier,
+        remote_cord_sessions::member::PreparedMemberCord, SelectedMemberTcpConnection,
+    };
+    use conduit_protected_line::{establish_protected_session, ProtectedFrameCarrier, Role};
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    let (source_host, source_ticket) = source;
+    let (sink_host, sink_ticket) = sink;
+    let source_receipt = &source_ticket.receipt().fragments[0];
+    let sink_receipt = &sink_ticket.receipt().fragments[0];
+    let local = source_ticket.fragment(&source_receipt.fragment_id).unwrap();
+    let endpoint = local.sessions().iter().next().unwrap().endpoint;
+    let local_play = source_receipt.play.clone();
+    let source_fragment = &source_receipt.fragment_id;
+    let play = source_ticket.receipt().global_play.clone();
+    let part = |id| {
+        plan.plots[0]
+            .plan
+            .fragments
+            .iter()
+            .find(|fragment| &fragment.fragment_id == id)
+            .unwrap()
+    };
+    let scope = |id| PreparedBodyFragment::prepare(wake, plan, &play, part(id)).unwrap();
+    let cord = PreparedMemberCord::prepare(
+        (scope(source_fragment), &local_play),
+        (scope(&sink_receipt.fragment_id), &sink_receipt.play),
+        &part(source_fragment).connections[0].connection_id,
+        "transport/retained-tcp-fixture".into(),
+    )
+    .unwrap();
+    let source_fragment = source_fragment.clone();
+    let binding = cord.protected_binding().clone();
+    let policy = test_tcp_policy();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let timeout = Duration::from_secs(2);
+    let peer = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut carrier = ProtectedTcpFrameCarrier::new(stream, timeout);
+        let mut channel = establish_protected_session(
+            &mut carrier,
+            Role::Responder,
+            &binding,
+            policy,
+            [3; 32],
+            [5; 32],
+        )
+        .unwrap();
+        let mut frame = [0; 2048];
+        let length = carrier.receive_frame(&mut frame, 2000).unwrap();
+        assert!(channel.open(&frame[..length], &mut [0; 1024]).unwrap() > 0);
+    });
+    source_host
+        .retain_member_tcp_cord(
+            source_ticket,
+            &source_fragment,
+            cord,
+            SelectedMemberTcpConnection {
+                endpoint,
+                carrier: ProtectedTcpFrameCarrier::new(tcp, timeout),
+                policy,
+                preshared_key: [3; 32],
+                ephemeral_private_key: [4; 32],
+            },
+        )
+        .unwrap();
+
+    let mut owner = host("remote-tick-cohort-owner");
+    let (started_play, started_wake) = owner
+        .acknowledge_member_fragment_preparations(
+            wake,
+            plan,
+            &[
+                (source_host.advertisement(), source_ticket.receipt()),
+                (sink_host.advertisement(), sink_ticket.receipt()),
+            ],
+        )
+        .unwrap();
+    assert_eq!(started_play, play);
+    let (body, awake) = biography;
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut history = BodyBiographyEvidence::born(body, membership, "tick".into()).unwrap();
+    let sequence = history.records.last().unwrap().sequence + 1;
+    history.append_wake(awake, started_wake, sequence).unwrap();
+    let startup =
+        crate::body_execution::CommittedBodyStartup::from_retained(&history, plan, &play).unwrap();
+    let mut active = source_host
+        .commit_member_fragment_preparation(source_ticket, plan, &startup)
+        .unwrap();
+    let mut sink_active = sink_host
+        .commit_member_fragment_preparation(sink_ticket, plan, &startup)
+        .unwrap();
+    let mut cord = active.activate_tcp_cord(&local_play, endpoint).unwrap();
+    assert!(active.activate_tcp_cord(&local_play, endpoint).is_err());
+    cord.send(&mut active, None).unwrap();
+    peer.join().unwrap();
+    drop(cord);
+    source_host
+        .release_remote_fragment(active.pop().unwrap())
+        .unwrap();
+    sink_host
+        .release_remote_fragment(sink_active.pop().unwrap())
+        .unwrap();
+}
+
+fn test_tcp_policy() -> conduit_protected_line::ProtectedSessionPolicy {
+    use conduit_protected_line::{ProtectedSessionPolicy, SessionLimits};
+    ProtectedSessionPolicy {
+        traffic: SessionLimits {
+            maximum_payload_bytes: 1024,
+            maximum_frames_per_direction: 8,
+            maximum_bytes_per_direction: 8192,
+        },
+        maximum_simultaneous_sessions: 1,
+        maximum_pending_frames_per_session: 1,
+        handshake_work_units: 2,
+        handshake_timeout_millis: 2000,
+        idle_timeout_millis: 2000,
+    }
 }
