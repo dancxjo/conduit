@@ -11,7 +11,7 @@ impl MemberRun {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     ) -> Result<Reply, String> {
-        if self.prepared.is_some() || self.fragments.is_some() || self.scope.is_some() {
+        if self.has_preparation() {
             return Err("startup preparation is single attempt".into());
         }
         let Authentication::Authenticated(authenticated) = &self.authentication else {
@@ -55,6 +55,33 @@ impl MemberRun {
         self.scope = Some((wake, plan, global_play));
         self.fragments = Some(prepared);
         Ok(Reply::FragmentsPrepared { receipt })
+    }
+
+    pub(super) fn commit_fragments(
+        &mut self,
+        host: &StdHost,
+        root: &Path,
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+        biography: &BodyBiographyEvidence,
+    ) -> Result<Reply, String> {
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        let committed = self.committed_startup(biography)?;
+        let (_, plan, _) = self.scope.as_ref().ok_or("startup scope is absent")?;
+        let prepared = self
+            .fragments
+            .as_mut()
+            .ok_or("startup fragment preparation is absent")?;
+        if prepared.receipt() != receipt.as_ref() {
+            return Err("startup commit differs from actual fragment preparation".into());
+        }
+        self.active_fragments =
+            host.commit_member_fragment_preparation(prepared, plan, &committed)?;
+        self.fragments.take();
+        self.scope.take();
+        Ok(Reply::FragmentsCommitted { receipt })
     }
 
     pub(super) fn abort_fragments(

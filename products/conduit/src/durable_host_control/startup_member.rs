@@ -40,6 +40,11 @@ pub(crate) enum Command {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     },
+    CommitFragments {
+        session_id: [u8; 32],
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+        biography: Box<BodyBiographyEvidence>,
+    },
     AbortFragments {
         session_id: [u8; 32],
         global_play: BodyPlayIdentity,
@@ -88,6 +93,9 @@ pub(crate) enum Reply {
     FragmentsPrepared {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
+    FragmentsCommitted {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
     FragmentsAborted {
         session_id: [u8; 32],
         global_play: BodyPlayIdentity,
@@ -130,17 +138,47 @@ pub(super) struct MemberRun {
     scope: Option<(Box<Wake>, Box<BodyPlan>, BodyPlayIdentity)>,
     prepared: Option<PreparedDelegatedBody>,
     fragments: Option<conduit_std_host::PreparedMemberFragments>,
+    active_fragments: Vec<conduit_std_host::AdmittedRemoteFragment>,
     control: conduit_std_host::RunControl,
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
     remaining_frames: u32,
 }
 
+impl MemberRun {
+    fn has_preparation(&self) -> bool {
+        self.prepared.is_some()
+            || self.fragments.is_some()
+            || self.scope.is_some()
+            || !self.active_fragments.is_empty()
+    }
+
+    fn committed_startup(
+        &self,
+        biography: &BodyBiographyEvidence,
+    ) -> Result<CommittedBodyStartup, String> {
+        let (wake, plan, play) = self.scope.as_ref().ok_or("startup scope is absent")?;
+        if biography.body_id != self.session.member.body_id
+            || biography.membership.parts.iter().all(|part| {
+                part.current.as_ref().is_none_or(|host| {
+                    host.host_id != self.session.owner.host_id
+                        || host.boot_id != self.session.owner.boot_id
+                        || host.offer_generation != self.session.owner.offer_generation
+                })
+            })
+            || plan.validate_for(wake).is_err()
+        {
+            return Err("startup commit lost its original owner or Body scope".into());
+        }
+        CommittedBodyStartup::from_retained(biography, plan, play)
+    }
+}
+
 impl DurableHostRuntime {
     pub(super) fn startup_member_custody_retained(&self) -> bool {
-        self.startup_member.as_ref().is_some_and(|run| {
-            run.prepared.is_some() || run.fragments.is_some() || run.scope.is_some()
-        })
+        self.startup_member
+            .as_ref()
+            .is_some_and(MemberRun::has_preparation)
     }
     pub(super) fn discard_startup_handshake(&mut self) {
         if !self.startup_member_custody_retained() {
@@ -166,6 +204,7 @@ impl DurableHostRuntime {
         let (session_id, preparation_id) = match &command {
             Command::Prepare { session_id, .. }
             | Command::PrepareFragments { session_id, .. }
+            | Command::CommitFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
                 session_id,
@@ -216,6 +255,15 @@ impl DurableHostRuntime {
                     .ok_or("member service has no installed state")?;
                 current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
             }
+            Command::CommitFragments {
+                receipt, biography, ..
+            } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.commit_fragments(&self.host, root, receipt, &biography)
+            }
             Command::AbortFragments { global_play, .. } => {
                 current.abort_fragments(&mut self.host, &global_play)?;
                 self.startup_member = None;
@@ -230,7 +278,7 @@ impl DurableHostRuntime {
                 global_play,
                 ..
             } => {
-                if current.prepared.is_some() || current.scope.is_some() {
+                if current.has_preparation() {
                     return Err("startup preparation is single attempt".into());
                 }
                 let Authentication::Authenticated(authenticated) = &current.authentication else {
@@ -286,20 +334,7 @@ impl DurableHostRuntime {
                 })
             }
             Command::Commit { biography, .. } => {
-                let (wake, plan, play) = current.scope.as_ref().ok_or("startup scope is absent")?;
-                if biography.body_id != current.session.member.body_id
-                    || biography.membership.parts.iter().all(|part| {
-                        part.current.as_ref().is_none_or(|host| {
-                            host.host_id != current.session.owner.host_id
-                                || host.boot_id != current.session.owner.boot_id
-                                || host.offer_generation != current.session.owner.offer_generation
-                        })
-                    })
-                    || plan.validate_for(wake).is_err()
-                {
-                    return Err("startup commit lost its original owner or Body scope".into());
-                }
-                let committed = CommittedBodyStartup::from_retained(&biography, plan, play)?;
+                let committed = current.committed_startup(&biography)?;
                 let prepared = current
                     .prepared
                     .as_mut()

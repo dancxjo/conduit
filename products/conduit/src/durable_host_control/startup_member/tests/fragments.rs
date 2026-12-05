@@ -91,3 +91,89 @@ fn selected_image_fragment_prepare_refuses_without_complete_managed_memory_accou
     assert!(matches!(result, Err(error) if error.contains("managed-memory accounting")));
     assert!(!f.runtime.startup_member_custody_retained());
 }
+
+#[test]
+fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started() {
+    let mut f = hosted_fragment_fixture();
+    authenticate(&mut f);
+    let scope = f.session.realization().unwrap();
+    let id = f.wire_session.id;
+    let global_play = f.challenge.global_play.clone();
+    let Reply::FragmentsPrepared { receipt } = f
+        .runtime
+        .startup_member_command(Command::PrepareFragments {
+            session_id: id,
+            wake: Box::new(scope.wake.clone()),
+            plan: Box::new(scope.plan.clone()),
+            global_play: global_play.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("fragment preparation receipt required");
+    };
+    let commit = |receipt, biography| Command::CommitFragments {
+        session_id: id,
+        receipt,
+        biography,
+    };
+    assert!(f
+        .runtime
+        .startup_member_command(commit(
+            receipt.clone(),
+            Box::new(f.session.evidence().clone())
+        ))
+        .is_err());
+    let (play, wake) = f
+        .owner
+        .acknowledge_member_fragment_preparations(
+            &scope.wake,
+            &scope.plan,
+            &[(f.runtime.host.advertisement(), &receipt)],
+        )
+        .unwrap();
+    f.session
+        .started(
+            &f.identity.peer().host_id,
+            &f.identity.peer().boot_id,
+            play,
+            wake,
+        )
+        .unwrap();
+    let biography = Box::new(f.session.evidence().clone());
+    let mut foreign = receipt.clone();
+    foreign.fragments[0].play.play_sequence += 1;
+    assert!(f
+        .runtime
+        .startup_member_command(commit(foreign, biography.clone()))
+        .is_err());
+    assert!(matches!(
+        f.runtime.startup_member_command(commit(receipt.clone(), biography.clone())).unwrap(),
+        Reply::FragmentsCommitted { receipt: actual } if actual == receipt
+    ));
+    assert!(f.runtime.startup_member_custody_retained());
+    let actor = f.runtime.startup_member.as_ref().unwrap();
+    assert_eq!(
+        actor.active_fragments[0].identity(),
+        &receipt.fragments[0].play
+    );
+    assert!(f
+        .runtime
+        .startup_member_command(commit(receipt, biography))
+        .is_err());
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play
+        })
+        .is_err());
+    f.runtime.startup_member.as_mut().unwrap().authentication = Authentication::Failed;
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginResume {
+            session: Box::new(f.wire_session.clone()),
+            challenge: Box::new(f.challenge.clone()),
+        })
+        .is_err());
+    assert!(f.runtime.startup_member_custody_retained());
+}
