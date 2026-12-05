@@ -7,7 +7,9 @@ use conduit_body::{
 };
 use conduit_core::{ActivePlayIdentity, BootId, FragmentId, HostId, OfferGeneration};
 use serde::{Deserialize, Serialize};
+mod kernel_turn;
 mod owner;
+pub use kernel_turn::MemberKernelTurn;
 mod storage;
 mod tcp;
 pub use tcp::SelectedMemberTcpConnection;

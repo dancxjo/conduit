@@ -1,7 +1,10 @@
 //! Owned compatibility descriptions and borrowed views of admitted Host work.
 use super::InstalledRemoteFragment;
 use conduit_core::HostCallContractId;
-use conduit_kernel::{scheduler::HostCallRequest, HostCallOutcome};
+use conduit_kernel::{
+    scheduler::{HostCallCancellation, HostCallRequest},
+    HostCallOutcome,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteHostWork {
@@ -25,6 +28,10 @@ impl InstalledRemoteFragment {
     pub fn next_host_request(&mut self) -> Option<HostCallRequest> {
         self.scheduler.next_host_request()
     }
+    pub(crate) fn next_member_host_cancellation(&mut self) -> Option<HostCallCancellation> {
+        self.scheduler.next_host_cancellation()
+    }
+
     pub fn complete_host_call(
         &mut self,
         request: HostCallRequest,

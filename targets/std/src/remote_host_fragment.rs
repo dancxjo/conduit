@@ -65,14 +65,28 @@ impl AdmittedRemoteFragment {
         &mut self,
         timer: &mut T,
     ) -> Result<SchedulerStatus, RemoteBodyTimeStepRefusal> {
+        self.check_body_time(timer)?;
+        self.runtime
+            .step_body_time_admitted()
+            .map_err(RemoteBodyTimeStepRefusal::Kernel)
+    }
+
+    pub(crate) fn matches_current_host(&self, host: &conduit_core::HostAdvertisement) -> bool {
+        self.identity.host_id == host.host_id
+            && self.identity.boot_id == host.boot_id
+            && self.offer_generation == host.offer_generation
+    }
+
+    #[allow(clippy::result_large_err)]
+    pub(crate) fn check_body_time(
+        &mut self,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<(), RemoteBodyTimeStepRefusal> {
         if let Some(clock) = &mut self.funded_clock {
             clock
                 .advance(timer)
                 .map_err(RemoteBodyTimeStepRefusal::Readiness)?;
-            return self
-                .runtime
-                .step_body_time_admitted()
-                .map_err(RemoteBodyTimeStepRefusal::Kernel);
+            return Ok(());
         }
         let (requirement, admission) = self
             .body_time
@@ -123,9 +137,7 @@ impl AdmittedRemoteFragment {
         if !matches!(quality, BodyTimeQuality::Ready { .. }) {
             return Err(RemoteBodyTimeStepRefusal::Quality(quality));
         }
-        self.runtime
-            .step_body_time_admitted()
-            .map_err(RemoteBodyTimeStepRefusal::Kernel)
+        Ok(())
     }
 }
 

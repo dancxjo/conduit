@@ -2,7 +2,7 @@
 use super::FixedClock;
 use crate::{
     remote_cord_sessions::{CommittedTcpMemberCord, MemberCordEvent},
-    CommittedMemberFragments, TimerAdapter,
+    CommittedMemberFragments, MemberKernelTurn, RunControl, StdHost, TimerAdapter,
 };
 use conduit_core::MonotonicInstant;
 use conduit_kernel::{
@@ -34,7 +34,11 @@ impl TimerAdapter for MemberTimer {
 }
 
 pub(super) fn check_committed_tick(
-    (source, source_cord): (&mut CommittedMemberFragments, &mut CommittedTcpMemberCord),
+    (source_host, source, source_cord): (
+        &mut StdHost,
+        &mut CommittedMemberFragments,
+        &mut CommittedTcpMemberCord,
+    ),
     (sink, sink_cord): (&mut CommittedMemberFragments, &mut CommittedTcpMemberCord),
     samples: &[MonotonicInstant; 2],
 ) {
@@ -42,20 +46,29 @@ pub(super) fn check_committed_tick(
         basis: FixedClock(samples[0].clone()),
         millis: 0,
     };
+    let play = source[0].identity().clone();
+    let control = RunControl::default();
     let mut offered = false;
     for _ in 0..16 {
-        if let Some(request) = source[0].next_host_request() {
-            assert!(source[0]
-                .arm_member_deadline(request, &mut source_clock)
-                .unwrap());
-            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
-            source_clock.millis += 6;
-            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
-            source_clock.millis += 1;
-            assert!(source[0].poll_member_deadline(&mut source_clock).unwrap());
-            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
+        let turn = source
+            .advance_member_kernel(source_host, &play, &mut source_clock, &control)
+            .unwrap();
+        if turn == MemberKernelTurn::HostWork && source_clock.millis == 0 {
+            source_clock.millis = 6;
+            assert_eq!(
+                source
+                    .advance_member_kernel(source_host, &play, &mut source_clock, &control)
+                    .unwrap(),
+                MemberKernelTurn::Scheduler(SchedulerStatus::Idle)
+            );
+            source_clock.millis = 7;
+            assert_eq!(
+                source
+                    .advance_member_kernel(source_host, &play, &mut source_clock, &control)
+                    .unwrap(),
+                MemberKernelTurn::HostWork
+            );
         }
-        source[0].step_with_body_time(&mut source_clock).unwrap();
         if source_cord.send_next(source).unwrap() {
             offered = true;
             break;
@@ -106,7 +119,9 @@ pub(super) fn check_committed_tick(
     );
     assert!(!source_cord.send_next(source).unwrap());
     assert!((0..8).any(|_| {
-        source[0].step_with_body_time(&mut source_clock).unwrap();
+        source
+            .advance_member_kernel(source_host, &play, &mut source_clock, &control)
+            .unwrap();
         source_cord.advance_input_terminal(source).unwrap()
     }));
     assert!(!source_cord.advance_input_terminal(source).unwrap());

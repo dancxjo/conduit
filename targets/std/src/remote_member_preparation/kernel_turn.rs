@@ -1,0 +1,81 @@
+//! One bounded turn of the original committed member kernel.
+use super::*;
+use crate::{RemoteBodyTimeStepRefusal, RunControl};
+use conduit_kernel::scheduler::SchedulerStatus;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberKernelTurn {
+    HostWork,
+    Scheduler(SchedulerStatus),
+}
+
+impl CommittedMemberFragments {
+    /// Advance one selected local fragment. One due completion, one Host Call
+    /// dispatch, or one kernel step can progress in a turn.
+    pub fn advance_member_kernel(
+        &mut self,
+        host: &mut StdHost,
+        play: &ActivePlayIdentity,
+        timer: &mut impl TimerAdapter,
+        control: &RunControl,
+    ) -> Result<MemberKernelTurn, String> {
+        if let Some(memory) = &self.memory {
+            host.kernel_resources.require_input_memory_owner(memory)?;
+        }
+        let part = self
+            .fragments
+            .iter_mut()
+            .find(|part| part.identity() == play)
+            .ok_or("member kernel turn requires the exact committed Play")?;
+        if !part.matches_current_host(host.advertisement()) {
+            return Err("member kernel turn belongs to another Host incarnation".into());
+        }
+        if control.stop_requested() {
+            part.runtime_mut().cancel()?;
+            return Ok(MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled));
+        }
+        let qualified = match part.check_body_time(timer) {
+            Ok(()) => true,
+            Err(RemoteBodyTimeStepRefusal::NotQualified) => false,
+            Err(refusal) => return Err(format!("member kernel clock: {refusal:?}")),
+        };
+        if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
+            if !part.runtime_mut().cancel_member_deadline(cancellation)? {
+                return Err(
+                    "member kernel has no installed cancellation provider for this call".into(),
+                );
+            }
+            return Ok(MemberKernelTurn::HostWork);
+        }
+        if part.runtime_mut().poll_member_deadline(timer)?
+            || host.poll_remote_body_conversation_context(part)?
+        {
+            return Ok(MemberKernelTurn::HostWork);
+        }
+        if let Some(request) = part.runtime_mut().next_host_request() {
+            if part.runtime_mut().arm_member_deadline(request, timer)?
+                || part.runtime_mut().complete_portable_host_call(request)?
+                || host.complete_remote_microphone_host_call(part, request, || {
+                    control.stop_requested()
+                })?
+                || host
+                    .complete_remote_voice_host_call(part, request, || control.stop_requested())?
+            {
+                return Ok(MemberKernelTurn::HostWork);
+            }
+            return Err(format!(
+                "member kernel has no installed provider for {}",
+                part.runtime()
+                    .host_request_view(request)?
+                    .contract_id
+                    .as_str()
+            ));
+        }
+        let status = if qualified {
+            part.runtime_mut().step_body_time_admitted()?
+        } else {
+            part.step()?
+        };
+        Ok(MemberKernelTurn::Scheduler(status))
+    }
+}

@@ -419,8 +419,16 @@ pub(super) fn check_tcp_ticket_custody(
         assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
         sink_cord
     };
+    assert!(active
+        .advance_member_kernel(
+            sink_host,
+            &local_play,
+            &mut FixedClock(samples[0].clone()),
+            &crate::RunControl::default(),
+        )
+        .is_err());
     super::member_transfer::check_committed_tick(
-        (&mut active, &mut cord),
+        (source_host, &mut active, &mut cord),
         (&mut sink_active, &mut sink_cord),
         samples,
     );
