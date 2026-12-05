@@ -380,7 +380,7 @@ pub(super) fn execution_history(root: &Path) -> Result<serde_json::Value, String
 pub(super) fn require_execution_capacity(root: &Path) -> Result<(), String> {
     require_execution_capacity_for(root, 1)
 }
-pub(super) fn require_execution_capacity_for(root: &Path, outcomes: usize) -> Result<(), String> {
+pub(crate) fn require_execution_capacity_for(root: &Path, outcomes: usize) -> Result<(), String> {
     recover(root)?;
     let installation = read_installation(&root.join("installation.json"))?;
     let binding = installation
