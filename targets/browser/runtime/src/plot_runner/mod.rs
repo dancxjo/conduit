@@ -11,6 +11,7 @@ mod engine;
 mod gallery;
 mod host_abi;
 mod host_outcomes;
+mod manifestation;
 mod multihost;
 #[cfg(feature = "creche-surface")]
 mod patchbay_commands;
@@ -40,15 +41,22 @@ use conduit_core::{bind_active_play, bind_face, bind_sign, FaceIdentity, Plan, P
 #[cfg(test)]
 use conduit_planner::plan_expanded_canonical_with_options;
 use conduit_planner::{default_expanded_placements, PlanningOptions};
+use manifestation::decode_manifestation;
 pub(super) use protocol::refusal;
 use protocol::{
-    decode_manifestation, receipt, TourBackEvidence, TourButtonTransitionEffect, TourEffect,
-    TourGearEvidence, TourHostEffect, TourKeyEventEffect, TourProgress, TourReceipt,
-    TourTimerEffect,
+    receipt, TourBackEvidence, TourButtonTransitionEffect, TourEffect, TourGearEvidence,
+    TourHostEffect, TourKeyEventEffect, TourProgress, TourReceipt, TourTimerEffect,
 };
 use std::collections::BTreeMap;
 
+#[cfg(feature = "creche-surface")]
+mod home_publication;
+mod home_publication_sample;
+
 struct TourSession {
+    home_sample: Option<Box<home_publication_sample::HomeSample>>,
+    #[cfg(feature = "creche-surface")]
+    home_publication: Option<Box<home_publication::HomePublication>>,
     thermostat_face: Option<Box<thermostat_face::ThermostatFace>>,
     #[cfg(feature = "creche-surface")]
     body_face_publication: Option<Box<body_face_publication::BodyFaceContext>>,
@@ -244,6 +252,9 @@ impl TourSession {
             play_sequence,
         );
         let mut session = Self {
+            home_sample: None,
+            #[cfg(feature = "creche-surface")]
+            home_publication: None,
             _resource_admissions: None,
             cancellation: None,
             scheduler,
@@ -299,12 +310,20 @@ impl TourSession {
         // uncertainty must not yield a successful parent terminal receipt.
         #[cfg(feature = "creche-surface")]
         let companion = self.retire_body_face();
+        #[cfg(feature = "creche-surface")]
+        let home = self
+            .home_publication
+            .as_mut()
+            .map(|context| context.retire())
+            .transpose();
         let parent = self
             .scheduler
             .cancel()
             .map_err(|error| format!("{error:?}"));
         #[cfg(feature = "creche-surface")]
         companion?;
+        #[cfg(feature = "creche-surface")]
+        home?;
         parent?;
         let sign = bind_sign(
             &self.host_id,

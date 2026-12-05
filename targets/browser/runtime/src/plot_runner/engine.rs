@@ -495,3 +495,7 @@ mod editor_observation;
 #[cfg(all(test, feature = "creche-surface"))]
 #[path = "patchbay_publication_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "ambient_home_kernel_tests.rs"]
+mod ambient_home_kernel_tests;

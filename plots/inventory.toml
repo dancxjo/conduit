@@ -35,8 +35,9 @@ browser_safe_not_applicable = "Requires a caller supplying a checked clock and w
 slug = "ambient-home"
 title = "Ambient Home"
 entry = "ambient-resident"
-workspace_catalog = false
-browser_safe_not_applicable = "requires selected civil clock, wallpaper, weather and Face contribution Backs"
+initial_body_order = 18
+workspace_catalog = true
+browser_safe_not_applicable = "Requires a browser Host opened with the Ambient Home profile."
 
 [[plots]]
 slug = "environment-recording-history"

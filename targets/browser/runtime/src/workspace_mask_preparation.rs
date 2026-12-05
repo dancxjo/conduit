@@ -113,6 +113,7 @@ impl BrowserMaskRuntime {
 
     /// Execute exactly the already admitted single whole-Body route; no standby is invented.
     #[cfg(feature = "creche-surface")]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_selected_in_body_plan(
         body_id: BodyId,
         host_id: HostId,
@@ -120,6 +121,7 @@ impl BrowserMaskRuntime {
         face: Face,
         wake: Wake,
         body_plan: BodyPlan,
+        selector: &conduit_body::BodyFaceSelector,
         play_sequence: u64,
     ) -> Result<(Self, BrowserMaskEffect), String> {
         body_plan
@@ -133,18 +135,15 @@ impl BrowserMaskRuntime {
         let mut topologies = body_plan
             .mask_topologies
             .iter()
-            .filter(|topology| topology.face.plot.is_none());
+            .filter(|topology| &topology.face == selector);
         let topology = topologies
             .next()
-            .ok_or("selected Mask has no whole Body selector")?;
+            .ok_or("selected Mask has no exact admitted Face selector")?;
         if topologies.next().is_some()
-            || topology.face.source_placement_id.is_some()
             || topology.chains.len() != 1
             || topology.chains[0].plan != planned.plan
         {
-            return Err(
-                "selected Mask differs from the exact single admitted whole Body chain".into(),
-            );
+            return Err("selected Mask differs from the exact single admitted Face chain".into());
         }
         Self::prepare_admitted_route(
             body_id,

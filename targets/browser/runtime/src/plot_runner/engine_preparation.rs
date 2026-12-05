@@ -287,12 +287,17 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
             &mut values,
             application.as_ref().and_then(|context| context.wallpaper),
         )?;
+        let home = crate::installed_browser::ambient_home::prepare_for_body(
+            placement,
+            &mut values,
+            application.as_ref().and_then(|context| context.wallpaper),
+        )?;
         let startup = crate::installed_browser::body_startup::prepare_for_body(
             placement,
             &mut values,
             startup,
         )?;
-        operations.push(match wallpaper.or(startup) {
+        operations.push(match wallpaper.or(home).or(startup) {
             Some(operation) => operation,
             None => match scans.remove(&placement.placement_id) {
                 Some(back) => BrowserBack::installed_step(back),
@@ -443,7 +448,7 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
         remote_sign_bytes,
     )
     .map_err(debug_error)?;
-    let kernel = BrowserKernel::new_with_active_counts_and_host_calls(
+    let kernel = BrowserKernel::new_boxed_with_active_counts_and_host_calls(
         active_nodes,
         active_cords,
         nodes,
@@ -458,7 +463,7 @@ pub(in crate::plot_runner) fn prepare_body_scheduler(
     let mut scheduler = TourScheduler {
         stem_fore,
         failure: None,
-        kernel: Box::new(kernel),
+        kernel,
         _prepared_storage: prepared_storage,
         mappings,
         audio_tones,

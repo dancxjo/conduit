@@ -16,11 +16,13 @@ mod availability;
 mod civil;
 mod face;
 mod home;
+mod home_composition;
 mod projection_memory;
 mod subject_identity;
 
 pub const AMBIENT_HOME_MAXIMUM_BYTES: u32 = 8192;
 pub use face::{AmbientFaceRefusal, PreparedAmbientFaces};
+pub use home_composition::PreparedAmbientHomeComposition;
 pub use projection_memory::{
     ambient_fragment_backing_bytes, ambient_home_fragment_backing_bound,
     ambient_home_workspace_bytes,

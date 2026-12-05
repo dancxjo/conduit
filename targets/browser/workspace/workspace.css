@@ -220,3 +220,42 @@ html:root[data-workspace-look]{background:var(--paper)}
 /* Writing uses a readable measure rather than the signal readout's intrinsic
    width. This does not select a resident Look or alter the editor binding. */
 .signal-manifestation:has(textarea[data-conduit-text-editor]){inline-size:min(100%,48rem);min-inline-size:0}
+
+/* A glanceable, user-entered display. The same admitted output elements
+   continue receiving their observations while the native dialog owns focus. */
+.signal-manifestation > output[data-face-kind="face/ambient-wallpaper-observation"],
+.signal-manifestation > output[data-face-kind="face/ambient-clock-weather"] {
+  font: 1rem/1.45 var(--conduit-font-body, system-ui);
+  white-space: normal;
+}
+[data-face-kind="face/ambient-wallpaper-observation"] figcaption { padding:.5em; overflow-wrap:anywhere; }
+[data-face-kind="face/ambient-wallpaper-observation"] summary { cursor:pointer; }
+.room-display[open] {
+  position:fixed; inset:0; margin:0; width:100%; max-width:none; height:100%; max-height:none;
+  border:0; padding:clamp(.75rem, 2vw, 2rem); background:#101518; color:#f2f4f5;
+  display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.75rem;
+}
+.room-display button { justify-self:end; color:inherit; background:#20282d; }
+.room-display [data-room-photo] { min-height:0; overflow:auto; text-align:center; }
+.room-display [data-room-photo] output { display:block; block-size:100%; }
+.room-display [data-room-photo] figure {
+  display:grid; grid-template-rows:minmax(3rem,1fr) auto; block-size:100%;
+}
+.room-display [data-room-photo] canvas {
+  inline-size:100%; block-size:100% !important; min-block-size:0; object-fit:contain;
+}
+.room-display figcaption, .room-display [data-room-clock] { font:1rem/1.45 system-ui,sans-serif; }
+.room-display [data-room-clock] { max-block-size:45dvh; overflow:auto; text-align:center; }
+.signal-manifestation > output[data-face-kind="face/ambient-wallpaper-observation"] canvas {
+  max-block-size:min(36vh, 21rem); object-fit:contain;
+}
+.room-display time { font:500 clamp(2.25rem,8vmin,6rem)/1.05 system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+.room-display [data-room-clock] details { margin-block-start:.35rem; }
+
+[data-ambient-home-clock] time { display:none; }
+.room-display [data-room-photo] output[data-home-context] {
+  display:grid; grid-template-rows:minmax(3rem,1fr) auto auto; gap:.35rem;
+}
+.room-display [data-ambient-home-wallpaper] { min-block-size:0; }
+.room-display output[data-home-context="room"] [data-ambient-home-clock] time { display:block; }
+.room-display output[data-home-context="room"] [data-home-clock-details] { display:none; }

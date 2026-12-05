@@ -8,11 +8,13 @@ export function openBrowserTextEditor(container) {
   container.replaceChildren(textarea);
   const window = container.ownerDocument.defaultView;
   let snapshot = null, pending = null, composing = false, compositionBase = null, closed = false, submitted = null, cancelledComposition = false;
-  let focusLost = false;
-  const focusRefusal = () => Object.assign(new Error("browser editor window lost focus"), { code: "FocusLost" });
+  const page = container.ownerDocument;
+  const canRead = () => page.visibilityState !== "hidden" && page.hasFocus?.() !== false;
+  let focusLost = !canRead();
   const encoder = new TextEncoder();
   function restore() { textarea.value = snapshot?.text ?? ""; }
   function commit(event) {
+    if (focusLost) { restore(); return; }
     if (composing || event?.isComposing || !snapshot) return;
     if (cancelledComposition) { restore(); return; }
     if (!pending) { restore(); return; }
@@ -38,28 +40,36 @@ export function openBrowserTextEditor(container) {
     textarea.dataset.editDisposition = "awaiting-authority";
     const request = pending; pending = null; request.cleanup(); request.resolve(bytes);
   }
-  function compositionStart() { cancelledComposition = false; composing = true; compositionBase = snapshot; }
+  function compositionStart() { if (focusLost) return; cancelledComposition = false; composing = true; compositionBase = snapshot; }
   function compositionEnd() { composing = false; queueMicrotask(commit); }
   function blur() {
     if (composing) { cancelledComposition = true; composing = false; compositionBase = null; restore(); textarea.dataset.editDisposition = "composition-cancelled"; }
   }
   function windowBlur() {
-    focusLost = true; composing = false; compositionBase = null; submitted = null;
+    focusLost = true; cancelledComposition = true; composing = false; compositionBase = null; submitted = null;
     restore(); textarea.readOnly = true;
+    textarea.dataset.editDisposition = "focus-suspended";
+  }
+  function windowFocus() {
+    if (closed || !canRead()) return;
+    focusLost = false;
     if (pending) {
-      const request = pending; pending = null; request.cleanup(); request.reject(focusRefusal());
+      textarea.readOnly = false;
+      textarea.dataset.editDisposition = "authoritative";
     }
   }
-  const beforeInput = event => { if (!event.isComposing && !/composition/i.test(event.inputType ?? "")) cancelledComposition = false; };
+  const beforeInput = event => { if (!focusLost && !event.isComposing && !/composition/i.test(event.inputType ?? "")) cancelledComposition = false; };
   textarea.addEventListener("beforeinput", beforeInput);
   textarea.addEventListener("input", commit);
   textarea.addEventListener("compositionstart", compositionStart);
   textarea.addEventListener("compositionend", compositionEnd);
   textarea.addEventListener("blur", blur);
+  const visibility = () => page.visibilityState === "hidden" ? windowBlur() : windowFocus();
+  page.addEventListener?.("visibilitychange", visibility);
+  window.addEventListener("focus", windowFocus);
   window.addEventListener("blur", windowBlur);
   return Object.freeze({
     next(document, signal) {
-      if (focusLost) return Promise.reject(focusRefusal());
       if (closed || pending || signal.aborted) return Promise.reject(new Error("editor request cancelled or overlapping"));
       if (typeof document.revision !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(document.revision) || BigInt(document.revision) > 18446744073709551615n || typeof document.text !== "string" || !document.text.isWellFormed() || document.text.length > 256 || encoder.encode(document.text).length > 256) return Promise.reject(new Error("invalid authoritative document"));
       const selection = [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection];
@@ -75,8 +85,8 @@ export function openBrowserTextEditor(container) {
       submitted = null;
       textarea.setAttribute("aria-label", document.label ?? "Text editor");
       textarea.dataset.revision = String(document.revision);
-      textarea.dataset.editDisposition = "authoritative";
-      textarea.readOnly = false;
+      textarea.dataset.editDisposition = focusLost ? "focus-suspended" : "authoritative";
+      textarea.readOnly = focusLost;
       return new Promise((resolve, reject) => {
         const abort = () => { pending = null; composing = false; compositionBase = null; restore(); textarea.readOnly = true; reject(new Error("editor request cancelled")); };
         signal.addEventListener("abort", abort, { once: true });
@@ -89,6 +99,8 @@ export function openBrowserTextEditor(container) {
       textarea.removeEventListener("beforeinput", beforeInput);
       textarea.removeEventListener("input", commit); textarea.removeEventListener("compositionstart", compositionStart);
       textarea.removeEventListener("compositionend", compositionEnd); textarea.removeEventListener("blur", blur);
+      page.removeEventListener?.("visibilitychange", visibility);
+      window.removeEventListener("focus", windowFocus);
       window.removeEventListener("blur", windowBlur);
       submitted = null; snapshot = null; compositionBase = null;
       textarea.remove();

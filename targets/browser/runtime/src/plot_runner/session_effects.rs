@@ -82,6 +82,12 @@ impl TourSession {
             .get(index)
             .ok_or("pending browser effect is absent")?;
         self.host_outcomes.check_capacity()?;
+        let home_sample = self
+            .home_sample
+            .as_mut()
+            .map(|sample| sample.verify(effect, &self.fragments))
+            .transpose()?
+            .flatten();
         match output {
             Some(bytes) => {
                 engine::complete_host_effect_with_output(&mut self.scheduler, effect, bytes)?
@@ -97,6 +103,9 @@ impl TourSession {
                 failure: None,
             },
         );
+        if let Some((sample, bytes)) = home_sample {
+            sample.record(effect.request.request.0, bytes);
+        }
         match effect.effect {
             engine::BrowserHostEffect::Timer { .. } => self.timer_completions += 1,
             engine::BrowserHostEffect::Manifestation(_) => self.manifestation_completions += 1,

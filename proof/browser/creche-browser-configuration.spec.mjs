@@ -214,8 +214,10 @@ async function openBrowserRunner(page, preset = "Interactive", add = []) {
 async function exerciseProfile(page, realization, rich) {
   await page.evaluate(async ({ realization, rich }) => {
     const { openBrowserHumanInput } = await import(new URL("../../targets/browser/host/assets/browser-human-input.mjs", location.href).href);
-    const root = document.createElement("button");
-    root.textContent = "capstone input surface";
+    const root = document.createElement("div");
+    root.tabIndex = 0;
+    root.setAttribute("role", "region");
+    root.setAttribute("aria-label", "capstone input surface");
     root.style.cssText = "display:block;width:200px;height:100px";
     document.body.append(root);
     const input = openBrowserHumanInput({ target: root, boot: realization });
@@ -234,7 +236,7 @@ async function exerciseProfile(page, realization, rich) {
   }, { realization, rich });
   // A real pointer action owns capture; synthetic DOM events have no active
   // browser pointer and cannot establish the adapter's capture contract.
-  if (rich) await page.getByRole("button", { name: "capstone input surface", exact: true }).click();
+  if (rich) await page.getByRole("region", { name: "capstone input surface", exact: true }).click();
   return page.evaluate(async realization => {
     const use = globalThis.__conduitProfileUse;
     try {

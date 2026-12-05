@@ -1,7 +1,8 @@
 //! Assembly entrance to the ambient observation domain.
 pub use conduit_ambient_display::{
-    install_ambient_display_types, prepare_ambient_display_types, PreparedWallpaperSelection,
-    SelectionRefusal, WallpaperImageMetadata, AMBIENT_DISPLAY_TYPES_SOURCE, WALLPAPER_DECK_LEN,
+    install_ambient_display_types, prepare_ambient_display_types, PreparedAmbientHomeComposition,
+    PreparedWallpaperSelection, SelectionRefusal, WallpaperImageMetadata,
+    AMBIENT_DISPLAY_TYPES_SOURCE, WALLPAPER_DECK_LEN,
 };
 
 use alloc::{format, string::String, vec};
