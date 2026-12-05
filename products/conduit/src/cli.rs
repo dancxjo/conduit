@@ -447,6 +447,9 @@ pub(crate) enum BodyCommand {
     Lull {
         #[arg(long)]
         state_dir: PathBuf,
+        /// Require custody room for the current outcome and one subsequent Play.
+        #[arg(long)]
+        reserve_next_play: bool,
     },
     /// Read the installed owner's live Face through the terminal Mask.
     Terminal {

@@ -347,7 +347,13 @@ impl DurableHostRuntime {
     }
 
     pub(super) fn request_owned_body_lull(&mut self) -> Result<(Option<String>, bool), String> {
-        let was_renewing = self.body_renewal.take().is_some();
+        self.request_owned_body_lull_with_reservation(false)
+    }
+
+    pub(super) fn request_owned_body_lull_with_reservation(
+        &mut self,
+        reserve_next_play: bool,
+    ) -> Result<(Option<String>, bool), String> {
         let HostSource::Body {
             owner,
             root,
@@ -356,6 +362,13 @@ impl DurableHostRuntime {
         else {
             return Err("installed Host does not own a live Body session".into());
         };
+        if reserve_next_play {
+            crate::durable_host::owner::require_execution_capacity_for(
+                root,
+                1 + usize::from(running.is_some()),
+            )?;
+        }
+        let was_renewing = self.body_renewal.take().is_some();
         if let Some(OwnedRunWorker::General(worker)) = running {
             if was_renewing {
                 worker.request_renewing_lull()?;
@@ -435,14 +448,20 @@ pub(crate) fn start_owned_body(
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) fn lull_owned_body(state_dir: &Path) -> Result<(), String> {
-    match call(
-        state_dir,
+pub(crate) fn lull_owned_body(state_dir: &Path, reserve_next_play: bool) -> Result<(), String> {
+    let token = token(state_dir)?;
+    let request = if reserve_next_play {
+        Request::BodyMaintenanceLull {
+            protocol: PROTOCOL,
+            token,
+        }
+    } else {
         Request::BodyLull {
             protocol: PROTOCOL,
-            token: token(state_dir)?,
-        },
-    )? {
+            token,
+        }
+    };
+    match call(state_dir, request)? {
         Response::BodyLullRequested {
             protocol: PROTOCOL,
             active_play_id,
@@ -481,7 +500,7 @@ pub(crate) fn start_owned_body(
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn lull_owned_body(_state_dir: &Path) -> Result<(), String> {
+pub(crate) fn lull_owned_body(_state_dir: &Path, _reserve_next_play: bool) -> Result<(), String> {
     Err("service-owned Body Play requires local Unix control".into())
 }
 
