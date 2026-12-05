@@ -92,6 +92,60 @@ impl Owner {
         Ok((challenge, signature))
     }
 
+    /// Publish authenticated bytes through the selected Recorder and sign its
+    /// exact retained commit for the producer that supplied those bytes.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // The joined recording dispatch is being connected.
+    pub(crate) fn publish_member_recording(
+        &mut self,
+        root: &std::path::Path,
+        source: &conduit_plot::ExpandedAuthoringPlot,
+        session: &conduit_core::LinkBindingId,
+        payload: &[u8],
+        signature: &[u8],
+        maximum_millis: u64,
+    ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+        let attributed = self.authenticate_member_recording(session, payload, signature)?;
+        self.plan_selected_residence(source)?;
+        let outcome =
+            self.run_selected_residence(root, Some(attributed.payload().to_vec()), maximum_millis)?;
+        let super::super::residence::ResidenceCompletion::Published(reference) = outcome.completion
+        else {
+            return Err("selected recording publication did not commit".into());
+        };
+        self.inspect_current_member_carrier(session)?;
+        let active = self
+            .member_carrier
+            .as_ref()
+            .and_then(|custody| custody.active.as_ref())
+            .ok_or("recording carrier custody absent after publication")?;
+        self.require_current_native_member(&active.member)?;
+        let witness = self
+            .admissions
+            .as_ref()
+            .ok_or("member admission custody absent")?
+            .current_member_continuity(
+                &self.session.evidence().membership,
+                &active.member.credential.part_id,
+                &active.member.host_advertisement,
+            )
+            .map_err(|error| format!("recording member after publication: {error:?}"))?;
+        let identity = self
+            .member_carrier_identity
+            .as_ref()
+            .ok_or("original owner signing custody absent")?;
+        let acceptance = identity.sign_recording_acceptance(
+            &witness,
+            &outcome.report,
+            &reference,
+            &attributed,
+        )?;
+        Ok((
+            outcome.report.report().play.active_play_id.clone(),
+            acceptance,
+        ))
+    }
+
     /// Consume a matching attempt before decoding or effects. Current member,
     /// carrier and selected reference are independently checked again.
     #[cfg(target_os = "linux")]
