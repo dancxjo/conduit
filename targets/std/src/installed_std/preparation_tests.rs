@@ -212,3 +212,36 @@ fn wrong_partition_and_out_of_range_nodes_refuse_before_value_preparation() {
     let result = prepare_operations(fragment, &lowered, &mut values, &play, None, None);
     assert!(matches!(result, Err(reason) if reason.contains("duplicate")));
 }
+
+#[test]
+fn remote_driver_footprint_matches_recurring_and_finite_tick_preparation() {
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_time::install_tick_catalog(&mut startup, &mut profile).unwrap();
+    conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_tick_face_catalog(&mut startup, &mut profile).unwrap();
+    let host = crate::StdHost::new();
+    let recurring = include_str!("../../../../plots/clock/main.conduit");
+    let finite = recurring.replace("time/every(1s)", "time/tick(count = 2, period-ms = 1000)");
+    for source in [recurring, &finite] {
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
+        let plan = host.plan_expanded_local(&expanded).unwrap();
+        let fragment = &plan.fragments[0];
+        let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+        let play = conduit_core::bind_active_play(
+            &fragment.plan_id,
+            &fragment.host_id,
+            &fragment.boot_id,
+            1,
+        );
+        let mut values = HostedValueStore::new(32, 64, 2048).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let expected = ordinary_driver_preparation_bytes(fragment).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let _drivers =
+            prepare_operations(fragment, &lowered, &mut values, &play, None, None).unwrap();
+        assert_eq!(probe.finish_bytes(), expected);
+    }
+}

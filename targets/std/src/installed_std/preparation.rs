@@ -149,6 +149,33 @@ pub(super) fn prepare_operations_with_native(
     Ok(drivers)
 }
 
+/// Requested ordinary driver allocations, excluding the independently
+/// funded value store. Only Back families with measured layouts are accepted.
+#[allow(dead_code)] // Used by the selected remote IMAGE funding path in preparation.
+pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+    if !fragment.states.is_empty() || !fragment.execution_fusions.is_empty() {
+        return Err("ordinary driver backing requires unfused stateless operations".into());
+    }
+    let mut bytes = MAX_NODES * core::mem::size_of::<InstalledBack>();
+    for placement in &fragment.placements {
+        let budget = back_budget(placement)?;
+        let slots = match placement.implementation_id.as_str() {
+            conduit_std_offers::TICK_IMPLEMENTATION => budget
+                .host_requests
+                .checked_mul(2)
+                .ok_or("finite Tick driver backing overflow")?,
+            conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
+            conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            _ => return Err("ordinary driver has no selected remote backing layout".into()),
+        };
+        bytes = slots
+            .checked_mul(core::mem::size_of::<conduit_kernel::ValueRef>())
+            .and_then(|backing| backing.checked_add(bytes))
+            .ok_or("ordinary driver backing overflow")?;
+    }
+    Ok(bytes)
+}
+
 /// Initialize an ordinary installed operation before any Play starts. This is
 /// not admission or execution authority. State initialization stays on the
 /// separately validated play-bound path above, with its exact continuity owner.
