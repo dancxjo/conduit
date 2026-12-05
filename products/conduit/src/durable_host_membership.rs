@@ -13,6 +13,8 @@ use std::{fs, path::Path};
 #[path = "durable_host_membership/continuity_key.rs"]
 mod continuity_key;
 #[cfg(test)]
+#[cfg(all(test, unix))]
+pub(super) use continuity_key::recording::residence::RecordingResidence;
 pub(super) use continuity_key::recording::{sign_pending_recording, PendingProducerChallenge};
 #[cfg(test)]
 pub(super) use continuity_key::tests::{

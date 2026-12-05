@@ -1,5 +1,5 @@
 //! Current-member attribution into an independently selected real file Host Call.
-//! Producer Plan/Play and selection are CPU fixtures; no ACK or retirement claim.
+//! Producer Plan and Play are software fixtures. The test reopens producer custody on disk.
 use super::*;
 use conduit_core::*;
 use conduit_dht11_observation::{
@@ -152,6 +152,17 @@ fn run(recording: bool) {
         .append(1, 10, RecordingDisposition::CaptureTimeout, None)
         .unwrap();
     let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
+    let residence =
+        crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
+    residence.retain(&pending).unwrap();
+    assert!(crate::durable_host::membership::RecordingResidence::open(&producer.root).is_err());
+    drop(residence);
+    let residence =
+        crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
+    let pending = residence
+        .recover(context(), &contract, 1, &reference)
+        .unwrap()
+        .unwrap();
     let selected_producer = std::sync::Arc::new(
         conduit_std_host::RecordingSelection::new(
             producer_host.clone(),
@@ -345,6 +356,16 @@ fn run(recording: bool) {
             .verify_acceptance(&advertisement, committed_play, &acceptance)
             .unwrap();
         assert!(std::ptr::eq(verified.generation(), &pending));
+        residence.retire(&verified).unwrap();
+        residence.retire(&verified).unwrap();
+        drop(residence);
+        let recovered =
+            crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
+        assert!(recovered
+            .recover(context(), &contract, 1, &reference)
+            .unwrap()
+            .is_none());
+        assert!(recovered.retain(&pending).is_err());
         let range = commit.expect("same Owner IMAGE committed attributed original content");
         assert_eq!(
             (range.first_sequence, range.last_sequence, range.samples),
@@ -362,6 +383,10 @@ fn run(recording: bool) {
             .is_none());
     } else {
         assert!(acceptance.is_err());
+        assert!(residence
+            .recover(context(), &contract, 1, &reference)
+            .unwrap()
+            .is_some());
         assert!(
             commit.is_none(),
             "generic JSON never claims recording Back commit"

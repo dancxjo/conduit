@@ -6,6 +6,10 @@ use conduit_dht11_observation::recording::{
     PendingRecordingSnapshot, RecordingContext, MAXIMUM_CHUNK_BYTES,
 };
 
+#[cfg(unix)]
+#[path = "recording/residence.rs"]
+pub(in crate::durable_host) mod residence;
+
 const CONTRACT: &str = "environment/recording-chunk@1";
 const MAXIMUM_LIFETIME_MILLIS: u64 = 60_000;
 
@@ -49,7 +53,10 @@ pub(in crate::durable_host) struct SignedPendingRecording<'a> {
 
 #[allow(dead_code)]
 pub(in crate::durable_host) struct VerifiedRecordingAcceptance<'a> {
+    state: &'a Path,
     generation: &'a PendingRecordingSnapshot,
+    receipt_transcript: [u8; 32],
+    receipt_signature: [u8; 64],
 }
 
 #[allow(dead_code)]
@@ -97,8 +104,19 @@ impl<'a> SignedPendingRecording<'a> {
         if std::time::Instant::now() >= self.deadline {
             return Err("producer recording acceptance expired during verification".into());
         }
+        let receipt_transcript = conduit_body::current_member_payload_acceptance_transcript(
+            &self.challenge,
+            self.pending.content().as_bytes(),
+            play,
+        )
+        .map_err(|e| format!("recording acceptance transcript: {e:?}"))?;
         Ok(VerifiedRecordingAcceptance {
+            state: self.state,
             generation: self.pending,
+            receipt_transcript,
+            receipt_signature: signature
+                .try_into()
+                .map_err(|_| "recording acceptance signature length changed")?,
         })
     }
 }
