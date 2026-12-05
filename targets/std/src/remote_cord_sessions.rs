@@ -171,6 +171,24 @@ fn prepare_session(
     fragment: &PlanFragment,
     remote: &LoweredRemoteEndpoint,
 ) -> Result<RemoteCordSession, String> {
+    let (local_fragment, local_endpoint, role) = match remote.direction {
+        RemoteCordDirection::Egress => (
+            &remote.source_fragment_id,
+            &remote.line.binding.source,
+            SessionRole::Source,
+        ),
+        RemoteCordDirection::Ingress => (
+            &remote.sink_fragment_id,
+            &remote.line.binding.sink,
+            SessionRole::Sink,
+        ),
+    };
+    if local_fragment != &fragment.fragment_id
+        || local_endpoint.host_id != fragment.host_id
+        || local_endpoint.boot_id != fragment.boot_id
+    {
+        return Err("planned remote Cord does not belong to this fragment Host/Boot".into());
+    }
     let connection = exact_connection(fragment, remote)?;
     let binding = SessionBinding::from_planned_connection_with_line(
         fragment.plan_id.clone(),
@@ -180,10 +198,6 @@ fn prepare_session(
         &remote.line,
     )
     .map_err(|error| format!("prepare remote Cord binding: {error:?}"))?;
-    let role = match remote.direction {
-        RemoteCordDirection::Egress => SessionRole::Source,
-        RemoteCordDirection::Ingress => SessionRole::Sink,
-    };
     let machine = SessionMachine::new(binding.clone(), role)
         .map_err(|error| format!("prepare remote Cord session: {error:?}"))?;
     Ok(RemoteCordSession {
@@ -235,6 +249,11 @@ mod tests {
             conduit_plan_lowering::lowering::lower_plan_fragment(source_fragment).unwrap();
         let sink_lowered =
             conduit_plan_lowering::lowering::lower_plan_fragment(sink_fragment).unwrap();
+        let mut stale_source = source_fragment.clone();
+        stale_source.boot_id = conduit_core::BootId::from("stale-source-boot");
+        assert!(RemoteCordSessions::prepare(&stale_source, &source_lowered).is_err());
+        assert!(RemoteCordSessions::prepare(source_fragment, &sink_lowered).is_err());
+
         let mut source = RemoteCordSessions::prepare(source_fragment, &source_lowered).unwrap();
         let mut sink = RemoteCordSessions::prepare(sink_fragment, &sink_lowered).unwrap();
         assert_eq!(source.len(), 1);
