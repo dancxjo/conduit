@@ -7,7 +7,10 @@ use conduit_protected_line::{
     EndpointBinding, ProtectedLineError, ProtectedSession, Role,
     SessionBinding as ProtectedBinding, SessionDisposition,
 };
-use conduit_wire::{decode_session_frame, SessionBinding, SessionFrame, SessionMessage, WireError};
+use conduit_wire::{
+    decode_session_frame, encode_session_frame_into, SessionBinding, SessionFrame, SessionMessage,
+    WireError,
+};
 
 use super::RemoteCordSession;
 use crate::AdmittedRemoteFragment;
@@ -190,27 +193,120 @@ pub struct ProtectedMemberCord {
 }
 
 impl ProtectedMemberCord {
-    pub fn seal(
+    /// Encode and admit using the original installed Cord state machine.
+    /// The caller provides admitted plaintext and carrier buffers up front.
+    pub fn send(
         &mut self,
-        local: &AdmittedRemoteFragment,
-        bytes: &[u8],
+        local: &mut AdmittedRemoteFragment,
+        message: SessionMessage<'_>,
+        plaintext: &mut [u8],
         output: &mut [u8],
     ) -> Result<usize, MemberCordRefusal> {
         self.check_play(local.identity())?;
-        self.check_frame(bytes)?;
-        self.channel
-            .seal(bytes, output)
-            .map_err(MemberCordRefusal::Transport)
+        let session = local
+            .sessions_mut()
+            .get_mut(self.endpoint)
+            .ok_or(MemberCordRefusal::Preparation)?;
+        self.send_on(session, Some(message), plaintext, output)
     }
 
-    pub fn open<'a>(
+    pub fn send_hello(
         &mut self,
-        local: &AdmittedRemoteFragment,
+        local: &mut AdmittedRemoteFragment,
+        plaintext: &mut [u8],
+        output: &mut [u8],
+    ) -> Result<usize, MemberCordRefusal> {
+        self.check_play(local.identity())?;
+        let session = local
+            .sessions_mut()
+            .get_mut(self.endpoint)
+            .ok_or(MemberCordRefusal::Preparation)?;
+        self.send_on(session, None, plaintext, output)
+    }
+
+    fn send_on(
+        &mut self,
+        session: &mut RemoteCordSession,
+        message: Option<SessionMessage<'_>>,
+        plaintext: &mut [u8],
+        output: &mut [u8],
+    ) -> Result<usize, MemberCordRefusal> {
+        self.check_endpoint(session)?;
+        if output.len() < self.channel.maximum_frame_bytes() {
+            return Err(MemberCordRefusal::Transport(
+                ProtectedLineError::OutputTooSmall,
+            ));
+        }
+        let frame = match message {
+            Some(message) => session.binding.frame(message),
+            None => session.binding.hello_frame(),
+        };
+        let length = encode_session_frame_into(
+            frame,
+            plaintext,
+            session.binding.limits.maximum_payload_bytes,
+            self.channel.limits().maximum_payload_bytes,
+        )
+        .map_err(MemberCordRefusal::Wire)?;
+        session
+            .machine
+            .admit_outbound(frame)
+            .map_err(MemberCordRefusal::Wire)?;
+        self.channel
+            .seal(&plaintext[..length], output)
+            .map_err(|error| {
+                self.channel.close();
+                MemberCordRefusal::Transport(error)
+            })
+    }
+
+    /// Authenticate and admit one frame to the installed Cord. The caller
+    /// must still apply the resulting message to its kernel or control path.
+    pub fn receive<'a>(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
         bytes: &[u8],
         scratch: &'a mut [u8],
     ) -> Result<SessionFrame<'a>, MemberCordRefusal> {
         self.check_play(local.identity())?;
-        self.open_frame(bytes, scratch)
+        let session = local
+            .sessions_mut()
+            .get_mut(self.endpoint)
+            .ok_or(MemberCordRefusal::Preparation)?;
+        self.receive_on(session, bytes, scratch)
+    }
+
+    fn receive_on<'a>(
+        &mut self,
+        session: &mut RemoteCordSession,
+        bytes: &[u8],
+        scratch: &'a mut [u8],
+    ) -> Result<SessionFrame<'a>, MemberCordRefusal> {
+        self.check_endpoint(session)?;
+        let length = self
+            .channel
+            .open(bytes, scratch)
+            .map_err(MemberCordRefusal::Transport)?;
+        let result = decode_session_frame(
+            &scratch[..length],
+            session.binding.limits.maximum_payload_bytes,
+            self.channel.limits().maximum_payload_bytes,
+        )
+        .and_then(|frame| {
+            session.machine.admit_inbound(frame)?;
+            Ok(frame)
+        });
+        result.map_err(|error| {
+            self.channel.close();
+            MemberCordRefusal::Wire(error)
+        })
+    }
+
+    fn check_endpoint(&self, session: &RemoteCordSession) -> Result<(), MemberCordRefusal> {
+        if session.endpoint != self.endpoint || session.binding() != &self.binding {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        Ok(())
     }
 
     pub fn endpoint(&self) -> RemoteEndpointId {
@@ -222,35 +318,6 @@ impl ProtectedMemberCord {
             return Err(MemberCordRefusal::Preparation);
         }
         Ok(())
-    }
-
-    fn open_frame<'a>(
-        &mut self,
-        bytes: &[u8],
-        scratch: &'a mut [u8],
-    ) -> Result<SessionFrame<'a>, MemberCordRefusal> {
-        let length = self
-            .channel
-            .open(bytes, scratch)
-            .map_err(MemberCordRefusal::Transport)?;
-        self.check_frame(&scratch[..length])
-            .inspect_err(|_| self.channel.close())
-    }
-
-    fn check_frame<'a>(&self, bytes: &'a [u8]) -> Result<SessionFrame<'a>, MemberCordRefusal> {
-        let frame = decode_session_frame(
-            bytes,
-            self.binding.limits.maximum_payload_bytes,
-            self.binding.attachment.limits.maximum_frame_bytes,
-        )
-        .map_err(MemberCordRefusal::Wire)?;
-        if frame.identity != self.binding.identity()
-            || matches!(frame.message, SessionMessage::Hello(_))
-                && frame.message != self.binding.hello_frame().message
-        {
-            return Err(MemberCordRefusal::Wire(WireError::InvalidSession));
-        }
-        Ok(frame)
     }
 }
 

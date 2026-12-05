@@ -5,7 +5,6 @@ use conduit_body::{
 use conduit_core::{seal_plan, PlanFragment, PlotIdentity};
 use conduit_plan_lowering::lowering::lower_plan_fragment;
 use conduit_protected_line::{ProtectedHandshake, SessionLimits};
-use conduit_wire::encode_session_frame_into;
 
 use crate::remote_cord_sessions::RemoteCordSessions;
 
@@ -118,9 +117,10 @@ fn protected_traffic_is_admitted_only_for_the_exact_prepared_plays() {
     let (_, foreign_fragment) = protect(prepare(&wake, &plan, 2, 9).unwrap().protected_binding());
     let (source_fragment, sink_fragment) = endpoints(&plan);
     let lower = |fragment| lower_plan_fragment(fragment).unwrap();
-    let source_sessions =
+    let mut source_sessions =
         RemoteCordSessions::prepare(source_fragment, &lower(source_fragment)).unwrap();
-    let sink_sessions = RemoteCordSessions::prepare(sink_fragment, &lower(sink_fragment)).unwrap();
+    let mut sink_sessions =
+        RemoteCordSessions::prepare(sink_fragment, &lower(sink_fragment)).unwrap();
     let source_endpoint = source_sessions.iter().next().unwrap();
     let sink_endpoint = sink_sessions.iter().next().unwrap();
     let source_play = bind_active_play(
@@ -176,26 +176,82 @@ fn protected_traffic_is_admitted_only_for_the_exact_prepared_plays() {
         sink.check_play(&stale_sink),
         Err(MemberCordRefusal::Preparation)
     );
+    let source_endpoint = source_sessions.get_mut(source.endpoint()).unwrap();
+    let sink_endpoint = sink_sessions.get_mut(sink.endpoint()).unwrap();
     let mut scratch = [0; 2_048];
     let mut frame = [0; 2_112];
-    let binding = source_endpoint.binding();
-    let length = encode_session_frame_into(
-        binding.hello_frame(),
-        &mut scratch,
-        binding.limits.maximum_payload_bytes,
-        binding.attachment.limits.maximum_frame_bytes,
-    )
-    .unwrap();
-    assert!(source.check_frame(&scratch[..length]).is_ok());
-    let length = source.channel.seal(&scratch[..length], &mut frame).unwrap();
+    assert_eq!(
+        source.send_on(source_endpoint, None, &mut scratch, &mut []),
+        Err(MemberCordRefusal::Transport(
+            ProtectedLineError::OutputTooSmall
+        ))
+    );
+    let length = source
+        .send_on(source_endpoint, None, &mut scratch, &mut frame)
+        .unwrap();
     assert!(matches!(
-        sink.open_frame(&frame[..length], &mut scratch)
+        sink.receive_on(sink_endpoint, &frame[..length], &mut scratch)
             .unwrap()
             .message,
         SessionMessage::Hello(_)
     ));
+    let length = sink
+        .send_on(sink_endpoint, None, &mut scratch, &mut frame)
+        .unwrap();
     assert!(matches!(
-        sink.open_frame(&frame[..length], &mut scratch),
+        source
+            .receive_on(source_endpoint, &frame[..length], &mut scratch)
+            .unwrap()
+            .message,
+        SessionMessage::Hello(_)
+    ));
+    let length = source
+        .send_on(
+            source_endpoint,
+            Some(SessionMessage::Ready),
+            &mut scratch,
+            &mut frame,
+        )
+        .unwrap();
+    assert_eq!(
+        sink.receive_on(sink_endpoint, &frame[..length], &mut scratch)
+            .unwrap()
+            .message,
+        SessionMessage::Ready
+    );
+    let length = sink
+        .send_on(
+            sink_endpoint,
+            Some(SessionMessage::Ready),
+            &mut scratch,
+            &mut frame,
+        )
+        .unwrap();
+    assert_eq!(
+        source
+            .receive_on(source_endpoint, &frame[..length], &mut scratch)
+            .unwrap()
+            .message,
+        SessionMessage::Ready
+    );
+    assert!(source_endpoint.machine().is_active());
+    assert!(sink_endpoint.machine().is_active());
+
+    let offered = SessionMessage::Offered {
+        sequence: 0,
+        payload: &[1],
+    };
+    let length = source
+        .send_on(source_endpoint, Some(offered), &mut scratch, &mut frame)
+        .unwrap();
+    assert_eq!(
+        sink.receive_on(sink_endpoint, &frame[..length], &mut scratch)
+            .unwrap()
+            .message,
+        offered
+    );
+    assert!(matches!(
+        sink.receive_on(sink_endpoint, &frame[..length], &mut scratch),
         Err(MemberCordRefusal::Transport(ProtectedLineError::Replay))
     ));
 }
