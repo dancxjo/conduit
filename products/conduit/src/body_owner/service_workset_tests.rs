@@ -169,6 +169,17 @@ fn insufficient_renewal_custody_refuses_before_wake() {
     fs::remove_dir_all(root).unwrap();
 }
 
+pub(crate) fn fill_to_last_execution_slot(root: &Path, owner: &Owner) {
+    let evidence = owner.session.evidence();
+    let capacity = state::execution_history(root).unwrap()["capacity"]
+        .as_u64()
+        .unwrap();
+    for ordinal in 0..capacity - 1 {
+        let outcome = serde_json::json!({"body_id": evidence.body_id, "fixture_ordinal": ordinal});
+        state::retain(root, evidence, Some(&outcome), None).unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn archived_execution_custody_restores_service_wake_on_the_same_body() {
