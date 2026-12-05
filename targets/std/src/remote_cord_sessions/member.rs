@@ -28,6 +28,7 @@ mod receipts;
 #[derive(Debug, PartialEq, Eq)]
 pub enum MemberCordRefusal {
     Preparation,
+    DeliveryEvidence,
     Channel,
     Workspace,
     Carrier(CarrierFailure),

@@ -24,6 +24,7 @@ struct TcpMemberCord {
     cord: ProtectedMemberCord,
     workspace: MemberCordWorkspace,
     carrier: ProtectedTcpFrameCarrier<TcpStream>,
+    delivery: Option<crate::installed_std::RemoteIngressDeliveryEvidence>,
 }
 
 impl PreparedMemberCord {
@@ -58,6 +59,7 @@ impl PreparedMemberCord {
                 cord,
                 workspace,
                 carrier,
+                delivery: None,
             },
         })
     }
@@ -120,7 +122,7 @@ impl CommittedTcpMemberCord {
         self.transport.advance_startup(local)
     }
 
-    pub fn send(
+    fn send(
         &mut self,
         committed: &mut CommittedMemberFragments,
         message: Option<SessionMessage<'_>>,
@@ -169,6 +171,11 @@ impl CommittedTcpMemberCord {
         let event = self.receive(committed, timeout_millis)?;
         let reply = match event {
             MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
+                let local = self.transport.committed_endpoint(committed)?;
+                let evidence = local
+                    .runtime()
+                    .retain_ingress_delivery_evidence(self.transport.cord.endpoint(), sequence)?;
+                self.transport.delivery = Some(evidence);
                 SessionMessage::Accepted { sequence }
             }
             MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
@@ -178,6 +185,24 @@ impl CommittedTcpMemberCord {
         };
         self.send(committed, Some(reply))?;
         Ok(event)
+    }
+
+    /// Release the sender's offer only after this committed kernel consumed it.
+    pub fn advance_delivery(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        let Some(evidence) = &self.transport.delivery else {
+            return Ok(false);
+        };
+        if !local.runtime().ingress_delivery_observed(evidence)? {
+            return Ok(false);
+        }
+        let sequence = evidence.sequence;
+        self.send(committed, Some(SessionMessage::Delivered { sequence }))?;
+        self.transport.delivery = None;
+        Ok(true)
     }
 
     pub fn receive(

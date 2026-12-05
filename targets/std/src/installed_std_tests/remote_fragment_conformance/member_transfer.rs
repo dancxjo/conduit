@@ -6,7 +6,6 @@ use crate::{
 };
 use conduit_core::MonotonicInstant;
 use conduit_kernel::{scheduler::RemoteIngressOutcome, HostCallDisposition, HostCallOutcome};
-use conduit_wire::SessionMessage;
 
 const DEADLINE_MILLIS: u32 = 2_000;
 
@@ -55,6 +54,7 @@ pub(super) fn check_committed_tick(
     );
     assert!(!source_cord.send_next(source).unwrap());
 
+    assert!(!sink_cord.advance_delivery(sink).unwrap());
     let mut sink_clock = FixedClock(samples[1].clone());
     let request = (0..8)
         .find_map(|_| {
@@ -75,9 +75,8 @@ pub(super) fn check_committed_tick(
         )
         .unwrap();
 
-    sink_cord
-        .send(sink, Some(SessionMessage::Delivered { sequence: 0 }))
-        .unwrap();
+    assert!(sink_cord.advance_delivery(sink).unwrap());
+    assert!(!sink_cord.advance_delivery(sink).unwrap());
     assert_eq!(
         source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::Delivered { sequence: 0 }

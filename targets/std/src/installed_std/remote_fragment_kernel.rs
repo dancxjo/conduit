@@ -22,6 +22,7 @@ use conduit_wire::SessionMessage;
 mod body_time_step;
 mod cord_bridge;
 mod evidence;
+pub(crate) use evidence::RemoteIngressDeliveryEvidence;
 mod vision;
 mod voice;
 
