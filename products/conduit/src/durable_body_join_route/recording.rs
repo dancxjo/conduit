@@ -8,7 +8,7 @@ const SCHEMA: &str = "conduit.body/member-recording@1";
 const MAXIMUM_PUBLISH_FRAME: usize =
     6 * conduit_dht11_observation::recording::MAXIMUM_CHUNK_BYTES + 512;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 enum RecordingRequest {
     RecordingBegin {
@@ -22,16 +22,16 @@ enum RecordingRequest {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind")]
 enum RecordingResponse {
     RecordingChallenge {
-        schema: &'static str,
+        schema: String,
         challenge: Box<conduit_body::CurrentMemberPayloadChallenge>,
         signature: Vec<u8>,
     },
     RecordingAccepted {
-        schema: &'static str,
+        schema: String,
         play: ActivePlayId,
         signature: Vec<u8>,
     },
@@ -59,7 +59,7 @@ pub(super) fn serve_if_requested(
     send(
         line,
         &RecordingResponse::RecordingChallenge {
-            schema: SCHEMA,
+            schema: SCHEMA.into(),
             challenge: Box::new(challenge),
             signature: signature.to_vec(),
         },
@@ -103,10 +103,118 @@ pub(super) fn serve_if_requested(
     send(
         line,
         &RecordingResponse::RecordingAccepted {
-            schema: SCHEMA,
+            schema: SCHEMA.into(),
             play,
             signature: signature.to_vec(),
         },
     )?;
     Ok(true)
+}
+
+/// Send the exact locally selected producer generation. Loss leaves the
+/// original generation resident, and the producer verifies the signed receipt
+/// before releasing local custody.
+#[allow(dead_code)] // The installed sampler will supply its sealed generation.
+pub(in crate::durable_host) fn publish_pending(
+    state: &Path,
+    actual: &conduit_core::HostAdvertisement,
+    encounter: &super::MemberEncounter,
+    context: conduit_dht11_observation::recording::RecordingContext<'_>,
+    pending: &conduit_dht11_observation::recording::PendingRecordingSnapshot,
+) -> Result<ActivePlayId, String> {
+    use super::super::membership::{
+        load_joined_credential, selected_owner_pin, sign_pending_recording,
+        PendingProducerChallenge, RecordingResidence,
+    };
+
+    let installation = super::super::read_installation(&state.join("installation.json"))?;
+    let credential = load_joined_credential(state, &installation)?;
+    let owner = selected_owner_pin(state)?;
+    let candidate = &encounter.candidate;
+    let remaining = candidate
+        .expires_at_millis
+        .saturating_sub(current_time_millis()?);
+    if remaining == 0
+        || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
+        || candidate.line_family != conduit_body::RendezvousLineFamily::AuthenticatedTlsStream
+        || context.host != &actual.host_id
+        || context.boot != &actual.boot_id
+        || !pending
+            .matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
+    {
+        return Err("recording requires the selected current producer and carrier".into());
+    }
+    let timeout = Duration::from_millis(remaining.min(u64::from(candidate.attempt_timeout_millis)));
+    let residence = RecordingResidence::open(state)?;
+    residence.retain(pending)?;
+    let address = super::route_address(&candidate.reachability)?;
+    let mut line = SecureWebSocketClientLine::connect_pinned(
+        address,
+        &candidate.reachability,
+        &candidate.authentication.server_identity,
+        candidate.authentication.transport_binding_sha256,
+        timeout,
+        MAXIMUM_ROUTE_FRAME_BYTES as u32,
+    )
+    .map_err(|error| format!("recording TLS: {error:?}"))?;
+
+    super::member_return::resume_current_member(
+        state,
+        &credential,
+        actual,
+        encounter,
+        &owner,
+        &mut line,
+    )?;
+    let attempt = PendingProducerChallenge::begin()?;
+    send(
+        &mut line,
+        &RecordingRequest::RecordingBegin {
+            schema: SCHEMA.into(),
+            producer_nonce: attempt.nonce(),
+        },
+    )?;
+    let RecordingResponse::RecordingChallenge {
+        schema,
+        challenge,
+        signature,
+    } = receive(&mut line)?
+    else {
+        return Err("Recorder challenge absent".into());
+    };
+    if schema != SCHEMA {
+        return Err("Recorder challenge schema differs".into());
+    }
+    let signed = sign_pending_recording(
+        state,
+        &credential,
+        actual,
+        context,
+        pending,
+        &challenge,
+        &signature,
+        attempt,
+    )?;
+    send(
+        &mut line,
+        &RecordingRequest::RecordingPublish {
+            schema: SCHEMA.into(),
+            payload: pending.content().into(),
+            signature: signed.signature().to_vec(),
+        },
+    )?;
+    let RecordingResponse::RecordingAccepted {
+        schema,
+        play,
+        signature,
+    } = receive(&mut line)?
+    else {
+        return Err("Recorder acceptance absent".into());
+    };
+    if schema != SCHEMA {
+        return Err("Recorder acceptance schema differs".into());
+    }
+    let verified = signed.verify_acceptance(actual, &play, &signature)?;
+    residence.retire(&verified)?;
+    Ok(play)
 }
