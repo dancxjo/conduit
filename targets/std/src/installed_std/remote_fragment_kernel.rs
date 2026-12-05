@@ -62,6 +62,7 @@ pub struct RemoteValueTransfer {
 
 mod host_work;
 mod microphone;
+mod output_storage;
 mod scheduler_storage;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
@@ -180,6 +181,7 @@ impl InstalledRemoteFragment {
         let vision_run_id = String::with_capacity(play.active_play_id.as_str().len() + 64);
         let vision_active_play_id = play.active_play_id.as_str().to_string();
         let vision_clock_basis = format!("{}/monotonic", fragment.boot_id.as_str());
+        let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(&lowered);
         Ok(Self {
             scheduler,
             body_time_required: false,
@@ -187,10 +189,8 @@ impl InstalledRemoteFragment {
             placements: fragment.placements.clone(),
             whisper_languages,
             sessions,
-            text_output_buffer: Vec::with_capacity(super::contract::MAX_TEXT_BYTES as usize),
-            model_output_buffer: Vec::with_capacity(
-                conduit_ai::MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES as usize,
-            ),
+            text_output_buffer: Vec::with_capacity(text_output_bytes),
+            model_output_buffer: Vec::with_capacity(model_output_bytes),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
