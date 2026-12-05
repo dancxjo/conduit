@@ -223,6 +223,7 @@ test("Ambient Home paints admitted pixels and keeps the photo credit with the cl
     await expect(home.locator("[data-ambient-home-clock] time")).toBeVisible();
     await expect(image).toBeInViewport();
     await expect(home.locator("[data-ambient-home-clock] time")).toBeInViewport();
+    await expect(home.locator("[data-ambient-home-clock] time")).toContainText(/Local time \d{2}:\d{2}/u);
     await home.getByRole("button", { name: "Inspect Home", exact: true }).click();
     await expect(home).toHaveAttribute("data-home-context", "inspection");
     await expect(home).not.toHaveAttribute("data-show-id", overview);

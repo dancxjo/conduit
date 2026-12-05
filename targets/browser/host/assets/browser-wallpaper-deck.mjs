@@ -67,12 +67,19 @@ export function manifestAmbientHome(output, effect, paintWallpaper) {
   let details = clock.querySelector("[data-home-clock-details]");
   if (!concise || !details) {
     concise = output.ownerDocument.createElement("time");
+    const label = output.ownerDocument.createElement("span");
+    label.className = "visually-hidden";
+    const digits = output.ownerDocument.createElement("span");
+    digits.setAttribute("aria-hidden", "true");
+    concise.append(label, digits);
     details = output.ownerDocument.createElement("span");
     details.dataset.homeClockDetails = "";
     clock.replaceChildren(concise, details);
   }
+  const digits = time.slice(0, 5);
   concise.dateTime = time;
-  concise.textContent = time.slice(0, 5);
+  concise.firstElementChild.textContent = `. Local time ${digits}`;
+  concise.lastElementChild.textContent = digits;
   details.textContent = effect.text;
 }
 
