@@ -182,6 +182,8 @@ pub enum BrowserAdmissionIngress {
         protocol: u16,
         credential: MembershipCredential,
         advertisement: HostAdvertisement,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending_return: Option<BrowserPendingReturn>,
     },
     ReturnProof {
         protocol: u16,
@@ -193,6 +195,16 @@ pub enum BrowserAdmissionIngress {
         nonce: Vec<u8>,
         signature: Vec<u8>,
     },
+}
+
+/// Exact proof a browser retained before sending it to the owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserPendingReturn {
+    pub admission_id: AdmissionId,
+    pub boot_id: BootId,
+    pub nonce: [u8; 32],
+    pub signature: Vec<u8>,
 }
 
 mod egress_frame;
@@ -559,7 +571,19 @@ fn validate_ingress(frame: &BrowserAdmissionIngress) -> Result<(), BrowserAdmiss
             }
             protocol
         }
-        BrowserAdmissionIngress::ReturnAdvertise { protocol, .. } => protocol,
+        BrowserAdmissionIngress::ReturnAdvertise {
+            protocol,
+            pending_return,
+            ..
+        } => {
+            if pending_return
+                .as_ref()
+                .is_some_and(|pending| pending.signature.len() != ADMISSION_SIGNATURE_BYTES)
+            {
+                return Err(BrowserAdmissionFrameError::InvalidSignature);
+            }
+            protocol
+        }
         BrowserAdmissionIngress::ReturnProof {
             protocol,
             nonce,

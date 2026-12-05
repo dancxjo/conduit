@@ -223,7 +223,7 @@ enum PendingKind {
     },
     Returning {
         challenge: PartReturnChallenge,
-        advertisement: HostAdvertisement,
+        credential: MembershipCredential,
     },
 }
 

@@ -88,6 +88,8 @@ pub enum BrowserAdmissionEgress {
     ReturnChallenge {
         protocol: u16,
         challenge: PartReturnChallenge,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovered_credential: Option<MembershipCredential>,
     },
     Refused {
         protocol: u16,

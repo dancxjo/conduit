@@ -113,6 +113,8 @@ struct PendingAdmission {
 pub struct AdmissionReceipt {
     pub admission_id: AdmissionId,
     pub credential: MembershipCredential,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    return_proof_digest: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,7 +332,11 @@ impl AdmissionManager {
             CandidateState::Admitted,
             signs.candidate_admitted,
         )?;
-        self.retain_receipt(pending.challenge.admission_id.clone(), credential.clone())?;
+        self.retain_receipt(
+            pending.challenge.admission_id.clone(),
+            credential.clone(),
+            None,
+        )?;
         self.retain_continuity_key(
             credential.part_id.clone(),
             credential.host_id.clone(),
@@ -472,6 +478,7 @@ impl AdmissionManager {
         &mut self,
         admission_id: AdmissionId,
         credential: MembershipCredential,
+        return_proof_digest: Option<[u8; 32]>,
     ) -> Result<(), AdmissionRefusal> {
         if self.receipts.len() == MAX_ADMISSION_RECEIPTS {
             return Err(AdmissionRefusal::ReceiptCapacityExhausted);
@@ -480,6 +487,7 @@ impl AdmissionManager {
         self.receipts.push(AdmissionReceipt {
             admission_id,
             credential,
+            return_proof_digest,
         });
         Ok(())
     }

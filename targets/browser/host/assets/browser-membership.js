@@ -143,7 +143,7 @@ function requireCredential(candidate, { expectedBodyId, hostId, bootId, prior = 
   return Object.freeze({ ...candidate });
 }
 
-export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null, expectedBodyId = null, retainedCredential = null, onCredential, onState, onBiographyEvidence, onOfferEvidence, onWebRtcGrant, onWebRtcSignal, onWebRtcState, configureHost, renewPresence = true, reconnectPresence = true }) {
+export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null, expectedBodyId = null, retainedCredential = null, retainedReturn = null, onCredential, onState, onBiographyEvidence, onOfferEvidence, onWebRtcGrant, onWebRtcSignal, onWebRtcState, configureHost, renewPresence = true, reconnectPresence = true }) {
   if (expectedBodyId !== null && (typeof expectedBodyId !== "string" || expectedBodyId.length === 0)) {
     throw new Error("invalid expected Body identity");
   }
@@ -250,6 +250,7 @@ export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null,
     throw new Error("retained membership credential belongs to the current Boot");
   }
   let credential = priorCredential;
+  let pendingReturn = credential === null ? null : retainedReturn;
   let credentialPersistence = Promise.resolve();
   let biographyEvidence = null;
   let offerEvidence = null;
@@ -360,6 +361,7 @@ export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null,
           protocol: 1,
           credential,
           advertisement,
+          ...(pendingReturn === null ? {} : { pending_return: pendingReturn }),
         })));
         return;
       }
@@ -499,6 +501,20 @@ export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null,
         signature: Array.from(signature),
       })));
     } else if (frame.kind === "return-challenge" && frame.protocol === 1) {
+      if (!returning || !credential || frame.challenge?.body_id !== credential.body_id ||
+          frame.challenge.part_id !== credential.part_id || frame.challenge.host_id !== hostId ||
+          frame.challenge.boot_id !== bootId) {
+        throw new Error("browser return challenge differs from the retained membership");
+      }
+      if (frame.recovered_credential !== undefined) {
+        if (!pendingReturn) throw new Error("unexpected recovered return credential");
+        credential = requireCredential(frame.recovered_credential, {
+          expectedBodyId: credential.body_id,
+          hostId,
+          bootId: pendingReturn.boot_id,
+          prior: credential,
+        });
+      }
       const bytes = encoder.encode(JSON.stringify(frame.challenge));
       let signature;
       if (admitted) {
@@ -512,16 +528,23 @@ export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null,
         signature = readOutput();
       }
       if (signature.length !== 64) throw new Error("invalid browser return signature");
-      socket.send(encoder.encode(JSON.stringify({
-        kind: "return-proof",
-        protocol: 1,
+      pendingReturn = {
         admission_id: frame.challenge.admission_id,
-        body_id: frame.challenge.body_id,
-        part_id: frame.challenge.part_id,
-        host_id: hostId,
         boot_id: bootId,
         nonce: frame.challenge.nonce,
         signature: Array.from(signature),
+      };
+      // Persist the credential and its proof together before the owner can commit.
+      const carrier = socket;
+      await onCredential?.(credential, pendingReturn);
+      if (carrier !== socket || carrier.readyState !== WebSocket.OPEN) return;
+      carrier.send(encoder.encode(JSON.stringify({
+        kind: "return-proof",
+        protocol: 1,
+        body_id: frame.challenge.body_id,
+        part_id: frame.challenge.part_id,
+        host_id: hostId,
+        ...pendingReturn,
       })));
     } else if (frame.kind === "admitted" && frame.protocol === 1) {
       if (expectedBodyId !== null && frame.credential?.body_id !== expectedBodyId) {
@@ -537,7 +560,8 @@ export async function joinBrowserBody({ bodyUrl, wasmBytes, admittedHost = null,
         prior: returning ? credential : null,
       });
       offerEvidence = null;
-      credentialPersistence = Promise.resolve(onCredential?.(credential));
+      pendingReturn = null;
+      credentialPersistence = Promise.resolve(onCredential?.(credential, null));
       await credentialPersistence;
       setState("admitted");
     } else if (frame.kind === "biography-evidence" && frame.protocol === 1) {

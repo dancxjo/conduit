@@ -283,7 +283,7 @@ impl AdmissionManager {
             &admission_id,
             &signs,
         )?;
-        self.retain_receipt(admission_id, credential.clone())?;
+        self.retain_receipt(admission_id, credential.clone(), None)?;
         self.retain_continuity_key(
             credential.part_id.clone(),
             credential.host_id.clone(),
