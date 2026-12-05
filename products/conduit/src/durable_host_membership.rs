@@ -15,6 +15,7 @@ mod continuity_key;
 #[cfg(test)]
 #[cfg(all(test, unix))]
 pub(super) use continuity_key::recording::residence::{RecordingRecovery, RecordingResidence};
+#[cfg(test)]
 pub(super) use continuity_key::recording::{sign_pending_recording, PendingProducerChallenge};
 #[cfg(test)]
 pub(super) use continuity_key::tests::{
