@@ -36,7 +36,8 @@ mod software_tests;
 use conduit_core as c;
 use conduit_environment_runtime::appliance::ApplianceBack as Driver;
 use conduit_environment_runtime::{
-    construction::compile, publication::PublicationChannel as Channel,
+    construction::compile,
+    publication::{PublicationAcquisition, PublicationChannel as Channel},
 };
 use conduit_kernel::{self as k, scheduler::SchedulerStatus, ValueStorage};
 const N: usize = 15;
@@ -205,16 +206,31 @@ fn run(scenario: usize, profile: TestProfile) {
     let tick_node = prepared.tick_node;
     let mut drained = false;
     let mut waits = 0_u64;
+    let mut acquisitions = PublicationAcquisition::prepare(pulse_node);
     let mut peak_items = 0;
     let mut peak_bytes = 0;
     let ((), allocation) = allocation_probe::observe(|| {
         for _ in 0..count * 2000 {
-            if let Some(request) = kernel.next_host_request() {
+            if let Some(request) = kernel.next_host_request_matching(|request| {
+                request.node != pulse_node || !acquisitions.has_pending()
+            }) {
                 let input = kernel.host_value(request.input.value).unwrap();
+                let mut acquisition_tick = None;
                 let bytes = if request.node == pulse_node {
                     Some(
-                        block_on(owner.invoke(request.node, request.call, request.request, input))
-                            .unwrap(),
+                        block_on(owner.invoke_observing_acquisition(
+                            request.node,
+                            request.call,
+                            request.request,
+                            input,
+                            |node, id| {
+                                assert_eq!((node, id), (request.node, request.request));
+                                assert!(acquisition_tick
+                                    .replace(137 + acquisitions.committed() * period_ms)
+                                    .is_none());
+                            },
+                        ))
+                        .unwrap(),
                     )
                 } else if request.node == tick_node {
                     assert_eq!(input, c::encode_monotonic_duration(period_ms));
@@ -241,8 +257,29 @@ fn run(scenario: usize, profile: TestProfile) {
                         },
                     )
                     .unwrap();
+                if request.node == pulse_node {
+                    acquisitions
+                        .complete_capture(request.node, request.request, acquisition_tick)
+                        .unwrap();
+                }
             }
             let status = kernel.step().unwrap();
+            for driver in kernel.drivers() {
+                let Driver::Publication(back) = driver else {
+                    continue;
+                };
+                let Some(snapshot) = back.snapshot() else {
+                    continue;
+                };
+                if snapshot.sequence <= acquisitions.committed() {
+                    continue;
+                }
+                let acquisition = acquisitions.commit(&snapshot).unwrap();
+                assert_eq!(
+                    acquisition.sampled_at_boot_ms,
+                    (scenario != 4).then_some(137 + (snapshot.sequence - 1) * period_ms)
+                );
+            }
             peak_items = peak_items.max(kernel.values().used_items());
             peak_bytes = peak_bytes.max(kernel.values().used_bytes());
             if status == SchedulerStatus::Drained {
@@ -252,6 +289,8 @@ fn run(scenario: usize, profile: TestProfile) {
         }
     });
     assert!(drained);
+    assert!(!acquisitions.has_pending());
+    assert_eq!(acquisitions.committed(), count);
     assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
     assert_eq!(effects.get(), count as usize * usize::from(scenario != 4));
     assert_eq!(waits, count);

@@ -57,23 +57,14 @@ impl<'a> Prepared<'a> {
 
     pub(super) fn verify(
         &mut self,
-        channel: usize,
-        canonical: &[u8],
+        publication: &PublicationSnapshot<'_>,
         tick: Option<u64>,
         scenario: usize,
     ) {
         let Some(tick) = tick else {
-            assert_eq!(
-                PublicationChannel::ALL[channel],
-                PublicationChannel::GeometryRefusal
-            );
+            assert_eq!(publication.channel, PublicationChannel::GeometryRefusal);
             assert!(self.snapshot.seal().is_err());
             return;
-        };
-        let publication = PublicationSnapshot {
-            channel: PublicationChannel::ALL[channel],
-            sequence: 1,
-            canonical,
         };
         let mut scratch = [0; conduit_dht11_observation::MAXIMUM_BYTES as usize];
         let (appended, memory) = allocation_probe::observe(|| {

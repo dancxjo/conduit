@@ -30,6 +30,10 @@ static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 use back::{Back, Observed};
 use conduit_core::{validate_canonical_structured_value as validate, ConfigurationValue, Quantity};
 use conduit_dht11_observation::ObservationContract;
+#[cfg(feature = "recording")]
+use conduit_environment_runtime::publication::{
+    AcquisitionRefusal, PublicationAcquisition, PublicationChannel, PublicationSnapshot,
+};
 use conduit_environment_runtime::CaptureBack;
 use conduit_kernel::{
     scheduler::{FixedScheduler, SchedulerStatus},
@@ -199,6 +203,10 @@ fn run(scenario: usize) {
     let mut drained = false;
     let mut acquisition_tick = None;
     #[cfg(feature = "recording")]
+    let mut pulse_request = None;
+    #[cfg(feature = "recording")]
+    let mut acquisitions = PublicationAcquisition::prepare(pulse_node);
+    #[cfg(feature = "recording")]
     let mut recording = recording_capture::Prepared::new(&plan, &contract);
     let (_, allocation) = allocation_probe::observe(|| {
         for _ in 0..1000 {
@@ -240,6 +248,13 @@ fn run(scenario: usize) {
                         },
                     )
                     .unwrap();
+                #[cfg(feature = "recording")]
+                if request.node == pulse_node {
+                    acquisitions
+                        .complete_capture(request.node, request.request, acquisition_tick)
+                        .unwrap();
+                    assert!(pulse_request.replace(request.request).is_none());
+                }
             }
             if kernel.step().unwrap() == SchedulerStatus::Drained {
                 drained = true;
@@ -268,12 +283,37 @@ fn run(scenario: usize) {
     #[cfg(feature = "recording")]
     {
         let committed = observed[target].bytes.borrow();
-        recording.verify(
-            target,
-            &committed.0[..committed.1],
-            acquisition_tick,
-            scenario,
+        let request = pulse_request.unwrap();
+        let publication = PublicationSnapshot {
+            channel: PublicationChannel::ALL[target],
+            sequence: 1,
+            canonical: &committed.0[..committed.1],
+        };
+        assert_eq!(
+            acquisitions.complete_capture(pulse_node, request, acquisition_tick),
+            Err(AcquisitionRefusal::PendingCapture)
         );
+        let wrong_channel = PublicationSnapshot {
+            channel: if publication.channel == PublicationChannel::GeometryRefusal {
+                PublicationChannel::ProviderFailure
+            } else {
+                PublicationChannel::GeometryRefusal
+            },
+            ..publication
+        };
+        assert_eq!(
+            acquisitions.commit(&wrong_channel),
+            Err(AcquisitionRefusal::Disposition)
+        );
+        let capture = acquisitions.commit(&publication).unwrap();
+        assert_eq!(capture.request, request);
+        assert_eq!(capture.sampled_at_boot_ms, acquisition_tick);
+        assert_eq!(
+            acquisitions.commit(&publication),
+            Err(AcquisitionRefusal::Sequence)
+        );
+        assert!(!acquisitions.has_pending());
+        recording.verify(&publication, capture.sampled_at_boot_ms, scenario);
     }
     // Face construction follows the completed Play and has its own allocation
     // boundary; the kernel allocation observation above excludes this work.
