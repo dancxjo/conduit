@@ -121,6 +121,7 @@ pub(in crate::durable_host) fn publish_pending(
     encounter: &super::MemberEncounter,
     context: conduit_dht11_observation::recording::RecordingContext<'_>,
     pending: &conduit_dht11_observation::recording::PendingRecordingSnapshot,
+    previous_retirement: Option<&conduit_core::BoundedResourceRef>,
 ) -> Result<ActivePlayId, String> {
     use super::super::membership::{
         load_joined_credential, selected_owner_pin, sign_pending_recording,
@@ -137,6 +138,11 @@ pub(in crate::durable_host) fn publish_pending(
     if remaining == 0
         || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
         || candidate.line_family != conduit_body::RendezvousLineFamily::AuthenticatedTlsStream
+        || encounter.body_id != credential.body_id
+        || encounter.part_id != credential.part_id
+        || encounter.host_id != credential.host_id
+        || actual.host_id != credential.host_id
+        || actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
         || context.boot != &actual.boot_id
         || !pending
@@ -146,7 +152,11 @@ pub(in crate::durable_host) fn publish_pending(
     }
     let timeout = Duration::from_millis(remaining.min(u64::from(candidate.attempt_timeout_millis)));
     let residence = RecordingResidence::open(state)?;
-    residence.retain(pending)?;
+    if let Some(previous) = previous_retirement {
+        residence.advance(previous, pending)?;
+    } else {
+        residence.retain(pending)?;
+    }
     let address = super::route_address(&candidate.reachability)?;
     let mut line = SecureWebSocketClientLine::connect_pinned(
         address,
