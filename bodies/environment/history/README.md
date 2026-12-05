@@ -1,90 +1,94 @@
-# Environmental history Face and graphical Masks
+# Environmental history Face and shared quantity series
 
-Preparation slice [#6464](https://github.com/dancxjo/conduit/issues/6464),
-continuing [#6461](https://github.com/dancxjo/conduit/issues/6461), using
-[#6295](https://github.com/dancxjo/conduit/issues/6295)'s existing recorder.
-The MCU image and local sensing/display remain owned by
-[#6457](https://github.com/dancxjo/conduit/pull/6457).
+This application adapter began with [#6464](https://github.com/dancxjo/conduit/issues/6464),
+continuing [#6461](https://github.com/dancxjo/conduit/issues/6461) and
+[#6295](https://github.com/dancxjo/conduit/issues/6295)'s recording contract.
+It creates no storage service, scheduler, sensor acquisition, Body birth or transport.
 
-`PreparedHistoryFace` wraps the existing `PreparedRecordingHistory` workspace.
+`PreparedHistoryFace` wraps the shared DHT domain's `PreparedRecordingHistory`.
 It validates ordered chunks for one independently supplied producer
 Host/Boot/Plan/Play and projects the latest loaded chunk into an ordinary Face
 fragment. At most 64 samples are visible. Earlier recovered samples are counted
 as outside the view; history before the first recovered sample remains unknown.
-The history schema requires paired temperature/humidity for available samples.
-Sequence gaps and acquisition coordinates in the producer's Boot clock remain
-explicit. Failed samples have a failure disposition and no copied prior values.
-First-class temperature and relative-humidity quantities retain their exact
-semantic contracts and source precision.
+Available samples contain paired exact temperature/humidity quantities.
+Sequence gaps, producer Boot times and failure reasons remain explicit;
+unavailable samples contain no copied prior value or fabricated zero.
 
-The inspecting Plot's contribution basis and the producer's context remain
-distinct. A Body may compose this fragment beside the existing `environment`
-current-reading contribution. The seven-segment Mask continues to select only
-that current-reading subject. Graphical Masks select the exact history collection
-subject after Body composition, including any contribution namespace.
+The inspecting Plot's contribution basis and the reported producer context remain
+distinct. `series_contribution` adds shared quantity-series intent for both
+channels. Ordinary Masks consume that intent through `PreparedQuantitySeries`;
+this package no longer supplies its own HTML or native graph renderer.
+The current-reading contribution can coexist in the same Face. The seven-segment
+Mask continues to select only that current-reading subject.
 
-Run the focused content/projection and Mask proof:
+A complete reading and its optional plot have different bounds. The complete
+chunk can retain all 64 samples. Shared plots select up to 16 available points
+and report omitted points, unavailable samples and gaps separately. Plot omission
+does not turn retained readings into samples outside the selected history view.
+Coordinates use actual producer Boot time, never source-index spacing, and
+quantities preserve their exact units and precision.
 
-```sh
-cargo +stable xtask prove environment history
-```
-
-The shared graph preparation selects at most the latest 16 samples, counting
-all older samples outside the view. Both graphical adapters use the same actual
-producer-Boot time coordinates and independent Celsius/percent axes. They show
-observation dots without interpolation across failed or missing samples. The
-browser also supplies a semantic data table and an inspectable source context;
-the native material uses the existing finite `GraphicsScene` grammar with exact
-Face identity/revision retained beside its payload. These are inert preparation
-adapters, not yet installed checked Mask Plays or acknowledged Shows.
-
-```sh
-cargo +stable xtask prove environment history-target
-cargo +stable xtask prove environment history-preview
-cargo +stable xtask prove environment history-browser
-```
-
-The target command checks the library for `wasm32-unknown-unknown`; it does not
-execute a browser. The preview writes an explicitly synthetic twelve-sample
-fixture under `target/environment-history-preview`, including its source chunk,
-sealed Face, browser HTML and native scene bytes. The browser command runs pinned
-Chromium with one worker and zero retries, checking the rendered fixture, failure
-absence, explicit gaps, source inspection and mobile fit. Its screenshots prove
-that fixture's HTML rendering, not a joined browser Host or physical readings.
-Native scene bytes are not native rendered pixels or Pi scanout evidence.
-
-This is hosted preparation and deterministic content/Mask proof. Fragment
-construction allocates; complete memory/work admission remains the integrating
-Host's responsibility. Neither decoding nor Face construction establishes an
-authorized storage read, durable write, kernel sink commit, Body membership,
-a current producer, a live Line or an installed recorder. Root must connect
-only independently authorized recording generations after their required
-commit boundary. Reopening raw chunk JSON alone cannot make that claim.
-
-The remaining delivery requires the ordinary recorder publication/catalog seed
-and restart path (#6354, #6359, #6360, #6358), browser/native Host installation,
-ordinary invitations and planned transport to the existing MCU Body, and actual
-browser/native enactment. Native Pi/HDMI and MCU deployment keep their physical
-proof boundaries (#6325, #6376, #6457). This package creates no alternate storage,
-scheduler, sensor acquisition, Body birth or transport service.
-
-`HistoryFaceWindow::prepare` selects an explicit tail before Face construction,
-without discarding recorded samples or advancing recovery. Samples outside the
-view remain counted. This sample budget does not replace admission of the full
+`HistoryFaceWindow::prepare` instead selects an explicit tail before Face
+construction, without changing the recording or advancing recovery. It counts
+samples outside that view. Neither sample bound replaces admission of the full
 composed Face against the selected Host byte limits.
 
-### Local kernel-committed content
+## Supported proof entrances
+
+```sh
+cargo xtask prove environment history
+cargo xtask prove environment history-commit
+cargo xtask prove environment history-target
+cargo xtask prove environment history-shared-native
+cargo xtask prove environment history-native
+```
+
+These cover shared interpretation, complete/tail reading bounds, producer clock
+separation, exact quantities, file-backed commit/refusal and ordinary native
+scene composition. `history-native` retains CPU pixel, display-loss and
+wrong-revision acknowledgement checks through the native Mask kernel and
+compositor. `history-target` checks WASM compilation; it does not execute a browser.
+CPU pixels do not establish physical scanout or installed-device acceptance.
+
+The installed Std recording Source consumes the shared DHT reported-generation
+contract directly. Its actual Owner and ordinary Mask proof entrances are:
+
+```sh
+cargo xtask prove environment recording-owner64
+cargo xtask prove environment recording-owner64-abi
+cargo xtask prove environment recording-owner64-browser HANDBOOK-PACKAGE
+```
+
+The browser command requires an existing, current-source Handbook package. Build
+one in a new ignored output directory through the existing Make entrance:
+
+```sh
+cargo xtask make body static \
+  --application targets/browser/handbook/handbook.application.template.json \
+  --handbook --output target/handbook-history
+cargo xtask prove environment recording-owner64-browser target/handbook-history
+```
+
+This route uses a fresh WASM Host, ordinary Join/control and the explicitly
+selected Full Face profile, with pinned Chromium, one worker and zero retries.
+It correlates the actual received Face, complete reading and returned Show;
+a separate fresh native pair supplies only a typed-rendering comparison oracle.
+Synthetic sealed producer inputs do not prove physical acquisition, authenticated
+producer acceptance/retirement, or accepted-release delivery. The former standalone
+HTML preview and its browser proof have been retired; their historical rendering
+evidence was not ordinary Host membership or Show custody evidence.
+
+## Local kernel-committed content
 
 `PreparedCommittedHistoryFace` binds each selected immutable generation to the
 actual `RecordingSnapshotBack` observer and its original content digest. A
 successful storage service response does not advance the view: the matching
 kernel output must commit first. Refusals preserve the previous visible chunk.
 This process-local observation grants no storage or disclosure authority and is
-not a portable commit receipt, Body admission, or fresh-process recovery proof.
+not a portable commit receipt, producer acknowledgement or fresh-process observer.
 
-`cargo xtask prove environment history-commit` exercises recording publication
-and the committed-history tests, including Linux immutable-file publication,
-occupied-generation refusal, stale authority, and reopening under a new Boot.
-Those tests use explicit CPU routing/authority fixtures and the production
-kernel. They do not establish an installed recorder, power-loss safety, MCU
-operation, or physical scanout.
+`history-commit` includes Linux immutable-file publication, occupied-generation
+refusal, stale authority and reopening with independently selected new-Boot
+authority. These are explicit CPU routing/authority fixtures using the production
+kernel, not an installed recorder or power-loss proof. Fragment preparation
+allocates; integrating Hosts remain responsible for finite preparation admission.

@@ -2,13 +2,13 @@ mod common;
 use common::*;
 use conduit_core::Quantity;
 use conduit_environment_face::{contribution, SensorStatus, SUBJECT};
-use conduit_environment_history::{HistoryGraph, HISTORY_SUBJECT};
-use conduit_face::{Face, FaceBasis, GraphicsCommandKind};
+use conduit_environment_history::HistoryFaceWindow;
+use conduit_face::{Face, FaceBasis, PreparedQuantitySeries};
 use conduit_seven_segment_mask::{
     render, MaskDisposition, PreparedEnvironmentFace, SevenSegmentLook, SevenSegmentSelection,
 };
 #[test]
-fn recording_and_current_reading_share_one_face_across_three_masks() {
+fn recording_and_current_reading_share_one_face_across_shared_series_and_seven_segment() {
     let mut history = prepared(2);
     history
         .read_next(&chunk(&[
@@ -17,7 +17,9 @@ fn recording_and_current_reading_share_one_face_across_three_masks() {
             (4, 11000, true),
         ]))
         .unwrap();
-    let mut fragment = history.contribution(basis()).unwrap();
+    let mut fragment = history
+        .series_contribution(basis(), HistoryFaceWindow::complete_chunk())
+        .unwrap();
     let current = contribution(
         Some(Quantity::parse_plot_literal("19.8°C").unwrap()),
         Some(Quantity::parse_plot_literal("59%").unwrap()),
@@ -49,29 +51,27 @@ fn recording_and_current_reading_share_one_face_across_three_masks() {
     )
     .unwrap();
     let original = face.clone();
-    let graph = HistoryGraph::prepare(&face, HISTORY_SUBJECT).unwrap();
-    assert_eq!(graph.samples().len(), 3);
-    assert_eq!(graph.samples()[0].temperature_milli_c(), Some(19800));
-    assert_eq!(graph.samples()[1].temperature_milli_c(), None);
-    assert_eq!(graph.samples()[2].gap_before(), Some((3, 3)));
-    assert_eq!(graph.x(&graph.samples()[0]), 32);
-    assert_eq!(graph.x(&graph.samples()[1]), 88);
-    assert_eq!(graph.x(&graph.samples()[2]), 592);
-    let html = graph.browser_html();
-    let native = graph.native_show().unwrap();
-    assert!(!html.contains("cx=\"88\"")); // failure is not plotted at zero
-    assert!(html.contains("missing sequences 3 through 3"));
-    assert_eq!(native.content_id, face.identity.as_str());
-    assert_eq!(native.revision, face.revision);
-    assert_eq!(
-        native
-            .scene
-            .commands()
-            .iter()
-            .filter(|c| c.kind == GraphicsCommandKind::Rect)
-            .count(),
-        5 // Four observation dots and the Look-owned background.
-    );
+    for (field, expected) in [("temperature", "19.8°C"), ("relative-humidity", "59%")] {
+        let series = PreparedQuantitySeries::prepare(
+            &face,
+            &format!("environment-history/series/{field}"),
+            64,
+        )
+        .unwrap();
+        assert_eq!(series.samples().len(), 3);
+        assert_eq!(
+            series.samples()[0].value,
+            Some(Quantity::parse_plot_literal(expected).unwrap())
+        );
+        assert_eq!(series.samples()[1].value, None);
+        assert_eq!(series.samples()[1].unavailable_reason, Some("checksum"));
+        assert_eq!(series.samples()[2].gap_before, Some((3, 3)));
+        assert_eq!(series.time_millionths(1), Some(100_000));
+        let projected = series.project(None, 16).unwrap();
+        assert_eq!(projected.points.len(), 2);
+        assert_eq!(projected.unavailable_samples, 1);
+        assert_eq!(projected.gap_runs, 1);
+    }
     let current = PreparedEnvironmentFace::prepare(&face, SUBJECT).unwrap();
     let seven = render(
         &current,
@@ -82,5 +82,5 @@ fn recording_and_current_reading_share_one_face_across_three_masks() {
         seven.disposition,
         MaskDisposition::Temperature { decimal_places: 1 }
     );
-    assert_eq!(face, original); // all three interpretations leave semantic quantities intact
+    assert_eq!(face, original); // both shared-series and seven-segment interpretations leave semantic quantities intact
 }
