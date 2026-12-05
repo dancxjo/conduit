@@ -166,6 +166,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
             conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            #[cfg(test)]
+            super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
         };
         bytes = slots

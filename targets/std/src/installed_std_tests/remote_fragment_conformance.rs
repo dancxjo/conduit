@@ -846,6 +846,10 @@ fn run_body_time_qualified_tick() {
         .unwrap();
     assert_eq!(prepared.receipt().global_play, play);
     assert_eq!(prepared.receipt().fragments.len(), 1);
+    sink_host
+        .kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
     let mut sink_prepared = sink_host
         .prepare_member_fragments(
             &wake,

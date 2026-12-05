@@ -222,9 +222,9 @@ pub(super) fn check_tcp_ticket_custody(
 ) {
     use crate::{
         body_clock_line::ProtectedTcpFrameCarrier,
-        remote_cord_sessions::member::PreparedMemberCord, SelectedMemberTcpConnection,
+        remote_cord_sessions::{member::PreparedMemberCord, MemberCordEvent},
+        SelectedMemberTcpConnection,
     };
-    use conduit_protected_line::{establish_protected_session, ProtectedFrameCarrier, Role};
     use std::{
         net::{TcpListener, TcpStream},
         time::Duration,
@@ -271,43 +271,69 @@ pub(super) fn check_tcp_ticket_custody(
     )
     .unwrap();
     let source_fragment = source_fragment.clone();
-    let binding = cord.protected_binding().clone();
+    let sink_fragment = sink_receipt.fragment_id.clone();
+    let sink_play = sink_receipt.play.clone();
+    let sink_endpoint = sink_ticket
+        .fragment(&sink_fragment)
+        .unwrap()
+        .sessions()
+        .iter()
+        .next()
+        .unwrap()
+        .endpoint;
+    let sink_cord = PreparedMemberCord::prepare_from_receipts(
+        wake,
+        plan,
+        &play,
+        source_receipt,
+        sink_receipt,
+        connection,
+        "transport/retained-tcp-fixture".into(),
+    )
+    .unwrap();
     let policy = test_tcp_policy();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (sink_tcp, _) = listener.accept().unwrap();
     let timeout = Duration::from_secs(2);
-    let peer = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut carrier = ProtectedTcpFrameCarrier::new(stream, timeout);
-        let mut channel = establish_protected_session(
-            &mut carrier,
-            Role::Responder,
-            &binding,
-            policy,
-            [3; 32],
-            [5; 32],
-        )
-        .unwrap();
-        let mut frame = [0; 2048];
-        let length = carrier.receive_frame(&mut frame, 2000).unwrap();
-        assert!(channel.open(&frame[..length], &mut [0; 1024]).unwrap() > 0);
-    });
     assert!(source_ticket.require_planned_cord_coverage().is_err());
-    source_host
-        .retain_member_tcp_cord(
-            source_ticket,
-            &source_fragment,
-            cord,
-            SelectedMemberTcpConnection {
-                endpoint,
-                carrier: ProtectedTcpFrameCarrier::new(tcp, timeout),
-                policy,
-                preshared_key: [3; 32],
-                ephemeral_private_key: [4; 32],
-            },
-        )
-        .unwrap();
-
+    assert!(sink_ticket.require_planned_cord_coverage().is_err());
+    std::thread::scope(|scope| {
+        let sink_host = &mut *sink_host;
+        let sink_ticket = &mut *sink_ticket;
+        let peer = scope.spawn(move || {
+            sink_host
+                .retain_member_tcp_cord(
+                    sink_ticket,
+                    &sink_fragment,
+                    sink_cord,
+                    SelectedMemberTcpConnection {
+                        endpoint: sink_endpoint,
+                        carrier: ProtectedTcpFrameCarrier::new(sink_tcp, timeout),
+                        policy,
+                        preshared_key: [3; 32],
+                        ephemeral_private_key: [5; 32],
+                    },
+                )
+                .unwrap();
+        });
+        source_host
+            .retain_member_tcp_cord(
+                source_ticket,
+                &source_fragment,
+                cord,
+                SelectedMemberTcpConnection {
+                    endpoint,
+                    carrier: ProtectedTcpFrameCarrier::new(tcp, timeout),
+                    policy,
+                    preshared_key: [3; 32],
+                    ephemeral_private_key: [4; 32],
+                },
+            )
+            .unwrap();
+        peer.join().unwrap();
+    });
+    sink_ticket.require_planned_cord_coverage().unwrap();
     source_ticket.require_planned_cord_coverage().unwrap();
     let (started_play, started_wake) = owner
         .acknowledge_member_fragment_preparations(
@@ -342,7 +368,31 @@ pub(super) fn check_tcp_ticket_custody(
     }
     assert!(cord.advance_startup(&mut active).unwrap());
     assert!(!cord.advance_startup(&mut active).unwrap());
-    peer.join().unwrap();
+    let mut sink_cord = sink_active
+        .activate_tcp_cord(&sink_play, sink_endpoint)
+        .unwrap();
+    assert_eq!(
+        sink_cord.receive(&mut sink_active, 2000).unwrap(),
+        MemberCordEvent::Hello
+    );
+    assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
+    assert_eq!(
+        cord.receive(&mut active, 2000).unwrap(),
+        MemberCordEvent::Hello
+    );
+    assert!(cord.advance_startup(&mut active).unwrap());
+    assert!(sink_cord.advance_startup(&mut sink_active).unwrap());
+    assert_eq!(
+        sink_cord.receive(&mut sink_active, 2000).unwrap(),
+        MemberCordEvent::Ready
+    );
+    assert_eq!(
+        cord.receive(&mut active, 2000).unwrap(),
+        MemberCordEvent::Ready
+    );
+    assert!(!cord.advance_startup(&mut active).unwrap());
+    assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
+    drop(sink_cord);
     drop(cord);
     assert!(sink_host
         .release_committed_member_fragments(&mut active)
