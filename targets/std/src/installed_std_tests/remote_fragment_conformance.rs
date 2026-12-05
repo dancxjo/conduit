@@ -618,6 +618,17 @@ fn run_body_time_qualified_tick() {
         .unwrap();
     let source_endpoint = source_runtime.sessions().iter().next().unwrap().endpoint;
     let sink_endpoint = sink_runtime.sessions().iter().next().unwrap().endpoint;
+    let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
+    let scope =
+        |part| conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, part).unwrap();
+    let cord = crate::remote_cord_sessions::PreparedMemberCord::prepare(
+        (scope(fragment(&source)), source_runtime.identity()),
+        (scope(fragment(&sink)), sink_runtime.identity()),
+        &fragment(&source).connections[0].connection_id,
+        "transport/loopback-fixture".into(),
+    )
+    .unwrap();
+    member_preparation::check_loopback_handshake(cord, &source_runtime, source_endpoint);
     crate::remote_cord_sessions::activate_in_process(
         source_runtime
             .sessions_mut()

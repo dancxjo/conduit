@@ -172,3 +172,55 @@ pub(super) fn prepare_and_start(
         .is_err());
     [source_runtime, middle_runtime, sink_runtime]
 }
+
+/// Use the actual prepared Tick runtime and authenticate its endpoint over
+/// bounded native TCP. The peer implements only the handshake in this fixture.
+pub(super) fn check_loopback_handshake(
+    cord: crate::remote_cord_sessions::PreparedMemberCord,
+    local: &AdmittedRemoteFragment,
+    endpoint: conduit_kernel::RemoteEndpointId,
+) {
+    use crate::body_clock_line::ProtectedTcpFrameCarrier;
+    use conduit_protected_line::{
+        establish_protected_session, ProtectedSessionPolicy, Role, SessionLimits,
+    };
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+    let policy = ProtectedSessionPolicy {
+        traffic: SessionLimits {
+            maximum_payload_bytes: 1024,
+            maximum_frames_per_direction: 8,
+            maximum_bytes_per_direction: 8192,
+        },
+        maximum_simultaneous_sessions: 1,
+        maximum_pending_frames_per_session: 1,
+        handshake_work_units: 2,
+        handshake_timeout_millis: 2000,
+        idle_timeout_millis: 2000,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let binding = cord.protected_binding().clone();
+    let timeout = Duration::from_secs(2);
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut carrier = ProtectedTcpFrameCarrier::new(&mut stream, timeout);
+        establish_protected_session(
+            &mut carrier,
+            Role::Responder,
+            &binding,
+            policy,
+            [3; 32],
+            [5; 32],
+        )
+        .unwrap();
+    });
+    let mut carrier = ProtectedTcpFrameCarrier::new(&mut tcp, timeout);
+    let channel = cord
+        .establish_on_carrier(local, endpoint, &mut carrier, policy, [3; 32], [4; 32])
+        .unwrap();
+    assert_eq!(channel.endpoint(), endpoint);
+    peer.join().unwrap();
+}
