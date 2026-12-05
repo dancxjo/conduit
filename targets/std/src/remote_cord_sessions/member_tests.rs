@@ -399,3 +399,70 @@ fn relay_candidate_must_name_the_exact_prepared_member_cord() {
         ))
     );
 }
+
+#[test]
+fn prepared_member_establishes_protected_channel_over_bounded_loopback() {
+    use crate::body_clock_line::ProtectedTcpFrameCarrier;
+    use conduit_protected_line::{establish_protected_session, ProtectedSessionPolicy};
+    use std::{
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
+
+    let (wake, plan) = fixture(LineSecurity::AuthenticatedEncrypted);
+    let (source, sink) = endpoints(&plan);
+    let mut host = crate::StdHost::from_advertisement(
+        conduit_signal_conformance::distributed_std_source_advertisement(),
+    )
+    .unwrap();
+    let local = host.prepare_remote_fragment(source).unwrap();
+    let endpoint = local.sessions().iter().next().unwrap().endpoint;
+    let play = BodyPlayIdentity::bind(&plan, 2);
+    let scope = |fragment| PreparedBodyFragment::prepare(&wake, &plan, &play, fragment).unwrap();
+    let sink_play = bind_active_play(&sink.plan_id, &sink.host_id, &sink.boot_id, 8);
+    let cord = PreparedMemberCord::prepare(
+        (scope(source), local.identity()),
+        (scope(sink), &sink_play),
+        &source.connections[0].connection_id,
+        "transport/loopback-fixture".into(),
+    )
+    .unwrap();
+    let policy = ProtectedSessionPolicy {
+        traffic: SessionLimits {
+            maximum_payload_bytes: 1024,
+            maximum_frames_per_direction: 8,
+            maximum_bytes_per_direction: 8192,
+        },
+        maximum_simultaneous_sessions: 1,
+        maximum_pending_frames_per_session: 1,
+        handshake_work_units: 2,
+        handshake_timeout_millis: 2000,
+        idle_timeout_millis: 2000,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let binding = cord.protected_binding().clone();
+    let timeout = Duration::from_secs(2);
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut carrier = ProtectedTcpFrameCarrier::new(&mut stream, timeout);
+        establish_protected_session(
+            &mut carrier,
+            Role::Responder,
+            &binding,
+            policy,
+            [3; 32],
+            [5; 32],
+        )
+        .unwrap();
+    });
+    let mut carrier = ProtectedTcpFrameCarrier::new(&mut tcp, timeout);
+    let channel = cord
+        .establish_on_carrier(&local, endpoint, &mut carrier, policy, [3; 32], [4; 32])
+        .unwrap();
+    assert_eq!(channel.endpoint(), endpoint);
+    assert_eq!(channel.channel_evidence().role, Role::Initiator);
+    assert_eq!(channel.channel_evidence().sent_frames, 0);
+    peer.join().unwrap();
+    host.release_remote_fragment(local).unwrap();
+}
