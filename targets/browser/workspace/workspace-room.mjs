@@ -12,7 +12,7 @@ export function bindRoomDisplay(root) {
   function display(slot, frame) {
     const place = root.ownerDocument.createComment('workspace output');
     slot.before(place);
-    borrowed.push({ slot, place, hidden: slot.hidden });
+    borrowed.push({ slot, frame, place, hidden: slot.hidden });
     slot.hidden = false;
     frame.append(slot);
   }
@@ -20,19 +20,38 @@ export function bindRoomDisplay(root) {
   function findSlot(partitions, kind) {
     const ids = partitions.flatMap(({ plan }) => plan.fragments.flatMap(fragment =>
       fragment.placements.filter(item => item.kind_id === kind).map(item => item.placement_id)));
-    const local = Array.from(outputs.children).filter(output => ids.includes(output.dataset.placementId));
+    const local = [
+      ...outputs.children,
+      ...borrowed.map(({ slot }) => slot).filter(slot => slot.isConnected),
+    ].filter(output => ids.includes(output.dataset.placementId));
     return local.length === 1 ? local[0] : null;
   }
 
-  function restore() {
-    for (const { slot, place, hidden } of borrowed.splice(0)) {
-      if (slot.isConnected) {
-        slot.hidden = hidden;
-        place.replaceWith(slot);
-      } else {
-        place.remove();
-      }
+  function restoreSlot(index) {
+    const [{ slot, place, hidden }] = borrowed.splice(index, 1);
+    if (slot.isConnected && place.isConnected) {
+      slot.hidden = hidden;
+      place.replaceWith(slot);
+    } else {
+      slot.remove();
+      place.remove();
     }
+  }
+
+  function showClock(slot) {
+    const current = borrowed.findIndex(({ frame }) => frame === clockFrame);
+    if (current !== -1 && borrowed[current].slot === slot) return;
+    if (current !== -1) restoreSlot(current);
+    clockFrame.replaceChildren();
+    if (slot?.parentElement === outputs) {
+      display(slot, clockFrame);
+    } else {
+      clockFrame.textContent = 'A single local clock is unavailable for this display.';
+    }
+  }
+
+  function restore() {
+    while (borrowed.length) restoreSlot(borrowed.length - 1);
     clockFrame.replaceChildren();
   }
 
@@ -40,26 +59,23 @@ export function bindRoomDisplay(root) {
     if (enter.hidden || !photoSlot?.isConnected || photoSlot.parentElement !== outputs) return;
     dialog.showModal();
     display(photoSlot, photoFrame);
-    if (clockSlot?.parentElement === outputs) {
-      display(clockSlot, clockFrame);
-    } else {
-      clockFrame.textContent = 'A single local clock is unavailable for this display.';
-    }
+    showClock(clockSlot);
   });
   dialog.querySelector('[data-exit-room]').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => { if (!dialog.open) restore(); });
 
   return {
     update(partition, plan) {
-      if (dialog.open && partition && photoSlot?.isConnected &&
-          partition.plan.fragments.some(fragment => fragment.placements.some(
-            placement => placement.placement_id === photoSlot.dataset.placementId))) return;
-      if (dialog.open) {
+      const nextPhoto = partition && findSlot([partition], 'face/ambient-wallpaper-observation');
+      const nextClock = nextPhoto && findSlot(plan.plots, 'face/ambient-clock-weather');
+      if (dialog.open && nextPhoto && nextPhoto === photoSlot) {
+        showClock(nextClock);
+      } else if (dialog.open) {
         dialog.close();
         restore();
       }
-      photoSlot = partition && findSlot([partition], 'face/ambient-wallpaper-observation');
-      clockSlot = photoSlot && findSlot(plan.plots, 'face/ambient-clock-weather');
+      photoSlot = nextPhoto;
+      clockSlot = nextClock;
       enter.hidden = !photoSlot;
     },
   };
