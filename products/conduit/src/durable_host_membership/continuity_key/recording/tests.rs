@@ -103,7 +103,7 @@ fn installed_member_signs_exact_pending_for_its_independently_selected_owner() {
         conduit_body::current_member_payload_transcript(&challenge, pending.content().as_bytes())
             .unwrap();
     assert_eq!(
-        signature,
+        *signature.signature(),
         SpawnInvitationSecret::from_csprng_bytes([7; 32])
             .unwrap()
             .sign(&digest)

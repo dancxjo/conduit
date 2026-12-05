@@ -240,7 +240,7 @@ fn run(recording: bool) {
         &owner_signature,
     )
     .unwrap();
-    let signature = crate::durable_host::membership::sign_pending_recording(
+    let signed = crate::durable_host::membership::sign_pending_recording(
         &producer.root,
         &credential,
         &advertisement,
@@ -251,6 +251,7 @@ fn run(recording: bool) {
         request,
     )
     .unwrap();
+    let prior_attempt = signed;
     let mut changed = pending.content().as_bytes().to_vec();
     let last_record_byte = changed.len() - 3;
     changed[last_record_byte] = if changed[last_record_byte] == b'0' {
@@ -259,7 +260,7 @@ fn run(recording: bool) {
         b'0'
     };
     assert!(owner
-        .authenticate_member_recording(&carrier.session_id, &changed, &signature)
+        .authenticate_member_recording(&carrier.session_id, &changed, prior_attempt.signature())
         .is_err());
     assert!(std::fs::read_dir(root.join("snapshots"))
         .unwrap()
@@ -271,7 +272,7 @@ fn run(recording: bool) {
     let (challenge, owner_signature) = owner
         .begin_member_recording(&carrier.session_id, request.nonce())
         .unwrap();
-    let signature = crate::durable_host::membership::sign_pending_recording(
+    let signed = crate::durable_host::membership::sign_pending_recording(
         &producer.root,
         &credential,
         &advertisement,
@@ -286,7 +287,7 @@ fn run(recording: bool) {
         .authenticate_member_recording(
             &carrier.session_id,
             pending.content().as_bytes(),
-            &signature,
+            signed.signature(),
         )
         .unwrap();
     // Independently selected expected provenance and semantic type, never decoded from incoming claims.
@@ -337,14 +338,13 @@ fn run(recording: bool) {
     if recording {
         let acceptance = acceptance.expect("selected recording committed before acknowledgment");
         let committed_play = &result.report.report().play.active_play_id;
-        conduit_body::verify_current_member_payload_acceptance(
-            attributed.challenge(),
-            identity.peer(),
-            &bytes,
-            committed_play,
-            &acceptance,
-        )
-        .unwrap();
+        assert!(prior_attempt
+            .verify_acceptance(&advertisement, committed_play, &acceptance)
+            .is_err());
+        let verified = signed
+            .verify_acceptance(&advertisement, committed_play, &acceptance)
+            .unwrap();
+        assert!(std::ptr::eq(verified.generation(), &pending));
         let range = commit.expect("same Owner IMAGE committed attributed original content");
         assert_eq!(
             (range.first_sequence, range.last_sequence, range.samples),

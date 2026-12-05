@@ -35,20 +35,88 @@ impl PendingProducerChallenge {
     }
 }
 
+/// Original locally signed attempt. It borrows the exact generation until
+/// acceptance or refusal and consumes the attempt on verification.
+#[allow(dead_code)] // The installed recording carrier is not wired yet.
+pub(in crate::durable_host) struct SignedPendingRecording<'a> {
+    state: &'a Path,
+    credential: &'a MembershipCredential,
+    pending: &'a PendingRecordingSnapshot,
+    challenge: CurrentMemberPayloadChallenge,
+    deadline: std::time::Instant,
+    signature: [u8; 64],
+}
+
+#[allow(dead_code)]
+pub(in crate::durable_host) struct VerifiedRecordingAcceptance<'a> {
+    generation: &'a PendingRecordingSnapshot,
+}
+
+#[allow(dead_code)]
+impl<'a> VerifiedRecordingAcceptance<'a> {
+    pub(in crate::durable_host) fn generation(&self) -> &'a PendingRecordingSnapshot {
+        self.generation
+    }
+}
+
+#[allow(dead_code)]
+impl<'a> SignedPendingRecording<'a> {
+    pub(in crate::durable_host) fn signature(&self) -> &[u8; 64] {
+        &self.signature
+    }
+
+    pub(in crate::durable_host) fn verify_acceptance(
+        self,
+        actual: &HostAdvertisement,
+        play: &conduit_core::ActivePlayId,
+        signature: &[u8],
+    ) -> Result<VerifiedRecordingAcceptance<'a>, String> {
+        let installation = super::super::read_installation(&self.state.join("installation.json"))?;
+        let current = super::super::load_joined_credential(self.state, &installation)?;
+        validate_member_scope(self.state, &current)?;
+        if &current != self.credential
+            || actual.protocol_version != conduit_core::PROTOCOL_VERSION
+            || actual.host_id != self.challenge.member.host_id
+            || actual.boot_id != self.challenge.member.boot_id
+            || actual.offer_generation != self.challenge.member.offer_generation
+            || std::time::Instant::now() >= self.deadline
+        {
+            return Err(
+                "recording acceptance no longer matches the current producer attempt".into(),
+            );
+        }
+        let owner = super::super::owner_pin::selected_owner(self.state)?;
+        conduit_body::verify_current_member_payload_acceptance(
+            &self.challenge,
+            &owner,
+            self.pending.content().as_bytes(),
+            play,
+            signature,
+        )
+        .map_err(|e| format!("recording acceptance: {e:?}"))?;
+        if std::time::Instant::now() >= self.deadline {
+            return Err("producer recording acceptance expired during verification".into());
+        }
+        Ok(VerifiedRecordingAcceptance {
+            generation: self.pending,
+        })
+    }
+}
+
 /// Sign only the bytes retained in `pending`, never caller-supplied bytes. This
 /// is authentication, not a Line, a storage grant, a commit or an ACK. The
 /// selected context must come from the producer's own active Plan/Play custody.
 #[allow(dead_code, clippy::too_many_arguments)] // Staged until the installed producer owns the call.
-pub(in crate::durable_host) fn sign_pending_recording(
-    state: &Path,
-    credential: &MembershipCredential,
+pub(in crate::durable_host) fn sign_pending_recording<'a>(
+    state: &'a Path,
+    credential: &'a MembershipCredential,
     actual: &HostAdvertisement,
     context: RecordingContext<'_>,
-    pending: &PendingRecordingSnapshot,
+    pending: &'a PendingRecordingSnapshot,
     challenge: &CurrentMemberPayloadChallenge,
     owner_signature: &[u8],
     producer_challenge: PendingProducerChallenge,
-) -> Result<[u8; 64], String> {
+) -> Result<SignedPendingRecording<'a>, String> {
     let installation = super::super::read_installation(&state.join("installation.json"))?;
     if super::super::load_joined_credential(state, &installation)? != *credential {
         return Err("recording credential differs from installed membership".into());
@@ -102,7 +170,14 @@ pub(in crate::durable_host) fn sign_pending_recording(
     if std::time::Instant::now() >= producer_challenge.deadline {
         return Err("producer recording challenge expired before signing".into());
     }
-    Ok(key.sign(&digest))
+    Ok(SignedPendingRecording {
+        state,
+        credential,
+        pending,
+        challenge: challenge.clone(),
+        deadline: producer_challenge.deadline,
+        signature: key.sign(&digest),
+    })
 }
 
 #[cfg(test)]
