@@ -299,7 +299,7 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                 assert_eq!(sequence, snapshot.sequence);
                 if let Some(ticks) = started {
                     line.clear();
-                    writeln!(line,"{{"schema":"conduit.appliance-pico@1","phase":"retained-acquisition","boot":"{boot}","sequence":{sequence},"pulse_request":{},"acquired_ms":{ticks}}}", request.0).unwrap();
+                    writeln!(line, r#"{{"schema":"conduit.appliance-pico@1","phase":"retained-acquisition","boot":"{boot}","sequence":{sequence},"pulse_request":{},"acquired_ms":{ticks}}}"#, request.0).unwrap();
                     let _ = link.write_text(&line).await;
                 }
 
