@@ -323,12 +323,17 @@ pub(super) fn check_tcp_ticket_custody(
     cord.send(&mut active, None).unwrap();
     peer.join().unwrap();
     drop(cord);
+    assert!(sink_host
+        .release_committed_member_fragments(&mut active)
+        .is_err());
+    assert_eq!(active.len(), 1);
     source_host
-        .release_remote_fragment(active.pop().unwrap())
+        .release_committed_member_fragments(&mut active)
         .unwrap();
     sink_host
-        .release_remote_fragment(sink_active.pop().unwrap())
+        .release_committed_member_fragments(&mut sink_active)
         .unwrap();
+    assert!(active.is_empty() && sink_active.is_empty());
 }
 
 fn test_tcp_policy() -> conduit_protected_line::ProtectedSessionPolicy {

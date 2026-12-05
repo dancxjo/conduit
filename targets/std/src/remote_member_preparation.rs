@@ -42,7 +42,7 @@ pub struct PreparedMemberFragments {
 #[must_use = "the original Host must release the committed fragments"]
 pub struct CommittedMemberFragments {
     fragments: Vec<AdmittedRemoteFragment>,
-    _memory: Option<ImageMemoryLease>,
+    memory: Option<ImageMemoryLease>,
     tcp_cords: Option<tcp::MemberTcpCords>,
 }
 
@@ -214,7 +214,7 @@ impl StdHost {
         }
         Ok(CommittedMemberFragments {
             fragments: std::mem::take(&mut ticket.fragments),
-            _memory: ticket.memory.clone(),
+            memory: ticket.memory.clone(),
             tcp_cords: ticket.tcp_cords.take(),
         })
     }
@@ -224,14 +224,27 @@ impl StdHost {
         ticket: &mut PreparedMemberFragments,
     ) -> Result<(), String> {
         self.require_member_fragment_owner(ticket)?;
+        release_retained_fragments(self, &mut ticket.fragments)?;
         ticket.tcp_cords.take();
-        let mut first_error = None;
-        while let Some(fragment) = ticket.fragments.pop() {
-            if let Err(error) = self.release_remote_fragment(fragment) {
-                first_error.get_or_insert(error);
-            }
+        Ok(())
+    }
+
+    pub fn release_committed_member_fragments(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<(), String> {
+        if committed.fragments.iter().any(|fragment| {
+            fragment.identity().host_id != self.advertisement.host_id
+                || fragment.identity().boot_id != self.advertisement.boot_id
+        }) {
+            return Err("committed member fragments belong to a different Host incarnation".into());
         }
-        first_error.map_or(Ok(()), Err)
+        if let Some(memory) = &committed.memory {
+            self.kernel_resources.require_input_memory_owner(memory)?;
+        }
+        release_retained_fragments(self, &mut committed.fragments)?;
+        committed.tcp_cords.take();
+        Ok(())
     }
 
     fn require_member_fragment_owner(
@@ -247,6 +260,20 @@ impl StdHost {
                 "member fragment preparation belongs to a different Host incarnation".into(),
             );
         }
+        if let Some(memory) = &ticket.memory {
+            self.kernel_resources.require_input_memory_owner(memory)?;
+        }
         Ok(())
     }
+}
+
+fn release_retained_fragments(
+    host: &mut StdHost,
+    fragments: &mut Vec<AdmittedRemoteFragment>,
+) -> Result<(), String> {
+    while let Some(fragment) = fragments.last_mut() {
+        host.release_retained_remote_fragment(fragment)?;
+        fragments.pop();
+    }
+    Ok(())
 }

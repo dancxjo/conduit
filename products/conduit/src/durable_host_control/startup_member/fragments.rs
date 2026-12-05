@@ -160,10 +160,7 @@ impl MemberRun {
         for fragment in active.iter_mut() {
             fragment.runtime_mut().cancel()?;
         }
-        while let Some(fragment) = active.pop() {
-            host.release_remote_fragment(fragment)?;
-        }
-        Ok(())
+        host.release_committed_member_fragments(active)
     }
 
     pub(super) fn abort_fragments(

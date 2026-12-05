@@ -325,10 +325,19 @@ impl StdHost {
         &mut self,
         mut fragment: AdmittedRemoteFragment,
     ) -> Result<(), String> {
+        self.release_retained_remote_fragment(&mut fragment)
+    }
+
+    pub(crate) fn release_retained_remote_fragment(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+    ) -> Result<(), String> {
         let reservation = fragment
             .reservation
-            .take()
+            .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
-        self.kernel_resources.release(reservation)
+        self.kernel_resources.release_borrowed(reservation)?;
+        fragment.reservation.take();
+        Ok(())
     }
 }
