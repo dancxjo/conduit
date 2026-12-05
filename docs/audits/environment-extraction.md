@@ -746,6 +746,15 @@ from sealed software inputs. Installed Recorder acknowledgment, physical
 acquisition and release acceptance remain open. Raw receipts and their
 checksums are retained outside Git.
 
+The Recorder recovery fixture also reopens the Owner with the same private
+signing key and a fresh Boot. The producer returns to current membership and
+explicitly selects the refreshed Owner contact before authenticating a new
+session. The Owner replays the exact acceptance already persisted for the
+original Recorder Play. A separate producer process reads the resulting
+retirement. This fixture covers a previously retained acceptance and the
+authenticated member state transitions. The installed TLS route and recovery
+after a commit that precedes acceptance persistence still require proof.
+
 The recorder commit-to-authenticated-acceptance/retirement and recovery vertical,
 physical producer custody/wiring, compiler/MCU stack integration and retirement
 of legacy consumers remain separate unfinished acceptance. None of these
