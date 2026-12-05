@@ -355,3 +355,75 @@ fn malformed_primitive_leaf_cannot_replace_a_committed_observation() {
     });
     assert_eq!((memory.allocations, memory.reallocations), (0, 0));
 }
+
+#[cfg(feature = "recording")]
+#[test]
+fn acquired_publication_records_its_measured_time_and_exact_quantities() {
+    use conduit_dht11_observation::{
+        recording::{
+            PreparedRecordingReader, PreparedRecordingSnapshot, RecordingContext,
+            RecordingDisposition,
+        },
+        ObservationContract,
+    };
+    let host = "recording-host".into();
+    let boot = "recording-boot".into();
+    let plan = "recording-plan".into();
+    let play = "recording-play".into();
+    let context = || RecordingContext {
+        host: &host,
+        boot: &boot,
+        plan: &plan,
+        play: &play,
+    };
+    let contract = ObservationContract::prepare().unwrap();
+    let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap();
+    let reference = c::BoundedResourceRef {
+        identity: c::ResourceSemanticIdentity::from_digest([3; 32]),
+        content_profile: "text/json-utf8@1".into(),
+        access_class: "resource/snapshot@1".into(),
+        extent: c::ResourceExtent {
+            bytes: extent as u64,
+            items: Some(1),
+        },
+        lifetime: c::ResourceLifetime {
+            version: c::ResourceVersionIdentity::from_digest([4; 32]),
+            expires_at: None,
+        },
+    };
+    let mut recording =
+        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+    let channel = PublicationContract::prepare(Channel::Reading).unwrap();
+    let content = value(channel.value_type()).canonical_bytes().unwrap();
+    let mut back = PublicationBack::prepare(&channel, 1, PublicationSequence::prepare(1)).unwrap();
+    assert_eq!(
+        step(&mut back, &content, content.len() as u32, 8).0,
+        StepOutcome::Progress
+    );
+    commit(&mut back);
+    let mut scratch = [0; 4096];
+    let (result, memory) = allocation_probe::observe(|| {
+        back.snapshot()
+            .unwrap()
+            .append_acquired(137, &mut recording, &mut scratch)
+    });
+    result.unwrap();
+    assert_eq!(memory.allocations, 0);
+    let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
+    reader.read(recording.seal().unwrap()).unwrap();
+    let recorded = reader.sample(0).unwrap();
+    assert_eq!((recorded.sequence, recorded.sampled_at_boot_ms), (1, 137));
+    assert_eq!(recorded.disposition, RecordingDisposition::Available);
+    let observation =
+        c::validate_canonical_structured_value(recorded.observation.unwrap()).unwrap();
+    let temperature = observation.record_field("temperature").unwrap().unwrap();
+    let humidity = observation.record_field("humidity").unwrap().unwrap();
+    assert_eq!(
+        c::Quantity::decode(&temperature.value_node()[5..]).unwrap(),
+        c::Quantity::new(20, c::Unit::Celsius)
+    );
+    assert_eq!(
+        c::Quantity::decode(&humidity.value_node()[5..]).unwrap(),
+        c::Quantity::new(50, c::Unit::Percent)
+    );
+}
