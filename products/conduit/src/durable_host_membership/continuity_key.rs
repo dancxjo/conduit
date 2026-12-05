@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+#[path = "continuity_key/owner.rs"]
+pub(in crate::durable_host) mod owner;
 #[path = "continuity_key/recording.rs"]
 pub(super) mod recording;
 
@@ -337,6 +340,10 @@ fn require_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 fn read(path: &Path) -> Result<RetainedKey, String> {
+    read_private_record(path)
+}
+
+fn read_private_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let metadata =
         fs::symlink_metadata(path).map_err(|_| "inspect private continuity record failed")?;
     if !metadata.file_type().is_file() || metadata.len() == 0 || metadata.len() > MAX_BYTES {

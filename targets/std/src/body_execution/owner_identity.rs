@@ -44,6 +44,23 @@ impl StdHost {
     /// this value and returns its existing peer on subsequent setup requests.
     /// Resume and challenge signing never call this constructor.
     pub fn prepare_startup_owner_identity(&self) -> Result<StartupOwnerIdentity, String> {
+        let mut entropy = [0; 32];
+        if getrandom::fill(&mut entropy).is_err() {
+            entropy.fill(0);
+            return Err("owner identity randomness unavailable".into());
+        }
+        let key = SpawnInvitationSecret::from_csprng_bytes(entropy)
+            .map_err(|_| "owner identity randomness invalid");
+        entropy.fill(0);
+        self.prepare_startup_owner_identity_with_key(key?)
+    }
+
+    /// Explicitly bind retained local signing custody to this Host's current
+    /// Boot. The supplied key grants no independent membership or authority.
+    pub fn prepare_startup_owner_identity_with_key(
+        &self,
+        key: SpawnInvitationSecret,
+    ) -> Result<StartupOwnerIdentity, String> {
         self.kernel_resources.require_owner_identity_preparation()?;
         let host = &self.advertisement;
         if !bounded_id(host.host_id.as_str())
@@ -64,14 +81,6 @@ impl StdHost {
         } else {
             None
         };
-        let mut entropy = [0; 32];
-        if getrandom::fill(&mut entropy).is_err() {
-            entropy.fill(0);
-            return Err("owner identity randomness unavailable".into());
-        }
-        let key = SpawnInvitationSecret::from_csprng_bytes(entropy)
-            .map_err(|_| "owner identity randomness invalid")?;
-        entropy.fill(0);
         let peer = FederationPeer {
             host_id: host.host_id.clone(),
             boot_id: host.boot_id.clone(),

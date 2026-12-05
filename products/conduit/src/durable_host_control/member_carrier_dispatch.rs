@@ -5,13 +5,20 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
     match request {
         Request::BodyMemberCarrierReceiver { protocol, .. } if protocol == PROTOCOL => {
             match &mut runtime.host {
-                HostSource::Body { owner, .. } => owner
-                    .prepare_current_member_carrier_receiver()
-                    .map(|peer| Response::BodyMemberCarrierReceiver {
+                HostSource::Body { owner, root, .. } => {
+                    #[cfg(unix)]
+                    let peer = owner.prepare_installed_member_carrier_receiver(root);
+                    #[cfg(not(unix))]
+                    let peer = {
+                        let _ = root;
+                        owner.prepare_current_member_carrier_receiver()
+                    };
+                    peer.map(|peer| Response::BodyMemberCarrierReceiver {
                         protocol: PROTOCOL,
                         peer,
                     })
-                    .unwrap_or_else(|code| refused(&code)),
+                    .unwrap_or_else(|code| refused(&code))
+                }
                 _ => refused("installed Host does not own original Body identity"),
             }
         }
