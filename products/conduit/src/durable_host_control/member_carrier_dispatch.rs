@@ -97,6 +97,24 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
                 .unwrap_or_else(|code| refused(&code)),
             _ => refused("recording requires the live installed Owner"),
         },
+        #[cfg(target_os = "linux")]
+        Request::MemberRecordingRecover {
+            protocol,
+            session,
+            payload,
+            signature,
+            ..
+        } if protocol == PROTOCOL => match &runtime.host {
+            HostSource::Body { owner, root, .. } => owner
+                .recover_member_recording_acceptance(root, &session, payload.as_bytes(), &signature)
+                .map(|(play, signature)| Response::MemberRecordingAccepted {
+                    protocol: PROTOCOL,
+                    play,
+                    signature: signature.to_vec(),
+                })
+                .unwrap_or_else(|code| refused(&code)),
+            _ => refused("recording recovery requires the live installed Owner"),
+        },
         Request::BodyMemberCarrierRetire {
             protocol, session, ..
         } if protocol == PROTOCOL => runtime

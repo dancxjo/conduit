@@ -188,7 +188,6 @@ impl Owner {
     /// member. This does not re-publish, refresh the original attempt, or
     /// sign another acceptance.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // The joined recovery frame is being connected.
     pub(crate) fn recover_member_recording_acceptance(
         &self,
         root: &std::path::Path,

@@ -139,7 +139,8 @@ fn clear_token(request: &mut Request) {
         #[cfg(target_os = "linux")]
         Request::Notebook { token, .. }
         | Request::MemberRecordingBegin { token, .. }
-        | Request::MemberRecordingPublish { token, .. } => token.fill(0),
+        | Request::MemberRecordingPublish { token, .. }
+        | Request::MemberRecordingRecover { token, .. } => token.fill(0),
         Request::BodyInspect { token, .. }
         | Request::BodyInvite { token, .. }
         | Request::BodyPrepareInvitationRoute { token, .. }

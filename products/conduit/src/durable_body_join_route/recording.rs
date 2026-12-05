@@ -20,6 +20,11 @@ enum RecordingRequest {
         payload: String,
         signature: Vec<u8>,
     },
+    RecordingRecover {
+        schema: String,
+        payload: String,
+        signature: Vec<u8>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -44,12 +49,40 @@ pub(super) fn serve_if_requested(
     expiry: u64,
     bytes: &[u8],
 ) -> Result<bool, String> {
-    let Ok(RecordingRequest::RecordingBegin {
-        schema,
-        producer_nonce,
-    }) = serde_json::from_slice(bytes)
-    else {
+    if bytes.len() > MAXIMUM_PUBLISH_FRAME {
         return Ok(false);
+    }
+    let (schema, producer_nonce) = match serde_json::from_slice(bytes) {
+        Ok(RecordingRequest::RecordingBegin {
+            schema,
+            producer_nonce,
+        }) => (schema, producer_nonce),
+        Ok(RecordingRequest::RecordingRecover {
+            schema,
+            payload,
+            signature,
+        }) => {
+            check_payload(&schema, &payload, &signature)?;
+            if expiry <= current_time_millis()? {
+                return Err("recording recovery carrier expired".into());
+            }
+            let (play, signature) = crate::durable_host_control::recover_recording(
+                state,
+                session.clone(),
+                payload,
+                signature,
+            )?;
+            send(
+                line,
+                &RecordingResponse::RecordingAccepted {
+                    schema: SCHEMA.into(),
+                    play,
+                    signature: signature.to_vec(),
+                },
+            )?;
+            return Ok(true);
+        }
+        _ => return Ok(false),
     };
     if schema != SCHEMA {
         return Err("recording request schema differs".into());
@@ -83,12 +116,7 @@ pub(super) fn serve_if_requested(
     else {
         return Err("expected exact recording publication".into());
     };
-    if schema != SCHEMA
-        || signature.len() != 64
-        || payload.len() > conduit_dht11_observation::recording::MAXIMUM_CHUNK_BYTES
-    {
-        return Err("recording publication violates the carrier bounds".into());
-    }
+    check_payload(&schema, &payload, &signature)?;
     let remaining = expiry.saturating_sub(current_time_millis()?).min(5_000);
     if remaining == 0 {
         return Err("recording carrier expired before commit".into());
@@ -109,6 +137,16 @@ pub(super) fn serve_if_requested(
         },
     )?;
     Ok(true)
+}
+
+fn check_payload(schema: &str, payload: &str, signature: &[u8]) -> Result<(), String> {
+    if schema != SCHEMA
+        || signature.len() != 64
+        || payload.len() > conduit_dht11_observation::recording::MAXIMUM_CHUNK_BYTES
+    {
+        return Err("recording publication violates the carrier bounds".into());
+    }
+    Ok(())
 }
 
 /// Send the exact locally selected producer generation. Loss leaves the

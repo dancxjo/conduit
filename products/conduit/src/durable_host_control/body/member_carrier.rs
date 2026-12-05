@@ -193,3 +193,35 @@ pub(crate) fn publish_recording(
         _ => Err("wrong recording acceptance response".into()),
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn recover_recording(
+    state: &Path,
+    session: LinkBindingId,
+    payload: String,
+    signature: Vec<u8>,
+) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+    match call(
+        state,
+        Request::MemberRecordingRecover {
+            protocol: PROTOCOL,
+            token: token(state)?,
+            session,
+            payload,
+            signature,
+        },
+    )? {
+        Response::MemberRecordingAccepted {
+            protocol: PROTOCOL,
+            play,
+            signature,
+        } => Ok((
+            play,
+            signature
+                .try_into()
+                .map_err(|_| "recording acceptance signature size")?,
+        )),
+        Response::Refused { code, .. } => Err(code),
+        _ => Err("wrong recording recovery response".into()),
+    }
+}

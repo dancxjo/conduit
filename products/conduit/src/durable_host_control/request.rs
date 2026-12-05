@@ -168,6 +168,14 @@ pub(super) enum Request {
         signature: Vec<u8>,
         maximum_millis: u64,
     },
+    #[cfg(target_os = "linux")]
+    MemberRecordingRecover {
+        protocol: u16,
+        token: Vec<u8>,
+        session: conduit_core::LinkBindingId,
+        payload: String,
+        signature: Vec<u8>,
+    },
     BodyMemberCarrierRetire {
         protocol: u16,
         token: Vec<u8>,
@@ -401,7 +409,9 @@ impl Request {
         #[cfg(target_os = "linux")]
         if matches!(
             self,
-            Request::MemberRecordingBegin { .. } | Request::MemberRecordingPublish { .. }
+            Request::MemberRecordingBegin { .. }
+                | Request::MemberRecordingPublish { .. }
+                | Request::MemberRecordingRecover { .. }
         ) {
             return true;
         }
@@ -418,7 +428,8 @@ impl Request {
         match self {
             #[cfg(target_os = "linux")]
             Request::MemberRecordingBegin { token, .. }
-            | Request::MemberRecordingPublish { token, .. } => token,
+            | Request::MemberRecordingPublish { token, .. }
+            | Request::MemberRecordingRecover { token, .. } => token,
 
             #[cfg(target_os = "linux")]
             Request::Notebook { token, .. } => token,

@@ -12,7 +12,7 @@ mod member_carrier;
 #[cfg(unix)]
 pub(crate) use member_carrier::{begin_carrier, complete_carrier, retire_carrier};
 #[cfg(target_os = "linux")]
-pub(crate) use member_carrier::{begin_recording, publish_recording};
+pub(crate) use member_carrier::{begin_recording, publish_recording, recover_recording};
 #[path = "body/member_leave.rs"]
 mod member_leave;
 #[path = "body/member_return.rs"]
