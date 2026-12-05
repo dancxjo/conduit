@@ -194,16 +194,22 @@ impl Owner {
                         .receipt
                         .fragments
                         .iter()
-                        .find(|receipt| receipt.fragment_id == fragment.fragment_id)
+                        .find(|receipt| {
+                            receipt.fragment_id == fragment.fragment_id
+                                && receipt.play.plan_id == fragment.plan_id
+                        })
                         .ok_or("member receipt omitted the exact Cord endpoint")?;
-                    if exact.replace((slot, &receipt.play)).is_some() {
+                    if exact.replace(receipt).is_some() {
                         return Err("member Cord endpoint appears more than once".into());
                     }
                 }
             }
             exact.ok_or_else(|| "member Cord endpoint is absent".to_string())
         };
-        conduit_std_host::remote_cord_sessions::member::PreparedMemberCord::prepare(
+        conduit_std_host::remote_cord_sessions::member::PreparedMemberCord::prepare_from_receipts(
+            &proposal.wake,
+            &proposal.plan,
+            &cohort.play,
             local(RemoteCordDirection::Egress)?,
             local(RemoteCordDirection::Ingress)?,
             connection,
