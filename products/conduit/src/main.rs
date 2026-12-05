@@ -324,8 +324,8 @@ fn main() {
             command: Some(cli::BodyCommand::Start { state_dir, maximum_millis, todo_new_list, startup_member, renewals, authorize_startup_chime }),
         }) => durable_host_control::start_owned_body(&state_dir, maximum_millis, todo_new_list, startup_member.as_deref(), renewals, authorize_startup_chime),
         Some(cli::Command::Body {
-            command: Some(cli::BodyCommand::Lull { state_dir }),
-        }) => durable_host_control::lull_owned_body(&state_dir),
+            command: Some(cli::BodyCommand::Lull { state_dir, reserve_next_play }),
+        }) => durable_host_control::lull_owned_body(&state_dir, reserve_next_play),
         Some(cli::Command::Body {
             command: Some(cli::BodyCommand::Terminal { state_dir, owner_show, invitation, authorize_join }),
         }) => {
