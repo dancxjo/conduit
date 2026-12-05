@@ -212,6 +212,9 @@ export function presentHomeShow(bridge, play, source, root, paintWallpaper, requ
       || !Number.isSafeInteger(effect.face_revision)) {
     throw new Error("Home Show differs from this Body Play or its selected Mask placement");
   }
+  root.setAttribute("role", "group");
+  root.setAttribute("aria-label", "Ambient Home");
+  root.setAttribute("aria-live", "off");
   manifestAmbientHome(root, source, paintWallpaper);
   const button = root.querySelector(":scope > [data-home-inspection]") ?? bindInspection(root);
   button.textContent = inspection ? "Return to Home" : "Inspect Home";

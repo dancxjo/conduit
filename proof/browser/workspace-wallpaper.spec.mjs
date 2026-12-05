@@ -216,6 +216,8 @@ test("Ambient Home paints admitted pixels and keeps the photo credit with the cl
     await expect(home).toHaveAttribute("data-home-context", "room");
     await expect(home).not.toHaveAttribute("data-show-id", managementShow);
     const overview = await home.getAttribute("data-show-id");
+    await expect(room.getByRole("group", { name: "Ambient Home", exact: true })).toBeVisible();
+    await expect(home).toHaveAttribute("aria-live", "off");
     await expect(home.locator("figcaption")).toContainText("Fixture photographer");
     await expect(home.locator("figcaption details")).toBeHidden();
     await expect(home.locator("[data-ambient-home-clock] time")).toBeVisible();
