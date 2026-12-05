@@ -48,13 +48,7 @@ pub(super) fn prepare_operations_with_native(
         || play.plan_id != fragment.plan_id
         || play.host_id != fragment.host_id
         || play.boot_id != fragment.boot_id
-        || *play
-            != conduit_core::bind_active_play(
-                &fragment.plan_id,
-                &fragment.host_id,
-                &fragment.boot_id,
-                play.play_sequence,
-            )
+        || !play.has_canonical_id()
     {
         return Err("operation preparation requires the exact partition Plan and Play".into());
     }
@@ -76,7 +70,8 @@ pub(super) fn prepare_operations_with_native(
     )?;
     // Kernel IDs may be offset within a combined workload. Resolve authored
     // placement identity inside this exact partition, never by the global ID.
-    let mut operations: Vec<_> = (0..MAX_NODES).map(|_| InstalledBack::inactive()).collect();
+    let mut operations = Vec::with_capacity(MAX_NODES);
+    operations.resize_with(MAX_NODES, InstalledBack::inactive);
     for node in &lowered.nodes {
         if let Some((_, input_bytes)) = native_source.filter(|(id, _)| *id == node.node) {
             operations[usize::from(node.node.0)] = InstalledBack::SelectedNativeSource(
@@ -149,11 +144,38 @@ pub(super) fn prepare_operations_with_native(
         operations[usize::from(state.node.0)] = InstalledBack::TypedState(Box::new(operation));
     }
     let drivers: [InstalledBack; MAX_NODES] = operations
-        .into_iter()
-        .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| "installed driver capacity changed".to_string())?;
     Ok(drivers)
+}
+
+/// Requested ordinary driver allocations, excluding the independently
+/// funded value store. Only Back families with measured layouts are accepted.
+#[allow(dead_code)] // Used by the selected remote IMAGE funding path in preparation.
+pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+    if !fragment.states.is_empty() || !fragment.execution_fusions.is_empty() {
+        return Err("ordinary driver backing requires unfused stateless operations".into());
+    }
+    let mut bytes = MAX_NODES * core::mem::size_of::<InstalledBack>();
+    for placement in &fragment.placements {
+        let budget = back_budget(placement)?;
+        let slots = match placement.implementation_id.as_str() {
+            conduit_std_offers::TICK_IMPLEMENTATION => budget
+                .host_requests
+                .checked_mul(2)
+                .ok_or("finite Tick driver backing overflow")?,
+            conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
+            conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            #[cfg(test)]
+            super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
+            _ => return Err("ordinary driver has no selected remote backing layout".into()),
+        };
+        bytes = slots
+            .checked_mul(core::mem::size_of::<conduit_kernel::ValueRef>())
+            .and_then(|backing| backing.checked_add(bytes))
+            .ok_or("ordinary driver backing overflow")?;
+    }
+    Ok(bytes)
 }
 
 /// Initialize an ordinary installed operation before any Play starts. This is

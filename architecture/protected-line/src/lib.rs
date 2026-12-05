@@ -33,6 +33,10 @@ const HEADER_BYTES: usize = 4 + 1 + 1 + 8 + 4;
 #[cfg(feature = "noise-session")]
 const TAG_BYTES: usize = 16;
 #[cfg(feature = "noise-session")]
+const fn framed_payload_bytes(plaintext: u32) -> usize {
+    HEADER_BYTES + plaintext as usize + TAG_BYTES
+}
+#[cfg(feature = "noise-session")]
 const MAGIC: [u8; 4] = *b"CNDP";
 #[cfg(feature = "noise-session")]
 const VERSION: u8 = 1;
@@ -87,6 +91,12 @@ pub struct SessionLimits {
 }
 
 impl SessionLimits {
+    #[cfg(feature = "noise-session")]
+    pub fn maximum_frame_bytes(self) -> Result<usize, ProtectedLineError> {
+        self.validate()?;
+        Ok(framed_payload_bytes(self.maximum_payload_bytes))
+    }
+
     pub fn validate(self) -> Result<Self, ProtectedLineError> {
         if self.maximum_payload_bytes == 0
             || self.maximum_payload_bytes > 65_519
@@ -377,7 +387,7 @@ impl ProtectedSession {
     }
 
     pub fn maximum_frame_bytes(&self) -> usize {
-        HEADER_BYTES + self.limits.maximum_payload_bytes as usize + TAG_BYTES
+        framed_payload_bytes(self.limits.maximum_payload_bytes)
     }
 
     pub fn limits(&self) -> SessionLimits {

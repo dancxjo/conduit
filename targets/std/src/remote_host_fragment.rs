@@ -15,6 +15,9 @@ use conduit_core::{
 use conduit_kernel::scheduler::{HostCallRequest, SchedulerStatus};
 use core::ops::{Deref, DerefMut};
 
+mod funded;
+mod funded_clock;
+
 pub struct AdmittedRemoteFragment {
     runtime: InstalledRemoteFragment,
     reservation: Option<KernelResourceReservation>,
@@ -23,6 +26,8 @@ pub struct AdmittedRemoteFragment {
     body_time: Option<(BodyTimeRequirement, BodyHostTimeAdmission)>,
     clock_quality: Option<BodyTimeQuality>,
     last_clock_sample: Option<conduit_core::MonotonicInstant>,
+    funded_clock: Option<funded_clock::FundedRemoteClock>,
+    _image_memory: Option<[crate::kernel_preparation::ImageMemoryLease; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +35,7 @@ pub struct AdmittedRemoteFragment {
 pub enum RemoteBodyTimeStepRefusal {
     NotQualified,
     Quality(BodyTimeQuality),
+    Readiness(BodyTimeRefusal),
     Kernel(String),
 }
 
@@ -59,6 +65,29 @@ impl AdmittedRemoteFragment {
         &mut self,
         timer: &mut T,
     ) -> Result<SchedulerStatus, RemoteBodyTimeStepRefusal> {
+        self.check_body_time(timer)?;
+        self.runtime
+            .step_body_time_admitted()
+            .map_err(RemoteBodyTimeStepRefusal::Kernel)
+    }
+
+    pub(crate) fn matches_current_host(&self, host: &conduit_core::HostAdvertisement) -> bool {
+        self.identity.host_id == host.host_id
+            && self.identity.boot_id == host.boot_id
+            && self.offer_generation == host.offer_generation
+    }
+
+    #[allow(clippy::result_large_err)]
+    pub(crate) fn check_body_time(
+        &mut self,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<(), RemoteBodyTimeStepRefusal> {
+        if let Some(clock) = &mut self.funded_clock {
+            clock
+                .advance(timer)
+                .map_err(RemoteBodyTimeStepRefusal::Readiness)?;
+            return Ok(());
+        }
         let (requirement, admission) = self
             .body_time
             .as_ref()
@@ -108,9 +137,7 @@ impl AdmittedRemoteFragment {
         if !matches!(quality, BodyTimeQuality::Ready { .. }) {
             return Err(RemoteBodyTimeStepRefusal::Quality(quality));
         }
-        self.runtime
-            .step_body_time_admitted()
-            .map_err(RemoteBodyTimeStepRefusal::Kernel)
+        Ok(())
     }
 }
 
@@ -280,6 +307,8 @@ impl StdHost {
             body_time: None,
             clock_quality: None,
             last_clock_sample: None,
+            funded_clock: None,
+            _image_memory: None,
         })
     }
 
@@ -308,10 +337,19 @@ impl StdHost {
         &mut self,
         mut fragment: AdmittedRemoteFragment,
     ) -> Result<(), String> {
+        self.release_retained_remote_fragment(&mut fragment)
+    }
+
+    pub(crate) fn release_retained_remote_fragment(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+    ) -> Result<(), String> {
         let reservation = fragment
             .reservation
-            .take()
+            .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
-        self.kernel_resources.release(reservation)
+        self.kernel_resources.release_borrowed(reservation)?;
+        fragment.reservation.take();
+        Ok(())
     }
 }

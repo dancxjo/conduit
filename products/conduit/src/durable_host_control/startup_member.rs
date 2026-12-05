@@ -1,96 +1,11 @@
 //! Authenticated control of one complete, already prepared member Body kernel.
 //! A lost carrier leaves this actor's exact ticket retained; it never releases it.
 use super::*;
-use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, MembershipCredential, Wake};
+use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, Wake};
 use conduit_std_host::body_execution::{
-    CommittedBodyStartup, DelegatedBodyPreparationReceipt, DelegatedBodyProgress,
-    DelegatedBodyRequest, DelegatedBodyTerminalReceipt, PreparedDelegatedBody,
+    CommittedBodyStartup, DelegatedBodyProgress, DelegatedBodyRequest, PreparedDelegatedBody,
     StartupOwnerChallenge,
 };
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Session {
-    pub(crate) id: [u8; 32],
-    pub(crate) member: MembershipCredential,
-    pub(crate) owner: conduit_body::FederationPeer,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "operation", deny_unknown_fields)]
-pub(crate) enum Command {
-    BeginResume {
-        session: Box<Session>,
-        challenge: Box<StartupOwnerChallenge>,
-    },
-    Resume {
-        session_id: [u8; 32],
-        challenge: Box<StartupOwnerChallenge>,
-        owner_signature: Signature,
-    },
-    Prepare {
-        session_id: [u8; 32],
-        wake: Box<Wake>,
-        plan: Box<BodyPlan>,
-        global_play: BodyPlayIdentity,
-    },
-    Commit {
-        session_id: [u8; 32],
-        preparation_id: String,
-        biography: Box<BodyBiographyEvidence>,
-    },
-    Poll {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Cancel {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Release {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-pub(crate) enum Progress {
-    Prepared,
-    Running,
-    Terminal,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "outcome", deny_unknown_fields)]
-pub(crate) enum Reply {
-    Challenge {
-        session_id: [u8; 32],
-        challenge: Box<StartupOwnerChallenge>,
-        member_signature: Signature,
-    },
-    Resumed {
-        session_id: [u8; 32],
-        member_offer_digest: [u8; 32],
-    },
-    Prepared {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-    },
-    Committed {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-    },
-    Progress {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-        progress: Progress,
-        terminal: Option<Box<DelegatedBodyTerminalReceipt>>,
-    },
-    Released {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Refused {
-        code: String,
-    },
-}
 
 enum Authentication {
     Pending {
@@ -102,8 +17,18 @@ enum Authentication {
 }
 
 mod authentication;
+mod fragment_run;
+mod fragments;
 pub(crate) mod preflight;
+mod protocol;
+#[cfg(unix)]
+mod selected_clock;
+#[cfg(unix)]
+mod selected_tcp;
 mod signature;
+pub(crate) use protocol::{
+    Command, FragmentCordRequest, FragmentRunProgress, Progress, Reply, Session,
+};
 pub(crate) use signature::Signature;
 
 pub(super) struct MemberRun {
@@ -111,17 +36,50 @@ pub(super) struct MemberRun {
     session: Session,
     scope: Option<(Box<Wake>, Box<BodyPlan>, BodyPlayIdentity)>,
     prepared: Option<PreparedDelegatedBody>,
+    fragments: Option<conduit_std_host::PreparedMemberFragments>,
+    active_fragments: Option<conduit_std_host::CommittedMemberFragments>,
     control: conduit_std_host::RunControl,
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
     remaining_frames: u32,
+    #[cfg(unix)]
+    armed_tcp: Option<selected_tcp::ArmedListener>,
+}
+
+impl MemberRun {
+    fn has_preparation(&self) -> bool {
+        self.prepared.is_some()
+            || self.fragments.is_some()
+            || self.scope.is_some()
+            || self.active_fragments.is_some()
+    }
+
+    fn committed_startup(
+        &self,
+        biography: &BodyBiographyEvidence,
+    ) -> Result<CommittedBodyStartup, String> {
+        let (wake, plan, play) = self.scope.as_ref().ok_or("startup scope is absent")?;
+        if biography.body_id != self.session.member.body_id
+            || biography.membership.parts.iter().all(|part| {
+                part.current.as_ref().is_none_or(|host| {
+                    host.host_id != self.session.owner.host_id
+                        || host.boot_id != self.session.owner.boot_id
+                        || host.offer_generation != self.session.owner.offer_generation
+                })
+            })
+            || plan.validate_for(wake).is_err()
+        {
+            return Err("startup commit lost its original owner or Body scope".into());
+        }
+        CommittedBodyStartup::from_retained(biography, plan, play)
+    }
 }
 
 impl DurableHostRuntime {
     pub(super) fn startup_member_custody_retained(&self) -> bool {
         self.startup_member
             .as_ref()
-            .is_some_and(|run| run.prepared.is_some() || run.scope.is_some())
+            .is_some_and(MemberRun::has_preparation)
     }
     pub(super) fn discard_startup_handshake(&mut self) {
         if !self.startup_member_custody_retained() {
@@ -145,7 +103,17 @@ impl DurableHostRuntime {
             .as_mut()
             .ok_or("startup session is absent")?;
         let (session_id, preparation_id) = match &command {
-            Command::Prepare { session_id, .. } => (*session_id, None),
+            Command::Prepare { session_id, .. }
+            | Command::PrepareFragments { session_id, .. }
+            | Command::ArmFragmentCord { session_id, .. }
+            | Command::PrepareFragmentCord { session_id, .. }
+            | Command::ConfirmFragmentCords { session_id, .. }
+            | Command::CommitFragments { session_id, .. }
+            | Command::AdvanceFragmentCords { session_id, .. }
+            | Command::DriveFragments { session_id, .. }
+            | Command::ReleaseCompletedFragments { session_id, .. }
+            | Command::CancelFragments { session_id, .. }
+            | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
                 session_id,
                 preparation_id,
@@ -182,14 +150,106 @@ impl DurableHostRuntime {
             .remaining_frames
             .checked_sub(1)
             .ok_or("startup authenticated frame budget exhausted")?;
+        let arm_cord = matches!(&command, Command::ArmFragmentCord { .. });
         match command {
+            Command::PrepareFragments {
+                wake,
+                plan,
+                global_play,
+                ..
+            } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
+            }
+            Command::ArmFragmentCord { cord, .. } | Command::PrepareFragmentCord { cord, .. } => {
+                #[cfg(unix)]
+                {
+                    let root = self
+                        .birth_root
+                        .as_deref()
+                        .ok_or("member service has no installed state")?;
+                    current.prepare_selected_tcp_cord(&self.host, root, &cord, arm_cord)?;
+                    if arm_cord {
+                        Ok(Reply::FragmentCordArmed { cord })
+                    } else {
+                        Ok(Reply::FragmentCordPrepared { cord })
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (cord, arm_cord);
+                    Err(
+                        "installed protected TCP Cord preparation is unsupported on this Host"
+                            .into(),
+                    )
+                }
+            }
+            Command::ConfirmFragmentCords { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.confirm_fragment_cords(&self.host, root, receipt)
+            }
+            Command::CommitFragments {
+                receipt, biography, ..
+            } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.commit_fragments(&self.host, root, receipt, &biography)
+            }
+            Command::AdvanceFragmentCords { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.advance_fragment_cords(&self.host, root, receipt)
+            }
+            Command::DriveFragments { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.drive_fragments(&mut self.host, root, receipt)
+            }
+            Command::ReleaseCompletedFragments { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.release_completed_fragments(&mut self.host, root, &receipt)?;
+                self.startup_member = None;
+                Ok(Reply::CompletedFragmentsReleased { receipt })
+            }
+            Command::CancelFragments { receipt, .. } => {
+                current.cancel_fragments(&mut self.host, &receipt)?;
+                self.startup_member = None;
+                Ok(Reply::FragmentsCancelled { receipt })
+            }
+            Command::AbortFragments { global_play, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.abort_fragments(&mut self.host, root, &global_play)?;
+                self.startup_member = None;
+                Ok(Reply::FragmentsAborted {
+                    session_id,
+                    global_play,
+                })
+            }
             Command::Prepare {
                 wake,
                 plan,
                 global_play,
                 ..
             } => {
-                if current.prepared.is_some() || current.scope.is_some() {
+                if current.has_preparation() {
                     return Err("startup preparation is single attempt".into());
                 }
                 let Authentication::Authenticated(authenticated) = &current.authentication else {
@@ -245,20 +305,7 @@ impl DurableHostRuntime {
                 })
             }
             Command::Commit { biography, .. } => {
-                let (wake, plan, play) = current.scope.as_ref().ok_or("startup scope is absent")?;
-                if biography.body_id != current.session.member.body_id
-                    || biography.membership.parts.iter().all(|part| {
-                        part.current.as_ref().is_none_or(|host| {
-                            host.host_id != current.session.owner.host_id
-                                || host.boot_id != current.session.owner.boot_id
-                                || host.offer_generation != current.session.owner.offer_generation
-                        })
-                    })
-                    || plan.validate_for(wake).is_err()
-                {
-                    return Err("startup commit lost its original owner or Body scope".into());
-                }
-                let committed = CommittedBodyStartup::from_retained(&biography, plan, play)?;
+                let committed = current.committed_startup(&biography)?;
                 let prepared = current
                     .prepared
                     .as_mut()

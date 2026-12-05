@@ -8,7 +8,7 @@ use conduit_std_host::{
         StartupMemberControlWorkspace, StartupOwnerChallenge,
     },
     secure_websocket::SecureWebSocketClientLine,
-    RunControl, RunControlRequestId,
+    MemberFragmentPreparationReceipt, RunControl, RunControlRequestId,
 };
 use serde::Serialize;
 use sha2::Digest;
@@ -18,6 +18,8 @@ use std::{
 };
 #[path = "carrier/codec.rs"]
 mod codec;
+#[path = "carrier/fragments.rs"]
+mod fragments;
 
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,

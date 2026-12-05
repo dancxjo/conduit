@@ -13,9 +13,15 @@ use conduit_protected_line::{
     ProtectedSession, ProtectedSessionPolicy, Role, SessionBinding, SessionDisposition,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
+use std::{
+    borrow::BorrowMut,
+    io::{Read, Write},
+};
+
+#[path = "body_clock_line/carrier.rs"]
+mod carrier;
 
 use crate::TimerAdapter;
 
@@ -34,6 +40,8 @@ pub enum BodyClockLineRefusal {
     Unexpected,
     Stale,
     Io(std::io::ErrorKind),
+    Carrier(CarrierFailure),
+    FragmentTime(Box<conduit_body::BodyPlanTimeRefusal>),
     Entropy,
 }
 
@@ -46,7 +54,7 @@ pub fn establish_body_clock_tcp_session(
 ) -> Result<ProtectedSession, BodyClockLineRefusal> {
     let mut ephemeral_private_key = [0; 32];
     getrandom::fill(&mut ephemeral_private_key).map_err(|_| BodyClockLineRefusal::Entropy)?;
-    let mut carrier = TcpClockCarrier {
+    let mut carrier = ProtectedTcpFrameCarrier {
         stream,
         timeout: Duration::from_millis(u64::from(policy.handshake_timeout_millis)),
     };
@@ -61,15 +69,50 @@ pub fn establish_body_clock_tcp_session(
     .map_err(BodyClockLineRefusal::Transport)
 }
 
-struct TcpClockCarrier<'a> {
-    stream: &'a mut TcpStream,
+/// Bounded framing over an explicitly selected TCP stream. The protected
+/// session supplies authentication; this adapter does not establish trust.
+pub struct ProtectedTcpFrameCarrier<S> {
+    stream: S,
     timeout: Duration,
 }
 
-impl ProtectedFrameCarrier for TcpClockCarrier<'_> {
+impl<S: BorrowMut<TcpStream>> ProtectedTcpFrameCarrier<S> {
+    pub fn new(stream: S, timeout: Duration) -> Self {
+        Self { stream, timeout }
+    }
+
+    /// Observe socket readiness without waiting, consuming bytes, or
+    /// changing its mode. EOF is ready so the framed read reports the loss.
+    #[cfg(unix)]
+    pub(crate) fn read_ready(&mut self) -> Result<bool, CarrierFailure> {
+        use std::os::fd::AsRawFd;
+
+        let mut fd = libc::pollfd {
+            fd: self.stream.borrow_mut().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // The live borrow owns the descriptor for this single nonblocking call.
+        let result = unsafe { libc::poll(&mut fd, 1, 0) };
+        if result < 0 {
+            return match std::io::Error::last_os_error().kind() {
+                std::io::ErrorKind::Interrupted => Ok(false),
+                _ => Err(CarrierFailure::Lost),
+            };
+        }
+        if fd.revents & libc::POLLNVAL != 0 {
+            return Err(CarrierFailure::Lost);
+        }
+        Ok(fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0)
+    }
+}
+
+impl<S: BorrowMut<TcpStream>> ProtectedFrameCarrier for ProtectedTcpFrameCarrier<S> {
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), CarrierFailure> {
-        let deadline = Instant::now() + self.timeout;
-        write_frame(self.stream, frame, deadline).map_err(carrier_failure)
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(CarrierFailure::TimedOut)?;
+        write_frame(self.stream.borrow_mut(), frame, deadline).map_err(carrier_failure)
     }
 
     fn receive_frame(
@@ -77,17 +120,22 @@ impl ProtectedFrameCarrier for TcpClockCarrier<'_> {
         output: &mut [u8],
         timeout_millis: u32,
     ) -> Result<usize, CarrierFailure> {
+        let timeout = self
+            .timeout
+            .min(Duration::from_millis(u64::from(timeout_millis)));
         let deadline = Instant::now()
-            + self
-                .timeout
-                .min(Duration::from_millis(u64::from(timeout_millis)));
-        let frame = read_frame(self.stream, output.len(), deadline).map_err(carrier_failure)?;
-        output[..frame.len()].copy_from_slice(&frame);
-        Ok(frame.len())
+            .checked_add(timeout)
+            .ok_or(CarrierFailure::TimedOut)?;
+        let length = read_frame_length(self.stream.borrow_mut(), output.len(), deadline)
+            .map_err(carrier_failure)?;
+        read_until(self.stream.borrow_mut(), &mut output[..length], deadline)
+            .map_err(carrier_failure)?;
+        Ok(length)
     }
 
     fn close(&mut self) -> Result<(), CarrierFailure> {
         self.stream
+            .borrow_mut()
             .shutdown(std::net::Shutdown::Both)
             .map_err(|_| CarrierFailure::Lost)
     }
@@ -603,12 +651,10 @@ fn clock_refusal(error: BodyTimeRefusal) -> BodyClockLineRefusal {
     BodyClockLineRefusal::Admission(BodyClockAdmissionRefusal::Clock(error))
 }
 
-fn configure_tcp(
-    stream: &TcpStream,
-    policy: &BodyClockSourcePolicy,
-) -> Result<Instant, BodyClockLineRefusal> {
-    let ticks = policy.maximum_round_trip.ticks();
-    let timeout = match policy.maximum_round_trip.scale() {
+fn clock_timeout(policy: &BodyClockSourcePolicy) -> Result<Duration, BodyClockLineRefusal> {
+    let budget = policy.maximum_round_trip;
+    let ticks = budget.ticks();
+    let timeout = match budget.scale() {
         conduit_core::TemporalScale::Seconds => Duration::from_secs(ticks),
         conduit_core::TemporalScale::Milliseconds => Duration::from_millis(ticks),
         conduit_core::TemporalScale::Microseconds => Duration::from_micros(ticks),
@@ -617,6 +663,14 @@ fn configure_tcp(
     if timeout.is_zero() {
         return Err(BodyClockLineRefusal::Stale);
     }
+    Ok(timeout)
+}
+
+fn configure_tcp(
+    stream: &TcpStream,
+    policy: &BodyClockSourcePolicy,
+) -> Result<Instant, BodyClockLineRefusal> {
+    let timeout = clock_timeout(policy)?;
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or(BodyClockLineRefusal::Stale)?;
@@ -647,15 +701,24 @@ fn read_frame(
     maximum: usize,
     deadline: Instant,
 ) -> Result<Vec<u8>, BodyClockLineRefusal> {
+    let length = read_frame_length(stream, maximum, deadline)?;
+    let mut frame = vec![0; length];
+    read_until(stream, &mut frame, deadline)?;
+    Ok(frame)
+}
+
+fn read_frame_length(
+    stream: &mut TcpStream,
+    maximum: usize,
+    deadline: Instant,
+) -> Result<usize, BodyClockLineRefusal> {
     let mut header = [0; 4];
     read_until(stream, &mut header, deadline)?;
     let length = u32::from_be_bytes(header) as usize;
     if length == 0 || length > maximum {
         return Err(BodyClockLineRefusal::Malformed);
     }
-    let mut frame = vec![0; length];
-    read_until(stream, &mut frame, deadline)?;
-    Ok(frame)
+    Ok(length)
 }
 
 fn read_until(
@@ -1179,8 +1242,13 @@ mod tests {
         let peer_body = body.clone();
         let peer = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            let mut carrier = ProtectedTcpFrameCarrier {
+                stream: &mut stream,
+                timeout: clock_timeout(&peer_policy).unwrap(),
+            };
+            let capacity = responder_session.maximum_frame_bytes();
             responder
-                .respond_tcp(
+                .respond_carrier(
                     &peer_membership,
                     &peer_policy,
                     &mut responder_session,
@@ -1188,14 +1256,21 @@ mod tests {
                         sample("host/peer", "boot/peer", 8_005),
                         sample("host/peer", "boot/peer", 8_006),
                     ]),
-                    &mut stream,
+                    &mut carrier,
+                    &mut vec![0; capacity],
+                    &mut vec![0; capacity],
                     &correlation(&peer_body, "host/peer", "boot/peer", 8_000),
                 )
                 .unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
+        let mut carrier = ProtectedTcpFrameCarrier {
+            stream: &mut stream,
+            timeout: clock_timeout(&policy).unwrap(),
+        };
+        let capacity = initiator_session.maximum_frame_bytes();
         let (tracker, estimator) = initiator
-            .bootstrap_tcp(
+            .bootstrap_carrier(
                 &membership,
                 &policy,
                 &mut initiator_session,
@@ -1203,7 +1278,8 @@ mod tests {
                     sample("host/local", "boot/local", 1_000),
                     sample("host/local", "boot/local", 1_010),
                 ]),
-                &mut stream,
+                &mut carrier,
+                &mut vec![0; capacity],
                 2,
             )
             .unwrap();

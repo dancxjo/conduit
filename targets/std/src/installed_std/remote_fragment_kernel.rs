@@ -20,7 +20,9 @@ use conduit_plan_lowering::lowering::{
 use conduit_wire::SessionMessage;
 
 mod body_time_step;
+mod cord_bridge;
 mod evidence;
+pub(crate) use evidence::RemoteIngressDeliveryEvidence;
 mod vision;
 mod voice;
 
@@ -62,11 +64,15 @@ pub struct RemoteValueTransfer {
 
 mod host_work;
 mod microphone;
+mod output_storage;
+mod runtime_storage;
+mod scheduler_storage;
+mod timer;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
 pub struct InstalledRemoteFragment {
-    worker_text_basis: crate::worker_text_result::WorkerTextBasis,
+    worker_text_basis: Option<crate::worker_text_result::WorkerTextBasis>,
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
@@ -85,10 +91,9 @@ pub struct InstalledRemoteFragment {
         Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
     body_chat_prompt_hosts: Vec<Option<super::body_chat_prompt_back::BodyChatPromptHost>>,
     vision_tracker: Option<crate::vision_tracker::LocalVisionTracker>,
-    vision_request_sequence: u64,
-    vision_active_play_id: String,
-    vision_run_id: String,
-    vision_clock_basis: String,
+    provider_play_id: Option<conduit_core::ActivePlayId>,
+    vision_call_identity: Option<vision::VisionCallIdentity>,
+    deadlines: timer::MemberDeadlines,
     pending_body_context: Option<HostCallRequest>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
@@ -125,43 +130,23 @@ impl InstalledRemoteFragment {
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
+        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+    }
+
+    pub(crate) fn prepare_lowered(
+        fragment: &PlanFragment,
+        lowered: LoweredPlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+    ) -> Result<Self, String> {
         validate_profile(&lowered)?;
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
-        let mut value_items = 0_u16;
-        let mut value_bytes = 0_u32;
-        let mut maximum_value_bytes = super::TICK_ENCODED_LEN;
-        let mut sign_items = 32_u16;
-        for placement in &fragment.placements {
-            let budget = preparation::back_budget(placement)?;
-            value_items = value_items
-                .checked_add(budget.value_items)
-                .ok_or_else(|| "remote fragment value item budget overflow".to_string())?;
-            value_bytes = value_bytes
-                .checked_add(budget.value_bytes)
-                .ok_or_else(|| "remote fragment value byte budget overflow".to_string())?;
-            sign_items = sign_items
-                .checked_add(budget.sign_items)
-                .ok_or_else(|| "remote fragment Sign item budget overflow".to_string())?;
-            maximum_value_bytes = maximum_value_bytes.max(budget.maximum_value_bytes);
-        }
-        for endpoint in &lowered.remote_endpoints {
-            if endpoint.direction == RemoteCordDirection::Ingress {
-                let cord = exact_cord(&lowered, endpoint.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or_else(|| "remote ingress value item budget overflow".to_string())?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or_else(|| "remote ingress value byte budget overflow".to_string())?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
-        }
-        let mut values =
-            HostedValueStore::new(value_items.max(1), maximum_value_bytes, value_bytes.max(1))
-                .map_err(|error| format!("remote fragment value store: {error:?}"))?;
+        let storage =
+            scheduler_storage::RemoteSchedulerStorage::prepare(fragment, &lowered, retention)?;
+        let mut values = storage.value_store()?;
         let play = bind_active_play(
             &fragment.plan_id,
             &fragment.host_id,
@@ -179,20 +164,7 @@ impl InstalledRemoteFragment {
             preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)?;
         let mut tables = KernelTables::prepare(&[&lowered])?;
         tables.bind_fusions(fragment, &lowered)?;
-        let sign_items = sign_items.max(retention.event_items);
-        let sign_bytes = u32::from(sign_items)
-            .checked_mul(core::mem::size_of::<conduit_kernel::KernelEvent>() as u32)
-            .ok_or_else(|| "remote fragment Sign byte budget overflow".to_string())?;
-        let remote_sign_items = remote_sign_capacity(&lowered)?.max(retention.remote_items);
-        let remote_sign_bytes = conduit_kernel::remote_sign_storage_bytes(remote_sign_items)
-            .ok_or_else(|| "remote fragment remote Sign byte budget overflow".to_string())?;
-        let signs = HostedSignLog::new_with_remote_storage(
-            sign_items,
-            sign_bytes,
-            remote_sign_items,
-            remote_sign_bytes,
-        )
-        .map_err(|error| format!("remote fragment Sign store: {error:?}"))?;
+        let signs = storage.sign_log()?;
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
@@ -218,31 +190,35 @@ impl InstalledRemoteFragment {
         } else {
             None
         };
-        let vision_run_id = String::with_capacity(play.active_play_id.as_str().len() + 64);
-        let vision_active_play_id = play.active_play_id.as_str().to_string();
-        let vision_clock_basis = format!("{}/monotonic", fragment.boot_id.as_str());
+        let vision_call_identity =
+            vision::VisionCallIdentity::prepare(&lowered, &play.active_play_id, &fragment.boot_id);
+        let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(&lowered);
+        let provider_play_id = (vision_call_identity.is_some() || model_output_bytes > 0)
+            .then(|| play.active_play_id.clone());
+        let worker_text = output_storage::requires_worker_text(&lowered);
+        let placements =
+            output_storage::retain_provider_placements(fragment, &lowered, worker_text);
+        let worker_text_basis =
+            worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
         Ok(Self {
             scheduler,
             body_time_required: false,
             lowered,
-            placements: fragment.placements.clone(),
+            placements,
             whisper_languages,
             sessions,
-            text_output_buffer: Vec::with_capacity(super::contract::MAX_TEXT_BYTES as usize),
-            model_output_buffer: Vec::with_capacity(
-                conduit_ai::MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES as usize,
-            ),
+            text_output_buffer: Vec::with_capacity(text_output_bytes),
+            model_output_buffer: Vec::with_capacity(model_output_bytes),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
             generated_speech_commit_hosts,
             body_chat_prompt_hosts,
             vision_tracker,
-            vision_request_sequence: 0,
-            worker_text_basis: crate::worker_text_result::WorkerTextBasis::new(fragment, play),
-            vision_active_play_id,
-            vision_run_id,
-            vision_clock_basis,
+            worker_text_basis,
+            provider_play_id,
+            vision_call_identity,
+            deadlines: timer::MemberDeadlines::new(),
             pending_body_context: None,
             delivered_body_context: None,
             data_text_hosts,
@@ -255,19 +231,6 @@ impl InstalledRemoteFragment {
     pub fn sessions_mut(&mut self) -> &mut RemoteCordSessions {
         &mut self.sessions
     }
-    pub fn next_host_request(&mut self) -> Option<HostCallRequest> {
-        self.scheduler.next_host_request()
-    }
-    pub fn complete_host_call(
-        &mut self,
-        request: HostCallRequest,
-        outcome: HostCallOutcome,
-    ) -> Result<(), String> {
-        self.scheduler
-            .complete_host_call(request.node, request.request, outcome)
-            .map_err(|error| format!("complete remote std host-call: {error:?}"))
-    }
-
     pub fn complete_portable_host_call(
         &mut self,
         request: HostCallRequest,
@@ -673,28 +636,6 @@ impl InstalledRemoteFragment {
             .close_remote_input_abnormal(endpoint, cord, terminal)
             .map_err(|error| format!("close remote std input abnormally: {error:?}"))
     }
-    pub fn egress_terminal(&mut self, endpoint: RemoteEndpointId) -> Result<bool, String> {
-        Ok(self.egress_terminal_disposition(endpoint)?.is_some())
-    }
-    pub fn egress_terminal_disposition(
-        &mut self,
-        endpoint: RemoteEndpointId,
-    ) -> Result<Option<conduit_kernel::RemoteTerminalDisposition>, String> {
-        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
-        self.scheduler
-            .remote_egress_terminal_disposition(endpoint, cord)
-            .map_err(|error| format!("complete remote std output: {error:?}"))
-    }
-    pub fn egress_abnormal_terminal(
-        &self,
-        endpoint: RemoteEndpointId,
-    ) -> Result<Option<Vec<u8>>, String> {
-        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
-        self.scheduler
-            .remote_egress_abnormal_terminal(endpoint, cord)
-            .map(|terminal| terminal.map(|value| value.as_slice().to_vec()))
-            .map_err(|error| format!("read remote std abnormal terminal: {error:?}"))
-    }
     pub fn cancel(&mut self) -> Result<(), String> {
         self.pending_body_context = None;
         for host in self.speech_window_hosts.iter_mut().flatten() {
@@ -710,7 +651,9 @@ impl InstalledRemoteFragment {
         self.text_output_buffer.clear();
         self.scheduler
             .cancel()
-            .map_err(|error| format!("cancel remote std fragment: {error:?}"))
+            .map_err(|error| format!("cancel remote std fragment: {error:?}"))?;
+        self.deadlines.clear();
+        Ok(())
     }
 
     /// Records an exact admitted Line failure before cancelling kernel work.

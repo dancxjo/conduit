@@ -7,21 +7,26 @@ use conduit_core::{
     AuthorityGrant, BaseImplementationId, HostAdvertisement, ProtectedResourceGrant,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::Read, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 #[path = "startup_member/carrier.rs"]
 mod carrier;
 #[path = "startup_member/execution.rs"]
 mod execution;
+#[path = "startup_member/fragments.rs"]
+mod fragments;
 pub(super) use execution::MemberWorker;
+#[path = "startup_member/cohort_entry.rs"]
+mod cohort_entry;
+pub(crate) use cohort_entry::{CohortWorker, StartupSelection};
+#[path = "startup_member/fragment_planning.rs"]
+mod fragment_planning;
 #[path = "startup_member/identity.rs"]
 mod identity;
 #[path = "startup_member/terminal_retention.rs"]
 mod terminal_retention;
 
-const MAXIMUM_SELECTION_BYTES: u64 = 64 * 1024;
-
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StartupMemberSelection {
     pub(crate) member: MemberPresentationBasis,
@@ -32,28 +37,6 @@ pub(crate) struct StartupMemberSelection {
 }
 
 impl StartupMemberSelection {
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
-        let file = std::fs::File::open(path)
-            .map_err(|_| "startup member selection could not be opened")?;
-        let mut bytes = Vec::new();
-        if file
-            .take(MAXIMUM_SELECTION_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
-            bytes.fill(0);
-            return Err("startup member selection could not be read".into());
-        }
-        if bytes.len() as u64 > MAXIMUM_SELECTION_BYTES {
-            bytes.fill(0);
-            return Err("startup member selection exceeds its finite input bound".into());
-        }
-        let selection = serde_json::from_slice(&bytes)
-            .map_err(|_| "startup member selection is malformed".into());
-        bytes.fill(0);
-        selection
-    }
-
     pub(crate) fn validate(
         &self,
         actual: &HostAdvertisement,

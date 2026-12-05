@@ -10,10 +10,19 @@ use conduit_plot::parse;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+#[path = "remote_fragment_conformance/member_preparation.rs"]
+mod member_preparation;
+#[path = "remote_fragment_conformance/member_transfer.rs"]
+mod member_transfer;
+
 struct FixedClock(MonotonicInstant);
 
 impl TimerAdapter for FixedClock {
     fn wait(&mut self, _: Duration) {}
+
+    fn monotonic_ticks_on(&mut self, basis: &MonotonicClockIdentity) -> Option<u64> {
+        (self.0.clock() == basis).then_some(self.0.ticks())
+    }
 
     fn monotonic_observation(
         &mut self,
@@ -161,16 +170,14 @@ fn run_body_time_qualified_remote_fragment_flow() {
         },
     )
     .unwrap();
-    let wake = Body::born(
+    let body = Body::born(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
         1,
         SignId::from("remote-flow/born"),
     )
-    .unwrap()
-    .wake(1, SignId::from("remote-flow/wake"))
-    .unwrap()
-    .1;
+    .unwrap();
+    let (awake_body, wake) = body.wake(1, SignId::from("remote-flow/wake")).unwrap();
     let body_plan = BodyPlan::seal_with_body_time(
         &wake,
         vec![BodyPlotPlan {
@@ -236,14 +243,16 @@ fn run_body_time_qualified_remote_fragment_flow() {
             .find(|fragment| fragment.host_id == host.host_id)
             .unwrap()
     };
-    let mut source_runtime = source_host
-        .prepare_remote_fragment_with_body_time(
+    let [mut source_runtime, mut middle_runtime, mut sink_runtime] =
+        member_preparation::prepare_and_start(
+            body,
+            awake_body,
+            &wake,
             &body_plan,
             &admission,
-            fragment(&source),
-            &mut FixedClock(samples[0].clone()),
-        )
-        .unwrap();
+            [&mut source_host, &mut middle_host, &mut sink_host],
+            &samples,
+        );
     assert_eq!(
         source_runtime.identity().active_play_id,
         source_runtime
@@ -254,27 +263,6 @@ fn run_body_time_qualified_remote_fragment_flow() {
             .binding()
             .source_active_play_id
     );
-    assert!(source_host
-        .prepare_remote_fragment(fragment(&source))
-        .err()
-        .unwrap()
-        .contains("combined active-instance limit exceeded"));
-    let mut middle_runtime = middle_host
-        .prepare_remote_fragment_with_body_time(
-            &body_plan,
-            &admission,
-            fragment(&middle),
-            &mut FixedClock(samples[1].clone()),
-        )
-        .unwrap();
-    let mut sink_runtime = sink_host
-        .prepare_remote_fragment_with_body_time(
-            &body_plan,
-            &admission,
-            fragment(&sink),
-            &mut FixedClock(samples[2].clone()),
-        )
-        .unwrap();
     assert_eq!(fragment(&middle).placements.len(), 2);
     let source_endpoint = source_runtime.sessions().iter().next().unwrap().endpoint;
     let middle_ingress = middle_runtime
@@ -499,7 +487,7 @@ fn run_body_time_qualified_tick() {
     let mut line = process_owned_line_offer_with_limits(
         "remote-tick-line",
         "remote-tick-binding",
-        BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
+        BaseImplementationId::from(crate::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE),
         "remote-tick-instance",
         &source,
         &sink,
@@ -511,7 +499,7 @@ fn run_body_time_qualified_tick() {
         },
     );
     line.contract.scope = conduit_core::LineScope::LocalNetwork;
-    line.contract.security = conduit_core::LineSecurity::PlaintextNetwork;
+    line.contract.security = conduit_core::LineSecurity::AuthenticatedEncrypted;
     let line_candidates = BTreeMap::from([(
         (
             GearId::from("remote_tick/clock"),
@@ -525,7 +513,7 @@ fn run_body_time_qualified_tick() {
         &placements,
         &[
             BaseImplementationId::from("conduit.base/local@1"),
-            BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
+            BaseImplementationId::from(crate::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE),
         ],
         PlanningOptions {
             connection_bases: &BTreeMap::new(),
@@ -539,16 +527,14 @@ fn run_body_time_qualified_tick() {
     )
     .unwrap();
     assert_eq!(plan.fragments.len(), 2);
-    let wake = Body::born(
+    let body = Body::born(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
         1,
         SignId::from("remote-tick/born"),
     )
-    .unwrap()
-    .wake(1, SignId::from("remote-tick/wake"))
-    .unwrap()
-    .1;
+    .unwrap();
+    let (awake, wake) = body.wake(1, SignId::from("remote-tick/wake")).unwrap();
     let requirement = BodyTimeRequirement::new(
         wake.body_id.as_str().into(),
         BodyTimeTolerance::new(10, TemporalScale::Milliseconds),
@@ -632,6 +618,17 @@ fn run_body_time_qualified_tick() {
         .unwrap();
     let source_endpoint = source_runtime.sessions().iter().next().unwrap().endpoint;
     let sink_endpoint = sink_runtime.sessions().iter().next().unwrap().endpoint;
+    let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
+    let scope =
+        |part| conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, part).unwrap();
+    let cord = crate::remote_cord_sessions::member::PreparedMemberCord::prepare(
+        (scope(fragment(&source)), source_runtime.identity()),
+        (scope(fragment(&sink)), sink_runtime.identity()),
+        &fragment(&source).connections[0].connection_id,
+        "transport/loopback-fixture".into(),
+    )
+    .unwrap();
+    member_preparation::check_loopback_handshake(cord, &source_runtime, source_endpoint);
     crate::remote_cord_sessions::activate_in_process(
         source_runtime
             .sessions_mut()
@@ -694,17 +691,70 @@ fn run_body_time_qualified_tick() {
         ),
         conduit_core::BodyTimeQuality::Ready { .. }
     ));
-    source_runtime.accept_egress(&transfer).unwrap();
+    use crate::remote_cord_sessions::MemberCordEvent;
+    use conduit_wire::SessionMessage;
+    let probe = crate::allocation_probe::begin();
+    let offer = source_runtime
+        .borrow_egress_frame(source_endpoint)
+        .unwrap()
+        .unwrap();
+    assert_eq!(offer.session.endpoint, source_endpoint);
+    assert_eq!(offer.sequence, transfer.sequence);
+    assert_eq!(offer.payload, transfer.bytes);
+    assert_eq!(probe.finish(), 0);
     assert_eq!(
         sink_runtime
-            .admit_ingress(sink_endpoint, transfer.sequence, &transfer.bytes)
+            .apply_member_cord_frame(
+                sink_endpoint,
+                SessionMessage::Offered {
+                    sequence: transfer.sequence,
+                    payload: &transfer.bytes
+                },
+            )
             .unwrap(),
-        conduit_kernel::scheduler::RemoteIngressOutcome::Accepted {
+        MemberCordEvent::Ingress(conduit_kernel::scheduler::RemoteIngressOutcome::Accepted {
+            sequence: transfer.sequence
+        })
+    );
+    assert_eq!(
+        source_runtime
+            .apply_member_cord_frame(
+                source_endpoint,
+                SessionMessage::Accepted {
+                    sequence: transfer.sequence
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::Accepted {
             sequence: transfer.sequence
         }
     );
-    source_runtime.deliver_egress(&transfer).unwrap();
-    sink_runtime.close_ingress(sink_endpoint).unwrap();
+    assert_eq!(
+        source_runtime
+            .apply_member_cord_frame(
+                source_endpoint,
+                SessionMessage::Delivered {
+                    sequence: transfer.sequence
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::Delivered {
+            sequence: transfer.sequence
+        }
+    );
+    assert_eq!(
+        sink_runtime
+            .apply_member_cord_frame(
+                sink_endpoint,
+                SessionMessage::InputClosed {
+                    final_sequence: transfer.sequence + 1
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::InputClosed {
+            final_sequence: transfer.sequence + 1
+        }
+    );
     let mut sink_drained = false;
     for _ in 0..8 {
         if let Some(request) = sink_runtime.next_host_request() {
@@ -770,4 +820,54 @@ fn run_body_time_qualified_tick() {
     );
     source_host.release_remote_fragment(source_runtime).unwrap();
     sink_host.release_remote_fragment(sink_runtime).unwrap();
+
+    let mut selected = host(source.host_id.as_str());
+    selected
+        .kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
+    let owner = host("remote-tick-cohort-owner");
+    let play = owner.prospective_body_play(&wake, &body_plan).unwrap();
+    let scope =
+        conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, fragment(&source))
+            .unwrap();
+    let local = scope.admit_local_body_time(evidence[0]).unwrap();
+    assert!(sink_host
+        .prepare_member_fragments_with_local_body_time(
+            &wake,
+            &local,
+            &mut FixedClock(samples[1].clone()),
+        )
+        .is_err());
+    let mut prepared = selected
+        .prepare_member_fragments_with_local_body_time(
+            &wake,
+            &local,
+            &mut FixedClock(samples[0].clone()),
+        )
+        .unwrap();
+    assert_eq!(prepared.receipt().global_play, play);
+    assert_eq!(prepared.receipt().fragments.len(), 1);
+    sink_host
+        .kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
+    let mut sink_prepared = sink_host
+        .prepare_member_fragments(
+            &wake,
+            &body_plan,
+            &play,
+            Some(&admission),
+            &mut FixedClock(samples[1].clone()),
+        )
+        .unwrap();
+    member_preparation::check_tcp_ticket_custody(
+        owner,
+        (body, awake),
+        &wake,
+        &body_plan,
+        &samples,
+        (&mut selected, &mut prepared),
+        (&mut sink_host, &mut sink_prepared),
+    );
 }

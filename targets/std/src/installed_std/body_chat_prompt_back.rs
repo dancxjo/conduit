@@ -190,14 +190,17 @@ impl BodyChatPromptHost {
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
+    let selected = |placement: &conduit_core::PlannedGear| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+    };
+    if !fragment.placements.iter().any(selected) {
+        return Vec::new();
+    }
     fragment
         .placements
         .iter()
-        .map(|placement| {
-            (placement.implementation_id.as_str()
-                == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION)
-                .then(BodyChatPromptHost::new)
-        })
+        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
         .collect()
 }
 

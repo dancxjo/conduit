@@ -107,7 +107,7 @@ impl BodyPlan {
         Self::seal_with_requirements(wake, plots, Vec::new(), Some(requirement))
     }
 
-    fn seal_with_requirements(
+    pub(crate) fn seal_with_requirements(
         wake: &Wake,
         mut plots: Vec<BodyPlotPlan>,
         mut mask_topologies: Vec<BodyMaskTopology>,

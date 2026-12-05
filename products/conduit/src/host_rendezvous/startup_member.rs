@@ -21,7 +21,13 @@ pub(super) fn serve(
     let mut prepared: Option<DelegatedBodyPreparationReceipt> = None;
     let mut session_id = None;
     loop {
-        let release = matches!(&command, Command::Release { .. });
+        let release = matches!(
+            &command,
+            Command::Release { .. }
+                | Command::AbortFragments { .. }
+                | Command::CancelFragments { .. }
+                | Command::ReleaseCompletedFragments { .. }
+        );
         let reply = if let (
             Command::Poll {
                 session_id,
@@ -51,7 +57,15 @@ pub(super) fn serve(
                 reply: &reply,
             },
         )?;
-        if release && matches!(reply, Reply::Released { .. }) {
+        if release
+            && matches!(
+                reply,
+                Reply::Released { .. }
+                    | Reply::FragmentsAborted { .. }
+                    | Reply::FragmentsCancelled { .. }
+                    | Reply::CompletedFragmentsReleased { .. }
+            )
+        {
             return line.close();
         }
         let bytes = line.receive()?;
