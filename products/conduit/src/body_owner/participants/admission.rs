@@ -6,9 +6,39 @@ use conduit_body::{
 };
 use conduit_core::{HostId, LinkBindingId};
 use conduit_std_host::browser_admission::{
-    BrowserAdmissionEgress as Out, BrowserAdmissionIngress as In,
+    BrowserAdmissionEgress as Out, BrowserAdmissionIngress as In, BrowserPendingReturn,
 };
 use std::time::{Duration, Instant};
+
+pub(super) fn recover_return_credential(
+    manager: &AdmissionManager,
+    prior: &MembershipCredential,
+    pending: Option<BrowserPendingReturn>,
+) -> Result<Option<MembershipCredential>, String> {
+    if manager
+        .receipts
+        .iter()
+        .rfind(|receipt| receipt.credential.part_id == prior.part_id)
+        .is_some_and(|receipt| receipt.credential == *prior)
+    {
+        return Ok(None);
+    }
+    pending
+        .and_then(|pending| {
+            let proof = PartReturnProof {
+                admission_id: pending.admission_id,
+                body_id: prior.body_id.clone(),
+                part_id: prior.part_id.clone(),
+                host_id: prior.host_id.clone(),
+                boot_id: pending.boot_id,
+                nonce: pending.nonce,
+                signature: pending.signature.try_into().ok()?,
+            };
+            manager.committed_return_credential(prior, &proof).cloned()
+        })
+        .map(Some)
+        .ok_or_else(|| "returning browser credential is stale or unknown".into())
+}
 
 pub(super) fn admit(
     owner: &mut Owner,
@@ -133,19 +163,13 @@ pub(super) fn admit(
             protocol: PROTOCOL,
             credential,
             advertisement,
+            pending_return,
         } => {
             if &advertisement.host_id != expected || &credential.host_id != expected {
                 return Err("returning browser Host differs from explicit authorization".into());
             }
-            if manager
-                .receipts
-                .iter()
-                .rev()
-                .find(|r| r.credential.part_id == credential.part_id)
-                .is_none_or(|r| r.credential != credential)
-            {
-                return Err("returning browser credential is stale or unknown".into());
-            }
+            let recovered_credential =
+                recover_return_credential(&manager, &credential, pending_return)?;
             let at = now(clock);
             let expires = expiration(clock, deadline, at)?;
             let challenge = manager
@@ -161,6 +185,7 @@ pub(super) fn admit(
             socket.send(&Out::ReturnChallenge {
                 protocol: PROTOCOL,
                 challenge,
+                recovered_credential,
             })?;
             let (
                 In::ReturnProof {

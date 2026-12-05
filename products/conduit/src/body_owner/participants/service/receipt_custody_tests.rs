@@ -1,5 +1,6 @@
 //! Browser completion uses the same durable retirement as native completion.
 use super::*;
+use conduit_std_host::browser_admission::BrowserPendingReturn;
 
 #[test]
 fn signed_browser_returns_cross_hot_capacity_without_replacing_the_part() {
@@ -26,6 +27,7 @@ fn signed_browser_returns_cross_hot_capacity_without_replacing_the_part() {
         .unwrap()
         .credential;
     let original = current.clone();
+    let mut pending: Option<(MembershipCredential, Option<BrowserPendingReturn>)> = None;
     for index in 1..=33 {
         owner
             .browser_cancel_window(&root, &window.window_id)
@@ -36,14 +38,37 @@ fn signed_browser_returns_cross_hot_capacity_without_replacing_the_part() {
         let ad = host("host/browser-test", &format!("boot/browser/return/{index}"))
             .advertisement()
             .clone();
-        let Out::ReturnChallenge { challenge, .. } = owner
+        let (prior, pending_return) = pending.take().unwrap_or_else(|| (current.clone(), None));
+        if index == 33 {
+            let mut altered = pending_return.clone().unwrap();
+            altered.signature[0] ^= 1;
+            assert!(owner
+                .browser_begin(
+                    &window.window_id,
+                    &"line/browser/return/altered".into(),
+                    In::ReturnAdvertise {
+                        protocol: PROTOCOL,
+                        credential: prior.clone(),
+                        advertisement: ad.clone(),
+                        pending_return: Some(altered),
+                    },
+                    512,
+                )
+                .is_err());
+        }
+        let Out::ReturnChallenge {
+            challenge,
+            recovered_credential,
+            ..
+        } = owner
             .browser_begin(
                 &window.window_id,
                 &format!("line/browser/return/{index}").into(),
                 In::ReturnAdvertise {
                     protocol: PROTOCOL,
-                    credential: current,
+                    credential: prior,
                     advertisement: ad,
+                    pending_return,
                 },
                 512,
             )
@@ -51,6 +76,22 @@ fn signed_browser_returns_cross_hot_capacity_without_replacing_the_part() {
         else {
             panic!("expected return challenge")
         };
+        assert_eq!(
+            recovered_credential.as_ref(),
+            (index == 33).then_some(&current)
+        );
+        let signature = secret.sign(&challenge.signing_transcript()).to_vec();
+        if index == 32 {
+            pending = Some((
+                current.clone(),
+                Some(BrowserPendingReturn {
+                    admission_id: challenge.admission_id.clone(),
+                    boot_id: challenge.boot_id.clone(),
+                    nonce: challenge.nonce,
+                    signature: signature.clone(),
+                }),
+            ));
+        }
         current = owner
             .browser_complete(
                 &root,
@@ -63,7 +104,7 @@ fn signed_browser_returns_cross_hot_capacity_without_replacing_the_part() {
                     host_id: challenge.host_id.clone(),
                     boot_id: challenge.boot_id.clone(),
                     nonce: challenge.nonce.to_vec(),
-                    signature: secret.sign(&challenge.signing_transcript()).to_vec(),
+                    signature,
                 },
             )
             .unwrap()

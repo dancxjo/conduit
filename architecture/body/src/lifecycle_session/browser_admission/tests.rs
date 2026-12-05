@@ -154,6 +154,24 @@ fn admission_loss_and_fresh_boot_return_preserve_body_and_workset() {
         .unwrap();
     assert_eq!(returned.part_id, credential.part_id);
     assert_eq!(returned.boot_id, fresh.boot_id);
+    let retained: AdmissionManager =
+        serde_json::from_slice(&serde_json::to_vec(&manager).unwrap()).unwrap();
+    assert_eq!(
+        retained.committed_return_credential(&credential, &proof),
+        Some(&returned)
+    );
+    let mut altered_proof = proof.clone();
+    altered_proof.nonce[0] ^= 1;
+    assert_eq!(
+        retained.committed_return_credential(&credential, &altered_proof),
+        None
+    );
+    altered_proof = proof.clone();
+    altered_proof.signature[0] ^= 1;
+    assert_eq!(
+        retained.committed_return_credential(&credential, &altered_proof),
+        None
+    );
     assert_eq!(session.evidence.body, body);
     assert_eq!(session.foreground, foreground);
     session.evidence.validate().unwrap();

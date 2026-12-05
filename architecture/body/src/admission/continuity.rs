@@ -1,5 +1,6 @@
 use conduit_core::{BootId, HostAdvertisement, HostId, OfferGeneration, SignId};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{
     admission_transcript, verify_signature, AdmissionManager, AdmissionRefusal,
@@ -63,7 +64,41 @@ pub struct PartReturnProof {
     pub signature: [u8; ADMISSION_SIGNATURE_BYTES],
 }
 
+impl PartReturnProof {
+    fn receipt_digest(&self, prior: &MembershipCredentialId) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(b"conduit.body/retained-return-proof@1");
+        digest.update(self.nonce);
+        digest.update(self.signature);
+        digest.update(prior.as_str().as_bytes());
+        digest.finalize().into()
+    }
+}
+
 impl AdmissionManager {
+    /// Read back only the receipt still selected for this exact return proof.
+    /// This does not attach a Host or issue a new admission.
+    pub fn committed_return_credential(
+        &self,
+        prior: &MembershipCredential,
+        proof: &PartReturnProof,
+    ) -> Option<&MembershipCredential> {
+        let receipt = self
+            .receipts
+            .iter()
+            .rfind(|receipt| receipt.credential.part_id == proof.part_id)?;
+        let credential = &receipt.credential;
+        (prior.body_id == proof.body_id
+            && prior.part_id == proof.part_id
+            && prior.host_id == proof.host_id
+            && receipt.admission_id == proof.admission_id
+            && credential.body_id == proof.body_id
+            && credential.host_id == proof.host_id
+            && credential.boot_id == proof.boot_id
+            && receipt.return_proof_digest == Some(proof.receipt_digest(&prior.credential_id)))
+        .then_some(credential)
+    }
+
     pub(super) fn validate_expiry(
         &self,
         nonce: [u8; 32],
@@ -283,7 +318,16 @@ impl AdmissionManager {
             issued_at_millis: now_millis,
         };
         self.pending_returns.remove(index);
-        self.retain_receipt(challenge.admission_id.clone(), credential.clone())?;
+        let return_proof_digest = self
+            .receipts
+            .iter()
+            .rfind(|receipt| receipt.credential.part_id == proof.part_id)
+            .map(|receipt| proof.receipt_digest(&receipt.credential.credential_id));
+        self.retain_receipt(
+            challenge.admission_id.clone(),
+            credential.clone(),
+            return_proof_digest,
+        )?;
         *membership = next;
         Ok(credential)
     }

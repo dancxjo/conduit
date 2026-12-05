@@ -501,10 +501,13 @@ export async function startOwnerParticipation(application, root) {
       form.querySelector('button').disabled = true;
       delete status.dataset.refused;
       showState('connecting');
-      const retainedCredential = await application.storage.readJson(`owner-part/${bodyId}`);
+      const retained = await application.storage.readJson(`owner-part/${bodyId}`);
+      const retainedCredential = retained?.credential ?? retained;
       participation = await host.participate({ invitation, expectedBodyId: bodyId,
         retainedCredential: retainedCredential?.host_id === host.id ? retainedCredential : null,
-        onCredential: credential => application.storage.writeJson(`owner-part/${bodyId}`, credential),
+        retainedReturn: retainedCredential?.host_id === host.id ? retained?.pendingReturn ?? null : null,
+        onCredential: (credential, pendingReturn) =>
+          application.storage.writeJson(`owner-part/${bodyId}`, { credential, pendingReturn }),
         onState: state => {
           showState(state);
           if (state === 'offline' || state.startsWith('refused:')) {

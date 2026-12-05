@@ -99,6 +99,7 @@ impl Owner {
                     protocol: PROTOCOL,
                     credential,
                     advertisement,
+                    pending_return,
                 } => {
                     if advertisement.host_id != window.expected
                         || credential.host_id != window.expected
@@ -107,15 +108,11 @@ impl Owner {
                             "returning browser Host differs from explicit authorization".into()
                         );
                     }
-                    if manager
-                        .receipts
-                        .iter()
-                        .rev()
-                        .find(|receipt| receipt.credential.part_id == credential.part_id)
-                        .is_none_or(|receipt| receipt.credential != credential)
-                    {
-                        return Err("returning browser credential is stale or unknown".into());
-                    }
+                    let recovered_credential = super::super::admission::recover_return_credential(
+                        &manager,
+                        &credential,
+                        pending_return,
+                    )?;
                     let challenge = manager
                         .begin_return(
                             &self.session.evidence().membership,
@@ -142,11 +139,16 @@ impl Owner {
                         kind: PendingKind::Returning {
                             challenge: challenge.clone(),
                             advertisement,
+                            credential: recovered_credential
+                                .as_ref()
+                                .unwrap_or(&credential)
+                                .clone(),
                         },
                     }));
                     Ok(Out::ReturnChallenge {
                         protocol: PROTOCOL,
                         challenge,
+                        recovered_credential,
                     })
                 }
                 _ => Err("first browser frame must advertise admission or return".into()),
@@ -234,6 +236,7 @@ impl Owner {
                     PendingKind::Returning {
                         challenge,
                         advertisement,
+                        credential,
                     },
                     In::ReturnProof {
                         protocol: PROTOCOL,
@@ -257,6 +260,7 @@ impl Owner {
                             .try_into()
                             .map_err(|_| "invalid return signature")?,
                     };
+                    super::super::admission::recover_return_credential(&manager, credential, None)?;
                     let recreated = manager
                         .begin_return(
                             &session.evidence().membership,
