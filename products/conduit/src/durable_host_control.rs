@@ -133,6 +133,8 @@ pub(crate) use body::{
 #[cfg(unix)]
 pub(crate) use body::{begin_carrier, complete_carrier, retire_carrier};
 pub(crate) use body::{begin_member_return, complete_member_return, leave_member, return_member};
+#[cfg(target_os = "linux")]
+pub(crate) use body::{begin_recording, publish_recording};
 pub(crate) use body::{
     submit_browser_face_interaction, submit_native_guest_face_interaction_until,
 };

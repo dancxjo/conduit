@@ -16,6 +16,10 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
     let deadline = match &request {
         #[cfg(target_os = "linux")]
         Request::Notebook { .. } => TODO_ACTION_DEADLINE,
+        #[cfg(target_os = "linux")]
+        Request::MemberRecordingPublish { maximum_millis, .. } => {
+            Duration::from_millis((*maximum_millis).min(60_000)) + CONTROL_DEADLINE
+        }
         Request::BodyInteraction { interaction, .. }
         | Request::BodyBrowserInteraction { interaction, .. }
         | Request::BodyNativeGuestInteraction { interaction, .. }

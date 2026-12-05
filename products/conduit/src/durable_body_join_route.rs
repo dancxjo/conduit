@@ -4,6 +4,9 @@
 mod face_snapshot;
 #[path = "durable_body_join_route/prepared.rs"]
 mod prepared;
+#[cfg(target_os = "linux")]
+#[path = "durable_body_join_route/recording.rs"]
+mod recording;
 pub(crate) use prepared::PreparedAdmissionRoute;
 #[path = "durable_body_join_route/native_lines.rs"]
 mod native_lines;
@@ -148,6 +151,7 @@ fn serve_existing_invitation_route(
                     &crate::durable_host::owner::MemberPresentationBasis::from_join_receipt(
                         &receipt,
                     )?,
+                    None,
                     None,
                 )
             }
