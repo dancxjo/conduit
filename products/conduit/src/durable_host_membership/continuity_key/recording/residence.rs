@@ -38,6 +38,71 @@ struct Retirement {
     signature_last: [u8; 32],
 }
 
+impl RetainedAttempt {
+    pub(in crate::durable_host) fn signature(&self) -> &[u8] {
+        &self.producer_signature
+    }
+
+    /// Check the old signed acceptance under the same installed Owner key.
+    /// Current custody must retain the producer's Host, Part and continuity
+    /// key. Recovery never grants authority to resend samples as a fresh Play.
+    pub(in crate::durable_host) fn verify_recovered_acceptance<'a>(
+        &self,
+        state: &'a Path,
+        current: &MembershipCredential,
+        actual: &HostAdvertisement,
+        pending: &'a PendingRecordingSnapshot,
+        play: &conduit_core::ActivePlayId,
+        signature: &[u8],
+    ) -> Result<VerifiedRecordingAcceptance<'a>, String> {
+        let installation =
+            super::super::super::read_installation(&state.join("installation.json"))?;
+        let installed = super::super::super::load_joined_credential(state, &installation)?;
+        validate_member_scope(state, &installed)?;
+        let owner = super::super::super::owner_pin::selected_owner(state)?;
+        let key_record = read(&state.join("body").join(PATH))?;
+        let key = SpawnInvitationSecret::from_csprng_bytes(key_record.secret)
+            .map_err(|_| "invalid retained continuity key")?;
+        let challenge = &self.challenge;
+        if &installed != current
+            || actual.protocol_version != conduit_core::PROTOCOL_VERSION
+            || actual.host_id != current.host_id
+            || actual.boot_id != current.boot_id
+            || challenge.member.host_id != current.host_id
+            || challenge.member.verifying_key != key.verifying_key()
+            || challenge.body_id != current.body_id
+            || challenge.part_id != current.part_id
+            || challenge.receiver.host_id != owner.host_id
+            || challenge.receiver.verifying_key != owner.verifying_key
+            || challenge.payload_contract != CONTRACT
+            || challenge.selected_scope != pending.reference_scope()
+            || self.producer_signature.len() != 64
+        {
+            return Err("recording recovery differs from retained installed custody".into());
+        }
+        let payload = pending.content().as_bytes();
+        conduit_body::verify_current_member_payload_acceptance(
+            challenge,
+            &challenge.receiver,
+            payload,
+            play,
+            signature,
+        )
+        .map_err(|error| format!("verify recovered recording acceptance: {error:?}"))?;
+        let receipt_transcript =
+            conduit_body::current_member_payload_acceptance_transcript(challenge, payload, play)
+                .map_err(|error| format!("recovered recording acceptance transcript: {error:?}"))?;
+        Ok(VerifiedRecordingAcceptance {
+            state,
+            generation: pending,
+            receipt_transcript,
+            receipt_signature: signature
+                .try_into()
+                .map_err(|_| "recovered recording acceptance signature length")?,
+        })
+    }
+}
+
 pub(in crate::durable_host) enum RecordingRecovery {
     Absent,
     Pending(PendingRecordingSnapshot),
@@ -127,6 +192,23 @@ impl RecordingResidence {
                 *attempt = Some(next);
                 self.write(&generation)
             }
+        }
+    }
+
+    pub(in crate::durable_host) fn retained_attempt(
+        &self,
+        pending: &PendingRecordingSnapshot,
+    ) -> Result<Option<RetainedAttempt>, String> {
+        match self.read()? {
+            Some(Generation::Pending {
+                reference,
+                content,
+                attempt,
+                ..
+            }) if reference == pending.expected_reference() && content == pending.content() => {
+                Ok(attempt)
+            }
+            _ => Err("recording recovery requires the exact pending generation".into()),
         }
     }
 

@@ -182,7 +182,6 @@ pub(in crate::durable_host) fn publish_pending(
         || actual.host_id != credential.host_id
         || actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
-        || context.boot != &actual.boot_id
         || !pending
             .matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
     {
@@ -194,6 +193,10 @@ pub(in crate::durable_host) fn publish_pending(
         residence.advance(previous, pending)?;
     } else {
         residence.retain(pending)?;
+    }
+    let retained_attempt = residence.retained_attempt(pending)?;
+    if retained_attempt.is_none() && context.boot != &actual.boot_id {
+        return Err("new recording publication requires the current producer Boot".into());
     }
     let address = super::route_address(&candidate.reachability)?;
     let mut line = SecureWebSocketClientLine::connect_pinned(
@@ -214,6 +217,27 @@ pub(in crate::durable_host) fn publish_pending(
         &owner,
         &mut line,
     )?;
+    if let Some(attempt) = retained_attempt {
+        send(
+            &mut line,
+            &RecordingRequest::RecordingRecover {
+                schema: SCHEMA.into(),
+                payload: pending.content().into(),
+                signature: attempt.signature().to_vec(),
+            },
+        )?;
+        let (play, signature) = receive_acceptance(&mut line)?;
+        let verified = attempt.verify_recovered_acceptance(
+            state,
+            &credential,
+            actual,
+            pending,
+            &play,
+            &signature,
+        )?;
+        residence.retire(&verified)?;
+        return Ok(play);
+    }
     let attempt = PendingProducerChallenge::begin()?;
     send(
         &mut line,
@@ -252,18 +276,25 @@ pub(in crate::durable_host) fn publish_pending(
             signature: signed.signature().to_vec(),
         },
     )?;
+    let (play, signature) = receive_acceptance(&mut line)?;
+    let verified = signed.verify_acceptance(actual, &play, &signature)?;
+    residence.retire(&verified)?;
+    Ok(play)
+}
+
+fn receive_acceptance(
+    line: &mut SecureWebSocketClientLine,
+) -> Result<(ActivePlayId, Vec<u8>), String> {
     let RecordingResponse::RecordingAccepted {
         schema,
         play,
         signature,
-    } = receive(&mut line)?
+    } = receive(line)?
     else {
         return Err("Recorder acceptance absent".into());
     };
     if schema != SCHEMA {
         return Err("Recorder acceptance schema differs".into());
     }
-    let verified = signed.verify_acceptance(actual, &play, &signature)?;
-    residence.retire(&verified)?;
-    Ok(play)
+    Ok((play, signature))
 }

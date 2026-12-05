@@ -356,8 +356,19 @@ fn run(recording: bool, installed_route: bool) {
                 signed.signature(),
             )
             .is_err());
-        let verified = signed
-            .verify_acceptance(&advertisement, &committed_play, &acceptance)
+        drop(residence);
+        let residence = RecordingResidence::open(&producer.root).unwrap();
+        let retained_attempt = residence.retained_attempt(&pending).unwrap().unwrap();
+        assert_eq!(retained_attempt.signature(), signed.signature());
+        let verified = retained_attempt
+            .verify_recovered_acceptance(
+                &producer.root,
+                &credential,
+                &advertisement,
+                &pending,
+                &committed_play,
+                &acceptance,
+            )
             .unwrap();
         residence.retire(&verified).unwrap();
         assert!(matches!(
