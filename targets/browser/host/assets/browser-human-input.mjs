@@ -30,7 +30,7 @@ export function openBrowserHumanInput({
   boot,
   currentBoot = () => boot,
   maximumQueueItems = MAXIMUM_QUEUE_ITEMS,
-  routeInput,
+  routeInput, focusOwner,
 } = {}) {
   if (!target?.addEventListener || !target?.removeEventListener) {
     refuse("UnsupportedInput", "browser input requires an event target");
@@ -50,6 +50,8 @@ export function openBrowserHumanInput({
   const buttonQueue = [];
   let buttonActive = false;
   const pointerConsumers = new Set();
+  let capturedPointer = null, nativePointer = null;
+  let requireFreshPointer = false;
   let closed = false;
   let terminal = null;
   let keyboardFailure = null;
@@ -74,7 +76,7 @@ export function openBrowserHumanInput({
       const bit = 1 << (usage - 0xe0);
       modifierBits = pressed ? modifierBits | bit : modifierBits & ~bit;
     }
-    const nativeControl = nativeKeyboardControl(event);
+    const nativeControl = nativeInteractionControl(event);
     const wasRouted = Boolean(routedKeys[usage]);
     // A standing Plot request does not own a native select, button, link or
     // text editor. Only a release of an earlier Plot press crosses that boundary;
@@ -114,6 +116,18 @@ export function openBrowserHumanInput({
 
   const onPointer = (event) => {
     if (closed || terminal || (pointerConsumers.size === 0 && (!buttonActive || buttonFailure))) return;
+    if (event.isPrimary === false || (capturedPointer !== null && capturedPointer !== event.pointerId)) return;
+    if (event.type === "pointerdown") nativePointer = nativeInteractionControl(event) ? event.pointerId : null;
+    if (nativePointer === event.pointerId) {
+      if (event.type === "pointerup") nativePointer = null;
+      return;
+    }
+    // Balance a Plot-owned press even when its release lands on a control.
+    if (capturedPointer !== event.pointerId && nativeInteractionControl(event)) return;
+    if (requireFreshPointer) {
+      if (event.type !== "pointerdown" && (event.buttons !== 0 || event.type === "pointerup")) return;
+      if (event.type === "pointerdown") requireFreshPointer = false;
+    }
     try {
       assertCurrent(owner, currentBoot());
       assertPageActive(target);
@@ -128,13 +142,18 @@ export function openBrowserHumanInput({
       const buttonNext = buttonTransition ? advanceInputSequence(buttonSequence, Number.MAX_SAFE_INTEGER) : 0;
       const pointerNext = pointerConsumers.size > 0 ? advanceInputSequence(pointerSequence, 0xffff_ffff) : 0;
       if (buttonNext === undefined || pointerNext === undefined) refuse("IdentityCapacityExhausted", "browser input sequence exhausted");
-      if (event.type === "pointerdown" && target.nodeType !== 9 && typeof target.setPointerCapture === "function") {
-        target.setPointerCapture(event.pointerId);
-      }
       const buttonPlot = buttonTransition
         ? routeInput?.("button", { pressed: event.type === "pointerdown" })
         : null;
-      if (buttonTransition && (!routeInput || buttonPlot !== null)) {
+      const pointerPlot = pointerConsumers.size ? routeInput?.("pointer", { pressed: event.buttons === 1 }) : null;
+      const sendButton = buttonTransition && (!routeInput || buttonPlot !== null);
+      const sendPointer = pointerConsumers.size > 0 && (!routeInput || pointerPlot !== null);
+      if (event.type === "pointerdown" && (sendButton || sendPointer)) {
+        if (target.nodeType !== 9) target.setPointerCapture?.(event.pointerId);
+        capturedPointer = event.pointerId;
+      }
+      if (event.type === "pointerup") capturedPointer = null;
+      if (sendButton) {
         const sequence = buttonSequence;
         buttonSequence = buttonNext;
         const transition = Object.freeze({
@@ -153,9 +172,7 @@ export function openBrowserHumanInput({
           } else buttonQueue.push(transition);
         }
       }
-      if (pointerConsumers.size === 0) return;
-      const pointerPlot = routeInput?.("pointer", null);
-      if (routeInput && pointerPlot === null) return;
+      if (!sendPointer) return;
       const surface = target.nodeType === 9 ? target.documentElement : target;
       const bounds = surface.getBoundingClientRect();
       if (!(bounds.width > 0 && bounds.height > 0)) refuse("TargetLost", "pointer target has no extent");
@@ -193,13 +210,22 @@ export function openBrowserHumanInput({
     }
   };
 
-  const end = (code) => {
-    // Focus loss alone is recoverable. Later DOM lifecycle events cannot
+  const releaseCapture = () => {
+    const pointer = capturedPointer;
+    capturedPointer = null;
+    if (pointer !== null && target.hasPointerCapture?.(pointer)) target.releasePointerCapture(pointer);
+  };
+  const end = (code, message) => {
+    // Attention can return. Later DOM lifecycle events cannot
     // downgrade a retired/page-lost owner into a recoverable focus refusal.
-    if (closed || (terminal && terminal.code !== "FocusLost")) return;
-    terminal = new BrowserInputRefusal(code, code === "PageLost"
+    if (closed || (terminal && !["FocusLost", "PageInactive"].includes(terminal.code))) return;
+    terminal = new BrowserInputRefusal(code, message ?? (code === "PageLost"
       ? "browser page was lost while input was pending"
-      : "browser input target lost focus");
+      : code === "PageInactive" ? "browser input document is hidden" : "browser input target lost focus"));
+    releaseCapture();
+    nativePointer = null;
+    requireFreshPointer = true;
+    focusOwner?.withdrawFocus(terminal);
     buttonQueue.length = 0;
     keyboardQueue.length = 0;
     pressedKeys.fill(0);
@@ -208,8 +234,17 @@ export function openBrowserHumanInput({
     while (keyboardWaiters.length) keyboardWaiters.shift().reject(terminal);
     while (buttonWaiters.length) buttonWaiters.shift().reject(terminal);
   };
+  const pointerInterrupted = event => {
+    if (nativePointer === event.pointerId) nativePointer = null;
+    if (capturedPointer !== event.pointerId) return;
+    end("InputContinuityLost", "The browser interrupted the captured pointer before its release.");
+    for (const consume of pointerConsumers) consume(null, terminal);
+  };
   const restoreFocus = () => {
-    if (terminal?.code === "FocusLost") terminal = null;
+    if (!["FocusLost", "PageInactive"].includes(terminal?.code)) return;
+    if (document?.visibilityState === "hidden" || document?.hasFocus?.() === false) return;
+    terminal = null;
+    focusOwner?.resumeFocus();
   };
   const document = target.nodeType === 9 ? target : target.ownerDocument;
   const window = document?.defaultView ?? globalThis;
@@ -218,8 +253,15 @@ export function openBrowserHumanInput({
   target.addEventListener("pointerdown", onPointer, true);
   target.addEventListener("pointermove", onPointer, true);
   target.addEventListener("pointerup", onPointer, true);
+  target.addEventListener("pointercancel", pointerInterrupted, true);
+  target.addEventListener("lostpointercapture", pointerInterrupted, true);
   const pageLost = () => end("PageLost");
   const focusLost = () => end("FocusLost");
+  const visibility = () => document?.visibilityState === "hidden" ? end("PageInactive") : restoreFocus();
+  document?.addEventListener?.("visibilitychange", visibility);
+  if (focusOwner && (document?.visibilityState === "hidden" || document?.hasFocus?.() === false)) {
+    end(document?.visibilityState === "hidden" ? "PageInactive" : "FocusLost");
+  }
   window.addEventListener?.("pagehide", pageLost, { once: true });
   window.addEventListener?.("blur", focusLost);
   window.addEventListener?.("focus", restoreFocus);
@@ -288,11 +330,15 @@ export function openBrowserHumanInput({
     close() {
       if (closed) return;
       closed = true;
+      releaseCapture();
       target.removeEventListener("keydown", onKey, true);
       target.removeEventListener("keyup", onKey, true);
       target.removeEventListener("pointerdown", onPointer, true);
       target.removeEventListener("pointermove", onPointer, true);
       target.removeEventListener("pointerup", onPointer, true);
+      target.removeEventListener("pointercancel", pointerInterrupted, true);
+      target.removeEventListener("lostpointercapture", pointerInterrupted, true);
+      document?.removeEventListener?.("visibilitychange", visibility);
       window.removeEventListener?.("pagehide", pageLost);
       window.removeEventListener?.("blur", focusLost);
       window.removeEventListener?.("focus", restoreFocus);
@@ -313,18 +359,19 @@ function requireSelected(admitted, identity) {
   if (!admitted.has(identity)) refuse("UnsupportedInput", `${identity} was not selected in this browser PROFILE`);
 }
 function assertCurrent(owner, current) {
+  if ((current?.host_id ?? current?.hostId) !== owner.host_id) refuse("StaleHost", "input belongs to a stale browser Host");
   if ((current?.boot_id ?? current?.bootId) !== owner.boot_id) refuse("StaleBoot", "input belongs to a stale browser Boot");
   if ((current?.offer_generation ?? 1) !== owner.offer_generation) refuse("StaleOffer", "input belongs to a stale browser offer generation");
 }
 function assertPageActive(target) {
   const document = target.nodeType === 9 ? target : target.ownerDocument;
-  if (document?.visibilityState && document.visibilityState !== "visible") refuse("PageInactive", "browser page is not active");
+  if (document?.visibilityState && document?.visibilityState !== "visible") refuse("PageInactive", "browser page is not active");
 }
 function currentTargetOwnsEvent(target, event) {
   if (target.nodeType === 9) return true;
   return target === event.target || target.contains?.(event.target);
 }
-function nativeKeyboardControl(event) {
+function nativeInteractionControl(event) {
   const selector = "a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable='false'])";
   const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
   return path.some((node) => typeof node?.closest === "function" && node.closest(selector));

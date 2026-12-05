@@ -59,7 +59,14 @@ export function openWorkspacePlay({ host, session, storage, source, planningLine
         await external?.updateContext?.();
         publish('Playing', 'Plots are awake');
         const running = adapter;
-        const localRun = adapter.run();
+        const localRun = adapter.run().catch(error => {
+          if (error?.code !== 'InputContinuityLost') throw error;
+          if (adapter !== running || terminal) return;
+          // Only the local dispatcher lost continuity. Retain its exact
+          // terminal receipt until the operator retires the Body realization.
+          requireTerminal(running.close()?.receipt);
+          publish('Failed', `${error.message} Lull and wake the Body to acquire fresh input.`, error);
+        });
         const externalRun = external?.run();
         Promise.all([localRun, externalRun]).then(([receipt, externalReceipt]) => {
           if (adapter !== running || terminal) return;
@@ -73,18 +80,9 @@ export function openWorkspacePlay({ host, session, storage, source, planningLine
           }
           requireTerminal(receipt);
           publish(receipt.disposition === 'completed' ? 'Completed' : receipt.disposition === 'cancelled' ? 'Cancelled' : 'Failed');
-        }).catch(async error => {
+        }).catch(error => {
           if (adapter !== running || terminal) return;
-          if (error?.code !== 'FocusLost') {
-            publish('Failed', error.message, error);
-            return;
-          }
-          try {
-            await stop();
-            publish('Lulled', 'Its input paused when this browser window lost focus. Choose Wake Body to continue.');
-          } catch (cleanupError) {
-            publish('Failed', `${error.message} · ${cleanupError.message}`, cleanupError);
-          }
+          publish('Failed', error.message, error);
         });
       } catch (error) {
         const cleanup = await cleanupWorkspacePlay({ external, adapter, started, session, error, requireTerminal });

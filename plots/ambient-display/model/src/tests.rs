@@ -292,3 +292,5 @@ fn home_projection_envelope_covers_all_availability_combinations() {
         }
     }
 }
+
+mod linear_inspection;

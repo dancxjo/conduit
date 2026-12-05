@@ -23,6 +23,7 @@ export function configureWorkspaceInput(input, plot, partition, unavailableReaso
   if (theremin) return 'Glide left ↔ right for pitch. Move up toward the volume loop to mute; move down for a fuller voice.';
   if (pointer) return 'Click a horizontal position to choose a pitch.';
   if (button) return 'Press and release here. Your plot is listening.';
+  if (kinds.has('face/ambient-wallpaper-observation')) return 'Current photograph on this browser Host.';
   if (kinds.has('sound/startup-chime')) return 'This plot makes a short sound when eligible. Its playback outcome is in lifecycle evidence.';
   return plot ? 'Watch this plot take shape.' : 'Your body is retained without running plots.';
 }

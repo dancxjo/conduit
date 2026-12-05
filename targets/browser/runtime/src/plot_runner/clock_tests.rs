@@ -59,6 +59,7 @@ fn resident_clock_samples_civil_time_and_manifests_through_the_browser_kernel() 
                     value.face_kind,
                     conduit_semantic_catalog::AMBIENT_CLOCK_FACE_KIND
                 );
+                assert_eq!(value.local_time.as_deref(), Some("01:00:00"));
                 assert_eq!(
                     value.text.as_deref(),
                     Some("2026-11-01 · 01:00:00 · America/Los_Angeles · Weather unavailable · Weather provider unavailable")

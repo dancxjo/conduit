@@ -9,7 +9,7 @@ import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
 import { executeResourceStorageEffect } from "./browser-resource-storage.mjs";
 import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
 import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
-import { prepareBrowserWallpaperDeck } from "./browser-wallpaper-deck.mjs";
+import { renderPhotoCaption, prepareBrowserWallpaperDeck } from "./browser-wallpaper-deck.mjs";
 import { manifestApplicationView } from "./application-face.mjs";
 import { bindBrowserRuntimeBridge } from "./browser-runtime-bridge.mjs";
 
@@ -102,15 +102,15 @@ function manifestWallpaper(output, wallpaper, deck) {
     return;
   }
   if (wallpaper?.status !== "available") throw new Error("invalid wallpaper presentation");
-  const { reference, title, caption, attribution, license, source } = wallpaper;
+  const { reference, title } = wallpaper;
   if (!Number.isInteger(reference?.width) || reference.width < 1 || reference.width > 1024
       || !Number.isInteger(reference.height) || reference.height < 1 || reference.height > 600) {
     throw new Error("wallpaper dimensions exceed the admitted display bound");
   }
   const current = output.querySelector(":scope > figure > canvas");
-  const wording = [title, caption, attribution, license, source].filter(Boolean).join(" · ");
+  const label = current?.parentElement.querySelector("figcaption") ?? output.ownerDocument.createElement("figcaption");
   if (current?.dataset.version === reference.version && current?.dataset.identity === reference.identity) {
-    current.parentElement.querySelector("figcaption").textContent = wording;
+    renderPhotoCaption(label, wallpaper);
     return;
   }
   const canvas = output.ownerDocument.createElement("canvas");
@@ -129,10 +129,13 @@ function manifestWallpaper(output, wallpaper, deck) {
     throw new Error("wallpaper resource differs from the admitted image");
   }
   context.putImageData(pixels, 0, 0);
+  renderPhotoCaption(label, wallpaper);
+  if (current) {
+    current.replaceWith(canvas);
+    return;
+  }
   const figure = output.ownerDocument.createElement("figure");
   figure.style.margin = "0";
-  const label = output.ownerDocument.createElement("figcaption");
-  label.textContent = wording;
   figure.append(canvas, label);
   output.replaceChildren(figure);
 }
@@ -429,7 +432,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
     }
     if (templateSlots.size !== (demand.get(TEMPLATE) ?? 0)) throw new Error("template storage acquisition differs from demand");
     if (demand.has(INPUT)) {
-      input = openBrowserHumanInput({ target: inputTarget, boot, routeInput: routing?.capture });
+      input = openBrowserHumanInput({ target: inputTarget, boot, routeInput: routing?.capture, focusOwner: routing });
       routing?.attach(input);
     }
     if (demand.has(TIMER) || demand.has(CLOCK)) {
@@ -441,6 +444,9 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       if (!machinery.implementations.some(entry => entry.id === "browser/dom-face@1")) throw new Error("browser face not installed");
       const output = outputRoot.ownerDocument.createElement("output");
       output.dataset.placementId = placement.placement_id;
+      if (["face/ambient-wallpaper-observation", "face/ambient-clock-weather"].includes(placement.kind_id)) {
+        output.setAttribute("aria-live", "off");
+      }
       output.setAttribute("aria-label", placement.gear_id);
       const selectedRoot = faceRootFor?.(Object.freeze({
         checkedPlotId: placementPlots.get(placement.placement_id),
@@ -706,6 +712,17 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
         if (patchbayOwners.has(effect.checked_plot_id)) {
           await dispatchPatchbayOwnerRequest(bridge.patchbayObservation(), signal, output);
         }
+      } else if (effect.face_kind === "face/ambient-clock-weather" && typeof effect.local_time === "string") {
+        if (!output.querySelector("time")) {
+          const doc = output.ownerDocument;
+          const details = doc.createElement("details");
+          const summary = doc.createElement("summary");
+          summary.textContent = "Clock and weather details";
+          details.append(summary, doc.createElement("p"));
+          output.replaceChildren(doc.createElement("time"), details);
+        }
+        output.querySelector("time").textContent = effect.local_time;
+        output.querySelector("p").textContent = effect.text;
       } else if (typeof effect.text === "string") {
         manifestBrowserText(output, effect);
       }

@@ -73,6 +73,8 @@ pub(crate) enum WallpaperPresentation {
         attribution: String,
         license: String,
         source: String,
+        selected_at_unix_ms: String,
+        next_rotation_unix_ms: String,
         reference: Box<WallpaperReference>,
     },
     Unavailable {
@@ -109,12 +111,19 @@ pub(crate) fn decode(input: &[u8]) -> Result<WallpaperPresentation, String> {
             let text = |name| {
                 rust_binding::primitive_from_structured(field(metadata, name)?).map_err(debug_error)
             };
+            let unix_ms = |name| -> Result<String, String> {
+                let ticks: u64 = rust_binding::primitive_from_structured(field(payload, name)?)
+                    .map_err(debug_error)?;
+                Ok(ticks.to_string())
+            };
             Ok(WallpaperPresentation::Available {
                 title: text("title")?,
                 caption: text("caption")?,
                 attribution: text("attribution")?,
                 license: text("license")?,
                 source: text("source")?,
+                selected_at_unix_ms: unix_ms("selected_at_unix_ms")?,
+                next_rotation_unix_ms: unix_ms("next_rotation_unix_ms")?,
                 reference: Box::new(WallpaperReference {
                     identity: digest_text(resource.identity.digest()),
                     version: digest_text(resource.lifetime.version.digest()),

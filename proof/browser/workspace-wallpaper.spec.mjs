@@ -1,3 +1,4 @@
+import { serveTestPhotoDeck } from "./workspace-test-photo-deck.mjs";
 import { expect, test } from "@playwright/test";
 import { BROWSER_COLD_PREPARATION_MS, waitForWorkspacePreparation } from "./browser-preparation.mjs";
 import { observeRealAudio } from "./browser-audio-proof.mjs";
@@ -10,31 +11,7 @@ test("Crib Wallpaper shows exact photos, rotates, and returns to the same Body",
     await observeRealAudio(page);
     await page.clock.setFixedTime(new Date("2026-11-25T12:00:00Z"));
     await page.goto(entrance.url);
-    const photos = await page.evaluate(() => ["red", "green", "blue", "black"].map(color => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 2;
-      const context = canvas.getContext("2d");
-      context.fillStyle = color;
-      context.fillRect(0, 0, 2, 2);
-      return canvas.toDataURL("image/png").split(",")[1];
-    }));
-    const provider = "https://assets.science.nasa.gov/dynamicimage/assets/science/";
-    const cors = { "access-control-allow-origin": "*" };
-    await page.route("https://science.nasa.gov/wp-json/wp/v2/apod-basic?**", route => route.fulfill({
-      headers: cors,
-      json: photos.map((_, index) => ({
-        date: `2026-11-${24 - index}`, title: `Wallpaper photo ${index + 1}`,
-        media_type: "image", hdurl: `${provider}photo-${index}.png`, copyright: "<a href='https://example.invalid/credit'>Test photographer</a>",
-      })),
-    }));
-    await page.route(`${provider}**`, route => {
-      const url = new URL(route.request().url());
-      const index = Number(url.pathname.match(/photo-(\d)\.png$/u)?.[1]);
-      expect(url.search).toBe("?w=1024&h=1024&fit=clip");
-      return route.fulfill({
-        headers: cors, contentType: "image/png", body: Buffer.from(photos[index], "base64"),
-      });
-    });
+    await serveTestPhotoDeck(page);
     const wallpaper = page.getByRole("checkbox", { name: "Wallpaper", exact: true });
     await expect(wallpaper).toBeVisible({ timeout: BROWSER_COLD_PREPARATION_MS });
     await expect(page.getByRole("checkbox", { name: "Startup Chime", exact: true })).toBeChecked();
