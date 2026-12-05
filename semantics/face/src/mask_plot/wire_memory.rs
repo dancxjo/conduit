@@ -1,7 +1,9 @@
 //! Owning-model preparation bound for the explicitly selected generic Mask.
 //! This intentionally excludes configured/recursive Plan families. Fence before
 //! deserializing: a post-parse refusal would not bound constructor workspace.
-use crate::json_model_preflight::{generic_mask_plan_json_shape, JsonModelShape};
+use crate::json_model_preflight::{
+    generic_mask_plan_json_shape, native_mask_plan_json_shape, JsonModelShape,
+};
 use alloc::vec::Vec;
 use core::mem::size_of;
 
@@ -14,6 +16,15 @@ pub(super) fn generic_preparation_bytes(bytes: &[u8]) -> Result<usize, &'static 
     model_preparation_bytes(shape).ok_or("generic Mask Plan storage overflow")
 }
 
+pub(super) fn native_preparation_bytes(bytes: &[u8]) -> Result<usize, &'static str> {
+    if bytes.is_empty() || bytes.len() > super::MAX_EXPANDED_BYTES {
+        return Err("native Mask Plan expanded capacity");
+    }
+    let shape =
+        native_mask_plan_json_shape(bytes).map_err(|_| "unsupported native Mask Plan model")?;
+    model_preparation_bytes(shape).ok_or("native Mask Plan storage overflow")
+}
+
 /// Conditional on the generic-family preparse fence above. Includes owning Vec
 /// growth, boxed fixed Quantities, all strings and parser scratch. Excludes the
 /// expanded input, inflater, caller clones and subsequent validation workspace.
@@ -21,6 +32,10 @@ pub(super) fn model_preparation_bytes(shape: JsonModelShape) -> Option<usize> {
     use conduit_core::*;
     let largest = [
         size_of::<PlanFragment>(),
+        size_of::<KindSemanticLaw>(),
+        size_of::<ResourcePortContract>(),
+        size_of::<PlannedResourceConnection>(),
+        size_of::<BaseProviderBinding>(),
         size_of::<PlannedGear>(),
         size_of::<PlannedConnection>(),
         size_of::<PlannedForePort>(),
@@ -82,6 +97,23 @@ mod tests {
             assert!(generic_preparation_bytes(bytes).is_err());
         }
         assert!(generic_preparation_bytes(br#"{"\u0063onfiguration":[{}]}"#).is_err());
+    }
+    #[test]
+    fn native_fence_admits_plain_local_resource_family_only() {
+        let native = br#"{"base":{"base_id":"display"},"laws":[{"ResourcePorts":[{"mobility":"HostLocal"}]}],"resource":{"contract":{"mobility":"HostLocal"},"source_binding":{"content":null,"compute":null,"protected":null}},"value_contract":null}"#;
+        assert!(native_preparation_bytes(native).is_ok());
+        assert!(generic_preparation_bytes(native).is_err());
+        for bytes in [
+            br#"{"laws":[{"ResourcePorts":[],"Other":[]}] }"#.as_slice(),
+            br#"{"laws":[{"Other":[]}] }"#,
+            br#"{"laws":[{"ResourcePorts":[]},"Other"]}"#,
+            br#"{"laws":[{"ResourcePorts":[]}],"mobility":"AdmittedTransfer"}"#,
+            br#"{"resource":{"source_binding":{"content":{}}}}"#,
+            br#"{"value_contract":{}}"#,
+            br#"{"realization_properties":[{}]}"#,
+        ] {
+            assert!(native_preparation_bytes(bytes).is_err());
+        }
     }
     #[test]
     fn model_bound_fences_overflow() {

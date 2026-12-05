@@ -6,6 +6,10 @@ use conduit_face::{FaceBasis, FaceRole, FaceSubject, MaskShow};
 #[rustfmt::skip]
 #[path = "../../../../../../../semantics/face/tests/common/mod.rs"]
 mod mask_fixture;
+#[path = "tests/ordinal_face.rs"]
+mod ordinal_face;
+#[path = "tests/ordinal_face_work.rs"]
+mod ordinal_face_work;
 #[path = "tests/ordinal_plan.rs"]
 mod ordinal_plan;
 
@@ -95,7 +99,7 @@ fn complete_plan_round_trip_preserves_public_json_and_canonical_validation() {
 #[test]
 fn old_private_publication_refuses_and_other_command_bytes_stay_exact() {
     let command = fixture();
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let mut old_version = encode_command(&command).unwrap();
         assert!(old_version.starts_with(MAGIC));
         old_version[MAGIC.len() - 1] = version;

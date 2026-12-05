@@ -58,3 +58,32 @@ fn selected_line_base_identity_is_distinct_from_owning_placement_binding() {
         );
     }
 }
+
+#[test]
+fn native_plan_admits_plain_local_resources_without_widening_generic_family() {
+    let local = br#"{"base":{"provider":"host"},"resource":{"mobility":"HostLocal","value_contract":null},"laws":[{"ResourcePorts":[{"port":"a[]\\\""}]}]}"#;
+    assert!(native_mask_plan_json_shape(local).is_ok());
+    assert_eq!(
+        generic_mask_plan_json_shape(local),
+        Err(JsonModelRefusal::Unsupported)
+    );
+    for refused in [
+        br#"{"resource":{"mobility":"Transferable"}}"#.as_slice(),
+        br#"{"resource":{"value_contract":{"constraints":[]}}}"#,
+        br#"{"laws":[{"Other":[]}]}"#,
+        br#"{"laws":[{"ResourcePorts":[],"Other":[]}]}"#,
+        br#"{"laws":[{"ResourcePorts":[{"compute":{}}]}]}"#,
+        br#"{"configuration":[{}]}"#,
+        br#"{"protected":{}}"#,
+        br#"{"content":{}}"#,
+        br#"{"re\u0073ource":null}"#,
+    ] {
+        assert_eq!(
+            native_mask_plan_json_shape(refused),
+            Err(JsonModelRefusal::Unsupported),
+            "{}",
+            core::str::from_utf8(refused).unwrap()
+        );
+    }
+    assert!(native_mask_plan_json_shape(br#"{"laws":[{"ResourcePorts":[}]}]}"#).is_err());
+}

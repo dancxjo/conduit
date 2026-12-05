@@ -1,4 +1,4 @@
-//! Recursive private Plan carrier adaptation, without a schema mirror or a
+//! Recursive private model carrier adaptation, without a schema mirror or a
 //! buffered payload. The original typed deserializer and admission stay exact.
 //! Ordinary structs use declaration ordinals, never compacted present-field
 //! positions. Flattened maps and tuple/struct variant keys retain their names.
@@ -19,6 +19,20 @@ struct Fields<C> {
 /// Private carrier adaptation of one complete ordinary Plan, never a Plan mirror.
 pub(in crate::data::codec) struct OrdinalPlan<'a>(pub &'a conduit_core::Plan);
 impl Serialize for OrdinalPlan<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Mode(self.0).serialize(serializer)
+    }
+}
+/// Adapt the complete ordinary Face through the same constructor-preserving
+/// carrier. No Face fields, values, or validation evidence are omitted.
+pub(in crate::data::codec) struct OrdinalFace<'a>(pub &'a conduit_face::Face);
+impl Serialize for OrdinalFace<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Mode(self.0).serialize(serializer)
+    }
+}
+pub(in crate::data::codec) struct OrdinalBasis<'a>(pub &'a conduit_face::FaceContributionBasis);
+impl Serialize for OrdinalBasis<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         Mode(self.0).serialize(serializer)
     }

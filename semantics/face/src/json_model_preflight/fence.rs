@@ -7,6 +7,7 @@ pub(super) enum Grammar {
     Census,
     Face,
     GenericPlan,
+    NativePlan,
 }
 const PLAN_EMPTY: &[&[u8]] = &[
     b"activations",
@@ -39,7 +40,7 @@ impl Grammar {
         let (empty, null) = match self {
             Self::Census => unreachable!(),
             Self::Face => (FACE_EMPTY, &[][..]),
-            Self::GenericPlan => (PLAN_EMPTY, PLAN_NULL),
+            Self::GenericPlan | Self::NativePlan => (PLAN_EMPTY, PLAN_NULL),
         };
         let value = skip_space(remaining);
         // A selected Line names its Base with a string newtype. A placement's
@@ -53,6 +54,20 @@ impl Grammar {
             return Err(JsonModelRefusal::Unsupported);
         }
 
+        if matches!(self, Self::NativePlan) {
+            if key == b"laws" {
+                return native_laws(value);
+            }
+            if key == b"resource" {
+                return Ok(());
+            }
+            if key == b"mobility" && !value.starts_with(b"\"HostLocal\"") {
+                return Err(JsonModelRefusal::Unsupported);
+            }
+            if key == b"value_contract" && !value.starts_with(b"null") {
+                return Err(JsonModelRefusal::Unsupported);
+            }
+        }
         if empty.contains(&key)
             && !value
                 .strip_prefix(b"[")
@@ -70,4 +85,61 @@ fn skip_space(bytes: &[u8]) -> &[u8] {
         .take_while(|byte| matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
         .count();
     &bytes[length..]
+}
+
+// Only this plain semantic-law variant has an owning receipt. The ordinary
+// scanner still validates every nested JSON value and every protected field.
+fn native_laws(mut bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    bytes = skip_space(bytes).strip_prefix(b"[").ok_or(refused)?;
+    if skip_space(bytes).starts_with(b"]") {
+        return Ok(());
+    }
+    loop {
+        bytes = skip_space(bytes).strip_prefix(b"{").ok_or(refused)?;
+        bytes = skip_space(bytes)
+            .strip_prefix(b"\"ResourcePorts\"")
+            .ok_or(refused)?;
+        bytes = skip_space(bytes).strip_prefix(b":").ok_or(refused)?;
+        bytes = skip_space(bytes);
+        if !bytes.starts_with(b"[") {
+            return Err(refused);
+        }
+        bytes = after_array(bytes).ok_or(refused)?;
+        bytes = skip_space(bytes).strip_prefix(b"}").ok_or(refused)?;
+        bytes = skip_space(bytes);
+        if bytes.starts_with(b"]") {
+            return Ok(());
+        }
+        bytes = bytes.strip_prefix(b",").ok_or(refused)?;
+    }
+}
+fn after_array(bytes: &[u8]) -> Option<&[u8]> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (at, byte) in bytes.iter().copied().enumerate() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted = false;
+            }
+        } else {
+            match byte {
+                b'"' => quoted = true,
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(&bytes[at + 1..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }

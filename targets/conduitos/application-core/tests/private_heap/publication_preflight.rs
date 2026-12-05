@@ -54,7 +54,7 @@ pub(super) fn run(transfer: &mut [u8]) {
             let mut plain = if graph {
                 b"CAPG\x01".to_vec()
             } else {
-                b"CAPP\x03".to_vec()
+                b"CAPP\x04".to_vec()
             };
             plain.extend_from_slice(&encoded);
             let mut wire = b"CAPZ\x01\0\0\0".to_vec();

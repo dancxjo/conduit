@@ -1,7 +1,12 @@
 //! Finite acquisition of actual SDL window input; semantic routing stays in Mask.
+use crate::prepared_input::TouchBinding;
 use crate::Scanout;
+pub(super) mod pointer;
+mod preparation;
+mod queue;
 use conduit_human::{KeyEvent, KeyModifiers, KeyTransition};
 use conduitos::product_bases::InitializedNativeOutput;
+use queue::{poll_queued, touch_id, touch_window_matches, QueuedEvent};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Mod, Scancode},
@@ -14,6 +19,7 @@ pub enum NativeInput {
     /// The finite inspection allowance ended; queued events remain untouched.
     Pending,
     Key(KeyEvent),
+    Pointer(conduit_semantic_catalog::NormalizedPointerSample),
     Quit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +29,7 @@ pub enum NativeInputRefusal {
     NotPrepared,
     PreparationUnavailable,
     InvalidKey { scancode: Option<i32> },
+    InvalidPointer,
 }
 impl Scanout<'_> {
     /// Actual settled key-queue readiness, no interaction or resource grant.
@@ -37,62 +44,6 @@ impl Scanout<'_> {
             .ok_or(NativeInputRefusal::Lost)
     }
 
-    /// Before Play, discard queued input from earlier window lifetimes. Each
-    /// call inspects at most the supplied allowance. Readiness requires an
-    /// actual empty SDL queue, not merely the end of a poll cycle. Preparation
-    /// may allocate one bounded peek slot; poll_input never performs that peek.
-    pub fn prepare_input(
-        &mut self,
-        events: &mut EventPump,
-        maximum_events: u16,
-    ) -> Result<NativeInput, NativeInputRefusal> {
-        self.require_live().map_err(|_| NativeInputRefusal::Lost)?;
-        if maximum_events == 0 || maximum_events > 256 {
-            return Err(NativeInputRefusal::InvalidBound);
-        }
-        if self.input_ready {
-            if self
-                .input_owner
-                .as_ref()
-                .is_some_and(|input| input.matches_display(&self.initialized))
-            {
-                return Ok(NativeInput::Idle);
-            }
-            self.input_ready = false;
-            self.input_owner = None;
-        }
-        let queue = self
-            .canvas
-            .window()
-            .subsystem()
-            .sdl()
-            .event()
-            .map_err(|_| NativeInputRefusal::PreparationUnavailable)?;
-        for _ in 0..maximum_events {
-            match events.poll_event() {
-                Some(Event::KeyDown { .. } | Event::KeyUp { .. }) => {}
-                Some(event) => {
-                    if let Some(input) = self.translate_input(event)? {
-                        return Ok(input);
-                    }
-                }
-                None => {
-                    let pending: Vec<Event> = queue.peek_events(1);
-                    if pending.is_empty() {
-                        if has_held_keys(events)? {
-                            return Ok(NativeInput::Pending);
-                        }
-                        self.input_owner = Some(crate::PreparedNativeInput::prepared(
-                            self.initialized.clone(),
-                        ));
-                        self.input_ready = true;
-                        return Ok(NativeInput::Idle);
-                    }
-                }
-            }
-        }
-        Ok(NativeInput::Pending)
-    }
     /// Inspect at most `maximum_events` actual queue entries without waiting.
     /// Only this live window's keys leave the driver. A key is an observation,
     /// not an action: the selected Mask must check its acknowledged Show/focus.
@@ -117,8 +68,11 @@ impl Scanout<'_> {
         {
             return Err(NativeInputRefusal::Lost);
         }
+        self.check_touch_inventory()?;
         for _ in 0..maximum_events {
-            let Some(event) = events.poll_event() else {
+            let queued = poll_queued(events);
+            self.check_touch_inventory()?;
+            let Some(event) = queued else {
                 return Ok(NativeInput::Idle);
             };
             if let Some(input) = self.translate_input(event)? {
@@ -127,8 +81,24 @@ impl Scanout<'_> {
         }
         Ok(NativeInput::Pending)
     }
-    fn translate_input(&mut self, event: Event) -> Result<Option<NativeInput>, NativeInputRefusal> {
+    fn translate_input(
+        &mut self,
+        queued: QueuedEvent,
+    ) -> Result<Option<NativeInput>, NativeInputRefusal> {
         let own_window = self.initialized.window_id();
+        let QueuedEvent {
+            event,
+            touch_window,
+        } = queued;
+        let global = touch_id(&event).is_some_and(|id| {
+            self.input_owner
+                .as_ref()
+                .is_some_and(|input| input.global_touch_matches(id))
+        });
+        if touch_window.is_some() && !touch_window_matches(touch_window, own_window, global) {
+            return Ok(None);
+        }
+
         match event {
             Event::Quit { .. } => {
                 self.lose();
@@ -159,6 +129,28 @@ impl Scanout<'_> {
                 }
                 _ => Ok(None),
             },
+            event @ (Event::FingerDown { .. }
+            | Event::FingerMotion { .. }
+            | Event::FingerUp { .. })
+                if touch_window_matches(touch_window, own_window, global) =>
+            {
+                let (width, height) = self.initialized.window_size();
+                self.pointer
+                    .observe(&event, width, height)
+                    .map(|sample| sample.map(NativeInput::Pointer))
+                    .map_err(|_| NativeInputRefusal::InvalidPointer)
+            }
+            event @ (Event::MouseMotion { window_id, .. }
+            | Event::MouseButtonDown { window_id, .. }
+            | Event::MouseButtonUp { window_id, .. })
+                if window_id == own_window =>
+            {
+                let (width, height) = self.initialized.window_size();
+                self.pointer
+                    .observe(&event, width, height)
+                    .map(|sample| sample.map(NativeInput::Pointer))
+                    .map_err(|_| NativeInputRefusal::InvalidPointer)
+            }
             Event::KeyDown {
                 window_id,
                 scancode,
@@ -290,10 +282,113 @@ impl Scanout<'_> {
             let Some(event) = found else {
                 return Ok(NativeInput::Idle);
             };
-            if let Some(input) = self.translate_input(event)? {
+            if let Some(input) = self.translate_input(QueuedEvent {
+                event,
+                touch_window: None,
+            })? {
                 return Ok(input);
             }
         }
         Ok(NativeInput::Pending)
     }
 }
+
+impl Scanout<'_> {
+    fn check_touch_inventory(&mut self) -> Result<(), NativeInputRefusal> {
+        if self
+            .input_owner
+            .as_ref()
+            .is_none_or(|input| input.check_touch(self.canvas.window()).is_err())
+        {
+            if let Some(input) = self.input_owner.as_ref() {
+                input.revoke();
+            }
+            self.input_ready = false;
+            return Err(NativeInputRefusal::Lost);
+        }
+        Ok(())
+    }
+    /// Inspect exactly zero or one raw entries, including ignored events. Idle
+    /// means no translated occurrence, while the second result is an actual
+    /// queue-empty witness; SDL's poll sentinel alone cannot release a fence.
+    /// Fenced history is discarded and held pointers stay unarmed until Up.
+    pub fn poll_input_entry(
+        &mut self,
+        events: &mut EventPump,
+        fenced: bool,
+    ) -> Result<(NativeInput, bool), NativeInputRefusal> {
+        self.require_live().map_err(|_| NativeInputRefusal::Lost)?;
+        if !self.input_ready {
+            return Err(NativeInputRefusal::NotPrepared);
+        }
+        if !self
+            .input_owner
+            .as_ref()
+            .is_some_and(|input| input.matches_display(&self.initialized))
+        {
+            return Err(NativeInputRefusal::Lost);
+        }
+        self.check_touch_inventory()?;
+        let queued = poll_queued(events);
+        self.check_touch_inventory()?;
+        let Some(queued) = queued else {
+            let empty = queue::queue_empty(events);
+            if fenced && empty {
+                if has_held_keys(events)? {
+                    return Ok((NativeInput::Pending, false));
+                }
+                self.pointer
+                    .reconcile_held_touch()
+                    .map_err(|_| NativeInputRefusal::PreparationUnavailable)?;
+                self.pointer.prepare(events.mouse_state().left());
+            }
+            return Ok((
+                if empty {
+                    NativeInput::Idle
+                } else {
+                    NativeInput::Pending
+                },
+                empty,
+            ));
+        };
+        if fenced {
+            match &queued.event {
+                Event::FingerDown { .. } | Event::FingerMotion { .. } | Event::FingerUp { .. } => {
+                    let global = touch_id(&queued.event).is_some_and(|id| {
+                        self.input_owner
+                            .as_ref()
+                            .is_some_and(|input| input.global_touch_matches(id))
+                    });
+                    if touch_window_matches(
+                        queued.touch_window,
+                        self.initialized.window_id(),
+                        global,
+                    ) {
+                        self.pointer.discard_touch(&queued.event);
+                    }
+                    return Ok((NativeInput::Pending, false));
+                }
+                Event::KeyDown { .. } | Event::KeyUp { .. } => {
+                    return Ok((NativeInput::Pending, false));
+                }
+                event @ (Event::MouseMotion { window_id, .. }
+                | Event::MouseButtonDown { window_id, .. }
+                | Event::MouseButtonUp { window_id, .. }) => {
+                    if *window_id == self.initialized.window_id() {
+                        self.pointer.discard_mouse(event);
+                    }
+                    return Ok((NativeInput::Pending, false));
+                }
+                _ => {}
+            }
+        }
+        Ok((
+            self.translate_input(queued)?
+                .unwrap_or(NativeInput::Pending),
+            false,
+        ))
+    }
+}
+#[cfg(test)]
+#[path = "input/touch_tests.rs"]
+mod touch_tests;
