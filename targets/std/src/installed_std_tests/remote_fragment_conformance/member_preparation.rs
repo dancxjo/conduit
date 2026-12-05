@@ -213,6 +213,7 @@ pub(super) fn check_loopback_handshake(
 }
 
 pub(super) fn check_tcp_ticket_custody(
+    mut owner: StdHost,
     biography: (Body, Body),
     wake: &Wake,
     plan: &BodyPlan,
@@ -291,7 +292,6 @@ pub(super) fn check_tcp_ticket_custody(
         )
         .unwrap();
 
-    let mut owner = host("remote-tick-cohort-owner");
     let (started_play, started_wake) = owner
         .acknowledge_member_fragment_preparations(
             wake,

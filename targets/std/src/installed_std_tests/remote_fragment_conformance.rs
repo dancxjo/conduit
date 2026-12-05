@@ -824,7 +824,8 @@ fn run_body_time_qualified_tick() {
         .kernel_resources
         .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
         .unwrap();
-    let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
+    let owner = host("remote-tick-cohort-owner");
+    let play = owner.prospective_body_play(&wake, &body_plan).unwrap();
     let scope =
         conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, fragment(&source))
             .unwrap();
@@ -855,6 +856,7 @@ fn run_body_time_qualified_tick() {
         )
         .unwrap();
     member_preparation::check_tcp_ticket_custody(
+        owner,
         (body, awake),
         &wake,
         &body_plan,
