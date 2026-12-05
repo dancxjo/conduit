@@ -5,6 +5,12 @@ use conduit_core::{
     TemporalScale,
 };
 
+#[allow(dead_code)]
+#[path = "../../body/tests/common/admission_allocation_probe.rs"]
+mod allocation_probe;
+#[global_allocator]
+static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
+
 fn sample(host: &str, boot: &str, ticks: u64) -> MonotonicInstant {
     sample_at_scale(host, boot, ticks, TemporalScale::Milliseconds)
 }
@@ -370,6 +376,29 @@ fn cross_host_quality_admission_checks_the_whole_elapsed_horizon() {
             reason: BodyTimeRefusal::InvalidHorizon
         }
     );
+    let zero = MonotonicDuration::new(0, TemporalScale::Milliseconds);
+    let stale = sample("host/a", "boot/replaced", 100);
+    let (results, probe) = allocation_probe::observe(|| {
+        [
+            ready.require_ready_with_execution_bounds(&correlation, &at, zero, zero),
+            ready.require_ready_with_execution_bounds(&correlation, &stale, zero, zero),
+            ready.require_ready_with_execution_bounds(
+                &correlation,
+                &at,
+                MonotonicDuration::new(8, TemporalScale::Milliseconds),
+                zero,
+            ),
+        ]
+    });
+    assert_eq!(
+        results,
+        [
+            Ok(()),
+            Err(BodyTimeRefusal::DifferentClock),
+            Err(BodyTimeRefusal::InsufficientQuality)
+        ]
+    );
+    assert_eq!((probe.allocations, probe.reallocations), (0, 0));
     let quality = ready.assess(&correlation, &at);
     quality.validate().unwrap();
     let encoded = serde_json::to_vec(&quality).unwrap();

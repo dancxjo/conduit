@@ -1,5 +1,6 @@
 //! Admission of bounded Body time over an operation's local horizon.
 
+use crate::body_time::BodyClockProjection;
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,11 @@ pub enum BodyTimeQuality {
     },
 }
 
+struct HorizonProjection {
+    now: BodyClockProjection,
+    horizon: Result<(u64, BodyClockProjection), BodyTimeRefusal>,
+}
+
 impl BodyTimeTolerance {
     pub const fn new(ticks: u64, scale: TemporalScale) -> Self {
         Self { ticks, scale }
@@ -62,28 +68,42 @@ impl BodyTimeRequirement {
         transport_uncertainty: MonotonicDuration,
         scheduler_uncertainty: MonotonicDuration,
     ) -> BodyTimeQuality {
-        if transport_uncertainty.scale() != self.tolerance.scale()
-            || scheduler_uncertainty.scale() != self.tolerance.scale()
+        match self.execution_tolerance(transport_uncertainty, scheduler_uncertainty) {
+            Ok(ticks) => self.assess_with_tolerance(correlation, sample, ticks),
+            Err(reason) => BodyTimeQuality::Unsupported { reason },
+        }
+    }
+
+    /// Evaluate the exact same current and horizon bounds without owning any
+    /// diagnostic provenance strings. A successful call certifies readiness.
+    pub fn require_ready_with_execution_bounds(
+        &self,
+        correlation: &BodyClockCorrelation,
+        sample: &MonotonicInstant,
+        transport_uncertainty: MonotonicDuration,
+        scheduler_uncertainty: MonotonicDuration,
+    ) -> Result<(), BodyTimeRefusal> {
+        let tolerance = self.execution_tolerance(transport_uncertainty, scheduler_uncertainty)?;
+        self.project_horizon(correlation, sample, tolerance)?
+            .horizon
+            .map(|_| ())
+    }
+
+    fn execution_tolerance(
+        &self,
+        transport: MonotonicDuration,
+        scheduler: MonotonicDuration,
+    ) -> Result<u64, BodyTimeRefusal> {
+        if transport.scale() != self.tolerance.scale()
+            || scheduler.scale() != self.tolerance.scale()
         {
-            return BodyTimeQuality::Unsupported {
-                reason: BodyTimeRefusal::InvalidHorizon,
-            };
+            return Err(BodyTimeRefusal::InvalidHorizon);
         }
-        let available = transport_uncertainty
+        transport
             .ticks()
-            .checked_add(scheduler_uncertainty.ticks())
-            .and_then(|uncertainty| self.tolerance.ticks().checked_sub(uncertainty));
-        let Some(available) = available else {
-            return BodyTimeQuality::Unsupported {
-                reason: BodyTimeRefusal::InsufficientQuality,
-            };
-        };
-        Self {
-            body_basis: self.body_basis.clone(),
-            tolerance: BodyTimeTolerance::new(available, self.tolerance.scale()),
-            horizon: self.horizon,
-        }
-        .assess(correlation, sample)
+            .checked_add(scheduler.ticks())
+            .and_then(|uncertainty| self.tolerance.ticks().checked_sub(uncertainty))
+            .ok_or(BodyTimeRefusal::InsufficientQuality)
     }
 
     pub fn new(
@@ -122,50 +142,62 @@ impl BodyTimeRequirement {
         correlation: &BodyClockCorrelation,
         sample: &MonotonicInstant,
     ) -> BodyTimeQuality {
+        self.assess_with_tolerance(correlation, sample, self.tolerance.ticks())
+    }
+
+    fn assess_with_tolerance(
+        &self,
+        correlation: &BodyClockCorrelation,
+        sample: &MonotonicInstant,
+        tolerance: u64,
+    ) -> BodyTimeQuality {
+        let HorizonProjection { now, horizon } =
+            match self.project_horizon(correlation, sample, tolerance) {
+                Ok(projections) => projections,
+                Err(reason) => return BodyTimeQuality::Unsupported { reason },
+            };
+        let now = match correlation.own_projection(sample.clock(), sample.ticks(), now) {
+            Ok(now) => now,
+            Err(reason) => return BodyTimeQuality::Unsupported { reason },
+        };
+        match horizon.and_then(|(ticks, estimate)| {
+            correlation.own_projection(sample.clock(), ticks, estimate)
+        }) {
+            Ok(horizon) => BodyTimeQuality::Ready { now, horizon },
+            Err(reason) => BodyTimeQuality::Degrading { now, reason },
+        }
+    }
+
+    fn project_horizon(
+        &self,
+        correlation: &BodyClockCorrelation,
+        sample: &MonotonicInstant,
+        tolerance: u64,
+    ) -> Result<HorizonProjection, BodyTimeRefusal> {
         if self.body_basis != correlation.body_basis()
             || self.tolerance.scale() != correlation.body_scale()
         {
-            return BodyTimeQuality::Unsupported {
-                reason: BodyTimeRefusal::DifferentBody,
-            };
+            return Err(BodyTimeRefusal::DifferentBody);
         }
-        let now = match correlation.project(sample) {
-            Ok(estimate) => estimate,
-            Err(reason) => return BodyTimeQuality::Unsupported { reason },
-        };
-        if !within_tolerance(&now, self.tolerance.ticks()) {
-            return BodyTimeQuality::Unsupported {
-                reason: BodyTimeRefusal::InsufficientQuality,
-            };
+        let clock = sample.clock();
+        let now = correlation.project_ticks(clock, sample.ticks(), true)?;
+        if !within_tolerance(&now, tolerance) {
+            return Err(BodyTimeRefusal::InsufficientQuality);
         }
-        let local_horizon = match convert_duration(self.horizon, sample.clock().scale()) {
-            Some(duration) => duration,
-            None => {
-                return BodyTimeQuality::Degrading {
-                    now,
-                    reason: BodyTimeRefusal::InvalidHorizon,
-                }
+        let horizon = (|| {
+            let local = convert_duration(self.horizon, clock.scale())
+                .ok_or(BodyTimeRefusal::InvalidHorizon)?;
+            let ticks = sample
+                .ticks()
+                .checked_add(local.ticks())
+                .ok_or(BodyTimeRefusal::InvalidHorizon)?;
+            let estimate = correlation.project_ticks(clock, ticks, true)?;
+            if !within_tolerance(&estimate, tolerance) {
+                return Err(BodyTimeRefusal::InsufficientQuality);
             }
-        };
-        let future_local = match sample.deadline_after(local_horizon) {
-            Ok(deadline) => deadline,
-            Err(_) => {
-                return BodyTimeQuality::Degrading {
-                    now,
-                    reason: BodyTimeRefusal::InvalidHorizon,
-                }
-            }
-        };
-        match correlation.project(future_local.instant()) {
-            Ok(horizon) if within_tolerance(&horizon, self.tolerance.ticks()) => {
-                BodyTimeQuality::Ready { now, horizon }
-            }
-            Ok(_) => BodyTimeQuality::Degrading {
-                now,
-                reason: BodyTimeRefusal::InsufficientQuality,
-            },
-            Err(reason) => BodyTimeQuality::Degrading { now, reason },
-        }
+            Ok((ticks, estimate))
+        })();
+        Ok(HorizonProjection { now, horizon })
     }
 }
 
@@ -215,7 +247,7 @@ const fn nanos_per_tick(scale: TemporalScale) -> u128 {
     }
 }
 
-fn within_tolerance(estimate: &BodyTimeEstimate, ticks: u64) -> bool {
+fn within_tolerance(estimate: &BodyClockProjection, ticks: u64) -> bool {
     estimate.center_ticks - estimate.earliest_ticks <= ticks
         && estimate.latest_ticks - estimate.center_ticks <= ticks
 }
