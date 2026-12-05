@@ -1277,6 +1277,13 @@ history. `--conduit-bin` exercises the release CLI for configuration and
 explicit member return. A separate process confirms the original generation
 retired and refuses a different reference.
 
+A separate software proof runs the checked sampler Plan through the kernel
+with a simulated pulse provider. It checks the admitted request identity,
+captures simulated Boot time at acquisition, and seals the committed
+publication under the exact producer Plan and Play without allocating at
+append. The geometry refusal produces no acquisition time and cannot seal
+a recording.
+
 The remaining production qualification starts with the installed sampler's
 admitted capture and Boot clock, binds that producer to the planned member
 Cord, and follows the retained recording into ordinary browser and native
