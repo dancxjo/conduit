@@ -353,6 +353,7 @@ impl JsonSnapshotFileRefusal {
             Self::File(F::CandidateNameExists) => 17,
             Self::File(F::PublishedNameExists) => 18,
             Self::File(F::Missing) => 19,
+            Self::File(F::StagedRecordMismatch) => 30,
             Self::File(F::Io {
                 attempt_may_have_published: true,
                 ..
@@ -367,6 +368,7 @@ impl JsonSnapshotFileRefusal {
                     IoStage::SyncDirectory => 5,
                     IoStage::OpenRead => 6,
                     IoStage::Read => 7,
+                    IoStage::SyncStagedDirectory => 8,
                 }
             }
         }

@@ -13,4 +13,4 @@ pub use conduit_resource_snapshot::{
 #[cfg(target_os = "linux")]
 pub use directory::SnapshotDirectory;
 #[cfg(target_os = "linux")]
-pub use snapshot::{FileSnapshotRefusal, IoStage, PreparedFileSnapshot};
+pub use snapshot::{FileSnapshotRefusal, IoStage, PreparedFileSnapshot, StagedFileSnapshot};
