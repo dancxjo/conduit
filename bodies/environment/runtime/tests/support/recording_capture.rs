@@ -1,5 +1,4 @@
 //! Seal a committed kernel observation under its exact admitted producer identity.
-use super::allocation_probe;
 use conduit_core::*;
 use conduit_dht11_observation::{
     recording::{
@@ -16,10 +15,11 @@ pub(super) struct Prepared<'a> {
     play: ActivePlayId,
     contract: &'a ObservationContract,
     snapshot: PreparedRecordingSnapshot,
+    scratch: [u8; conduit_dht11_observation::MAXIMUM_BYTES as usize],
 }
 
 impl<'a> Prepared<'a> {
-    pub(super) fn new(plan: &'a Plan, contract: &'a ObservationContract) -> Self {
+    pub(super) fn new(plan: &'a Plan, contract: &'a ObservationContract, count: usize) -> Self {
         let host = &plan.fragments[0].host_id;
         let boot = &plan.fragments[0].boot_id;
         let play = bind_active_play(&plan.plan_id, host, boot, 0).active_play_id;
@@ -29,7 +29,7 @@ impl<'a> Prepared<'a> {
             plan: &plan.plan_id,
             play: &play,
         };
-        let bytes = PreparedRecordingSnapshot::content_bytes(context(), contract, 1).unwrap();
+        let bytes = PreparedRecordingSnapshot::content_bytes(context(), contract, count).unwrap();
         let reference = BoundedResourceRef {
             identity: ResourceSemanticIdentity::from_digest([3; 32]),
             content_profile: "text/json-utf8@1".into(),
@@ -44,7 +44,7 @@ impl<'a> Prepared<'a> {
             },
         };
         let snapshot =
-            PreparedRecordingSnapshot::prepare(context(), contract, 1, &reference).unwrap();
+            PreparedRecordingSnapshot::prepare(context(), contract, count, &reference).unwrap();
         Self {
             host,
             boot,
@@ -52,26 +52,31 @@ impl<'a> Prepared<'a> {
             play,
             contract,
             snapshot,
+            scratch: [0; conduit_dht11_observation::MAXIMUM_BYTES as usize],
         }
+    }
+
+    pub(super) fn append(&mut self, publication: &PublicationSnapshot<'_>, tick: Option<u64>) {
+        let Some(tick) = tick else {
+            assert_eq!(publication.channel, PublicationChannel::GeometryRefusal);
+            return;
+        };
+        publication
+            .append_acquired(tick, &mut self.snapshot, &mut self.scratch)
+            .unwrap();
     }
 
     pub(super) fn verify(
         &mut self,
-        publication: &PublicationSnapshot<'_>,
-        tick: Option<u64>,
+        count: usize,
+        period_ms: u64,
+        first_tick: u64,
         scenario: usize,
     ) {
-        let Some(tick) = tick else {
-            assert_eq!(publication.channel, PublicationChannel::GeometryRefusal);
+        if scenario == 4 {
             assert!(self.snapshot.seal().is_err());
             return;
-        };
-        let mut scratch = [0; conduit_dht11_observation::MAXIMUM_BYTES as usize];
-        let (appended, memory) = allocation_probe::observe(|| {
-            publication.append_acquired(tick, &mut self.snapshot, &mut scratch)
-        });
-        appended.unwrap();
-        assert_eq!((memory.allocations, memory.reallocations), (0, 0));
+        }
         let context = RecordingContext {
             host: self.host,
             boot: self.boot,
@@ -80,8 +85,7 @@ impl<'a> Prepared<'a> {
         };
         let mut reader = PreparedRecordingReader::prepare(context, self.contract).unwrap();
         reader.read(self.snapshot.seal().unwrap()).unwrap();
-        let sample = reader.sample(0).unwrap();
-        assert_eq!((sample.sequence, sample.sampled_at_boot_ms), (1, tick));
+        assert_eq!(reader.len(), count);
         let expected = match scenario {
             0 | 5 => RecordingDisposition::Available,
             1 => RecordingDisposition::Checksum,
@@ -90,6 +94,15 @@ impl<'a> Prepared<'a> {
             6 => RecordingDisposition::ShortFrame,
             _ => unreachable!("geometry refusal has no acquisition tick"),
         };
-        assert_eq!(sample.disposition, expected);
+        for index in 0..count {
+            let sample = reader.sample(index).unwrap();
+            let sequence = index as u64 + 1;
+            assert_eq!(sample.sequence, sequence);
+            assert_eq!(
+                sample.sampled_at_boot_ms,
+                first_tick + index as u64 * period_ms
+            );
+            assert_eq!(sample.disposition, expected);
+        }
     }
 }

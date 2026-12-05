@@ -207,7 +207,7 @@ fn run(scenario: usize) {
     #[cfg(feature = "recording")]
     let mut acquisitions = PublicationAcquisition::prepare(pulse_node);
     #[cfg(feature = "recording")]
-    let mut recording = recording_capture::Prepared::new(&plan, &contract);
+    let mut recording = recording_capture::Prepared::new(&plan, &contract, 1);
     let (_, allocation) = allocation_probe::observe(|| {
         for _ in 0..1000 {
             if let Some(request) = kernel.next_host_request() {
@@ -313,7 +313,11 @@ fn run(scenario: usize) {
             Err(AcquisitionRefusal::Sequence)
         );
         assert!(!acquisitions.has_pending());
-        recording.verify(&publication, capture.sampled_at_boot_ms, scenario);
+        let (_, allocation) = allocation_probe::observe(|| {
+            recording.append(&publication, capture.sampled_at_boot_ms);
+        });
+        assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
+        recording.verify(1, 0, 137 + scenario as u64, scenario);
     }
     // Face construction follows the completed Play and has its own allocation
     // boundary; the kernel allocation observation above excludes this work.

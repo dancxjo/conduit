@@ -1314,6 +1314,10 @@ A second pulse can become dispatchable before the prior publication commits.
 The sampler leaves that request in its admitted kernel slot until its one
 acquisition record is consumed by the committed publication. Other Host
 Calls remain eligible. The Pico diagnostic uses the same bounded handoff.
+The recording proof also seals four successive publications from the actual
+authored appliance kernel. It checks the original Plan and Play, each sequence
+and Boot time, and the distinct sample dispositions without allocating during
+Play. Geometry refusal produces no sealed generation.
 
 The remaining production qualification starts with the installed sampler's
 admitted capture and Boot clock, binds that producer to the planned member

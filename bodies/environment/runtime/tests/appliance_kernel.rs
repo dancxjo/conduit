@@ -31,6 +31,9 @@ mod preparation_tests;
 mod pulse;
 #[path = "support/pulse_budget.rs"]
 mod pulse_budget;
+#[cfg(feature = "recording")]
+#[path = "support/recording_capture.rs"]
+mod recording_capture;
 #[path = "appliance_support/software.rs"]
 mod software_tests;
 use conduit_core as c;
@@ -84,19 +87,33 @@ fn consumed_make_material_commits_all_capture_outcomes_without_play_allocation()
         run(scenario, TestProfile::Consumed);
     }
 }
+#[cfg(feature = "recording")]
+#[test]
+fn finite_authored_sampler_seals_each_committed_acquisition_inside_play() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Record);
+    }
+}
+
 enum TestProfile {
     Single,
     Overnight,
     Make,
     Consumed,
+    #[cfg(feature = "recording")]
+    Record,
 }
 fn run(scenario: usize, profile: TestProfile) {
     let overnight = matches!(profile, TestProfile::Overnight);
     let consumed = matches!(profile, TestProfile::Consumed);
     let from_make = matches!(profile, TestProfile::Make | TestProfile::Consumed);
+    #[cfg(feature = "recording")]
+    let records = matches!(profile, TestProfile::Record);
+    #[cfg(not(feature = "recording"))]
+    let records = false;
     let source = if overnight {
         conduit_environment_runtime::construction::compile_default().unwrap()
-    } else if from_make {
+    } else if from_make || records {
         compile(4, 3000).unwrap()
     } else {
         compile(1, 0).unwrap()
@@ -207,6 +224,13 @@ fn run(scenario: usize, profile: TestProfile) {
     let mut drained = false;
     let mut waits = 0_u64;
     let mut acquisitions = PublicationAcquisition::prepare(pulse_node);
+    #[cfg(feature = "recording")]
+    let contract =
+        records.then(|| conduit_dht11_observation::ObservationContract::prepare().unwrap());
+    #[cfg(feature = "recording")]
+    let mut recording = contract.as_ref().map(|contract| {
+        recording_capture::Prepared::new(&plan, contract, count.try_into().unwrap())
+    });
     let mut peak_items = 0;
     let mut peak_bytes = 0;
     let ((), allocation) = allocation_probe::observe(|| {
@@ -279,6 +303,10 @@ fn run(scenario: usize, profile: TestProfile) {
                     acquisition.sampled_at_boot_ms,
                     (scenario != 4).then_some(137 + (snapshot.sequence - 1) * period_ms)
                 );
+                #[cfg(feature = "recording")]
+                if let Some(recording) = recording.as_mut() {
+                    recording.append(&snapshot, acquisition.sampled_at_boot_ms);
+                }
             }
             peak_items = peak_items.max(kernel.values().used_items());
             peak_bytes = peak_bytes.max(kernel.values().used_bytes());
@@ -294,6 +322,10 @@ fn run(scenario: usize, profile: TestProfile) {
     assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
     assert_eq!(effects.get(), count as usize * usize::from(scenario != 4));
     assert_eq!(waits, count);
+    #[cfg(feature = "recording")]
+    if let Some(recording) = recording.as_mut() {
+        recording.verify(count.try_into().unwrap(), period_ms, 137, scenario);
+    }
     if overnight {
         eprintln!("overnight_post_step_peak_live_items={peak_items} overnight_post_step_peak_live_bytes={peak_bytes}");
         eprintln!("overnight_samples={count} period_ms={period_ms} logical_elapsed_ms={} value_slots=9 value_bytes=11716",waits*period_ms);

@@ -41,9 +41,11 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
                 "--manifest-path",
                 "bodies/environment/runtime/Cargo.toml",
                 "--features",
-                "recording",
+                "construction,recording",
                 "--test",
                 "observation_kernel",
+                "--test",
+                "appliance_kernel",
             ])
             .env("CARGO_TARGET_DIR", root.join("target")),
     )?;
