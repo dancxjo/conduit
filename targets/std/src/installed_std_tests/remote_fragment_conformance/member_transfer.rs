@@ -172,4 +172,34 @@ pub(super) fn check_committed_tick(
             SchedulerStatus::Drained
         )
     }));
+    assert!(source_cord.advance_completed_terminal(source).unwrap());
+    assert!(!source_cord.advance_completed_terminal(source).unwrap());
+    let completed = MemberCordEvent::Terminal {
+        disposition: conduit_wire::SessionTerminalDisposition::Completed,
+        final_sequence: 1,
+    };
+    #[cfg(unix)]
+    {
+        assert_eq!(sink_turn(sink), MemberTcpDataTurn::Received(completed));
+        assert_eq!(sink_turn(sink), MemberTcpDataTurn::CompletedTerminal);
+        assert_eq!(sink_turn(sink), MemberTcpDataTurn::Idle);
+    }
+    #[cfg(not(unix))]
+    {
+        assert_eq!(sink_cord.receive(sink, DEADLINE_MILLIS).unwrap(), completed);
+        assert!(sink_cord.advance_completed_terminal(sink).unwrap());
+        assert!(!sink_cord.advance_completed_terminal(sink).unwrap());
+    }
+    assert_eq!(
+        source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
+        completed
+    );
+    assert!(source[0]
+        .sessions()
+        .iter()
+        .all(|session| session.machine().is_terminal()));
+    assert!(sink[0]
+        .sessions()
+        .iter()
+        .all(|session| session.machine().is_terminal()));
 }

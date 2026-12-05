@@ -67,7 +67,7 @@ fn drive_member_turn(
                     || part
                         .sessions()
                         .iter()
-                        .any(|session| !session.machine().is_active())
+                        .any(|session| !session.machine().startup_completed())
             })
     {
         return Err("member execution requires the original started Cords and fragments".into());
@@ -75,6 +75,7 @@ fn drive_member_turn(
     let mut progress = FragmentRunProgress {
         progressed: false,
         kernels_drained: true,
+        cords_terminal: false,
         pressured: false,
     };
     let mut timer = ThreadTimer;
@@ -117,6 +118,11 @@ fn drive_member_turn(
             }
         }
     }
+    progress.cords_terminal = active.iter().all(|part| {
+        part.sessions()
+            .iter()
+            .all(|session| session.machine().is_terminal())
+    });
     Ok(progress)
 }
 

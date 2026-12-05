@@ -12,7 +12,9 @@ use conduit_kernel::{
 };
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_protected_line::ProtectedSessionPolicy;
-use conduit_wire::{SessionMessage, SessionStartupMessage, SessionTransferCheckpoint};
+use conduit_wire::{
+    SessionMessage, SessionStartupMessage, SessionTerminalDisposition, SessionTransferCheckpoint,
+};
 use std::net::TcpStream;
 
 pub struct PreparedTcpMemberCord {
@@ -28,6 +30,7 @@ pub enum MemberTcpDataTurn {
     Offered,
     Delivered,
     InputTerminal,
+    CompletedTerminal,
 }
 
 pub struct CommittedTcpMemberCord {
@@ -122,9 +125,14 @@ impl PreparedTcpMemberCord {
             .sessions()
             .get(self.transport.cord.endpoint())
             .ok_or(MemberCordRefusal::Preparation)?;
-        if !session.machine().is_active() {
+        let machine = session.machine();
+        if !machine.startup_completed() {
             return Err(MemberCordRefusal::Preparation);
         }
+        if machine.is_terminal() {
+            return Ok(Turn::Idle);
+        }
+        let active = machine.is_active();
         let direction = session.direction;
         if let Some(event) = self.transport.poll_receive(local, timeout_millis)? {
             if let MemberCordEvent::Pressure { sequence } = event {
@@ -136,15 +144,18 @@ impl PreparedTcpMemberCord {
         if let Some(sequence) = self.transport.pressured {
             return Ok(Turn::Pressured { sequence });
         }
-        if direction == RemoteCordDirection::Egress {
+        if active && direction == RemoteCordDirection::Egress {
             if self.transport.send_next(local)? {
                 return Ok(Turn::Offered);
             }
             if self.transport.advance_input_terminal(local)? {
                 return Ok(Turn::InputTerminal);
             }
-        } else if self.transport.advance_delivery(local)? {
+        } else if active && self.transport.advance_delivery(local)? {
             return Ok(Turn::Delivered);
+        }
+        if self.transport.advance_completed_terminal(local)? {
+            return Ok(Turn::CompletedTerminal);
         }
         Ok(Turn::Idle)
     }
@@ -229,6 +240,14 @@ impl CommittedTcpMemberCord {
     ) -> Result<bool, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
         self.transport.advance_input_terminal(local)
+    }
+
+    pub fn advance_completed_terminal(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.advance_completed_terminal(local)
     }
 
     pub fn receive(
@@ -395,6 +414,37 @@ impl TcpMemberCord {
                 Err(MemberCordRefusal::Carrier(error))
             }
         }
+    }
+
+    fn advance_completed_terminal(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+    ) -> Result<bool, MemberCordRefusal> {
+        let session = local
+            .sessions()
+            .get(self.cord.endpoint())
+            .ok_or(MemberCordRefusal::Preparation)?;
+        let machine = session.machine();
+        let checkpoint = machine.checkpoint();
+        if !machine.startup_completed()
+            || machine.local_terminal_sent()
+            || !checkpoint.input_closed
+            || checkpoint.transfer != SessionTransferCheckpoint::None
+            || !local
+                .runtime()
+                .drained_for_member_terminal()
+                .map_err(MemberCordRefusal::Kernel)?
+        {
+            return Ok(false);
+        }
+        self.send(
+            local,
+            SessionMessage::Terminal {
+                disposition: SessionTerminalDisposition::Completed,
+                final_sequence: checkpoint.next_sequence,
+            },
+        )?;
+        Ok(true)
     }
 
     fn committed_endpoint<'a>(

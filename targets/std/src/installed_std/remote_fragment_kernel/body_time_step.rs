@@ -11,6 +11,13 @@ impl InstalledRemoteFragment {
         self.step_kernel()
     }
 
+    pub(crate) fn drained_for_member_terminal(&self) -> Result<bool, String> {
+        self.scheduler
+            .observed_drain()
+            .map(|status| status == Some(SchedulerStatus::Drained))
+            .map_err(|error| format!("observe member kernel drain: {error:?}"))
+    }
+
     pub(crate) fn require_body_time(&mut self) {
         self.body_time_required = true;
     }

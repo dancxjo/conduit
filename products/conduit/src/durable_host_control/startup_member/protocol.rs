@@ -94,6 +94,7 @@ pub(crate) enum Progress {
 pub(crate) struct FragmentRunProgress {
     pub(crate) progressed: bool,
     pub(crate) kernels_drained: bool,
+    pub(crate) cords_terminal: bool,
     pub(crate) pressured: bool,
 }
 

@@ -87,9 +87,16 @@ impl SessionMachine {
         }
     }
 
+    pub fn startup_completed(&self) -> bool {
+        self.local_ready && self.peer_ready
+    }
+
+    pub fn local_terminal_sent(&self) -> bool {
+        self.local_terminal.is_some()
+    }
+
     pub fn is_active(&self) -> bool {
-        self.local_ready
-            && self.peer_ready
+        self.startup_completed()
             && self.local_failure.is_none()
             && self.peer_failure.is_none()
             && self.local_terminal.is_none()

@@ -256,12 +256,14 @@ impl Owner {
         let mut result = FragmentRunProgress {
             progressed: false,
             kernels_drained: true,
+            cords_terminal: true,
             pressured: false,
         };
         for member in &mut cohort.prepared {
             let progress = member.carrier.drive_fragments(&member.receipt)?;
             result.progressed |= progress.progressed;
             result.kernels_drained &= progress.kernels_drained;
+            result.cords_terminal &= progress.cords_terminal;
             result.pressured |= progress.pressured;
         }
         Ok(result)
