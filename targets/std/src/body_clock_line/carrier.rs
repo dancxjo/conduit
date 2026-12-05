@@ -1,5 +1,7 @@
 //! Run the clock exchange over an existing protected frame carrier.
 use super::*;
+use conduit_body::{BodyFragmentTimeAdmission, BodyHostClockEvidence, PreparedBodyFragment};
+use conduit_core::MonotonicDuration;
 
 impl BodyClockLine {
     /// Bootstrap one authenticated correlation using caller-owned frame capacity.
@@ -29,6 +31,42 @@ impl BodyClockLine {
             }
         };
         self.receive_initial_response(membership, policy, session, timer, response, generation)
+    }
+
+    /// Obtain local clock admission for a verified member assignment directly
+    /// from the protected clock exchange.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_fragment_carrier<'a>(
+        &mut self,
+        scope: PreparedBodyFragment<'a>,
+        membership: &BodyMembership,
+        policy: &BodyClockSourcePolicy,
+        session: &mut ProtectedSession,
+        timer: &mut impl TimerAdapter,
+        carrier: &mut impl ProtectedFrameCarrier,
+        frame: &mut [u8],
+        generation: u64,
+        transport_uncertainty: MonotonicDuration,
+        scheduler_uncertainty: MonotonicDuration,
+    ) -> Result<BodyFragmentTimeAdmission<'a>, BodyClockLineRefusal> {
+        let fragment = scope.fragment();
+        if scope.plan().body_id != self.body
+            || fragment.host_id != self.local_host
+            || fragment.boot_id != self.local_boot
+        {
+            return Err(BodyClockLineRefusal::WrongSession);
+        }
+        let (tracker, _) = self.bootstrap_carrier(
+            membership, policy, session, timer, carrier, frame, generation,
+        )?;
+        scope
+            .admit_local_body_time(BodyHostClockEvidence {
+                sample: &tracker.last().local_sample,
+                correlation: tracker.correlation(),
+                transport_uncertainty,
+                scheduler_uncertainty,
+            })
+            .map_err(|refusal| BodyClockLineRefusal::FragmentTime(Box::new(refusal)))
     }
 
     /// Answer one clock request on an already authenticated carrier.

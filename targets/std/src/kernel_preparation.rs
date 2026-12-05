@@ -250,7 +250,7 @@ impl KernelResourceLedger {
 
 #[cfg(test)]
 #[path = "kernel_preparation/image_test_fixture.rs"]
-mod image_test_fixture;
+pub(crate) mod image_test_fixture;
 
 #[cfg(test)]
 #[path = "kernel_partition_reservation_tests.rs"]

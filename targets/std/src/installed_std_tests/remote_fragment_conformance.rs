@@ -18,6 +18,10 @@ struct FixedClock(MonotonicInstant);
 impl TimerAdapter for FixedClock {
     fn wait(&mut self, _: Duration) {}
 
+    fn monotonic_ticks_on(&mut self, basis: &MonotonicClockIdentity) -> Option<u64> {
+        (self.0.clock() == basis).then_some(self.0.ticks())
+    }
+
     fn monotonic_observation(
         &mut self,
         _: &conduit_core::HostId,
@@ -805,4 +809,34 @@ fn run_body_time_qualified_tick() {
     );
     source_host.release_remote_fragment(source_runtime).unwrap();
     sink_host.release_remote_fragment(sink_runtime).unwrap();
+
+    let mut selected = host(source.host_id.as_str());
+    selected
+        .kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
+    let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
+    let scope =
+        conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, fragment(&source))
+            .unwrap();
+    let local = scope.admit_local_body_time(evidence[0]).unwrap();
+    assert!(sink_host
+        .prepare_member_fragments_with_local_body_time(
+            &wake,
+            &local,
+            &mut FixedClock(samples[1].clone()),
+        )
+        .is_err());
+    let mut prepared = selected
+        .prepare_member_fragments_with_local_body_time(
+            &wake,
+            &local,
+            &mut FixedClock(samples[0].clone()),
+        )
+        .unwrap();
+    assert_eq!(prepared.receipt().global_play, play);
+    assert_eq!(prepared.receipt().fragments.len(), 1);
+    selected
+        .release_member_fragment_preparation(&mut prepared)
+        .unwrap();
 }

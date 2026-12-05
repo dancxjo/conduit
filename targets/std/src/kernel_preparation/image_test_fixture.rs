@@ -7,7 +7,7 @@ pub(super) const SOURCE: &str = include_str!(concat!(
     "/../../proof/fixtures/plots/kernel-multivalue.conduit"
 ));
 
-pub(super) fn bounds() -> HostBounds {
+pub(crate) fn bounds() -> HostBounds {
     HostBounds {
         static_memory_bytes: 16 * 1024 * 1024,
         heap_arena_bytes: 64 * 1024 * 1024,

@@ -38,6 +38,7 @@ pub enum BodyClockLineRefusal {
     Stale,
     Io(std::io::ErrorKind),
     Carrier(CarrierFailure),
+    FragmentTime(Box<conduit_body::BodyPlanTimeRefusal>),
     Entropy,
 }
 

@@ -2,8 +2,8 @@
 use super::{host, FixedClock};
 use crate::{AdmittedRemoteFragment, StdHost};
 use conduit_body::{
-    Body, BodyBiographyEvidence, BodyHostClockEvidence, BodyMembership, BodyPlan,
-    BodyPlanTimeAdmission, BodyPlayIdentity, PreparedBodyFragment, Wake,
+    Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity,
+    Wake,
 };
 use conduit_core::{HostAdvertisement, MonotonicInstant, SignId};
 
@@ -32,27 +32,6 @@ pub(super) fn prepare_and_start(
     };
     let mut owner = host("remote-flow-original-owner");
     let global_play = owner.prospective_body_play(wake, body_plan).unwrap();
-    let source_clock = admission
-        .for_host(&source.host_id, &source.boot_id)
-        .unwrap();
-    let (transport_uncertainty, scheduler_uncertainty) = source_clock.execution_bounds();
-    let scope =
-        PreparedBodyFragment::prepare(wake, body_plan, &global_play, fragment(&source)).unwrap();
-    let local = scope
-        .admit_local_body_time(BodyHostClockEvidence {
-            sample: &samples[0],
-            correlation: source_clock.correlation(),
-            transport_uncertainty,
-            scheduler_uncertainty,
-        })
-        .unwrap();
-    assert!(middle_host
-        .prepare_member_fragments_with_local_body_time(
-            wake,
-            &local,
-            &mut FixedClock(samples[1].clone()),
-        )
-        .is_err());
     assert!(source_host
         .prepare_member_fragments(
             wake,
@@ -63,9 +42,11 @@ pub(super) fn prepare_and_start(
         )
         .is_err());
     let mut source_preparation = source_host
-        .prepare_member_fragments_with_local_body_time(
+        .prepare_member_fragments(
             wake,
-            &local,
+            body_plan,
+            &global_play,
+            Some(admission),
             &mut FixedClock(samples[0].clone()),
         )
         .unwrap();
