@@ -88,15 +88,20 @@ fn sources(
 
 #[test]
 fn authenticated_chunk_reaches_independently_selected_residence_publication() {
-    run(false);
+    run(false, false);
 }
 
 #[test]
 fn authenticated_chunk_commits_in_the_same_owner_recording_image() {
-    run(true);
+    run(true, false);
 }
 
-fn run(recording: bool) {
+#[test]
+fn selected_owner_route_returns_acceptance_only_for_the_retained_source_commit() {
+    run(true, true);
+}
+
+fn run(recording: bool, installed_route: bool) {
     let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
         "recording-residence",
         "test",
@@ -301,6 +306,30 @@ fn run(recording: bool) {
         request,
     )
     .unwrap();
+    if installed_route {
+        std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
+        let (committed_play, acceptance) = owner
+            .publish_member_recording(
+                &root,
+                &carrier.session_id,
+                pending.content().as_bytes(),
+                signed.signature(),
+                5000,
+            )
+            .unwrap();
+        let verified = signed
+            .verify_acceptance(&advertisement, &committed_play, &acceptance)
+            .unwrap();
+        residence.retire(&verified).unwrap();
+        assert!(matches!(
+            residence
+                .recover(context(), &contract, 1, &reference)
+                .unwrap(),
+            RecordingRecovery::Retired
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
     let attributed = owner
         .authenticate_member_recording(
             &carrier.session_id,
