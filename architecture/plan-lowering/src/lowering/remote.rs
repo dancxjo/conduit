@@ -1,9 +1,22 @@
 //! Exact lowering of the finite Line candidates sealed into a remote Cord.
 
-use conduit_core::{AdmittedLine, BaseImplementationId, PlanFragment, PlannedConnection};
+use conduit_core::{AdmittedLine, PlanFragment, PlannedConnection, LOCAL_BASE_IMPLEMENTATION_ID};
 use conduit_kernel::{CordId, RemoteEndpointId};
 
 use super::{LoweredRemoteEndpoint, LoweringError, RemoteCordDirection};
+
+pub(super) fn candidate_capacity(fragment: &PlanFragment) -> Result<usize, LoweringError> {
+    let count = fragment
+        .connections
+        .iter()
+        .try_fold(0usize, |count, connection| {
+            count
+                .checked_add(connection.admitted_lines.len())
+                .ok_or(LoweringError::CapacityOverflow)
+        })?;
+    super::as_u16(count)?;
+    Ok(fragment.connections.len().max(count))
+}
 
 pub(super) fn lower_remote_endpoints(
     fragment: &PlanFragment,
@@ -16,7 +29,7 @@ pub(super) fn lower_remote_endpoints(
         .selected_line
         .as_ref()
         .ok_or_else(|| invalid(connection))?;
-    if selected.binding.base == BaseImplementationId::from("conduit.base/local@1") {
+    if selected.binding.base.as_str() == LOCAL_BASE_IMPLEMENTATION_ID {
         return Err(invalid(connection));
     }
 
@@ -32,12 +45,12 @@ pub(super) fn lower_remote_endpoints(
         let (source_fragment_id, sink_fragment_id, local, peer) = match direction {
             RemoteCordDirection::Egress => (
                 fragment.fragment_id.clone(),
-                super::fragment_id_for_host(fragment, &candidate.binding.sink.host_id)?,
+                super::fragment_id_for_host(fragment, &candidate.binding.sink.host_id)?.clone(),
                 candidate.binding.source.clone(),
                 candidate.binding.sink.clone(),
             ),
             RemoteCordDirection::Ingress => (
-                super::fragment_id_for_host(fragment, &candidate.binding.source.host_id)?,
+                super::fragment_id_for_host(fragment, &candidate.binding.source.host_id)?.clone(),
                 fragment.fragment_id.clone(),
                 candidate.binding.sink.clone(),
                 candidate.binding.source.clone(),
@@ -70,7 +83,7 @@ fn validate_local_endpoint(
         RemoteCordDirection::Egress => &candidate.binding.source,
         RemoteCordDirection::Ingress => &candidate.binding.sink,
     };
-    if candidate.binding.base == BaseImplementationId::from("conduit.base/local@1")
+    if candidate.binding.base.as_str() == LOCAL_BASE_IMPLEMENTATION_ID
         || local.host_id != fragment.host_id
         || local.boot_id != fragment.boot_id
     {
