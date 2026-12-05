@@ -21,8 +21,12 @@ mod fragment_run;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;
+#[cfg(unix)]
+mod selected_tcp;
 mod signature;
-pub(crate) use protocol::{Command, FragmentRunProgress, Progress, Reply, Session};
+pub(crate) use protocol::{
+    Command, FragmentCordRequest, FragmentRunProgress, Progress, Reply, Session,
+};
 pub(crate) use signature::Signature;
 
 pub(super) struct MemberRun {
@@ -97,6 +101,7 @@ impl DurableHostRuntime {
         let (session_id, preparation_id) = match &command {
             Command::Prepare { session_id, .. }
             | Command::PrepareFragments { session_id, .. }
+            | Command::PrepareFragmentCord { session_id, .. }
             | Command::ConfirmFragmentCords { session_id, .. }
             | Command::CommitFragments { session_id, .. }
             | Command::AdvanceFragmentCords { session_id, .. }
@@ -152,6 +157,25 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
+            }
+            Command::PrepareFragmentCord { cord, .. } => {
+                #[cfg(unix)]
+                {
+                    let root = self
+                        .birth_root
+                        .as_deref()
+                        .ok_or("member service has no installed state")?;
+                    current.prepare_selected_tcp_cord(&self.host, root, &cord)?;
+                    Ok(Reply::FragmentCordPrepared { cord })
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = cord;
+                    Err(
+                        "installed protected TCP Cord preparation is unsupported on this Host"
+                            .into(),
+                    )
+                }
             }
             Command::ConfirmFragmentCords { receipt, .. } => {
                 let root = self

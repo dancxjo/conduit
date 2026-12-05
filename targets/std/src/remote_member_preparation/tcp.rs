@@ -27,6 +27,22 @@ pub struct SelectedMemberTcpConnection {
 }
 
 impl PreparedMemberFragments {
+    pub fn tcp_endpoint_is_retained(
+        &self,
+        fragment: &FragmentId,
+        endpoint: RemoteEndpointId,
+    ) -> bool {
+        self.fragment(fragment).is_some_and(|local| {
+            self.tcp_cords.as_ref().is_some_and(|cords| {
+                cords
+                    .slots
+                    .iter()
+                    .flatten()
+                    .any(|slot| slot.matches_endpoint(local, endpoint))
+            })
+        })
+    }
+
     /// Every external endpoint must have its exact original carrier before
     /// the installed member can accept the Owner's Started command.
     pub fn require_planned_cord_coverage(&self) -> Result<(), String> {

@@ -38,6 +38,10 @@ pub(crate) enum Command {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     },
+    PrepareFragmentCord {
+        session_id: [u8; 32],
+        cord: Box<FragmentCordRequest>,
+    },
     ConfirmFragmentCords {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
@@ -86,6 +90,14 @@ pub(crate) enum Command {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FragmentCordRequest {
+    pub(crate) connection: conduit_core::ConnectionId,
+    pub(crate) source: conduit_std_host::FragmentPreparationReceipt,
+    pub(crate) sink: conduit_std_host::FragmentPreparationReceipt,
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) enum Progress {
     Prepared,
@@ -119,6 +131,9 @@ pub(crate) enum Reply {
     },
     FragmentsPrepared {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
+    FragmentCordPrepared {
+        cord: Box<FragmentCordRequest>,
     },
     FragmentCordsReady {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
