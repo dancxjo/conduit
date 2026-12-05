@@ -2,7 +2,7 @@
 use super::MemberFragmentPreparationReceipt;
 use crate::StdHost;
 use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
-use conduit_core::{bind_active_play, bind_sign, FragmentId, HostAdvertisement, HostId};
+use conduit_core::{bind_sign, FragmentId, HostAdvertisement, HostId};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl StdHost {
@@ -68,13 +68,10 @@ impl StdHost {
                 .ok_or("member preparations omit a planned fragment")?;
             if fragment.boot_id != current.boot_id
                 || fragment.offer_generation != current.offer_generation
-                || prepared
-                    != &bind_active_play(
-                        &fragment.plan_id,
-                        &fragment.host_id,
-                        &fragment.boot_id,
-                        prepared.play_sequence,
-                    )
+                || prepared.plan_id != fragment.plan_id
+                || prepared.host_id != fragment.host_id
+                || prepared.boot_id != fragment.boot_id
+                || !prepared.has_canonical_id()
             {
                 return Err(
                     "member fragment preparation differs from the exact Plan or current Host"

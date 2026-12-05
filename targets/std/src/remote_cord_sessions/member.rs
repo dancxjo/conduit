@@ -1,8 +1,7 @@
 //! Bind one selected member Cord to its two prepared executions before IO.
 use conduit_body::PreparedBodyFragment;
 use conduit_core::{
-    bind_active_play, ActivePlayIdentity, ConnectionId, HostAdvertisement, LineSecurity,
-    OfferGeneration,
+    ActivePlayIdentity, ConnectionId, HostAdvertisement, LineSecurity, OfferGeneration,
 };
 use conduit_kernel::RemoteEndpointId;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
@@ -220,12 +219,10 @@ impl PreparedMemberCord {
 
 fn matches_fragment_play(scope: PreparedBodyFragment<'_>, play: &ActivePlayIdentity) -> bool {
     let fragment = scope.fragment();
-    &bind_active_play(
-        &fragment.plan_id,
-        &fragment.host_id,
-        &fragment.boot_id,
-        play.play_sequence,
-    ) == play
+    play.plan_id == fragment.plan_id
+        && play.host_id == fragment.host_id
+        && play.boot_id == fragment.boot_id
+        && play.has_canonical_id()
 }
 
 /// Owns the channel for one endpoint already prepared by the fragment kernel.

@@ -48,13 +48,7 @@ pub(super) fn prepare_operations_with_native(
         || play.plan_id != fragment.plan_id
         || play.host_id != fragment.host_id
         || play.boot_id != fragment.boot_id
-        || *play
-            != conduit_core::bind_active_play(
-                &fragment.plan_id,
-                &fragment.host_id,
-                &fragment.boot_id,
-                play.play_sequence,
-            )
+        || !play.has_canonical_id()
     {
         return Err("operation preparation requires the exact partition Plan and Play".into());
     }
@@ -76,7 +70,8 @@ pub(super) fn prepare_operations_with_native(
     )?;
     // Kernel IDs may be offset within a combined workload. Resolve authored
     // placement identity inside this exact partition, never by the global ID.
-    let mut operations: Vec<_> = (0..MAX_NODES).map(|_| InstalledBack::inactive()).collect();
+    let mut operations = Vec::with_capacity(MAX_NODES);
+    operations.resize_with(MAX_NODES, InstalledBack::inactive);
     for node in &lowered.nodes {
         if let Some((_, input_bytes)) = native_source.filter(|(id, _)| *id == node.node) {
             operations[usize::from(node.node.0)] = InstalledBack::SelectedNativeSource(
@@ -149,8 +144,6 @@ pub(super) fn prepare_operations_with_native(
         operations[usize::from(state.node.0)] = InstalledBack::TypedState(Box::new(operation));
     }
     let drivers: [InstalledBack; MAX_NODES] = operations
-        .into_iter()
-        .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| "installed driver capacity changed".to_string())?;
     Ok(drivers)
