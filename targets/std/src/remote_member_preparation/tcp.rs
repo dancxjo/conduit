@@ -154,6 +154,34 @@ impl CommittedMemberFragments {
         Ok(ready)
     }
 
+    /// Advance one exact committed Cord with the socket and buffers held here.
+    #[cfg(unix)]
+    pub fn advance_retained_tcp_data(
+        &mut self,
+        play: &ActivePlayIdentity,
+        endpoint: RemoteEndpointId,
+        timeout_millis: u32,
+    ) -> Result<crate::remote_cord_sessions::MemberTcpDataTurn, String> {
+        let local = self
+            .fragments
+            .iter_mut()
+            .find(|part| part.identity() == play)
+            .ok_or("committed TCP Cord fragment is absent")?;
+        let cord = self
+            .tcp_cords
+            .as_mut()
+            .and_then(|cords| {
+                cords
+                    .slots
+                    .iter_mut()
+                    .flatten()
+                    .find(|slot| slot.matches_endpoint(local, endpoint))
+            })
+            .ok_or("committed TCP Cord endpoint is absent")?;
+        cord.advance_retained_data(local, timeout_millis)
+            .map_err(|error| format!("advance retained TCP Cord data: {error:?}"))
+    }
+
     /// Take the exact prepared Cord only after the original runtimes have
     /// crossed the retained Started boundary.
     pub fn activate_tcp_cord(

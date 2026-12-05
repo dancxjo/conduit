@@ -1,5 +1,7 @@
 //! Transfer one qualified Tick between the original committed member runtimes.
 use super::FixedClock;
+#[cfg(unix)]
+use crate::remote_cord_sessions::MemberTcpDataTurn;
 use crate::{
     remote_cord_sessions::{CommittedTcpMemberCord, MemberCordEvent},
     CommittedMemberFragments, MemberKernelTurn, RunControl, StdHost, TimerAdapter,
@@ -39,9 +41,19 @@ pub(super) fn check_committed_tick(
         &mut CommittedMemberFragments,
         &mut CommittedTcpMemberCord,
     ),
-    (sink, sink_cord): (&mut CommittedMemberFragments, &mut CommittedTcpMemberCord),
+    sink: &mut CommittedMemberFragments,
+    #[cfg(not(unix))] sink_cord: &mut CommittedTcpMemberCord,
     samples: &[MonotonicInstant; 2],
 ) {
+    #[cfg(unix)]
+    let sink_turn = {
+        let sink_play = sink[0].identity().clone();
+        let endpoint = sink[0].sessions().iter().next().unwrap().endpoint;
+        move |sink: &mut CommittedMemberFragments| {
+            sink.advance_retained_tcp_data(&sink_play, endpoint, DEADLINE_MILLIS)
+                .unwrap()
+        }
+    };
     let mut source_clock = MemberTimer {
         basis: FixedClock(samples[0].clone()),
         millis: 0,
@@ -78,6 +90,14 @@ pub(super) fn check_committed_tick(
     assert_eq!(source_clock.millis, 7);
     assert!(!source_cord.advance_input_terminal(source).unwrap());
     assert!(!source_cord.send_next(source).unwrap());
+    #[cfg(unix)]
+    assert_eq!(
+        sink_turn(sink),
+        MemberTcpDataTurn::Received(MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted {
+            sequence: 0
+        }))
+    );
+    #[cfg(not(unix))]
     assert_eq!(
         sink_cord
             .receive_and_report_ingress(sink, DEADLINE_MILLIS)
@@ -90,6 +110,9 @@ pub(super) fn check_committed_tick(
     );
     assert!(!source_cord.send_next(source).unwrap());
 
+    #[cfg(unix)]
+    assert_eq!(sink_turn(sink), MemberTcpDataTurn::Idle);
+    #[cfg(not(unix))]
     assert!(!sink_cord.advance_delivery(sink).unwrap());
     let mut sink_clock = FixedClock(samples[1].clone());
     let request = (0..8)
@@ -111,8 +134,16 @@ pub(super) fn check_committed_tick(
         )
         .unwrap();
 
-    assert!(sink_cord.advance_delivery(sink).unwrap());
-    assert!(!sink_cord.advance_delivery(sink).unwrap());
+    #[cfg(unix)]
+    {
+        assert_eq!(sink_turn(sink), MemberTcpDataTurn::Delivered);
+        assert_eq!(sink_turn(sink), MemberTcpDataTurn::Idle);
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(sink_cord.advance_delivery(sink).unwrap());
+        assert!(!sink_cord.advance_delivery(sink).unwrap());
+    }
     assert_eq!(
         source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::Delivered { sequence: 0 }
@@ -125,6 +156,12 @@ pub(super) fn check_committed_tick(
         source_cord.advance_input_terminal(source).unwrap()
     }));
     assert!(!source_cord.advance_input_terminal(source).unwrap());
+    #[cfg(unix)]
+    assert_eq!(
+        sink_turn(sink),
+        MemberTcpDataTurn::Received(MemberCordEvent::InputClosed { final_sequence: 1 })
+    );
+    #[cfg(not(unix))]
     assert_eq!(
         sink_cord.receive(sink, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::InputClosed { final_sequence: 1 }

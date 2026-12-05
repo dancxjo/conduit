@@ -19,6 +19,17 @@ pub struct PreparedTcpMemberCord {
     transport: TcpMemberCord,
 }
 
+/// One bounded operation on the original protected member Cord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberTcpDataTurn {
+    Idle,
+    Received(MemberCordEvent),
+    Pressured { sequence: u64 },
+    Offered,
+    Delivered,
+    InputTerminal,
+}
+
 pub struct CommittedTcpMemberCord {
     transport: TcpMemberCord,
 }
@@ -28,6 +39,8 @@ struct TcpMemberCord {
     workspace: MemberCordWorkspace,
     carrier: ProtectedTcpFrameCarrier<TcpStream>,
     delivery: Option<crate::installed_std::RemoteIngressDeliveryEvidence>,
+    #[cfg(unix)]
+    pressured: Option<u64>,
 }
 
 impl PreparedMemberCord {
@@ -63,6 +76,8 @@ impl PreparedMemberCord {
                 workspace,
                 carrier,
                 delivery: None,
+                #[cfg(unix)]
+                pressured: None,
             },
         })
     }
@@ -95,6 +110,45 @@ impl PreparedTcpMemberCord {
         self.transport.session_is_active(fragment)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn advance_retained_data(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        timeout_millis: u32,
+    ) -> Result<MemberTcpDataTurn, MemberCordRefusal> {
+        use MemberTcpDataTurn as Turn;
+        self.transport.cord.require_local_play(local)?;
+        let session = local
+            .sessions()
+            .get(self.transport.cord.endpoint())
+            .ok_or(MemberCordRefusal::Preparation)?;
+        if !session.machine().is_active() {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        let direction = session.direction;
+        if let Some(event) = self.transport.poll_receive(local, timeout_millis)? {
+            if let MemberCordEvent::Pressure { sequence } = event {
+                self.transport.pressured = Some(sequence);
+            }
+            self.transport.report_ingress(local, event)?;
+            return Ok(Turn::Received(event));
+        }
+        if let Some(sequence) = self.transport.pressured {
+            return Ok(Turn::Pressured { sequence });
+        }
+        if direction == RemoteCordDirection::Egress {
+            if self.transport.send_next(local)? {
+                return Ok(Turn::Offered);
+            }
+            if self.transport.advance_input_terminal(local)? {
+                return Ok(Turn::InputTerminal);
+            }
+        } else if self.transport.advance_delivery(local)? {
+            return Ok(Turn::Delivered);
+        }
+        Ok(Turn::Idle)
+    }
+
     /// Promote only after the original Host returns the committed runtimes.
     /// A refused activation leaves the caller's socket and buffers intact.
     pub fn activate(
@@ -125,30 +179,12 @@ impl CommittedTcpMemberCord {
         self.transport.advance_startup(local)
     }
 
-    fn send(
-        &mut self,
-        committed: &mut CommittedMemberFragments,
-        message: Option<SessionMessage<'_>>,
-    ) -> Result<(), MemberCordRefusal> {
-        let local = self.transport.committed_endpoint(committed)?;
-        self.transport.cord.send_via(
-            local,
-            &mut self.transport.workspace,
-            &mut self.transport.carrier,
-            message,
-        )
-    }
-
     pub fn send_next(
         &mut self,
         committed: &mut CommittedMemberFragments,
     ) -> Result<bool, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
-        self.transport.cord.send_next_via(
-            local,
-            &mut self.transport.workspace,
-            &mut self.transport.carrier,
-        )
+        self.transport.send_next(local)
     }
 
     /// An idle socket leaves the protected channel and kernel state intact.
@@ -171,51 +207,111 @@ impl CommittedTcpMemberCord {
         committed: &mut CommittedMemberFragments,
         timeout_millis: u32,
     ) -> Result<MemberCordEvent, MemberCordRefusal> {
-        let event = self.receive(committed, timeout_millis)?;
-        let reply = match event {
-            MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
-                let local = self.transport.committed_endpoint(committed)?;
-                let evidence = local
-                    .runtime()
-                    .retain_ingress_delivery_evidence(self.transport.cord.endpoint(), sequence)?;
-                self.transport.delivery = Some(evidence);
-                SessionMessage::Accepted { sequence }
-            }
-            MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
-                SessionMessage::Pressure { sequence }
-            }
-            _ => return Ok(event),
-        };
-        self.send(committed, Some(reply))?;
+        let local = self.transport.committed_endpoint(committed)?;
+        let event = self.transport.receive(local, timeout_millis)?;
+        self.transport.report_ingress(local, event)?;
         Ok(event)
     }
 
-    /// Release the sender's offer only after this committed kernel consumed it.
+    /// Release the sender's offer after the committed kernel consumed it.
     pub fn advance_delivery(
         &mut self,
         committed: &mut CommittedMemberFragments,
     ) -> Result<bool, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
-        let Some(evidence) = &self.transport.delivery else {
+        self.transport.advance_delivery(local)
+    }
+
+    /// Carry the original source terminal after the final delivery.
+    pub fn advance_input_terminal(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.advance_input_terminal(local)
+    }
+
+    pub fn receive(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+        timeout_millis: u32,
+    ) -> Result<MemberCordEvent, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.receive(local, timeout_millis)
+    }
+}
+
+impl TcpMemberCord {
+    fn send(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        message: SessionMessage<'_>,
+    ) -> Result<(), MemberCordRefusal> {
+        self.cord
+            .send_via(local, &mut self.workspace, &mut self.carrier, Some(message))
+    }
+
+    fn send_next(&mut self, local: &mut AdmittedRemoteFragment) -> Result<bool, MemberCordRefusal> {
+        self.cord
+            .send_next_via(local, &mut self.workspace, &mut self.carrier)
+    }
+
+    fn receive(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        timeout_millis: u32,
+    ) -> Result<MemberCordEvent, MemberCordRefusal> {
+        self.cord.receive_and_apply_via(
+            local,
+            &mut self.workspace,
+            &mut self.carrier,
+            timeout_millis,
+        )
+    }
+
+    fn report_ingress(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        event: MemberCordEvent,
+    ) -> Result<(), MemberCordRefusal> {
+        let reply = match event {
+            MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
+                self.delivery = Some(
+                    local
+                        .runtime()
+                        .retain_ingress_delivery_evidence(self.cord.endpoint(), sequence)?,
+                );
+                SessionMessage::Accepted { sequence }
+            }
+            MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
+                SessionMessage::Pressure { sequence }
+            }
+            _ => return Ok(()),
+        };
+        self.send(local, reply)
+    }
+
+    fn advance_delivery(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+    ) -> Result<bool, MemberCordRefusal> {
+        let Some(evidence) = &self.delivery else {
             return Ok(false);
         };
         if !local.runtime().ingress_delivery_observed(evidence)? {
             return Ok(false);
         }
         let sequence = evidence.sequence;
-        self.send(committed, Some(SessionMessage::Delivered { sequence }))?;
-        self.transport.delivery = None;
+        self.send(local, SessionMessage::Delivered { sequence })?;
+        self.delivery = None;
         Ok(true)
     }
 
-    /// Carry the exact source-kernel close once its final offered value has
-    /// been delivered. Abnormal terminal bytes come from the original Cord.
-    pub fn advance_input_terminal(
+    fn advance_input_terminal(
         &mut self,
-        committed: &mut CommittedMemberFragments,
+        local: &mut AdmittedRemoteFragment,
     ) -> Result<bool, MemberCordRefusal> {
-        let endpoint = self.transport.cord.endpoint();
-        let local = self.transport.committed_endpoint(committed)?;
+        let endpoint = self.cord.endpoint();
         let session = local
             .sessions()
             .get(endpoint)
@@ -251,26 +347,10 @@ impl CommittedTcpMemberCord {
             }
             None => return Ok(false),
         };
-        self.send(committed, Some(message))?;
+        self.send(local, message)?;
         Ok(true)
     }
 
-    pub fn receive(
-        &mut self,
-        committed: &mut CommittedMemberFragments,
-        timeout_millis: u32,
-    ) -> Result<MemberCordEvent, MemberCordRefusal> {
-        let local = self.transport.committed_endpoint(committed)?;
-        self.transport.cord.receive_and_apply_via(
-            local,
-            &mut self.transport.workspace,
-            &mut self.transport.carrier,
-            timeout_millis,
-        )
-    }
-}
-
-impl TcpMemberCord {
     #[cfg(unix)]
     fn session_is_active(&self, local: &AdmittedRemoteFragment) -> Result<bool, MemberCordRefusal> {
         Ok(local
@@ -309,15 +389,7 @@ impl TcpMemberCord {
     ) -> Result<Option<MemberCordEvent>, MemberCordRefusal> {
         match self.carrier.read_ready() {
             Ok(false) => Ok(None),
-            Ok(true) => self
-                .cord
-                .receive_and_apply_via(
-                    local,
-                    &mut self.workspace,
-                    &mut self.carrier,
-                    timeout_millis,
-                )
-                .map(Some),
+            Ok(true) => self.receive(local, timeout_millis).map(Some),
             Err(error) => {
                 self.cord.close_channel();
                 Err(MemberCordRefusal::Carrier(error))

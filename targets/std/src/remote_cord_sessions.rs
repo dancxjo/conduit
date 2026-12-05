@@ -4,7 +4,7 @@ pub mod member;
 mod member_workspace;
 mod tcp_member;
 pub use member_workspace::{MemberCordEvent, MemberCordWorkspace, MemberCordWorkspaceLayout};
-pub use tcp_member::{CommittedTcpMemberCord, PreparedTcpMemberCord};
+pub use tcp_member::{CommittedTcpMemberCord, MemberTcpDataTurn, PreparedTcpMemberCord};
 mod owned_layout;
 pub use owned_layout::RemoteCordSessionLayout;
 

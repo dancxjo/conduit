@@ -273,6 +273,7 @@ pub(super) fn check_tcp_ticket_custody(
     .unwrap();
     let source_fragment = source_fragment.clone();
     let sink_fragment = sink_receipt.fragment_id.clone();
+    #[cfg(not(unix))]
     let sink_play = sink_receipt.play.clone();
     let sink_endpoint = sink_ticket
         .fragment(&sink_fragment)
@@ -370,7 +371,7 @@ pub(super) fn check_tcp_ticket_custody(
     assert!(cord.advance_startup(&mut active).unwrap());
     assert!(!cord.advance_startup(&mut active).unwrap());
     #[cfg(unix)]
-    let mut sink_cord = {
+    {
         assert!(active.advance_retained_tcp_startup(2000).is_err());
         assert!(!sink_active.advance_retained_tcp_startup(2000).unwrap());
         assert_eq!(
@@ -385,12 +386,7 @@ pub(super) fn check_tcp_ticket_custody(
             MemberCordEvent::Ready
         );
         assert!(!cord.advance_startup(&mut active).unwrap());
-        let mut sink_cord = sink_active
-            .activate_tcp_cord(&sink_play, sink_endpoint)
-            .unwrap();
-        assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
-        sink_cord
-    };
+    }
     #[cfg(not(unix))]
     let mut sink_cord = {
         let mut sink_cord = sink_active
@@ -429,9 +425,12 @@ pub(super) fn check_tcp_ticket_custody(
         .is_err());
     super::member_transfer::check_committed_tick(
         (source_host, &mut active, &mut cord),
-        (&mut sink_active, &mut sink_cord),
+        &mut sink_active,
+        #[cfg(not(unix))]
+        &mut sink_cord,
         samples,
     );
+    #[cfg(not(unix))]
     drop(sink_cord);
     drop(cord);
     assert!(sink_host
