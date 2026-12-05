@@ -154,7 +154,7 @@ impl Owner {
         cohort: &FragmentMemberCohort<'_>,
         connection: &conduit_core::ConnectionId,
         transport_binding: String,
-    ) -> Result<conduit_std_host::remote_cord_sessions::PreparedMemberCord, String> {
+    ) -> Result<conduit_std_host::remote_cord_sessions::member::PreparedMemberCord, String> {
         if cohort.abort_started || cohort.unacknowledged.is_some() {
             return Err("fragment Cord requires definitively prepared member custody".into());
         }
@@ -203,7 +203,7 @@ impl Owner {
             }
             exact.ok_or_else(|| "member Cord endpoint is absent".to_string())
         };
-        conduit_std_host::remote_cord_sessions::PreparedMemberCord::prepare(
+        conduit_std_host::remote_cord_sessions::member::PreparedMemberCord::prepare(
             local(RemoteCordDirection::Egress)?,
             local(RemoteCordDirection::Ingress)?,
             connection,

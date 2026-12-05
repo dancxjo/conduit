@@ -176,7 +176,7 @@ pub(super) fn prepare_and_start(
 /// Use the actual prepared Tick runtime and authenticate its endpoint over
 /// bounded native TCP. The peer implements only the handshake in this fixture.
 pub(super) fn check_loopback_handshake(
-    cord: crate::remote_cord_sessions::PreparedMemberCord,
+    cord: crate::remote_cord_sessions::member::PreparedMemberCord,
     local: &AdmittedRemoteFragment,
     endpoint: conduit_kernel::RemoteEndpointId,
 ) {

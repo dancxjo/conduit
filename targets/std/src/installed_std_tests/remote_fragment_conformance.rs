@@ -621,7 +621,7 @@ fn run_body_time_qualified_tick() {
     let play = conduit_body::BodyPlayIdentity::bind(&body_plan, 1);
     let scope =
         |part| conduit_body::PreparedBodyFragment::prepare(&wake, &body_plan, &play, part).unwrap();
-    let cord = crate::remote_cord_sessions::PreparedMemberCord::prepare(
+    let cord = crate::remote_cord_sessions::member::PreparedMemberCord::prepare(
         (scope(fragment(&source)), source_runtime.identity()),
         (scope(fragment(&sink)), sink_runtime.identity()),
         &fragment(&source).connections[0].connection_id,
