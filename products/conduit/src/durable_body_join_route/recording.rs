@@ -178,7 +178,8 @@ pub(in crate::durable_host) fn publish_pending(
     let candidate = &encounter.candidate;
     if actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
-        || !pending.matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
+        || !pending
+            .matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
     {
         return Err("recording requires the selected current producer and carrier".into());
     }
