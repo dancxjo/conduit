@@ -32,6 +32,21 @@ pub(super) fn prove(root: &Path) -> Result<(), Box<dyn Error>> {
             target,
         ]))?;
     }
+    super::execute(
+        Command::new("cargo")
+            .current_dir(root)
+            .args([
+                "test",
+                "--locked",
+                "--manifest-path",
+                "bodies/environment/runtime/Cargo.toml",
+                "--features",
+                "recording",
+                "--test",
+                "observation_kernel",
+            ])
+            .env("CARGO_TARGET_DIR", root.join("target")),
+    )?;
     // Publication remains opt-in; ordinary device preparation needs no snapshot Back.
     super::execute(Command::new("cargo").current_dir(root).args([
         "check",

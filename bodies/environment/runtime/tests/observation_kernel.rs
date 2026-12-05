@@ -22,6 +22,9 @@ mod plan;
 )]
 #[path = "support/pulse.rs"]
 mod pulse;
+#[cfg(feature = "recording")]
+#[path = "support/recording_capture.rs"]
+mod recording_capture;
 #[global_allocator]
 static ALLOCATOR: allocation_probe::Allocator = allocation_probe::Allocator;
 use back::{Back, Observed};
@@ -194,6 +197,9 @@ fn run(scenario: usize) {
     .unwrap();
     let mut pulse_calls = 0;
     let mut drained = false;
+    let mut acquisition_tick = None;
+    #[cfg(feature = "recording")]
+    let mut recording = recording_capture::Prepared::new(&plan, &contract);
     let (_, allocation) = allocation_probe::observe(|| {
         for _ in 0..1000 {
             if let Some(request) = kernel.next_host_request() {
@@ -201,8 +207,17 @@ fn run(scenario: usize) {
                 let bytes = if request.node == pulse_node {
                     pulse_calls += 1;
                     Some(
-                        block_on(owner.invoke(request.node, request.call, request.request, input))
-                            .unwrap(),
+                        block_on(owner.invoke_observing_acquisition(
+                            request.node,
+                            request.call,
+                            request.request,
+                            input,
+                            |node, id| {
+                                assert_eq!((node, id), (request.node, request.request));
+                                assert!(acquisition_tick.replace(137 + scenario as u64).is_none());
+                            },
+                        ))
+                        .unwrap(),
                     )
                 } else {
                     selectors[usize::from(request.node.0)]
@@ -237,6 +252,10 @@ fn run(scenario: usize) {
     assert_eq!(pulse_calls, 1);
     assert_eq!(owner.inspection().completed_operations, 1);
     assert_eq!(effects.get(), usize::from(scenario != 4));
+    assert_eq!(
+        acquisition_tick,
+        (scenario != 4).then_some(137 + scenario as u64)
+    );
     let target = match scenario {
         0 | 1 | 5 | 6 => 0,
         2 => 1,
@@ -245,6 +264,16 @@ fn run(scenario: usize) {
     };
     for (i, w) in observed.iter().enumerate() {
         assert_eq!(w.count.get(), usize::from(i == target));
+    }
+    #[cfg(feature = "recording")]
+    {
+        let committed = observed[target].bytes.borrow();
+        recording.verify(
+            target,
+            &committed.0[..committed.1],
+            acquisition_tick,
+            scenario,
+        );
     }
     // Face construction follows the completed Play and has its own allocation
     // boundary; the kernel allocation observation above excludes this work.
