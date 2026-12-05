@@ -5,7 +5,10 @@ use crate::{
     CommittedMemberFragments,
 };
 use conduit_core::MonotonicInstant;
-use conduit_kernel::{scheduler::RemoteIngressOutcome, HostCallDisposition, HostCallOutcome};
+use conduit_kernel::{
+    scheduler::{RemoteIngressOutcome, SchedulerStatus},
+    HostCallDisposition, HostCallOutcome,
+};
 
 const DEADLINE_MILLIS: u32 = 2_000;
 
@@ -41,6 +44,7 @@ pub(super) fn check_committed_tick(
         }
     }
     assert!(offered);
+    assert!(!source_cord.advance_input_terminal(source).unwrap());
     assert!(!source_cord.send_next(source).unwrap());
     assert_eq!(
         sink_cord
@@ -82,4 +86,19 @@ pub(super) fn check_committed_tick(
         MemberCordEvent::Delivered { sequence: 0 }
     );
     assert!(!source_cord.send_next(source).unwrap());
+    assert!((0..8).any(|_| {
+        source[0].step_with_body_time(&mut source_clock).unwrap();
+        source_cord.advance_input_terminal(source).unwrap()
+    }));
+    assert!(!source_cord.advance_input_terminal(source).unwrap());
+    assert_eq!(
+        sink_cord.receive(sink, DEADLINE_MILLIS).unwrap(),
+        MemberCordEvent::InputClosed { final_sequence: 1 }
+    );
+    assert!((0..8).any(|_| {
+        matches!(
+            sink[0].step_with_body_time(&mut sink_clock).unwrap(),
+            SchedulerStatus::Drained
+        )
+    }));
 }

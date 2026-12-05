@@ -31,6 +31,36 @@ impl InstalledRemoteFragment {
         }))
     }
 
+    pub fn egress_terminal(&mut self, endpoint: RemoteEndpointId) -> Result<bool, String> {
+        Ok(self.egress_terminal_disposition(endpoint)?.is_some())
+    }
+    pub fn egress_terminal_disposition(
+        &mut self,
+        endpoint: RemoteEndpointId,
+    ) -> Result<Option<conduit_kernel::RemoteTerminalDisposition>, String> {
+        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
+        self.scheduler
+            .remote_egress_terminal_disposition(endpoint, cord)
+            .map_err(|error| format!("complete remote std output: {error:?}"))
+    }
+    pub fn egress_abnormal_terminal(
+        &self,
+        endpoint: RemoteEndpointId,
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.egress_abnormal_value(endpoint)
+            .map(|terminal| terminal.map(|value| value.as_slice().to_vec()))
+    }
+
+    pub(crate) fn egress_abnormal_value(
+        &self,
+        endpoint: RemoteEndpointId,
+    ) -> Result<Option<conduit_kernel::CanonicalValue>, String> {
+        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
+        self.scheduler
+            .remote_egress_abnormal_terminal(endpoint, cord)
+            .map_err(|error| format!("read remote std abnormal terminal: {error:?}"))
+    }
+
     pub(crate) fn apply_member_cord_frame(
         &mut self,
         endpoint: RemoteEndpointId,

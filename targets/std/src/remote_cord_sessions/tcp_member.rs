@@ -7,9 +7,12 @@ use crate::{
     body_clock_line::ProtectedTcpFrameCarrier, AdmittedRemoteFragment, CommittedMemberFragments,
     StdHost,
 };
-use conduit_kernel::{scheduler::RemoteIngressOutcome, RemoteEndpointId};
+use conduit_kernel::{
+    scheduler::RemoteIngressOutcome, RemoteEndpointId, RemoteTerminalDisposition,
+};
+use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_protected_line::ProtectedSessionPolicy;
-use conduit_wire::{SessionMessage, SessionStartupMessage};
+use conduit_wire::{SessionMessage, SessionStartupMessage, SessionTransferCheckpoint};
 use std::net::TcpStream;
 
 pub struct PreparedTcpMemberCord {
@@ -202,6 +205,53 @@ impl CommittedTcpMemberCord {
         let sequence = evidence.sequence;
         self.send(committed, Some(SessionMessage::Delivered { sequence }))?;
         self.transport.delivery = None;
+        Ok(true)
+    }
+
+    /// Carry the exact source-kernel close once its final offered value has
+    /// been delivered. Abnormal terminal bytes come from the original Cord.
+    pub fn advance_input_terminal(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let endpoint = self.transport.cord.endpoint();
+        let local = self.transport.committed_endpoint(committed)?;
+        let session = local
+            .sessions()
+            .get(endpoint)
+            .ok_or(MemberCordRefusal::Preparation)?;
+        let checkpoint = session.machine().checkpoint();
+        if session.direction != RemoteCordDirection::Egress
+            || !session.machine().is_active()
+            || checkpoint.input_closed
+            || checkpoint.transfer != SessionTransferCheckpoint::None
+        {
+            return Ok(false);
+        }
+        let terminal;
+        let final_sequence = checkpoint.next_sequence;
+        let message = match local
+            .runtime_mut()
+            .egress_terminal_disposition(endpoint)
+            .map_err(MemberCordRefusal::Kernel)?
+        {
+            Some(RemoteTerminalDisposition::NormalClose) => {
+                SessionMessage::InputClosed { final_sequence }
+            }
+            Some(RemoteTerminalDisposition::Abnormal) => {
+                terminal = local
+                    .runtime()
+                    .egress_abnormal_value(endpoint)
+                    .map_err(MemberCordRefusal::Kernel)?
+                    .ok_or(MemberCordRefusal::Preparation)?;
+                SessionMessage::InputAbnormal {
+                    final_sequence,
+                    terminal: terminal.as_slice(),
+                }
+            }
+            None => return Ok(false),
+        };
+        self.send(committed, Some(message))?;
         Ok(true)
     }
 

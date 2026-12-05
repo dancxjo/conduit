@@ -646,28 +646,6 @@ impl InstalledRemoteFragment {
             .close_remote_input_abnormal(endpoint, cord, terminal)
             .map_err(|error| format!("close remote std input abnormally: {error:?}"))
     }
-    pub fn egress_terminal(&mut self, endpoint: RemoteEndpointId) -> Result<bool, String> {
-        Ok(self.egress_terminal_disposition(endpoint)?.is_some())
-    }
-    pub fn egress_terminal_disposition(
-        &mut self,
-        endpoint: RemoteEndpointId,
-    ) -> Result<Option<conduit_kernel::RemoteTerminalDisposition>, String> {
-        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
-        self.scheduler
-            .remote_egress_terminal_disposition(endpoint, cord)
-            .map_err(|error| format!("complete remote std output: {error:?}"))
-    }
-    pub fn egress_abnormal_terminal(
-        &self,
-        endpoint: RemoteEndpointId,
-    ) -> Result<Option<Vec<u8>>, String> {
-        let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
-        self.scheduler
-            .remote_egress_abnormal_terminal(endpoint, cord)
-            .map(|terminal| terminal.map(|value| value.as_slice().to_vec()))
-            .map_err(|error| format!("read remote std abnormal terminal: {error:?}"))
-    }
     pub fn cancel(&mut self) -> Result<(), String> {
         self.pending_body_context = None;
         for host in self.speech_window_hosts.iter_mut().flatten() {
