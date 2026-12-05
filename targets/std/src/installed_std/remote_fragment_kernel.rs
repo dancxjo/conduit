@@ -62,6 +62,7 @@ pub struct RemoteValueTransfer {
 
 mod host_work;
 mod microphone;
+mod scheduler_storage;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -130,38 +131,9 @@ impl InstalledRemoteFragment {
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
-        let mut value_items = 0_u16;
-        let mut value_bytes = 0_u32;
-        let mut maximum_value_bytes = super::TICK_ENCODED_LEN;
-        let mut sign_items = 32_u16;
-        for placement in &fragment.placements {
-            let budget = preparation::back_budget(placement)?;
-            value_items = value_items
-                .checked_add(budget.value_items)
-                .ok_or_else(|| "remote fragment value item budget overflow".to_string())?;
-            value_bytes = value_bytes
-                .checked_add(budget.value_bytes)
-                .ok_or_else(|| "remote fragment value byte budget overflow".to_string())?;
-            sign_items = sign_items
-                .checked_add(budget.sign_items)
-                .ok_or_else(|| "remote fragment Sign item budget overflow".to_string())?;
-            maximum_value_bytes = maximum_value_bytes.max(budget.maximum_value_bytes);
-        }
-        for endpoint in &lowered.remote_endpoints {
-            if endpoint.direction == RemoteCordDirection::Ingress {
-                let cord = exact_cord(&lowered, endpoint.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or_else(|| "remote ingress value item budget overflow".to_string())?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or_else(|| "remote ingress value byte budget overflow".to_string())?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
-        }
-        let mut values =
-            HostedValueStore::new(value_items.max(1), maximum_value_bytes, value_bytes.max(1))
-                .map_err(|error| format!("remote fragment value store: {error:?}"))?;
+        let storage =
+            scheduler_storage::RemoteSchedulerStorage::prepare(fragment, &lowered, retention)?;
+        let mut values = storage.value_store()?;
         let play = bind_active_play(
             &fragment.plan_id,
             &fragment.host_id,
@@ -179,20 +151,7 @@ impl InstalledRemoteFragment {
             preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)?;
         let mut tables = KernelTables::prepare(&[&lowered])?;
         tables.bind_fusions(fragment, &lowered)?;
-        let sign_items = sign_items.max(retention.event_items);
-        let sign_bytes = u32::from(sign_items)
-            .checked_mul(core::mem::size_of::<conduit_kernel::KernelEvent>() as u32)
-            .ok_or_else(|| "remote fragment Sign byte budget overflow".to_string())?;
-        let remote_sign_items = remote_sign_capacity(&lowered)?.max(retention.remote_items);
-        let remote_sign_bytes = conduit_kernel::remote_sign_storage_bytes(remote_sign_items)
-            .ok_or_else(|| "remote fragment remote Sign byte budget overflow".to_string())?;
-        let signs = HostedSignLog::new_with_remote_storage(
-            sign_items,
-            sign_bytes,
-            remote_sign_items,
-            remote_sign_bytes,
-        )
-        .map_err(|error| format!("remote fragment Sign store: {error:?}"))?;
+        let signs = storage.sign_log()?;
         let scheduler = tables.install(drivers, values, signs)?;
         let recognized_turn_commit_hosts =
             super::recognized_turn_commit_back::prepare_hosts(fragment);
