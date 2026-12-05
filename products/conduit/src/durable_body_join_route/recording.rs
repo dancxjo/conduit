@@ -154,6 +154,46 @@ fn check_payload(schema: &str, payload: &str, signature: &[u8]) -> Result<(), St
     Ok(())
 }
 
+/// Recover only a previously signed attempt on the explicitly selected route.
+pub(super) fn recover_retained(
+    state: &Path,
+    credential: &conduit_body::MembershipCredential,
+    actual: &conduit_core::HostAdvertisement,
+    encounter: &super::MemberEncounter,
+) -> Result<(), String> {
+    use super::super::membership::{selected_owner_pin, RecordingResidence};
+    let owner = selected_owner_pin(state)?;
+    let timeout = super::return_client::validate_member_encounter(credential, actual, encounter)?;
+    let residence = RecordingResidence::open(state)?;
+    let (pending, attempt) = residence.reopen_signed_generation()?;
+    attempt.verify_recovery_request(state, credential, actual, &pending)?;
+    let candidate = &encounter.candidate;
+    let mut line = SecureWebSocketClientLine::connect_pinned(
+        super::route_address(&candidate.reachability)?,
+        &candidate.reachability,
+        &candidate.authentication.server_identity,
+        candidate.authentication.transport_binding_sha256,
+        timeout,
+        MAXIMUM_ROUTE_FRAME_BYTES as u32,
+    )
+    .map_err(|error| format!("recording recovery TLS: {error:?}"))?;
+    super::member_return::resume_current_member(
+        state, credential, actual, encounter, &owner, &mut line,
+    )?;
+    send(
+        &mut line,
+        &RecordingRequest::Recover {
+            schema: SCHEMA.into(),
+            payload: pending.content().into(),
+            signature: attempt.signature().to_vec(),
+        },
+    )?;
+    let (play, signature) = receive_acceptance(&mut line)?;
+    let verified = attempt
+        .verify_recovered_acceptance(state, credential, actual, &pending, &play, &signature)?;
+    residence.retire(&verified)
+}
+
 /// Send the exact locally selected producer generation. Loss leaves the
 /// original generation resident, and the producer verifies the signed receipt
 /// before releasing local custody.
@@ -198,6 +238,9 @@ pub(in crate::durable_host) fn publish_pending(
                 .ok_or("an earlier Boot can only recover its exact retained recording attempt")?,
         )
     };
+    if let Some(attempt) = &retained_attempt {
+        attempt.verify_recovery_request(state, &credential, actual, pending)?;
+    }
     let address = super::route_address(&candidate.reachability)?;
     let mut line = SecureWebSocketClientLine::connect_pinned(
         address,

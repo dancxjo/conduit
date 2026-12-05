@@ -1660,9 +1660,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
         Request::BodyReturn {
             protocol,
             encounter,
+            recover_recording,
             ..
         } if protocol == PROTOCOL => runtime
-            .return_member(*encounter)
+            .return_member(*encounter, recover_recording)
             .map(|credential| Response::BodyMemberReturned {
                 protocol: PROTOCOL,
                 credential,

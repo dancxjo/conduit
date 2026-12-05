@@ -87,6 +87,7 @@ impl DurableHostRuntime {
     pub(in crate::durable_host_control) fn return_member(
         &mut self,
         encounter: crate::durable_host::MemberEncounter,
+        recover_recording: bool,
     ) -> Result<MembershipCredential, String> {
         let HostSource::Bare(host) = &self.host else {
             return Err("member return requires a quiescent non-owner Host".into());
@@ -111,13 +112,19 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member return requires installed service custody")?;
-        crate::durable_host::return_on_actual_host(state, host.advertisement(), &encounter)
+        crate::durable_host::return_on_actual_host(
+            state,
+            host.advertisement(),
+            &encounter,
+            recover_recording,
+        )
     }
 }
 #[cfg(unix)]
 pub(crate) fn return_member(
     state: &Path,
     encounter: crate::durable_host::MemberEncounter,
+    recover_recording: bool,
 ) -> Result<MembershipCredential, String> {
     match call(
         state,
@@ -125,6 +132,7 @@ pub(crate) fn return_member(
             protocol: PROTOCOL,
             token: token(state)?,
             encounter: Box::new(encounter),
+            recover_recording,
         },
     )? {
         Response::BodyMemberReturned {
@@ -139,6 +147,7 @@ pub(crate) fn return_member(
 pub(crate) fn return_member(
     _: &Path,
     _: crate::durable_host::MemberEncounter,
+    _: bool,
 ) -> Result<MembershipCredential, String> {
     Err("member return requires authenticated local owner control".into())
 }

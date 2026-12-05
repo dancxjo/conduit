@@ -10,13 +10,14 @@ pub(crate) fn return_installed_member(
     state: &Path,
     descriptor: &Path,
     authorize: bool,
+    recover_recording: bool,
 ) -> Result<(), String> {
     if !authorize {
         return Err("returning a member requires --authorize-return".into());
     }
     let encounter: MemberEncounter = serde_json::from_slice(&bounded_read(descriptor, 16 * 1024)?)
         .map_err(|_| "invalid bounded member encounter")?;
-    let returned = crate::durable_host_control::return_member(state, encounter)?;
+    let returned = crate::durable_host_control::return_member(state, encounter, recover_recording)?;
     println!(
         "{}",
         serde_json::to_string(&returned).map_err(|e| e.to_string())?
@@ -29,11 +30,25 @@ pub(crate) fn return_on_actual_host(
     state: &Path,
     actual: &HostAdvertisement,
     encounter: &MemberEncounter,
+    recover_recording: bool,
 ) -> Result<MembershipCredential, String> {
+    #[cfg(not(target_os = "linux"))]
+    if recover_recording {
+        return Err("installed recording recovery requires Linux".into());
+    }
     let installation = super::super::read_installation(&state.join("installation.json"))?;
     let prior = super::super::membership::load_joined_credential(state, &installation)?;
-    let returned = return_over_tls(state, &prior, actual, encounter)?;
-    super::super::membership::retain_returned_membership(state, &prior, &returned, actual)?;
+    let returned = if recover_recording && prior.boot_id == actual.boot_id {
+        prior
+    } else {
+        let returned = return_over_tls(state, &prior, actual, encounter)?;
+        super::super::membership::retain_returned_membership(state, &prior, &returned, actual)?;
+        returned
+    };
+    #[cfg(target_os = "linux")]
+    if recover_recording {
+        super::recording::recover_retained(state, &returned, actual, encounter)?;
+    }
     Ok(returned)
 }
 

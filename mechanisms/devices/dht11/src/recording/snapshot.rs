@@ -45,6 +45,7 @@ pub struct PreparedRecordingSnapshot {
 /// admit its storage and keep this value until the authorized transition.
 pub struct PendingRecordingSnapshot {
     content: String,
+    samples: usize,
     encoded_reference: alloc::vec::Vec<u8>,
 }
 impl PendingRecordingSnapshot {
@@ -78,6 +79,7 @@ impl PendingRecordingSnapshot {
         }
         Ok(Self {
             content: String::from(content),
+            samples,
             encoded_reference,
         })
     }
@@ -121,6 +123,10 @@ impl PendingRecordingSnapshot {
                 })
         })
     }
+    pub fn sample_count(&self) -> usize {
+        self.samples
+    }
+
     pub fn expected_reference(&self) -> &[u8] {
         &self.encoded_reference
     }
@@ -221,6 +227,7 @@ impl PreparedRecordingSnapshot {
         let snapshot = slot.take().expect("sealed producer slot");
         Ok(PendingRecordingSnapshot {
             content: snapshot.chunk.output,
+            samples: snapshot.samples,
             encoded_reference: snapshot.encoded_reference,
         })
     }

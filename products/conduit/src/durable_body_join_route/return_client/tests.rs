@@ -211,7 +211,7 @@ fn run_return(fresh_boot: bool) {
 #[test]
 fn return_requires_explicit_local_authorization_before_reading_state() {
     assert!(
-        return_installed_member(Path::new("/absent"), Path::new("/absent"), false)
+        return_installed_member(Path::new("/absent"), Path::new("/absent"), false, false)
             .unwrap_err()
             .contains("--authorize-return")
     );

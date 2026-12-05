@@ -390,8 +390,8 @@ fn main() {
             _ => Err("a routed invitation requires --route-bind, --route-url, --route-tls-cert, --route-tls-key, and --authorize-route together".into()),
         },
         Some(cli::Command::Body { command: Some(cli::BodyCommand::Return {
-            state_dir, descriptor, authorize_return,
-        }) }) => durable_host::return_installed_member(&state_dir, &descriptor, authorize_return),
+            state_dir, descriptor, authorize_return, recover_recording,
+        }) }) => durable_host::return_installed_member(&state_dir, &descriptor, authorize_return, recover_recording),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::MemberRoute {
             state_dir, member_credential, ttl_seconds, route_bind, route_url,
             route_tls_cert, route_tls_key, authorize_route, standing_contact,

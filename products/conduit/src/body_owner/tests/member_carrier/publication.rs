@@ -364,7 +364,9 @@ fn run(recording: bool, installed_route: bool) {
             .is_err());
         drop(residence);
         let residence = RecordingResidence::open(&producer.root).unwrap();
-        let retained_attempt = residence.retained_attempt(&pending).unwrap().unwrap();
+        let (reopened, retained_attempt) = residence.reopen_signed_generation().unwrap();
+        assert_eq!(reopened.expected_reference(), pending.expected_reference());
+        assert_eq!(reopened.content(), pending.content());
         assert_eq!(retained_attempt.signature(), signed.signature());
         let mut foreign_boot = advertisement.clone();
         foreign_boot.boot_id = "boot/unadmitted-recording-recovery".into();
@@ -470,7 +472,7 @@ fn run(recording: bool, installed_route: bool) {
                 &producer.root,
                 &returned,
                 &returned_advertisement,
-                &pending,
+                &reopened,
                 &recovered_play,
                 &recovered_signature,
             )

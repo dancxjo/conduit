@@ -21,8 +21,8 @@ mod member_payload;
 mod payload_acceptance;
 pub use member_payload::{
     current_member_payload_challenge_transcript, current_member_payload_transcript,
-    verify_current_member_payload_challenge, AttributedCurrentMemberPayload,
-    CurrentMemberPayloadChallenge, IssuedCurrentMemberPayload,
+    verify_current_member_payload_challenge, verify_current_member_payload_signature,
+    AttributedCurrentMemberPayload, CurrentMemberPayloadChallenge, IssuedCurrentMemberPayload,
 };
 pub use payload_acceptance::{
     current_member_payload_acceptance_transcript, verify_current_member_payload_acceptance,
