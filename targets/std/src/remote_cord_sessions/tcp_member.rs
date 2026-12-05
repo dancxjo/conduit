@@ -1,0 +1,138 @@
+//! Retain the selected socket and original frame workspace across Started.
+use super::{
+    member::{MemberCordRefusal, PreparedMemberCord, ProtectedMemberCord},
+    MemberCordEvent, MemberCordWorkspace,
+};
+use crate::{
+    body_clock_line::ProtectedTcpFrameCarrier, AdmittedRemoteFragment, CommittedMemberFragments,
+    StdHost,
+};
+use conduit_kernel::RemoteEndpointId;
+use conduit_protected_line::ProtectedSessionPolicy;
+use conduit_wire::SessionMessage;
+use std::net::TcpStream;
+
+pub struct PreparedTcpMemberCord {
+    transport: TcpMemberCord,
+}
+
+pub struct CommittedTcpMemberCord {
+    transport: TcpMemberCord,
+}
+
+struct TcpMemberCord {
+    cord: ProtectedMemberCord,
+    workspace: MemberCordWorkspace,
+    carrier: ProtectedTcpFrameCarrier<TcpStream>,
+}
+
+impl PreparedMemberCord {
+    /// Establish on the native socket already selected by the caller's
+    /// transport admission. The original IMAGE funds the message workspace.
+    pub fn prepare_on_tcp(
+        self,
+        host: &StdHost,
+        local: &AdmittedRemoteFragment,
+        endpoint: RemoteEndpointId,
+        mut carrier: ProtectedTcpFrameCarrier<TcpStream>,
+        policy: ProtectedSessionPolicy,
+        keys: ([u8; 32], [u8; 32]),
+    ) -> Result<PreparedTcpMemberCord, MemberCordRefusal> {
+        let actual = host.advertisement();
+        if actual.host_id != local.identity().host_id || actual.boot_id != local.identity().boot_id
+        {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        let (preshared_key, ephemeral_private_key) = keys;
+        let workspace = host.prepare_member_cord_workspace(&self, policy.traffic)?;
+        let cord = self.establish_on_carrier(
+            local,
+            endpoint,
+            &mut carrier,
+            policy,
+            preshared_key,
+            ephemeral_private_key,
+        )?;
+        Ok(PreparedTcpMemberCord {
+            transport: TcpMemberCord {
+                cord,
+                workspace,
+                carrier,
+            },
+        })
+    }
+}
+
+impl PreparedTcpMemberCord {
+    /// Promote only after the original Host returns the committed runtimes.
+    /// A refused activation leaves the caller's socket and buffers intact.
+    pub fn activate(
+        this: &mut Option<Self>,
+        committed: &CommittedMemberFragments,
+    ) -> Result<CommittedTcpMemberCord, MemberCordRefusal> {
+        let prepared = this.as_ref().ok_or(MemberCordRefusal::Preparation)?;
+        if !committed
+            .iter()
+            .any(|fragment| prepared.transport.cord.require_local_play(fragment).is_ok())
+        {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        Ok(CommittedTcpMemberCord {
+            transport: this.take().expect("verified TCP member Cord").transport,
+        })
+    }
+}
+
+impl CommittedTcpMemberCord {
+    pub fn send(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+        message: Option<SessionMessage<'_>>,
+    ) -> Result<(), MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.cord.send_via(
+            local,
+            &mut self.transport.workspace,
+            &mut self.transport.carrier,
+            message,
+        )
+    }
+
+    pub fn send_next(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.cord.send_next_via(
+            local,
+            &mut self.transport.workspace,
+            &mut self.transport.carrier,
+        )
+    }
+
+    pub fn receive(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+        timeout_millis: u32,
+    ) -> Result<MemberCordEvent, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        self.transport.cord.receive_and_apply_via(
+            local,
+            &mut self.transport.workspace,
+            &mut self.transport.carrier,
+            timeout_millis,
+        )
+    }
+}
+
+impl TcpMemberCord {
+    fn committed_endpoint<'a>(
+        &self,
+        committed: &'a mut CommittedMemberFragments,
+    ) -> Result<&'a mut AdmittedRemoteFragment, MemberCordRefusal> {
+        committed
+            .iter_mut()
+            .find(|fragment| self.cord.require_local_play(fragment).is_ok())
+            .ok_or(MemberCordRefusal::Preparation)
+    }
+}

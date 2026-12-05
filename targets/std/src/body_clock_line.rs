@@ -13,9 +13,12 @@ use conduit_protected_line::{
     ProtectedSession, ProtectedSessionPolicy, Role, SessionBinding, SessionDisposition,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
+use std::{
+    borrow::BorrowMut,
+    io::{Read, Write},
+};
 
 #[path = "body_clock_line/carrier.rs"]
 mod carrier;
@@ -68,23 +71,23 @@ pub fn establish_body_clock_tcp_session(
 
 /// Bounded framing over an explicitly selected TCP stream. The protected
 /// session supplies authentication; this adapter does not establish trust.
-pub struct ProtectedTcpFrameCarrier<'a> {
-    stream: &'a mut TcpStream,
+pub struct ProtectedTcpFrameCarrier<S> {
+    stream: S,
     timeout: Duration,
 }
 
-impl<'a> ProtectedTcpFrameCarrier<'a> {
-    pub fn new(stream: &'a mut TcpStream, timeout: Duration) -> Self {
+impl<S: BorrowMut<TcpStream>> ProtectedTcpFrameCarrier<S> {
+    pub fn new(stream: S, timeout: Duration) -> Self {
         Self { stream, timeout }
     }
 }
 
-impl ProtectedFrameCarrier for ProtectedTcpFrameCarrier<'_> {
+impl<S: BorrowMut<TcpStream>> ProtectedFrameCarrier for ProtectedTcpFrameCarrier<S> {
     fn send_frame(&mut self, frame: &[u8]) -> Result<(), CarrierFailure> {
         let deadline = Instant::now()
             .checked_add(self.timeout)
             .ok_or(CarrierFailure::TimedOut)?;
-        write_frame(self.stream, frame, deadline).map_err(carrier_failure)
+        write_frame(self.stream.borrow_mut(), frame, deadline).map_err(carrier_failure)
     }
 
     fn receive_frame(
@@ -98,14 +101,16 @@ impl ProtectedFrameCarrier for ProtectedTcpFrameCarrier<'_> {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or(CarrierFailure::TimedOut)?;
-        let length =
-            read_frame_length(self.stream, output.len(), deadline).map_err(carrier_failure)?;
-        read_until(self.stream, &mut output[..length], deadline).map_err(carrier_failure)?;
+        let length = read_frame_length(self.stream.borrow_mut(), output.len(), deadline)
+            .map_err(carrier_failure)?;
+        read_until(self.stream.borrow_mut(), &mut output[..length], deadline)
+            .map_err(carrier_failure)?;
         Ok(length)
     }
 
     fn close(&mut self) -> Result<(), CarrierFailure> {
         self.stream
+            .borrow_mut()
             .shutdown(std::net::Shutdown::Both)
             .map_err(|_| CarrierFailure::Lost)
     }
