@@ -10,6 +10,9 @@ use conduit_plot::parse;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+#[path = "remote_fragment_conformance/member_preparation.rs"]
+mod member_preparation;
+
 struct FixedClock(MonotonicInstant);
 
 impl TimerAdapter for FixedClock {
@@ -161,16 +164,14 @@ fn run_body_time_qualified_remote_fragment_flow() {
         },
     )
     .unwrap();
-    let wake = Body::born(
+    let body = Body::born(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
         1,
         SignId::from("remote-flow/born"),
     )
-    .unwrap()
-    .wake(1, SignId::from("remote-flow/wake"))
-    .unwrap()
-    .1;
+    .unwrap();
+    let (awake_body, wake) = body.wake(1, SignId::from("remote-flow/wake")).unwrap();
     let body_plan = BodyPlan::seal_with_body_time(
         &wake,
         vec![BodyPlotPlan {
@@ -236,14 +237,16 @@ fn run_body_time_qualified_remote_fragment_flow() {
             .find(|fragment| fragment.host_id == host.host_id)
             .unwrap()
     };
-    let mut source_runtime = source_host
-        .prepare_remote_fragment_with_body_time(
+    let [mut source_runtime, mut middle_runtime, mut sink_runtime] =
+        member_preparation::prepare_and_start(
+            body,
+            awake_body,
+            &wake,
             &body_plan,
             &admission,
-            fragment(&source),
-            &mut FixedClock(samples[0].clone()),
-        )
-        .unwrap();
+            [&mut source_host, &mut middle_host, &mut sink_host],
+            &samples,
+        );
     assert_eq!(
         source_runtime.identity().active_play_id,
         source_runtime
@@ -254,27 +257,6 @@ fn run_body_time_qualified_remote_fragment_flow() {
             .binding()
             .source_active_play_id
     );
-    assert!(source_host
-        .prepare_remote_fragment(fragment(&source))
-        .err()
-        .unwrap()
-        .contains("combined active-instance limit exceeded"));
-    let mut middle_runtime = middle_host
-        .prepare_remote_fragment_with_body_time(
-            &body_plan,
-            &admission,
-            fragment(&middle),
-            &mut FixedClock(samples[1].clone()),
-        )
-        .unwrap();
-    let mut sink_runtime = sink_host
-        .prepare_remote_fragment_with_body_time(
-            &body_plan,
-            &admission,
-            fragment(&sink),
-            &mut FixedClock(samples[2].clone()),
-        )
-        .unwrap();
     assert_eq!(fragment(&middle).placements.len(), 2);
     let source_endpoint = source_runtime.sessions().iter().next().unwrap().endpoint;
     let middle_ingress = middle_runtime
