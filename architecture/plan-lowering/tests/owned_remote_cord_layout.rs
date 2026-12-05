@@ -82,3 +82,41 @@ fn remote_layout_requires_a_selected_line_in_the_original_candidate_order() {
     assert_eq!(result, Err(LoweringError::UnsupportedOwnedLayout));
     assert_eq!((probe.allocations, probe.reallocations), (0, 0));
 }
+
+#[cfg(feature = "body-plan-binding")]
+#[test]
+fn exact_body_witness_lowers_remote_fragments_with_prepaid_bounds() {
+    use conduit_body::{
+        Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
+        ResidentPlot,
+    };
+    use conduit_plan_lowering::lowering::{
+        lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
+    };
+    let plan = sealed(2);
+    let plot = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let workset = BodyWorkset::from_plots([plot.clone()]).unwrap();
+    let body = Body::born_with_plots(workset, 1, "born".into()).unwrap();
+    let wake = body.wake(1, "woke".into()).unwrap().1;
+    let plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+    let play = BodyPlayIdentity::bind(&plan, 1);
+    for fragment in &plan.plots[0].plan.fragments {
+        let scope = PreparedBodyFragment::prepare(&wake, &plan, &play, fragment).unwrap();
+        let (required, probe) =
+            allocation_probe::observe(|| prepared_body_fragment_lowering_bytes(scope));
+        let required = required.unwrap();
+        assert_eq!((probe.allocations, probe.reallocations), (0, 0));
+        let (refused, probe) =
+            allocation_probe::observe(|| lower_prepared_body_fragment(scope, required - 1));
+        assert!(matches!(refused, Err(LoweringError::CapacityOverflow)));
+        assert_eq!((probe.allocations, probe.reallocations), (0, 0));
+        let (lowered, probe) =
+            allocation_probe::observe(|| lower_prepared_body_fragment(scope, required));
+        let lowered = lowered.unwrap();
+        assert!(probe.peak_bytes <= required);
+        assert_eq!(lowered, lower_plan_fragment(fragment).unwrap());
+    }
+}

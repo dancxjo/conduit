@@ -19,6 +19,12 @@ mod admission;
 mod materialize;
 mod materialize_fragment;
 mod materialize_identity;
+#[cfg(feature = "body-plan-binding")]
+mod prepared_body_layout;
+#[cfg(feature = "body-plan-binding")]
+pub use prepared_body_layout::{
+    lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
+};
 mod owned_layout;
 pub(crate) use materialize::reserved;
 use materialize::{collect_exact, PlacementNodes};
