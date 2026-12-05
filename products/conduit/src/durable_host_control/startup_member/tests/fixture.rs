@@ -1,7 +1,9 @@
 //! Actual original joined key/pin, mutual proof, complete prepared kernel custody.
 //! No network, device, process or audible playback proof.
 use super::*;
-use conduit_std_host::body_execution::StartupOwnerIdentity;
+use conduit_std_host::body_execution::{
+    DelegatedBodyPreparationReceipt, DelegatedBodyTerminalReceipt, StartupOwnerIdentity,
+};
 use sha2::Digest;
 
 pub(super) struct Fixture {

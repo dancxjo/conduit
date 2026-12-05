@@ -146,6 +146,14 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         f.runtime.startup_member_command(confirm(receipt.clone())).unwrap(),
         Reply::FragmentCordsReady { receipt: ready } if ready == receipt
     ));
+    let advance = |receipt| Command::AdvanceFragmentCords {
+        session_id: id,
+        receipt,
+    };
+    assert!(f
+        .runtime
+        .startup_member_command(advance(receipt.clone()))
+        .is_err());
     let commit = |receipt, biography| Command::CommitFragments {
         session_id: id,
         receipt,
@@ -190,6 +198,16 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         .startup_member_command(confirm(receipt.clone()))
         .is_err());
     assert!(f.runtime.startup_member_custody_retained());
+    #[cfg(unix)]
+    {
+        let mut foreign = receipt.clone();
+        foreign.fragments[0].play.play_sequence += 1;
+        assert!(f.runtime.startup_member_command(advance(foreign)).is_err());
+        assert!(matches!(
+            f.runtime.startup_member_command(advance(receipt.clone())).unwrap(),
+            Reply::FragmentCordProgress { receipt: actual, ready: true } if actual == receipt
+        ));
+    }
     let actor = f.runtime.startup_member.as_ref().unwrap();
     assert_eq!(
         actor.active_fragments.as_ref().unwrap()[0].identity(),

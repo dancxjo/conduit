@@ -1,135 +1,11 @@
 //! Authenticated control of one complete, already prepared member Body kernel.
 //! A lost carrier leaves this actor's exact ticket retained; it never releases it.
 use super::*;
-use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, MembershipCredential, Wake};
+use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, Wake};
 use conduit_std_host::body_execution::{
-    CommittedBodyStartup, DelegatedBodyPreparationReceipt, DelegatedBodyProgress,
-    DelegatedBodyRequest, DelegatedBodyTerminalReceipt, PreparedDelegatedBody,
+    CommittedBodyStartup, DelegatedBodyProgress, DelegatedBodyRequest, PreparedDelegatedBody,
     StartupOwnerChallenge,
 };
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Session {
-    pub(crate) id: [u8; 32],
-    pub(crate) member: MembershipCredential,
-    pub(crate) owner: conduit_body::FederationPeer,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "operation", deny_unknown_fields)]
-pub(crate) enum Command {
-    BeginResume {
-        session: Box<Session>,
-        challenge: Box<StartupOwnerChallenge>,
-    },
-    Resume {
-        session_id: [u8; 32],
-        challenge: Box<StartupOwnerChallenge>,
-        owner_signature: Signature,
-    },
-    Prepare {
-        session_id: [u8; 32],
-        wake: Box<Wake>,
-        plan: Box<BodyPlan>,
-        global_play: BodyPlayIdentity,
-    },
-    PrepareFragments {
-        session_id: [u8; 32],
-        wake: Box<Wake>,
-        plan: Box<BodyPlan>,
-        global_play: BodyPlayIdentity,
-    },
-    ConfirmFragmentCords {
-        session_id: [u8; 32],
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    CommitFragments {
-        session_id: [u8; 32],
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-        biography: Box<BodyBiographyEvidence>,
-    },
-    CancelFragments {
-        session_id: [u8; 32],
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    AbortFragments {
-        session_id: [u8; 32],
-        global_play: BodyPlayIdentity,
-    },
-    Commit {
-        session_id: [u8; 32],
-        preparation_id: String,
-        biography: Box<BodyBiographyEvidence>,
-    },
-    Poll {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Cancel {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Release {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-pub(crate) enum Progress {
-    Prepared,
-    Running,
-    Terminal,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "outcome", deny_unknown_fields)]
-pub(crate) enum Reply {
-    Challenge {
-        session_id: [u8; 32],
-        challenge: Box<StartupOwnerChallenge>,
-        member_signature: Signature,
-    },
-    Resumed {
-        session_id: [u8; 32],
-        member_offer_digest: [u8; 32],
-    },
-    Prepared {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-    },
-    FragmentsPrepared {
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    FragmentCordsReady {
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    FragmentsCommitted {
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    FragmentsCancelled {
-        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
-    },
-    FragmentsAborted {
-        session_id: [u8; 32],
-        global_play: BodyPlayIdentity,
-    },
-    Committed {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-    },
-    Progress {
-        receipt: Box<DelegatedBodyPreparationReceipt>,
-        progress: Progress,
-        terminal: Option<Box<DelegatedBodyTerminalReceipt>>,
-    },
-    Released {
-        session_id: [u8; 32],
-        preparation_id: String,
-    },
-    Refused {
-        code: String,
-    },
-}
 
 enum Authentication {
     Pending {
@@ -143,7 +19,9 @@ enum Authentication {
 mod authentication;
 mod fragments;
 pub(crate) mod preflight;
+mod protocol;
 mod signature;
+pub(crate) use protocol::{Command, Progress, Reply, Session};
 pub(crate) use signature::Signature;
 
 pub(super) struct MemberRun {
@@ -220,6 +98,7 @@ impl DurableHostRuntime {
             | Command::PrepareFragments { session_id, .. }
             | Command::ConfirmFragmentCords { session_id, .. }
             | Command::CommitFragments { session_id, .. }
+            | Command::AdvanceFragmentCords { session_id, .. }
             | Command::CancelFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
@@ -286,6 +165,13 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.commit_fragments(&self.host, root, receipt, &biography)
+            }
+            Command::AdvanceFragmentCords { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.advance_fragment_cords(&self.host, root, receipt)
             }
             Command::CancelFragments { receipt, .. } => {
                 current.cancel_fragments(&mut self.host, &receipt)?;

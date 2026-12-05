@@ -232,6 +232,33 @@ impl Owner {
         self.commit_prepared_fragment_members(root, &mut cohort.prepared)
     }
 
+    /// Advance one turn after every original member acknowledged Commit.
+    pub(super) fn advance_fragment_cohort_cords(
+        &self,
+        cohort: &mut FragmentMemberCohort<'_>,
+    ) -> Result<bool, String> {
+        if self
+            .session
+            .realization()
+            .and_then(|scope| scope.play.as_ref())
+            != Some(&cohort.play)
+            || cohort
+                .prepared
+                .iter()
+                .any(|member| !matches!(member.commit, CommitOutcome::Acknowledged))
+        {
+            return Err("fragment Cord startup requires the retained committed cohort".into());
+        }
+        for member in &cohort.prepared {
+            self.require_current_native_member(&member.selection.member)?;
+        }
+        let mut ready = true;
+        for member in &mut cohort.prepared {
+            ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
+        }
+        Ok(ready)
+    }
+
     /// Send one Abort for the exact unstarted Play. A definitive response
     /// releases Owner-side carrier custody. Unknown results remain retained.
     pub(super) fn abort_fragment_member_cohort(

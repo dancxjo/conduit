@@ -165,8 +165,51 @@ impl MemberRun {
         Ok(Reply::FragmentsCommitted { receipt })
     }
 
-    /// This actor has retained the committed runtimes without dispatching Host
-    /// Calls or Lines. Cancel each kernel before releasing any reservation.
+    pub(super) fn advance_fragment_cords(
+        &mut self,
+        host: &StdHost,
+        root: &Path,
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    ) -> Result<Reply, String> {
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        if self
+            .fragments
+            .as_ref()
+            .is_none_or(|ticket| ticket.receipt() != receipt.as_ref())
+        {
+            return Err(
+                "member Cord startup differs from the retained fragment preparation".into(),
+            );
+        }
+        let active = self
+            .active_fragments
+            .as_mut()
+            .ok_or("committed fragments are absent")?;
+        let remaining = authenticated
+            .federation
+            .expires_at_millis
+            .saturating_sub(crate::durable_host::current_time_millis()?);
+        let timeout =
+            u32::try_from(remaining).map_err(|_| "member Cord startup deadline invalid")?;
+        if timeout == 0 {
+            return Err("member Cord startup authentication expired".into());
+        }
+        #[cfg(unix)]
+        {
+            let ready = active.advance_retained_tcp_startup(timeout)?;
+            Ok(Reply::FragmentCordProgress { receipt, ready })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = active;
+            Err("retained native Cord startup is unsupported on this Host".into())
+        }
+    }
+
+    /// Cancel each committed kernel before releasing any reservation.
     pub(super) fn cancel_fragments(
         &mut self,
         host: &mut StdHost,

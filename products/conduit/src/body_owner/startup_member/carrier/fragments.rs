@@ -24,6 +24,11 @@ pub(super) enum FragmentCommand<'a> {
         receipt: &'a MemberFragmentPreparationReceipt,
         biography: &'a BodyBiographyEvidence,
     },
+    #[serde(rename = "AdvanceFragmentCords")]
+    AdvanceCords {
+        session_id: [u8; 32],
+        receipt: &'a MemberFragmentPreparationReceipt,
+    },
     #[serde(rename = "AbortFragments")]
     Abort {
         session_id: [u8; 32],
@@ -103,6 +108,23 @@ impl Carrier {
         match self.receive()? {
             Reply::FragmentsCommitted { receipt: actual } if actual.as_ref() == receipt => Ok(()),
             _ => Err("startup committed fragment receipt differs from the preparation".into()),
+        }
+    }
+
+    pub(in super::super) fn advance_fragment_cords(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<bool, String> {
+        self.send_command(&FragmentCommand::AdvanceCords {
+            session_id: self.session_id,
+            receipt,
+        })?;
+        match self.receive()? {
+            Reply::FragmentCordProgress {
+                receipt: actual,
+                ready,
+            } if actual.as_ref() == receipt => Ok(ready),
+            _ => Err("startup Cord progress differs from the committed fragment receipt".into()),
         }
     }
 
