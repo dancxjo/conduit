@@ -8,7 +8,7 @@ mod input;
 mod prepared_input;
 pub use prepared_input::{NativeInputClaimRefusal, NativeInputHostClaim, PreparedNativeInput};
 mod preparation;
-pub use input::{NativeInput, NativeInputRefusal};
+pub use input::{NativeInput, NativeInputObservation, NativeInputRefusal, NativeInputTime};
 mod surface;
 use conduit_face::GraphicsScene;
 use conduitos::display::{DisplayError, DisplayFormat, DisplayReceipt, PixelTarget};

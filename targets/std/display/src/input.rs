@@ -23,6 +23,26 @@ pub enum NativeInput {
     Quit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeInputTime(u32);
+
+impl NativeInputTime {
+    /// Elapsed time on the same SDL clock that timestamped the acquired event.
+    /// The 32-bit SDL tick counter wraps. Ages beyond half a cycle are ambiguous.
+    pub fn elapsed_millis(self) -> Option<u32> {
+        // SAFETY: SDL_GetTicks reads the shared SDL timer and has no pointer arguments.
+        let now = unsafe { sdl2::sys::SDL_GetTicks() };
+        let elapsed = now.wrapping_sub(self.0);
+        (elapsed <= i32::MAX as u32).then_some(elapsed)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeInputObservation {
+    Translated(NativeInputTime),
+    Fenced(NativeInputTime),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeInputRefusal {
     Lost,
     InvalidBound,
@@ -316,7 +336,7 @@ impl Scanout<'_> {
         &mut self,
         events: &mut EventPump,
         fenced: bool,
-    ) -> Result<(NativeInput, bool), NativeInputRefusal> {
+    ) -> Result<(NativeInput, bool, Option<NativeInputObservation>), NativeInputRefusal> {
         self.require_live().map_err(|_| NativeInputRefusal::Lost)?;
         if !self.input_ready {
             return Err(NativeInputRefusal::NotPrepared);
@@ -335,7 +355,7 @@ impl Scanout<'_> {
             let empty = queue::queue_empty(events);
             if fenced && empty {
                 if has_held_keys(events)? {
-                    return Ok((NativeInput::Pending, false));
+                    return Ok((NativeInput::Pending, false, None));
                 }
                 self.pointer
                     .reconcile_held_touch()
@@ -349,9 +369,12 @@ impl Scanout<'_> {
                     NativeInput::Pending
                 },
                 empty,
+                None,
             ));
         };
+        let observed_at = NativeInputTime(queued.event.get_timestamp());
         if fenced {
+            let observation = Some(NativeInputObservation::Fenced(observed_at));
             match &queued.event {
                 Event::FingerDown { .. } | Event::FingerMotion { .. } | Event::FingerUp { .. } => {
                     let global = touch_id(&queued.event).is_some_and(|id| {
@@ -365,28 +388,33 @@ impl Scanout<'_> {
                         global,
                     ) {
                         self.pointer.discard_touch(&queued.event);
+                        return Ok((NativeInput::Pending, false, observation));
                     }
-                    return Ok((NativeInput::Pending, false));
+                    return Ok((NativeInput::Pending, false, None));
                 }
-                Event::KeyDown { .. } | Event::KeyUp { .. } => {
-                    return Ok((NativeInput::Pending, false));
+                Event::KeyDown { window_id, .. } | Event::KeyUp { window_id, .. } => {
+                    let observation =
+                        observation.filter(|_| *window_id == self.initialized.window_id());
+                    return Ok((NativeInput::Pending, false, observation));
                 }
                 event @ (Event::MouseMotion { window_id, .. }
                 | Event::MouseButtonDown { window_id, .. }
                 | Event::MouseButtonUp { window_id, .. }) => {
                     if *window_id == self.initialized.window_id() {
                         self.pointer.discard_mouse(event);
+                        return Ok((NativeInput::Pending, false, observation));
                     }
-                    return Ok((NativeInput::Pending, false));
+                    return Ok((NativeInput::Pending, false, None));
                 }
                 _ => {}
             }
         }
-        Ok((
-            self.translate_input(queued)?
-                .unwrap_or(NativeInput::Pending),
-            false,
-        ))
+        let input = self
+            .translate_input(queued)?
+            .unwrap_or(NativeInput::Pending);
+        let observed_at = matches!(input, NativeInput::Key(_) | NativeInput::Pointer(_))
+            .then_some(NativeInputObservation::Translated(observed_at));
+        Ok((input, false, observed_at))
     }
 }
 #[cfg(test)]
