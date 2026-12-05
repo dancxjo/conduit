@@ -101,6 +101,9 @@ fn selected_owner_route_returns_acceptance_only_for_the_retained_source_commit()
     run(true, true);
 }
 
+#[path = "publication/recovery.rs"]
+mod recovery;
+
 fn run(recording: bool, installed_route: bool) {
     let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
         "recording-residence",
@@ -327,6 +330,8 @@ fn run(recording: bool, installed_route: bool) {
                 .unwrap(),
             RecordingRecovery::Retired
         ));
+        drop(residence);
+        recovery::verify_after_process_restart(&producer.root, &reference);
         std::fs::remove_dir_all(root).unwrap();
         return;
     }
