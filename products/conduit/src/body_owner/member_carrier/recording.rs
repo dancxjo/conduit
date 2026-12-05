@@ -5,7 +5,6 @@ impl Owner {
     /// Issue one challenge for the exact current member and selected JSON
     /// residence. A signed payload remains attribution, not publication approval.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // The installed recording carrier is not wired yet.
     pub(crate) fn begin_member_recording(
         &mut self,
         session: &conduit_core::LinkBindingId,
@@ -95,18 +94,21 @@ impl Owner {
     /// Publish authenticated bytes through the selected Recorder and sign its
     /// exact retained commit for the producer that supplied those bytes.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // The joined recording dispatch is being connected.
     pub(crate) fn publish_member_recording(
         &mut self,
         root: &std::path::Path,
-        source: &conduit_plot::ExpandedAuthoringPlot,
         session: &conduit_core::LinkBindingId,
         payload: &[u8],
         signature: &[u8],
         maximum_millis: u64,
     ) -> Result<(conduit_core::ActivePlayId, [u8; 64]), String> {
+        if !(1..=60_000).contains(&maximum_millis) {
+            return Err("recording publication requires a finite residence deadline".into());
+        }
         let attributed = self.authenticate_member_recording(session, payload, signature)?;
-        self.plan_selected_residence(source)?;
+        let source = super::super::retained_source::checked(root)?
+            .ok_or("retained recording Source is absent")?;
+        self.plan_selected_residence(&source)?;
         let outcome =
             self.run_selected_residence(root, Some(attributed.payload().to_vec()), maximum_millis)?;
         let super::super::residence::ResidenceCompletion::Published(reference) = outcome.completion
@@ -149,7 +151,6 @@ impl Owner {
     /// Consume a matching attempt before decoding or effects. Current member,
     /// carrier and selected reference are independently checked again.
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // The installed recording carrier is not wired yet.
     pub(crate) fn authenticate_member_recording<'a>(
         &mut self,
         session: &conduit_core::LinkBindingId,

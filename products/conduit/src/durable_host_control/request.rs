@@ -152,6 +152,22 @@ pub(super) enum Request {
         challenge: Box<conduit_body::FederationChallenge>,
         signature: Vec<u8>,
     },
+    #[cfg(target_os = "linux")]
+    MemberRecordingBegin {
+        protocol: u16,
+        token: Vec<u8>,
+        session: conduit_core::LinkBindingId,
+        producer_nonce: [u8; 32],
+    },
+    #[cfg(target_os = "linux")]
+    MemberRecordingPublish {
+        protocol: u16,
+        token: Vec<u8>,
+        session: conduit_core::LinkBindingId,
+        payload: String,
+        signature: Vec<u8>,
+        maximum_millis: u64,
+    },
     BodyMemberCarrierRetire {
         protocol: u16,
         token: Vec<u8>,
@@ -382,6 +398,13 @@ pub(super) enum Request {
 
 impl Request {
     pub(super) fn is_member_carrier(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if matches!(
+            self,
+            Request::MemberRecordingBegin { .. } | Request::MemberRecordingPublish { .. }
+        ) {
+            return true;
+        }
         matches!(
             self,
             Request::BodyMemberCarrierReceiver { .. }
@@ -393,6 +416,10 @@ impl Request {
 
     pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
         match self {
+            #[cfg(target_os = "linux")]
+            Request::MemberRecordingBegin { token, .. }
+            | Request::MemberRecordingPublish { token, .. } => token,
+
             #[cfg(target_os = "linux")]
             Request::Notebook { token, .. } => token,
             Request::Status { token, .. }

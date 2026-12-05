@@ -785,6 +785,18 @@ enum Response {
         protocol: u16,
         inspection: Box<conduit_body::FederationInspection>,
     },
+    #[cfg(target_os = "linux")]
+    MemberRecordingChallenge {
+        protocol: u16,
+        challenge: Box<conduit_body::CurrentMemberPayloadChallenge>,
+        signature: Vec<u8>,
+    },
+    #[cfg(target_os = "linux")]
+    MemberRecordingAccepted {
+        protocol: u16,
+        play: conduit_core::ActivePlayId,
+        signature: Vec<u8>,
+    },
     BodyMemberCarrierRetired {
         protocol: u16,
     },

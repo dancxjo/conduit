@@ -53,6 +53,50 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
                 inspection: Box::new(inspection),
             })
             .unwrap_or_else(|code| refused(&code)),
+        #[cfg(target_os = "linux")]
+        Request::MemberRecordingBegin {
+            protocol,
+            session,
+            producer_nonce,
+            ..
+        } if protocol == PROTOCOL => match &mut runtime.host {
+            HostSource::Body { owner, .. } => owner
+                .begin_member_recording(&session, producer_nonce)
+                .map(
+                    |(challenge, signature)| Response::MemberRecordingChallenge {
+                        protocol: PROTOCOL,
+                        challenge: Box::new(challenge),
+                        signature: signature.to_vec(),
+                    },
+                )
+                .unwrap_or_else(|code| refused(&code)),
+            _ => refused("recording requires the live installed Owner"),
+        },
+        #[cfg(target_os = "linux")]
+        Request::MemberRecordingPublish {
+            protocol,
+            session,
+            payload,
+            signature,
+            maximum_millis,
+            ..
+        } if protocol == PROTOCOL => match &mut runtime.host {
+            HostSource::Body { owner, root, .. } => owner
+                .publish_member_recording(
+                    root,
+                    &session,
+                    payload.as_bytes(),
+                    &signature,
+                    maximum_millis,
+                )
+                .map(|(play, signature)| Response::MemberRecordingAccepted {
+                    protocol: PROTOCOL,
+                    play,
+                    signature: signature.to_vec(),
+                })
+                .unwrap_or_else(|code| refused(&code)),
+            _ => refused("recording requires the live installed Owner"),
+        },
         Request::BodyMemberCarrierRetire {
             protocol, session, ..
         } if protocol == PROTOCOL => runtime
