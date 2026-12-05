@@ -1277,6 +1277,13 @@ history. `--conduit-bin` exercises the release CLI for configuration and
 explicit member return. A separate process confirms the original generation
 retired and refuses a different reference.
 
+After pinned-TLS publication and retirement, the proof reopens that exact
+Recorder file through the ordinary selected History Source on a fresh Boot
+of the Recorder's Host. The initialized worker retains the original producer
+Host, Boot, Plan and Play from the checked recording. Selecting a different
+producer Boot refuses initialization. Both attempts preserve the Recorder's
+files byte for byte.
+
 A separate software proof runs the checked sampler Plan through the kernel
 with a simulated pulse provider. It checks the admitted request identity,
 captures simulated Boot time at acquisition, and seals the committed

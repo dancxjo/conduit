@@ -437,6 +437,9 @@ mod tests;
 mod environment_recording_history_tests;
 
 #[cfg(all(test, target_os = "linux"))]
+pub(crate) use environment_recording_history_tests::reopen_committed_recording;
+
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use environment_recording_history_tests::host_fixture as environment_recording_history_host_fixture;
 
 #[cfg(all(test, target_os = "linux"))]

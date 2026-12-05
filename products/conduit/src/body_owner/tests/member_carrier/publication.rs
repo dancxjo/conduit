@@ -356,6 +356,16 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             receipts[0]["play"]["active_play_id"]
         );
         recovery::verify_after_process_restart(&producer.root, &reference, None);
+        crate::durable_host::selected_host_configuration::reopen_committed_recording(
+            &root.join("snapshots"),
+            &reference,
+            context(),
+            StdHostConfig {
+                host_id: owner_peer.host_id.clone(),
+                boot_id: "boot/recording-history-reopened".into(),
+                offer_generation: owner_peer.offer_generation,
+            },
+        );
         std::fs::remove_dir_all(root).unwrap();
         return;
     }
