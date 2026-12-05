@@ -157,6 +157,7 @@ resolver = "2"
 # Keep the hosted installer within its finite executable bound.
 [profile.release.package.conduit]
 opt-level = "s"
+strip = "symbols"
 
 [profile.release.package.conduit-browser-runtime]
 opt-level = "z"
