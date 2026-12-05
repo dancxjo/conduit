@@ -58,7 +58,7 @@ impl Owner {
     pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
         &mut self,
         root: &Path,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
         control: &conduit_std_host::RunControl,
     ) -> Result<FragmentCohortRunTurn, String> {
         use FragmentCohortRunTurn as Turn;

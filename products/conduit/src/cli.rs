@@ -421,7 +421,7 @@ pub(crate) enum BodyCommand {
         /// Explicitly admit one new Todo list under this Body before its first action.
         #[arg(long)]
         todo_new_list: Option<String>,
-        /// Explicit finite selection of one admitted member for the complete retained workset.
+        /// Select one admitted member or an explicit protected TCP cohort for the retained workset.
         #[arg(long)]
         startup_member: Option<PathBuf>,
         /// Authorize the selected speaker to play the retained Startup Chime on this Wake.

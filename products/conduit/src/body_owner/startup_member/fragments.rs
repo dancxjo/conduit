@@ -11,6 +11,7 @@ use conduit_std_host::MemberFragmentPreparationReceipt;
 mod cohort_completion;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
+pub(super) use cohort_run::FragmentCohortRunTurn;
 use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
@@ -20,18 +21,18 @@ enum CommitOutcome {
     AbortUnknown,
 }
 
-pub(super) struct PreparedFragmentMember<'a> {
-    selection: &'a StartupMemberSelection,
+pub(super) struct PreparedFragmentMember {
+    selection: StartupMemberSelection,
     carrier: Box<Carrier>,
     receipt: MemberFragmentPreparationReceipt,
     commit: CommitOutcome,
     release: cohort_completion::ReleaseOutcome,
 }
 
-impl<'a> PreparedFragmentMember<'a> {
+impl PreparedFragmentMember {
     pub(super) fn prepare(
         owner: &Owner,
-        selection: &'a StartupMemberSelection,
+        selection: &StartupMemberSelection,
         carrier: &mut Option<Box<Carrier>>,
         play: &BodyPlayIdentity,
     ) -> Result<Self, String> {
@@ -50,7 +51,7 @@ impl<'a> PreparedFragmentMember<'a> {
                 &selection.member.host_advertisement,
             )?;
         Ok(Self {
-            selection,
+            selection: selection.clone(),
             carrier: carrier.take().expect("prepared carrier was retained"),
             receipt,
             commit: CommitOutcome::Prepared,
@@ -61,16 +62,20 @@ impl<'a> PreparedFragmentMember<'a> {
 
 /// A failed preparation response retains the exact carrier because the
 /// member may already own its prepared fragments.
-pub(super) struct FragmentMemberCohort<'a> {
+pub(super) struct FragmentMemberCohort {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
     run: cohort_run::FragmentRun,
-    prepared: Vec<PreparedFragmentMember<'a>>,
+    prepared: Vec<PreparedFragmentMember>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
-impl FragmentMemberCohort<'_> {
+impl FragmentMemberCohort {
+    pub(super) fn play(&self) -> &BodyPlayIdentity {
+        &self.play
+    }
+
     pub(super) fn preparation_refusal(&self) -> Option<&str> {
         self.unacknowledged
             .as_ref()
@@ -81,11 +86,11 @@ impl FragmentMemberCohort<'_> {
 impl Owner {
     /// Authenticate every selected member before sending any Prepare and
     /// retain partial custody even when a Prepare reply cannot be verified.
-    pub(super) fn prepare_fragment_member_cohort<'a>(
+    pub(super) fn prepare_fragment_member_cohort(
         &self,
-        members: &[&'a StartupMemberSelection],
+        members: &[&StartupMemberSelection],
         maximum_millis: u64,
-    ) -> Result<FragmentMemberCohort<'a>, String> {
+    ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
             .realization()
@@ -164,7 +169,7 @@ impl Owner {
     /// submitting both handshakes, then wait for the two exact acknowledgments.
     pub(super) fn prepare_next_fragment_cohort_cord(
         &self,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
         index: usize,
     ) -> Result<bool, String> {
         use crate::durable_host_control::startup_member::FragmentCordRequest;
@@ -279,7 +284,7 @@ impl Owner {
     pub(super) fn commit_fragment_member_cohort(
         &mut self,
         root: &Path,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
     ) -> Result<(), String> {
         if cohort.abort_started {
             return Err("aborted fragment cohort cannot commit".into());
@@ -293,7 +298,7 @@ impl Owner {
     /// Advance one turn after every original member acknowledged Commit.
     pub(super) fn advance_fragment_cohort_cords(
         &self,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
         let mut ready = true;
@@ -307,7 +312,7 @@ impl Owner {
     /// kernel drain does not establish retained terminal or release custody.
     pub(super) fn drive_fragment_cohort(
         &self,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
@@ -332,7 +337,7 @@ impl Owner {
 
     fn require_committed_fragment_cohort(
         &self,
-        cohort: &FragmentMemberCohort<'_>,
+        cohort: &FragmentMemberCohort,
     ) -> Result<(), String> {
         if cohort.abort_started
             || cohort.unacknowledged.is_some()
@@ -359,7 +364,7 @@ impl Owner {
     /// releases Owner-side carrier custody. Unknown results remain retained.
     pub(super) fn abort_fragment_member_cohort(
         &self,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
     ) -> Result<(), String> {
         let proposal = self
             .session
@@ -402,7 +407,7 @@ impl Owner {
     fn commit_prepared_fragment_members(
         &mut self,
         root: &Path,
-        members: &mut [PreparedFragmentMember<'_>],
+        members: &mut [PreparedFragmentMember],
     ) -> Result<(), String> {
         if self.host.is_playing() {
             return Err("member fragment Commit requires original owner Host custody".into());
@@ -463,7 +468,7 @@ impl Owner {
 }
 
 fn encode_all(
-    members: &[PreparedFragmentMember<'_>],
+    members: &[PreparedFragmentMember],
     biography: &conduit_body::BodyBiographyEvidence,
 ) -> Result<Vec<usize>, String> {
     members

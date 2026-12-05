@@ -14,7 +14,7 @@ impl Owner {
     pub(in crate::durable_host::owner::controller::startup_member) fn finish_fragment_cohort(
         &mut self,
         root: &Path,
-        cohort: &mut FragmentMemberCohort<'_>,
+        cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
         let terminal = cohort
@@ -66,7 +66,7 @@ impl Owner {
 }
 
 fn terminal_receipt(
-    cohort: &FragmentMemberCohort<'_>,
+    cohort: &FragmentMemberCohort,
     terminal: FragmentRunProgress,
 ) -> serde_json::Value {
     let members: Vec<_> = cohort
