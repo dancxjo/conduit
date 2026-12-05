@@ -403,6 +403,16 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
     );
     commit(&mut back);
     let mut scratch = [0; 4096];
+    let unrelated = PublicationContract::prepare(Channel::ProviderFailure).unwrap();
+    let unrelated = value(unrelated.value_type()).canonical_bytes().unwrap();
+    assert_eq!(
+        recording.append_observation_result(1, 137, &unrelated, &mut scratch),
+        Err(
+            conduit_dht11_observation::recording::ObservationRecordingRefusal::Result(
+                c::StructuredInfoRefusal::WrongType,
+            )
+        )
+    );
     let (result, memory) = allocation_probe::observe(|| {
         back.snapshot()
             .unwrap()

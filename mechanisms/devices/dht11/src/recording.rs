@@ -2,9 +2,11 @@
 //! This encoder grants no storage authority, chooses no generation and makes no
 //! durable-acceptance claim. Root must admit and complete publication separately.
 use crate::{ObservationContract, ObservationRefusal, PreparedObservationQuantityForms};
+mod acquisition;
 mod history;
 mod reader;
 mod snapshot;
+pub use acquisition::ObservationRecordingRefusal;
 use alloc::string::String;
 use conduit_core::{ActivePlayId, BootId, HostId, PlanId, StructuredInfoRefusal};
 pub use history::{PreparedRecordingHistory, RecordingHistoryRefusal, RecoveredHistory};

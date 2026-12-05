@@ -118,6 +118,8 @@ pub(super) enum Request {
         protocol: u16,
         token: Vec<u8>,
         encounter: Box<crate::durable_host::MemberEncounter>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recover_recording: bool,
     },
     #[cfg(all(test, feature = "member-return-prototype"))]
     BodyMemberImageReturn {
