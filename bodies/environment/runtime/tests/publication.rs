@@ -384,7 +384,7 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
         access_class: "resource/snapshot@1".into(),
         extent: c::ResourceExtent {
             bytes: extent as u64,
-            items: Some(2),
+            items: Some(1),
         },
         lifetime: c::ResourceLifetime {
             version: c::ResourceVersionIdentity::from_digest([4; 32]),

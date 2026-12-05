@@ -320,6 +320,22 @@ fn run(recording: bool, installed_route: bool) {
                 5000,
             )
             .unwrap();
+        let retained: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.join("body/recording-acceptance.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            retained["accepting_play"],
+            serde_json::json!(committed_play)
+        );
+        assert_eq!(
+            retained["producer_signature"],
+            serde_json::json!(signed.signature().as_slice())
+        );
+        assert_eq!(
+            retained["acceptance_signature"],
+            serde_json::json!(acceptance.to_vec())
+        );
         let verified = signed
             .verify_acceptance(&advertisement, &committed_play, &acceptance)
             .unwrap();

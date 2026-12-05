@@ -4,6 +4,7 @@ use super::*;
 /// The Owner keeps the signed receipt before transport can lose its reply.
 #[derive(serde::Serialize)]
 struct RetainedRecordingAcceptance<'a> {
+    schema: &'static str,
     challenge: &'a conduit_body::CurrentMemberPayloadChallenge,
     accepting_play: &'a conduit_core::ActivePlayId,
     transcript: [u8; 32],
@@ -160,6 +161,7 @@ impl Owner {
         )
         .map_err(|error| format!("recording acceptance transcript: {error:?}"))?;
         let retained = RetainedRecordingAcceptance {
+            schema: "conduit.body/retained-recording-acceptance@1",
             challenge: attributed.challenge(),
             accepting_play: play,
             transcript,
