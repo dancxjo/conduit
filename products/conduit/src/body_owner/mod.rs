@@ -66,6 +66,25 @@ pub(super) fn residence_transition_basis(
 pub(super) fn recover_retained_state(root: &Path) -> Result<(), String> {
     state::recover(root)
 }
+/// Transfer historical receipt custody while the installed Host is stopped.
+#[cfg(target_os = "linux")]
+pub(crate) fn archive_execution(
+    directory: &Path,
+    prefix: usize,
+    expected_index: Option<&str>,
+) -> Result<(), String> {
+    let root = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let _ownership = super::owner_lock::acquire(&root)?;
+    let _body_ownership = super::owner_lock::body(&root)?;
+    emit(&state::retire_execution_prefix(
+        &root,
+        prefix,
+        expected_index,
+    )?)
+}
+
 pub(crate) fn resume_service(
     host: conduit_std_host::StdHost,
     root: &Path,
