@@ -343,28 +343,34 @@ impl SpeechResultToEventStreamHost {
 pub(super) fn prepare_window_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<SpeechWindowToClipHost>> {
+    let selected = |placement: &conduit_core::PlannedGear| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+    };
+    if !fragment.placements.iter().any(selected) {
+        return Vec::new();
+    }
     fragment
         .placements
         .iter()
-        .map(|placement| {
-            (placement.implementation_id.as_str()
-                == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
-                .then(SpeechWindowToClipHost::new)
-        })
+        .map(|placement| selected(placement).then(SpeechWindowToClipHost::new))
         .collect()
 }
 
 pub(super) fn prepare_result_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<SpeechResultToEventStreamHost>> {
+    let selected = |placement: &conduit_core::PlannedGear| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+    };
+    if !fragment.placements.iter().any(selected) {
+        return Vec::new();
+    }
     fragment
         .placements
         .iter()
-        .map(|placement| {
-            (placement.implementation_id.as_str()
-                == conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION)
-                .then(SpeechResultToEventStreamHost::new)
-        })
+        .map(|placement| selected(placement).then(SpeechResultToEventStreamHost::new))
         .collect()
 }
 

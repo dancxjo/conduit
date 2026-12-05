@@ -44,7 +44,9 @@ impl InstalledRemoteFragment {
         let work = self.host_request_view(request)?;
         WorkerTextResult::from_pending(
             host,
-            &self.worker_text_basis,
+            self.worker_text_basis
+                .as_ref()
+                .ok_or("worker text has no admitted presentation basis")?,
             placement,
             request,
             work.input,

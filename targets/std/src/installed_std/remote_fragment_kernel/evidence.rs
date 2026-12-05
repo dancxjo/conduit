@@ -1,7 +1,12 @@
 //! Borrow the authoritative identity and retained Signs without changing the Play.
 use super::InstalledRemoteFragment;
-use conduit_kernel::HostedSignLog;
+use crate::remote_cord_sessions::member::MemberCordRefusal;
+use conduit_kernel::{
+    HostedSignLog, KernelEvent, KernelEventKind, RemoteEndpointId, RemoteLifecycleIdentity,
+    SignQuery,
+};
 use conduit_plan_lowering::lowering::KernelIdentityMap;
+use conduit_plan_lowering::lowering::RemoteCordDirection;
 
 impl InstalledRemoteFragment {
     /// Exact Plan/fragment mapping used by this kernel. This is not a new identity.
@@ -14,5 +19,86 @@ impl InstalledRemoteFragment {
     /// release any kernel ownership. Callers own any descriptive reconstruction.
     pub fn kernel_signs(&self) -> &HostedSignLog {
         self.scheduler.signs()
+    }
+}
+
+/// A cursor into the original kernel's Sign log, plus this offer's queue position.
+pub(crate) struct RemoteIngressDeliveryEvidence {
+    pub(crate) sequence: u64,
+    admitted: KernelEvent,
+    queued_through_offer: u16,
+}
+
+impl InstalledRemoteFragment {
+    pub(crate) fn retain_ingress_delivery_evidence(
+        &self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+    ) -> Result<RemoteIngressDeliveryEvidence, MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, RemoteCordDirection::Ingress)
+            .map_err(MemberCordRefusal::Kernel)?;
+        let signs = self.kernel_signs();
+        let identity = RemoteLifecycleIdentity {
+            endpoint,
+            cord,
+            direction: conduit_kernel::RemoteCordDirection::Ingress,
+            sequence,
+        };
+        let admitted = signs
+            .events()
+            .find(|event| {
+                event.kind == KernelEventKind::RemoteInputAdmitted
+                    && signs.remote_identity(event.sequence) == Some(identity)
+            })
+            .ok_or(MemberCordRefusal::DeliveryEvidence)?;
+        let (queued_through_offer, _) = self
+            .scheduler
+            .cord_usage(cord)
+            .map_err(|_| MemberCordRefusal::DeliveryEvidence)?;
+        if queued_through_offer == 0 {
+            return Err(MemberCordRefusal::DeliveryEvidence);
+        }
+        Ok(RemoteIngressDeliveryEvidence {
+            sequence,
+            admitted,
+            queued_through_offer,
+        })
+    }
+
+    pub(crate) fn ingress_delivery_observed(
+        &self,
+        evidence: &RemoteIngressDeliveryEvidence,
+    ) -> Result<bool, MemberCordRefusal> {
+        let signs = self.kernel_signs();
+        if signs
+            .retention_gap()
+            .is_some_and(|gap| gap.last_sequence > evidence.admitted.sequence)
+        {
+            return Err(MemberCordRefusal::DeliveryEvidence);
+        }
+        let mut remaining = evidence.queued_through_offer;
+        for event in signs
+            .events()
+            .filter(|event| event.sequence > evidence.admitted.sequence)
+        {
+            // A planned local input port has exactly one incoming Cord.
+            if event.node != evidence.admitted.node || event.port != evidence.admitted.port {
+                continue;
+            }
+            match event.kind {
+                KernelEventKind::RemoteInputAdmitted => {
+                    return Err(MemberCordRefusal::DeliveryEvidence)
+                }
+                KernelEventKind::ValueConsumed => {
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return Ok(true);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
     }
 }

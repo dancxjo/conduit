@@ -13,6 +13,13 @@ enum SessionFailureState {
     Failed(u16),
 }
 
+/// Startup frame the original session may send next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionStartupMessage {
+    Hello,
+    Ready,
+}
+
 /// Allocation-stable lifecycle verifier for one exact directional session.
 /// It owns no socket and performs no retry; lines may only submit inbound
 /// and outbound frames in the order admitted here.
@@ -63,9 +70,33 @@ impl SessionMachine {
         &self.binding
     }
 
+    pub fn outbound_startup(&self) -> Option<SessionStartupMessage> {
+        if self.local_failure.is_some()
+            || self.peer_failure.is_some()
+            || self.local_terminal.is_some()
+            || self.peer_terminal.is_some()
+        {
+            return None;
+        }
+        if !self.local_hello {
+            Some(SessionStartupMessage::Hello)
+        } else if self.peer_hello && !self.local_ready {
+            Some(SessionStartupMessage::Ready)
+        } else {
+            None
+        }
+    }
+
+    pub fn startup_completed(&self) -> bool {
+        self.local_ready && self.peer_ready
+    }
+
+    pub fn local_terminal_sent(&self) -> bool {
+        self.local_terminal.is_some()
+    }
+
     pub fn is_active(&self) -> bool {
-        self.local_ready
-            && self.peer_ready
+        self.startup_completed()
             && self.local_failure.is_none()
             && self.peer_failure.is_none()
             && self.local_terminal.is_none()
@@ -74,6 +105,12 @@ impl SessionMachine {
 
     pub fn is_terminal(&self) -> bool {
         self.local_terminal.is_some() && self.peer_terminal.is_some()
+    }
+
+    /// Both endpoints acknowledged normal completion of this exact Cord.
+    pub fn completed_terminal(&self) -> bool {
+        self.local_terminal == Some(SessionTerminalDisposition::Completed)
+            && self.peer_terminal == Some(SessionTerminalDisposition::Completed)
     }
 
     pub fn next_sequence(&self) -> u64 {

@@ -207,7 +207,12 @@ pub use vision_ocr::{
     MAXIMUM_OCR_ITEMS,
 };
 mod remote_host_fragment;
+mod remote_member_preparation;
 pub use remote_host_fragment::{AdmittedRemoteFragment, RemoteBodyTimeStepRefusal};
+pub use remote_member_preparation::{
+    CommittedMemberFragments, FragmentPreparationReceipt, MemberFragmentPreparationReceipt,
+    MemberKernelTurn, PreparedMemberFragments, SelectedMemberTcpConnection,
+};
 #[cfg(test)]
 mod body_chat_tests;
 #[cfg(test)]

@@ -15,6 +15,7 @@ use std::{
 pub(super) enum OwnedRunWorker {
     Notebook(Box<crate::durable_host::owner::NotebookWaitingWorker>),
     General(crate::durable_host::owner::RunWorker),
+    Cohort(Box<crate::durable_host::owner::CohortWorker>),
     Todo(Box<crate::durable_host::owner::TodoWaitingWorker>),
     Thermostat(Box<crate::durable_host::owner::ThermostatWorker>),
 }
@@ -28,6 +29,7 @@ impl OwnedRunWorker {
         match self {
             Self::Notebook(worker) => worker.progress(owner, root).map(|result| result.is_some()),
             Self::General(worker) => worker.progress(owner, root),
+            Self::Cohort(worker) => worker.progress(owner, root),
             Self::Thermostat(worker) => worker.progress(owner, root),
             Self::Todo(worker) => {
                 let committed = worker.progress(owner, root)?;
@@ -40,6 +42,7 @@ impl OwnedRunWorker {
         match self {
             Self::Notebook(worker) => worker.request_lull(),
             Self::General(worker) => worker.request_lull(),
+            Self::Cohort(worker) => worker.request_lull(),
             Self::Thermostat(worker) => worker.request_lull(),
             Self::Todo(worker) => worker.request_lull(),
         }
@@ -222,7 +225,7 @@ impl DurableHostRuntime {
         &mut self,
         maximum_millis: u64,
         todo_new_list: Option<String>,
-        startup_member: Option<crate::durable_host::owner::StartupMemberSelection>,
+        startup_member: Option<crate::durable_host::owner::StartupSelection>,
         renewals: u16,
         authorize_startup_chime: bool,
     ) -> Result<(), String> {
@@ -280,11 +283,15 @@ impl DurableHostRuntime {
             return Err("startup chime authorization requires a general local Body Play".into());
         }
         if let Some(selection) = startup_member {
-            *running = Some(OwnedRunWorker::General(owner.start_member_service_run(
-                root,
-                maximum_millis,
-                selection,
-            )?));
+            use crate::durable_host::owner::StartupSelection;
+            *running = Some(match selection {
+                StartupSelection::Single(selection) => OwnedRunWorker::General(
+                    owner.start_member_service_run(root, maximum_millis, selection)?,
+                ),
+                StartupSelection::Cohort(selection) => OwnedRunWorker::Cohort(Box::new(
+                    owner.start_cohort_service_run(root, maximum_millis, selection)?,
+                )),
+            });
             return Ok(());
         }
         if renewals > 0
@@ -383,7 +390,7 @@ pub(crate) fn start_owned_body(
     authorize_startup_chime: bool,
 ) -> Result<(), String> {
     let startup_member = startup_member
-        .map(crate::durable_host::owner::StartupMemberSelection::read)
+        .map(crate::durable_host::owner::StartupSelection::read)
         .transpose()?
         .map(Box::new);
     let token = token(state_dir)?;

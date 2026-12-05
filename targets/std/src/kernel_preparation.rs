@@ -32,6 +32,7 @@ mod image_bounds;
 mod ledger;
 pub(crate) use ledger::{KernelResourceLedger, KernelResourceReservation};
 mod placement_resources;
+mod remote_reservation_layout;
 
 impl KernelResourceLedger {
     pub(super) fn prepare_and_reserve(
@@ -249,7 +250,7 @@ impl KernelResourceLedger {
 
 #[cfg(test)]
 #[path = "kernel_preparation/image_test_fixture.rs"]
-mod image_test_fixture;
+pub(crate) mod image_test_fixture;
 
 #[cfg(test)]
 #[path = "kernel_partition_reservation_tests.rs"]

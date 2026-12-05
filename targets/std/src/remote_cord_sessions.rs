@@ -1,5 +1,15 @@
 //! Generic exact session preparation for remote Cords in an admitted std fragment.
 
+pub mod member;
+mod member_workspace;
+mod tcp_member;
+pub use member_workspace::{MemberCordEvent, MemberCordWorkspace, MemberCordWorkspaceLayout};
+pub use tcp_member::{
+    CommittedTcpMemberCord, MemberTcpDataTurn, PreparedTcpMemberCord, MEMBER_PROTECTED_TCP_BASE,
+};
+mod owned_layout;
+pub use owned_layout::RemoteCordSessionLayout;
+
 use conduit_core::{PlanFragment, PlannedConnection};
 use conduit_kernel::{CordId, RemoteEndpointId};
 use conduit_plan_lowering::lowering::{
@@ -126,17 +136,9 @@ pub fn activate_in_process(
 
 impl RemoteCordSessions {
     pub fn prepare(fragment: &PlanFragment, lowered: &LoweredPlanFragment) -> Result<Self, String> {
-        if lowered.remote_endpoints.len() > MAXIMUM_REMOTE_ENDPOINTS {
-            return Err("std fragment exceeds the remote Cord endpoint bound".into());
-        }
-        let mut sessions = Vec::with_capacity(lowered.remote_endpoints.len());
+        let layout = Self::owned_layout(fragment, lowered)?;
+        let mut sessions = Vec::with_capacity(layout.endpoints);
         for remote in &lowered.remote_endpoints {
-            if sessions
-                .iter()
-                .any(|session: &RemoteCordSession| session.endpoint == remote.endpoint)
-            {
-                return Err("std fragment repeats a remote endpoint identity".into());
-            }
             sessions.push(prepare_session(fragment, remote)?);
         }
         Ok(Self { sessions })
@@ -171,25 +173,7 @@ fn prepare_session(
     fragment: &PlanFragment,
     remote: &LoweredRemoteEndpoint,
 ) -> Result<RemoteCordSession, String> {
-    let (local_fragment, local_endpoint, role) = match remote.direction {
-        RemoteCordDirection::Egress => (
-            &remote.source_fragment_id,
-            &remote.line.binding.source,
-            SessionRole::Source,
-        ),
-        RemoteCordDirection::Ingress => (
-            &remote.sink_fragment_id,
-            &remote.line.binding.sink,
-            SessionRole::Sink,
-        ),
-    };
-    if local_fragment != &fragment.fragment_id
-        || local_endpoint.host_id != fragment.host_id
-        || local_endpoint.boot_id != fragment.boot_id
-    {
-        return Err("planned remote Cord does not belong to this fragment Host/Boot".into());
-    }
-    let connection = exact_connection(fragment, remote)?;
+    let (connection, role) = session_connection(fragment, remote)?;
     let binding = SessionBinding::from_planned_connection_with_line(
         fragment.plan_id.clone(),
         remote.source_fragment_id.clone(),
@@ -209,19 +193,48 @@ fn prepare_session(
     })
 }
 
+fn session_connection<'a>(
+    fragment: &'a PlanFragment,
+    remote: &LoweredRemoteEndpoint,
+) -> Result<(&'a PlannedConnection, SessionRole), &'static str> {
+    let (local_fragment, local_endpoint, role) = match remote.direction {
+        RemoteCordDirection::Egress => (
+            &remote.source_fragment_id,
+            &remote.line.binding.source,
+            SessionRole::Source,
+        ),
+        RemoteCordDirection::Ingress => (
+            &remote.sink_fragment_id,
+            &remote.line.binding.sink,
+            SessionRole::Sink,
+        ),
+    };
+    if local_fragment != &fragment.fragment_id
+        || local_endpoint.host_id != fragment.host_id
+        || local_endpoint.boot_id != fragment.boot_id
+    {
+        return Err("planned remote Cord does not belong to this fragment Host/Boot");
+    }
+    let connection = exact_connection(fragment, remote)?;
+    if !connection.permits_line(&remote.line) {
+        return Err("lowered remote endpoint Line is outside the sealed Cord");
+    }
+    Ok((connection, role))
+}
+
 fn exact_connection<'a>(
     fragment: &'a PlanFragment,
     remote: &LoweredRemoteEndpoint,
-) -> Result<&'a PlannedConnection, String> {
+) -> Result<&'a PlannedConnection, &'static str> {
     let mut matches = fragment
         .connections
         .iter()
         .filter(|connection| connection.connection_id == remote.connection_id);
     let Some(connection) = matches.next() else {
-        return Err("lowered remote endpoint names no fragment connection".into());
+        return Err("lowered remote endpoint names no fragment connection");
     };
     if matches.next().is_some() {
-        return Err("lowered remote endpoint connection identity is ambiguous".into());
+        return Err("lowered remote endpoint connection identity is ambiguous");
     }
     Ok(connection)
 }

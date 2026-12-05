@@ -2,6 +2,7 @@
 use super::*;
 use conduit_body::*;
 pub(super) mod fixture;
+mod fragments;
 use fixture::*;
 
 #[test]

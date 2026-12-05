@@ -332,14 +332,8 @@ impl SourceSpan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ActivePlayIdentity {
-    pub active_play_id: ActivePlayId,
-    pub plan_id: PlanId,
-    pub host_id: HostId,
-    pub boot_id: BootId,
-    pub play_sequence: u64,
-}
+mod active_play_identity;
+pub use active_play_identity::{active_play_digest, bind_active_play, ActivePlayIdentity};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignIdentity {
@@ -356,50 +350,6 @@ pub struct FaceIdentity {
     pub active_play_id: ActivePlayId,
     pub placement_id: PlacementId,
     pub sequence: u64,
-}
-
-pub fn bind_active_play(
-    plan_id: &PlanId,
-    host_id: &HostId,
-    boot_id: &BootId,
-    play_sequence: u64,
-) -> ActivePlayIdentity {
-    let digest = active_play_digest(
-        plan_id.as_str(),
-        host_id.as_str(),
-        boot_id.as_str(),
-        play_sequence,
-    );
-    ActivePlayIdentity {
-        active_play_id: ActivePlayId::from(hex_digest(&digest)),
-        plan_id: plan_id.clone(),
-        host_id: host_id.clone(),
-        boot_id: boot_id.clone(),
-        play_sequence,
-    }
-}
-
-/// Allocation-independent canonical digest for a boot-scoped active play.
-/// Firmware can format this into fixed storage while hosted callers use
-/// [`bind_active_play`] for the owned identity wrapper.
-pub fn active_play_digest(
-    plan_id: &str,
-    host_id: &str,
-    boot_id: &str,
-    play_sequence: u64,
-) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash_identity_string(&mut hash, "active-play");
-    hash_identity_string(&mut hash, plan_id);
-    hash_identity_string(&mut hash, host_id);
-    hash_identity_string(&mut hash, boot_id);
-    hash.update(play_sequence.to_le_bytes());
-    hash.finalize().into()
-}
-
-fn hash_identity_string(hash: &mut Sha256, value: &str) {
-    hash.update((value.len() as u32).to_le_bytes());
-    hash.update(value.as_bytes());
 }
 
 mod sign_identity;
@@ -943,12 +893,8 @@ fn hash_bytes(bytes: &[u8]) -> String {
 }
 
 fn hex_digest(digest: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = alloc::vec![0; digest.len() * 2];
-    for (byte, pair) in digest.iter().zip(encoded.as_chunks_mut::<2>().0) {
-        pair[0] = DIGITS[(byte >> 4) as usize];
-        pair[1] = DIGITS[(byte & 15) as usize];
-    }
+    active_play_identity::encode_hex(digest, &mut encoded);
     // Every initialized byte comes from the ASCII table above. Keep the safe
     // UTF-8 check while avoiding sixty-four String::push calls per digest.
     String::from_utf8(encoded).expect("hex digits are ASCII")

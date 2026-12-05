@@ -34,6 +34,10 @@ fn execution_identity_chain_keeps_plan_play_sign_and_face_distinct() {
         3,
     );
 
+    assert!(active.has_canonical_id());
+    let mut stale = active.clone();
+    stale.boot_id = "boot/stale".into();
+    assert!(!stale.has_canonical_id());
     assert_eq!(active.plan_id, plan_id);
     assert_eq!(sign.active_play_id, Some(active.active_play_id.clone()));
     assert_eq!(face.active_play_id, active.active_play_id);

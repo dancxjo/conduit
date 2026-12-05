@@ -19,10 +19,18 @@ mod admission;
 mod materialize;
 mod materialize_fragment;
 mod materialize_identity;
+#[cfg(feature = "body-plan-binding")]
+mod prepared_body_layout;
+#[cfg(feature = "body-plan-binding")]
+pub use prepared_body_layout::{
+    lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
+};
 mod owned_layout;
 pub(crate) use materialize::reserved;
 use materialize::{collect_exact, PlacementNodes};
-pub use owned_layout::{fragment_lowering_layout, FragmentLoweringLayout};
+pub use owned_layout::{
+    fragment_lowering_layout, remote_fragment_lowering_layout, FragmentLoweringLayout,
+};
 mod fore_value;
 pub use fore_value::{ForeValueRefusal, LoweredForePort};
 mod fusion;
@@ -756,15 +764,15 @@ fn admitted_maximum_value_bytes(semantic_bound: Option<u32>, byte_capacity: u32)
     semantic_bound.unwrap_or(byte_capacity).min(byte_capacity)
 }
 
-fn fragment_id_for_host(
-    fragment: &PlanFragment,
+fn fragment_id_for_host<'a>(
+    fragment: &'a PlanFragment,
     host_id: &HostId,
-) -> Result<FragmentId, LoweringError> {
+) -> Result<&'a FragmentId, LoweringError> {
     fragment
         .plan_fragments
         .iter()
         .find(|commitment| &commitment.host_id == host_id)
-        .map(|commitment| commitment.fragment_id.clone())
+        .map(|commitment| &commitment.fragment_id)
         .ok_or(LoweringError::InvalidFragment)
 }
 

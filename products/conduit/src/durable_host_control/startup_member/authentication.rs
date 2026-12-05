@@ -9,8 +9,7 @@ impl DurableHostRuntime {
     ) -> Result<Reply, String> {
         let now = crate::durable_host::current_time_millis()?;
         let expired = self.startup_member.as_ref().is_some_and(|run| {
-            run.prepared.is_none()
-                && run.scope.is_none()
+            !run.has_preparation()
                 && match &run.authentication {
                     Authentication::Failed => true,
                     Authentication::Pending { challenge, .. }
@@ -83,12 +82,16 @@ impl DurableHostRuntime {
             session: *session,
             scope: None,
             prepared: None,
+            fragments: None,
+            active_fragments: None,
             control: Default::default(),
             cancellation_request: Some(conduit_std_host::RunControlRequestId::new(
                 "member/startup-cancel",
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
+            #[cfg(unix)]
+            armed_tcp: None,
             authentication: Authentication::Pending {
                 challenge,
                 member_signature,

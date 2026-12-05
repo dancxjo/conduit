@@ -66,11 +66,15 @@ impl InstalledRemoteFragment {
                 }
                 model_host::ModelHostCompletion::Cancelled
             } else {
+                let play = self
+                    .provider_play_id
+                    .as_ref()
+                    .ok_or("remote model request has no prepared Play identity")?;
                 let completion = model_host::execute(
                     contract,
                     placement,
                     input,
-                    (self.vision_active_play_id.as_str(), request.request),
+                    (play.as_str(), request.request),
                     local_model.as_mut().map(|adapter| {
                         &mut **adapter
                             as &mut (dyn crate::hosted_local_model::HostedLocalModelAdapter

@@ -1,6 +1,7 @@
 //! Borrowed requested-allocation accounting for the common local materializer.
 //! This is storage shape, not Plan verification or allocator confinement.
 use super::*;
+use conduit_core::PlannedConnection;
 use core::mem::size_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,22 @@ impl Bytes {
 pub fn fragment_lowering_layout(
     fragment: &PlanFragment,
 ) -> Result<FragmentLoweringLayout, LoweringError> {
+    owned_layout(fragment, false)
+}
+
+/// Account for lowering ordinary remote Cords and their sealed Line candidates.
+/// The returned footprint covers the lowered fragment, with transport and
+/// scheduler backing accounted separately by the installing Host.
+pub fn remote_fragment_lowering_layout(
+    fragment: &PlanFragment,
+) -> Result<FragmentLoweringLayout, LoweringError> {
+    owned_layout(fragment, true)
+}
+
+fn owned_layout(
+    fragment: &PlanFragment,
+    allow_remote: bool,
+) -> Result<FragmentLoweringLayout, LoweringError> {
     if fragment.states.iter().any(|state| state.retained.is_some())
         || !fragment.shared_pools.is_empty()
         || !fragment.execution_fusions.is_empty()
@@ -52,21 +69,26 @@ pub fn fragment_lowering_layout(
         })
         || fragment.connections.iter().any(|c| {
             c.resource.as_ref().is_some_and(|resource| {
-                resource.contract.mobility != conduit_core::ResourcePortMobility::HostLocal
+                allow_remote
+                    || resource.contract.mobility != conduit_core::ResourcePortMobility::HostLocal
                     || resource.source_binding.protected.is_some()
                     || resource.source_binding.compute.is_some()
                     || resource.source_binding.content.is_some()
-            }) || c.selected_line.is_some()
-                || !c.admitted_lines.is_empty()
-                || !fragment
-                    .placements
-                    .iter()
-                    .any(|p| p.placement_id == c.source_placement_id)
-                || !fragment
-                    .placements
-                    .iter()
-                    .any(|p| p.placement_id == c.sink_placement_id)
+            })
         })
+        || !allow_remote
+            && fragment.connections.iter().any(|c| {
+                c.selected_line.is_some()
+                    || !c.admitted_lines.is_empty()
+                    || !fragment
+                        .placements
+                        .iter()
+                        .any(|p| p.placement_id == c.source_placement_id)
+                    || !fragment
+                        .placements
+                        .iter()
+                        .any(|p| p.placement_id == c.sink_placement_id)
+            })
         || fragment.fore_ports.iter().any(|f| {
             f.value_contract
                 .as_ref()
@@ -104,7 +126,7 @@ pub fn fragment_lowering_layout(
     bytes.table::<LoweredCord>(c)?;
     bytes.table::<(CordId, ConnectionId)>(c)?;
     // These exact-capacity vectors are retained even for a zero-length local table.
-    bytes.table::<LoweredRemoteEndpoint>(fragment.connections.len())?;
+    bytes.table::<LoweredRemoteEndpoint>(super::remote::candidate_capacity(fragment)?)?;
     bytes.table::<LoweredResourceCord>(fragment.connections.len())?;
     bytes.table::<(NodeId, ResourceId, ConnectionId)>(
         fragment
@@ -174,10 +196,32 @@ pub fn fragment_lowering_layout(
     }
     let mut slots = 0u16;
     let mut values = 0u32;
+    let mut sources = 0usize;
     for connection in &fragment.connections {
         bytes.add(connection.connection_id.as_str().len())?;
         bytes.add(connection.connection_id.as_str().len())?;
         refusal = refusal.max(connection.connection_id.as_str().len());
+        let source = fragment
+            .placements
+            .iter()
+            .any(|placement| placement.placement_id == connection.source_placement_id);
+        let sink = fragment
+            .placements
+            .iter()
+            .any(|placement| placement.placement_id == connection.sink_placement_id);
+        sources += usize::from(source);
+        if allow_remote {
+            if source == sink {
+                if !source
+                    || connection.selected_line.is_some()
+                    || !connection.admitted_lines.is_empty()
+                {
+                    return Err(LoweringError::UnsupportedOwnedLayout);
+                }
+            } else {
+                remote_connection_bytes(&mut bytes, fragment, connection, source)?;
+            }
+        }
         if let Some(resource) = &connection.resource {
             // Local resource Cords retain their own descriptive contract and
             // plain binding. The bearer remains in the Host capability table.
@@ -197,9 +241,7 @@ pub fn fragment_lowering_layout(
             .checked_add(connection.byte_capacity)
             .ok_or(LoweringError::CapacityOverflow)?;
     }
-    let targets = fragment
-        .connections
-        .len()
+    let targets = sources
         .checked_add(
             fragment
                 .fore_ports
@@ -230,7 +272,7 @@ pub fn fragment_lowering_layout(
         // Materialization clones this once into LoweredForePort. Its identity
         // map retains only Fore IDs/kinds, not a second Line or endpoint clone.
         if let Some(line) = &fore.selected_line {
-            selected_fore_line_bytes(&mut bytes, line)?;
+            line_bytes(&mut bytes, line)?;
         }
         refusal = refusal.max(fore.front_port_id.as_str().len());
         slots = slots
@@ -261,7 +303,47 @@ pub fn fragment_lowering_layout(
     })
 }
 
-fn selected_fore_line_bytes(bytes: &mut Bytes, line: &AdmittedLine) -> Result<(), LoweringError> {
+fn remote_connection_bytes(
+    bytes: &mut Bytes,
+    fragment: &PlanFragment,
+    connection: &PlannedConnection,
+    source: bool,
+) -> Result<(), LoweringError> {
+    let candidates = &connection.admitted_lines;
+    if candidates.is_empty() || connection.selected_line.as_ref() != candidates.first() {
+        return Err(LoweringError::UnsupportedOwnedLayout);
+    }
+    bytes.table::<(RemoteEndpointId, ConnectionId)>(candidates.len())?;
+    for candidate in candidates {
+        let binding = &candidate.binding;
+        let (local, peer) = if source {
+            (&binding.source, &binding.sink)
+        } else {
+            (&binding.sink, &binding.source)
+        };
+        if binding.base.as_str() == conduit_core::LOCAL_BASE_IMPLEMENTATION_ID
+            || local.host_id != fragment.host_id
+            || local.boot_id != fragment.boot_id
+        {
+            return Err(LoweringError::UnsupportedOwnedLayout);
+        }
+        let peer_fragment = super::fragment_id_for_host(fragment, &peer.host_id)?;
+        bytes.add(connection.connection_id.as_str().len())?; // endpoint
+        bytes.add(connection.connection_id.as_str().len())?; // identity map
+        bytes.add(fragment.fragment_id.as_str().len())?;
+        bytes.add(peer_fragment.as_str().len())?;
+        bytes.add(connection.value_kind.as_str().len())?;
+        for endpoint in [local, peer] {
+            bytes.add(endpoint.host_id.as_str().len())?;
+            bytes.add(endpoint.boot_id.as_str().len())?;
+            bytes.add(endpoint.endpoint_id.as_str().len())?;
+        }
+        line_bytes(bytes, candidate)?;
+    }
+    Ok(())
+}
+
+fn line_bytes(bytes: &mut Bytes, line: &AdmittedLine) -> Result<(), LoweringError> {
     let binding = &line.binding;
     for value in [
         line.line_id.as_str(),

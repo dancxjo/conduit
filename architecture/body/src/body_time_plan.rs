@@ -4,7 +4,7 @@ use conduit_core::{
     PlanId,
 };
 
-use crate::{BodyPlan, BodyPlanError};
+use crate::{BodyPlan, BodyPlanError, PreparedBodyFragment};
 
 pub const MAX_BODY_TIME_HOSTS: usize = 64;
 
@@ -30,6 +30,21 @@ pub struct BodyHostTimeAdmission {
 pub struct BodyPlanTimeAdmission {
     plan_id: PlanId,
     hosts: Vec<BodyHostTimeAdmission>,
+}
+
+pub struct BodyFragmentTimeAdmission<'a> {
+    scope: PreparedBodyFragment<'a>,
+    host: BodyHostTimeAdmission,
+}
+
+impl<'a> BodyFragmentTimeAdmission<'a> {
+    pub fn scope(&self) -> PreparedBodyFragment<'a> {
+        self.scope
+    }
+
+    pub fn host(&self) -> &BodyHostTimeAdmission {
+        &self.host
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,27 +112,7 @@ impl BodyPlan {
             }) {
                 return Err(BodyPlanTimeRefusal::DuplicateHost(host_id, boot_id));
             }
-            let quality = requirement.assess_with_execution_bounds(
-                input.correlation,
-                input.sample,
-                input.transport_uncertainty,
-                input.scheduler_uncertainty,
-            );
-            if !matches!(quality, BodyTimeQuality::Ready { .. }) {
-                return Err(BodyPlanTimeRefusal::Quality(
-                    host_id,
-                    boot_id,
-                    Box::new(quality),
-                ));
-            }
-            hosts.push(BodyHostTimeAdmission {
-                host_id,
-                boot_id,
-                correlation: input.correlation.clone(),
-                quality,
-                transport_uncertainty: input.transport_uncertainty,
-                scheduler_uncertainty: input.scheduler_uncertainty,
-            });
+            hosts.push(admit_host_clock(requirement, *input)?);
         }
         for (host_id, boot_id) in expected {
             if !hosts
@@ -135,6 +130,61 @@ impl BodyPlan {
             hosts,
         })
     }
+}
+
+impl<'a> PreparedBodyFragment<'a> {
+    /// Admit clock evidence for this independently verified fragment's Host and Boot.
+    /// This checks local readiness without claiming coverage of other participants.
+    pub fn admit_local_body_time(
+        self,
+        evidence: BodyHostClockEvidence<'_>,
+    ) -> Result<BodyFragmentTimeAdmission<'a>, BodyPlanTimeRefusal> {
+        let requirement = self
+            .plan()
+            .body_time_requirement
+            .as_ref()
+            .ok_or(BodyPlanTimeRefusal::NotRequired)?;
+        let clock = evidence.sample.clock();
+        let fragment = self.fragment();
+        if clock.host_id() != &fragment.host_id || clock.boot_id() != &fragment.boot_id {
+            return Err(BodyPlanTimeRefusal::UnknownHost(
+                clock.host_id().clone(),
+                clock.boot_id().clone(),
+            ));
+        }
+        Ok(BodyFragmentTimeAdmission {
+            scope: self,
+            host: admit_host_clock(requirement, evidence)?,
+        })
+    }
+}
+
+fn admit_host_clock(
+    requirement: &conduit_core::BodyTimeRequirement,
+    evidence: BodyHostClockEvidence<'_>,
+) -> Result<BodyHostTimeAdmission, BodyPlanTimeRefusal> {
+    let clock = evidence.sample.clock();
+    let quality = requirement.assess_with_execution_bounds(
+        evidence.correlation,
+        evidence.sample,
+        evidence.transport_uncertainty,
+        evidence.scheduler_uncertainty,
+    );
+    if !matches!(quality, BodyTimeQuality::Ready { .. }) {
+        return Err(BodyPlanTimeRefusal::Quality(
+            clock.host_id().clone(),
+            clock.boot_id().clone(),
+            Box::new(quality),
+        ));
+    }
+    Ok(BodyHostTimeAdmission {
+        host_id: clock.host_id().clone(),
+        boot_id: clock.boot_id().clone(),
+        correlation: evidence.correlation.clone(),
+        quality,
+        transport_uncertainty: evidence.transport_uncertainty,
+        scheduler_uncertainty: evidence.scheduler_uncertainty,
+    })
 }
 
 impl BodyPlanTimeAdmission {

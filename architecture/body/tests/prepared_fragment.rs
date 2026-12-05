@@ -47,6 +47,48 @@ fn fixture(mask: Option<&Plan>) -> (Wake, BodyPlan, BodyPlayIdentity) {
 }
 
 #[test]
+fn current_hosts_cover_disjoint_assignments_and_refuse_stale_or_ambiguous_sets() {
+    let mask = support::plan("mask", "host/local");
+    let (wake, plan, play) = fixture(Some(&mask));
+    let advertisement = |host: &str| HostAdvertisement {
+        declared_name: None,
+        protocol_version: PROTOCOL_VERSION,
+        host_id: host.into(),
+        boot_id: format!("{host}-boot").into(),
+        offer_generation: OfferGeneration(7),
+        profile: "test/hosted@1".into(),
+        bases: vec![],
+        resources: vec![],
+        capabilities: vec![],
+        planner_capabilities: vec![],
+    };
+    let prepare = |host: &HostAdvertisement| {
+        PreparedBodyFragment::prepare_for_host(&wake, &plan, &play, host)
+    };
+    let local = advertisement("host/local");
+    let remote = advertisement("host/remote");
+    let local_scope = prepare(&local).unwrap();
+    let remote_scope = prepare(&remote).unwrap();
+    assert_eq!(local_scope.body_fragment_count(), 4);
+    assert_eq!(local_scope.local_fragments().count(), 3);
+    assert_eq!(remote_scope.local_fragments().count(), 1);
+    assert!(local_scope
+        .local_fragments()
+        .any(|fragment| { fragment.unwrap().plot_plan().plan_id == mask.plan_id }));
+    assert!(prepare(&advertisement("host/absent")).is_err());
+    let mut stale = remote.clone();
+    stale.boot_id = "another-boot".into();
+    assert!(prepare(&stale).is_err());
+    stale = remote;
+    stale.offer_generation.0 += 1;
+    assert!(prepare(&stale).is_err());
+
+    let duplicate = support::plan("first", "host/local");
+    let (wake, plan, play) = fixture(Some(&duplicate));
+    assert!(PreparedBodyFragment::prepare_for_host(&wake, &plan, &play, &local).is_err());
+}
+
+#[test]
 fn complete_local_set_includes_masks_and_borrows_original_plan_without_allocations() {
     let mask = support::plan("mask", "host/local");
     let (wake, plan, play) = fixture(Some(&mask));

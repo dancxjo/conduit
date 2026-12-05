@@ -17,7 +17,7 @@ pub(super) fn lower(
             .checked_add(fragment.fore_ports.len())
             .ok_or(LoweringError::CapacityOverflow)?,
     )?;
-    let mut remote_endpoints = reserved(fragment.connections.len())?;
+    let mut remote_endpoints = reserved(super::remote::candidate_capacity(fragment)?)?;
     let mut value_slots = 0u16;
     let mut value_bytes = 0u32;
     let mut resource_cords = reserved(fragment.connections.len())?;

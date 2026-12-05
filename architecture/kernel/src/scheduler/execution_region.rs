@@ -108,15 +108,7 @@ where
             if let Some(node) = self.emit_quiescence_transitions()? {
                 return Ok(SchedulerStatus::Progress { node });
             }
-            return if self.all_nodes_completed()
-                && self.cords[..self.active_cords]
-                    .iter()
-                    .all(|cord| cord.len == 0)
-            {
-                self.drained_status()
-            } else {
-                Ok(SchedulerStatus::Idle)
-            };
+            return Ok(self.observed_drain()?.unwrap_or(SchedulerStatus::Idle));
         };
         let mut last_executed = None;
         // Each selected region advances at most its admitted finite chain.
@@ -157,17 +149,27 @@ where
             node = next;
             self.cursor = (node + 1) % self.active_nodes;
         }
+        Ok(match self.observed_drain()? {
+            Some(status) => status,
+            None => SchedulerStatus::Progress {
+                node: NodeId(as_u16(node)?),
+            },
+        })
+    }
+
+    /// Observe structural drain without advancing a kernel step.
+    pub fn observed_drain(&self) -> Result<Option<SchedulerStatus>, SchedulerError> {
+        if self.cancelled {
+            return Ok(None);
+        }
         if self.all_nodes_completed()
             && self.cords[..self.active_cords]
                 .iter()
                 .all(|cord| cord.len == 0)
         {
-            self.drained_status()
-        } else {
-            Ok(SchedulerStatus::Progress {
-                node: NodeId(as_u16(node)?),
-            })
+            return self.drained_status().map(Some);
         }
+        Ok(None)
     }
 
     fn all_nodes_completed(&self) -> bool {

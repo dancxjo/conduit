@@ -1,7 +1,7 @@
 use super::{sign, BodyLifecycleRealization, BodyLifecycleSession, BodyLifecycleSessionError};
 use crate::{BodyMaskTopology, BodyPlan, BodyPlotPlan, BodyState};
 use alloc::vec::Vec;
-use conduit_core::{BootId, HostId};
+use conduit_core::{BodyTimeRequirement, BootId, HostId};
 
 impl BodyLifecycleSession {
     /// Seal the complete workset before publishing a Wake. The host still
@@ -21,6 +21,28 @@ impl BodyLifecycleSession {
         &mut self,
         plots: Vec<BodyPlotPlan>,
         masks: Vec<BodyMaskTopology>,
+        host: &HostId,
+        boot: &BootId,
+    ) -> Result<&BodyLifecycleRealization, BodyLifecycleSessionError> {
+        self.propose_with_requirements(plots, masks, None, host, boot)
+    }
+
+    /// Qualify the exact workset before publishing its Wake.
+    pub fn propose_with_body_time(
+        &mut self,
+        plots: Vec<BodyPlotPlan>,
+        requirement: BodyTimeRequirement,
+        host: &HostId,
+        boot: &BootId,
+    ) -> Result<&BodyLifecycleRealization, BodyLifecycleSessionError> {
+        self.propose_with_requirements(plots, Vec::new(), Some(requirement), host, boot)
+    }
+
+    fn propose_with_requirements(
+        &mut self,
+        plots: Vec<BodyPlotPlan>,
+        masks: Vec<BodyMaskTopology>,
+        body_time: Option<BodyTimeRequirement>,
         host: &HostId,
         boot: &BootId,
     ) -> Result<&BodyLifecycleRealization, BodyLifecycleSessionError> {
@@ -47,7 +69,7 @@ impl BodyLifecycleSession {
             .body
             .wake(sequence, sign(host, boot, sequence))
             .map_err(BodyLifecycleSessionError::Lifecycle)?;
-        let plan = BodyPlan::seal_with_masks(&wake, plots, masks)
+        let plan = BodyPlan::seal_with_requirements(&wake, plots, masks, body_time)
             .map_err(BodyLifecycleSessionError::Plan)?;
         next.evidence
             .append_wake(body, wake.clone(), sequence)

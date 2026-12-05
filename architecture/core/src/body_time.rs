@@ -61,6 +61,14 @@ pub struct BodyTimeEstimate {
     pub provenance: ClockProvenance,
 }
 
+/// Numeric projection with no owned clock or provenance strings.
+pub(crate) struct BodyClockProjection {
+    pub(crate) center_ticks: u64,
+    pub(crate) earliest_ticks: u64,
+    pub(crate) latest_ticks: u64,
+    age: u64,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum BodyTimeRelation {
     Before,
@@ -315,6 +323,38 @@ impl BodyClockCorrelation {
         self.local_anchor.clock()
     }
 
+    /// Requested String backing of an owned clone, excluding inline fields.
+    pub fn clone_backing_bytes(&self) -> Option<usize> {
+        let clock = self.local_clock();
+        let reserve = self
+            .body_basis
+            .len()
+            .checked_add(clock.host_id().as_str().len())?
+            .checked_add(clock.boot_id().as_str().len())?
+            .checked_add(clock.basis_id().len())?;
+        match &self.provenance {
+            ClockProvenance::Peer {
+                host_id,
+                boot_id,
+                admission_reference,
+                policy_id,
+                ..
+            } => reserve
+                .checked_add(host_id.as_str().len())?
+                .checked_add(boot_id.as_str().len())?
+                .checked_add(admission_reference.len())?
+                .checked_add(policy_id.len()),
+            ClockProvenance::External {
+                provider_id,
+                admission_reference,
+                policy_id,
+            } => reserve
+                .checked_add(provider_id.len())?
+                .checked_add(admission_reference.len())?
+                .checked_add(policy_id.len()),
+        }
+    }
+
     pub fn body_basis(&self) -> &str {
         &self.body_basis
     }
@@ -356,21 +396,30 @@ impl BodyClockCorrelation {
         sample: &MonotonicInstant,
         enforce_horizon: bool,
     ) -> Result<BodyTimeEstimate, BodyTimeRefusal> {
+        let projection = self.project_ticks(sample.clock(), sample.ticks(), enforce_horizon)?;
+        self.own_projection(sample.clock(), sample.ticks(), projection)
+    }
+
+    pub(crate) fn project_ticks(
+        &self,
+        clock: &crate::MonotonicClockIdentity,
+        ticks: u64,
+        enforce_horizon: bool,
+    ) -> Result<BodyClockProjection, BodyTimeRefusal> {
         self.validate()?;
-        sample
+        clock
             .validate()
             .map_err(|_| BodyTimeRefusal::DifferentClock)?;
-        if sample.clock() != self.local_anchor.clock() {
+        if clock != self.local_anchor.clock() {
             return Err(BodyTimeRefusal::DifferentClock);
         }
-        let age = sample
-            .ticks()
+        let age = ticks
             .checked_sub(self.local_anchor.ticks())
             .ok_or(BodyTimeRefusal::Stale)?;
         if enforce_horizon && age > self.maximum_age_ticks {
             return Err(BodyTimeRefusal::Stale);
         }
-        let local_quantum = u128::from(nanoseconds_per_tick(sample.clock().scale()));
+        let local_quantum = u128::from(nanoseconds_per_tick(clock.scale()));
         let body_quantum = u128::from(nanoseconds_per_tick(self.body_scale));
         let denominator = body_quantum * 1_000_000;
         let rate = u128::try_from(1_000_000_i64 + i64::from(self.rate_parts_per_million))
@@ -384,8 +433,8 @@ impl BodyClockCorrelation {
         let drift =
             (u128::from(age) * local_quantum * u128::from(self.rate_error_parts_per_million))
                 .div_ceil(denominator);
-        let local_error = u128::from(sample.clock().uncertainty_ticks())
-            + u128::from(sample.clock().resolution_ticks());
+        let local_error =
+            u128::from(clock.uncertainty_ticks()) + u128::from(clock.resolution_ticks());
         let uncertainty = u128::from(self.anchor_uncertainty_ticks)
             + (local_error * local_quantum).div_ceil(body_quantum)
             + 1
@@ -397,15 +446,30 @@ impl BodyClockCorrelation {
         let latest_ticks = center_ticks
             .checked_add(uncertainty)
             .ok_or(BodyTimeRefusal::Overflow)?;
-        Ok(BodyTimeEstimate {
-            body_basis: self.body_basis.clone(),
-            generation: self.generation,
+        Ok(BodyClockProjection {
             center_ticks,
             earliest_ticks,
             latest_ticks,
+            age,
+        })
+    }
+
+    pub(crate) fn own_projection(
+        &self,
+        clock: &crate::MonotonicClockIdentity,
+        ticks: u64,
+        projection: BodyClockProjection,
+    ) -> Result<BodyTimeEstimate, BodyTimeRefusal> {
+        Ok(BodyTimeEstimate {
+            body_basis: self.body_basis.clone(),
+            generation: self.generation,
+            center_ticks: projection.center_ticks,
+            earliest_ticks: projection.earliest_ticks,
+            latest_ticks: projection.latest_ticks,
             scale: self.body_scale,
-            local_sample: sample.clone(),
-            correlation_age_ticks: age,
+            local_sample: MonotonicInstant::new(ticks, clock.clone())
+                .map_err(|_| BodyTimeRefusal::DifferentClock)?,
+            correlation_age_ticks: projection.age,
             provenance: self.provenance.clone(),
         })
     }
