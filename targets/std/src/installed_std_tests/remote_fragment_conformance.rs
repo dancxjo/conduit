@@ -683,13 +683,13 @@ fn run_body_time_qualified_tick() {
     use crate::remote_cord_sessions::MemberCordEvent;
     use conduit_wire::SessionMessage;
     let probe = crate::allocation_probe::begin();
-    let (session, sequence, payload) = source_runtime
+    let offer = source_runtime
         .borrow_egress_frame(source_endpoint)
         .unwrap()
         .unwrap();
-    assert_eq!(session.endpoint, source_endpoint);
-    assert_eq!(sequence, transfer.sequence);
-    assert_eq!(payload, transfer.bytes);
+    assert_eq!(offer.session.endpoint, source_endpoint);
+    assert_eq!(offer.sequence, transfer.sequence);
+    assert_eq!(offer.payload, transfer.bytes);
     assert_eq!(probe.finish(), 0);
     assert_eq!(
         sink_runtime

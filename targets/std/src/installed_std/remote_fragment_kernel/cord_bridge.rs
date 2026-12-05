@@ -2,11 +2,17 @@
 use super::*;
 use crate::remote_cord_sessions::{MemberCordEvent, RemoteCordSession};
 
+pub(crate) struct BorrowedCordOffer<'a> {
+    pub(crate) session: &'a mut RemoteCordSession,
+    pub(crate) sequence: u64,
+    pub(crate) payload: &'a [u8],
+}
+
 impl InstalledRemoteFragment {
     pub(crate) fn borrow_egress_frame(
         &mut self,
         endpoint: RemoteEndpointId,
-    ) -> Result<Option<(&mut RemoteCordSession, u64, &[u8])>, String> {
+    ) -> Result<Option<BorrowedCordOffer<'_>>, String> {
         let Some((_, offer)) = self.egress_offer(endpoint)? else {
             return Ok(None);
         };
@@ -18,7 +24,11 @@ impl InstalledRemoteFragment {
             .sessions
             .get_mut(endpoint)
             .ok_or("protected kernel session is absent")?;
-        Ok(Some((session, offer.sequence, payload)))
+        Ok(Some(BorrowedCordOffer {
+            session,
+            sequence: offer.sequence,
+            payload,
+        }))
     }
 
     pub(crate) fn apply_member_cord_frame(

@@ -170,7 +170,7 @@ impl ProtectedMemberCord {
         {
             return Err(MemberCordRefusal::Preparation);
         }
-        let Some((session, sequence, payload)) = local
+        let Some(offer) = local
             .runtime_mut()
             .borrow_egress_frame(self.endpoint())
             .map_err(MemberCordRefusal::Kernel)?
@@ -178,8 +178,11 @@ impl ProtectedMemberCord {
             return Ok(false);
         };
         let length = self.send_on(
-            session,
-            Some(SessionMessage::Offered { sequence, payload }),
+            offer.session,
+            Some(SessionMessage::Offered {
+                sequence: offer.sequence,
+                payload: offer.payload,
+            }),
             &mut workspace.plaintext,
             &mut workspace.frame,
         )?;
