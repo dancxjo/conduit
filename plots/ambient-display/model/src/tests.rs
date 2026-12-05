@@ -14,6 +14,16 @@ fn bundled_observation_reuses_both_exact_domain_contracts() {
         _ => panic!("Home field"),
     });
     let encoded = observation.canonical_bytes().unwrap();
+    let clock_bytes = current.canonical_bytes().unwrap();
+    let photo_bytes = picture.canonical_bytes().unwrap();
+    let canonical = conduit_plot::rust_binding::semantic_core::validate_canonical_structured_value;
+    let clock = canonical(&clock_bytes).unwrap();
+    let photo = canonical(&photo_bytes).unwrap();
+    let types = crate::prepare_ambient_display_types().unwrap();
+    let mut composer = crate::PreparedAmbientHomeComposition::prepare(&types).unwrap();
+    assert_eq!(composer.compose(clock, photo).unwrap(), encoded);
+    assert!(composer.compose(photo, clock).is_err());
+    assert_eq!(composer.compose(clock, photo).unwrap(), encoded);
     assert!(
         encoded.len() <= crate::AMBIENT_HOME_MAXIMUM_BYTES as usize,
         "Home observation is {} bytes, beyond its admitted Fore",
@@ -292,3 +302,5 @@ fn home_projection_envelope_covers_all_availability_combinations() {
         }
     }
 }
+
+mod linear_inspection;

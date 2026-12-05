@@ -64,14 +64,36 @@ test("a browser-normalized document refuses instead of inventing a second repres
   assert.equal(area.readOnly,true); assert.equal(area.value,""); editor.close();
 });
 
-test("window focus loss rejects pending editing and prevents a late edit from reviving the Play", async () => {
-  const {editor,area,controller,event,window}=fixture();
-  const next=editor.next({revision:"0",text:"kept"},controller.signal);
-  event("compositionstart"); area.value="provisional";
+test("window focus withdraws provisional editing and accepts only a fresh edit on the pending revision", async () => {
+  const { editor, area, controller, event, window } = fixture();
+  const next = editor.next({ revision: "3", text: "kept" }, controller.signal);
+  event("compositionstart");
+  area.value = "provisional";
   window.dispatchEvent(new Event("blur"));
-  await assert.rejects(next,error => error.code === "FocusLost");
-  assert.equal(area.value,"kept"); assert.equal(area.readOnly,true);
-  event("compositionend"); event("input");
-  await assert.rejects(editor.next({revision:"0",text:"kept"},controller.signal),error => error.code === "FocusLost");
+  assert.equal(area.value, "kept");
+  assert.equal(area.readOnly, true);
+  area.value = "late";
+  event("input");
+  assert.equal(area.value, "kept");
+  window.dispatchEvent(new Event("focus"));
+  event("compositionend");
+  area.value = "stale composition";
+  event("input", { inputType: "insertCompositionText" });
+  assert.equal(area.value, "kept");
+  event("beforeinput", { inputType: "insertText" });
+  area.value = "kept!";
+  event("input");
+  assert.deepEqual(decode(await next), { revision: 3n, start: 4, end: 4, text: "!" });
+  editor.close();
+});
+
+test("a retired editor request cannot regain authority on focus", async () => {
+  const { editor, area, controller, window } = fixture();
+  const pending = editor.next({ revision: "3", text: "kept" }, controller.signal);
+  window.dispatchEvent(new Event("blur"));
+  controller.abort();
+  await assert.rejects(pending, /cancelled/);
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(area.readOnly, true);
   editor.close();
 });

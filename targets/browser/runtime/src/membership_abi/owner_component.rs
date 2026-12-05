@@ -51,6 +51,7 @@ pub(crate) fn current_advertisement(
             return Err("browser component profile belongs to another Host incarnation".into());
         }
         let mut advertisement = crate::installed_browser::membership_advertisement(host, boot);
+        super::ambient_home::apply_selection(&mut advertisement, false);
         advertisement
             .capabilities
             .retain(|offer| offer.kind_id.as_str() != conduit_face::COMPONENT_MASK_KIND);

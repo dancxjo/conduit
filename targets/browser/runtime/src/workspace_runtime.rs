@@ -15,6 +15,8 @@ mod browser_spore;
 mod requests;
 pub(crate) mod stem_provision;
 use requests::Request;
+#[path = "workspace_home_planning.rs"]
+pub(crate) mod home_planning;
 #[path = "workspace_patchbay_planning.rs"]
 pub(crate) mod patchbay_planning;
 #[path = "workspace_workset.rs"]
@@ -540,9 +542,9 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
                         browser_audio: browser_audio_authority,
                     },
                 )?;
-                let masks = HOST_OFFERS.with(|offers| patchbay_planning::masks(
-                    &plots, offers.borrow().hosts(), &host_id, &boot_id,
-                )).map_err(|message| Refusal::new("PatchbayMaskPlan", message))?;
+                let masks = HOST_OFFERS.with(|offers| home_planning::masks_for_wake(
+                    &plots, offers.borrow().hosts(), &host_id, &boot_id, current.foreground(),
+                )).map_err(|message| Refusal::new("WorkspaceMaskPlan", message))?;
                 let realization = candidate
                     .propose_with_masks(plots, masks, &host_id, &boot_id)
                     .map_err(debug)?;

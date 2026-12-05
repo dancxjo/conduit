@@ -23,6 +23,34 @@ export function configureWorkspaceInput(input, plot, partition, unavailableReaso
   if (theremin) return 'Glide left ↔ right for pitch. Move up toward the volume loop to mute; move down for a fuller voice.';
   if (pointer) return 'Click a horizontal position to choose a pitch.';
   if (button) return 'Press and release here. Your plot is listening.';
+  if (kinds.has('face/ambient-wallpaper-observation')) return 'Current photograph on this browser Host.';
+  if (partition && !maskPlacements.length && kinds.has('face/resident-ambient-home')) {
+    return 'Room Display is unavailable in this Play. To select it, Lull and Wake with Ambient Home selected.';
+  }
+  if (partition && !maskPlacements.length && kinds.has('patchbay/accept-interaction')) {
+    return 'The interactive Patchbay is unavailable in this Play. To select it, Lull and Wake with Patchbay selected.';
+  }
   if (kinds.has('sound/startup-chime')) return 'This plot makes a short sound when eligible. Its playback outcome is in lifecycle evidence.';
   return plot ? 'Watch this plot take shape.' : 'Your body is retained without running plots.';
+}
+
+
+export function homeMaskSlot(partition, plan, slots) {
+  const source = partition.plan.fragments.flatMap(fragment => fragment.placements)
+    .find(placement => placement.kind_id === 'face/resident-ambient-home');
+  if (!source) return null;
+  const topology = plan.mask_topologies?.find(item =>
+    item.face?.plot?.checked_plot_id === partition.plot.checked_plot_id
+    && item.face.source_placement_id === source.placement_id);
+  const placements = topology?.chains[0]?.stage_placement_ids;
+  if (placements?.length !== 1) return null;
+  return slots.find(slot => slot.isConnected && slot.dataset.placementId === placements[0]) ?? null;
+}
+
+
+export function standaloneRoomSlot(partitions, kind, slots) {
+  const ids = partitions.flatMap(({ plan }) => plan.fragments.flatMap(fragment =>
+    fragment.placements.filter(item => item.kind_id === kind).map(item => item.placement_id)));
+  const local = slots.filter(output => output.isConnected && ids.includes(output.dataset.placementId));
+  return local.length === 1 ? local[0] : null;
 }

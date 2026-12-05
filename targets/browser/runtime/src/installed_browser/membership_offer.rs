@@ -36,9 +36,73 @@ pub(crate) fn advertisement(host_id: HostId, boot_id: BootId) -> HostAdvertiseme
     advertised
 }
 
+/// Select the composed residents for an explicitly admitted Ambient Home profile.
+/// Callers must bind this selection to the Boot before publishing its offer.
+pub(crate) fn select_ambient_home(advertised: &mut HostAdvertisement) {
+    use conduit_semantic_catalog as catalog;
+
+    advertised.capabilities.retain(|candidate| {
+        !matches!(
+            candidate.kind_id.as_str(),
+            catalog::AMBIENT_CLOCK_KIND
+                | catalog::AMBIENT_CLOCK_FACE_KIND
+                | catalog::RESIDENT_WALLPAPER_KIND
+                | catalog::RESIDENT_WALLPAPER_FACE_KIND
+                | catalog::AMBIENT_HOME_OBSERVE_KIND
+                | catalog::AMBIENT_HOME_FACE_KIND
+        )
+    });
+    advertised.capabilities.extend([
+        (super::ambient_home::SOURCE.offer)(),
+        (super::ambient_home::FACE.offer)(),
+    ]);
+    advertised
+        .capabilities
+        .sort_by(|a, b| a.capability_id.cmp(&b.capability_id));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_selection_changes_only_the_ambient_pairs_and_keeps_optional_offer_headroom() {
+        let ordinary = advertisement("browser/home".into(), "boot/home".into());
+        let mut home = ordinary.clone();
+        select_ambient_home(&mut home);
+        let added: Vec<_> = home
+            .capabilities
+            .iter()
+            .filter(|offer| !ordinary.capabilities.contains(offer))
+            .map(|offer| offer.kind_id.as_str())
+            .collect();
+        assert_eq!(
+            added,
+            [
+                conduit_semantic_catalog::AMBIENT_HOME_OBSERVE_KIND,
+                conduit_semantic_catalog::AMBIENT_HOME_FACE_KIND,
+            ]
+        );
+        assert_eq!(
+            ordinary
+                .capabilities
+                .iter()
+                .filter(|offer| !home.capabilities.contains(offer))
+                .count(),
+            4
+        );
+        assert_eq!(home.resources, ordinary.resources);
+        assert_eq!(home.host_id, ordinary.host_id);
+        assert_eq!(home.boot_id, ordinary.boot_id);
+        assert!(home.capabilities.len() + 2 <= conduit_body::MAX_CANDIDATE_CAPABILITIES);
+        assert!(
+            serde_json::to_vec(&home).unwrap().len()
+                < conduit_body::MAX_CANDIDATE_ADVERTISEMENT_BYTES as usize
+        );
+        let selected = home.clone();
+        select_ambient_home(&mut home);
+        assert_eq!(home, selected);
+    }
 
     #[test]
     fn membership_preserves_every_installed_offer_within_admission_bounds() {

@@ -89,30 +89,8 @@ pub fn run(args: &WorkspaceArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::e
         &root,
         opts,
     )?;
-    // Host release make also builds a narrower browser runtime in the
-    // shared target directory. Build the Workspace-featured runtime last so
-    // the staging input cannot be replaced by that intermediate artifact.
-    run_step(
-        &Step::new(
-            "journey.workspace.runtime",
-            "Build the shared Crèche and ordinary body execution runtime",
-            "cargo",
-            &[
-                "build",
-                "-p",
-                "conduit-browser-runtime",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--release",
-                "--no-default-features",
-                "--features",
-                "creche-surface,plot-runner",
-            ],
-        )
-        .with_environment(&crate::process::BROWSER_RELEASE_ENVIRONMENT),
-        &root,
-        opts,
-    )?;
+    // The release already sealed the creche-surface + plot-runner runtime
+    // after Binaryen optimization and the browser admission size check.
     let product = root.join("target/workspace-product");
     if product.exists() && !opts.dry_run {
         std::fs::remove_dir_all(product)?;
@@ -124,7 +102,7 @@ pub fn run(args: &WorkspaceArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::e
             "sh",
             &[
                 "targets/browser/tools/stage-browser-workspace.sh",
-                "target/wasm32-unknown-unknown/release/conduit_browser_runtime.wasm",
+                "target/workspace-release-artifacts/runtime.wasm",
                 "target/workspace-product",
                 "target/workspace-release-artifacts",
             ],
@@ -142,7 +120,9 @@ pub fn run(args: &WorkspaceArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::e
                     "--test",
                     "proof/browser/browser-body-input.test.mjs",
                     "proof/browser/browser-body-host.test.mjs",
+                    "proof/browser/browser-text-editor.test.mjs",
                     "proof/browser/workspace-handoff.test.mjs",
+                    "proof/browser/workspace-play.test.mjs",
                     "proof/browser/browser-plot-effects.test.mjs",
                     "proof/browser/browser-pitch-tone.test.mjs",
                 ],
@@ -172,6 +152,7 @@ pub fn run(args: &WorkspaceArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::e
                     "workspace-membership.spec.mjs",
                     "workspace-library.spec.mjs",
                     "workspace-wallpaper.spec.mjs",
+                    "workspace-context.spec.mjs",
                     "workspace-resident-applications.spec.mjs",
                     "workspace-continuity.spec.mjs",
                 ],

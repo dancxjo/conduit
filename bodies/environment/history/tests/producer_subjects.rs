@@ -5,7 +5,7 @@ use conduit_dht11_observation::recording::{
     PreparedRecordingChunk, RecordingContext, RecordingDisposition,
 };
 use conduit_dht11_observation::ObservationContract;
-use conduit_environment_history::{HistoryFaceRefusal, HistoryGraph, PreparedHistoryFace};
+use conduit_environment_history::{HistoryFaceRefusal, PreparedHistoryFace};
 use conduit_face::{Face, FaceBasis};
 
 #[test]
@@ -69,26 +69,22 @@ fn two_producer_boots_keep_disjoint_subjects_and_independent_time_domains() {
     )
     .unwrap();
     for (label, times) in [("blue", [1000, 11000]), ("yellow", [9000, 9001])] {
-        let subject = format!("history/{label}");
-        let graph = HistoryGraph::prepare(&face, &subject).unwrap();
-        assert_eq!(graph.producer_context()[0], format!("host/{label}"));
-        assert_eq!(graph.producer_boot(), format!("boot/{label}"));
-        assert_eq!(
-            graph
-                .samples()
-                .iter()
-                .map(|sample| sample.boot_ms())
-                .collect::<Vec<_>>(),
-            times
-        );
-        assert_eq!(graph.x(&graph.samples()[0]), 32);
-        assert_eq!(graph.x(&graph.samples()[1]), 592);
         let series = conduit_face::PreparedQuantitySeries::prepare(
             &face,
             &format!("history/{label}/series/temperature"),
             16,
         )
         .unwrap();
+        assert_eq!(series.producer()[0], format!("host/{label}"));
+        assert_eq!(
+            series
+                .samples()
+                .iter()
+                .map(|sample| sample.boot_ms)
+                .collect::<Vec<_>>(),
+            times
+        );
+        assert_eq!(series.time_millionths(0), Some(0));
         assert_eq!(series.producer()[1], format!("boot/{label}"));
         assert_eq!(series.time_millionths(1), Some(1_000_000));
     }

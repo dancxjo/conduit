@@ -278,3 +278,23 @@ async function launchSeed(host, session, provider) {
     bytes.fill(0);
   }
 }
+
+export function homeBootProfileButton(document, storage, ambientHome, fail) {
+  const profile = document.createElement('button');
+  profile.type = 'button';
+  profile.textContent = ambientHome ? 'Use the standard browser profile' : 'Use the Ambient Home profile';
+  profile.addEventListener('click', async () => {
+    profile.disabled = true;
+    try {
+      if (await storage.readJson('body-session') !== null) {
+        throw new Error('An existing Body already uses this browser profile');
+      }
+      await storage.writeJson('ambient-home-boot', !ambientHome);
+      location.reload();
+    } catch (error) {
+      profile.disabled = false;
+      fail(error);
+    }
+  });
+  return profile;
+}

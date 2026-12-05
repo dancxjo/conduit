@@ -338,7 +338,37 @@ impl TourSession {
                     &placement.placement_id,
                     u64::from(observation_sequence),
                 );
-                let (unit_millis, segments, text) = decode_manifestation(manifestation)?;
+                use conduit_semantic_catalog::{
+                    AMBIENT_HOME_FACE_KIND, RESIDENT_WALLPAPER_FACE_KIND,
+                };
+                let (display, wallpaper) = match manifestation.kind_id {
+                    AMBIENT_HOME_FACE_KIND => {
+                        let (time, clock, wallpaper) =
+                            crate::installed_browser::ambient_home::decode(
+                                &manifestation.canonical_value,
+                            )?;
+                        (
+                            super::manifestation::DecodedManifestation {
+                                unit_millis: 0,
+                                segments: Vec::new(),
+                                text: Some(clock),
+                                local_time: Some(time),
+                            },
+                            Some(wallpaper),
+                        )
+                    }
+                    kind => {
+                        let display = decode_manifestation(manifestation)?;
+                        let wallpaper = (kind == RESIDENT_WALLPAPER_FACE_KIND)
+                            .then(|| {
+                                crate::installed_browser::ambient_wallpaper_face::decode(
+                                    &manifestation.canonical_value,
+                                )
+                            })
+                            .transpose()?;
+                        (display, wallpaper)
+                    }
+                };
                 let effect = TourEffect {
                     schema: "conduit.tour/manifestation-effect@3",
                     effect_kind: "manifestation",
@@ -372,17 +402,11 @@ impl TourSession {
                         .get(partition)
                         .ok_or("partition Back evidence is absent")?
                         .clone(),
-                    unit_millis,
-                    segments,
-                    text,
-                    wallpaper: (manifestation.kind_id
-                        == conduit_semantic_catalog::RESIDENT_WALLPAPER_FACE_KIND)
-                        .then(|| {
-                            crate::installed_browser::ambient_wallpaper_face::decode(
-                                &manifestation.canonical_value,
-                            )
-                        })
-                        .transpose()?,
+                    unit_millis: display.unit_millis,
+                    segments: display.segments,
+                    text: display.text,
+                    local_time: display.local_time,
+                    wallpaper,
                     application_view: (manifestation.kind_id
                         == conduit_semantic_catalog::APPLICATION_VIEW_FACE_KIND)
                         .then(|| manifestation.canonical_value.clone()),
