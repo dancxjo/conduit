@@ -85,24 +85,61 @@ fn recovered_stage_requires_current_write_authority_and_exact_bytes() {
     let (current, _) = fixture::placement("boot/current", true, 2);
     let mut writer = PreparedFileSnapshot::prepare(&directory, &current, &reference).unwrap();
     assert!(matches!(
-        writer.recover_staged(authority(&original), b"[]"),
+        writer.reconcile_publication(authority(&original), b"[]"),
         Err(E::Binding(SnapshotRefusal::StaleBoot))
     ));
     assert!(matches!(
-        writer.recover_staged(authority(&current), b"{}"),
+        writer.reconcile_publication(authority(&current), b"{}"),
         Err(E::StagedRecordMismatch)
     ));
     let path = published_path(&root, &current, &reference);
     assert!(!path.exists());
     writer
-        .recover_staged(authority(&current), b"[]")
-        .unwrap()
-        .publish()
+        .reconcile_publication(authority(&current), b"[]")
         .unwrap();
     assert!(path.exists());
     let (read, _) = fixture::placement("boot/current", false, 2);
     let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
     assert_eq!(reader.read(authority(&read)).unwrap(), b"[]");
+}
+
+#[test]
+fn reconciliation_finishes_linked_publication_without_removing_foreign_candidates() {
+    let root = Root::prepare();
+    let directory = root.directory();
+    let (write, reference) = fixture::placement("boot/current", true, 2);
+    let path = published_path(&root, &write, &reference);
+    let pending = root.path.join(format!(
+        ".pending-{}",
+        path.file_name().unwrap().to_str().unwrap()
+    ));
+    {
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+        let _retained = writer.stage(authority(&write), b"[]").unwrap();
+    }
+    // Model interruption immediately after the non-replacing link.
+    fs::hard_link(&pending, &path).unwrap();
+    let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    writer
+        .reconcile_publication(authority(&write), b"[]")
+        .unwrap();
+    assert!(path.exists());
+    assert!(!pending.exists());
+
+    let mut reopened = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    reopened
+        .reconcile_publication(authority(&write), b"[]")
+        .unwrap();
+
+    // Equal bytes in a different inode cannot establish custody of both names.
+    fs::copy(&path, &pending).unwrap();
+    let mut reopened = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    assert!(matches!(
+        reopened.reconcile_publication(authority(&write), b"[]"),
+        Err(E::StagedRecordMismatch)
+    ));
+    assert!(path.exists());
+    assert!(pending.exists());
 }
 
 #[test]
