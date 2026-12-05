@@ -1,6 +1,7 @@
 //! Current-member attribution into an independently selected real file Host Call.
 //! Producer Plan and Play are software fixtures. The test reopens producer custody on disk.
 use super::*;
+use crate::durable_host::membership::{RecordingRecovery, RecordingResidence};
 use conduit_core::*;
 use conduit_dht11_observation::{
     recording::{
@@ -152,17 +153,23 @@ fn run(recording: bool) {
         .append(1, 10, RecordingDisposition::CaptureTimeout, None)
         .unwrap();
     let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
-    let residence =
-        crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
+    let residence = RecordingResidence::open(&producer.root).unwrap();
+    assert!(matches!(
+        residence
+            .recover(context(), &contract, 1, &reference)
+            .unwrap(),
+        RecordingRecovery::Absent
+    ));
     residence.retain(&pending).unwrap();
-    assert!(crate::durable_host::membership::RecordingResidence::open(&producer.root).is_err());
+    assert!(RecordingResidence::open(&producer.root).is_err());
     drop(residence);
-    let residence =
-        crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
-    let pending = residence
+    let residence = RecordingResidence::open(&producer.root).unwrap();
+    let RecordingRecovery::Pending(pending) = residence
         .recover(context(), &contract, 1, &reference)
         .unwrap()
-        .unwrap();
+    else {
+        panic!("producer generation disappeared before acceptance");
+    };
     let selected_producer = std::sync::Arc::new(
         conduit_std_host::RecordingSelection::new(
             producer_host.clone(),
@@ -359,12 +366,18 @@ fn run(recording: bool) {
         residence.retire(&verified).unwrap();
         residence.retire(&verified).unwrap();
         drop(residence);
-        let recovered =
-            crate::durable_host::membership::RecordingResidence::open(&producer.root).unwrap();
+        let recovered = RecordingResidence::open(&producer.root).unwrap();
+        assert!(matches!(
+            recovered
+                .recover(context(), &contract, 1, &reference)
+                .unwrap(),
+            RecordingRecovery::Retired
+        ));
+        let mut another_reference = reference.clone();
+        another_reference.lifetime.version = ResourceVersionIdentity::from_digest([63; 32]);
         assert!(recovered
-            .recover(context(), &contract, 1, &reference)
-            .unwrap()
-            .is_none());
+            .recover(context(), &contract, 1, &another_reference)
+            .is_err());
         assert!(recovered.retain(&pending).is_err());
         let range = commit.expect("same Owner IMAGE committed attributed original content");
         assert_eq!(
@@ -383,10 +396,12 @@ fn run(recording: bool) {
             .is_none());
     } else {
         assert!(acceptance.is_err());
-        assert!(residence
-            .recover(context(), &contract, 1, &reference)
-            .unwrap()
-            .is_some());
+        assert!(matches!(
+            residence
+                .recover(context(), &contract, 1, &reference)
+                .unwrap(),
+            RecordingRecovery::Pending(_)
+        ));
         assert!(
             commit.is_none(),
             "generic JSON never claims recording Back commit"

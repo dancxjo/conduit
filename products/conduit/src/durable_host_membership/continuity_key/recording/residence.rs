@@ -3,7 +3,7 @@
 
 use super::*;
 use conduit_core::BoundedResourceRef;
-use conduit_dht11_observation::ObservationContract;
+use conduit_dht11_observation::{recording::recording_reference_scope, ObservationContract};
 use std::io::ErrorKind;
 
 const MAX_BYTES: u64 = 12 * 1024;
@@ -21,6 +21,12 @@ enum Generation {
         signature_first: [u8; 32],
         signature_last: [u8; 32],
     },
+}
+
+pub(in crate::durable_host) enum RecordingRecovery {
+    Absent,
+    Pending(PendingRecordingSnapshot),
+    Retired,
 }
 
 /// Own the durable slot across comparison, update, and directory sync.
@@ -57,13 +63,7 @@ impl RecordingResidence {
             Some(Generation::Pending { reference, content })
                 if reference == pending.expected_reference() && content == pending.content() =>
             {
-                fs::File::open(
-                    self.path
-                        .parent()
-                        .ok_or("recording residence has no parent")?,
-                )
-                .and_then(|directory| directory.sync_all())
-                .map_err(|e| format!("sync recording generation: {e}"))
+                self.sync_directory()
             }
             Some(_) => Err("recording residence already owns another generation or receipt".into()),
             None => self.write(&Generation::Pending {
@@ -79,15 +79,25 @@ impl RecordingResidence {
         contract: &ObservationContract,
         samples: usize,
         selected: &BoundedResourceRef,
-    ) -> Result<Option<PendingRecordingSnapshot>, String> {
-        let Some(Generation::Pending { reference, content }) = self.read()? else {
-            return Ok(None);
-        };
-        PendingRecordingSnapshot::recover(
-            context, contract, samples, selected, &reference, &content,
-        )
-        .map(Some)
-        .map_err(|e| format!("recover recording generation: {e:?}"))
+    ) -> Result<RecordingRecovery, String> {
+        match self.read()? {
+            None => Ok(RecordingRecovery::Absent),
+            Some(Generation::Pending { reference, content }) => PendingRecordingSnapshot::recover(
+                context, contract, samples, selected, &reference, &content,
+            )
+            .map(RecordingRecovery::Pending)
+            .map_err(|e| format!("recover recording generation: {e:?}")),
+            Some(Generation::Retired {
+                reference_scope, ..
+            }) => {
+                let selected_scope = recording_reference_scope(selected)
+                    .map_err(|e| format!("recover selected recording reference: {e:?}"))?;
+                if reference_scope != selected_scope {
+                    return Err("recording retirement belongs to another selected reference".into());
+                }
+                Ok(RecordingRecovery::Retired)
+            }
+        }
     }
 
     pub(in crate::durable_host) fn retire(
