@@ -145,7 +145,7 @@ export function openBrowserHumanInput({
       const buttonPlot = buttonTransition
         ? routeInput?.("button", { pressed: event.type === "pointerdown" })
         : null;
-      const pointerPlot = pointerConsumers.size ? routeInput?.("pointer", null) : null;
+      const pointerPlot = pointerConsumers.size ? routeInput?.("pointer", { pressed: event.buttons === 1 }) : null;
       const sendButton = buttonTransition && (!routeInput || buttonPlot !== null);
       const sendPointer = pointerConsumers.size > 0 && (!routeInput || pointerPlot !== null);
       if (event.type === "pointerdown" && (sendButton || sendPointer)) {

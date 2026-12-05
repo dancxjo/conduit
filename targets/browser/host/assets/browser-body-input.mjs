@@ -34,7 +34,7 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
     if (kind === "keyboard") delivered.get(plot).keys ??= new Uint8Array(256);
   }
   let suspended = false, generation = Symbol();
-  let heldButton = null, input = null, terminal = null, stopPointer = null;
+  let heldButton = null, heldPointer = null, input = null, terminal = null, stopPointer = null;
   const fail = error => {
     if (terminal) return;
     terminal = error;
@@ -193,6 +193,7 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
       }
       heldKeys.fill(null);
       heldButton = null;
+      heldPointer = null;
       for (const [plot, state] of delivered) {
         if (state.button || state.pointer || state.keys?.some(Boolean)) {
           fail(new BrowserInputRefusal("InputContinuityLost",
@@ -226,8 +227,10 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
         return plot;
       }
       if (kind === "pointer") {
-        const plot = selected();
-        return accepts(plot, kind) ? plot : null;
+        const plot = heldPointer ?? selected();
+        if (!accepts(plot, kind)) return null;
+        heldPointer = value?.pressed ? plot : null;
+        return plot;
       }
       throw new BrowserInputRefusal("UnsupportedInput", "unsupported routed input kind");
     },

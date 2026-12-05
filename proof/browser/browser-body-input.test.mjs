@@ -260,3 +260,30 @@ test("native disclosure and an unselected route do not take pointer capture", as
   assert.deepEqual(captures, [3]);
   owner.close();
 });
+
+test("a pointer release returns to the Plot that received its press after foreground changes", async () => {
+  let selected = "first", consume;
+  const plots = ["first", "second"].map(plot => ({
+    plot: { checked_plot_id: plot },
+    plan: { fragments: [{ placements: [{ placement_id: plot, kind_id: "input/pointer-source" }] }] },
+  }));
+  const routing = createBodyInputRouting({ plots, foreground: () => selected, maximumPlacements: 2 });
+  routing.attach({ observePointer(callback) { consume = callback; return () => {}; } });
+  const next = plot => routing.next("pointer", plot, new AbortController().signal);
+  const observe = (sequence, pressed) => {
+    const delivery_plot = routing.capture("pointer", { pressed });
+    consume({ sequence, primary_pressed: pressed, delivery_plot });
+    return delivery_plot;
+  };
+  const press = next("first");
+  assert.equal(observe(0, true), "first");
+  assert.equal((await press).primary_pressed, true);
+  selected = "second";
+  const release = next("first");
+  assert.equal(observe(1, false), "first");
+  assert.equal((await release).primary_pressed, false);
+  const hover = next("second");
+  assert.equal(observe(2, false), "second");
+  assert.equal((await hover).sequence, 2);
+  routing.close();
+});
