@@ -189,15 +189,20 @@ pub(in crate::durable_host) fn publish_pending(
     }
     let timeout = Duration::from_millis(remaining.min(u64::from(candidate.attempt_timeout_millis)));
     let residence = RecordingResidence::open(state)?;
-    if let Some(previous) = previous_retirement {
-        residence.advance(previous, pending)?;
+    let retained_attempt = if context.boot == &actual.boot_id {
+        if let Some(previous) = previous_retirement {
+            residence.advance(previous, pending)?;
+        } else {
+            residence.retain(pending)?;
+        }
+        residence.retained_attempt(pending)?
     } else {
-        residence.retain(pending)?;
-    }
-    let retained_attempt = residence.retained_attempt(pending)?;
-    if retained_attempt.is_none() && context.boot != &actual.boot_id {
-        return Err("new recording publication requires the current producer Boot".into());
-    }
+        Some(
+            residence
+                .retained_attempt(pending)?
+                .ok_or("an earlier Boot can only recover its exact retained recording attempt")?,
+        )
+    };
     let address = super::route_address(&candidate.reachability)?;
     let mut line = SecureWebSocketClientLine::connect_pinned(
         address,

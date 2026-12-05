@@ -360,6 +360,18 @@ fn run(recording: bool, installed_route: bool) {
         let residence = RecordingResidence::open(&producer.root).unwrap();
         let retained_attempt = residence.retained_attempt(&pending).unwrap().unwrap();
         assert_eq!(retained_attempt.signature(), signed.signature());
+        let mut foreign_boot = advertisement.clone();
+        foreign_boot.boot_id = "boot/unadmitted-recording-recovery".into();
+        assert!(retained_attempt
+            .verify_recovered_acceptance(
+                &producer.root,
+                &credential,
+                &foreign_boot,
+                &pending,
+                &committed_play,
+                &acceptance,
+            )
+            .is_err());
         let verified = retained_attempt
             .verify_recovered_acceptance(
                 &producer.root,
