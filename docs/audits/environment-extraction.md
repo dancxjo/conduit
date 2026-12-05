@@ -1255,3 +1255,31 @@ same checked history graph on browser and native Masks with independent
 producer identities, gaps, staleness and units before retiring the earlier
 proof routes. These checkpoints cover software evidence. Physical acceptance
 remains open.
+
+## Recorder recovery qualification, in development
+
+The Recorder recovery implementation has passed local software qualification
+through `cargo xtask prove environment recording-installed`. The selected Linux
+Host retains the exact producer Host, Boot, Plan, Play and sample count in its
+configuration. The test initializes the Recorder from that retained selection
+on a fresh Boot. The producer residence retains the sealed generation before
+signing, and the Owner retains its issued challenge before returning it.
+
+The proof sends a checked DHT11 result derived from a simulated wire frame over
+pinned TLS. It covers first publication, recovery when the signed payload
+never reached the Owner, and recovery after the Recorder effect but before
+the Owner journal. A fresh Recorder Play can reconcile the exact retained
+snapshot under its current admitted storage binding. The Owner signs and
+journals acceptance after that Play commits. The test also refuses a producer
+retirement write, reopens the byte-identical pending generation in a new
+process, and retries the same journaled receipt with unchanged Owner execution
+history. `--conduit-bin` exercises the release CLI for configuration and
+explicit member return. A separate process confirms the original generation
+retired and refuses a different reference.
+
+The remaining production qualification starts with the installed sampler's
+admitted capture and Boot clock, binds that producer to the planned member
+Cord, and follows the retained recording into ordinary browser and native
+Masks with independent producer identities. The existing Pico diagnostic
+build exercises compile-time composition. Physical acquisition, physical
+retirement qualification, and accepted release evidence remain open.
