@@ -57,6 +57,31 @@ impl MemberRun {
         Ok(Reply::FragmentsPrepared { receipt })
     }
 
+    /// The locally selected transport hands over an already selected socket.
+    /// Keep it in the same exact authenticated preparation until Commit.
+    #[allow(dead_code)] // The native socket selection entrance is being connected.
+    pub(super) fn retain_fragment_tcp_cord(
+        &mut self,
+        host: &StdHost,
+        root: &Path,
+        fragment: &conduit_core::FragmentId,
+        cord: conduit_std_host::remote_cord_sessions::member::PreparedMemberCord,
+        connection: conduit_std_host::SelectedMemberTcpConnection,
+    ) -> Result<(), String> {
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        if self.scope.is_none() || self.active_fragments.is_some() {
+            return Err("member Cord requires the original uncommitted preparation".into());
+        }
+        let ticket = self
+            .fragments
+            .as_mut()
+            .ok_or("startup fragment preparation is absent")?;
+        host.retain_member_tcp_cord(ticket, fragment, cord, connection)
+    }
+
     pub(super) fn commit_fragments(
         &mut self,
         host: &StdHost,
@@ -77,6 +102,7 @@ impl MemberRun {
         if prepared.receipt() != receipt.as_ref() {
             return Err("startup commit differs from actual fragment preparation".into());
         }
+        prepared.require_planned_cord_coverage()?;
         self.active_fragments =
             Some(host.commit_member_fragment_preparation(prepared, plan, &committed)?);
         self.scope.take();

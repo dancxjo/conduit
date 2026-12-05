@@ -23,6 +23,27 @@ pub struct SelectedMemberTcpConnection {
     pub ephemeral_private_key: [u8; 32],
 }
 
+impl PreparedMemberFragments {
+    /// Every external endpoint must have its exact original carrier before
+    /// the installed member can accept the Owner's Started command.
+    pub fn require_planned_cord_coverage(&self) -> Result<(), String> {
+        for fragment in &self.fragments {
+            for endpoint in fragment.sessions().iter() {
+                if !self.tcp_cords.as_ref().is_some_and(|cords| {
+                    cords
+                        .slots
+                        .iter()
+                        .flatten()
+                        .any(|slot| slot.matches_endpoint(fragment, endpoint.endpoint))
+                }) {
+                    return Err("member fragment is missing an exact prepared Cord".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl StdHost {
     /// Keep an established Cord in the original preparation. The carrier is
     /// already selected by the native transport admission.

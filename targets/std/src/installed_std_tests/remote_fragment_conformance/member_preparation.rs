@@ -277,6 +277,7 @@ pub(super) fn check_tcp_ticket_custody(
         let length = carrier.receive_frame(&mut frame, 2000).unwrap();
         assert!(channel.open(&frame[..length], &mut [0; 1024]).unwrap() > 0);
     });
+    assert!(source_ticket.require_planned_cord_coverage().is_err());
     source_host
         .retain_member_tcp_cord(
             source_ticket,
@@ -292,6 +293,7 @@ pub(super) fn check_tcp_ticket_custody(
         )
         .unwrap();
 
+    source_ticket.require_planned_cord_coverage().unwrap();
     let (started_play, started_wake) = owner
         .acknowledge_member_fragment_preparations(
             wake,
