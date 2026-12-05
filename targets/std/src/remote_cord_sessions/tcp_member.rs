@@ -7,7 +7,7 @@ use crate::{
     body_clock_line::ProtectedTcpFrameCarrier, AdmittedRemoteFragment, CommittedMemberFragments,
     StdHost,
 };
-use conduit_kernel::RemoteEndpointId;
+use conduit_kernel::{scheduler::RemoteIngressOutcome, RemoteEndpointId};
 use conduit_protected_line::ProtectedSessionPolicy;
 use conduit_wire::{SessionMessage, SessionStartupMessage};
 use std::net::TcpStream;
@@ -156,6 +156,28 @@ impl CommittedTcpMemberCord {
     ) -> Result<Option<MemberCordEvent>, MemberCordRefusal> {
         let local = self.transport.committed_endpoint(committed)?;
         self.transport.poll_receive(local, timeout_millis)
+    }
+
+    /// Submit one protected frame to the committed endpoint and answer an
+    /// Offered frame from its exact ingress outcome. Delivery is a later,
+    /// independent transition. A failed reply leaves the channel failed.
+    pub fn receive_and_report_ingress(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+        timeout_millis: u32,
+    ) -> Result<MemberCordEvent, MemberCordRefusal> {
+        let event = self.receive(committed, timeout_millis)?;
+        let reply = match event {
+            MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
+                SessionMessage::Accepted { sequence }
+            }
+            MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
+                SessionMessage::Pressure { sequence }
+            }
+            _ => return Ok(event),
+        };
+        self.send(committed, Some(reply))?;
+        Ok(event)
     }
 
     pub fn receive(

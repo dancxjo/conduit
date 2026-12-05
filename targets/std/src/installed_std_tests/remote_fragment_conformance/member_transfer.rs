@@ -44,12 +44,11 @@ pub(super) fn check_committed_tick(
     assert!(offered);
     assert!(!source_cord.send_next(source).unwrap());
     assert_eq!(
-        sink_cord.receive(sink, DEADLINE_MILLIS).unwrap(),
+        sink_cord
+            .receive_and_report_ingress(sink, DEADLINE_MILLIS)
+            .unwrap(),
         MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence: 0 })
     );
-    sink_cord
-        .send(sink, Some(SessionMessage::Accepted { sequence: 0 }))
-        .unwrap();
     assert_eq!(
         source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::Accepted { sequence: 0 }
