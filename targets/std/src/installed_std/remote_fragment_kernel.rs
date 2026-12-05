@@ -68,7 +68,7 @@ mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
 pub struct InstalledRemoteFragment {
-    worker_text_basis: crate::worker_text_result::WorkerTextBasis,
+    worker_text_basis: Option<crate::worker_text_result::WorkerTextBasis>,
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
@@ -182,11 +182,16 @@ impl InstalledRemoteFragment {
         let vision_active_play_id = play.active_play_id.as_str().to_string();
         let vision_clock_basis = format!("{}/monotonic", fragment.boot_id.as_str());
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(&lowered);
+        let worker_text = output_storage::requires_worker_text(&lowered);
+        let placements =
+            output_storage::retain_provider_placements(fragment, &lowered, worker_text);
+        let worker_text_basis =
+            worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
         Ok(Self {
             scheduler,
             body_time_required: false,
             lowered,
-            placements: fragment.placements.clone(),
+            placements,
             whisper_languages,
             sessions,
             text_output_buffer: Vec::with_capacity(text_output_bytes),
@@ -198,7 +203,7 @@ impl InstalledRemoteFragment {
             body_chat_prompt_hosts,
             vision_tracker,
             vision_request_sequence: 0,
-            worker_text_basis: crate::worker_text_result::WorkerTextBasis::new(fragment, play),
+            worker_text_basis,
             vision_active_play_id,
             vision_run_id,
             vision_clock_basis,

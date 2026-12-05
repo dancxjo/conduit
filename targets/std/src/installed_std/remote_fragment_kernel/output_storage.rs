@@ -1,5 +1,6 @@
-//! Scratch used by the exact lowered remote Host Calls.
+//! Output scratch and retained provider metadata for lowered remote Host Calls.
 use super::LoweredPlanFragment;
+use conduit_core::{PlanFragment, PlannedGear, PRESENT_HOST_CALL_CONTRACT};
 
 pub(super) fn output_buffer_sizes(lowered: &LoweredPlanFragment) -> (usize, usize) {
     let mut text_bytes = 0;
@@ -21,6 +22,33 @@ pub(super) fn output_buffer_sizes(lowered: &LoweredPlanFragment) -> (usize, usiz
     (text_bytes, model_bytes)
 }
 
+pub(super) fn requires_worker_text(lowered: &LoweredPlanFragment) -> bool {
+    lowered.host_calls.iter().any(|call| {
+        call.contract_id.as_str() == PRESENT_HOST_CALL_CONTRACT
+            && call.target_kind.as_ref().map(|kind| kind.as_str())
+                == Some(conduit_std_offers::TEXT_FACE_TARGET)
+    })
+}
+
+pub(super) fn retain_provider_placements(
+    fragment: &PlanFragment,
+    lowered: &LoweredPlanFragment,
+    worker_text: bool,
+) -> Vec<PlannedGear> {
+    if worker_text
+        || lowered.host_calls.iter().any(|call| {
+            matches!(
+                call.contract_id.as_str(),
+                conduit_std_offers::MICROPHONE_CLIP_OPERATION | conduit_ai::LOCAL_MODEL_OPERATION
+            )
+        })
+    {
+        fragment.placements.clone()
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,6 +64,8 @@ mod tests {
             let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
             let probe = crate::allocation_probe::begin();
             let scratch = output_buffer_sizes(&lowered);
+            let worker_text = requires_worker_text(&lowered);
+            let placements = retain_provider_placements(fragment, &lowered, worker_text);
             let chat = body_chat_prompt_back::prepare_hosts(fragment);
             let generated = generated_speech_commit_back::prepare_hosts(fragment).unwrap();
             let recognized = recognized_turn_commit_back::prepare_hosts(fragment);
@@ -44,6 +74,8 @@ mod tests {
             let languages = WhisperLanguages::prepare(fragment, &lowered.identity).unwrap();
             assert_eq!(probe.finish_bytes(), 0);
             assert_eq!(scratch, (0, 0));
+            assert!(!worker_text);
+            assert!(placements.is_empty());
             assert!(chat.is_empty());
             assert!(generated.is_empty());
             assert!(recognized.is_empty());
