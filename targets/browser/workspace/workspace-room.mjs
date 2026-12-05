@@ -3,6 +3,8 @@
 export function bindRoomDisplay(root) {
   const dialog = root.querySelector('.room-display');
   const enter = root.querySelector('[data-enter-room]');
+  const exit = dialog.querySelector('[data-exit-room]');
+  const heading = root.querySelector('#surface-title');
   const outputs = root.querySelector('[data-plot-output]');
   const photoFrame = dialog.querySelector('[data-room-photo]');
   const clockFrame = dialog.querySelector('[data-room-clock]');
@@ -48,6 +50,7 @@ export function bindRoomDisplay(root) {
     } else {
       clockFrame.textContent = 'A single local clock is unavailable for this display.';
     }
+    if (!dialog.contains(root.ownerDocument.activeElement)) exit.focus();
   }
 
   function restore() {
@@ -61,7 +64,16 @@ export function bindRoomDisplay(root) {
     display(photoSlot, photoFrame);
     showClock(clockSlot);
   });
-  dialog.querySelector('[data-exit-room]').addEventListener('click', () => dialog.close());
+  function closeRoom() {
+    dialog.close();
+    restore();
+  }
+
+  exit.addEventListener('click', closeRoom);
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeRoom();
+  });
   dialog.addEventListener('close', () => { if (!dialog.open) restore(); });
 
   return {
@@ -71,8 +83,8 @@ export function bindRoomDisplay(root) {
       if (dialog.open && nextPhoto && nextPhoto === photoSlot) {
         showClock(nextClock);
       } else if (dialog.open) {
-        dialog.close();
-        restore();
+        closeRoom();
+        if (!nextPhoto) heading.focus();
       }
       photoSlot = nextPhoto;
       clockSlot = nextClock;

@@ -148,10 +148,11 @@ test("an open room reconciles clock withdrawal and replacement without moving th
   await page.goto(new URL("workspace-room.mjs", entrance.url).href);
   await page.setContent(`
     <main>
+      <h2 id="surface-title" tabindex="-1">Wallpaper</h2>
       <button data-enter-room>Open room display</button>
       <div data-plot-output>
         <output data-placement-id="photo">Photo</output>
-        <output data-placement-id="clock">08:00</output>
+        <output data-placement-id="clock"><time>08:00</time><button aria-label="Clock details"></button></output>
       </div>
       <dialog class="room-display" aria-label="Room display">
         <button data-exit-room>Return to Workspace</button>
@@ -181,16 +182,26 @@ test("an open room reconciles clock withdrawal and replacement without moving th
       }
       room.update(photo, { plots });
     };
+    window.withdrawPhoto = () => {
+      document.querySelector('[data-placement-id="photo"]').remove();
+      room.update(null);
+    };
   });
   const dialog = page.getByRole("dialog", { name: "Room display" });
   const clock = dialog.locator("[data-room-clock]");
   await page.getByRole("button", { name: "Open room display" }).click();
   await expect(clock).toHaveText("08:00");
+  await clock.getByRole("button", { name: "Clock details" }).focus();
   await page.evaluate(() => window.changeClock(false));
+  await expect(dialog.getByRole("button", { name: "Return to Workspace" })).toBeFocused();
   await expect(clock).toHaveText("A single local clock is unavailable for this display.");
   await expect(dialog.locator("[data-room-photo] output")).toHaveAttribute("data-placement-id", "photo");
   await page.evaluate(() => window.changeClock(true));
   await expect(clock).toHaveText("09:00");
   await dialog.getByRole("button", { name: "Return to Workspace" }).click();
   await expect(page.locator('[data-plot-output] [data-placement-id="replacement"]')).toHaveText("09:00");
+  await page.getByRole("button", { name: "Open room display" }).click();
+  await page.evaluate(() => window.withdrawPhoto());
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Wallpaper" })).toBeFocused();
 });
