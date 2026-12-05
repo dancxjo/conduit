@@ -27,30 +27,19 @@ impl StdHost {
         let memory = self
             .kernel_resources
             .fund_tick_preparation(layout.peak_bytes)?;
-        request
-            .plan
-            .validate_for_borrowed(request.wake)
-            .map_err(|e| format!("delegated Body Plan: {e:?}"))?;
+        let member_scope = conduit_body::PreparedBodyFragment::prepare_for_host(
+            request.wake,
+            request.plan,
+            request.global_play,
+            &self.advertisement,
+        )
+        .map_err(|_| "delegated Body Plan has no exact assignment to this current member")?;
         let scope =
             super::super::startup::PreparedStartupScope::new(request.plan, request.global_play)?;
         // Every actual Plot and Mask partition must be selected on this same
         // member incarnation. No local-fragments subset is promoted to a set.
-        for part in request.plan.plots.iter().map(|p| &p.plan).chain(
-            request
-                .plan
-                .mask_topologies
-                .iter()
-                .flat_map(|t| &t.chains)
-                .map(|c| &c.plan),
-        ) {
-            for fragment in &part.fragments {
-                if fragment.host_id != self.advertisement.host_id
-                    || fragment.boot_id != self.advertisement.boot_id
-                    || fragment.offer_generation != self.advertisement.offer_generation
-                {
-                    return Err("delegated workset is not entirely on this current member".into());
-                }
-            }
+        if member_scope.local_fragments().count() != member_scope.body_fragment_count() {
+            return Err("delegated workset is not entirely on this current member".into());
         }
         self.next_kernel_play_sequence
             .checked_add(1)
