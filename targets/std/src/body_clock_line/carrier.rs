@@ -82,6 +82,7 @@ impl BodyClockLine {
         response: &mut [u8],
         correlation: &BodyClockCorrelation,
     ) -> Result<(), BodyClockLineRefusal> {
+        self.check(session, membership, policy)?;
         let request = frame_capacity(session, request)?;
         let response = frame_capacity(session, response)?;
         let deadline = carrier_deadline(policy)?;
@@ -133,6 +134,9 @@ fn receive_before<'a>(
     let size = carrier
         .receive_frame(output, timeout)
         .map_err(BodyClockLineRefusal::Carrier)?;
+    if Instant::now() >= deadline {
+        return Err(BodyClockLineRefusal::Carrier(CarrierFailure::TimedOut));
+    }
     output
         .get(..size)
         .filter(|frame| !frame.is_empty())

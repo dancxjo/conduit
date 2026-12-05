@@ -497,7 +497,7 @@ fn run_body_time_qualified_tick() {
         },
     );
     line.contract.scope = conduit_core::LineScope::LocalNetwork;
-    line.contract.security = conduit_core::LineSecurity::PlaintextNetwork;
+    line.contract.security = conduit_core::LineSecurity::AuthenticatedEncrypted;
     let line_candidates = BTreeMap::from([(
         (
             GearId::from("remote_tick/clock"),
