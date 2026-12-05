@@ -116,8 +116,15 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         return environment_recording_source::prove(&root, true);
     }
     if let [name, handbook] = arguments {
-        if name == "recording-owner64-browser" {
-            return environment_recording_browser::prove(&root, Path::new(handbook));
+        if matches!(
+            name.as_str(),
+            "recording-owner64-browser" | "recording-committed-browser"
+        ) {
+            return environment_recording_browser::prove(
+                &root,
+                Path::new(handbook),
+                name == "recording-committed-browser",
+            );
         }
     }
     if arguments == ["recording-owner64-abi"] {

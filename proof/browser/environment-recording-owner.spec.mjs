@@ -22,6 +22,13 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
   const nativeFace = parseCaptureJSON(await readFile(path.join(native, 'canonical-face.json'), 'utf8'));
   const nativeView = parseCaptureJSON(await readFile(path.join(native, 'available-view.json'), 'utf8'));
   const ready = JSON.parse(await readFile(path.join(service, 'ready.json'), 'utf8'));
+  const samples = ready.samples_per_channel ?? 64;
+  assert.ok(samples === 1 || samples === 64);
+  const points = samples === 64 ? 16 : 1;
+  const omitted = samples === 64 ? 16 : 0;
+  const unavailable = samples === 64 ? 32 : 0;
+  const committed = ready.fixture === 'authenticated-committed-recording';
+  if (committed) assert.equal(nativeFace.basis.body_id, ready.body_id);
   const command = (verb, extra = []) => {
     const result = spawnSync(ready.binary, ['body', verb, '--state-dir', ready.state_dir, ...extra], {
       encoding: 'utf8', timeout: 15_000, maxBuffer: 2 * 1024 * 1024,
@@ -97,15 +104,15 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     started = true;
     await expect.poll(() => {
       const face = command('face', ['--json']).face;
-      return face.properties.filter(p => p.name === 'visible-samples' && p.value?.Count === 64).length;
+      return face.properties.filter(p => p.name === 'visible-samples' && p.value?.Count === samples).length;
     }, { timeout: 15_000, intervals: [250, 500] }).toBe(2);
     await expect(page.locator('[data-owner-face-refresh]')).toBeEnabled();
     await page.locator('[data-owner-face-refresh]').click();
-    await expect.poll(() => page.evaluate(() => {
+    await expect.poll(() => page.evaluate(expected => {
       const view = globalThis.__conduitOwnerParticipation.face();
       return view?.show_state === 'available'
-        && view.subjects?.filter(s => s.quantity_series?.plot?.source_samples === 64).length === 2;
-    }), { timeout: 15_000 }).toBe(true);
+        && view.subjects?.filter(s => s.quantity_series?.plot?.source_samples === expected).length === 2;
+    }, samples), { timeout: 15_000 }).toBe(true);
     const occurrence = await page.evaluate(() => {
       const api = globalThis.__conduitOwnerParticipation;
       return { view: api.face(), canonical: api.canonicalFaceJSON(), credential: api.credential(), host: api.host() };
@@ -135,17 +142,26 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
         canonical.face.properties.filter(p => p.subject === reading.identity).length);
     }
     assertCompleteReading(canonical.face, occurrence.view, nativeFace, nativeView);
+    if (committed) {
+      const provenance = new Set([
+        'producer-host', 'producer-boot', 'producer-plan', 'producer-play',
+        'clock', 'sequence', 'sampled-at-boot-ms',
+      ]);
+      const recordingFacts = face => face.properties.filter(property => provenance.has(property.name));
+      assert.ok(recordingFacts(nativeFace).length >= provenance.size);
+      assert.deepEqual(recordingFacts(canonical.face), recordingFacts(nativeFace));
+    }
     const series = occurrence.view.subjects.filter(s => s.quantity_series?.plot);
     assert.equal(series.length, 2);
     await expect(page.locator('.owner-face-series')).toHaveCount(2);
-    await expect(page.locator('.owner-face-series svg circle')).toHaveCount(32);
+    await expect(page.locator('.owner-face-series svg circle')).toHaveCount(2 * points);
     for (const reading of series) {
-      assert.equal(reading.quantity_series.plot.source_samples, 64);
-      assert.equal(reading.quantity_series.plot.points.length, 16);
-      assert.equal(reading.quantity_series.plot.omitted_points, 16);
-      assert.equal(reading.quantity_series.plot.unavailable_samples, 32);
+      assert.equal(reading.quantity_series.plot.source_samples, samples);
+      assert.equal(reading.quantity_series.plot.points.length, points);
+      assert.equal(reading.quantity_series.plot.omitted_points, omitted);
+      assert.equal(reading.quantity_series.plot.unavailable_samples, unavailable);
     }
-    assert.ok(Buffer.byteLength(JSON.stringify(canonical.face)) > 60 * 1024);
+    if (samples === 64) assert.ok(Buffer.byteLength(JSON.stringify(canonical.face)) > 60 * 1024);
     assert.deepEqual(errors, []);
     await writeFile(path.join(output, 'owner-frame.json'), source.text);
     await writeFile(path.join(output, 'canonical-face-envelope.json'), occurrence.canonical);
@@ -158,7 +174,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
       browser_boot_id: occurrence.credential.boot_id,
       face_id: canonical.face.identity, face_revision: canonical.face_revision_decimal,
       show_id: occurrence.view.show_id, chromium: true, wasm: true,
-      physical_sensor: false, recorder_acknowledgement: false, released_acceptance: false,
+      physical_sensor: false, recorder_acknowledgement: committed, released_acceptance: false,
     }));
   } finally {
     try {

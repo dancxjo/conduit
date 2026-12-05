@@ -130,10 +130,23 @@ enum InstalledRoute {
 }
 
 fn run(recording: bool, installed_route: Option<InstalledRoute>) {
-    let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
-        "recording-residence",
-        "test",
-    ));
+    let live_service = match installed_route {
+        Some(InstalledRoute::Publish) => {
+            std::env::var_os("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR")
+                .map(std::path::PathBuf::from)
+        }
+        _ => None,
+    };
+    let root = if let Some(service) = live_service.as_ref() {
+        assert!(service.is_absolute());
+        std::fs::create_dir(service).expect("browser service directory must be fresh");
+        service.join("state")
+    } else {
+        std::env::temp_dir().join(crate::durable_host::fresh_identity(
+            "recording-residence",
+            "test",
+        ))
+    };
     std::fs::create_dir_all(root.join("snapshots")).unwrap();
     std::fs::create_dir(root.join("body-state")).unwrap();
     crate::durable_host::write_json_atomic(
@@ -369,8 +382,11 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
                 boot_id: "boot/recording-history-reopened".into(),
                 offer_generation: owner_peer.offer_generation,
             },
+            live_service.as_deref(),
         );
-        std::fs::remove_dir_all(root).unwrap();
+        if live_service.is_none() {
+            std::fs::remove_dir_all(root).unwrap();
+        }
         return;
     }
     let (carrier, _) = begin(&mut owner, &credential, &advertisement);

@@ -34,8 +34,11 @@ impl BrowserHistoryProof {
         Some(Self::prepare(owner, root, Some(output)))
     }
 
-    pub(crate) fn prepare_local(owner: &mut Owner, root: &Path) -> Self {
-        Self::prepare(owner, root, None)
+    pub(crate) fn prepare_local(owner: &mut Owner, root: &Path, output: Option<PathBuf>) -> Self {
+        if let Some(output) = output.as_ref() {
+            fs::create_dir(output).expect("proof directory must be fresh");
+        }
+        Self::prepare(owner, root, output)
     }
 
     fn prepare(owner: &mut Owner, root: &Path, output: Option<PathBuf>) -> Self {
@@ -223,7 +226,7 @@ impl BrowserHistoryProof {
                     "browser_host": self.runtime.host, "browser_boot": self.runtime.boot,
                     "face_id": face.identity, "face_revision": face.revision.to_string(),
                     "face_bytes": raw.len(), "frame_bytes": frame.len(),
-                    "full_readings_per_channel": 64, "channels": 2,
+                    "full_readings_per_channel": expected_samples, "channels": 2,
                     "chromium": false, "wasm": false, "physical_show": false,
                 }))
                 .unwrap(),
@@ -234,9 +237,10 @@ impl BrowserHistoryProof {
             .acknowledge_browser_mask_show(&self.window, &binding, &request, &show)
             .is_err());
         assert!(owner.browser_face_response_bytes(&request, &face).is_none());
+        owner.browser_cancel_window(root, &self.window).unwrap();
         if let Some(output) = self.output {
             eprintln!(
-                "original64 authenticated native ABI proof={}",
+                "authenticated recording history native ABI proof={}",
                 output.display()
             );
         }

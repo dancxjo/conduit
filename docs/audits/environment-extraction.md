@@ -1286,8 +1286,16 @@ files byte for byte. With explicit workset approval supplied by the test, the
 retained Body runs the History Source and publishes the original producer
 identity, sequence, Boot clock and typed quantities in its Face. The native
 CPU scene and authenticated browser CPU runtime consume the same Face. The
-browser returns its Show acknowledgement over the planned Line. This run
-has one producer and uses the browser runtime's native ABI.
+browser returns its Show acknowledgement over the planned Line.
+
+`cargo xtask prove environment recording-committed-browser HANDBOOK-PACKAGE`
+continues that one-producer proof in pinned Chromium. The CPU browser leaves
+and its admission window closes before the ordinary control actor serves the
+same retained Body. A fresh WASM Host joins over its own authenticated Line,
+starts a new History Play through the control actor, and receives the current
+Face and an accepted Show. The proof checks the original producer context,
+sequence, Boot clock and displayed quantities against the CPU proof across
+the two Plays. The actor then completes ordinary Lull.
 
 A separate software proof runs the checked sampler Plan through the kernel
 with a simulated pulse provider. It checks the admitted request identity,

@@ -17,6 +17,7 @@ pub(super) fn prove_retained_face(
     reference: &BoundedResourceRef,
     producer: RecordingContext<'_>,
     current: StdHostConfig,
+    live_service: Option<&Path>,
 ) {
     let host = crate::durable_host::selected_host_configuration::reopen_committed_recording(
         &root.join("snapshots"),
@@ -40,7 +41,9 @@ pub(super) fn prove_retained_face(
         .unwrap();
     let browser =
         crate::durable_host::owner::controller::participants::BrowserHistoryProof::prepare_local(
-            &mut owner, root,
+            &mut owner,
+            root,
+            live_service.map(|service| service.join("native-abi")),
         );
     let mut worker = owner.start_service_run(root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(15);
@@ -103,4 +106,55 @@ pub(super) fn prove_retained_face(
     }
     assert_eq!(owner.session.evidence().body.state, BodyState::Lulled);
     assert_eq!(&state::load(root).unwrap().unwrap().body_id, body);
+    if let Some(service) = live_service {
+        serve_browser(root, service, owner, body, &current);
+    }
+}
+
+fn serve_browser(
+    root: &Path,
+    service: &Path,
+    owner: Owner,
+    body: &BodyId,
+    current: &StdHostConfig,
+) {
+    use crate::durable_host_control::environment_history_fixture::{
+        serve_owner, FixtureIdentity, FixtureStop,
+    };
+    let binary = std::path::PathBuf::from(
+        std::env::var_os("CONDUIT_RECORDING_PROOF_BIN").expect("current product CLI"),
+    );
+    assert!(binary.is_absolute() && binary.is_file());
+    let ready = serde_json::json!({
+        "schema": "conduit.proof/environment-recording-owner-service@1",
+        "state_dir": root, "binary": binary, "body_id": body,
+        "owner_host_id": current.host_id, "owner_boot_id": current.boot_id,
+        "fixture": "authenticated-committed-recording", "samples_per_channel": 1,
+    });
+    std::fs::write(
+        service.join("ready.json"),
+        serde_json::to_vec(&ready).unwrap(),
+    )
+    .unwrap();
+    let served = serve_owner(
+        root,
+        owner,
+        None,
+        FixtureIdentity {
+            target_id: "test/committed-recording-owner".into(),
+            image_content_digest: "test/committed-recording-history".into(),
+        },
+        Duration::from_secs(120),
+        Duration::from_secs(15),
+        || Ok(service.join("stop").is_file()),
+    )
+    .unwrap();
+    assert_eq!(served.stop, FixtureStop::Requested);
+    assert_eq!(&served.owner.session.evidence().body_id, body);
+    assert!(served.owner.current_play_id().is_none());
+    assert_eq!(
+        served.owner.session.evidence().body.state,
+        BodyState::Lulled
+    );
+    std::fs::write(service.join("retired"), "ordinary Lull completed").unwrap();
 }
