@@ -1,0 +1,83 @@
+//! Bridge authenticated wire transitions to the original remote kernel.
+use super::*;
+use crate::remote_cord_sessions::{MemberCordEvent, RemoteCordSession};
+
+impl InstalledRemoteFragment {
+    pub(crate) fn borrow_egress_frame(
+        &mut self,
+        endpoint: RemoteEndpointId,
+    ) -> Result<Option<(&mut RemoteCordSession, u64, &[u8])>, String> {
+        let Some((_, offer)) = self.egress_offer(endpoint)? else {
+            return Ok(None);
+        };
+        let payload = self
+            .scheduler
+            .host_value(offer.value)
+            .map_err(|e| format!("read protected kernel offer: {e:?}"))?;
+        let session = self
+            .sessions
+            .get_mut(endpoint)
+            .ok_or("protected kernel session is absent")?;
+        Ok(Some((session, offer.sequence, payload)))
+    }
+
+    pub(crate) fn apply_member_cord_frame(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        message: SessionMessage<'_>,
+    ) -> Result<MemberCordEvent, String> {
+        use MemberCordEvent as Event;
+        Ok(match message {
+            SessionMessage::Hello(_) => Event::Hello,
+            SessionMessage::Ready => Event::Ready,
+            SessionMessage::Offered { sequence, payload } => {
+                Event::Ingress(self.admit_ingress(endpoint, sequence, payload)?)
+            }
+            SessionMessage::Pressure { sequence } => Event::Pressure { sequence },
+            SessionMessage::Accepted { sequence } => {
+                let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
+                self.accept_egress_identity(&RemoteValueIdentity {
+                    endpoint,
+                    cord,
+                    sequence,
+                })?;
+                Event::Accepted { sequence }
+            }
+            SessionMessage::Delivered { sequence } => {
+                let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
+                self.deliver_egress_identity(&RemoteValueIdentity {
+                    endpoint,
+                    cord,
+                    sequence,
+                })?;
+                Event::Delivered { sequence }
+            }
+            SessionMessage::InputClosed { final_sequence } => {
+                self.close_ingress(endpoint)?;
+                Event::InputClosed { final_sequence }
+            }
+            SessionMessage::InputAbnormal {
+                final_sequence,
+                terminal,
+            } => {
+                self.close_ingress_abnormal(endpoint, terminal)?;
+                Event::InputAbnormal { final_sequence }
+            }
+            SessionMessage::Cancelled { code } => {
+                self.cancel()?;
+                Event::Cancelled { code }
+            }
+            SessionMessage::Failed { code } => {
+                self.cancel()?;
+                Event::Failed { code }
+            }
+            SessionMessage::Terminal {
+                disposition,
+                final_sequence,
+            } => Event::Terminal {
+                disposition,
+                final_sequence,
+            },
+        })
+    }
+}

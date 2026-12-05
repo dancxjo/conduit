@@ -1,11 +1,12 @@
 //! Original-Host backing for one protected frame and its plaintext.
 use super::member::{MemberCordRefusal, PreparedMemberCord, ProtectedMemberCord};
 use crate::{kernel_preparation::ImageMemoryLease, AdmittedRemoteFragment, StdHost};
+use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_protected_line::{
     CarrierFailure, ProtectedFrameCarrier, ProtectedLineError, Role, SessionBinding,
     SessionDisposition, SessionLimits,
 };
-use conduit_wire::{SessionFrame, SessionMessage};
+use conduit_wire::{SessionFrame, SessionMessage, SessionTerminalDisposition};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,39 @@ impl MemberCordWorkspace {
     }
 }
 
+/// One authenticated inbound frame after applying its exact kernel effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberCordEvent {
+    Hello,
+    Ready,
+    Ingress(RemoteIngressOutcome),
+    Pressure {
+        sequence: u64,
+    },
+    Accepted {
+        sequence: u64,
+    },
+    Delivered {
+        sequence: u64,
+    },
+    InputClosed {
+        final_sequence: u64,
+    },
+    InputAbnormal {
+        final_sequence: u64,
+    },
+    Cancelled {
+        code: u16,
+    },
+    Failed {
+        code: u16,
+    },
+    Terminal {
+        disposition: SessionTerminalDisposition,
+        final_sequence: u64,
+    },
+}
+
 impl ProtectedMemberCord {
     /// `None` sends the exact Hello. No implicit retry follows carrier failure.
     pub fn send_via(
@@ -116,6 +150,65 @@ impl ProtectedMemberCord {
             .map_err(|error| {
                 self.close_channel();
                 MemberCordRefusal::Carrier(error)
+            })
+    }
+
+    /// Offer one retained kernel value without allocating or copying it into
+    /// a second owner. The wire machine admits the exact offer before sending.
+    pub fn send_next_via(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        workspace: &mut MemberCordWorkspace,
+        carrier: &mut impl ProtectedFrameCarrier,
+    ) -> Result<bool, MemberCordRefusal> {
+        workspace.verify(self)?;
+        self.require_local_play(local)?;
+        if !local
+            .sessions()
+            .get(self.endpoint())
+            .is_some_and(|session| session.machine().is_active())
+        {
+            return Err(MemberCordRefusal::Preparation);
+        }
+        let Some((session, sequence, payload)) = local
+            .runtime_mut()
+            .borrow_egress_frame(self.endpoint())
+            .map_err(MemberCordRefusal::Kernel)?
+        else {
+            return Ok(false);
+        };
+        let length = self.send_on(
+            session,
+            Some(SessionMessage::Offered { sequence, payload }),
+            &mut workspace.plaintext,
+            &mut workspace.frame,
+        )?;
+        carrier
+            .send_frame(&workspace.frame[..length])
+            .map_err(|error| {
+                self.close_channel();
+                MemberCordRefusal::Carrier(error)
+            })?;
+        Ok(true)
+    }
+
+    /// Advance the installed kernel only after the original wire machine
+    /// authenticates and admits this frame. Ingress acceptance remains
+    /// distinct from delivery and no response is sent implicitly.
+    pub fn receive_and_apply_via(
+        &mut self,
+        local: &mut AdmittedRemoteFragment,
+        workspace: &mut MemberCordWorkspace,
+        carrier: &mut impl ProtectedFrameCarrier,
+        timeout_millis: u32,
+    ) -> Result<MemberCordEvent, MemberCordRefusal> {
+        let frame = self.receive_via(local, workspace, carrier, timeout_millis)?;
+        local
+            .runtime_mut()
+            .apply_member_cord_frame(self.endpoint(), frame.message)
+            .map_err(|error| {
+                self.close_channel();
+                MemberCordRefusal::Kernel(error)
             })
     }
 

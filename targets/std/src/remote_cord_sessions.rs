@@ -2,7 +2,7 @@
 
 pub mod member;
 mod member_workspace;
-pub use member_workspace::{MemberCordWorkspace, MemberCordWorkspaceLayout};
+pub use member_workspace::{MemberCordEvent, MemberCordWorkspace, MemberCordWorkspaceLayout};
 mod owned_layout;
 pub use owned_layout::RemoteCordSessionLayout;
 

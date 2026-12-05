@@ -27,6 +27,7 @@ pub enum MemberCordRefusal {
     Workspace,
     Carrier(CarrierFailure),
     Wire(WireError),
+    Kernel(String),
     Transport(ProtectedLineError),
 }
 
@@ -280,7 +281,7 @@ impl ProtectedMemberCord {
         self.send_on(session, None, plaintext, output)
     }
 
-    fn send_on(
+    pub(super) fn send_on(
         &mut self,
         session: &mut RemoteCordSession,
         message: Option<SessionMessage<'_>>,

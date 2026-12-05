@@ -676,17 +676,70 @@ fn run_body_time_qualified_tick() {
         ),
         conduit_core::BodyTimeQuality::Ready { .. }
     ));
-    source_runtime.accept_egress(&transfer).unwrap();
+    use crate::remote_cord_sessions::MemberCordEvent;
+    use conduit_wire::SessionMessage;
+    let probe = crate::allocation_probe::begin();
+    let (session, sequence, payload) = source_runtime
+        .borrow_egress_frame(source_endpoint)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.endpoint, source_endpoint);
+    assert_eq!(sequence, transfer.sequence);
+    assert_eq!(payload, transfer.bytes);
+    assert_eq!(probe.finish(), 0);
     assert_eq!(
         sink_runtime
-            .admit_ingress(sink_endpoint, transfer.sequence, &transfer.bytes)
+            .apply_member_cord_frame(
+                sink_endpoint,
+                SessionMessage::Offered {
+                    sequence: transfer.sequence,
+                    payload: &transfer.bytes
+                },
+            )
             .unwrap(),
-        conduit_kernel::scheduler::RemoteIngressOutcome::Accepted {
+        MemberCordEvent::Ingress(conduit_kernel::scheduler::RemoteIngressOutcome::Accepted {
+            sequence: transfer.sequence
+        })
+    );
+    assert_eq!(
+        source_runtime
+            .apply_member_cord_frame(
+                source_endpoint,
+                SessionMessage::Accepted {
+                    sequence: transfer.sequence
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::Accepted {
             sequence: transfer.sequence
         }
     );
-    source_runtime.deliver_egress(&transfer).unwrap();
-    sink_runtime.close_ingress(sink_endpoint).unwrap();
+    assert_eq!(
+        source_runtime
+            .apply_member_cord_frame(
+                source_endpoint,
+                SessionMessage::Delivered {
+                    sequence: transfer.sequence
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::Delivered {
+            sequence: transfer.sequence
+        }
+    );
+    assert_eq!(
+        sink_runtime
+            .apply_member_cord_frame(
+                sink_endpoint,
+                SessionMessage::InputClosed {
+                    final_sequence: transfer.sequence + 1
+                },
+            )
+            .unwrap(),
+        MemberCordEvent::InputClosed {
+            final_sequence: transfer.sequence + 1
+        }
+    );
     let mut sink_drained = false;
     for _ in 0..8 {
         if let Some(request) = sink_runtime.next_host_request() {
