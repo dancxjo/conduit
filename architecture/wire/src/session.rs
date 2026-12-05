@@ -513,6 +513,7 @@ pub struct SessionHello<'a> {
     pub limits: LinkLimits,
 }
 
+mod owned_layout;
 mod reconstruction;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
