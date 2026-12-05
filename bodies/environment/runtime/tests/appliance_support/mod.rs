@@ -52,3 +52,13 @@ pub fn native_advertisement(ready: &ReadyPulseBase<super::pulse::Provider>) -> H
         .unwrap();
     host
 }
+
+/// Mirror the immutable per-placement flash representation used by appliance Make.
+pub fn compact_frame(gear: &conduit_core::PlannedGear) -> (conduit_core::PlacementId, Vec<u8>) {
+    let mut frame = gear.clone();
+    frame.semantic_contract = conduit_core::KindSemanticContract::default();
+    (
+        frame.placement_id.clone(),
+        serde_json::to_vec(&frame).unwrap(),
+    )
+}

@@ -122,7 +122,8 @@ pub use generated::{
     VisualExperienceObservationVisibleText, VisualExperienceObservations, VisualExperienceRelation,
     VisualExperienceRelations, VisualExpressionInfo, VisualImpression, VisualImpressionDisposition,
     VisualMotionPreference, VisualPalettePreference, VisualSelectedObservationSigns,
-    VisualTypographyPreference,
+    VisualTypographyPreference, FACEUTTERANCEPROVENANCE_SEMANTIC_TYPE,
+    FACEUTTERANCEPROVENANCE_SEMANTIC_TYPE_IDENTITY,
 };
 
 mod application_event;

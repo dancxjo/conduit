@@ -35,3 +35,23 @@ Backs. Pulse transcripts, native timer completion, Host/Boot and grants are
 explicit fixtures. Its default-workload run advances logical time; it makes no
 physical overnight claim. Hardware assignment, real Body admission, display,
 wireless transport, recording and combined MCU capacity need further delivery.
+
+The separate `cargo xtask prove dht11 build-appliance` entrance builds a diagnostic
+four-sample, 3000 ms firmware caller. Make compiles the authored Source and the
+ordinary selected Plan. The caller independently owns Pico capture and fresh
+Boot/Plan/Play possession, completes monotonic waits, and uses the existing
+kernel. Compiled material and its digests grant no native authority. This build
+does not flash a board or establish physical execution.
+
+`cargo xtask prove environment appliance-memory` runs the same appliance-kernel
+contracts on 32-bit Linux and replays the consuming preparation trace into the
+firmware's pinned linked-list allocator at its unchanged 196 KiB capacity. It
+requires an x86 Linux host with 32-bit executable support and the toolchain's
+`i686-unknown-linux-musl` target. The entrance selects the toolchain linker;
+a separate system 32-bit C runtime is unnecessary. Immutable placement frames
+model flash storage outside the measured heap. Native identity/provider creation,
+boxed staging, the real four-operation issuance policy with a fixture key,
+Plan retirement, initialized software and the final kernel are inside the trace.
+Allocator bookkeeping and replay storage are outside it. The exact same one-time
+selection checks apply. This is 32-bit CPU layout/allocator evidence; Cortex
+alignment, stack, PIO/DMA behavior and physical-device proof remain separate.

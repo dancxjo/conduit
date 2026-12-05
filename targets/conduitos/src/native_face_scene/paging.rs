@@ -14,6 +14,13 @@ impl NativeFaceScene {
     /// Reading pages requires local input, not authority to invoke Body actions.
     /// Drafts/notices keep their existing footer; Patchbay owns separate geometry.
     pub fn page_controls(&self) -> Result<Option<NativePageControls>, FaceSceneError> {
+        self.page_controls_at_page(self.page)
+    }
+
+    pub(super) fn page_controls_at_page(
+        &self,
+        page: usize,
+    ) -> Result<Option<NativePageControls>, FaceSceneError> {
         if !self.local_input_available
             || self.pages() < 2
             || self.showing_diagram
@@ -51,8 +58,8 @@ impl NativeFaceScene {
         Ok(Some(NativePageControls {
             previous,
             next,
-            can_previous: self.page > 0,
-            can_next: self.page + 1 < self.pages(),
+            can_previous: page > 0,
+            can_next: page + 1 < self.pages(),
         }))
     }
 
@@ -97,6 +104,17 @@ impl NativeFaceScene {
         compact: bool,
         look_hint: bool,
     ) -> Result<(), FaceSceneError> {
+        self.append_page_controls_for_page(scene, controls, compact, look_hint, self.page)
+    }
+
+    pub(super) fn append_page_controls_for_page(
+        &self,
+        scene: &mut GraphicsScene,
+        controls: NativePageControls,
+        compact: bool,
+        look_hint: bool,
+        page: usize,
+    ) -> Result<(), FaceSceneError> {
         for (forward, bounds, enabled, label) in [
             (
                 false,
@@ -111,7 +129,7 @@ impl NativeFaceScene {
                 if compact { "Next" } else { "Next page" },
             ),
         ] {
-            let paint = if self.pressed_page() == Some(forward) {
+            let paint = if page == self.page && self.pressed_page() == Some(forward) {
                 GraphicsPaintRole::Focus
             } else if enabled {
                 GraphicsPaintRole::Accent

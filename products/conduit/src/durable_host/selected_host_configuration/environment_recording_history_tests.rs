@@ -109,6 +109,7 @@ fn selection(checked: &CheckedHostConfiguration, image: &HostImage) -> Selection
         source: canonical_host_configuration_conduit(checked.configuration()).unwrap(),
         configuration_id: checked.configuration_id().into(),
         host_image: Some(image.clone()),
+        residence_source: None,
     }
 }
 fn initialize(selected: &Selection) -> Result<StdHost, String> {

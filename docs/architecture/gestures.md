@@ -167,8 +167,9 @@ samples; an adapter's availability and physical touchscreen proof are separate.
 
 Recognition retains one press origin, optional tap target and exact Show/view
 basis. Release must travel horizontally at least the greater of 48 logical
-pixels and one fifth of the surface width. Vertical travel over 24 logical
-pixels permanently disqualifies the swipe. Movement over eight pixels or
+pixels and one fifth of the surface width. Once travel exceeds eight logical
+pixels, the dominant axis locks the gesture: horizontal intent tolerates later
+vertical drift; a vertical start permanently disqualifies the page swipe. Movement over eight pixels or
 leaving the original hit permanently disqualifies the tap, even if the pointer
 returns. Losing a tap does not prevent completing a horizontal page swipe.
 There is at most one page turn per release, and the first/last page never wrap.
@@ -176,5 +177,31 @@ There is at most one page turn per release, and the first/last page never wrap.
 Swipes are eligible only where the existing local page controls are available:
 not during editing, a local notice, or diagram reading. Input loss, changed
 Show/view and competing keyboard input cancel the pending gesture; held samples
-cannot rearm it. No timer, velocity estimator, history buffer or extra rendering
-budget is introduced. The existing footer and keyboard routes remain available.
+cannot rearm it. No timer, velocity estimator, history buffer or additional pixel
+surface is introduced. The existing footer and keyboard routes remain available.
+
+Once horizontal intent locks beyond tap slop, the current page and its available
+neighbor follow held samples as adjacent views of the same immutable Face.
+The seam is exact in either direction, including picture-to-text transitions.
+An unavailable direction retains one-quarter resistance and may reveal the
+compositor background; the first and last pages do not wrap.
+
+The Mask keeps the surface at its admitted origin and renders at most two
+clipped, translated page views into that same raster. The caller generates one
+FaceFrame at a time, retaining each page's original glyph, path and image
+geometry. It neither concatenates two command arrays nor adds another pixel
+surface or manifestation. Each image pass retains its existing read-lease
+checks. Failure of either pass or the final display commit retires the current
+rendering acknowledgement; old pixels cannot authorize an action. Protected
+image rendering remains unsupported where it was already unsupported.
+
+A caller may attach a bounded presentation pump before presenting the Mask.
+Release still selects the logical page once at the existing threshold, while
+the pump completes the visible arrival or snapback in at most eight local
+presentation phases. Each advance checks the exact Show and view basis; it is
+not a physical input occurrence and does not increment pointer sequences or
+invoke the Body. No wall-clock duration, velocity estimate or catch-up loop is
+introduced. Callers without a pump retain immediate release completion, and
+admitted reduced-motion policy suppresses automatic settling. Competing input,
+notices, changed views and replacement Shows cancel the transition. A fresh
+press during a partial presentation cannot acquire a control from either page.

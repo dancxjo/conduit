@@ -1,0 +1,31 @@
+//! Stream page layers into the sole caller-owned staging lease before upload.
+use super::*;
+use crate::native_compositor::{PageRaster, page_raster};
+
+impl NativeCompositor {
+    pub fn repaint_mask_pages(
+        &mut self,
+        face: &Face,
+        show: &MaskShow,
+        display: &HostBaseId,
+        offsets: &[i16],
+        render: impl FnMut(usize, &mut PageRaster<'_>) -> Result<(), NativeCompositorError>,
+    ) -> Result<&CompositionReceipt, NativeCompositorError> {
+        page_raster::check_offsets(offsets)?;
+        show.validate(face)
+            .map_err(|_| NativeCompositorError::ManifestationInvalid)?;
+        if show.show.lifecycle != ManifestationLifecycle::Available {
+            return Err(NativeCompositorError::StaleIdentity);
+        }
+        self.validate_binding(&show.show, &show.show.target_subject, display)?;
+        self.raster_with(
+            face,
+            &show.show,
+            &show.show.target_subject,
+            Mode::Repaint,
+            |lease, expression, look| {
+                page_raster::render_pages(lease, offsets, expression, look, false, render)
+            },
+        )
+    }
+}

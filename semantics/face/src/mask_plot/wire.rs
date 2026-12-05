@@ -132,7 +132,13 @@ impl PlannedMaskPlot {
         memory::generic_preparation_bytes(bytes)
     }
 
-    /// Valid only after `generic_json_plan_preparation_bytes` preparse fences.
+    /// Closed native family: plain local resource cords and ResourcePorts laws;
+    /// configured, recursive and generated constructor families remain refused.
+    pub fn native_json_plan_preparation_bytes(bytes: &[u8]) -> Result<usize, &'static str> {
+        memory::native_preparation_bytes(bytes)
+    }
+
+    /// Valid only after generic or native preparse family fences.
     pub fn json_plan_model_preparation_bytes(
         shape: crate::json_model_preflight::JsonModelShape,
     ) -> Option<usize> {

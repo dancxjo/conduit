@@ -93,3 +93,34 @@ fn push_header(canonical: &mut impl CanonicalSink, header: FragmentFingerprintHe
     execution_regions::push_canonical(canonical, header.execution_regions);
     execution_fusion::push_canonical(canonical, header.execution_fusions);
 }
+
+/// Digest exactly the existing canonical placement encoding. This inspects no
+/// authority and does not establish that the gear belongs to a valid Plan.
+pub fn planned_gear_digest(gear: &crate::PlannedGear) -> [u8; 32] {
+    let mut canonical = CanonicalHash::new();
+    placement::push_placement(&mut canonical, gear);
+    canonical.finish()
+}
+
+/// Encode the same placement with an independently retained semantic contract.
+/// This is pure canonical encoding, not proof of selection or authority.
+pub fn planned_gear_digest_with_contract(
+    gear: &crate::PlannedGear,
+    contract: &crate::KindSemanticContract,
+) -> [u8; 32] {
+    let mut canonical = CanonicalHash::new();
+    placement::push_placement_with_contract(&mut canonical, gear, contract);
+    canonical.finish()
+}
+
+/// Same canonical placement encoding with separately owned operation facts.
+/// Encoding does not grant selection, initialization or native authority.
+pub fn planned_gear_digest_with_operation(
+    gear: &crate::PlannedGear,
+    configuration: &[crate::ConfigurationEntry],
+    contract: &crate::KindSemanticContract,
+) -> [u8; 32] {
+    let mut canonical = CanonicalHash::new();
+    placement::push_placement_with_operation(&mut canonical, gear, configuration, contract);
+    canonical.finish()
+}

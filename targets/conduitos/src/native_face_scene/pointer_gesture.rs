@@ -12,6 +12,8 @@ enum Target {
 pub(super) struct PendingGesture {
     target: Option<Target>,
     swipe: bool,
+    horizontal: bool,
+    offset: i16,
     x: i16,
     y: i16,
     show: [u8; 32],
@@ -19,6 +21,21 @@ pub(super) struct PendingGesture {
 }
 
 impl NativeFaceScene {
+    /// Local presentation offset; never changes the semantic Face or Show.
+    pub fn page_drag_offset(&self) -> i16 {
+        self.input
+            .pointer
+            .as_ref()
+            .map_or(0, |gesture| gesture.offset)
+    }
+
+    pub(crate) fn page_drag_bounds(&self) -> LayoutRect {
+        LayoutRect {
+            x: self.page_drag_offset(),
+            ..self.screen
+        }
+    }
+
     pub(crate) fn pressed_control(&self) -> Option<FaceControl> {
         self.input
             .pointer
@@ -40,13 +57,14 @@ impl NativeFaceScene {
     }
 
     pub fn cancel_pointer_gesture(&mut self) -> bool {
-        self.input.pointer.take().is_some()
+        self.input.pointer.take().is_some() | self.cancel_reading_settle()
     }
 
     /// A tap permanently loses its target after eight logical pixels or leaving
     /// its hit. A page swipe may continue, but completes only on release with
-    /// horizontal travel of at least max(48, width/5), and never more than 24
-    /// vertical pixels. Both interpretations retain one exact Show/view basis.
+    /// horizontal travel of at least max(48, width/5). The first dominant axis
+    /// beyond tap slop locks reading intent; vertical starts cannot become page
+    /// swipes. Both interpretations retain one exact Show/view basis.
     pub fn pointer_sample(
         &mut self,
         x: i16,
@@ -71,15 +89,31 @@ impl NativeFaceScene {
                 FaceSceneInput::Unchanged
             });
         }
+        if self.reading_settle_pending() {
+            self.cancel_pointer_gesture();
+            return Ok(FaceSceneInput::Changed);
+        }
         if !press_edge && self.input.pointer.is_none() {
             return Ok(FaceSceneInput::Unchanged);
         }
-        let target = self.pointer_target(x, y)?;
+        let target = if press_edge
+            || self
+                .input
+                .pointer
+                .as_ref()
+                .is_some_and(|tap| tap.target.is_some())
+        {
+            self.pointer_target(x, y)?
+        } else {
+            None
+        };
         if press_edge {
             let swipe = self.page_controls()?.is_some();
             self.input.pointer = (target.is_some() || swipe).then_some(PendingGesture {
                 target,
                 swipe,
+                horizontal: false,
+                offset: 0,
                 x,
                 y,
                 show: Sha256::digest(show.show_id.as_str().as_bytes()).into(),
@@ -104,15 +138,35 @@ impl NativeFaceScene {
         let dy = y.abs_diff(tap.y);
         let lost_target =
             tap.target.is_some() && (target != tap.target || dx.unsigned_abs() > 8 || dy > 8);
+        let controls = self.page_controls()?;
         let tap = self.input.pointer.as_mut().unwrap();
+        let previous_offset = tap.offset;
         if lost_target {
             tap.target = None;
         }
-        if dy > 24 {
-            tap.swipe = false;
+        if tap.swipe && !tap.horizontal {
+            if dy > 8 && u32::from(dy) >= dx.unsigned_abs() {
+                tap.swipe = false;
+            } else if dx.unsigned_abs() > 8 && dx.unsigned_abs() > u32::from(dy) {
+                tap.horizontal = true;
+            }
         }
+        tap.offset = if tap.swipe && tap.horizontal {
+            let available = controls.is_some_and(|controls| {
+                if dx < 0 {
+                    controls.can_next
+                } else {
+                    controls.can_previous
+                }
+            });
+            let travel = if available { dx } else { dx / 4 };
+            let limit = i32::from(self.screen.width.saturating_sub(1)).min(i32::from(i16::MAX));
+            travel.clamp(-limit, limit) as i16
+        } else {
+            0
+        };
         if pressed {
-            return Ok(if lost_target {
+            return Ok(if lost_target || previous_offset != tap.offset {
                 FaceSceneInput::Changed
             } else {
                 FaceSceneInput::Unchanged
@@ -120,22 +174,27 @@ impl NativeFaceScene {
         }
         let tap = self.input.pointer.take().unwrap();
         if tap.swipe
+            && tap.horizontal
             && dx.unsigned_abs() >= u32::from((self.screen.width / 5).max(48))
             && self.page_controls()?.is_some()
         {
             let before = self.page;
             self.turn_page(dx < 0);
-            return Ok(if self.page != before {
-                FaceSceneInput::Changed
-            } else {
-                FaceSceneInput::Unchanged
-            });
+            self.begin_reading_settle(before, tap.offset, tap.show);
+            return Ok(
+                if self.page != before || tap.offset != 0 || previous_offset != 0 {
+                    FaceSceneInput::Changed
+                } else {
+                    FaceSceneInput::Unchanged
+                },
+            );
         }
         if tap.target.is_some() {
             // Only a completed tap enters the existing semantic input path.
             self.pointer(x, y, show, sequence)
         } else {
-            Ok(if lost_target {
+            self.begin_reading_settle(self.page, tap.offset, tap.show);
+            Ok(if lost_target || tap.offset != 0 || previous_offset != 0 {
                 FaceSceneInput::Changed
             } else {
                 FaceSceneInput::Unchanged
@@ -176,6 +235,34 @@ impl NativeFaceScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_preserves_admitted_extent_and_cancellation_restores_origin() {
+        let face = super::super::tests::face(7);
+        let show = super::super::tests::fixture::show(&face);
+        let mut scene = NativeFaceScene::prepare(face, 320, 240).unwrap();
+        scene.show_details(true);
+        assert!(scene.page_controls().unwrap().is_some());
+        scene
+            .pointer_sample(200, 100, true, true, &show, 1)
+            .unwrap();
+        scene
+            .pointer_sample(120, 100, true, false, &show, 2)
+            .unwrap();
+        assert_eq!(scene.page_drag_offset(), -80);
+        assert_eq!(
+            scene.page_drag_bounds(),
+            LayoutRect {
+                x: -80,
+                y: 0,
+                width: 320,
+                height: 240,
+            }
+        );
+        assert!(scene.cancel_pointer_gesture());
+        assert_eq!(scene.page_drag_offset(), 0);
+        assert_eq!(scene.page_drag_bounds(), scene.screen);
+    }
 
     #[test]
     fn wrapped_control_reuses_one_admitted_marker() {

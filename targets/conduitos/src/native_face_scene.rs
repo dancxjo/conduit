@@ -15,6 +15,10 @@ use crate::display::{
     typography::{TextLayout, Typography},
 };
 
+#[path = "native_face_scene/memory.rs"]
+mod memory;
+pub use memory::{NativeSceneMemory, NativeSceneMemoryRefusal};
+
 #[path = "native_face_scene/boolean_choice.rs"]
 mod boolean_choice;
 #[path = "native_face_scene/continuation.rs"]
@@ -136,7 +140,7 @@ impl FaceFrame<'_> {
 pub struct NativeFaceScene {
     picture_frame: Option<picture::PicturePage>,
     quantity_series: Vec<conduit_face::ProjectedQuantitySeries>,
-    face: Face,
+    face: checked_face::SceneFace,
     screen: LayoutRect,
     text_scale_percent: u16,
     /// Admitted physical content origin shared by stored rows and frame chrome.
@@ -152,6 +156,7 @@ pub struct NativeFaceScene {
     showing_details: bool,
     showing_diagram: bool,
     input: input::InputState,
+    reading_motion: reading_presentation::ReadingMotion,
     graph_reading: Option<graph_reading::GraphReading>,
     interaction_admitted: bool,
     local_input_available: bool,
@@ -177,24 +182,6 @@ impl NativeFaceScene {
     /// Face wording, roles or owner-supplied action IDs.
     pub(crate) fn set_local_creche_preferences(&mut self, enabled: bool) {
         self.local_creche_preferences = enabled;
-    }
-
-    /// Bounded Mask-local outcome text. It never changes the owner's Face.
-    pub fn set_local_notice(&mut self, notice: &str) -> Result<(), FaceSceneError> {
-        if notice.is_empty()
-            || notice.len() > 96
-            || !notice.bytes().all(|byte| (32..=126).contains(&byte))
-        {
-            return Err(FaceSceneError::InputBound);
-        }
-        chrome::Chrome::prepare_selected(self.screen, self.text_scale_percent, self.typography)?
-            .admit_footer(notice, self.text_scale_percent)?;
-        self.local_notice = Some(notice.into());
-        Ok(())
-    }
-
-    pub fn clear_local_notice(&mut self) -> bool {
-        self.local_notice.take().is_some()
     }
 
     pub fn focused(&self) -> Option<FaceControl> {
@@ -496,3 +483,12 @@ mod paging_tests;
 #[cfg(test)]
 #[path = "native_face_scene/ambient_component_tests.rs"]
 mod ambient_component_tests;
+
+#[path = "native_face_scene/reading_presentation.rs"]
+mod reading_presentation;
+// The standalone scene proof includes this façade without every public consumer.
+#[allow(unused_imports)]
+pub use reading_presentation::{ReadingPage, ReadingPresentation};
+
+#[path = "native_face_scene/checked_face.rs"]
+mod checked_face;

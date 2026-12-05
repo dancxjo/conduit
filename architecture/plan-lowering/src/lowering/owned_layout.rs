@@ -34,7 +34,7 @@ impl Bytes {
 }
 
 /// No heap allocation, validation bypass, or borrowed status-as-authority.
-/// Retired State/fusion/pool, remote connections, resource-transfer and terminal-profile layouts
+/// Retired State/fusion/pool, remote connections, resource transfer with nested payloads and terminal-profile layouts
 /// remain available through the ordinary entrances but have no funded receipt
 /// here until their nested owners are accounted independently.
 pub fn fragment_lowering_layout(
@@ -51,8 +51,12 @@ pub fn fragment_lowering_layout(
                     .any(|r| r.protected.is_some() || r.compute.is_some())
         })
         || fragment.connections.iter().any(|c| {
-            c.resource.is_some()
-                || c.selected_line.is_some()
+            c.resource.as_ref().is_some_and(|resource| {
+                resource.contract.mobility != conduit_core::ResourcePortMobility::HostLocal
+                    || resource.source_binding.protected.is_some()
+                    || resource.source_binding.compute.is_some()
+                    || resource.source_binding.content.is_some()
+            }) || c.selected_line.is_some()
                 || !c.admitted_lines.is_empty()
                 || !fragment
                     .placements
@@ -102,6 +106,13 @@ pub fn fragment_lowering_layout(
     // These exact-capacity vectors are retained even for a zero-length local table.
     bytes.table::<LoweredRemoteEndpoint>(fragment.connections.len())?;
     bytes.table::<LoweredResourceCord>(fragment.connections.len())?;
+    bytes.table::<(NodeId, ResourceId, ConnectionId)>(
+        fragment
+            .connections
+            .iter()
+            .filter(|c| c.resource.is_some())
+            .count(),
+    )?;
     bytes.table::<LoweredForePort>(f)?;
     bytes.table::<KernelForeEndpointIdentity>(f)?;
     bytes.table::<LoweredRoute>(c)?;
@@ -167,6 +178,18 @@ pub fn fragment_lowering_layout(
         bytes.add(connection.connection_id.as_str().len())?;
         bytes.add(connection.connection_id.as_str().len())?;
         refusal = refusal.max(connection.connection_id.as_str().len());
+        if let Some(resource) = &connection.resource {
+            // Local resource Cords retain their own descriptive contract and
+            // plain binding. The bearer remains in the Host capability table.
+            for text in [
+                resource.contract.port_id.as_str(),
+                resource.contract.class_id.as_str(),
+                resource.source_binding.pool_id.as_str(),
+                resource.source_binding.class_id.as_str(),
+            ] {
+                bytes.add(text.len())?;
+            }
+        }
         slots = slots
             .checked_add(connection.item_capacity)
             .ok_or(LoweringError::CapacityOverflow)?;

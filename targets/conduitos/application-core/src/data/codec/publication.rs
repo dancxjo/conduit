@@ -1,13 +1,15 @@
 //! Private publication transfer; the complete ordinary Plan stays typed.
 //! Carry complete ordinary models through bounded CBOR, as the native Crèche
 //! already does. Public JSON and canonical admission remain unchanged.
+//! V4 compacts inner Face/basis and Plan identifiers through Serde ordinals;
+//! the complete ordinary Plan and each current Face/Show still cross admission.
 mod show;
 use super::{Command, Refusal, finite_cbor};
 use conduit_body::BodyId;
 use conduit_face::{Face, FaceContributionBasis};
 use serde::{Deserialize, Serialize};
 
-const MAGIC: &[u8] = b"CAPP\x02";
+const MAGIC: &[u8] = b"CAPP\x04";
 // Existing finite expanded Plan-value ceiling, measured in this private carrier.
 const MAX_PLAN_CBOR_BYTES: usize = 256 * 1024;
 
@@ -15,8 +17,8 @@ const MAX_PLAN_CBOR_BYTES: usize = 256 * 1024;
 struct Borrowed<'a> {
     slot: u8,
     body: &'a BodyId,
-    basis: &'a FaceContributionBasis,
-    face: &'a Face,
+    basis: finite_cbor::OrdinalBasis<'a>,
+    face: finite_cbor::OrdinalFace<'a>,
     show: show::ShowRef<'a>,
 }
 #[derive(Deserialize)]
@@ -52,8 +54,8 @@ pub(super) fn encode(command: &Command, output: &mut [u8]) -> Result<usize, Refu
             &Borrowed {
                 slot: *slot,
                 body,
-                basis,
-                face,
+                basis: finite_cbor::OrdinalBasis(basis),
+                face: finite_cbor::OrdinalFace(face),
                 show: show::ShowRef::from(show),
             },
             &mut output[MAGIC.len()..],
