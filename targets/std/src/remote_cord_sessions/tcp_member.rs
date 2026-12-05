@@ -17,6 +17,9 @@ use conduit_wire::{
 };
 use std::net::TcpStream;
 
+/// Finite Noise-protected frames on an explicitly selected TCP stream.
+pub const MEMBER_PROTECTED_TCP_BASE: &str = "conduit.base/protected-tcp@1";
+
 pub struct PreparedTcpMemberCord {
     transport: TcpMemberCord,
 }
@@ -58,6 +61,9 @@ impl PreparedMemberCord {
         policy: ProtectedSessionPolicy,
         keys: ([u8; 32], [u8; 32]),
     ) -> Result<PreparedTcpMemberCord, MemberCordRefusal> {
+        if self.attachment().base.as_str() != MEMBER_PROTECTED_TCP_BASE {
+            return Err(MemberCordRefusal::Preparation);
+        }
         let actual = host.advertisement();
         if actual.host_id != local.identity().host_id || actual.boot_id != local.identity().boot_id
         {

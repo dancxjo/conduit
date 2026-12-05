@@ -4,6 +4,7 @@ use crate::{
     body_clock_line::ProtectedTcpFrameCarrier,
     remote_cord_sessions::{
         member::PreparedMemberCord, CommittedTcpMemberCord, PreparedTcpMemberCord,
+        MEMBER_PROTECTED_TCP_BASE,
     },
 };
 use conduit_kernel::RemoteEndpointId;
@@ -17,6 +18,8 @@ pub(super) struct MemberTcpCords {
 
 pub struct SelectedMemberTcpConnection {
     pub endpoint: RemoteEndpointId,
+    pub binding_id: conduit_core::LinkBindingId,
+    pub base_instance_id: conduit_core::BaseInstanceId,
     pub carrier: ProtectedTcpFrameCarrier<TcpStream>,
     pub policy: ProtectedSessionPolicy,
     pub preshared_key: [u8; 32],
@@ -55,6 +58,14 @@ impl StdHost {
         mut connection: SelectedMemberTcpConnection,
     ) -> Result<(), String> {
         self.require_member_fragment_owner(ticket)?;
+        let attachment = cord.attachment();
+        if attachment.base.as_str() != MEMBER_PROTECTED_TCP_BASE
+            || attachment.link_binding_id != connection.binding_id
+            || attachment.base_instance_id != connection.base_instance_id
+        {
+            return Err("selected TCP stream differs from the planned Cord attachment".into());
+        }
+
         let index = ticket
             .receipt
             .fragments

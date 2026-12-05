@@ -293,6 +293,39 @@ pub(super) fn check_tcp_ticket_custody(
         "transport/retained-tcp-fixture".into(),
     )
     .unwrap();
+    let sink_binding = sink_cord.attachment().link_binding_id.clone();
+    let sink_instance = sink_cord.attachment().base_instance_id.clone();
+    let source_binding = cord.attachment().link_binding_id.clone();
+    let source_instance = cord.attachment().base_instance_id.clone();
+    let refused_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let refused_stream = TcpStream::connect(refused_listener.local_addr().unwrap()).unwrap();
+    let refused_cord = PreparedMemberCord::prepare_from_receipts(
+        wake,
+        plan,
+        &play,
+        source_receipt,
+        sink_receipt,
+        connection,
+        "transport/retained-tcp-fixture".into(),
+    )
+    .unwrap();
+    assert!(source_host
+        .retain_member_tcp_cord(
+            source_ticket,
+            &source_fragment,
+            refused_cord,
+            SelectedMemberTcpConnection {
+                endpoint,
+                binding_id: source_binding.clone(),
+                base_instance_id: "base/foreign-instance".into(),
+                carrier: ProtectedTcpFrameCarrier::new(refused_stream, Duration::from_secs(2)),
+                policy: test_tcp_policy(),
+                preshared_key: [3; 32],
+                ephemeral_private_key: [4; 32],
+            },
+        )
+        .unwrap_err()
+        .contains("planned Cord attachment"));
     let policy = test_tcp_policy();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -311,6 +344,8 @@ pub(super) fn check_tcp_ticket_custody(
                     sink_cord,
                     SelectedMemberTcpConnection {
                         endpoint: sink_endpoint,
+                        binding_id: sink_binding,
+                        base_instance_id: sink_instance,
                         carrier: ProtectedTcpFrameCarrier::new(sink_tcp, timeout),
                         policy,
                         preshared_key: [3; 32],
@@ -326,6 +361,8 @@ pub(super) fn check_tcp_ticket_custody(
                 cord,
                 SelectedMemberTcpConnection {
                     endpoint,
+                    binding_id: source_binding,
+                    base_instance_id: source_instance,
                     carrier: ProtectedTcpFrameCarrier::new(tcp, timeout),
                     policy,
                     preshared_key: [3; 32],

@@ -487,7 +487,7 @@ fn run_body_time_qualified_tick() {
     let mut line = process_owned_line_offer_with_limits(
         "remote-tick-line",
         "remote-tick-binding",
-        BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
+        BaseImplementationId::from(crate::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE),
         "remote-tick-instance",
         &source,
         &sink,
@@ -513,7 +513,7 @@ fn run_body_time_qualified_tick() {
         &placements,
         &[
             BaseImplementationId::from("conduit.base/local@1"),
-            BaseImplementationId::from("conduit.base/websocket-rfc6455@1"),
+            BaseImplementationId::from(crate::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE),
         ],
         PlanningOptions {
             connection_bases: &BTreeMap::new(),

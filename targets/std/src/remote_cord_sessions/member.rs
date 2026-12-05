@@ -135,6 +135,10 @@ impl PreparedMemberCord {
         })
     }
 
+    pub(crate) fn attachment(&self) -> &conduit_wire::LineAttachment {
+        &self.wire.attachment
+    }
+
     pub fn protected_binding(&self) -> &ProtectedBinding {
         &self.protected
     }
