@@ -113,5 +113,15 @@ mod tests {
         assert!(admitted.identity().has_canonical_id());
         host.release_remote_fragment(admitted).unwrap();
         assert_eq!(observed.load(Ordering::Acquire), baseline);
+
+        let mut member = host
+            .prepare_member_fragments(&wake, &plan, &play, None, &mut crate::ThreadTimer)
+            .unwrap();
+        assert_eq!(member.receipt().fragments.len(), 1);
+        assert!(observed.load(Ordering::Acquire) > baseline);
+        host.release_member_fragment_preparation(&mut member)
+            .unwrap();
+        drop(member);
+        assert_eq!(observed.load(Ordering::Acquire), baseline);
     }
 }

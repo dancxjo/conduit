@@ -83,7 +83,7 @@ impl DurableHostRuntime {
             scope: None,
             prepared: None,
             fragments: None,
-            active_fragments: Vec::new(),
+            active_fragments: None,
             control: Default::default(),
             cancellation_request: Some(conduit_std_host::RunControlRequestId::new(
                 "member/startup-cancel",

@@ -145,7 +145,7 @@ pub(super) struct MemberRun {
     scope: Option<(Box<Wake>, Box<BodyPlan>, BodyPlayIdentity)>,
     prepared: Option<PreparedDelegatedBody>,
     fragments: Option<conduit_std_host::PreparedMemberFragments>,
-    active_fragments: Vec<conduit_std_host::AdmittedRemoteFragment>,
+    active_fragments: Option<conduit_std_host::CommittedMemberFragments>,
     control: conduit_std_host::RunControl,
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
@@ -157,7 +157,7 @@ impl MemberRun {
         self.prepared.is_some()
             || self.fragments.is_some()
             || self.scope.is_some()
-            || !self.active_fragments.is_empty()
+            || self.active_fragments.is_some()
     }
 
     fn committed_startup(

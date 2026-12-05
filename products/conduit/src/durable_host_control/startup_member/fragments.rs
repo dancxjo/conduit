@@ -78,7 +78,7 @@ impl MemberRun {
             return Err("startup commit differs from actual fragment preparation".into());
         }
         self.active_fragments =
-            host.commit_member_fragment_preparation(prepared, plan, &committed)?;
+            Some(host.commit_member_fragment_preparation(prepared, plan, &committed)?);
         self.scope.take();
         Ok(Reply::FragmentsCommitted { receipt })
     }
@@ -91,21 +91,24 @@ impl MemberRun {
         receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
     ) -> Result<(), String> {
         let current = host.advertisement();
-        if self.active_fragments.is_empty()
-            || self
-                .fragments
-                .as_ref()
-                .is_none_or(|ticket| ticket.receipt() != receipt)
+        if self
+            .fragments
+            .as_ref()
+            .is_none_or(|ticket| ticket.receipt() != receipt)
             || receipt.host_id != current.host_id
             || receipt.boot_id != current.boot_id
             || receipt.offer_generation != current.offer_generation
         {
             return Err("startup cancellation differs from committed member fragments".into());
         }
-        for fragment in &mut self.active_fragments {
+        let active = self
+            .active_fragments
+            .as_mut()
+            .ok_or("committed fragments are absent")?;
+        for fragment in active.iter_mut() {
             fragment.runtime_mut().cancel()?;
         }
-        while let Some(fragment) = self.active_fragments.pop() {
+        while let Some(fragment) = active.pop() {
             host.release_remote_fragment(fragment)?;
         }
         Ok(())

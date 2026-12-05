@@ -78,7 +78,7 @@ fn authenticated_fragment_prepare_keeps_exact_custody_until_abort() {
 }
 
 #[test]
-fn selected_image_fragment_prepare_refuses_without_complete_managed_memory_accounting() {
+fn selected_image_fragment_prepare_refuses_unsupported_remote_shape() {
     let mut f = fixture();
     authenticate(&mut f);
     let scope = f.session.realization().unwrap();
@@ -88,7 +88,9 @@ fn selected_image_fragment_prepare_refuses_without_complete_managed_memory_accou
         plan: Box::new(scope.plan.clone()),
         global_play: f.challenge.global_play.clone(),
     });
-    assert!(matches!(result, Err(error) if error.contains("managed-memory accounting")));
+    assert!(
+        matches!(result, Err(error) if error.contains("remote fragment exceeds the installed std kernel profile"))
+    );
     assert!(!f.runtime.startup_member_custody_retained());
 }
 
@@ -154,7 +156,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     assert!(f.runtime.startup_member_custody_retained());
     let actor = f.runtime.startup_member.as_ref().unwrap();
     assert_eq!(
-        actor.active_fragments[0].identity(),
+        actor.active_fragments.as_ref().unwrap()[0].identity(),
         &receipt.fragments[0].play
     );
     assert!(f

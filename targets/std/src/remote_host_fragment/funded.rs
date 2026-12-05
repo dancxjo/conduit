@@ -10,12 +10,18 @@ impl StdHost {
     /// Reserve both allocation phases against the original IMAGE before
     /// creating an owned runtime. Member collection and transport leases are
     /// separate and must remain in scope before publishing any Prepared receipt.
-    #[allow(dead_code)] // Member collection and transport funding are being connected.
     pub(crate) fn prepare_funded_remote_fragment(
         &mut self,
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
+        if fragment.connections.iter().any(|cord| {
+            cord.admitted_lines.iter().any(|line| {
+                line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted
+            })
+        }) {
+            return Err("selected IMAGE member fragment requires authenticated Lines".into());
+        }
         self.kernel_resources.preflight_image_shape([fragment])?;
         let lowering_bytes = prepared_body_fragment_lowering_bytes(scope)
             .map_err(|e| format!("funded remote lowering layout: {e:?}"))?;

@@ -1,10 +1,11 @@
 //! Fund the complete local assignment of one installed member before global start.
-use crate::body_execution::CommittedBodyStartup;
+use crate::{body_execution::CommittedBodyStartup, kernel_preparation::ImageMemoryLease};
 use crate::{AdmittedRemoteFragment, StdHost, TimerAdapter};
 use conduit_body::{BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{ActivePlayIdentity, BootId, FragmentId, HostId, OfferGeneration};
 use serde::{Deserialize, Serialize};
 mod owner;
+mod storage;
 
 /// Publish only after every fragment assigned to this Host has been funded.
 /// The caller authenticates this receipt against the actual member carrier.
@@ -29,6 +30,33 @@ pub struct FragmentPreparationReceipt {
 pub struct PreparedMemberFragments {
     receipt: MemberFragmentPreparationReceipt,
     fragments: Vec<AdmittedRemoteFragment>,
+    memory: Option<ImageMemoryLease>,
+}
+
+#[must_use = "the original Host must release the committed fragments"]
+pub struct CommittedMemberFragments {
+    fragments: Vec<AdmittedRemoteFragment>,
+    _memory: Option<ImageMemoryLease>,
+}
+
+impl CommittedMemberFragments {
+    pub fn pop(&mut self) -> Option<AdmittedRemoteFragment> {
+        self.fragments.pop()
+    }
+}
+
+impl core::ops::Deref for CommittedMemberFragments {
+    type Target = [AdmittedRemoteFragment];
+
+    fn deref(&self) -> &Self::Target {
+        &self.fragments
+    }
+}
+
+impl core::ops::DerefMut for CommittedMemberFragments {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.fragments
+    }
 }
 
 impl PreparedMemberFragments {
@@ -63,26 +91,42 @@ impl StdHost {
                 "member fragments require the exact BodyTime admission when planned".into(),
             );
         }
-        let local = scope
-            .local_fragments()
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "member fragment assignment is ambiguous")?;
+        // The immutable witness already checked every local entry for ambiguity.
+        let count = scope.local_fragments().flatten().count();
+        let selected_image = self.kernel_resources.has_image_bounds();
+        let memory = if selected_image {
+            if body_time.is_some() {
+                return Err("selected IMAGE member BodyTime needs owned clock backing".into());
+            }
+            self.kernel_resources.preflight_image_shape(
+                scope
+                    .local_fragments()
+                    .flatten()
+                    .map(|part| part.fragment()),
+            )?;
+            let bytes = storage::member_preparation_bytes(scope, count)?;
+            Some(self.kernel_resources.fund_tick_preparation(bytes)?)
+        } else {
+            None
+        };
         let mut ticket = PreparedMemberFragments {
             receipt: MemberFragmentPreparationReceipt {
                 global_play: play.clone(),
                 host_id: self.advertisement.host_id.clone(),
                 boot_id: self.advertisement.boot_id.clone(),
                 offer_generation: self.advertisement.offer_generation,
-                fragments: Vec::with_capacity(local.len()),
+                fragments: Vec::with_capacity(count),
             },
-            fragments: Vec::with_capacity(local.len()),
+            fragments: Vec::with_capacity(count),
+            memory,
         };
-        for scope in local {
+        for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
             let admitted = match body_time {
                 Some(admission) => {
                     self.prepare_remote_fragment_with_body_time(plan, admission, fragment, timer)
                 }
+                None if selected_image => self.prepare_funded_remote_fragment(scope),
                 None => self.prepare_remote_fragment(fragment),
             };
             match admitted {
@@ -113,13 +157,16 @@ impl StdHost {
         ticket: &mut PreparedMemberFragments,
         plan: &BodyPlan,
         startup: &CommittedBodyStartup,
-    ) -> Result<Vec<AdmittedRemoteFragment>, String> {
+    ) -> Result<CommittedMemberFragments, String> {
         self.require_member_fragment_owner(ticket)?;
         startup.for_play(plan, &ticket.receipt.global_play)?;
         if ticket.fragments.is_empty() {
             return Err("member fragment preparation was already consumed".into());
         }
-        Ok(std::mem::take(&mut ticket.fragments))
+        Ok(CommittedMemberFragments {
+            fragments: std::mem::take(&mut ticket.fragments),
+            _memory: ticket.memory.clone(),
+        })
     }
 
     pub fn release_member_fragment_preparation(
