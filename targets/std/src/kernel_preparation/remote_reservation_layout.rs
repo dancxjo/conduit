@@ -3,6 +3,38 @@ use super::*;
 use core::mem::size_of;
 
 impl KernelResourceLedger {
+    /// Stage one already lowered remote reservation against the Host's original
+    /// IMAGE counter. The caller retains and independently funds the runtime.
+    #[allow(dead_code)] // The selected remote runtime enters here after preparation funding.
+    pub(crate) fn reserve_funded_remote_fragment(
+        &mut self,
+        advertisement: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &conduit_plan_lowering::lowering::LoweredPlanFragment,
+        lease: &super::ImageMemoryLease,
+    ) -> Result<KernelResourceReservation, String> {
+        self.require_input_memory_owner(lease)?;
+        let required = self.remote_reservation_backing_bytes(fragment)?;
+        if required > lease.reserved_bytes()
+            || lowered.identity.plan_id != fragment.plan_id
+            || lowered.identity.fragment_id != fragment.fragment_id
+        {
+            return Err("remote reservation differs from its funded fragment backing".into());
+        }
+        self.preflight_image_shape([fragment])?;
+        validate_exact_profile(advertisement, fragment)?;
+        let mut staged = self.clone();
+        let reservation =
+            staged.reserve_funded_placement_resources(advertisement, fragment, lowered)?;
+        for (live, admitted) in self.pools.iter_mut().zip(staged.pools) {
+            live.copy_usage_from(&admitted);
+        }
+        for (live, admitted) in self.instances.iter_mut().zip(staged.instances) {
+            live.1 = admitted.1;
+        }
+        Ok(reservation)
+    }
+
     /// Count the staging clone and the exact requested reservation backing.
     /// Preparation still needs separate lowering, driver and Line custody.
     #[allow(dead_code)] // The selected remote IMAGE funding path is being assembled.
@@ -70,6 +102,43 @@ impl KernelResourceLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_remote_reservation_requires_the_original_counter_and_exact_bytes() {
+        let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        let advertisement = &exact.source_advertisement;
+        let fragment = exact
+            .plan
+            .fragments
+            .iter()
+            .find(|f| f.host_id == advertisement.host_id)
+            .unwrap();
+        let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+        let mut ledger = KernelResourceLedger::new(advertisement).unwrap();
+        let mut other = KernelResourceLedger::new(advertisement).unwrap();
+        let bounds = super::super::image_test_fixture::bounds();
+        ledger.bind_image_bounds(&bounds).unwrap();
+        other.bind_image_bounds(&bounds).unwrap();
+        let bytes = ledger.remote_reservation_backing_bytes(fragment).unwrap();
+        let short = ledger.fund_tick_preparation(bytes - 1).unwrap();
+        assert!(ledger
+            .reserve_funded_remote_fragment(advertisement, fragment, &lowered, &short)
+            .is_err());
+        assert!(ledger.is_idle());
+        drop(short);
+        let foreign = other.fund_tick_preparation(bytes).unwrap();
+        assert!(ledger
+            .reserve_funded_remote_fragment(advertisement, fragment, &lowered, &foreign)
+            .is_err());
+        assert!(ledger.is_idle());
+        let exact = ledger.fund_tick_preparation(bytes).unwrap();
+        let reservation = ledger
+            .reserve_funded_remote_fragment(advertisement, fragment, &lowered, &exact)
+            .unwrap();
+        assert!(!ledger.is_idle());
+        ledger.release(reservation).unwrap();
+        assert!(ledger.is_idle());
+    }
 
     #[test]
     fn ordinary_remote_reservation_shape_matches_staged_allocation() {
