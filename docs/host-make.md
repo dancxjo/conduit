@@ -270,6 +270,12 @@ cargo xtask make body prove-installed-patchbay --bundle /path/to/install-bundle 
 
 ### Recover execution receipt capacity on installed Linux
 
+Before a maintenance Lull that must leave room for a subsequent Wake, run
+`conduit body lull --state-dir "$STATE" --reserve-next-play`. The owner
+checks capacity for the running Play's outcome and the next Play before
+requesting the stop. If capacity is insufficient, the current Play continues.
+An ordinary Lull can still stop it when only its outcome fits.
+
 When the retained owner's execution receipt inventory is full, stop the Host
 service and archive a prefix of the live receipts. Keep the same installed
 state directory.

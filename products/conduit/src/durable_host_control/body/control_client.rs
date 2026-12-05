@@ -181,6 +181,7 @@ fn clear_token(request: &mut Request) {
         | Request::StartupMember { token, .. }
         | Request::BodyMemberCarrierReceiver { token, .. }
         | Request::BodyLull { token, .. }
+        | Request::BodyMaintenanceLull { token, .. }
         | Request::InspectWorkerText { token, .. }
         | Request::CompleteWorkerText { token, .. }
         | Request::Status { token, .. } => token.fill(0),

@@ -3,7 +3,9 @@ mod controller;
 #[cfg(test)]
 pub(crate) use controller::published_todo_test_fixture;
 #[cfg(test)]
-pub(crate) use controller::service_workset_tests::fixture as service_workset_fixture;
+pub(crate) use controller::service_workset_tests::{
+    fill_to_last_execution_slot, fixture as service_workset_fixture,
+};
 mod image;
 mod native_observation;
 mod retained_source;
@@ -21,6 +23,7 @@ pub(crate) use controller::{
 pub(crate) use controller::{CohortWorker, StartupSelection};
 use retained_source::checked as checked_retained_source;
 use serde::Deserialize;
+pub(crate) use state::require_execution_capacity_for;
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
