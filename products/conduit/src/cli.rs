@@ -509,6 +509,9 @@ pub(crate) enum BodyCommand {
         descriptor: PathBuf,
         #[arg(long)]
         authorize_return: bool,
+        /// Recover and retire an exact recording attempt previously sent to the Owner.
+        #[arg(long, requires = "authorize_return")]
+        recover_recording: bool,
     },
     /// Expose a pinned TLS return entrance for one retained member.
     MemberRoute {

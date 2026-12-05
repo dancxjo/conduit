@@ -39,6 +39,16 @@ impl PendingProducerChallenge {
     }
 }
 
+/// Independently selected when the original producer signed. A fresh Boot can
+/// reopen the exact generation without taking identity from the retained chunk.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[serde(deny_unknown_fields)]
+struct RecordingOrigin {
+    plan: conduit_core::PlanId,
+    play: conduit_core::ActivePlayId,
+    samples: usize,
+}
+
 /// Original locally signed attempt. It borrows the exact generation until
 /// acceptance or refusal and consumes the attempt on verification.
 #[allow(dead_code)] // The installed recording carrier is not wired yet.
@@ -47,6 +57,7 @@ pub(in crate::durable_host) struct SignedPendingRecording<'a> {
     credential: &'a MembershipCredential,
     pending: &'a PendingRecordingSnapshot,
     challenge: CurrentMemberPayloadChallenge,
+    origin: RecordingOrigin,
     deadline: std::time::Instant,
     signature: [u8; 64],
 }
@@ -150,7 +161,7 @@ pub(in crate::durable_host) fn sign_pending_recording<'a>(
         || actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
         || context.boot != &actual.boot_id
-        || !pending.matches_context(context)
+        || !pending.matches_context(RecordingContext { ..context })
         || challenge.body_id != credential.body_id
         || challenge.part_id != credential.part_id
         || challenge.member.host_id != actual.host_id
@@ -193,6 +204,11 @@ pub(in crate::durable_host) fn sign_pending_recording<'a>(
         credential,
         pending,
         challenge: challenge.clone(),
+        origin: RecordingOrigin {
+            plan: context.plan.clone(),
+            play: context.play.clone(),
+            samples: pending.sample_count(),
+        },
         deadline: producer_challenge.deadline,
         signature: key.sign(&digest),
     })

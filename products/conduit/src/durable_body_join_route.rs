@@ -8,6 +8,8 @@ mod prepared;
 #[path = "durable_body_join_route/recording.rs"]
 mod recording;
 pub(crate) use prepared::PreparedAdmissionRoute;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use recording::recover_on_pinned_tls;
 #[path = "durable_body_join_route/native_lines.rs"]
 mod native_lines;
 #[path = "durable_body_join_route/response_document.rs"]

@@ -153,13 +153,7 @@ impl IssuedCurrentMemberPayload {
         if now_millis < c.issued_at_millis || now_millis >= c.expires_at_millis {
             return Err(FederationRefusal::Expired);
         }
-        let transcript = current_member_payload_transcript(c, payload)?;
-        let signature = Signature::from_slice(signature)
-            .map_err(|_| FederationRefusal::MutualAuthenticationFailed)?;
-        VerifyingKey::from_bytes(&c.member.verifying_key)
-            .map_err(|_| FederationRefusal::InvalidPeerKey)?
-            .verify_strict(&transcript, &signature)
-            .map_err(|_| FederationRefusal::MutualAuthenticationFailed)?;
+        verify_current_member_payload_signature(c, &c.member.verifying_key, payload, signature)?;
         Ok(AttributedCurrentMemberPayload {
             challenge: self.challenge,
             payload,
@@ -239,4 +233,24 @@ pub fn current_member_payload_transcript(
     digest.update((payload.len() as u64).to_le_bytes());
     digest.update(Sha256::digest(payload));
     Ok(digest.finalize().into())
+}
+
+/// Check historical producer attribution under an independently supplied key.
+/// Freshness and current carrier authority remain the caller's responsibility.
+pub fn verify_current_member_payload_signature(
+    challenge: &CurrentMemberPayloadChallenge,
+    expected_key: &[u8; 32],
+    payload: &[u8],
+    signature: &[u8],
+) -> Result<(), FederationRefusal> {
+    if challenge.member.verifying_key != *expected_key {
+        return Err(FederationRefusal::ChallengeContextMismatch);
+    }
+    let transcript = current_member_payload_transcript(challenge, payload)?;
+    let signature = Signature::from_slice(signature)
+        .map_err(|_| FederationRefusal::MutualAuthenticationFailed)?;
+    VerifyingKey::from_bytes(expected_key)
+        .map_err(|_| FederationRefusal::InvalidPeerKey)?
+        .verify_strict(&transcript, &signature)
+        .map_err(|_| FederationRefusal::MutualAuthenticationFailed)
 }
