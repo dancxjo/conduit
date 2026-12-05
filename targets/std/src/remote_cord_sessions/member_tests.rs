@@ -2,7 +2,7 @@ use super::*;
 use conduit_body::{
     Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, ResidentPlot, Wake,
 };
-use conduit_core::{seal_plan, PlanFragment, PlotIdentity};
+use conduit_core::{bind_active_play, seal_plan, PlanFragment, PlotIdentity};
 use conduit_plan_lowering::lowering::lower_plan_fragment;
 use conduit_protected_line::{ProtectedHandshake, SessionLimits};
 
