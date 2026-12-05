@@ -298,6 +298,10 @@ fn main() {
                 relay_descriptor.as_deref(),
             ),
         },
+        #[cfg(target_os = "linux")]
+        Some(cli::Command::Body {
+            command: Some(cli::BodyCommand::ArchiveExecution { state_dir, receipts, expected_index }),
+        }) => durable_host::owner::archive_execution(&state_dir, receipts, expected_index.as_deref()),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::Rename(args)) }) => body_rename::run(args),
         Some(cli::Command::Body { command: None }) => {
             current_state_dir().and_then(|state_dir| durable_host::body_status(&state_dir, false))
