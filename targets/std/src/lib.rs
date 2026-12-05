@@ -53,6 +53,8 @@ mod json_snapshot_base;
 pub mod json_snapshot_file;
 #[cfg(target_os = "linux")]
 mod json_snapshot_selection;
+#[cfg(target_os = "linux")]
+pub use json_snapshot_selection::recording::RecordingSelection;
 pub mod numerical_fore;
 mod numerical_host;
 mod pure_filter_installation;

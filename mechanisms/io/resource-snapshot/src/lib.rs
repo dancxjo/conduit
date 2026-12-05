@@ -4,6 +4,8 @@ extern crate alloc;
 #[cfg(test)]
 #[macro_use]
 extern crate std;
+#[cfg(all(not(test), feature = "std"))]
+extern crate std;
 pub mod append;
 pub mod nor;
 mod record;

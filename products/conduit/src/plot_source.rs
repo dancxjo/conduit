@@ -185,6 +185,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recording_publication_source_checks_without_host_or_storage_binding() {
+        let text = "plot recorder (\n >> chunk: RecordingChunk <= 4096B\n result: ResourceRef >>\n) {\n save: environment/publish-recording-chunk(\"00\")\n chunk >> save.source\n save.value >> result\n}\n";
+        let plot = parse(text).unwrap().expand_entry_for_authoring().unwrap();
+        assert_eq!(plot.expanded.gears.len(), 1);
+        assert_eq!(
+            plot.expanded.gears[0].kind_id.as_str(),
+            conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND
+        );
+    }
+
+    #[test]
     fn notebook_sources_use_the_installed_authoring_catalog() {
         for (text, expected) in [
             (

@@ -51,10 +51,60 @@ pub fn initialize_with_options<F: FnOnce(), G: FnOnce()>(
     before: F,
     after: G,
 ) -> Result<(StdHost, Option<Arc<SelectedJsonSnapshotResidence>>), String> {
+    initialize_common(
+        compiled,
+        root,
+        boot,
+        selected,
+        replacement_base,
+        heap_override,
+        None,
+        before,
+        after,
+    )
+}
+
+#[allow(dead_code)] // Used by the separate recording IMAGE proof target.
+pub fn initialize_recording(
+    compiled: &Compiled,
+    root: &Path,
+    boot: &str,
+    selected: Arc<SelectedJsonSnapshotResidence>,
+    producer: Arc<conduit_std_host::RecordingSelection>,
+) -> Result<(StdHost, Option<Arc<SelectedJsonSnapshotResidence>>), String> {
+    initialize_common(
+        compiled,
+        root,
+        boot,
+        Some(selected),
+        None,
+        None,
+        Some(producer),
+        || {},
+        || {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn initialize_common<F: FnOnce(), G: FnOnce()>(
+    compiled: &Compiled,
+    root: &Path,
+    boot: &str,
+    selected: Option<Arc<SelectedJsonSnapshotResidence>>,
+    replacement_base: Option<&str>,
+    heap_override: Option<u64>,
+    producer: Option<Arc<conduit_std_host::RecordingSelection>>,
+    before: F,
+    after: G,
+) -> Result<(StdHost, Option<Arc<SelectedJsonSnapshotResidence>>), String> {
     let mut software = vec![compiled.state_offer.clone()];
     software.extend(compiled.pure_offers.iter().cloned());
     if let Some(selection) = &selected {
-        software.push(json_snapshot_offer(content(selection))?);
+        software.push(if let Some(producer) = &producer {
+            producer.offer_for(content(selection), selection.reference())?
+        } else {
+            json_snapshot_offer(content(selection))?
+        });
     }
     let mut catalog = conduit_workspace_make::catalog();
     for offer in &software {
@@ -65,7 +115,19 @@ pub fn initialize_with_options<F: FnOnce(), G: FnOnce()>(
         let reference = selection.reference().encode().unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
         format!("base = {{kind: \"{JSON_SNAPSHOT_BASE}\", implementation: \"{JSON_SNAPSHOT_DIRECTORY_DRIVER}\", initialization: {{preparation-pool: \"fixture/json-preparation\", directory: {}, reference: \"{reference}\", operation: \"{operation}\", admission: \"operator-admitted\"}}}}", serde_json::to_string(root.join("snapshots").to_str().unwrap()).unwrap())
     }).unwrap_or_default();
-    let json_preparation = u64::from(JSON_SNAPSHOT_PREPARATION_BYTES);
+    let json_preparation = software
+        .iter()
+        .find(|offer| {
+            offer.kind_id.as_str() == conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND
+        })
+        .and_then(|offer| {
+            offer
+                .resource_requirements
+                .iter()
+                .find(|requirement| requirement.class_id.as_str() == RUNTIME_MEMORY_RESOURCE_CLASS)
+        })
+        .map(|requirement| u64::from(requirement.units))
+        .unwrap_or(u64::from(JSON_SNAPSHOT_PREPARATION_BYTES));
     let total_preparation = 64 * 1024 * 1024u64;
     let state_preparation = total_preparation
         - if selected.is_some() {
@@ -149,16 +211,30 @@ pub fn initialize_with_options<F: FnOnce(), G: FnOnce()>(
     };
     let state_root = root.join("state");
     before();
-    let host = StdHost::from_selected_body_residence_image(
-        config,
-        &image,
-        &catalog,
-        &checked,
-        &compiled.plot,
-        &software,
-        &state_root,
-        selected,
-    );
+    let host = if let Some(producer) = producer {
+        StdHost::from_selected_recording_body_residence_image(
+            config,
+            &image,
+            &catalog,
+            &checked,
+            &compiled.plot,
+            &software,
+            &state_root,
+            selected.ok_or("recording directory absent")?,
+            producer,
+        )
+    } else {
+        StdHost::from_selected_body_residence_image(
+            config,
+            &image,
+            &catalog,
+            &checked,
+            &compiled.plot,
+            &software,
+            &state_root,
+            selected,
+        )
+    };
     after();
     Ok((host?, retained))
 }

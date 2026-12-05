@@ -298,3 +298,31 @@ fn owner_challenge_requires_the_independent_key_and_exact_issued_scope() {
             .is_err()
     );
 }
+
+#[test]
+fn acceptance_requires_receiver_signature_for_the_exact_payload_attempt_and_play() {
+    use crate::{
+        current_member_payload_acceptance_transcript, verify_current_member_payload_acceptance,
+    };
+    let f = admitted();
+    let key = SigningKey::from_bytes(&[2; 32]);
+    let receiver = peer("b", &key, 1);
+    let slot = issue(&f, &receiver);
+    let challenge = slot.challenge();
+    let play = conduit_core::ActivePlayId::from("play/recorder");
+    let payload = b"one recording";
+    let transcript =
+        current_member_payload_acceptance_transcript(challenge, payload, &play).unwrap();
+    let accepted = key.sign(&transcript).to_bytes();
+    let verify = |challenge, payload, play, signature: &[u8]| {
+        verify_current_member_payload_acceptance(challenge, &receiver, payload, play, signature)
+    };
+    assert!(verify(challenge, payload, &play, &accepted).is_ok());
+    assert!(verify(challenge, b"two recording", &play, &accepted).is_err());
+    let other_play = "play/other".into();
+    assert!(verify(challenge, payload, &other_play, &accepted).is_err());
+    let mut other_attempt = challenge.clone();
+    other_attempt.producer_nonce = [13; 32];
+    assert!(verify(&other_attempt, payload, &play, &accepted).is_err());
+    assert!(verify(challenge, payload, &play, &sign(&slot, payload)).is_err());
+}

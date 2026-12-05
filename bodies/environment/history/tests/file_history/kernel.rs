@@ -237,3 +237,6 @@ pub(super) fn execute(
     }
     result
 }
+
+#[path = "authenticated.rs"]
+mod authenticated;

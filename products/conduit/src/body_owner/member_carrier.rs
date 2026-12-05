@@ -10,10 +10,16 @@ use conduit_body::{
 use conduit_core::{HostAdvertisement, LineId, LineSecurity};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "member_carrier/recording.rs"]
+mod recording;
+
 #[derive(Default)]
 pub(super) struct MemberCarrierCustody {
     pending: Option<Pending>,
     active: Option<Active>,
+    #[cfg(target_os = "linux")]
+    recording: Option<PendingRecording>,
 }
 struct Pending {
     slot: CurrentMemberChallengeSlot,
@@ -22,6 +28,13 @@ struct Pending {
     member: MemberPresentationBasis,
     deadline: Instant,
     session_deadline: Instant,
+}
+#[cfg(target_os = "linux")]
+struct PendingRecording {
+    slot: conduit_body::IssuedCurrentMemberPayload,
+    session: conduit_core::LinkBindingId,
+    member: MemberPresentationBasis,
+    deadline: Instant,
 }
 struct Active {
     session: CurrentMemberReceivingSession,
@@ -94,6 +107,10 @@ impl Owner {
         }
         custody.pending = None;
         custody.active = None;
+        #[cfg(target_os = "linux")]
+        {
+            custody.recording = None;
+        }
         let receiver = self.member_carrier_peer()?;
         let mut nonce = [0; 32];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
@@ -244,6 +261,10 @@ impl Owner {
         }
         active.session.revoke_credential();
         custody.active = None;
+        #[cfg(target_os = "linux")]
+        {
+            custody.recording = None;
+        }
         Ok(())
     }
 }

@@ -4,8 +4,12 @@ use alloc::{string::String, vec};
 use conduit_core as c;
 use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog};
 mod back;
+#[cfg(feature = "recording")]
+mod recording;
 mod sequence;
 pub use back::{PublicationBack, PublicationSnapshot};
+#[cfg(feature = "recording")]
+pub use recording::PublicationRecordingRefusal;
 pub use sequence::PublicationSequence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

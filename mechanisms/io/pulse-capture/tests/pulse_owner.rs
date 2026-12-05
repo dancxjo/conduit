@@ -147,17 +147,37 @@ fn refused_geometry_and_malformed_completion_consume_once_and_release_leases() {
     let state = provider.0.clone();
     let (mut owner, node) = fixture::owner(provider);
     let invalid = request(9);
+    let mut acquisition = None;
     assert!(is_tag(
-        ready(owner.invoke(node, HostCallId(0), RequestId(0), &invalid)).unwrap(),
+        ready(owner.invoke_observing_acquisition(
+            node,
+            HostCallId(0),
+            RequestId(0),
+            &invalid,
+            |node, request| acquisition = Some((node, request)),
+        ))
+        .unwrap(),
         "geometry-refused"
     ));
+    assert_eq!(acquisition, None);
     assert_eq!(state.effects.get(), 0);
     let input = request(5);
     state.malformed.set(true);
     assert_eq!(
-        ready(owner.invoke(node, HostCallId(0), RequestId(1), &input)).err(),
+        ready(owner.invoke_observing_acquisition(
+            node,
+            HostCallId(0),
+            RequestId(1),
+            &input,
+            |node, request| {
+                assert_eq!(state.effects.get(), 0);
+                acquisition = Some((node, request));
+            },
+        ))
+        .err(),
         Some(PulseCallRefusal::Codec(PulseCodecRefusal::InvalidCapture))
     );
+    assert_eq!(acquisition, Some((node, RequestId(1))));
     state.malformed.set(false);
     assert!(ready(owner.invoke(node, HostCallId(0), RequestId(2), &input)).is_ok());
     assert_eq!(owner.inspection().in_flight_operations, 0);

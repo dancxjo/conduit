@@ -67,6 +67,25 @@ pub(super) fn prepare(
     workset_source: &str,
     image: Option<&HostImage>,
 ) -> Result<Prepared, String> {
+    prepare_selected(host_source, workset_source, image, None)
+}
+
+#[cfg(test)]
+pub(super) fn prepare_recording(
+    host_source: &str,
+    workset_source: &str,
+    image: Option<&HostImage>,
+    producer: &conduit_std_host::RecordingSelection,
+) -> Result<Prepared, String> {
+    prepare_selected(host_source, workset_source, image, Some(producer))
+}
+
+fn prepare_selected(
+    host_source: &str,
+    workset_source: &str,
+    image: Option<&HostImage>,
+    producer: Option<&conduit_std_host::RecordingSelection>,
+) -> Result<Prepared, String> {
     if host_source.len() > 16 * 1024 || workset_source.len() > 16 * 1024 {
         return Err("residence Host/workset Source exceeds16KiB".into());
     }
@@ -159,7 +178,16 @@ pub(super) fn prepare(
             };
             state_value_durable_std_offer(startup.value_type.as_str(), &expected, &initial)
                 .map_err(debug)?
-        } else if gear.kind_id.as_str() == conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND {
+        } else if matches!(
+            gear.kind_id.as_str(),
+            conduit_semantic_catalog::SNAPSHOT_PUBLISH_KIND
+                | conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND
+        ) {
+            let recording = gear.kind_id.as_str()
+                == conduit_semantic_catalog::ENVIRONMENT_RECORDING_PUBLISH_KIND;
+            if recording != producer.is_some() {
+                return Err("recording Source requires exact retained producer selection".into());
+            }
             json_count += 1;
             let reference = reference
                 .as_ref()
@@ -176,7 +204,7 @@ pub(super) fn prepare(
             {
                 return Err("publication Source differs from the Root-selected reference".into());
             }
-            json_snapshot_offer(ResourceContentRequirement {
+            let content = ResourceContentRequirement {
                 identity: reference.identity,
                 version: reference.lifetime.version,
                 content_profile: reference.content_profile.clone(),
@@ -189,8 +217,12 @@ pub(super) fn prepare(
                 reader_leases: 1,
                 publication_slots: 1,
                 sensitive: true,
-            })
-            .map_err(debug)?
+            };
+            if let Some(producer) = producer {
+                producer.offer_for(content, reference)?
+            } else {
+                json_snapshot_offer(content).map_err(debug)?
+            }
         } else {
             let program = gear
                 .configuration

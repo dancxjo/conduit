@@ -158,6 +158,9 @@ impl Drop for LiveForeTerminalGuard<'_> {
 
 #[derive(Debug)]
 pub struct BodyRunReport {
+    #[cfg(target_os = "linux")]
+    pub(crate) recording_observer:
+        Option<conduit_dht11_observation::recording_publication::RecordingCommitObserver>,
     pub play: BodyPlayIdentity,
     /// Historical lifecycle record at start, not a current liveness claim.
     pub wake_at_start: Wake,

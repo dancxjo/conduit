@@ -166,6 +166,7 @@ impl<'a> BodyKernel<'a> {
                                 | conduit_std_offers::JSON_SNAPSHOT_PUBLISH_IMPLEMENTATION
                                 | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
                                 | conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION
+                                | residence::RECORDING_IMPLEMENTATION
                         ) {
                         funded::residence::budget(placement)?
                     } else {
@@ -219,6 +220,10 @@ impl<'a> BodyKernel<'a> {
                 .map_err(|error| format!("Body value store: {error:?}"))?
         };
         let mut drivers = core::array::from_fn(|_| InstalledBack::inactive());
+        #[cfg(target_os = "linux")]
+        let mut recording_host = None;
+        #[cfg(target_os = "linux")]
+        let mut recording_observer = None;
         for (partition_index, (fragment, part)) in
             fragments.iter().zip(&lowered.partitions).enumerate()
         {
@@ -269,6 +274,27 @@ impl<'a> BodyKernel<'a> {
                     #[cfg(not(target_os = "linux"))]
                     {
                         return Err("Body file profile requires Linux".into());
+                    }
+                } else if residence.is_some()
+                    && placement.implementation_id.as_str() == residence::RECORDING_IMPLEMENTATION
+                {
+                    #[cfg(target_os = "linux")]
+                    {
+                        if recording_host.is_some() {
+                            return Err("Body residence admits one recording operation".into());
+                        }
+                        let (host, back, observer) = residence::prepare_recording(
+                            &part.identity,
+                            placement,
+                            residence.ok_or("recording residence absent")?,
+                        )?;
+                        recording_host = Some(host);
+                        recording_observer = Some(observer);
+                        back
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        return Err("recording residence requires Linux".into());
                     }
                 } else if let Some(state) = part.states.iter().find(|state| state.node == node.node)
                 {
@@ -405,8 +431,13 @@ impl<'a> BodyKernel<'a> {
             }
         }
         let scheduler = tables.install(drivers, values, signs)?;
-        let residences =
-            residence::BodyResidences::prepare(&fragments, &lowered.partitions, residence)?;
+        let residences = residence::BodyResidences::prepare(
+            &fragments,
+            &lowered.partitions,
+            residence,
+            #[cfg(target_os = "linux")]
+            recording_host,
+        )?;
         Ok(Self {
             startup_outputs: Vec::new(),
             startup_receipts: Vec::new(),
@@ -418,6 +449,8 @@ impl<'a> BodyKernel<'a> {
             face_contribution_routes: Vec::new(),
             native_source,
             residences,
+            #[cfg(target_os = "linux")]
+            recording_observer,
             scheduler,
             face_labels,
             input_origin: None,
