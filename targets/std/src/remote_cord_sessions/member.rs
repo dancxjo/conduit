@@ -6,7 +6,8 @@ use conduit_core::{
 use conduit_kernel::RemoteEndpointId;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_protected_line::{
-    CarrierFailure, EndpointBinding, ProtectedLineError, ProtectedSession, Role,
+    CarrierFailure, EndpointBinding, ProtectedLineError, ProtectedSession,
+    RelayCandidateDescriptor, RelayCandidateError, RelayEndpointRole, Role,
     SessionBinding as ProtectedBinding, SessionDisposition, SessionEvidence, SessionLimits,
 };
 use conduit_wire::{
@@ -26,6 +27,7 @@ pub enum MemberCordRefusal {
     Channel,
     Workspace,
     Carrier(CarrierFailure),
+    Relay(RelayCandidateError),
     Wire(WireError),
     Kernel(String),
     Transport(ProtectedLineError),
@@ -130,6 +132,35 @@ impl PreparedMemberCord {
 
     pub fn protected_binding(&self) -> &ProtectedBinding {
         &self.protected
+    }
+
+    /// Check the selected physical relay attachment before allocating its
+    /// workspace or attempting a connection. The descriptor's protected
+    /// transcript must name the exact prepared Body/Cord and both Plays.
+    pub fn validate_relay_candidate(
+        &self,
+        current: &HostAdvertisement,
+        candidate: &RelayCandidateDescriptor,
+        now_millis: u64,
+    ) -> Result<Role, MemberCordRefusal> {
+        candidate
+            .validate(now_millis)
+            .map_err(MemberCordRefusal::Relay)?;
+        let role = self.current_role(current)?;
+        let relay_role = match role {
+            Role::Initiator => RelayEndpointRole::First,
+            Role::Responder => RelayEndpointRole::Second,
+        };
+        if candidate.identity.session_binding != self.protected
+            || candidate.identity.role != relay_role
+            || candidate.bounds.maximum_attempts != 1
+        {
+            return Err(MemberCordRefusal::Relay(
+                RelayCandidateError::BindingMismatch,
+            ));
+        }
+        self.workspace_layout(candidate.bounds.protected_session.traffic)?;
+        Ok(role)
     }
 
     pub fn workspace_layout(
