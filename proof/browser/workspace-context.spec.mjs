@@ -205,3 +205,32 @@ test("an open room reconciles clock withdrawal and replacement without moving th
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: "Wallpaper" })).toBeFocused();
 });
+
+
+test("a short room display shows the photograph and its credit together", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 320 });
+  await page.goto(new URL("workspace-room.mjs", entrance.url).href);
+  await page.setContent(`
+    <link rel="stylesheet" href="./workspace.css">
+    <dialog class="room-display">
+      <button>Return to Workspace</button>
+      <div data-room-photo>
+        <output data-face-kind="face/ambient-wallpaper-observation">
+          <figure style="margin:0">
+            <canvas width="400" height="300" style="max-width:100%;height:auto"></canvas>
+            <figcaption>Photo · Photographer <details><summary>Photo details</summary><p>License</p></details></figcaption>
+          </figure>
+        </output>
+      </div>
+      <div data-room-clock><time>09:00</time></div>
+    </dialog>
+  `);
+  await page.evaluate(() => document.querySelector("dialog").showModal());
+  const photo = page.locator("canvas");
+  const details = page.getByText("Photo details", { exact: true });
+  await expect(photo).toBeInViewport({ ratio: 1 });
+  await expect(details).toBeInViewport({ ratio: 1 });
+  await details.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("License", { exact: true })).toBeVisible();
+});
