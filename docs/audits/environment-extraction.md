@@ -1294,8 +1294,12 @@ and its admission window closes before the ordinary control actor serves the
 same retained Body. A fresh WASM Host joins over its own authenticated Line,
 starts a new History Play through the control actor, and receives the current
 Face and an accepted Show. The proof checks the original producer context,
-sequence, Boot clock and displayed quantities against the CPU proof across
-the two Plays. The actor then completes ordinary Lull.
+sequence, Boot clock and displayed quantities against the CPU proof.
+Leaving the browser withdraws its current Part without stopping the active
+History Play. The owner then Lulls explicitly, as fresh-Boot admission
+requires a Lulled Body. Reloading returns the same browser Host and Part
+under a new Boot. A new History Play presents the same committed recording,
+and the Owner accepts a distinct Show before ordinary Lull.
 
 A separate software proof runs the checked sampler Plan through the kernel
 with a simulated pulse provider. It checks the admitted request identity,
