@@ -87,10 +87,8 @@ pub struct InstalledRemoteFragment {
         Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
     body_chat_prompt_hosts: Vec<Option<super::body_chat_prompt_back::BodyChatPromptHost>>,
     vision_tracker: Option<crate::vision_tracker::LocalVisionTracker>,
-    vision_request_sequence: u64,
-    vision_active_play_id: String,
-    vision_run_id: String,
-    vision_clock_basis: String,
+    provider_play_id: Option<conduit_core::ActivePlayId>,
+    vision_call_identity: Option<vision::VisionCallIdentity>,
     pending_body_context: Option<HostCallRequest>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
@@ -178,10 +176,11 @@ impl InstalledRemoteFragment {
         } else {
             None
         };
-        let vision_run_id = String::with_capacity(play.active_play_id.as_str().len() + 64);
-        let vision_active_play_id = play.active_play_id.as_str().to_string();
-        let vision_clock_basis = format!("{}/monotonic", fragment.boot_id.as_str());
+        let vision_call_identity =
+            vision::VisionCallIdentity::prepare(&lowered, &play.active_play_id, &fragment.boot_id);
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(&lowered);
+        let provider_play_id = (vision_call_identity.is_some() || model_output_bytes > 0)
+            .then(|| play.active_play_id.clone());
         let worker_text = output_storage::requires_worker_text(&lowered);
         let placements =
             output_storage::retain_provider_placements(fragment, &lowered, worker_text);
@@ -202,11 +201,9 @@ impl InstalledRemoteFragment {
             generated_speech_commit_hosts,
             body_chat_prompt_hosts,
             vision_tracker,
-            vision_request_sequence: 0,
             worker_text_basis,
-            vision_active_play_id,
-            vision_run_id,
-            vision_clock_basis,
+            provider_play_id,
+            vision_call_identity,
             pending_body_context: None,
             delivered_body_context: None,
             data_text_hosts,

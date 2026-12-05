@@ -62,7 +62,18 @@ mod tests {
         let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
         for fragment in &exact.plan.fragments {
             let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+            let play = conduit_core::bind_active_play(
+                &fragment.plan_id,
+                &fragment.host_id,
+                &fragment.boot_id,
+                1,
+            );
             let probe = crate::allocation_probe::begin();
+            let vision_identity = super::super::vision::VisionCallIdentity::prepare(
+                &lowered,
+                &play.active_play_id,
+                &fragment.boot_id,
+            );
             let scratch = output_buffer_sizes(&lowered);
             let worker_text = requires_worker_text(&lowered);
             let placements = retain_provider_placements(fragment, &lowered, worker_text);
@@ -74,6 +85,7 @@ mod tests {
             let languages = WhisperLanguages::prepare(fragment, &lowered.identity).unwrap();
             assert_eq!(probe.finish_bytes(), 0);
             assert_eq!(scratch, (0, 0));
+            assert!(vision_identity.is_none());
             assert!(!worker_text);
             assert!(placements.is_empty());
             assert!(chat.is_empty());

@@ -1,7 +1,66 @@
-use super::InstalledRemoteFragment;
+use super::{InstalledRemoteFragment, LoweredPlanFragment};
+use conduit_core::{ActivePlayId, BootId};
 use conduit_kernel::scheduler::HostCallRequest;
 use conduit_kernel::{BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallOutcome};
 use core::fmt::Write;
+
+fn is_vision_call(contract: &str) -> bool {
+    matches!(
+        contract,
+        conduit_std_offers::LOCAL_VISION_MOTION_OPERATION
+            | conduit_std_offers::LOCAL_VISION_OBJECTS_OPERATION
+            | conduit_std_offers::LOCAL_VISION_OCR_OPERATION
+            | conduit_std_offers::LOCAL_VISION_DESCRIBE_OPERATION
+            | conduit_std_offers::LOCAL_VISION_EXPERIENCE_OPERATION
+            | conduit_std_offers::LOCAL_VISION_TRACK_OPERATION
+    )
+}
+
+pub(super) struct VisionCallIdentity {
+    sequence: u64,
+    run_id: String,
+    clock_basis: String,
+}
+
+impl VisionCallIdentity {
+    pub(super) fn prepare(
+        lowered: &LoweredPlanFragment,
+        play: &ActivePlayId,
+        boot: &BootId,
+    ) -> Option<Self> {
+        lowered
+            .host_calls
+            .iter()
+            .any(|call| is_vision_call(call.contract_id.as_str()))
+            .then(|| {
+                let suffix = "/monotonic";
+                let mut clock_basis = String::with_capacity(boot.as_str().len() + suffix.len());
+                clock_basis.push_str(boot.as_str());
+                clock_basis.push_str(suffix);
+                Self {
+                    sequence: 0,
+                    run_id: String::with_capacity(play.as_str().len() + 64),
+                    clock_basis,
+                }
+            })
+    }
+
+    fn advance(&mut self, play: &ActivePlayId, node: conduit_kernel::NodeId) -> Result<(), String> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| "remote Vision request sequence exhausted".to_string())?;
+        self.run_id.clear();
+        write!(
+            self.run_id,
+            "{}/node-{}/request-{}",
+            play.as_str(),
+            node.0,
+            self.sequence
+        )
+        .map_err(|_| "remote Vision run identity exceeded admitted storage".to_string())
+    }
+}
 
 impl InstalledRemoteFragment {
     pub fn complete_vision_host_call(
@@ -17,28 +76,18 @@ impl InstalledRemoteFragment {
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or_else(|| "remote host request has no lowered contract identity".to_string())?;
         let contract = operation.contract_id.as_str();
-        if !matches!(
-            contract,
-            conduit_std_offers::LOCAL_VISION_MOTION_OPERATION
-                | conduit_std_offers::LOCAL_VISION_OBJECTS_OPERATION
-                | conduit_std_offers::LOCAL_VISION_OCR_OPERATION
-                | conduit_std_offers::LOCAL_VISION_DESCRIBE_OPERATION
-                | conduit_std_offers::LOCAL_VISION_EXPERIENCE_OPERATION
-                | conduit_std_offers::LOCAL_VISION_TRACK_OPERATION
-        ) {
+        if !is_vision_call(contract) {
             return Ok(false);
         }
-        self.vision_request_sequence = self
-            .vision_request_sequence
-            .checked_add(1)
-            .ok_or_else(|| "remote Vision request sequence exhausted".to_string())?;
-        self.vision_run_id.clear();
-        write!(
-            self.vision_run_id,
-            "{}/node-{}/request-{}",
-            self.vision_active_play_id, request.node.0, self.vision_request_sequence
-        )
-        .map_err(|_| "remote Vision run identity exceeded admitted storage".to_string())?;
+        let identity = self
+            .vision_call_identity
+            .as_mut()
+            .ok_or("remote Vision request has no prepared call identity")?;
+        let play = self
+            .provider_play_id
+            .as_ref()
+            .ok_or("remote Vision request has no prepared Play identity")?;
+        identity.advance(play, request.node)?;
         let input = self
             .scheduler
             .host_value(request.input.value)
@@ -50,8 +99,8 @@ impl InstalledRemoteFragment {
                 .process(
                     input,
                     observed_at_micros,
-                    &self.vision_clock_basis,
-                    &self.vision_run_id,
+                    &identity.clock_basis,
+                    &identity.run_id,
                 )
                 .map(Some)
                 .map_err(|_| crate::hosted_vision::HostedVisionRefusal::InvalidOutput)
@@ -62,26 +111,26 @@ impl InstalledRemoteFragment {
                 vision
                     .execute_motion(
                         input,
-                        &self.vision_run_id,
+                        &identity.run_id,
                         observed_at_micros,
-                        &self.vision_clock_basis,
+                        &identity.clock_basis,
                     )
                     .map(Some)
             } else if contract == conduit_std_offers::LOCAL_VISION_OCR_OPERATION {
                 vision
                     .execute_ocr(
                         input,
-                        &self.vision_run_id,
+                        &identity.run_id,
                         observed_at_micros,
-                        &self.vision_clock_basis,
+                        &identity.clock_basis,
                     )
                     .map(Some)
             } else if contract == conduit_std_offers::LOCAL_VISION_DESCRIBE_OPERATION {
                 vision.execute_describe(
                     input,
-                    &self.vision_run_id,
+                    &identity.run_id,
                     observed_at_micros,
-                    &self.vision_clock_basis,
+                    &identity.clock_basis,
                 )
             } else if contract == conduit_std_offers::LOCAL_VISION_EXPERIENCE_OPERATION {
                 vision.execute_experience(input)
@@ -89,9 +138,9 @@ impl InstalledRemoteFragment {
                 vision
                     .execute_objects(
                         input,
-                        &self.vision_run_id,
+                        &identity.run_id,
                         observed_at_micros,
-                        &self.vision_clock_basis,
+                        &identity.clock_basis,
                     )
                     .map(Some)
             }
