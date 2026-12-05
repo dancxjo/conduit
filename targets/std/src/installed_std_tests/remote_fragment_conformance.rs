@@ -12,6 +12,8 @@ use std::time::Duration;
 
 #[path = "remote_fragment_conformance/member_preparation.rs"]
 mod member_preparation;
+#[path = "remote_fragment_conformance/member_transfer.rs"]
+mod member_transfer;
 
 struct FixedClock(MonotonicInstant);
 
@@ -864,6 +866,7 @@ fn run_body_time_qualified_tick() {
         (body, awake),
         &wake,
         &body_plan,
+        &samples,
         (&mut selected, &mut prepared),
         (&mut sink_host, &mut sink_prepared),
     );

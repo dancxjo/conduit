@@ -217,6 +217,7 @@ pub(super) fn check_tcp_ticket_custody(
     biography: (Body, Body),
     wake: &Wake,
     plan: &BodyPlan,
+    samples: &[MonotonicInstant; 2],
     source: (&mut StdHost, &mut crate::PreparedMemberFragments),
     sink: (&mut StdHost, &mut crate::PreparedMemberFragments),
 ) {
@@ -369,7 +370,7 @@ pub(super) fn check_tcp_ticket_custody(
     assert!(cord.advance_startup(&mut active).unwrap());
     assert!(!cord.advance_startup(&mut active).unwrap());
     #[cfg(unix)]
-    {
+    let mut sink_cord = {
         assert!(active.advance_retained_tcp_startup(2000).is_err());
         assert!(!sink_active.advance_retained_tcp_startup(2000).unwrap());
         assert_eq!(
@@ -388,9 +389,10 @@ pub(super) fn check_tcp_ticket_custody(
             .activate_tcp_cord(&sink_play, sink_endpoint)
             .unwrap();
         assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
-    }
+        sink_cord
+    };
     #[cfg(not(unix))]
-    {
+    let mut sink_cord = {
         let mut sink_cord = sink_active
             .activate_tcp_cord(&sink_play, sink_endpoint)
             .unwrap();
@@ -415,7 +417,14 @@ pub(super) fn check_tcp_ticket_custody(
         );
         assert!(!cord.advance_startup(&mut active).unwrap());
         assert!(!sink_cord.advance_startup(&mut sink_active).unwrap());
-    }
+        sink_cord
+    };
+    super::member_transfer::check_committed_tick(
+        (&mut active, &mut cord),
+        (&mut sink_active, &mut sink_cord),
+        samples,
+    );
+    drop(sink_cord);
     drop(cord);
     assert!(sink_host
         .release_committed_member_fragments(&mut active)

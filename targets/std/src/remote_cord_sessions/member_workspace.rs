@@ -6,7 +6,9 @@ use conduit_protected_line::{
     CarrierFailure, ProtectedFrameCarrier, ProtectedLineError, Role, SessionBinding,
     SessionDisposition, SessionLimits,
 };
-use conduit_wire::{SessionFrame, SessionMessage, SessionTerminalDisposition};
+use conduit_wire::{
+    SessionFrame, SessionMessage, SessionTerminalDisposition, SessionTransferCheckpoint,
+};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,12 +165,16 @@ impl ProtectedMemberCord {
     ) -> Result<bool, MemberCordRefusal> {
         workspace.verify(self)?;
         self.require_local_play(local)?;
-        if !local
+        let session = local
             .sessions()
             .get(self.endpoint())
-            .is_some_and(|session| session.machine().is_active())
-        {
+            .ok_or(MemberCordRefusal::Preparation)?;
+        if !session.machine().is_active() {
             return Err(MemberCordRefusal::Preparation);
+        }
+        let checkpoint = session.machine().checkpoint();
+        if checkpoint.input_closed || checkpoint.transfer != SessionTransferCheckpoint::None {
+            return Ok(false);
         }
         let Some(offer) = local
             .runtime_mut()
