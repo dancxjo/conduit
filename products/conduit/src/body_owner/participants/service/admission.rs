@@ -124,7 +124,7 @@ impl Owner {
                         )
                         .map_err(debug)?;
                     let observation = CandidateObservation {
-                        advertisement: advertisement.clone(),
+                        advertisement,
                         friendly_label: "Returning browser".into(),
                         observed_binding_id: binding.clone(),
                         observation_sign_id: signal(binding, "returned"),
@@ -138,7 +138,6 @@ impl Owner {
                         observation,
                         kind: PendingKind::Returning {
                             challenge: challenge.clone(),
-                            advertisement,
                             credential: recovered_credential
                                 .as_ref()
                                 .unwrap_or(&credential)
@@ -235,7 +234,6 @@ impl Owner {
                 (
                     PendingKind::Returning {
                         challenge,
-                        advertisement,
                         credential,
                     },
                     In::ReturnProof {
@@ -261,6 +259,7 @@ impl Owner {
                             .map_err(|_| "invalid return signature")?,
                     };
                     super::super::admission::recover_return_credential(&manager, credential, None)?;
+                    let advertisement = &pending.observation.advertisement;
                     let recreated = manager
                         .begin_return(
                             &session.evidence().membership,
