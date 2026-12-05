@@ -10,6 +10,7 @@ enum CommitOutcome {
     Prepared,
     Acknowledged,
     Unknown,
+    AbortUnknown,
 }
 
 pub(super) struct PreparedFragmentMember<'a> {
@@ -52,6 +53,8 @@ impl<'a> PreparedFragmentMember<'a> {
 /// A failed preparation response retains the exact carrier because the
 /// member may already own its prepared fragments.
 pub(super) struct FragmentMemberCohort<'a> {
+    play: BodyPlayIdentity,
+    abort_started: bool,
     prepared: Vec<PreparedFragmentMember<'a>>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
@@ -122,6 +125,8 @@ impl Owner {
             carriers.push((selection, carrier));
         }
         let mut cohort = FragmentMemberCohort {
+            play: play.clone(),
+            abort_started: false,
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
         };
@@ -146,10 +151,54 @@ impl Owner {
         root: &Path,
         cohort: &mut FragmentMemberCohort<'_>,
     ) -> Result<(), String> {
+        if cohort.abort_started {
+            return Err("aborted fragment cohort cannot commit".into());
+        }
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
         self.commit_prepared_fragment_members(root, &mut cohort.prepared)
+    }
+
+    /// Send one Abort for the exact unstarted Play. A definitive response
+    /// releases Owner-side carrier custody. Unknown results remain retained.
+    pub(super) fn abort_fragment_member_cohort(
+        &self,
+        cohort: &mut FragmentMemberCohort<'_>,
+    ) -> Result<(), String> {
+        let proposal = self
+            .session
+            .realization()
+            .ok_or("member Body proposal is absent")?;
+        if cohort.abort_started
+            || proposal.play.is_some()
+            || !cohort.play.validate_for(&proposal.plan)
+            || cohort.prepared.iter().any(|member| {
+                !matches!(member.commit, CommitOutcome::Prepared)
+                    || member.receipt.global_play != cohort.play
+            })
+        {
+            return Err("fragment Abort requires the exact unstarted cohort".into());
+        }
+        cohort.abort_started = true;
+        let mut first_error = None;
+        cohort.prepared.retain_mut(
+            |member| match member.carrier.abort_fragments(&cohort.play) {
+                Ok(()) => false,
+                Err(error) => {
+                    member.commit = CommitOutcome::AbortUnknown;
+                    first_error.get_or_insert(error);
+                    true
+                }
+            },
+        );
+        if let Some((mut carrier, preparation_error)) = cohort.unacknowledged.take() {
+            if let Err(error) = carrier.abort_fragments(&cohort.play) {
+                cohort.unacknowledged = Some((carrier, preparation_error));
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Commit only after every authenticated assignment is accounted for and
