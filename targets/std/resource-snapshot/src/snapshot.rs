@@ -67,8 +67,8 @@ pub struct PreparedFileSnapshot<'a> {
 #[must_use = "a staged snapshot is private until its publication is completed"]
 pub struct StagedFileSnapshot<'a> {
     directory: &'a SnapshotDirectory,
-    published: &'a Name,
-    candidate: &'a Name,
+    published: Name,
+    candidate: Name,
 }
 
 impl StagedFileSnapshot<'_> {
@@ -158,7 +158,7 @@ impl<'a> PreparedFileSnapshot<'a> {
         &mut self,
         authority: &AuthorityBinding,
         content: &[u8],
-    ) -> Result<StagedFileSnapshot<'_>, FileSnapshotRefusal> {
+    ) -> Result<StagedFileSnapshot<'a>, FileSnapshotRefusal> {
         let staged = self.write_candidate(authority, content)?;
         staged
             .directory
@@ -171,7 +171,7 @@ impl<'a> PreparedFileSnapshot<'a> {
         &mut self,
         authority: &AuthorityBinding,
         content: &[u8],
-    ) -> Result<StagedFileSnapshot<'_>, FileSnapshotRefusal> {
+    ) -> Result<StagedFileSnapshot<'a>, FileSnapshotRefusal> {
         if self.attempted {
             return Err(FileSnapshotRefusal::AlreadyAttempted);
         }
@@ -220,8 +220,8 @@ impl<'a> PreparedFileSnapshot<'a> {
             .map_err(|e| failure(IoStage::SyncCandidate, false, e))?;
         Ok(StagedFileSnapshot {
             directory: self.directory,
-            published: &self.published,
-            candidate: &self.candidate,
+            published: self.published.clone(),
+            candidate: self.candidate.clone(),
         })
     }
     /// Preflight authority before opening a file. Oversized, nonregular,

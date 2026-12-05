@@ -58,10 +58,11 @@ fn staged_generation_stays_private_until_publication() {
     let directory = root.directory();
     let (write, reference) = fixture::placement("boot/staging", true, 2);
     let (read, _) = fixture::placement("boot/reading", false, 2);
-    let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
     let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
-
-    let staged = writer.stage(authority(&write), b"[]").unwrap();
+    let staged = {
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+        writer.stage(authority(&write), b"[]").unwrap()
+    };
     assert!(matches!(reader.read(authority(&read)), Err(E::Missing)));
     assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
 
