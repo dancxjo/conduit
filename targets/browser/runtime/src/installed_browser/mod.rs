@@ -16,6 +16,9 @@ pub(crate) mod typed_state;
 pub(crate) use conduit_browser_mask_offer as dom_mask;
 mod ambient_clock;
 pub(crate) mod ambient_clock_face;
+pub(crate) mod ambient_home;
+#[cfg(test)]
+pub(crate) mod ambient_home_route_tests;
 pub(crate) mod ambient_wallpaper;
 pub(crate) mod ambient_wallpaper_face;
 mod face;
@@ -106,7 +109,7 @@ pub(crate) use limits::{
     MAXIMUM_BROWSER_PLOT_GEARS, MAXIMUM_BROWSER_STORED_VALUE_BYTES, MAXIMUM_BROWSER_VALUE_BYTES,
     NORMALIZED_POINTER_VALUE_BYTES,
 };
-pub(crate) use membership_offer::advertisement as membership_advertisement;
+pub(crate) use membership_offer::{advertisement as membership_advertisement, select_ambient_home};
 pub(crate) use normalized_quantity::{
     transform as normalize_quantity, transform_ratio as normalize_ratio,
     HOST_CALL as NORMALIZE_QUANTITY_OPERATION, RATIO_HOST_CALL as NORMALIZE_RATIO_OPERATION,

@@ -251,3 +251,11 @@ html:root[data-workspace-look]{background:var(--paper)}
 }
 .room-display time { font:500 clamp(2.25rem,8vmin,6rem)/1.05 system-ui,sans-serif; font-variant-numeric:tabular-nums; }
 .room-display [data-room-clock] details { margin-block-start:.35rem; }
+
+[data-ambient-home-clock] time { display:none; }
+.room-display [data-room-photo] output[data-home-context] {
+  display:grid; grid-template-rows:minmax(3rem,1fr) auto auto; gap:.35rem;
+}
+.room-display [data-ambient-home-wallpaper] { min-block-size:0; }
+.room-display output[data-home-context="room"] [data-ambient-home-clock] time { display:block; }
+.room-display output[data-home-context="room"] [data-home-clock-details] { display:none; }

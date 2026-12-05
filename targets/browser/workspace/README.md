@@ -127,10 +127,18 @@ details** for the zone and weather status. **Return to Workspace** or Escape
 returns to management. The clock is optional. Browser visibility and scheduling
 still govern when this Host can advance its admitted work.
 
-The room display reuses the acquired output slots in a native browser dialog.
-It changes how this browser presents the current observations. Cross-Host
-inspection and separate owner-acknowledged context Shows require their own
-evidence. See the [Wallpaper decision](../../../docs/architecture/ambient-wallpaper-encounters.md).
+For one composed photo and clock, choose **Use the Ambient Home profile** in
+Crèche before Birth. Select **Ambient Home** at Birth or add it through **+ Plots**.
+Wake with Ambient Home selected, then choose **Open room display**. The room shows
+the current photo, its credit, and a concise clock. **Inspect Home** opens the
+source, license, freshness, and full clock details. Escape returns from inspection
+to the room. A second Escape returns to Workspace. Each context has its own
+acknowledged browser Show, drawn from the same running observation.
+
+Ambient Home and Patchbay can share a Body. One owns the graphical Mask in each
+Play. To give it to the other Plot, select that Plot, Lull, and Wake. This leaves
+the same Body and Part with a fresh Play. Browser reentry retains the selected
+profile. See the [Wallpaper decision](../../../docs/architecture/ambient-wallpaper-encounters.md).
 
 ## Browser input focus and Body Lull
 

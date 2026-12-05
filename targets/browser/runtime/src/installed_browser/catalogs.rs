@@ -53,6 +53,8 @@ fn build_common_catalogs() -> Result<InstalledCatalogs, String> {
     conduit_body_make::stem_runtime_catalog::install_stem_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_ambient_display_types(&mut startup)?;
+    conduit_semantic_catalog::install_ambient_home_observation_kind(&mut startup, &mut profile)?;
+    conduit_semantic_catalog::install_ambient_home_face_kind(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_ambient_clock_kind(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_ambient_clock_face_kind(&mut startup, &mut profile)?;
     conduit_semantic_catalog::install_resident_wallpaper_kinds(&mut startup, &mut profile)?;

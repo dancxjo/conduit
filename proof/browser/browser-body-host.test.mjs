@@ -4,7 +4,7 @@ import { acquireBrowserBodyHost } from "../../targets/browser/host/assets/browse
 
 const ABI_IDENTITY = new TextEncoder().encode("conduit.browser/runtime-abi");
 
-function fixture({ applicationEvent = false, stem = false, timer = false, timerEffects = timer ? 1 : 0, timerDuration = 10_000, clock = false, inputUnits = 0, text = "hello", quiescent = false, immediate = false } = {}) {
+function fixture({ applicationEvent = false, stem = false, timer = false, timerEffects = timer ? 1 : 0, timerDuration = 10_000, clock = false, inputUnits = 0, text = "hello", manifestation = {}, quiescent = false, immediate = false } = {}) {
   const memory = new WebAssembly.Memory({ initial: 8 });
   let length = 0, starts = 0, cancels = 0, polls = 0, completions = 0, request;
   const output = value => {
@@ -15,7 +15,7 @@ function fixture({ applicationEvent = false, stem = false, timer = false, timerE
   const effect = index => ({ host_id: "host", boot_id: "boot", active_play_id: "play", placement_id: `placement-${index}`, plan_id: "partition", request_sequence: index,
     ...(stem ? { effect_kind: "stem-prepare", maximum_output_bytes: 65 } : applicationEvent ? { effect_kind: "application-event", checked_plot_id: "checked/application", request_sequence: index } : timerEffects ? { effect_kind: "timer", duration_millis: timerDuration } : {
       effect_kind: "manifestation", face_id: "face", observation_sequence: index,
-      face_kind: "face/text", data_label: "Greeting", text,
+      face_kind: "face/text", data_label: "Greeting", text, ...manifestation,
     }) });
   const api = {
     memory,
@@ -569,6 +569,73 @@ test("the acquired civil clock returns a fixed reply for its exact planned place
     assert.equal(reply.length, 28);
     assert.equal(new DataView(reply.buffer).getBigUint64(0, true), 1_793_523_600_876n);
     assert.equal(new TextDecoder().decode(reply.subarray(10)), "2026-11-0101:00:00");
+  } finally {
+    owner.close();
+  }
+});
+
+test("Ambient Home hands its selected deck to the same placement as the civil clock", async () => {
+  const f = fixture({ immediate: true });
+  const placement = f.proposal.plan.plots[0].plan.fragments[0].placements[0];
+  const wallpaper = { pool_id: "browser/wallpaper", class_id: "conduit.resource/browser-wallpaper-slot@1", units: 1 };
+  const clock = { pool_id: "browser/civil-clock", class_id: "conduit.resource/browser-civil-clock-slot@1", units: 1 };
+  Object.assign(placement, {
+    implementation_id: "browser/ambient-home-observation@1",
+    kind_id: "ambient/resident-observation",
+    resources: [wallpaper],
+    host_calls: [{ contract_id: "conduit.host/browser-civil-clock@1", maximum_input_bytes: 0, maximum_output_bytes: 28 }],
+    configuration: [{ key: "timezone", value: { Text: "America/Los_Angeles" } }],
+  });
+  const wallpaperDeck = { reason: "provider-unavailable" };
+  assert.throws(() => acquireBrowserBodyHost({ ...f, wallpaperDeck }), /both planned observation resources/);
+  placement.resources.push(clock);
+  assert.throws(() => acquireBrowserBodyHost(f), /differs from its prepared Host resource/);
+  const owner = acquireBrowserBodyHost({ ...f, wallpaperDeck });
+  try {
+    assert.deepEqual(owner.observations().map(row => [row.pool_id, row.unreserved_units]), [
+      ["browser/wallpaper", 1], ["browser/civil-clock", 1],
+    ]);
+    owner.start(1);
+    assert.equal((await owner.run()).disposition, "completed");
+    assert.deepEqual(f.request().wallpaper, {
+      placement_id: placement.placement_id,
+      observation: JSON.stringify(wallpaperDeck),
+    });
+  } finally {
+    owner.close();
+  }
+});
+
+test("one planned Home manifestation keeps clock and unavailable wallpaper on the same Face", async () => {
+  const f = fixture({
+    text: "2026-11-01 · 01:00:00 · America/Los_Angeles",
+    manifestation: {
+      face_kind: "face/resident-ambient-home",
+      wallpaper: { status: "unavailable", reason: "provider-unavailable" },
+    },
+  });
+  const document = f.outputRoot.ownerDocument;
+  const createElement = document.createElement;
+  document.createElement = () => ({
+    ...createElement(),
+    ownerDocument: document,
+    querySelector() { return null; },
+    replaceChildren(...children) { this.children = children; },
+  });
+  const owner = acquireBrowserBodyHost(f);
+  try {
+    owner.start(1);
+    assert.equal((await owner.run()).disposition, "completed");
+    assert.equal(f.outputRoot.children.length, 1);
+    const [face] = f.outputRoot.children;
+    assert.equal(face.dataset.placementId, "placement-0");
+    assert.equal(face.dataset.activePlayId, "play");
+    assert.equal(face.dataset.faceKind, "face/resident-ambient-home");
+    const [wallpaper, clock] = face.children;
+    assert.equal(wallpaper.dataset.ambientHomeWallpaper, "");
+    assert.equal(wallpaper.textContent, "Wallpaper unavailable: provider-unavailable");
+    assert.equal(clock.dataset.ambientHomeClock, "");
+    assert.equal(clock.textContent, "2026-11-01 · 01:00:00 · America/Los_Angeles");
   } finally {
     owner.close();
   }

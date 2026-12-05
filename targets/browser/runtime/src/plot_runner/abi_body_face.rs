@@ -86,3 +86,17 @@ pub extern "C" fn conduit_browser_body_face_observation() -> i32 {
             .body_face_observation()
     }))
 }
+
+#[no_mangle]
+pub extern "C" fn conduit_browser_home_face_prepare(length: usize) -> i32 {
+    command(length, |session, request| {
+        session.home_face_prepare(request)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn conduit_browser_home_face_acknowledge(length: usize) -> i32 {
+    command(length, |session, request| {
+        session.home_face_acknowledge(request)
+    })
+}

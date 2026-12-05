@@ -75,6 +75,14 @@ pub(crate) fn factory(
     if implementation_id.as_str() == quantity_output::DIRECT_FACE_IMPLEMENTATION {
         return Some(&quantity_output::DIRECT_FACE);
     }
+    for installation in [
+        &super::super::ambient_home::SOURCE,
+        &super::super::ambient_home::FACE,
+    ] {
+        if installation.implementation_id == implementation_id.as_str() {
+            return Some(installation);
+        }
+    }
     INSTALLATIONS
         .iter()
         .copied()
