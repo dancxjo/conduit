@@ -21,6 +21,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
                     Self::TypedState(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
                     Self::DurableState(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
                     Self::MidiInput(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::terminal_transductions(operation.as_ref()),
@@ -47,6 +49,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
                     Self::TypedState(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
                     Self::DurableState(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
                     Self::MidiInput(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::terminal_transduction(operation.as_ref()),
@@ -73,6 +77,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
                     Self::TypedState(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
                     Self::DurableState(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
                     Self::MidiInput(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::step_committed(operation.as_mut()),
@@ -101,6 +107,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
                     Self::TypedState(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
                     Self::DurableState(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
                     Self::MidiInput(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::step(operation.as_mut(), io, input_bytes),
@@ -125,6 +133,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
                     Self::TypedState(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
                     Self::DurableState(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
                     Self::MidiInput(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::prepared_output(operation.as_ref(), port),
@@ -149,6 +159,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
                     Self::TypedState(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
                     Self::DurableState(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
                     Self::MidiInput(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::accepts_input_while_host_call_pending(operation.as_ref()),
@@ -179,6 +191,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
                     Self::TypedState(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
                     Self::DurableState(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
                     Self::MidiInput(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::retains_host_call_input(operation.as_ref(), request, value),
@@ -203,6 +217,8 @@ macro_rules! installed_step_dispatch {
                     Self::ConvertedEquals(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
                     Self::TypedState(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
                     Self::DurableState(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
+                    #[cfg(target_os = "linux")]
+                    Self::RecordingSnapshot(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
                     Self::ButtonMapper(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
                     Self::MidiInput(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),
                     Self::FlowCollect(operation) => StepBack::<PORTS>::cancel(operation.as_mut()),

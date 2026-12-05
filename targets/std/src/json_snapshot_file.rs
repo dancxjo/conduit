@@ -1,12 +1,14 @@
 //! One explicitly selected immutable JSON generation; no inventory or ACK policy.
 use conduit_core::{
-    AuthorityBinding, AuthorityGrant, BoundedResourceRef, ConfigurationValue, HostBaseId,
-    PlannedGear, ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
+    AuthorityBinding, AuthorityGrant, BoundedResourceRef, CapabilityOffer, ConfigurationValue,
+    HostBaseId, PlannedGear, ResourceReferenceBinding, RUNTIME_MEMORY_RESOURCE_CLASS,
 };
 use conduit_linux_snapshot_store::{
     FileSnapshotRefusal, PreparedFileSnapshot, SnapshotDirectory, SnapshotRecordSelection,
 };
 use conduit_std_offers::*;
+
+mod recording;
 
 #[derive(Debug)]
 pub enum JsonSnapshotFileRefusal {
@@ -124,6 +126,15 @@ impl<'a> PreparedJsonSnapshot<'a> {
         placement: &PlannedGear,
         expected_base: &str,
     ) -> Result<Self, JsonSnapshotFileRefusal> {
+        Self::prepare_with_offer(selection, placement, expected_base, None)
+    }
+
+    fn prepare_with_offer(
+        selection: &'a SelectedJsonSnapshotResidence,
+        placement: &PlannedGear,
+        expected_base: &str,
+        selected_offer: Option<&CapabilityOffer>,
+    ) -> Result<Self, JsonSnapshotFileRefusal> {
         use JsonSnapshotFileRefusal as E;
         if !crate::json_snapshot_base::valid_base_id(expected_base)
             || selection.base_id.as_str() != expected_base
@@ -149,7 +160,6 @@ impl<'a> PreparedJsonSnapshot<'a> {
         let content = resource.content.as_ref().ok_or(E::InvalidBinding)?;
         if memory.pool_id == resource.pool_id
             || memory.class_id.as_str() != RUNTIME_MEMORY_RESOURCE_CLASS
-            || memory.units != JSON_SNAPSHOT_PREPARATION_BYTES
             || memory.protected.is_some()
             || memory.content.is_some()
             || memory.compute.is_some()
@@ -209,7 +219,22 @@ impl<'a> PreparedJsonSnapshot<'a> {
         {
             return Err(E::InvalidBinding);
         }
-        let offer = json_snapshot_offer(content.contract.clone()).map_err(|_| E::InvalidBinding)?;
+        let generic;
+        let offer = if let Some(offer) = selected_offer {
+            offer
+        } else {
+            generic =
+                json_snapshot_offer(content.contract.clone()).map_err(|_| E::InvalidBinding)?;
+            &generic
+        };
+        let mut memory_requirements = offer
+            .resource_requirements
+            .iter()
+            .filter(|r| r.class_id.as_str() == RUNTIME_MEMORY_RESOURCE_CLASS);
+        let required = memory_requirements.next().ok_or(E::InvalidBinding)?;
+        if memory_requirements.next().is_some() || memory.units != required.units {
+            return Err(E::InvalidBinding);
+        }
         if placement.semantic_contract != offer.semantic_contract
             || placement.kind_id != offer.kind_id
             || placement.kind_contract_revision != offer.kind_contract_revision

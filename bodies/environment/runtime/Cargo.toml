@@ -12,6 +12,7 @@ appliance = ["conduit-kernel/alloc", "dep:conduit-time", "conduit-time/kernel-st
 construction = ["appliance", "dep:conduit-planner", "dep:conduit-plan-lowering", "dep:serde"]
 face-projection = ["dep:conduit-environment-face", "dep:conduit-face"]
 source-capture = ["conduit-dht11-observation/source-capture"]
+recording = ["conduit-dht11-observation/recording"]
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }

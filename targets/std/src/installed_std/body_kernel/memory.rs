@@ -96,6 +96,11 @@ fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
             .retained_backing_bytes()
             .ok_or("State owned backing overflow".into()),
         InstalledBack::JsonSnapshot(back) => Ok(back.prepared_heap_bytes()),
+        #[cfg(target_os = "linux")]
+        InstalledBack::RecordingSnapshot(back) => back
+            .retained_backing_bytes()
+            .and_then(|n| n.checked_add(core::mem::size_of_val(back.as_ref())))
+            .ok_or_else(|| "recording Back owned backing overflow".into()),
         InstalledBack::Tick(tick) => tick
             .retained_backing_bytes()
             .ok_or_else(|| "tick backing overflow".into()),

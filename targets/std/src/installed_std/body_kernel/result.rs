@@ -1,6 +1,9 @@
 //! Terminal facts moved out of the one ordinary kernel; no new execution.
 use super::*;
 pub(crate) struct BodyKernelResult {
+    #[cfg(target_os = "linux")]
+    pub recording_observer:
+        Option<conduit_dht11_observation::recording_publication::RecordingCommitObserver>,
     pub startup_chimes: Vec<crate::body_execution::StartupChimeCallReceipt>,
     pub terminal: TerminalDisposition,
     pub failure: Option<String>,

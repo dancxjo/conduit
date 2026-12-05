@@ -11,6 +11,19 @@ impl ImageBodyRunReport {
     pub fn report(&self) -> &BodyRunReport {
         &self.report
     }
+    /// Match the exact content and selected reference after this IMAGE Play's
+    /// output commit. The borrowed evidence is not membership or ACK authority.
+    #[cfg(target_os = "linux")]
+    pub fn recording_commit_matches(
+        &self,
+        reference: &[u8],
+        content: &[u8],
+    ) -> Option<conduit_dht11_observation::recording_publication::RecordedRange> {
+        let observer = self.report.recording_observer.as_ref()?;
+        (observer.encoded_reference() == reference && observer.committed_content_matches(content))
+            .then(|| observer.committed())
+            .flatten()
+    }
 }
 impl StdHost {
     /// Direct cooperative tick-only execution. The result retains its byte

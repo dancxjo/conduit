@@ -8,6 +8,7 @@ publish = false
 default = []
 recording = []
 recording-publication = ["recording", "dep:conduit-kernel", "dep:conduit-resource-snapshot", "conduit-resource-snapshot/kernel-step"]
+recording-publication-threadsafe = ["recording-publication", "conduit-resource-snapshot/std"]
 reported-generation = ["recording"]
 quantity-history = ["recording", "dep:conduit-data"]
 kernel-step = ["dep:conduit-kernel"]

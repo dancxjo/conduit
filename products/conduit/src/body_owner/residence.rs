@@ -210,6 +210,16 @@ impl Owner {
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
     ) -> Result<ResidenceOutcome, String> {
+        self.run_selected_residence_with_receipt(root, payload, maximum_millis, |_, _| Ok(None))
+    }
+
+    pub(super) fn run_selected_residence_with_receipt(
+        &mut self,
+        root: &Path,
+        payload: Option<Vec<u8>>,
+        maximum_millis: u64,
+        acceptance: impl FnOnce(&Self, &ResidenceOutcome) -> Result<Option<serde_json::Value>, String>,
+    ) -> Result<ResidenceOutcome, String> {
         self.ensure_execution_retained(root)?;
         self.require_workset_recovered()?;
         if !(1..=60_000).contains(&maximum_millis) {
@@ -341,12 +351,10 @@ impl Owner {
         }
         next.lull(&authority.host_id, &authority.boot_id, Some(&report.play))
             .map_err(debug)?;
-        let receipt = serde_json::json!({"host_id":authority.host_id,"boot_id":authority.boot_id,
+        let mut receipt = serde_json::json!({"host_id":authority.host_id,"boot_id":authority.boot_id,
             "body_id":proposed.wake.body_id,"plan_id":proposed.plan.plan_id,"play":report.play,
             "terminal":report.terminal,"failure":report.failure,"cleanup_failure":report.cleanup_failure,
             "terminal_sign":report.terminal_sign,"committed_fore_count":report.fore_deliveries.len()});
-        self.retain_execution(root, next, receipt)?;
-        let initial = (currents.count > 0).then(|| std::mem::take(&mut currents.values[0]));
         let accepted_stop_request = outcome_control
             .accepted_stop_request()
             .map(|request| request.as_str().to_owned());
@@ -361,37 +369,52 @@ impl Owner {
             && report.kernel_failure.is_none()
             && report.cleanup_failure.is_none()
             && report.fore_pending_output.is_none();
-        let mut committed = None;
-        let completion = if !successful {
-            ResidenceCompletion::MissingCommit
-        } else if selection.input_port().is_some() {
-            if currents.count != 2 {
+        let outcome = (|| -> Result<ResidenceOutcome, String> {
+            let initial = (currents.count > 0).then(|| std::mem::take(&mut currents.values[0]));
+            let mut committed = None;
+            let completion = if !successful {
                 ResidenceCompletion::MissingCommit
-            } else {
-                let bytes = std::mem::take(&mut currents.values[1]);
-                let reference = current(&bytes)?.ok_or("publication returned none")?;
-                if Some(&reference) != selection.json().map(|json| json.reference()) {
-                    return Err(
-                        "publication Current differs from the actual selected reference".into(),
-                    );
+            } else if selection.input_port().is_some() {
+                if currents.count != 2 {
+                    ResidenceCompletion::MissingCommit
+                } else {
+                    let bytes = std::mem::take(&mut currents.values[1]);
+                    let reference = current(&bytes)?.ok_or("publication returned none")?;
+                    if Some(&reference) != selection.json().map(|json| json.reference()) {
+                        return Err(
+                            "publication Current differs from the actual selected reference".into(),
+                        );
+                    }
+                    committed = Some(bytes);
+                    ResidenceCompletion::Published(reference)
                 }
-                committed = Some(bytes);
-                ResidenceCompletion::Published(reference)
-            }
-        } else {
-            if currents.count != 1 {
-                return Err("readonly recovery did not emit one Current".into());
-            }
-            ResidenceCompletion::Recovered(current(
-                initial.as_deref().ok_or("recovery Current absent")?,
-            )?)
+            } else {
+                if currents.count != 1 {
+                    return Err("readonly recovery did not emit one Current".into());
+                }
+                ResidenceCompletion::Recovered(current(
+                    initial.as_deref().ok_or("recovery Current absent")?,
+                )?)
+            };
+            Ok(ResidenceOutcome {
+                completion,
+                initial_current: initial,
+                committed_current: committed,
+                report: image_report,
+                accepted_stop_request,
+            })
+        })();
+        // Journal a signed acceptance with its terminal execution, while
+        // retaining the terminal facts even if acceptance is refused.
+        let accepted = match &outcome {
+            Ok(outcome) => acceptance(self, outcome),
+            Err(_) => Ok(None),
         };
-        Ok(ResidenceOutcome {
-            completion,
-            initial_current: initial,
-            committed_current: committed,
-            report: image_report,
-            accepted_stop_request,
-        })
+        if let Ok(Some(value)) = &accepted {
+            receipt["recording_acceptance"] = value.clone();
+        }
+        self.retain_execution(root, next, receipt)?;
+        accepted?;
+        outcome
     }
 }

@@ -32,6 +32,25 @@ pub fn compile(reference: Option<&BoundedResourceRef>) -> Compiled {
     compile_text(&source)
 }
 
+#[allow(dead_code)] // Used by the separate recording IMAGE proof target.
+pub fn compile_recording(reference: &BoundedResourceRef) -> Compiled {
+    let reference = reference
+        .encode()
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    compile_text(
+        &WRITE
+            .replace("@REFERENCE@", &reference)
+            .replace("json: JsonText", "json: RecordingChunk <= 4096B")
+            .replace(
+                "resource/publish-json-snapshot",
+                "environment/publish-recording-chunk",
+            ),
+    )
+}
+
 pub fn compile_readback(reference: &BoundedResourceRef) -> Compiled {
     let reference = reference
         .encode()
@@ -53,6 +72,11 @@ fn compile_text(source: &str) -> Compiled {
         .unwrap();
     conduit_semantic_catalog::install_resource_snapshot_catalogs(&mut startup, &mut profiles)
         .unwrap();
+    conduit_semantic_catalog::install_environment_recording_publish_kind(
+        &mut startup,
+        &mut profiles,
+    )
+    .unwrap();
     for publish in [true, false] {
         let contract = conduit_semantic_catalog::resource_snapshot_semantic_contract(publish);
         startup

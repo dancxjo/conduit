@@ -34,6 +34,9 @@ pub use packed::PreparedObservationQuantityForms;
 pub use source_frame::{PreparedSourceFrameDecoder, SourceFrameRefusal};
 pub const KIND: &str = "device/dht11-observation";
 pub const MAXIMUM_BYTES: u32 = 4096;
+/// Immutable checked payload schema for acquisition recording.
+pub static OBSERVATION_TYPE_BYTES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/observation.type"));
 /// Immutable checked result schema, shared by typed publication consumers.
 pub static RESULT_TYPE_BYTES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/observation-result.type"));

@@ -12,6 +12,18 @@ use std::{fs, path::Path};
 
 #[path = "durable_host_membership/continuity_key.rs"]
 mod continuity_key;
+#[cfg(unix)]
+pub(super) use continuity_key::owner::load_or_create_owner_key;
+#[cfg(all(test, unix))]
+pub(super) use continuity_key::recording::residence::RecordingRecovery;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+pub(super) use continuity_key::recording::residence::RecordingResidence;
+#[cfg(any(target_os = "linux", test))]
+pub(super) use continuity_key::recording::{sign_pending_recording, PendingProducerChallenge};
+#[cfg(test)]
+pub(super) use continuity_key::tests::{
+    complete as complete_fixture_join, fixture as producer_fixture,
+};
 pub(super) use continuity_key::{sign_member_carrier_challenge, MemberCarrierSigningContext};
 #[path = "durable_host_membership/owner_pin.rs"]
 mod owner_pin;

@@ -115,6 +115,8 @@ impl BodyKernel<'_> {
         let each_output_completion_failed = self.scheduler.drivers().iter().any(|driver| matches!(driver,InstalledBack::BodyEach(each) if each.output_completion_failed()));
         let (fore_deliveries, fore_pending_output) = self.fore.into_custody();
         BodyKernelResult {
+            #[cfg(target_os = "linux")]
+            recording_observer: self.recording_observer,
             startup_chimes: self.startup_receipts,
             terminal,
             failure,

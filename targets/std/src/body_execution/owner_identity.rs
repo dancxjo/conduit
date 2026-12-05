@@ -44,6 +44,23 @@ impl StdHost {
     /// this value and returns its existing peer on subsequent setup requests.
     /// Resume and challenge signing never call this constructor.
     pub fn prepare_startup_owner_identity(&self) -> Result<StartupOwnerIdentity, String> {
+        let mut entropy = [0; 32];
+        if getrandom::fill(&mut entropy).is_err() {
+            entropy.fill(0);
+            return Err("owner identity randomness unavailable".into());
+        }
+        let key = SpawnInvitationSecret::from_csprng_bytes(entropy)
+            .map_err(|_| "owner identity randomness invalid");
+        entropy.fill(0);
+        self.prepare_startup_owner_identity_with_key(key?)
+    }
+
+    /// Explicitly bind retained local signing custody to this Host's current
+    /// Boot. The supplied key grants no independent membership or authority.
+    pub fn prepare_startup_owner_identity_with_key(
+        &self,
+        key: SpawnInvitationSecret,
+    ) -> Result<StartupOwnerIdentity, String> {
         self.kernel_resources.require_owner_identity_preparation()?;
         let host = &self.advertisement;
         if !bounded_id(host.host_id.as_str())
@@ -64,14 +81,6 @@ impl StdHost {
         } else {
             None
         };
-        let mut entropy = [0; 32];
-        if getrandom::fill(&mut entropy).is_err() {
-            entropy.fill(0);
-            return Err("owner identity randomness unavailable".into());
-        }
-        let key = SpawnInvitationSecret::from_csprng_bytes(entropy)
-            .map_err(|_| "owner identity randomness invalid")?;
-        entropy.fill(0);
         let peer = FederationPeer {
             host_id: host.host_id.clone(),
             boot_id: host.boot_id.clone(),
@@ -89,6 +98,65 @@ impl StdHost {
 impl StartupOwnerIdentity {
     pub fn peer(&self) -> &FederationPeer {
         &self.peer
+    }
+
+    /// Match one exact recording committed by this identity's original IMAGE.
+    /// This is local evidence only: current membership, a planned Line and
+    /// authority to acknowledge or retire producer custody remain separate.
+    #[cfg(target_os = "linux")]
+    pub fn recording_commit_matches(
+        &self,
+        report: &super::ImageBodyRunReport,
+        reference: &[u8],
+        content: &[u8],
+    ) -> Option<conduit_dht11_observation::recording_publication::RecordedRange> {
+        if !self
+            ._memory
+            .as_ref()?
+            .shares_original_counter(&report._memory)
+        {
+            return None;
+        }
+        report.recording_commit_matches(reference, content)
+    }
+
+    /// Acknowledge the exact attributed recording after this identity's own
+    /// selected IMAGE commits the same content and generation.
+    #[cfg(target_os = "linux")]
+    pub fn sign_recording_acceptance(
+        &self,
+        member: &CurrentMemberContinuity,
+        report: &super::ImageBodyRunReport,
+        reference: &conduit_core::BoundedResourceRef,
+        attributed: &conduit_body::AttributedCurrentMemberPayload<'_>,
+    ) -> Result<[u8; 64], String> {
+        let challenge = attributed.challenge();
+        let play = &report.report().play;
+        let selected_scope =
+            conduit_dht11_observation::recording::recording_reference_scope(reference)
+                .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
+        if challenge.receiver != self.peer
+            || &challenge.member != member.peer()
+            || &challenge.body_id != member.body_id()
+            || &challenge.part_id != member.part_id()
+            || challenge.body_id != play.body_id
+            || challenge.payload_contract != "environment/recording-chunk@1"
+            || challenge.selected_scope != selected_scope
+        {
+            return Err("recording acceptance differs from attributed Owner or scope".into());
+        }
+        let encoded = reference
+            .encode()
+            .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
+        self.recording_commit_matches(report, &encoded, attributed.payload())
+            .ok_or("recording acceptance has no exact selected IMAGE commit")?;
+        let transcript = conduit_body::current_member_payload_acceptance_transcript(
+            challenge,
+            attributed.payload(),
+            &play.active_play_id,
+        )
+        .map_err(|e| format!("recording acceptance transcript: {e:?}"))?;
+        Ok(self.key.sign(&transcript))
     }
 
     /// Sign a finite carrier challenge for retained current-member continuity.
@@ -116,6 +184,36 @@ impl StartupOwnerIdentity {
         Ok(self
             .key
             .sign(&conduit_body::challenge_transcript_digest(challenge)))
+    }
+
+    /// Sign only an owner-issued exact current-member payload challenge.
+    /// The caller owns current membership, selected scope, Line and authority.
+    pub fn sign_current_member_payload_challenge(
+        &self,
+        member: &CurrentMemberContinuity,
+        issued: &conduit_body::IssuedCurrentMemberPayload,
+        now_millis: u64,
+    ) -> Result<[u8; 64], String> {
+        let c = issued.challenge();
+        if c.receiver != self.peer
+            || &c.member != member.peer()
+            || &c.body_id != member.body_id()
+            || &c.part_id != member.part_id()
+            || c.selected_scope == [0; 32]
+            || c.nonce == [0; 32]
+            || c.maximum_payload_bytes == 0
+            || !bounded_id(&c.payload_contract)
+            || c.issued_at_millis > now_millis
+            || c.expires_at_millis <= now_millis
+            || c.expires_at_millis.saturating_sub(c.issued_at_millis) > 60_000
+        {
+            return Err("member payload challenge differs from bounded owner scope".into());
+        }
+        Ok(self
+            .key
+            .sign(&conduit_body::current_member_payload_challenge_transcript(
+                c,
+            )))
     }
 
     pub fn sign_startup_challenge(
