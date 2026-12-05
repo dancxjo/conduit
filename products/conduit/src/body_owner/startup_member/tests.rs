@@ -203,6 +203,20 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan.workset, expected);
     assert!(proposed.play.is_none());
+    assert_eq!(
+        owner
+            .prepare_fragment_member_cohort(&[&first, &first], 1000)
+            .err()
+            .as_deref(),
+        Some("fragment cohort repeats a selected Host")
+    );
+    assert_eq!(
+        owner
+            .prepare_fragment_member_cohort(&members, 0)
+            .err()
+            .as_deref(),
+        Some("fragment cohort requires a finite service deadline")
+    );
     let assigned: std::collections::BTreeSet<_> = proposed
         .plan
         .plots
