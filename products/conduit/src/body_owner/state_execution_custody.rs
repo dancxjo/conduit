@@ -1,5 +1,13 @@
 //! Finite historical execution receipts in the existing recoverable owner transaction.
 //! These records confer no authority and do not imply a Play is still live.
+#[path = "state_execution_custody/archive.rs"]
+mod archive;
+#[path = "state_execution_custody/transfer.rs"]
+mod transfer;
+#[cfg(target_os = "linux")]
+pub(super) use transfer::retire_prefix;
+pub(super) use transfer::{journal_path as transfer_journal_path, recover_transfer};
+
 use super::{bounded_read, digest, restrict_directory, write_bytes_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +32,8 @@ pub(super) struct Index {
     #[serde(default)]
     legacy_prefix_unavailable: bool,
     last_execution: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    archives: Vec<archive::Receipt>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,16 +76,19 @@ fn bytes(record: &Record) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 fn checksum(index: &Index) -> Result<String, String> {
-    Ok(digest(
-        &serde_json::to_vec(&(
-            &index.host_id,
-            &index.body_id,
-            &index.history,
-            index.legacy_prefix_unavailable,
-            &index.last_execution,
-        ))
-        .map_err(|e| e.to_string())?,
-    ))
+    let basis = (
+        &index.host_id,
+        &index.body_id,
+        &index.history,
+        index.legacy_prefix_unavailable,
+        &index.last_execution,
+    );
+    let encoded = if index.archives.is_empty() {
+        serde_json::to_vec(&basis)
+    } else {
+        serde_json::to_vec(&(basis, &index.archives))
+    };
+    Ok(digest(&encoded.map_err(|e| e.to_string())?))
 }
 fn validate(index: &Index, host: &str, body: &str) -> Result<(), String> {
     let framing = Record {
@@ -95,6 +108,7 @@ fn validate(index: &Index, host: &str, body: &str) -> Result<(), String> {
     if index.host_id != host
         || index.body_id != body
         || index.history.len() > MAX_RECEIPTS
+        || !transfer::valid_archive_receipts(&index.archives)
         || unique.len() != index.history.len()
         || index
             .history
@@ -106,6 +120,7 @@ fn validate(index: &Index, host: &str, body: &str) -> Result<(), String> {
     let expected = if index.schema == "conduit.body/owner-execution@1"
         && index.history.is_empty()
         && !index.legacy_prefix_unavailable
+        && index.archives.is_empty()
     {
         digest(&serde_json::to_vec(&index.last_execution).map_err(|e| e.to_string())?)
     } else if index.schema == INDEX_SCHEMA {
@@ -145,6 +160,7 @@ fn index(root: &Path, host: &str, body: &str, replay: bool) -> Result<Index, Str
                 history: Vec::new(),
                 legacy_prefix_unavailable: false,
                 last_execution: None,
+                archives: Vec::new(),
             };
             value.sha256 = checksum(&value)?;
             validate(&value, host, body)?;
@@ -264,7 +280,9 @@ pub(super) fn commit(
     }
     let prior = index(root, host, body, true)?;
     inventory(root, &prepared.index.history, true)?;
-    if !prepared.index.history.starts_with(&prior.history) {
+    if prepared.index.archives != prior.archives
+        || !prepared.index.history.starts_with(&prior.history)
+    {
         return Err("execution custody transaction would erase historical outcomes".into());
     }
     let directory = root.join("body/execution-custody");
@@ -306,7 +324,11 @@ pub(super) fn commit(
     // Storage must use the same compact representation admitted by receipt
     // validation. Pretty printing can exceed the reader's finite bound even
     // when the exact receipt is valid.
-    let encoded = serde_json::to_vec(&prepared.index).map_err(|error| error.to_string())?;
+    write_index(root, &prepared.index)
+}
+
+fn write_index(root: &Path, index: &Index) -> Result<(), String> {
+    let encoded = serde_json::to_vec(index).map_err(|error| error.to_string())?;
     if encoded.len() as u64 > MAX_INDEX_BYTES {
         return Err("execution custody index storage bound exhausted".into());
     }
@@ -321,6 +343,7 @@ pub(super) fn latest(root: &Path, host: &str, body: &str) -> Result<Option<Value
 }
 pub(super) fn history(root: &Path, host: &str, body: &str) -> Result<Value, String> {
     let prepared = prepare(root, host, body, None)?;
+    transfer::verify_retired(root, &prepared.index)?;
     // Legacy latest remains available without pretending an archive was committed.
     let mut values = Vec::with_capacity(prepared.index.history.len());
     for hash in &prepared.index.history {
@@ -338,7 +361,7 @@ pub(super) fn history(root: &Path, host: &str, body: &str) -> Result<Value, Stri
         serde_json::json!({"schema":"conduit.body/execution-history@1", "coverage":"this-installed-owner-root", "historical_only":true, "custodian_host_id":host,
         "body_id":body, "capacity":MAX_RECEIPTS, "maximum_receipt_bytes":MAX_RECEIPT_BYTES,
         "legacy_prefix_unavailable":prepared.index.legacy_prefix_unavailable,
-        "archive_records_committed":prepared.additions.is_empty(), "receipt_digests":prepared.index.history, "receipts":values}),
+        "archive_records_committed":prepared.additions.is_empty(), "retired_archives":prepared.index.archives, "receipt_digests":prepared.index.history, "receipts":values}),
     )
 }
 pub(super) fn require_capacity(
