@@ -63,6 +63,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+mod runtime_storage;
 mod scheduler_storage;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
@@ -125,6 +126,15 @@ impl InstalledRemoteFragment {
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
+        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+    }
+
+    fn prepare_lowered(
+        fragment: &PlanFragment,
+        lowered: LoweredPlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+    ) -> Result<Self, String> {
         validate_profile(&lowered)?;
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
