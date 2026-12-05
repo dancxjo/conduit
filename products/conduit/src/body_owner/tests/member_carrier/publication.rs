@@ -322,7 +322,29 @@ fn run(recording: bool) {
         .expect("actual Owner identity");
     let encoded = reference.encode().unwrap();
     let commit = identity.recording_commit_matches(&result.report, &encoded, &bytes);
+    let witness = owner
+        .admissions
+        .as_ref()
+        .unwrap()
+        .current_member_continuity(
+            &owner.session.evidence().membership,
+            &attributed.challenge().part_id,
+            &advertisement,
+        )
+        .unwrap();
+    let acceptance =
+        identity.sign_recording_acceptance(&witness, &result.report, &reference, &attributed);
     if recording {
+        let acceptance = acceptance.expect("selected recording committed before acknowledgment");
+        let committed_play = &result.report.report().play.active_play_id;
+        conduit_body::verify_current_member_payload_acceptance(
+            attributed.challenge(),
+            identity.peer(),
+            &bytes,
+            committed_play,
+            &acceptance,
+        )
+        .unwrap();
         let range = commit.expect("same Owner IMAGE committed attributed original content");
         assert_eq!(
             (range.first_sequence, range.last_sequence, range.samples),
@@ -339,6 +361,7 @@ fn run(recording: bool) {
             .recording_commit_matches(&result.report, &foreign_reference, &bytes)
             .is_none());
     } else {
+        assert!(acceptance.is_err());
         assert!(
             commit.is_none(),
             "generic JSON never claims recording Back commit"

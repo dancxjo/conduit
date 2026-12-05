@@ -111,6 +111,45 @@ impl StartupOwnerIdentity {
         report.recording_commit_matches(reference, content)
     }
 
+    /// Acknowledge the exact attributed recording after this identity's own
+    /// selected IMAGE commits the same content and generation.
+    #[cfg(target_os = "linux")]
+    pub fn sign_recording_acceptance(
+        &self,
+        member: &CurrentMemberContinuity,
+        report: &super::ImageBodyRunReport,
+        reference: &conduit_core::BoundedResourceRef,
+        attributed: &conduit_body::AttributedCurrentMemberPayload<'_>,
+    ) -> Result<[u8; 64], String> {
+        let challenge = attributed.challenge();
+        let play = &report.report().play;
+        let selected_scope =
+            conduit_dht11_observation::recording::recording_reference_scope(reference)
+                .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
+        if challenge.receiver != self.peer
+            || &challenge.member != member.peer()
+            || &challenge.body_id != member.body_id()
+            || &challenge.part_id != member.part_id()
+            || challenge.body_id != play.body_id
+            || challenge.payload_contract != "environment/recording-chunk@1"
+            || challenge.selected_scope != selected_scope
+        {
+            return Err("recording acceptance differs from attributed Owner or scope".into());
+        }
+        let encoded = reference
+            .encode()
+            .map_err(|e| format!("recording acceptance reference: {e:?}"))?;
+        self.recording_commit_matches(report, &encoded, attributed.payload())
+            .ok_or("recording acceptance has no exact selected IMAGE commit")?;
+        let transcript = conduit_body::current_member_payload_acceptance_transcript(
+            challenge,
+            attributed.payload(),
+            &play.active_play_id,
+        )
+        .map_err(|e| format!("recording acceptance transcript: {e:?}"))?;
+        Ok(self.key.sign(&transcript))
+    }
+
     /// Sign a finite carrier challenge for retained current-member continuity.
     pub fn sign_current_member_carrier(
         &self,
