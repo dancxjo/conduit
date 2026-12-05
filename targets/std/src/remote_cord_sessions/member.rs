@@ -134,7 +134,7 @@ impl PreparedMemberCord {
         &self.protected
     }
 
-    /// Check the selected physical relay attachment before allocating its
+    /// Check the selected relay attachment before allocating its
     /// workspace or attempting a connection. The descriptor's protected
     /// transcript must name the exact prepared Body/Cord and both Plays.
     pub fn validate_relay_candidate(
@@ -160,6 +160,11 @@ impl PreparedMemberCord {
             ));
         }
         self.workspace_layout(candidate.bounds.protected_session.traffic)?;
+        if candidate.bounds.maximum_protected_frame_bytes
+            > self.wire.attachment.limits.maximum_frame_bytes
+        {
+            return Err(MemberCordRefusal::Relay(RelayCandidateError::InvalidBounds));
+        }
         Ok(role)
     }
 

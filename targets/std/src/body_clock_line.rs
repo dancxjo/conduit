@@ -86,9 +86,10 @@ impl ProtectedFrameCarrier for TcpClockCarrier<'_> {
             + self
                 .timeout
                 .min(Duration::from_millis(u64::from(timeout_millis)));
-        let frame = read_frame(self.stream, output.len(), deadline).map_err(carrier_failure)?;
-        output[..frame.len()].copy_from_slice(&frame);
-        Ok(frame.len())
+        let length =
+            read_frame_length(self.stream, output.len(), deadline).map_err(carrier_failure)?;
+        read_until(self.stream, &mut output[..length], deadline).map_err(carrier_failure)?;
+        Ok(length)
     }
 
     fn close(&mut self) -> Result<(), CarrierFailure> {
@@ -658,15 +659,24 @@ fn read_frame(
     maximum: usize,
     deadline: Instant,
 ) -> Result<Vec<u8>, BodyClockLineRefusal> {
+    let length = read_frame_length(stream, maximum, deadline)?;
+    let mut frame = vec![0; length];
+    read_until(stream, &mut frame, deadline)?;
+    Ok(frame)
+}
+
+fn read_frame_length(
+    stream: &mut TcpStream,
+    maximum: usize,
+    deadline: Instant,
+) -> Result<usize, BodyClockLineRefusal> {
     let mut header = [0; 4];
     read_until(stream, &mut header, deadline)?;
     let length = u32::from_be_bytes(header) as usize;
     if length == 0 || length > maximum {
         return Err(BodyClockLineRefusal::Malformed);
     }
-    let mut frame = vec![0; length];
-    read_until(stream, &mut frame, deadline)?;
-    Ok(frame)
+    Ok(length)
 }
 
 fn read_until(
