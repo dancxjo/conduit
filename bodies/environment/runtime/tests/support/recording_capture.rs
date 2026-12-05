@@ -6,7 +6,7 @@ use conduit_dht11_observation::{
     },
     ObservationContract,
 };
-use conduit_environment_runtime::publication::{PublicationChannel, PublicationSnapshot};
+use conduit_environment_runtime::publication::{CommittedAcquisition, PublicationRecordingRefusal};
 
 pub(super) struct Prepared<'a> {
     host: &'a HostId,
@@ -58,14 +58,13 @@ impl<'a> Prepared<'a> {
         }
     }
 
-    pub(super) fn append(&mut self, publication: &PublicationSnapshot<'_>, tick: Option<u64>) {
-        let Some(tick) = tick else {
-            assert_eq!(publication.channel, PublicationChannel::GeometryRefusal);
-            return;
-        };
-        publication
-            .append_acquired(tick, &mut self.snapshot, &mut self.scratch)
-            .unwrap();
+    pub(super) fn append(&mut self, capture: &CommittedAcquisition<'_>) {
+        let result = capture.append_recording(&mut self.snapshot, &mut self.scratch);
+        if capture.sampled_at_boot_ms().is_some() {
+            result.unwrap();
+        } else {
+            assert_eq!(result, Err(PublicationRecordingRefusal::NoAcquisition));
+        }
     }
 
     #[allow(

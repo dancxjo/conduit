@@ -306,15 +306,15 @@ fn run(scenario: usize) {
             Err(AcquisitionRefusal::Disposition)
         );
         let capture = acquisitions.commit(&publication).unwrap();
-        assert_eq!(capture.request, request);
-        assert_eq!(capture.sampled_at_boot_ms, acquisition_tick);
+        assert_eq!(capture.request(), request);
+        assert_eq!(capture.sampled_at_boot_ms(), acquisition_tick);
         assert_eq!(
             acquisitions.commit(&publication),
             Err(AcquisitionRefusal::Sequence)
         );
         assert!(!acquisitions.has_pending());
         let (_, allocation) = allocation_probe::observe(|| {
-            recording.append(&publication, capture.sampled_at_boot_ms);
+            recording.append(&capture);
         });
         assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
         recording.verify(1, 0, 137 + scenario as u64, scenario);

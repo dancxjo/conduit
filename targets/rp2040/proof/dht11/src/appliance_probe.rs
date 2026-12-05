@@ -261,10 +261,11 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                 continue;
             }
             let capture = publications.commit(&snapshot).unwrap();
-            acquisition[snapshot.channel.index()] = Some((
-                snapshot.sequence,
-                capture.request,
-                capture.sampled_at_boot_ms,
+            let publication = capture.publication();
+            acquisition[publication.channel.index()] = Some((
+                publication.sequence,
+                capture.request(),
+                capture.sampled_at_boot_ms(),
             ));
         }
         match status {

@@ -325,12 +325,12 @@ fn run(scenario: usize, profile: TestProfile) {
                 }
                 let acquisition = acquisitions.commit(&snapshot).unwrap();
                 assert_eq!(
-                    acquisition.sampled_at_boot_ms,
+                    acquisition.sampled_at_boot_ms(),
                     (scenario != 4).then_some(137 + (snapshot.sequence - 1) * period_ms)
                 );
                 #[cfg(feature = "recording")]
                 if let Some(recording) = recording.as_mut() {
-                    recording.append(&snapshot, acquisition.sampled_at_boot_ms);
+                    recording.append(&acquisition);
                 }
             }
             peak_items = peak_items.max(kernel.values().used_items());

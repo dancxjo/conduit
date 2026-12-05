@@ -12,15 +12,36 @@ pub enum AcquisitionRefusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommittedAcquisition {
-    pub request: RequestId,
-    pub sampled_at_boot_ms: Option<u64>,
+struct Capture {
+    request: RequestId,
+    sampled_at_boot_ms: Option<u64>,
+}
+
+/// A publication paired with the acquisition that produced its committed value.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CommittedAcquisition<'a> {
+    capture: Capture,
+    publication: &'a PublicationSnapshot<'a>,
+}
+
+impl<'a> CommittedAcquisition<'a> {
+    pub const fn publication(&self) -> &'a PublicationSnapshot<'a> {
+        self.publication
+    }
+
+    pub const fn request(&self) -> RequestId {
+        self.capture.request
+    }
+
+    pub const fn sampled_at_boot_ms(&self) -> Option<u64> {
+        self.capture.sampled_at_boot_ms
+    }
 }
 
 /// One slot for a Plan whose sampler commits before requesting another capture.
 pub struct PublicationAcquisition {
     pulse_node: NodeId,
-    pending: Option<CommittedAcquisition>,
+    pending: Option<Capture>,
     committed: u64,
 }
 
@@ -54,17 +75,17 @@ impl PublicationAcquisition {
         if self.has_pending() {
             return Err(AcquisitionRefusal::PendingCapture);
         }
-        self.pending = Some(CommittedAcquisition {
+        self.pending = Some(Capture {
             request,
             sampled_at_boot_ms,
         });
         Ok(())
     }
 
-    pub fn commit(
+    pub fn commit<'a>(
         &mut self,
-        publication: &PublicationSnapshot<'_>,
-    ) -> Result<CommittedAcquisition, AcquisitionRefusal> {
+        publication: &'a PublicationSnapshot<'a>,
+    ) -> Result<CommittedAcquisition<'a>, AcquisitionRefusal> {
         if self.committed.checked_add(1) != Some(publication.sequence) {
             return Err(AcquisitionRefusal::Sequence);
         }
@@ -76,6 +97,9 @@ impl PublicationAcquisition {
         }
         self.pending = None;
         self.committed = publication.sequence;
-        Ok(capture)
+        Ok(CommittedAcquisition {
+            capture,
+            publication,
+        })
     }
 }

@@ -1321,6 +1321,8 @@ A second pulse can become dispatchable before the prior publication commits.
 The sampler leaves that request in its admitted kernel slot until its one
 acquisition record is consumed by the committed publication. Other Host
 Calls remain eligible. The Pico diagnostic uses the same bounded handoff.
+The returned acquisition borrows the exact committed publication, so the
+recording caller appends the checked value and its paired Boot time together.
 The recording proof also seals four successive publications from the actual
 authored appliance kernel. It checks the original Plan and Play, each sequence
 and Boot time, and the distinct sample dispositions without allocating during
