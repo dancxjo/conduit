@@ -39,6 +39,11 @@ pub(super) enum FragmentCommand<'a> {
         session_id: [u8; 32],
         global_play: &'a BodyPlayIdentity,
     },
+    #[serde(rename = "ReleaseCompletedFragments")]
+    ReleaseCompleted {
+        session_id: [u8; 32],
+        receipt: &'a MemberFragmentPreparationReceipt,
+    },
     #[serde(rename = "CancelFragments")]
     Cancel {
         session_id: [u8; 32],
@@ -166,6 +171,25 @@ impl Carrier {
                 global_play,
             } if session_id == self.session_id && &global_play == play => Ok(()),
             _ => Err("startup abort acknowledgment differs from the fragment Play".into()),
+        }
+    }
+
+    pub(in super::super) fn release_completed_fragments(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
+        self.send_command(&FragmentCommand::ReleaseCompleted {
+            session_id: self.session_id,
+            receipt,
+        })?;
+        match self.receive()? {
+            Reply::CompletedFragmentsReleased { receipt: actual } if actual.as_ref() == receipt => {
+                Ok(())
+            }
+            _ => Err(
+                "completed fragment release acknowledgment differs from the original receipt"
+                    .into(),
+            ),
         }
     }
 

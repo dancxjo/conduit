@@ -182,6 +182,28 @@ impl CommittedMemberFragments {
             .map_err(|error| format!("advance retained TCP Cord data: {error:?}"))
     }
 
+    pub(super) fn require_completed_retained_cords(&self) -> Result<(), String> {
+        for fragment in &self.fragments {
+            for endpoint in fragment.sessions().iter() {
+                if !endpoint.machine().completed_terminal()
+                    || !self.tcp_cords.as_ref().is_some_and(|cords| {
+                        cords
+                            .slots
+                            .iter()
+                            .flatten()
+                            .any(|cord| cord.matches_endpoint(fragment, endpoint.endpoint))
+                    })
+                {
+                    return Err(
+                        "completed release requires every original retained TCP Cord terminal"
+                            .into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Take the exact prepared Cord only after the original runtimes have
     /// crossed the retained Started boundary.
     pub fn activate_tcp_cord(

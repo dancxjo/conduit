@@ -232,6 +232,28 @@ impl StdHost {
         Ok(())
     }
 
+    /// Release normally completed custody only on the original current Host.
+    /// Cancellation and its cleanup retain their separate release path.
+    pub fn release_completed_member_fragments(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<(), String> {
+        if committed.is_empty() {
+            return Err("completed release requires an active member ticket".into());
+        }
+        for fragment in &committed.fragments {
+            if !fragment.matches_current_host(self.advertisement())
+                || !fragment.runtime().drained_for_member_terminal()?
+            {
+                return Err(
+                    "completed release requires the original drained member kernels".into(),
+                );
+            }
+        }
+        committed.require_completed_retained_cords()?;
+        self.release_committed_member_fragments(committed)
+    }
+
     pub fn release_committed_member_fragments(
         &mut self,
         committed: &mut CommittedMemberFragments,

@@ -2,6 +2,30 @@
 use super::*;
 
 impl MemberRun {
+    pub(super) fn release_completed_fragments(
+        &mut self,
+        host: &mut StdHost,
+        root: &Path,
+        receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
+        let Authentication::Authenticated(authenticated) = &self.authentication else {
+            return Err("startup original owner is not authenticated".into());
+        };
+        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        if self
+            .fragments
+            .as_ref()
+            .is_none_or(|ticket| ticket.receipt() != receipt)
+        {
+            return Err("completed release differs from the retained fragment preparation".into());
+        }
+        let active = self
+            .active_fragments
+            .as_mut()
+            .ok_or("committed fragments are absent")?;
+        host.release_completed_member_fragments(active)
+    }
+
     pub(super) fn drive_fragments(
         &mut self,
         host: &mut StdHost,
@@ -121,7 +145,7 @@ fn drive_member_turn(
     progress.cords_terminal = active.iter().all(|part| {
         part.sessions()
             .iter()
-            .all(|session| session.machine().is_terminal())
+            .all(|session| session.machine().completed_terminal())
     });
     Ok(progress)
 }

@@ -423,6 +423,10 @@ pub(super) fn check_tcp_ticket_custody(
             &crate::RunControl::default(),
         )
         .is_err());
+    assert!(sink_host
+        .release_completed_member_fragments(&mut sink_active)
+        .is_err());
+    assert_eq!(sink_active.len(), 1);
     super::member_transfer::check_committed_tick(
         (source_host, &mut active, &mut cord),
         &mut sink_active,
@@ -440,6 +444,11 @@ pub(super) fn check_tcp_ticket_custody(
     source_host
         .release_committed_member_fragments(&mut active)
         .unwrap();
+    #[cfg(unix)]
+    sink_host
+        .release_completed_member_fragments(&mut sink_active)
+        .unwrap();
+    #[cfg(not(unix))]
     sink_host
         .release_committed_member_fragments(&mut sink_active)
         .unwrap();

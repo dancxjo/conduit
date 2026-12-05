@@ -55,6 +55,10 @@ pub(crate) enum Command {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
+    ReleaseCompletedFragments {
+        session_id: [u8; 32],
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
     CancelFragments {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
@@ -129,6 +133,9 @@ pub(crate) enum Reply {
     FragmentRunProgress {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         progress: FragmentRunProgress,
+    },
+    CompletedFragmentsReleased {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
     FragmentsCancelled {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,

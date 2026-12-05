@@ -162,6 +162,14 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         .runtime
         .startup_member_command(drive(receipt.clone()))
         .is_err());
+    let release = |receipt| Command::ReleaseCompletedFragments {
+        session_id: id,
+        receipt,
+    };
+    assert!(f
+        .runtime
+        .startup_member_command(release(receipt.clone()))
+        .is_err());
     let commit = |receipt, biography| Command::CommitFragments {
         session_id: id,
         receipt,
@@ -227,6 +235,10 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
                 if actual == receipt && progress.progressed && !progress.kernels_drained && !progress.pressured
         ));
     }
+    assert!(f
+        .runtime
+        .startup_member_command(release(receipt.clone()))
+        .is_err());
     let actor = f.runtime.startup_member.as_ref().unwrap();
     assert_eq!(
         actor.active_fragments.as_ref().unwrap()[0].identity(),

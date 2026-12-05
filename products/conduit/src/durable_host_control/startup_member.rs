@@ -101,6 +101,7 @@ impl DurableHostRuntime {
             | Command::CommitFragments { session_id, .. }
             | Command::AdvanceFragmentCords { session_id, .. }
             | Command::DriveFragments { session_id, .. }
+            | Command::ReleaseCompletedFragments { session_id, .. }
             | Command::CancelFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
@@ -181,6 +182,15 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.drive_fragments(&mut self.host, root, receipt)
+            }
+            Command::ReleaseCompletedFragments { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.release_completed_fragments(&mut self.host, root, &receipt)?;
+                self.startup_member = None;
+                Ok(Reply::CompletedFragmentsReleased { receipt })
             }
             Command::CancelFragments { receipt, .. } => {
                 current.cancel_fragments(&mut self.host, &receipt)?;

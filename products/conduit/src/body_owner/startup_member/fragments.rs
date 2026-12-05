@@ -2,9 +2,13 @@
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
 use super::{carrier::Carrier, Owner, StartupMemberSelection};
+use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_std_host::MemberFragmentPreparationReceipt;
+
+#[path = "fragments/cohort_completion.rs"]
+mod cohort_completion;
 use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
@@ -19,6 +23,7 @@ pub(super) struct PreparedFragmentMember<'a> {
     carrier: Box<Carrier>,
     receipt: MemberFragmentPreparationReceipt,
     commit: CommitOutcome,
+    release: cohort_completion::ReleaseOutcome,
 }
 
 impl<'a> PreparedFragmentMember<'a> {
@@ -47,6 +52,7 @@ impl<'a> PreparedFragmentMember<'a> {
             carrier: carrier.take().expect("prepared carrier was retained"),
             receipt,
             commit: CommitOutcome::Prepared,
+            release: cohort_completion::ReleaseOutcome::Pending,
         })
     }
 }
@@ -56,6 +62,7 @@ impl<'a> PreparedFragmentMember<'a> {
 pub(super) struct FragmentMemberCohort<'a> {
     play: BodyPlayIdentity,
     abort_started: bool,
+    terminal_round: Option<FragmentRunProgress>,
     prepared: Vec<PreparedFragmentMember<'a>>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
@@ -128,6 +135,7 @@ impl Owner {
         let mut cohort = FragmentMemberCohort {
             play: play.clone(),
             abort_started: false,
+            terminal_round: None,
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
         };
@@ -250,8 +258,8 @@ impl Owner {
     pub(super) fn drive_fragment_cohort(
         &self,
         cohort: &mut FragmentMemberCohort<'_>,
-    ) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
-        use crate::durable_host_control::startup_member::FragmentRunProgress;
+    ) -> Result<FragmentRunProgress, String> {
+        cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
         let mut result = FragmentRunProgress {
             progressed: false,
@@ -265,6 +273,9 @@ impl Owner {
             result.kernels_drained &= progress.kernels_drained;
             result.cords_terminal &= progress.cords_terminal;
             result.pressured |= progress.pressured;
+        }
+        if result.kernels_drained && result.cords_terminal && !result.pressured {
+            cohort.terminal_round = Some(result);
         }
         Ok(result)
     }
@@ -281,10 +292,10 @@ impl Owner {
                 .realization()
                 .and_then(|scope| scope.play.as_ref())
                 != Some(&cohort.play)
-            || cohort
-                .prepared
-                .iter()
-                .any(|member| !matches!(member.commit, CommitOutcome::Acknowledged))
+            || cohort.prepared.iter().any(|member| {
+                !matches!(member.commit, CommitOutcome::Acknowledged)
+                    || member.release != cohort_completion::ReleaseOutcome::Pending
+            })
         {
             return Err("fragment turn requires the retained committed cohort".into());
         }

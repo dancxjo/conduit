@@ -26,6 +26,7 @@ pub(super) fn serve(
             Command::Release { .. }
                 | Command::AbortFragments { .. }
                 | Command::CancelFragments { .. }
+                | Command::ReleaseCompletedFragments { .. }
         );
         let reply = if let (
             Command::Poll {
@@ -62,6 +63,7 @@ pub(super) fn serve(
                 Reply::Released { .. }
                     | Reply::FragmentsAborted { .. }
                     | Reply::FragmentsCancelled { .. }
+                    | Reply::CompletedFragmentsReleased { .. }
             )
         {
             return line.close();

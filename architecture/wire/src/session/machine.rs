@@ -107,6 +107,12 @@ impl SessionMachine {
         self.local_terminal.is_some() && self.peer_terminal.is_some()
     }
 
+    /// Both endpoints acknowledged normal completion of this exact Cord.
+    pub fn completed_terminal(&self) -> bool {
+        self.local_terminal == Some(SessionTerminalDisposition::Completed)
+            && self.peer_terminal == Some(SessionTerminalDisposition::Completed)
+    }
+
     pub fn next_sequence(&self) -> u64 {
         self.next_sequence
     }
