@@ -51,6 +51,10 @@ pub(crate) enum Command {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     },
+    DriveFragments {
+        session_id: [u8; 32],
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
     CancelFragments {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
@@ -85,6 +89,14 @@ pub(crate) enum Progress {
     Terminal,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FragmentRunProgress {
+    pub(crate) progressed: bool,
+    pub(crate) kernels_drained: bool,
+    pub(crate) pressured: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "outcome", deny_unknown_fields)]
 pub(crate) enum Reply {
@@ -112,6 +124,10 @@ pub(crate) enum Reply {
     FragmentCordProgress {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         ready: bool,
+    },
+    FragmentRunProgress {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+        progress: FragmentRunProgress,
     },
     FragmentsCancelled {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,

@@ -237,26 +237,59 @@ impl Owner {
         &self,
         cohort: &mut FragmentMemberCohort<'_>,
     ) -> Result<bool, String> {
-        if self
-            .session
-            .realization()
-            .and_then(|scope| scope.play.as_ref())
-            != Some(&cohort.play)
-            || cohort
-                .prepared
-                .iter()
-                .any(|member| !matches!(member.commit, CommitOutcome::Acknowledged))
-        {
-            return Err("fragment Cord startup requires the retained committed cohort".into());
-        }
-        for member in &cohort.prepared {
-            self.require_current_native_member(&member.selection.member)?;
-        }
+        self.require_committed_fragment_cohort(cohort)?;
         let mut ready = true;
         for member in &mut cohort.prepared {
             ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
         }
         Ok(ready)
+    }
+
+    /// Drive one round across the original committed cohort. Structural
+    /// kernel drain does not establish retained terminal or release custody.
+    pub(super) fn drive_fragment_cohort(
+        &self,
+        cohort: &mut FragmentMemberCohort<'_>,
+    ) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
+        use crate::durable_host_control::startup_member::FragmentRunProgress;
+        self.require_committed_fragment_cohort(cohort)?;
+        let mut result = FragmentRunProgress {
+            progressed: false,
+            kernels_drained: true,
+            pressured: false,
+        };
+        for member in &mut cohort.prepared {
+            let progress = member.carrier.drive_fragments(&member.receipt)?;
+            result.progressed |= progress.progressed;
+            result.kernels_drained &= progress.kernels_drained;
+            result.pressured |= progress.pressured;
+        }
+        Ok(result)
+    }
+
+    fn require_committed_fragment_cohort(
+        &self,
+        cohort: &FragmentMemberCohort<'_>,
+    ) -> Result<(), String> {
+        if cohort.abort_started
+            || cohort.unacknowledged.is_some()
+            || cohort.prepared.is_empty()
+            || self
+                .session
+                .realization()
+                .and_then(|scope| scope.play.as_ref())
+                != Some(&cohort.play)
+            || cohort
+                .prepared
+                .iter()
+                .any(|member| !matches!(member.commit, CommitOutcome::Acknowledged))
+        {
+            return Err("fragment turn requires the retained committed cohort".into());
+        }
+        for member in &cohort.prepared {
+            self.require_current_native_member(&member.selection.member)?;
+        }
+        Ok(())
     }
 
     /// Send one Abort for the exact unstarted Play. A definitive response

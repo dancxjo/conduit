@@ -29,6 +29,11 @@ pub(super) enum FragmentCommand<'a> {
         session_id: [u8; 32],
         receipt: &'a MemberFragmentPreparationReceipt,
     },
+    #[serde(rename = "DriveFragments")]
+    Drive {
+        session_id: [u8; 32],
+        receipt: &'a MemberFragmentPreparationReceipt,
+    },
     #[serde(rename = "AbortFragments")]
     Abort {
         session_id: [u8; 32],
@@ -125,6 +130,25 @@ impl Carrier {
                 ready,
             } if actual.as_ref() == receipt => Ok(ready),
             _ => Err("startup Cord progress differs from the committed fragment receipt".into()),
+        }
+    }
+
+    pub(in super::super) fn drive_fragments(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
+        self.send_command(&FragmentCommand::Drive {
+            session_id: self.session_id,
+            receipt,
+        })?;
+        match self.receive()? {
+            Reply::FragmentRunProgress {
+                receipt: actual,
+                progress,
+            } if actual.as_ref() == receipt => Ok(progress),
+            _ => {
+                Err("startup execution progress differs from the committed fragment receipt".into())
+            }
         }
     }
 

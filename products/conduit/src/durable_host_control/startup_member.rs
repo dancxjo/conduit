@@ -17,11 +17,12 @@ enum Authentication {
 }
 
 mod authentication;
+mod fragment_run;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;
 mod signature;
-pub(crate) use protocol::{Command, Progress, Reply, Session};
+pub(crate) use protocol::{Command, FragmentRunProgress, Progress, Reply, Session};
 pub(crate) use signature::Signature;
 
 pub(super) struct MemberRun {
@@ -99,6 +100,7 @@ impl DurableHostRuntime {
             | Command::ConfirmFragmentCords { session_id, .. }
             | Command::CommitFragments { session_id, .. }
             | Command::AdvanceFragmentCords { session_id, .. }
+            | Command::DriveFragments { session_id, .. }
             | Command::CancelFragments { session_id, .. }
             | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
@@ -172,6 +174,13 @@ impl DurableHostRuntime {
                     .as_deref()
                     .ok_or("member service has no installed state")?;
                 current.advance_fragment_cords(&self.host, root, receipt)
+            }
+            Command::DriveFragments { receipt, .. } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.drive_fragments(&mut self.host, root, receipt)
             }
             Command::CancelFragments { receipt, .. } => {
                 current.cancel_fragments(&mut self.host, &receipt)?;

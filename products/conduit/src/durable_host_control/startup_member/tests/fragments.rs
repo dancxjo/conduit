@@ -154,6 +154,14 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         .runtime
         .startup_member_command(advance(receipt.clone()))
         .is_err());
+    let drive = |receipt| Command::DriveFragments {
+        session_id: id,
+        receipt,
+    };
+    assert!(f
+        .runtime
+        .startup_member_command(drive(receipt.clone()))
+        .is_err());
     let commit = |receipt, biography| Command::CommitFragments {
         session_id: id,
         receipt,
@@ -206,6 +214,17 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         assert!(matches!(
             f.runtime.startup_member_command(advance(receipt.clone())).unwrap(),
             Reply::FragmentCordProgress { receipt: actual, ready: true } if actual == receipt
+        ));
+    }
+    #[cfg(unix)]
+    {
+        let mut foreign = receipt.clone();
+        foreign.fragments[0].play.play_sequence += 1;
+        assert!(f.runtime.startup_member_command(drive(foreign)).is_err());
+        assert!(matches!(
+            f.runtime.startup_member_command(drive(receipt.clone())).unwrap(),
+            Reply::FragmentRunProgress { receipt: actual, progress }
+                if actual == receipt && progress.progressed && !progress.kernels_drained && !progress.pressured
         ));
     }
     let actor = f.runtime.startup_member.as_ref().unwrap();
