@@ -209,27 +209,33 @@ fn debug_error(error: impl core::fmt::Debug) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_deck() -> serde_json::Value {
+    use serde_json::json;
+    let photos: [_; WALLPAPER_DECK_LEN] = std::array::from_fn(|index| {
+        json!({
+            "reference": {
+                "identity": format!("{:064x}", index + 1),
+                "version": format!("{:064x}", index + 10),
+                "width": 2, "height": 1, "bytes": 8,
+                "contentProfile": PROFILE, "accessClass": ACCESS
+            },
+            "title": format!("Photo {index}"), "caption": "", "attribution": "Observer",
+            "license": "License not supplied by provider",
+            "source": format!("NASA APOD/example-{index}"),
+            "imageFrame": format!("apod/example-{index}")
+        })
+    });
+    json!({ "metadata": photos })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
     fn prepared_browser_deck_rotates_and_rejects_wrong_pixel_extent() {
-        let photos: [_; WALLPAPER_DECK_LEN] = std::array::from_fn(|index| {
-            json!({
-                "reference": {
-                    "identity": format!("{:064x}", index + 1),
-                    "version": format!("{:064x}", index + 10),
-                    "width": 2, "height": 1, "bytes": 8,
-                    "contentProfile": PROFILE, "accessClass": ACCESS
-                },
-                "title": format!("Photo {index}"), "caption": "", "attribution": "Observer",
-                "license": "License not supplied by provider",
-                "source": format!("NASA APOD/example-{index}"),
-                "imageFrame": format!("apod/example-{index}")
-            })
-        });
-        let mut request = json!({ "metadata": photos });
+        let mut request = fixture_deck();
         let mut observation =
             BrowserWallpaperObservation::prepare(&serde_json::to_vec(&request).unwrap()).unwrap();
         let first = observation.observe_at(1_000).to_vec();

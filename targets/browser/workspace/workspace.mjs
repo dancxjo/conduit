@@ -1,4 +1,4 @@
-import { openWorkspaceStem } from "./workspace-host-configuration.mjs";
+import { homeBootProfileButton, openWorkspaceStem } from "./workspace-host-configuration.mjs";
 import { initializeBrowserHost } from "../../../targets/browser/host/assets/browser-host-bootstrap.mjs";
 import { createBodyBirthRunner, createFirstHostRunner } from "./body-bootstrap.mjs";
 import { readReviewedPlotInventory, openPlotSelection, persistedPlotSelection } from "./reviewed-plot-selection.mjs";
@@ -56,7 +56,10 @@ export async function startApplication(application) {
   try {
     const invitation = await readSharedBodyInvitation(globalThis.location) ?? readBodyInvitation(globalThis.location);
     if (!invitation) await acquireBrowserBodyContinuity();
-    const initializedHost = await initializeBrowserHost({ runtimeBytes: application.bytes('runtime'), durable: !invitation });
+    const ambientHome = !invitation && await application.storage.readJson('ambient-home-boot') === true;
+    const initializedHost = await initializeBrowserHost({
+      runtimeBytes: application.bytes('runtime'), durable: !invitation, ambientHome,
+    });
     const releaseCatalogSource = new URL('./artifacts/release-catalog.json', import.meta.url).href;
     const releaseArtifactCache = createMemoryReleaseCache();
     const host = Object.freeze({
@@ -322,7 +325,8 @@ export async function startApplication(application) {
             history.replaceState(null, '', `${location.pathname}${location.search}#${fragment}`);
             location.reload();
           } });
-          slot.replaceChildren(birth, receiver);
+          const profile = homeBootProfileButton(document, application.storage, ambientHome, fail);
+          slot.replaceChildren(profile, birth, receiver);
         }
         return;
       }

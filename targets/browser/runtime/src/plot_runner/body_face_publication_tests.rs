@@ -28,6 +28,22 @@ fn prepared_session_for_sources(sources: &[&str]) -> TourSession {
         serde_json::json!({"schema":"conduit.creche/reviewed-plot-bundle@2", "plots":plots})
             .to_string()
     };
+    if let Some(wallpaper) = request
+        .plan
+        .plots
+        .iter()
+        .flat_map(|part| &part.plan.fragments)
+        .flat_map(|fragment| &fragment.placements)
+        .find(|placement| placement.implementation_id.as_str() == "browser/ambient-wallpaper@1")
+    {
+        request.wallpaper = Some(
+            serde_json::from_value(serde_json::json!({
+                "placement_id": wallpaper.placement_id,
+                "observation": r#"{"reason":"provider-unavailable"}"#,
+            }))
+            .unwrap(),
+        );
+    }
     request.owner_face_revision = Some("0".into());
     let host = crate::installed_browser::membership_advertisement(
         request.local_host_id.clone(),
@@ -312,7 +328,7 @@ fn whole_body_mask_replacement_reuses_reservation_and_stop_revokes_lease() {
 }
 
 #[test]
-fn whole_body_mask_missing_selector_and_existing_parent_pressure_refuse() {
+fn whole_body_mask_missing_selector_refuses() {
     let mut ordinary = super::super::body_start::prepare(
         super::super::body_start::tests::request_from_sources(&[SOURCE]),
     )
@@ -320,6 +336,10 @@ fn whole_body_mask_missing_selector_and_existing_parent_pressure_refuse() {
     .0;
     let other = prepared_session();
     assert!(ordinary.body_face_prepare(request(&other, 1)).is_err());
+}
+
+#[test]
+fn whole_body_mask_under_existing_parent_pressure_refuses() {
     let mut pressured = prepared_session();
     let proposed = request(&pressured, 1);
     let budget = pressured
@@ -355,4 +375,124 @@ fn rosehip_processing_and_body_mask_share_the_existing_parent_pool() {
     let next = session.body_face_prepare(next).unwrap();
     session.body_face_acknowledge(ack(&next)).unwrap();
     session.retire_body_face().unwrap();
+}
+
+#[test]
+fn ambient_residents_can_share_one_admitted_whole_body_mask_slot() {
+    let mut session = prepared_session_for_sources(&[
+        include_str!("../../../../../plots/resident-ambient-wallpaper/main.conduit"),
+        include_str!("../../../../../plots/resident-ambient-clock-weather/main.conduit"),
+    ]);
+    let plan = &session.body_face_publication.as_ref().unwrap().plan;
+    assert_eq!(plan.plots.len(), 2);
+    assert_ne!(plan.plots[0].plan.plan_id, plan.plots[1].plan.plan_id);
+    let [topology] = plan.mask_topologies.as_slice() else {
+        panic!("expected exactly one admitted Body Mask topology");
+    };
+    assert!(topology.face.plot.is_none());
+    assert!(topology.face.source_placement_id.is_none());
+    let [chain] = topology.chains.as_slice() else {
+        panic!("expected exactly one admitted Mask chain");
+    };
+    let selected_mask_plan = chain.plan.plan_id.clone();
+
+    let prepared = session.body_face_prepare(request(&session, 1)).unwrap();
+    assert_eq!(
+        prepared["effect"]["mask_plan_id"],
+        selected_mask_plan.as_str()
+    );
+    assert_eq!(prepared["view"]["show_state"], "prepared");
+    let shown = session.body_face_acknowledge(ack(&prepared)).unwrap();
+    assert_eq!(shown["view"]["show_state"], "available");
+
+    let replacement = session.body_face_prepare(request(&session, 2)).unwrap();
+    assert_eq!(
+        replacement["effect"]["mask_plan_id"],
+        selected_mask_plan.as_str()
+    );
+    assert_ne!(
+        prepared["effect"]["show_id"],
+        replacement["effect"]["show_id"]
+    );
+    assert!(session.body_face_acknowledge(ack(&prepared)).is_err());
+    let shown = session.body_face_acknowledge(ack(&replacement)).unwrap();
+    assert_eq!(shown["view"]["show_state"], "available");
+}
+
+#[test]
+fn whole_body_face_refuses_two_ambient_contributions_from_the_same_parent_play() {
+    use crate::browser_civil_clock::{observation::PreparedObservation, CivilClockReply};
+    use conduit_face::{
+        BodyFace, FaceContext, FaceContribution, FaceContributionBasis, FaceContributionRole,
+        FaceFocus, FaceRefusal,
+    };
+
+    let session = prepared_session_for_sources(&[
+        include_str!("../../../../../plots/resident-ambient-wallpaper/main.conduit"),
+        include_str!("../../../../../plots/resident-ambient-clock-weather/main.conduit"),
+    ]);
+    let context = session.body_face_publication.as_ref().unwrap();
+    let basis = |kind: &str| {
+        let producer = context
+            .plan
+            .plots
+            .iter()
+            .find(|part| {
+                part.plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .any(|placement| placement.kind_id.as_str() == kind)
+            })
+            .unwrap();
+        FaceContributionBasis {
+            checked_plot_id: producer.plot.checked_plot_id.clone(),
+            plan_id: context.plan.plan_id.clone(),
+            active_play_id: session.active_play_id.clone(),
+            required_interaction_context: None,
+        }
+    };
+    let prepared = conduit_semantic_catalog::PreparedAmbientFaces::prepare().unwrap();
+    let mut wallpaper = crate::browser_wallpaper::BrowserWallpaperObservation::prepare(
+        br#"{"reason":"provider-unavailable"}"#,
+    )
+    .unwrap();
+    let photo = prepared
+        .wallpaper_canonical_observation(
+            basis(conduit_semantic_catalog::RESIDENT_WALLPAPER_FACE_KIND),
+            wallpaper.observe_at(1_793_523_600_876),
+        )
+        .unwrap();
+    let mut clock = PreparedObservation::prepare("America/Los_Angeles".into()).unwrap();
+    let time = prepared
+        .clock_canonical_observation(
+            basis(conduit_semantic_catalog::AMBIENT_CLOCK_FACE_KIND),
+            clock
+                .compose(CivilClockReply {
+                    observed_at_unix_ms: 1_793_523_600_876,
+                    utc_offset_minutes: -480,
+                    local_date: "2026-11-01",
+                    local_time: "01:00:00",
+                })
+                .unwrap(),
+        )
+        .unwrap();
+    let project = |contributions| {
+        BodyFace::project(
+            &context.evidence.body,
+            Some(&context.wake),
+            1,
+            FaceContext::Overview,
+            FaceFocus::Body,
+            contributions,
+        )
+    };
+    let photo = FaceContribution::from_face(FaceContributionRole::Foreground, photo);
+    let time = FaceContribution::from_face(FaceContributionRole::Transient, time);
+    assert!(project(vec![photo.clone()]).is_ok());
+    assert!(project(vec![time.clone()]).is_ok());
+    assert!(matches!(
+        project(vec![photo, time]),
+        Err(FaceRefusal::DuplicatePlay)
+    ));
 }

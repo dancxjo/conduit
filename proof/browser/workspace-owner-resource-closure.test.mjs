@@ -34,6 +34,7 @@ test('Workspace staging retains the actual split owner renderer and its closed p
     });
     assert.equal(staged.status, 0, staged.stderr);
     const manifest = JSON.parse(await readFile(join(destination, 'workspace.application.json'), 'utf8'));
+    assert(manifest.resources.length <= 100, "Workspace must fit the browser loader resource-count bound");
     for (const name of ['owner-face-component.mjs', 'owner-face-presentation.mjs', 'owner-face-pointer.mjs']) {
       const expected = await readFile(join(root, 'targets/browser/handbook', name));
       assert.deepEqual(await readFile(join(destination, name)), expected);
@@ -45,6 +46,15 @@ test('Workspace staging retains the actual split owner renderer and its closed p
     const template = JSON.parse(await readFile(join(root, 'targets/browser/workspace/workspace.application.template.json'), 'utf8'));
     template.resources = template.resources.filter(resource => !['owner-face-presentation', 'owner-face-pointer'].includes(resource.role));
     template.resources.find(resource => resource.role === 'owner-face-component').dependencies = [];
+    const oversized = join(scratch, 'oversized.json');
+    const tooMany = JSON.parse(await readFile(join(root, 'targets/browser/workspace/workspace.application.template.json'), 'utf8'));
+    const original = tooMany.resources.find(resource => resource.kind === 'content');
+    tooMany.resources.push({ ...original, role: 'extra-content' });
+    await writeFile(oversized, JSON.stringify(tooMany));
+    const oversizedResult = spawnSync(process.execPath, ['targets/browser/tools/build-browser-application-package.mjs',
+      oversized, destination, 'oversized.application.json'], { cwd: root, encoding: 'utf8' });
+    assert.notEqual(oversizedResult.status, 0);
+    assert.match(oversizedResult.stderr, /resource count is outside its admitted bound/);
     const broken = join(scratch, 'broken.json'); await writeFile(broken, JSON.stringify(template));
     const refused = spawnSync(process.execPath, ['targets/browser/tools/build-browser-application-package.mjs',
       broken, destination, 'broken.application.json'], { cwd: root, encoding: 'utf8' });

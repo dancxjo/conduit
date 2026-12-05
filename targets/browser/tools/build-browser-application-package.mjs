@@ -8,6 +8,10 @@ if (!/^[a-z0-9][a-z0-9.-]*\.application\.json$/.test(outputName)) throw new Erro
 
 const template = JSON.parse(await readFile(templatePath, "utf8"));
 if (template.schema !== "conduit.browser/application-package-template@1") throw new Error("unsupported application package template");
+// Match the browser application loader's finite resource-count admission.
+if (!Array.isArray(template.resources) || template.resources.length === 0 || template.resources.length > 100) {
+  throw new Error("application package resource count is outside its admitted bound");
+}
 if (!Array.isArray(template.host_implementations) || template.host_implementations.length === 0
   || template.host_implementations.length > 16
   || template.host_implementations.some((identity) => typeof identity !== "string" || identity.length === 0)

@@ -1,3 +1,5 @@
+import { homeMaskSlot, standaloneRoomSlot } from "./workspace-surface.mjs";
+
 // Local browser display of the already acquired Face slots. The Body continues
 // to own their values, exact placement, updates and retirement.
 export function bindRoomDisplay(root) {
@@ -8,7 +10,8 @@ export function bindRoomDisplay(root) {
   const outputs = root.querySelector('[data-plot-output]');
   const photoFrame = dialog.querySelector('[data-room-photo]');
   const clockFrame = dialog.querySelector('[data-room-clock]');
-  let photoSlot, clockSlot;
+  let photoSlot, clockSlot, homeSlot;
+  const homeReadiness = new MutationObserver(() => { enter.disabled = !homeSlot?.dataset.showId; });
   const borrowed = [];
 
   function display(slot, frame) {
@@ -17,16 +20,6 @@ export function bindRoomDisplay(root) {
     borrowed.push({ slot, frame, place, hidden: slot.hidden });
     slot.hidden = false;
     frame.append(slot);
-  }
-
-  function findSlot(partitions, kind) {
-    const ids = partitions.flatMap(({ plan }) => plan.fragments.flatMap(fragment =>
-      fragment.placements.filter(item => item.kind_id === kind).map(item => item.placement_id)));
-    const local = [
-      ...outputs.children,
-      ...borrowed.map(({ slot }) => slot).filter(slot => slot.isConnected),
-    ].filter(output => ids.includes(output.dataset.placementId));
-    return local.length === 1 ? local[0] : null;
   }
 
   function restoreSlot(index) {
@@ -56,20 +49,28 @@ export function bindRoomDisplay(root) {
   function restore() {
     while (borrowed.length) restoreSlot(borrowed.length - 1);
     clockFrame.replaceChildren();
+    clockFrame.hidden = false;
+  }
+
+  function selectHomeContext(slot, context) {
+    return !slot.dispatchEvent(new CustomEvent("conduit-home-context", { cancelable: true, detail: context }));
   }
 
   enter.addEventListener('click', () => {
-    if (enter.hidden || !photoSlot?.isConnected || photoSlot.parentElement !== outputs) return;
+    if (enter.hidden || enter.disabled || !photoSlot?.isConnected || photoSlot.parentElement !== outputs) return;
+    if (homeSlot && !selectHomeContext(homeSlot, "room")) return;
     dialog.showModal();
     display(photoSlot, photoFrame);
-    showClock(clockSlot);
+    if (homeSlot) clockFrame.hidden = true;
+    else showClock(clockSlot);
   });
-  function closeRoom() {
+  function closeRoom(returnToWorkspace = true) {
+    if (returnToWorkspace && homeSlot) selectHomeContext(homeSlot, "workspace");
     dialog.close();
     restore();
   }
 
-  exit.addEventListener('click', closeRoom);
+  exit.addEventListener('click', () => closeRoom());
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
     closeRoom();
@@ -78,14 +79,22 @@ export function bindRoomDisplay(root) {
 
   return {
     update(partition, plan) {
-      const nextPhoto = partition && findSlot([partition], 'face/ambient-wallpaper-observation');
-      const nextClock = nextPhoto && findSlot(plan.plots, 'face/ambient-clock-weather');
+      const slots = [...outputs.children, ...borrowed.map(item => item.slot)];
+      const nextHome = partition && homeMaskSlot(partition, plan, slots);
+      const nextPhoto = nextHome || (partition && standaloneRoomSlot([partition], 'face/ambient-wallpaper-observation', slots));
+      const nextClock = nextPhoto && !nextHome && standaloneRoomSlot(plan.plots, 'face/ambient-clock-weather', slots);
       if (dialog.open && nextPhoto && nextPhoto === photoSlot) {
-        showClock(nextClock);
+        if (!nextHome) showClock(nextClock);
       } else if (dialog.open) {
-        closeRoom();
+        closeRoom(false);
         if (!nextPhoto) heading.focus();
       }
+      if (homeSlot !== nextHome) {
+        homeReadiness.disconnect();
+        if (nextHome) homeReadiness.observe(nextHome, { attributes: true, attributeFilter: ['data-show-id'] });
+      }
+      homeSlot = nextHome;
+      enter.disabled = Boolean(homeSlot && !homeSlot.dataset.showId);
       photoSlot = nextPhoto;
       clockSlot = nextClock;
       enter.hidden = !photoSlot;

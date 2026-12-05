@@ -55,9 +55,22 @@ pub(crate) fn finite_connection_limits(
             let application_view_bound = (output.value_kind.as_str()
                 == conduit_face::APPLICATION_VIEW_INFO_ID)
                 .then_some(conduit_face::MAX_APPLICATION_VIEW_BYTES as u32);
+            let home_bound = (source.kind_id.as_str()
+                == conduit_semantic_catalog::AMBIENT_HOME_OBSERVE_KIND)
+                .then(|| {
+                    let location = conduit_core::FrontValueLocation::Output(output.port_id.clone());
+                    source
+                        .semantic_contract
+                        .value_contracts()
+                        .iter()
+                        .find(|entry| entry.location == location)
+                        .map(|entry| entry.contract.maximum_bytes)
+                })
+                .flatten();
             let bound = dimension_bound
                 .or(application_view_bound)
                 .or(sample_bound)
+                .or(home_bound)
                 .or_else(|| {
                     crate::installed_browser::measurement_limits::value_queue_bound(
                         &output.value_kind,

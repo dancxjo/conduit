@@ -32,11 +32,11 @@ pub(super) struct BodyFaceContext {
     publication: Option<PreparedBodyFace>,
 }
 
-struct PreparedBodyFace {
-    mask: BrowserMaskRuntime,
-    effect: BrowserMaskEffect,
+pub(super) struct PreparedBodyFace {
+    pub(super) mask: BrowserMaskRuntime,
+    pub(super) effect: BrowserMaskEffect,
     // Release accounting after the actual scheduler and its buffers are dropped.
-    lease: PublicationValueLease,
+    pub(super) lease: PublicationValueLease,
 }
 
 impl BodyFaceContext {
@@ -142,7 +142,11 @@ impl BodyFaceContext {
 }
 
 impl PreparedBodyFace {
-    fn observe(&self, plan: &PlanId, play: &ActivePlayId) -> Result<serde_json::Value, String> {
+    pub(super) fn observe(
+        &self,
+        plan: &PlanId,
+        play: &ActivePlayId,
+    ) -> Result<serde_json::Value, String> {
         if !self.lease.is_live() {
             return Err("whole Body publication owner is retired".into());
         }
@@ -203,6 +207,10 @@ impl TourSession {
             request.face,
             context.wake.clone(),
             context.plan.clone(),
+            &conduit_body::BodyFaceSelector {
+                plot: None,
+                source_placement_id: None,
+            },
             sequence,
         )?;
         let lease = budget.admit(

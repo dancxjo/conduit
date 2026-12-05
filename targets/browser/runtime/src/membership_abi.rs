@@ -9,6 +9,7 @@ use conduit_core::{BootId, HostId, OfferGeneration};
 use serde::Deserialize;
 use std::cell::RefCell;
 
+pub(crate) mod ambient_home;
 pub(crate) mod owner_component;
 mod owner_full_profile;
 
@@ -249,6 +250,7 @@ pub extern "C" fn conduit_browser_membership_advertisement() -> i32 {
         OUTPUT.with(|output| output.borrow_mut()[..encoded.len()].copy_from_slice(&encoded));
         OUTPUT_LEN.with(|length| *length.borrow_mut() = encoded.len());
         owner_component::freeze();
+        ambient_home::freeze();
         STATUS_READY
     })
 }
@@ -256,6 +258,7 @@ pub extern "C" fn conduit_browser_membership_advertisement() -> i32 {
 fn clear_identity_and_output() -> Result<(), String> {
     owner_full_profile::reset()?;
     owner_component::reset();
+    ambient_home::reset();
     IDENTITY.with(|slot| slot.borrow_mut().take());
     clear_output();
     Ok(())

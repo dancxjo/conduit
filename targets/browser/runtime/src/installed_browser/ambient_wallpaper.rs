@@ -62,6 +62,12 @@ pub(crate) struct PreparedWallpaper {
     observation: String,
 }
 
+impl PreparedWallpaper {
+    pub(super) fn observation_for(&self, placement: &conduit_core::PlacementId) -> Option<&[u8]> {
+        (&self.placement_id == placement).then_some(self.observation.as_bytes())
+    }
+}
+
 pub(crate) fn prepare_for_body(
     placement: &PlannedGear,
     values: &mut HostedValueStore,
@@ -72,9 +78,9 @@ pub(crate) fn prepare_for_body(
     }
     validate_placement(placement, &offer())?;
     let deck = deck
-        .filter(|deck| deck.placement_id == placement.placement_id)
+        .and_then(|deck| deck.observation_for(&placement.placement_id))
         .ok_or("wallpaper preparation differs from the selected placement")?;
-    let observation = BrowserWallpaperObservation::prepare(deck.observation.as_bytes())?;
+    let observation = BrowserWallpaperObservation::prepare(deck)?;
     let empty = values
         .store(&[])
         .map_err(|error| format!("prepare wallpaper request: {error:?}"))?;
