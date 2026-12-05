@@ -330,3 +330,72 @@ fn workspace_funds_exact_frames_on_the_original_current_host() {
         Err(MemberCordRefusal::Preparation)
     ));
 }
+
+#[test]
+fn relay_candidate_must_name_the_exact_prepared_member_cord() {
+    use conduit_protected_line::{
+        ProtectedSessionPolicy, RelayCandidateBounds, RelayCandidateDescriptor,
+        RelayCandidateError, RelayCandidateIdentity, RelayCandidateSecrets, RelayEndpointRole,
+        RELAY_CANDIDATE_SCHEMA, RELAY_SERVICE_IMPLEMENTATION_ID,
+    };
+
+    let (wake, plan) = fixture(LineSecurity::AuthenticatedEncrypted);
+    let cord = prepare(&wake, &plan, 2, 7).unwrap();
+    let actual = conduit_signal_conformance::distributed_std_source_advertisement();
+    let binding = cord.protected_binding();
+    let identity = RelayCandidateIdentity {
+        schema: RELAY_CANDIDATE_SCHEMA.into(),
+        relay_implementation_id: RELAY_SERVICE_IMPLEMENTATION_ID.into(),
+        relay_locator: "wss://example.invalid/relay".into(),
+        relay_server_identity: "example.invalid".into(),
+        certificate_binding_sha256: [4; 32],
+        negotiation_id: binding.negotiation_id.clone(),
+        route_id: binding.candidate_binding.clone(),
+        role: RelayEndpointRole::First,
+        endpoint_binding: "fixture/source".into(),
+        session_binding: binding.clone(),
+        expires_at_millis: 100,
+    };
+    let bounds = RelayCandidateBounds {
+        maximum_protected_frame_bytes: 1058,
+        maximum_attempts: 1,
+        attempt_timeout_millis: 100,
+        protected_session: ProtectedSessionPolicy {
+            traffic: SessionLimits {
+                maximum_payload_bytes: 1024,
+                maximum_frames_per_direction: 8,
+                maximum_bytes_per_direction: 8192,
+            },
+            maximum_simultaneous_sessions: 1,
+            maximum_pending_frames_per_session: 1,
+            handshake_work_units: 2,
+            handshake_timeout_millis: 100,
+            idle_timeout_millis: 100,
+        },
+    };
+    let candidate = |identity| {
+        RelayCandidateDescriptor::new(
+            identity,
+            bounds,
+            RelayCandidateSecrets::new([1; 32], [2; 32]),
+            10,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        cord.validate_relay_candidate(&actual, &candidate(identity.clone()), 10),
+        Ok(Role::Initiator)
+    );
+    assert_eq!(
+        cord.validate_relay_candidate(&actual, &candidate(identity.clone()), 100),
+        Err(MemberCordRefusal::Relay(RelayCandidateError::Expired))
+    );
+    let mut other = identity;
+    other.session_binding.responder.boot_id = "stale-peer-boot".into();
+    assert_eq!(
+        cord.validate_relay_candidate(&actual, &candidate(other), 10),
+        Err(MemberCordRefusal::Relay(
+            RelayCandidateError::BindingMismatch
+        ))
+    );
+}
