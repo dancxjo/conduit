@@ -34,6 +34,16 @@ pub(crate) enum Command {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     },
+    PrepareFragments {
+        session_id: [u8; 32],
+        wake: Box<Wake>,
+        plan: Box<BodyPlan>,
+        global_play: BodyPlayIdentity,
+    },
+    AbortFragments {
+        session_id: [u8; 32],
+        global_play: BodyPlayIdentity,
+    },
     Commit {
         session_id: [u8; 32],
         preparation_id: String,
@@ -75,6 +85,13 @@ pub(crate) enum Reply {
     Prepared {
         receipt: Box<DelegatedBodyPreparationReceipt>,
     },
+    FragmentsPrepared {
+        receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
+    FragmentsAborted {
+        session_id: [u8; 32],
+        global_play: BodyPlayIdentity,
+    },
     Committed {
         receipt: Box<DelegatedBodyPreparationReceipt>,
     },
@@ -102,6 +119,7 @@ enum Authentication {
 }
 
 mod authentication;
+mod fragments;
 pub(crate) mod preflight;
 mod signature;
 pub(crate) use signature::Signature;
@@ -111,6 +129,7 @@ pub(super) struct MemberRun {
     session: Session,
     scope: Option<(Box<Wake>, Box<BodyPlan>, BodyPlayIdentity)>,
     prepared: Option<PreparedDelegatedBody>,
+    fragments: Option<conduit_std_host::PreparedMemberFragments>,
     control: conduit_std_host::RunControl,
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
@@ -119,9 +138,9 @@ pub(super) struct MemberRun {
 
 impl DurableHostRuntime {
     pub(super) fn startup_member_custody_retained(&self) -> bool {
-        self.startup_member
-            .as_ref()
-            .is_some_and(|run| run.prepared.is_some() || run.scope.is_some())
+        self.startup_member.as_ref().is_some_and(|run| {
+            run.prepared.is_some() || run.fragments.is_some() || run.scope.is_some()
+        })
     }
     pub(super) fn discard_startup_handshake(&mut self) {
         if !self.startup_member_custody_retained() {
@@ -145,7 +164,9 @@ impl DurableHostRuntime {
             .as_mut()
             .ok_or("startup session is absent")?;
         let (session_id, preparation_id) = match &command {
-            Command::Prepare { session_id, .. } => (*session_id, None),
+            Command::Prepare { session_id, .. }
+            | Command::PrepareFragments { session_id, .. }
+            | Command::AbortFragments { session_id, .. } => (*session_id, None),
             Command::Commit {
                 session_id,
                 preparation_id,
@@ -183,6 +204,26 @@ impl DurableHostRuntime {
             .checked_sub(1)
             .ok_or("startup authenticated frame budget exhausted")?;
         match command {
+            Command::PrepareFragments {
+                wake,
+                plan,
+                global_play,
+                ..
+            } => {
+                let root = self
+                    .birth_root
+                    .as_deref()
+                    .ok_or("member service has no installed state")?;
+                current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
+            }
+            Command::AbortFragments { global_play, .. } => {
+                current.abort_fragments(&mut self.host, &global_play)?;
+                self.startup_member = None;
+                Ok(Reply::FragmentsAborted {
+                    session_id,
+                    global_play,
+                })
+            }
             Command::Prepare {
                 wake,
                 plan,

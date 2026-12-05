@@ -1,0 +1,93 @@
+//! The joined control actor owns the actual preparation through positive abort.
+use super::*;
+
+#[test]
+fn authenticated_fragment_prepare_keeps_exact_custody_until_abort() {
+    let mut f = hosted_fragment_fixture();
+    let scope = f.session.realization().unwrap();
+    let wake = scope.wake.clone();
+    let plan = scope.plan.clone();
+    let global_play = f.challenge.global_play.clone();
+    let id = f.wire_session.id;
+    let prepare = || Command::PrepareFragments {
+        session_id: id,
+        wake: Box::new(wake.clone()),
+        plan: Box::new(plan.clone()),
+        global_play: global_play.clone(),
+    };
+    assert!(f.runtime.startup_member_command(prepare()).is_err());
+    authenticate(&mut f);
+    let request = serde_json::to_vec(&serde_json::json!({
+        "kind": "startup-member", "protocol": 1, "command": prepare()
+    }))
+    .unwrap();
+    let response = crate::host_rendezvous::wire_fixture_exchange(&request, |command| {
+        f.runtime.startup_member_command(command)
+    })
+    .unwrap();
+    preflight::reply(&response).unwrap();
+    let mut envelope: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    let reply: Reply = serde_json::from_value(envelope["reply"].take()).unwrap();
+    let Reply::FragmentsPrepared { receipt } = reply else {
+        panic!("actual fragment preparation receipt required");
+    };
+    assert_eq!(receipt.global_play, global_play);
+    assert_eq!(receipt.host_id, f.runtime.host.advertisement().host_id);
+    let [fragment] = receipt.fragments.as_slice() else {
+        panic!("expected one exact local fragment");
+    };
+    let original = &plan.plots[0].plan.fragments[0];
+    assert_eq!(fragment.fragment_id, original.fragment_id);
+    assert_eq!(fragment.play.plan_id, original.plan_id);
+    assert_eq!(
+        f.runtime
+            .startup_member
+            .as_ref()
+            .unwrap()
+            .fragments
+            .as_ref()
+            .unwrap()
+            .fragment(&original.fragment_id)
+            .unwrap()
+            .identity(),
+        &fragment.play,
+    );
+    assert!(f.runtime.startup_member_custody_retained());
+    assert!(f.runtime.startup_member_command(prepare()).is_err());
+    let stale = BodyPlayIdentity::bind(&plan, global_play.play_sequence + 1);
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: stale,
+        })
+        .is_err());
+    assert!(f.runtime.startup_member_custody_retained());
+    assert!(matches!(
+        f.runtime.startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: global_play.clone(),
+        }).unwrap(),
+        Reply::FragmentsAborted { session_id, global_play: reported }
+            if session_id == id && reported == global_play
+    ));
+    assert!(!f.runtime.startup_member_custody_retained());
+    let replacement = f.runtime.host.prepare_remote_fragment(original).unwrap();
+    assert_ne!(replacement.identity(), &fragment.play);
+    f.runtime.host.release_remote_fragment(replacement).unwrap();
+}
+
+#[test]
+fn selected_image_fragment_prepare_refuses_without_complete_managed_memory_accounting() {
+    let mut f = fixture();
+    authenticate(&mut f);
+    let scope = f.session.realization().unwrap();
+    let result = f.runtime.startup_member_command(Command::PrepareFragments {
+        session_id: f.wire_session.id,
+        wake: Box::new(scope.wake.clone()),
+        plan: Box::new(scope.plan.clone()),
+        global_play: f.challenge.global_play.clone(),
+    });
+    assert!(matches!(result, Err(error) if error.contains("managed-memory accounting")));
+    assert!(!f.runtime.startup_member_custody_retained());
+}

@@ -15,19 +15,69 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn fixture() -> Fixture {
+    fixture_with_host(
+        |host| host,
+        "plot clock-demo {\nclock: time/tick(count = 1, period-ms = 0)\n}\n",
+    )
+}
+
+pub(super) fn hosted_fragment_fixture() -> Fixture {
+    fixture_with_host(
+        |host| StdHost::from_advertisement(host.advertisement().clone()).unwrap(),
+        "plot clock-demo (\n    tick: Tick...| >>\n) {\nclock: time/tick(count = 1, period-ms = 0)\nclock.tick >> tick\n}\n",
+    )
+}
+
+fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) -> Fixture {
     let mut joined = crate::durable_host::startup_joined_fixture();
-    let member = test_fixture::selected_host(
+    let member = use_host(test_fixture::selected_host(
         joined.receipt.credential.host_id.as_str(),
         joined.receipt.credential.boot_id.as_str(),
         false,
-    );
-    let expanded = crate::plot_source::parse(
-        "plot clock-demo {\nclock: time/tick(count = 1, period-ms = 0)\n}\n",
+    ));
+    let expanded = crate::plot_source::parse(source)
+        .unwrap()
+        .expand_named_for_authoring("clock-demo")
+        .unwrap();
+    let hosts = std::slice::from_ref(member.advertisement());
+    let placements =
+        conduit_planner::default_expanded_placements(&expanded.expanded, hosts).unwrap();
+    let boundaries = expanded
+        .output_bindings
+        .iter()
+        .map(|binding| {
+            (
+                conduit_planner::ForeBoundaryKey {
+                    direction: conduit_core::PortDirection::Output,
+                    front_port_id: binding.front_port_id.clone(),
+                    track: conduit_core::ConnectionTrack::Payload,
+                },
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: conduit_time::TICK_ENCODED_LEN as u32,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &expanded,
+        hosts,
+        &placements,
+        &[conduit_core::BaseImplementationId::from(
+            "conduit.base/local@1",
+        )],
+        conduit_planner::PlanningOptions {
+            connection_bases: &Default::default(),
+            line_candidates: &Default::default(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: conduit_time::TICK_ENCODED_LEN as u32,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
     )
-    .unwrap()
-    .expand_named_for_authoring("clock-demo")
     .unwrap();
-    let plan = member.plan_expanded_local(&expanded.expanded).unwrap();
     let resident = ResidentPlot::new(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
