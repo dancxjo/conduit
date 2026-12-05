@@ -22,6 +22,9 @@ use crate::AdmittedRemoteFragment;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
+#[path = "member_receipts.rs"]
+mod receipts;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum MemberCordRefusal {
     Preparation,

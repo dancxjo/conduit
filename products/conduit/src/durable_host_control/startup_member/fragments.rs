@@ -2,6 +2,14 @@
 use super::*;
 use conduit_std_host::body_execution::STARTUP_MEMBER_MAXIMUM_CHIME_RECEIPTS;
 
+#[allow(dead_code)] // Carried by the native socket selection entrance.
+pub(super) struct FragmentTcpCordScope<'a> {
+    pub(super) source: &'a conduit_std_host::FragmentPreparationReceipt,
+    pub(super) sink: &'a conduit_std_host::FragmentPreparationReceipt,
+    pub(super) connection: &'a conduit_core::ConnectionId,
+    pub(super) transport_binding: String,
+}
+
 impl MemberRun {
     pub(super) fn prepare_fragments(
         &mut self,
@@ -64,22 +72,44 @@ impl MemberRun {
         &mut self,
         host: &StdHost,
         root: &Path,
-        fragment: &conduit_core::FragmentId,
-        cord: conduit_std_host::remote_cord_sessions::member::PreparedMemberCord,
+        selection: FragmentTcpCordScope<'_>,
         connection: conduit_std_host::SelectedMemberTcpConnection,
     ) -> Result<(), String> {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
         authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
-        if self.scope.is_none() || self.active_fragments.is_some() {
+        if self.active_fragments.is_some() {
             return Err("member Cord requires the original uncommitted preparation".into());
         }
+        let (wake, plan, play) = self.scope.as_ref().ok_or("startup scope is absent")?;
         let ticket = self
             .fragments
             .as_mut()
             .ok_or("startup fragment preparation is absent")?;
-        host.retain_member_tcp_cord(ticket, fragment, cord, connection)
+        let mut local = [selection.source, selection.sink]
+            .into_iter()
+            .filter(|receipt| ticket.receipt().fragments.contains(receipt));
+        let fragment_id = local
+            .next()
+            .ok_or("selected Cord omits the original local fragment")?
+            .fragment_id
+            .clone();
+        if local.next().is_some() {
+            return Err("selected Cord repeats the original local member".into());
+        }
+        let cord =
+            conduit_std_host::remote_cord_sessions::member::PreparedMemberCord::prepare_from_receipts(
+                wake,
+                plan,
+                play,
+                selection.source,
+                selection.sink,
+                selection.connection,
+                selection.transport_binding,
+            )
+            .map_err(|error| format!("prepare installed member Cord: {error:?}"))?;
+        host.retain_member_tcp_cord(ticket, &fragment_id, cord, connection)
     }
 
     pub(super) fn confirm_fragment_cords(

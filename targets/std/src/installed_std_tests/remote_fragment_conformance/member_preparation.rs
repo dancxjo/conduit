@@ -3,7 +3,7 @@ use super::{host, FixedClock};
 use crate::{AdmittedRemoteFragment, StdHost};
 use conduit_body::{
     Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlanTimeAdmission, BodyPlayIdentity,
-    PreparedBodyFragment, Wake,
+    Wake,
 };
 use conduit_core::{HostAdvertisement, MonotonicInstant, SignId};
 
@@ -247,11 +247,26 @@ pub(super) fn check_tcp_ticket_custody(
             .find(|fragment| &fragment.fragment_id == id)
             .unwrap()
     };
-    let scope = |id| PreparedBodyFragment::prepare(wake, plan, &play, part(id)).unwrap();
-    let cord = PreparedMemberCord::prepare(
-        (scope(source_fragment), &local_play),
-        (scope(&sink_receipt.fragment_id), &sink_receipt.play),
-        &part(source_fragment).connections[0].connection_id,
+    let connection = &part(source_fragment).connections[0].connection_id;
+    let mut foreign = sink_receipt.clone();
+    foreign.play.boot_id = "boot/foreign-cord".into();
+    assert!(PreparedMemberCord::prepare_from_receipts(
+        wake,
+        plan,
+        &play,
+        source_receipt,
+        &foreign,
+        connection,
+        "transport/retained-tcp-fixture".into(),
+    )
+    .is_err());
+    let cord = PreparedMemberCord::prepare_from_receipts(
+        wake,
+        plan,
+        &play,
+        source_receipt,
+        sink_receipt,
+        connection,
         "transport/retained-tcp-fixture".into(),
     )
     .unwrap();
