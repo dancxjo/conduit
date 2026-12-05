@@ -206,7 +206,7 @@ fn run(recording: bool, installed_route: bool) {
     }
     let (host, selection, source) = if recording {
         crate::durable_host::selected_host_configuration::body_residence::initialized_recording_test_fixture(
-            config, &host_source, &source_text, selected_producer,
+            config, &host_source, &source_text, selected_producer.clone(),
         )
     } else {
         crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
@@ -216,7 +216,13 @@ fn run(recording: bool, installed_route: bool) {
     let mut owner = Owner::open(host, resident(&source), None, "Recording fixture").unwrap();
     owner.attach_residence(selection).unwrap();
     owner.persist(&root).unwrap();
-    owner.prepare_current_member_carrier_receiver().unwrap();
+    if installed_route {
+        owner
+            .prepare_installed_member_carrier_receiver(&root)
+            .unwrap();
+    } else {
+        owner.prepare_current_member_carrier_receiver().unwrap();
+    }
     let invitation = owner.issue_invitation(&root, 60, None).unwrap();
     let key = conduit_body::SpawnInvitationSecret::from_csprng_bytes(invitation.secret).unwrap();
     let request = conduit_body::PortableSpawnAdmissionRequest {
@@ -376,6 +382,42 @@ fn run(recording: bool, installed_route: bool) {
             .retire_current_member_carrier(&carrier.session_id)
             .unwrap();
         owner.member_leave(&root, &credential).unwrap();
+        drop(owner);
+        let retained = state::load(&root).unwrap().unwrap();
+        let (fresh_host, selection, _) =
+            crate::durable_host::selected_host_configuration::body_residence::initialized_recording_test_fixture(
+                StdHostConfig {
+                    host_id: owner_peer.host_id.clone(),
+                    boot_id: "boot/recording-owner-reopened".into(),
+                    offer_generation: owner_peer.offer_generation,
+                },
+                &host_source,
+                &source_text,
+                selected_producer,
+            )
+            .unwrap();
+        let mut owner = Owner::resume(fresh_host, retained).unwrap();
+        owner.restore_execution(&root).unwrap();
+        owner.attach_residence(selection).unwrap();
+        owner.persist(&root).unwrap();
+        let fresh_peer = owner
+            .prepare_installed_member_carrier_receiver(&root)
+            .unwrap();
+        assert_eq!(fresh_peer.host_id, owner_peer.host_id);
+        assert_eq!(fresh_peer.verifying_key, owner_peer.verifying_key);
+        assert_ne!(fresh_peer.boot_id, owner_peer.boot_id);
+
+        let mut refreshed_pin = pin;
+        refreshed_pin["owner"] = serde_json::json!(fresh_peer);
+        let contact_path = root.join("fixture-current-owner-contact.json");
+        crate::durable_host::write_json_atomic(&contact_path, &refreshed_pin).unwrap();
+        crate::durable_host::membership::install_member_contact(
+            &producer.root,
+            &contact_path,
+            true,
+        )
+        .unwrap();
+
         let mut returned_advertisement = advertisement.clone();
         returned_advertisement.boot_id = "boot/admitted-recording-recovery".into();
         returned_advertisement.offer_generation.0 += 1;
@@ -398,9 +440,18 @@ fn run(recording: bool, installed_route: bool) {
             &returned_advertisement,
         )
         .unwrap();
-        let (new_carrier, _) = begin(&mut owner, &returned, &returned_advertisement);
+        let (new_carrier, owner_proof) = begin(&mut owner, &returned, &returned_advertisement);
+        assert_eq!(new_carrier.responder, fresh_peer);
+        let producer_proof = signature(&new_carrier, &key);
+        conduit_body::FederatedReceivingSession::establish(
+            new_carrier.clone(),
+            producer_proof,
+            owner_proof,
+            crate::durable_host::current_time_millis().unwrap(),
+        )
+        .unwrap();
         owner
-            .complete_current_member_carrier(&new_carrier, signature(&new_carrier, &key))
+            .complete_current_member_carrier(&new_carrier, producer_proof)
             .unwrap();
         let (recovered_play, recovered_signature) = owner
             .recover_member_recording_acceptance(
