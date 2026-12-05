@@ -23,6 +23,8 @@ pub enum RecordingSnapshotRefusal {
     Extent,
     Reference(ResourceReferenceRefusal),
     Incomplete,
+    RetainedReference,
+    RetainedContent(RecordingReadRefusal),
     Recording(RecordingRefusal),
 }
 impl From<RecordingRefusal> for RecordingSnapshotRefusal {
@@ -42,18 +44,53 @@ pub struct PreparedRecordingSnapshot {
 /// not publication or durable retirement; the producer must independently
 /// admit its storage and keep this value until the authorized transition.
 pub struct PendingRecordingSnapshot {
-    snapshot: PreparedRecordingSnapshot,
+    content: String,
+    encoded_reference: alloc::vec::Vec<u8>,
 }
 impl PendingRecordingSnapshot {
+    /// Recover the producer's sealed bytes from its durable residence. The
+    /// caller supplies the retained producer context and selected reference
+    /// independently of these bytes. Recovery confers no authority to send.
+    pub fn recover(
+        context: RecordingContext<'_>,
+        contract: &ObservationContract,
+        samples: usize,
+        selected: &BoundedResourceRef,
+        retained_reference: &[u8],
+        content: &str,
+    ) -> Result<Self, RecordingSnapshotRefusal> {
+        use RecordingSnapshotRefusal as E;
+        if !(1..=MAXIMUM_CHUNK_SAMPLES).contains(&samples) {
+            return Err(E::Samples);
+        }
+        validate_reference(selected)?;
+        if content.len() as u64 != selected.extent.bytes {
+            return Err(E::Extent);
+        }
+        let encoded_reference = selected.encode().map_err(E::Reference)?;
+        if retained_reference != encoded_reference {
+            return Err(E::RetainedReference);
+        }
+        let mut reader = PreparedRecordingReader::prepare(context, contract)?;
+        reader.read(content).map_err(E::RetainedContent)?;
+        if reader.len() != samples {
+            return Err(E::Incomplete);
+        }
+        Ok(Self {
+            content: String::from(content),
+            encoded_reference,
+        })
+    }
+
     /// The exact immutable JSON originally sealed by this producer.
     pub fn content(&self) -> &str {
-        &self.snapshot.chunk.output
+        &self.content
     }
     /// Check producer provenance against independently retained current facts.
     /// The identifiers in received JSON or an authentication challenge do not
     /// supply these facts. This comparison performs no allocation.
     pub fn matches_context(&self, context: RecordingContext<'_>) -> bool {
-        let prefix = self.snapshot.chunk.prefix.as_str();
+        let content = self.content.as_str();
         [
             ("\"host\":\"", context.host.as_str()),
             ("\"boot\":\"", context.boot.as_str()),
@@ -62,7 +99,7 @@ impl PendingRecordingSnapshot {
         ]
         .iter()
         .all(|(field, expected)| {
-            let Some((_, rest)) = prefix.split_once(field) else {
+            let Some((_, rest)) = content.split_once(field) else {
                 return false;
             };
             let Some((encoded, _)) = rest.split_once('"') else {
@@ -85,10 +122,10 @@ impl PendingRecordingSnapshot {
         })
     }
     pub fn expected_reference(&self) -> &[u8] {
-        self.snapshot.expected_reference()
+        &self.encoded_reference
     }
     pub fn reference_scope(&self) -> [u8; 32] {
-        self.snapshot.reference_scope()
+        reference_scope_bytes(&self.encoded_reference)
     }
 }
 impl PreparedRecordingSnapshot {
@@ -118,14 +155,10 @@ impl PreparedRecordingSnapshot {
         if !(1..=MAXIMUM_CHUNK_SAMPLES).contains(&samples) {
             return Err(E::Samples);
         }
-        reference.validate().map_err(E::Reference)?;
+        validate_reference(reference)?;
         let chunk = PreparedRecordingChunk::prepare(context, contract)?;
         let bytes = chunk.prefix.len() + samples * SAMPLE_BYTES * 2 + 2;
-        if reference.access_class.as_str() != "resource/snapshot@1"
-            || reference.content_profile.as_str() != "text/json-utf8@1"
-            || reference.extent.items != Some(1)
-            || reference.extent.bytes != bytes as u64
-        {
+        if bytes as u64 != reference.extent.bytes {
             return Err(E::Extent);
         }
         Ok(Self {
@@ -185,8 +218,10 @@ impl PreparedRecordingSnapshot {
         slot.as_mut()
             .ok_or(RecordingSnapshotRefusal::Absent)?
             .seal()?;
+        let snapshot = slot.take().expect("sealed producer slot");
         Ok(PendingRecordingSnapshot {
-            snapshot: slot.take().expect("sealed producer slot"),
+            content: snapshot.chunk.output,
+            encoded_reference: snapshot.encoded_reference,
         })
     }
     /// Scope for authentication of this snapshot's exact selected reference.
@@ -199,4 +234,17 @@ impl PreparedRecordingSnapshot {
     pub fn expected_reference(&self) -> &[u8] {
         &self.encoded_reference
     }
+}
+
+fn validate_reference(reference: &BoundedResourceRef) -> Result<(), RecordingSnapshotRefusal> {
+    use RecordingSnapshotRefusal as E;
+    reference.validate().map_err(E::Reference)?;
+    if reference.extent.bytes > MAXIMUM_CHUNK_BYTES as u64
+        || reference.access_class.as_str() != "resource/snapshot@1"
+        || reference.content_profile.as_str() != "text/json-utf8@1"
+        || reference.extent.items != Some(1)
+    {
+        return Err(E::Extent);
+    }
+    Ok(())
 }

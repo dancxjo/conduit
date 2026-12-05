@@ -394,6 +394,52 @@ fn selected_snapshot_extent_is_known_before_samples_and_never_changes_on_partial
         Err(RecordingSnapshotRefusal::Absent)
     ));
 
+    let recover = |selected, content| {
+        PendingRecordingSnapshot::recover(
+            snapshot_context(),
+            &contract,
+            2,
+            selected,
+            pending.expected_reference(),
+            content,
+        )
+    };
+    let recovered = recover(&reference, pending.content()).unwrap();
+    assert_eq!(recovered.content(), pending.content());
+    assert_eq!(recovered.expected_reference(), pending.expected_reference());
+    assert!(recovered.matches_context(snapshot_context()));
+    assert!(matches!(
+        recover(&other_reference, pending.content()),
+        Err(RecordingSnapshotRefusal::RetainedReference)
+    ));
+    assert!(matches!(
+        recover(&reference, &pending.content()[..bytes - 1]),
+        Err(RecordingSnapshotRefusal::Extent)
+    ));
+    let mut corrupted = pending.content().to_owned();
+    corrupted.replace_range(bytes - 3..bytes - 2, "z");
+    assert!(matches!(
+        recover(&reference, &corrupted),
+        Err(RecordingSnapshotRefusal::RetainedContent(
+            RecordingReadRefusal::Hex
+        ))
+    ));
+    let mut different_boot = snapshot_context();
+    different_boot.boot = &wrong_boot;
+    assert!(matches!(
+        PendingRecordingSnapshot::recover(
+            different_boot,
+            &contract,
+            2,
+            &reference,
+            pending.expected_reference(),
+            pending.content(),
+        ),
+        Err(RecordingSnapshotRefusal::RetainedContent(
+            RecordingReadRefusal::ContextOrRepresentation
+        ))
+    ));
+
     let mut partial =
         PreparedRecordingSnapshot::prepare(snapshot_context(), &contract, 2, &reference).unwrap();
     partial
