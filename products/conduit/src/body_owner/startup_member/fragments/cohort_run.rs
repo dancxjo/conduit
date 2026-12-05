@@ -18,6 +18,7 @@ pub(super) struct FragmentRun {
     phase: Phase,
     deadline: Instant,
     next_round: Instant,
+    next_cord: usize,
 }
 
 impl FragmentRun {
@@ -30,6 +31,7 @@ impl FragmentRun {
             phase: Phase::Prepared,
             deadline,
             next_round: now,
+            next_cord: 0,
         })
     }
 
@@ -42,6 +44,7 @@ impl FragmentRun {
 }
 
 pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCohortRunTurn {
+    PreparedCord,
     Started,
     StartingCords,
     Running(FragmentRunProgress),
@@ -78,8 +81,13 @@ impl Owner {
         cohort.run.phase = Phase::Uncertain;
         let (next, turn) = match phase {
             Phase::Prepared => {
-                self.commit_fragment_member_cohort(root, cohort)?;
-                (Phase::CordStartup, Turn::Started)
+                if self.prepare_next_fragment_cohort_cord(cohort, cohort.run.next_cord)? {
+                    cohort.run.next_cord += 1;
+                    (Phase::Prepared, Turn::PreparedCord)
+                } else {
+                    self.commit_fragment_member_cohort(root, cohort)?;
+                    (Phase::CordStartup, Turn::Started)
+                }
             }
             Phase::CordStartup => {
                 let ready = self.advance_fragment_cohort_cords(cohort)?;

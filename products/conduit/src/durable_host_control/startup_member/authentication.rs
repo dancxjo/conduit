@@ -90,6 +90,8 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
+            #[cfg(unix)]
+            armed_tcp: None,
             authentication: Authentication::Pending {
                 challenge,
                 member_signature,

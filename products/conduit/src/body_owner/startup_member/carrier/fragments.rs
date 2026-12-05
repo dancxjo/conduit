@@ -13,6 +13,11 @@ pub(super) enum FragmentCommand<'a> {
         plan: &'a BodyPlan,
         global_play: &'a BodyPlayIdentity,
     },
+    #[serde(rename = "ArmFragmentCord")]
+    ArmCord {
+        session_id: [u8; 32],
+        cord: &'a crate::durable_host_control::startup_member::FragmentCordRequest,
+    },
     #[serde(rename = "PrepareFragmentCord")]
     PrepareCord {
         session_id: [u8; 32],
@@ -81,6 +86,20 @@ impl Carrier {
                 Ok(*receipt)
             }
             _ => Err("startup fragment preparation differs from the current member or Play".into()),
+        }
+    }
+
+    pub(in super::super) fn arm_fragment_cord(
+        &mut self,
+        cord: &crate::durable_host_control::startup_member::FragmentCordRequest,
+    ) -> Result<(), String> {
+        self.send_command(&FragmentCommand::ArmCord {
+            session_id: self.session_id,
+            cord,
+        })?;
+        match self.receive()? {
+            Reply::FragmentCordArmed { cord: actual } if actual.as_ref() == cord => Ok(()),
+            _ => Err("startup member armed a different protected Cord".into()),
         }
     }
 

@@ -22,7 +22,7 @@ use std::{
 
 const MAXIMUM_SELECTION_BYTES: u64 = 16 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
     line: AdmittedLine,
@@ -41,12 +41,19 @@ impl Drop for Selection {
     }
 }
 
+pub(super) struct ArmedListener {
+    listener: TcpListener,
+    scope: [u8; 32],
+    deadline: Instant,
+}
+
 impl MemberRun {
     pub(super) fn prepare_selected_tcp_cord(
         &mut self,
         host: &StdHost,
         root: &Path,
         request: &FragmentCordRequest,
+        arm_only: bool,
     ) -> Result<(), String> {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
@@ -111,7 +118,41 @@ impl MemberRun {
         let policy = selection.policy(timeout_millis)?;
         cord.workspace_layout(policy.traffic)
             .map_err(|error| format!("member TCP bounds: {error:?}"))?;
-        let selected_connection = selection.connect(endpoint, direction, policy)?;
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(u64::from(timeout_millis)))
+            .ok_or("member TCP preparation deadline overflow")?;
+        let scope = selection.arming_scope(request)?;
+        if arm_only {
+            if direction != RemoteCordDirection::Ingress || self.armed_tcp.is_some() {
+                return Err("member TCP arming requires one original unarmed sink".into());
+            }
+            let listener = bind_selected(selection.sink)?;
+            self.armed_tcp = Some(ArmedListener {
+                listener,
+                scope,
+                deadline,
+            });
+            return Ok(());
+        }
+        let (listener, deadline) = match direction {
+            RemoteCordDirection::Egress => (None, deadline),
+            RemoteCordDirection::Ingress => {
+                if self
+                    .armed_tcp
+                    .as_ref()
+                    .is_none_or(|armed| armed.scope != scope)
+                {
+                    return Err("member TCP sink was not armed against this exact scope".into());
+                }
+                let armed = self
+                    .armed_tcp
+                    .take()
+                    .expect("validated member TCP listener");
+                (Some(armed.listener), deadline.min(armed.deadline))
+            }
+        };
+        let selected_connection =
+            selection.connect(endpoint, direction, policy, listener, deadline)?;
         host.retain_member_tcp_cord(
             ticket,
             &local_receipt.fragment_id,
@@ -231,22 +272,38 @@ impl Selection {
         .map_err(|error| format!("local TCP policy refused: {error:?}"))
     }
 
+    fn arming_scope(&self, request: &FragmentCordRequest) -> Result<[u8; 32], String> {
+        let mut bytes = serde_json::to_vec(self).map_err(|_| "encode local TCP scope failed")?;
+        let mut digest = Sha256::new();
+        digest.update(&bytes);
+        bytes.fill(0);
+        let request =
+            serde_json::to_vec(request).map_err(|_| "encode member TCP request failed")?;
+        digest.update(request);
+        Ok(digest.finalize().into())
+    }
+
     fn connect(
         &self,
         endpoint: RemoteEndpointId,
         direction: RemoteCordDirection,
         mut policy: ProtectedSessionPolicy,
+        listener: Option<TcpListener>,
+        deadline: Instant,
     ) -> Result<SelectedMemberTcpConnection, String> {
-        let timeout = Duration::from_millis(u64::from(policy.handshake_timeout_millis));
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or("selected member TCP deadline overflow")?;
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        let timeout_millis =
+            u32::try_from(timeout.as_millis()).map_err(|_| "member TCP socket deadline invalid")?;
+        if timeout_millis == 0 {
+            return Err("member TCP socket deadline expired".into());
+        }
         let stream = match direction {
             RemoteCordDirection::Egress => TcpStream::connect_timeout(&self.sink, timeout)
                 .map_err(|error| format!("connect selected member TCP socket: {error}"))?,
-            RemoteCordDirection::Ingress => {
-                accept_selected(self.sink, policy.handshake_timeout_millis)?
-            }
+            RemoteCordDirection::Ingress => accept_selected(
+                listener.ok_or("member TCP sink has no armed listener")?,
+                timeout_millis,
+            )?,
         };
         stream
             .set_nonblocking(false)
@@ -289,12 +346,16 @@ impl Selection {
     }
 }
 
-fn accept_selected(address: SocketAddr, timeout_millis: u32) -> Result<TcpStream, String> {
+fn bind_selected(address: SocketAddr) -> Result<TcpListener, String> {
     let listener = TcpListener::bind(address)
         .map_err(|e| format!("bind selected member TCP listener: {e}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("configure selected member TCP listener: {e}"))?;
+    Ok(listener)
+}
+
+fn accept_selected(listener: TcpListener, timeout_millis: u32) -> Result<TcpStream, String> {
     let mut watched = libc::pollfd {
         fd: listener.as_raw_fd(),
         events: libc::POLLIN,
@@ -325,7 +386,7 @@ mod tests {
             std::env::temp_dir().join(format!("conduit-selected-tcp-{:x}", Sha256::digest(nonce)));
         let directory = root.join("body/member-cords");
         fs::create_dir_all(&directory).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = bind_selected("127.0.0.1:0".parse().unwrap()).unwrap();
         let sink = listener.local_addr().unwrap();
         let source = StdHost::default();
         let mut peer = source.advertisement().clone();
@@ -372,13 +433,19 @@ mod tests {
                 endpoint,
                 RemoteCordDirection::Egress,
                 selection.policy(2000).unwrap(),
+                None,
+                Instant::now() + Duration::from_secs(2),
             )
             .unwrap();
         assert_eq!(connection.endpoint, endpoint);
         assert_eq!(connection.binding_id, line.binding.binding_id);
         assert_eq!(connection.base_instance_id, line.binding.base_instance_id);
         assert_eq!(
-            listener.accept().unwrap().1.ip(),
+            accept_selected(listener, 2_000)
+                .unwrap()
+                .peer_addr()
+                .unwrap()
+                .ip(),
             "127.0.0.1".parse::<IpAddr>().unwrap()
         );
 

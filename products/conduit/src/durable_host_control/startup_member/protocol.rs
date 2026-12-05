@@ -38,6 +38,10 @@ pub(crate) enum Command {
         plan: Box<BodyPlan>,
         global_play: BodyPlayIdentity,
     },
+    ArmFragmentCord {
+        session_id: [u8; 32],
+        cord: Box<FragmentCordRequest>,
+    },
     PrepareFragmentCord {
         session_id: [u8; 32],
         cord: Box<FragmentCordRequest>,
@@ -131,6 +135,9 @@ pub(crate) enum Reply {
     },
     FragmentsPrepared {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
+    },
+    FragmentCordArmed {
+        cord: Box<FragmentCordRequest>,
     },
     FragmentCordPrepared {
         cord: Box<FragmentCordRequest>,

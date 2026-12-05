@@ -40,6 +40,8 @@ pub(super) struct MemberRun {
     cancellation_request: Option<conduit_std_host::RunControlRequestId>,
     cancellation_play: [u8; 64],
     remaining_frames: u32,
+    #[cfg(unix)]
+    armed_tcp: Option<selected_tcp::ArmedListener>,
 }
 
 impl MemberRun {
@@ -101,6 +103,7 @@ impl DurableHostRuntime {
         let (session_id, preparation_id) = match &command {
             Command::Prepare { session_id, .. }
             | Command::PrepareFragments { session_id, .. }
+            | Command::ArmFragmentCord { session_id, .. }
             | Command::PrepareFragmentCord { session_id, .. }
             | Command::ConfirmFragmentCords { session_id, .. }
             | Command::CommitFragments { session_id, .. }
@@ -145,6 +148,7 @@ impl DurableHostRuntime {
             .remaining_frames
             .checked_sub(1)
             .ok_or("startup authenticated frame budget exhausted")?;
+        let arm_cord = matches!(&command, Command::ArmFragmentCord { .. });
         match command {
             Command::PrepareFragments {
                 wake,
@@ -158,19 +162,23 @@ impl DurableHostRuntime {
                     .ok_or("member service has no installed state")?;
                 current.prepare_fragments(&mut self.host, root, wake, plan, global_play)
             }
-            Command::PrepareFragmentCord { cord, .. } => {
+            Command::ArmFragmentCord { cord, .. } | Command::PrepareFragmentCord { cord, .. } => {
                 #[cfg(unix)]
                 {
                     let root = self
                         .birth_root
                         .as_deref()
                         .ok_or("member service has no installed state")?;
-                    current.prepare_selected_tcp_cord(&self.host, root, &cord)?;
-                    Ok(Reply::FragmentCordPrepared { cord })
+                    current.prepare_selected_tcp_cord(&self.host, root, &cord, arm_cord)?;
+                    if arm_cord {
+                        Ok(Reply::FragmentCordArmed { cord })
+                    } else {
+                        Ok(Reply::FragmentCordPrepared { cord })
+                    }
                 }
                 #[cfg(not(unix))]
                 {
-                    let _ = cord;
+                    let _ = (cord, arm_cord);
                     Err(
                         "installed protected TCP Cord preparation is unsupported on this Host"
                             .into(),

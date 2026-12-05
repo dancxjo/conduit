@@ -160,14 +160,14 @@ impl Owner {
         Ok(cohort)
     }
 
-    /// Derive one protected Cord after collecting the exact endpoints from
-    /// authenticated member receipts. Transport is selected independently.
-    pub(super) fn prepare_fragment_cohort_cord(
+    /// Prepare one planned inter-member Cord. Arm the selected sink before
+    /// submitting both handshakes, then wait for the two exact acknowledgments.
+    pub(super) fn prepare_next_fragment_cohort_cord(
         &self,
-        cohort: &FragmentMemberCohort<'_>,
-        connection: &conduit_core::ConnectionId,
-        transport_binding: String,
-    ) -> Result<conduit_std_host::remote_cord_sessions::member::PreparedMemberCord, String> {
+        cohort: &mut FragmentMemberCohort<'_>,
+        index: usize,
+    ) -> Result<bool, String> {
+        use crate::durable_host_control::startup_member::FragmentCordRequest;
         if cohort.abort_started || cohort.unacknowledged.is_some() {
             return Err("fragment Cord requires definitively prepared member custody".into());
         }
@@ -176,9 +176,35 @@ impl Owner {
             .realization()
             .filter(|proposal| proposal.play.is_none())
             .ok_or("fragment Cord requires the original unstarted proposal")?;
+        let selected = proposal
+            .plan
+            .plots
+            .iter()
+            .map(|plot| &plot.plan)
+            .chain(
+                proposal
+                    .plan
+                    .mask_topologies
+                    .iter()
+                    .flat_map(|topology| &topology.chains)
+                    .map(|chain| &chain.plan),
+            )
+            .flat_map(|plan| &plan.fragments)
+            .flat_map(|fragment| {
+                fragment.connections.iter().filter_map(|cord| {
+                    let line = cord.selected_line.as_ref()?;
+                    (line.binding.source.host_id == fragment.host_id
+                        && line.binding.source.boot_id == fragment.boot_id)
+                        .then_some((&fragment.plan_id, &cord.connection_id))
+                })
+            })
+            .nth(index);
+        let Some((plot_plan, connection)) = selected else {
+            return Ok(false);
+        };
         let local = |direction| {
             let mut exact = None;
-            for member in &cohort.prepared {
+            for (member_index, member) in cohort.prepared.iter().enumerate() {
                 self.require_current_native_member(&member.selection.member)?;
                 let scope = PreparedBodyFragment::prepare_for_host(
                     &proposal.wake,
@@ -189,6 +215,9 @@ impl Owner {
                 .map_err(|_| "fragment Cord host no longer matches the proposal")?;
                 for slot in scope.local_fragments().flatten() {
                     let fragment = slot.fragment();
+                    if &fragment.plan_id != plot_plan {
+                        continue;
+                    }
                     let selected = fragment.connections.iter().any(|cord| {
                         &cord.connection_id == connection
                             && cord.selected_line.as_ref().is_some_and(|line| {
@@ -212,23 +241,39 @@ impl Owner {
                                 && receipt.play.plan_id == fragment.plan_id
                         })
                         .ok_or("member receipt omitted the exact Cord endpoint")?;
-                    if exact.replace(receipt).is_some() {
+                    if exact.replace((member_index, receipt.clone())).is_some() {
                         return Err("member Cord endpoint appears more than once".into());
                     }
                 }
             }
             exact.ok_or_else(|| "member Cord endpoint is absent".to_string())
         };
-        conduit_std_host::remote_cord_sessions::member::PreparedMemberCord::prepare_from_receipts(
-            &proposal.wake,
-            &proposal.plan,
-            &cohort.play,
-            local(RemoteCordDirection::Egress)?,
-            local(RemoteCordDirection::Ingress)?,
-            connection,
-            transport_binding,
-        )
-        .map_err(super::debug)
+        let (source_index, source) = local(RemoteCordDirection::Egress)?;
+        let (sink_index, sink) = local(RemoteCordDirection::Ingress)?;
+        if source_index == sink_index {
+            return Err("protected Cord requires two independently prepared members".into());
+        }
+        let cord = FragmentCordRequest {
+            connection: connection.clone(),
+            source,
+            sink,
+        };
+        cohort.prepared[sink_index]
+            .carrier
+            .arm_fragment_cord(&cord)?;
+        cohort.prepared[sink_index]
+            .carrier
+            .send_prepare_fragment_cord(&cord)?;
+        cohort.prepared[source_index]
+            .carrier
+            .send_prepare_fragment_cord(&cord)?;
+        cohort.prepared[sink_index]
+            .carrier
+            .receive_prepared_fragment_cord(&cord)?;
+        cohort.prepared[source_index]
+            .carrier
+            .receive_prepared_fragment_cord(&cord)?;
+        Ok(true)
     }
 
     pub(super) fn commit_fragment_member_cohort(
