@@ -1,14 +1,9 @@
 //! Append one committed publication with the producer's measured acquisition time.
 use super::{PublicationChannel, PublicationSnapshot};
-use conduit_core::{
-    validate_canonical_structured_value, BorrowedStructuredValue, PreparedLinkedStructuredComposer,
-    StructuredInfoRefusal,
-};
-use conduit_dht11_observation::{
-    recording::{
-        ChunkAppend, PreparedRecordingSnapshot, RecordingDisposition, RecordingSnapshotRefusal,
-    },
-    OBSERVATION_TYPE_BYTES,
+use conduit_core::StructuredInfoRefusal;
+use conduit_dht11_observation::recording::{
+    ChunkAppend, ObservationRecordingRefusal, PreparedRecordingSnapshot, RecordingDisposition,
+    RecordingSnapshotRefusal,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -29,47 +24,30 @@ impl PublicationSnapshot<'_> {
     ) -> Result<ChunkAppend, PublicationRecordingRefusal> {
         use PublicationRecordingRefusal as E;
         use RecordingDisposition as D;
+        if self.channel == PublicationChannel::Reading {
+            return recording
+                .append_observation_result(
+                    self.sequence,
+                    sampled_at_boot_ms,
+                    self.canonical,
+                    scratch,
+                )
+                .map_err(|refusal| match refusal {
+                    ObservationRecordingRefusal::Result(error) => E::Publication(error),
+                    ObservationRecordingRefusal::Recording(error) => E::Recording(error),
+                });
+        }
         self.channel
             .validate_value(self.canonical)
             .map_err(E::Publication)?;
-        let (disposition, observation) = match self.channel {
-            PublicationChannel::CaptureTimeout => (D::CaptureTimeout, None),
-            PublicationChannel::ProviderFailure => (D::ProviderFailed, None),
+        let disposition = match self.channel {
+            PublicationChannel::CaptureTimeout => D::CaptureTimeout,
+            PublicationChannel::ProviderFailure => D::ProviderFailed,
             PublicationChannel::GeometryRefusal => return Err(E::NoAcquisition),
-            PublicationChannel::Reading => {
-                let result =
-                    validate_canonical_structured_value(self.canonical).map_err(E::Publication)?;
-                if let Some(observation) = result
-                    .variant_payload("observation")
-                    .map_err(E::Publication)?
-                {
-                    let composer = PreparedLinkedStructuredComposer::new(
-                        OBSERVATION_TYPE_BYTES,
-                        scratch.len(),
-                    )
-                    .map_err(E::Publication)?;
-                    let bytes = composer
-                        .encode_into(BorrowedStructuredValue::Canonical(observation), scratch)
-                        .map_err(E::Publication)?;
-                    (D::Available, Some(bytes))
-                } else {
-                    let unavailable = result
-                        .variant_payload("unavailable")
-                        .map_err(E::Publication)?
-                        .ok_or(E::Publication(StructuredInfoRefusal::WrongType))?;
-                    let reason = match unavailable.variant_tag().map_err(E::Publication)? {
-                        "short-frame" => D::ShortFrame,
-                        "malformed-length" => D::MalformedLength,
-                        "checksum" => D::Checksum,
-                        "invalid-payload" => D::InvalidPayload,
-                        _ => return Err(E::Publication(StructuredInfoRefusal::WrongType)),
-                    };
-                    (reason, None)
-                }
-            }
+            PublicationChannel::Reading => unreachable!("reading transferred above"),
         };
         recording
-            .append(self.sequence, sampled_at_boot_ms, disposition, observation)
+            .append(self.sequence, sampled_at_boot_ms, disposition, None)
             .map_err(E::Recording)
     }
 }
