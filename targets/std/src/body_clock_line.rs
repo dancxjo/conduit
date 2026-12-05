@@ -17,6 +17,9 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+#[path = "body_clock_line/carrier.rs"]
+mod carrier;
+
 use crate::TimerAdapter;
 
 const MAX_PAYLOAD: usize = 2048;
@@ -34,6 +37,7 @@ pub enum BodyClockLineRefusal {
     Unexpected,
     Stale,
     Io(std::io::ErrorKind),
+    Carrier(CarrierFailure),
     Entropy,
 }
 
@@ -603,12 +607,10 @@ fn clock_refusal(error: BodyTimeRefusal) -> BodyClockLineRefusal {
     BodyClockLineRefusal::Admission(BodyClockAdmissionRefusal::Clock(error))
 }
 
-fn configure_tcp(
-    stream: &TcpStream,
-    policy: &BodyClockSourcePolicy,
-) -> Result<Instant, BodyClockLineRefusal> {
-    let ticks = policy.maximum_round_trip.ticks();
-    let timeout = match policy.maximum_round_trip.scale() {
+fn clock_timeout(policy: &BodyClockSourcePolicy) -> Result<Duration, BodyClockLineRefusal> {
+    let budget = policy.maximum_round_trip;
+    let ticks = budget.ticks();
+    let timeout = match budget.scale() {
         conduit_core::TemporalScale::Seconds => Duration::from_secs(ticks),
         conduit_core::TemporalScale::Milliseconds => Duration::from_millis(ticks),
         conduit_core::TemporalScale::Microseconds => Duration::from_micros(ticks),
@@ -617,6 +619,14 @@ fn configure_tcp(
     if timeout.is_zero() {
         return Err(BodyClockLineRefusal::Stale);
     }
+    Ok(timeout)
+}
+
+fn configure_tcp(
+    stream: &TcpStream,
+    policy: &BodyClockSourcePolicy,
+) -> Result<Instant, BodyClockLineRefusal> {
+    let timeout = clock_timeout(policy)?;
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or(BodyClockLineRefusal::Stale)?;
@@ -1179,8 +1189,13 @@ mod tests {
         let peer_body = body.clone();
         let peer = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            let mut carrier = TcpClockCarrier {
+                stream: &mut stream,
+                timeout: clock_timeout(&peer_policy).unwrap(),
+            };
+            let capacity = responder_session.maximum_frame_bytes();
             responder
-                .respond_tcp(
+                .respond_carrier(
                     &peer_membership,
                     &peer_policy,
                     &mut responder_session,
@@ -1188,14 +1203,21 @@ mod tests {
                         sample("host/peer", "boot/peer", 8_005),
                         sample("host/peer", "boot/peer", 8_006),
                     ]),
-                    &mut stream,
+                    &mut carrier,
+                    &mut vec![0; capacity],
+                    &mut vec![0; capacity],
                     &correlation(&peer_body, "host/peer", "boot/peer", 8_000),
                 )
                 .unwrap();
         });
         let mut stream = TcpStream::connect(address).unwrap();
+        let mut carrier = TcpClockCarrier {
+            stream: &mut stream,
+            timeout: clock_timeout(&policy).unwrap(),
+        };
+        let capacity = initiator_session.maximum_frame_bytes();
         let (tracker, estimator) = initiator
-            .bootstrap_tcp(
+            .bootstrap_carrier(
                 &membership,
                 &policy,
                 &mut initiator_session,
@@ -1203,7 +1225,8 @@ mod tests {
                     sample("host/local", "boot/local", 1_000),
                     sample("host/local", "boot/local", 1_010),
                 ]),
-                &mut stream,
+                &mut carrier,
+                &mut vec![0; capacity],
                 2,
             )
             .unwrap();
