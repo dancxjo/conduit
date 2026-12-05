@@ -379,6 +379,31 @@ fn run(recording: bool) {
             .recover(context(), &contract, 1, &another_reference)
             .is_err());
         assert!(recovered.retain(&pending).is_err());
+        assert!(recovered.advance(&reference, &pending).is_err());
+        let mut next =
+            PreparedRecordingSnapshot::prepare(context(), &contract, 1, &another_reference)
+                .unwrap();
+        next.append(2, 20, RecordingDisposition::CaptureTimeout, None)
+            .unwrap();
+        let next = PreparedRecordingSnapshot::take_pending(&mut Some(next)).unwrap();
+        let mut wrong_previous = reference.clone();
+        wrong_previous.lifetime.version = ResourceVersionIdentity::from_digest([64; 32]);
+        assert!(recovered.advance(&wrong_previous, &next).is_err());
+        recovered.advance(&reference, &next).unwrap();
+        recovered.advance(&reference, &next).unwrap();
+        let RecordingRecovery::Pending(next_recovered) = recovered
+            .recover(context(), &contract, 1, &another_reference)
+            .unwrap()
+        else {
+            panic!("next generation was not retained");
+        };
+        assert_eq!(next_recovered.content(), next.content());
+        assert!(matches!(
+            recovered
+                .recover(context(), &contract, 1, &reference)
+                .unwrap(),
+            RecordingRecovery::Retired
+        ));
         let range = commit.expect("same Owner IMAGE committed attributed original content");
         assert_eq!(
             (range.first_sequence, range.last_sequence, range.samples),

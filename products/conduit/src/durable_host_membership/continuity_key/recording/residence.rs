@@ -14,13 +14,19 @@ enum Generation {
     Pending {
         reference: Vec<u8>,
         content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prior_retirement: Option<Retirement>,
     },
-    Retired {
-        reference_scope: [u8; 32],
-        receipt_transcript: [u8; 32],
-        signature_first: [u8; 32],
-        signature_last: [u8; 32],
-    },
+    Retired(Retirement),
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Retirement {
+    reference_scope: [u8; 32],
+    receipt_transcript: [u8; 32],
+    signature_first: [u8; 32],
+    signature_last: [u8; 32],
 }
 
 pub(in crate::durable_host) enum RecordingRecovery {
@@ -60,16 +66,58 @@ impl RecordingResidence {
         pending: &PendingRecordingSnapshot,
     ) -> Result<(), String> {
         match self.read()? {
-            Some(Generation::Pending { reference, content })
-                if reference == pending.expected_reference() && content == pending.content() =>
-            {
+            Some(Generation::Pending {
+                reference, content, ..
+            }) if reference == pending.expected_reference() && content == pending.content() => {
                 self.sync_directory()
             }
             Some(_) => Err("recording residence already owns another generation or receipt".into()),
             None => self.write(&Generation::Pending {
                 reference: pending.expected_reference().to_vec(),
                 content: pending.content().into(),
+                prior_retirement: None,
             }),
+        }
+    }
+
+    /// Replace one exact retired generation with a separately selected pending
+    /// generation. Comparing the original retirement also makes retry safe
+    /// after an uncertain directory sync.
+    pub(in crate::durable_host) fn advance(
+        &self,
+        previous: &BoundedResourceRef,
+        next: &PendingRecordingSnapshot,
+    ) -> Result<(), String> {
+        let previous_scope = recording_reference_scope(previous)
+            .map_err(|e| format!("previous recording reference: {e:?}"))?;
+        let next_reference = BoundedResourceRef::decode(next.expected_reference())
+            .map_err(|e| format!("next recording reference: {e:?}"))?;
+        if previous.identity == next_reference.identity
+            && previous.lifetime.version == next_reference.lifetime.version
+        {
+            return Err("recording advance requires a new generation".into());
+        }
+        match self.read()? {
+            Some(Generation::Retired(retirement))
+                if retirement.reference_scope == previous_scope =>
+            {
+                self.write(&Generation::Pending {
+                    reference: next.expected_reference().to_vec(),
+                    content: next.content().into(),
+                    prior_retirement: Some(retirement),
+                })
+            }
+            Some(Generation::Pending {
+                reference,
+                content,
+                prior_retirement: Some(retirement),
+            }) if retirement.reference_scope == previous_scope
+                && reference == next.expected_reference()
+                && content == next.content() =>
+            {
+                self.sync_directory()
+            }
+            _ => Err("recording advance requires the exact prior retirement".into()),
         }
     }
 
@@ -80,22 +128,28 @@ impl RecordingResidence {
         samples: usize,
         selected: &BoundedResourceRef,
     ) -> Result<RecordingRecovery, String> {
+        let selected_scope = recording_reference_scope(selected)
+            .map_err(|e| format!("recover selected recording reference: {e:?}"))?;
         match self.read()? {
             None => Ok(RecordingRecovery::Absent),
-            Some(Generation::Pending { reference, content }) => PendingRecordingSnapshot::recover(
+            Some(Generation::Pending {
+                prior_retirement: Some(retirement),
+                ..
+            })
+            | Some(Generation::Retired(retirement))
+                if retirement.reference_scope == selected_scope =>
+            {
+                Ok(RecordingRecovery::Retired)
+            }
+            Some(Generation::Pending {
+                reference, content, ..
+            }) => PendingRecordingSnapshot::recover(
                 context, contract, samples, selected, &reference, &content,
             )
             .map(RecordingRecovery::Pending)
             .map_err(|e| format!("recover recording generation: {e:?}")),
-            Some(Generation::Retired {
-                reference_scope, ..
-            }) => {
-                let selected_scope = recording_reference_scope(selected)
-                    .map_err(|e| format!("recover selected recording reference: {e:?}"))?;
-                if reference_scope != selected_scope {
-                    return Err("recording retirement belongs to another selected reference".into());
-                }
-                Ok(RecordingRecovery::Retired)
+            Some(Generation::Retired(_)) => {
+                Err("recording retirement belongs to another selected reference".into())
             }
         }
     }
@@ -112,16 +166,16 @@ impl RecordingResidence {
         else {
             unreachable!("fixed recording signature width");
         };
-        let retired = Generation::Retired {
+        let retired = Generation::Retired(Retirement {
             reference_scope: pending.reference_scope(),
             receipt_transcript: verified.receipt_transcript,
             signature_first: *signature_first,
             signature_last: *signature_last,
-        };
+        });
         match self.read()? {
-            Some(Generation::Pending { reference, content })
-                if reference == pending.expected_reference() && content == pending.content() =>
-            {
+            Some(Generation::Pending {
+                reference, content, ..
+            }) if reference == pending.expected_reference() && content == pending.content() => {
                 self.write(&retired)
             }
             Some(existing) if existing == retired => self.sync_directory(),
