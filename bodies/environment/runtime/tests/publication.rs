@@ -377,14 +377,14 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
         play: &play,
     };
     let contract = ObservationContract::prepare().unwrap();
-    let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap();
+    let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 2).unwrap();
     let reference = c::BoundedResourceRef {
         identity: c::ResourceSemanticIdentity::from_digest([3; 32]),
         content_profile: "text/json-utf8@1".into(),
         access_class: "resource/snapshot@1".into(),
         extent: c::ResourceExtent {
             bytes: extent as u64,
-            items: Some(1),
+            items: Some(2),
         },
         lifetime: c::ResourceLifetime {
             version: c::ResourceVersionIdentity::from_digest([4; 32]),
@@ -392,10 +392,11 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
         },
     };
     let mut recording =
-        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+        PreparedRecordingSnapshot::prepare(context(), &contract, 2, &reference).unwrap();
     let channel = PublicationContract::prepare(Channel::Reading).unwrap();
     let content = value(channel.value_type()).canonical_bytes().unwrap();
-    let mut back = PublicationBack::prepare(&channel, 1, PublicationSequence::prepare(1)).unwrap();
+    let order = PublicationSequence::prepare(3);
+    let mut back = PublicationBack::prepare(&channel, 1, order.clone()).unwrap();
     assert_eq!(
         step(&mut back, &content, content.len() as u32, 8).0,
         StepOutcome::Progress
@@ -409,6 +410,34 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
     });
     result.unwrap();
     assert_eq!(memory.allocations, 0);
+    let empty = |channel| {
+        let contract = PublicationContract::prepare(channel).unwrap();
+        let content = value(contract.value_type()).canonical_bytes().unwrap();
+        let mut back = PublicationBack::prepare(&contract, 1, order.clone()).unwrap();
+        assert_eq!(
+            step(&mut back, &content, content.len() as u32, 8).0,
+            StepOutcome::Progress
+        );
+        commit(&mut back);
+        back
+    };
+    let geometry = empty(Channel::GeometryRefusal);
+    assert_eq!(
+        geometry
+            .snapshot()
+            .unwrap()
+            .append_acquired(143, &mut recording, &mut scratch),
+        Err(conduit_environment_runtime::publication::PublicationRecordingRefusal::NoAcquisition)
+    );
+    let failure = empty(Channel::ProviderFailure);
+    let (result, memory) = allocation_probe::observe(|| {
+        failure
+            .snapshot()
+            .unwrap()
+            .append_acquired(189, &mut recording, &mut scratch)
+    });
+    result.unwrap();
+    assert_eq!((memory.allocations, memory.reallocations), (0, 0));
     let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
     reader.read(recording.seal().unwrap()).unwrap();
     let recorded = reader.sample(0).unwrap();
@@ -426,4 +455,9 @@ fn acquired_publication_records_its_measured_time_and_exact_quantities() {
         c::Quantity::decode(&humidity.value_node()[5..]).unwrap(),
         c::Quantity::new(50, c::Unit::Percent)
     );
+    let failed = reader.sample(1).unwrap();
+    assert_eq!((failed.sequence, failed.sampled_at_boot_ms), (3, 189));
+    assert_eq!(failed.gap_before, Some((2, 2)));
+    assert_eq!(failed.disposition, RecordingDisposition::ProviderFailed);
+    assert!(failed.observation.is_none());
 }
