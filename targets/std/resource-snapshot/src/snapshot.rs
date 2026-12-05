@@ -12,6 +12,7 @@ pub enum IoStage {
     CreateCandidate,
     WriteCandidate,
     SyncCandidate,
+    SyncStagedDirectory,
     PublishLink,
     RemoveCandidate,
     SyncDirectory,
@@ -61,6 +62,36 @@ pub struct PreparedFileSnapshot<'a> {
     attempted: bool,
     buffer_len: usize,
 }
+/// Exact candidate created through a selected write binding. Publishing consumes
+/// this handle. Dropping it retains the private candidate for Root reconciliation.
+#[must_use = "a staged snapshot is private until its publication is completed"]
+pub struct StagedFileSnapshot<'a> {
+    directory: &'a SnapshotDirectory,
+    published: &'a Name,
+    candidate: &'a Name,
+}
+
+impl StagedFileSnapshot<'_> {
+    /// Expose the staged candidate without replacing another published generation.
+    pub fn publish(self) -> Result<(), FileSnapshotRefusal> {
+        self.directory
+            .link(self.candidate.cstr(), self.published.cstr())
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::EEXIST) {
+                    FileSnapshotRefusal::PublishedNameExists
+                } else {
+                    failure(IoStage::PublishLink, true, e)
+                }
+            })?;
+        self.directory
+            .unlink(self.candidate.cstr())
+            .map_err(|e| failure(IoStage::RemoveCandidate, true, e))?;
+        self.directory
+            .sync()
+            .map_err(|e| failure(IoStage::SyncDirectory, true, e))
+    }
+}
+
 impl<'a> PreparedFileSnapshot<'a> {
     pub fn prepare(
         directory: &'a SnapshotDirectory,
@@ -118,6 +149,29 @@ impl<'a> PreparedFileSnapshot<'a> {
         authority: &AuthorityBinding,
         content: &[u8],
     ) -> Result<(), FileSnapshotRefusal> {
+        self.write_candidate(authority, content)?.publish()
+    }
+
+    /// Retain the exact selected bytes and sync their private name. The ordinary
+    /// reader continues to resolve only the independently published name.
+    pub fn stage(
+        &mut self,
+        authority: &AuthorityBinding,
+        content: &[u8],
+    ) -> Result<StagedFileSnapshot<'_>, FileSnapshotRefusal> {
+        let staged = self.write_candidate(authority, content)?;
+        staged
+            .directory
+            .sync()
+            .map_err(|e| failure(IoStage::SyncStagedDirectory, false, e))?;
+        Ok(staged)
+    }
+
+    fn write_candidate(
+        &mut self,
+        authority: &AuthorityBinding,
+        content: &[u8],
+    ) -> Result<StagedFileSnapshot<'_>, FileSnapshotRefusal> {
         if self.attempted {
             return Err(FileSnapshotRefusal::AlreadyAttempted);
         }
@@ -164,21 +218,11 @@ impl<'a> PreparedFileSnapshot<'a> {
         candidate
             .sync_all()
             .map_err(|e| failure(IoStage::SyncCandidate, false, e))?;
-        self.directory
-            .link(self.candidate.cstr(), self.published.cstr())
-            .map_err(|e| {
-                if e.raw_os_error() == Some(libc::EEXIST) {
-                    FileSnapshotRefusal::PublishedNameExists
-                } else {
-                    failure(IoStage::PublishLink, true, e)
-                }
-            })?;
-        self.directory
-            .unlink(self.candidate.cstr())
-            .map_err(|e| failure(IoStage::RemoveCandidate, true, e))?;
-        self.directory
-            .sync()
-            .map_err(|e| failure(IoStage::SyncDirectory, true, e))
+        Ok(StagedFileSnapshot {
+            directory: self.directory,
+            published: &self.published,
+            candidate: &self.candidate,
+        })
     }
     /// Preflight authority before opening a file. Oversized, nonregular,
     /// corrupt and symlink records never become successful content.

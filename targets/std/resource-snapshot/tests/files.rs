@@ -53,6 +53,24 @@ fn publishes_and_reopens_an_exact_generation_under_new_boot_authority_without_pl
     assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
 }
 #[test]
+fn staged_generation_stays_private_until_publication() {
+    let root = Root::prepare();
+    let directory = root.directory();
+    let (write, reference) = fixture::placement("boot/staging", true, 2);
+    let (read, _) = fixture::placement("boot/reading", false, 2);
+    let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
+
+    let staged = writer.stage(authority(&write), b"[]").unwrap();
+    assert!(matches!(reader.read(authority(&read)), Err(E::Missing)));
+    assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
+
+    staged.publish().unwrap();
+    assert_eq!(reader.read(authority(&read)).unwrap(), b"[]");
+    assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
+}
+
+#[test]
 fn wrong_authority_and_extent_refuse_before_filesystem_work_and_preserve_preparation() {
     let root = Root::prepare();
     let directory = root.directory();
