@@ -432,7 +432,7 @@ fn run(recording: bool, installed_route: bool) {
             RecordingRecovery::Retired
         ));
         drop(residence);
-        recovery::verify_after_process_restart(&producer.root, &reference);
+        recovery::verify_after_process_restart(&producer.root, &reference, &advertisement.boot_id);
         std::fs::remove_dir_all(root).unwrap();
         return;
     }

@@ -1,7 +1,11 @@
 //! A fresh process reads exactly the producer retirement retained by the Owner-route fixture.
 use super::*;
 
-pub(super) fn verify_after_process_restart(state: &Path, reference: &BoundedResourceRef) {
+pub(super) fn verify_after_process_restart(
+    state: &Path,
+    reference: &BoundedResourceRef,
+    previous_boot: &BootId,
+) {
     std::fs::write(
         state.join("fixture-recovery-reference.bin"),
         reference.encode().unwrap(),
@@ -13,6 +17,7 @@ pub(super) fn verify_after_process_restart(state: &Path, reference: &BoundedReso
             "fresh_producer_process_recovers_exact_retired_reference",
         ])
         .env("CONDUIT_RECORDING_RECOVERY_STATE", state)
+        .env("CONDUIT_RECORDING_PREVIOUS_BOOT", previous_boot.as_str())
         .status()
         .unwrap();
     assert!(status.success());
@@ -31,13 +36,13 @@ fn fresh_producer_process_recovers_exact_retired_reference() {
         crate::durable_host::read_installation(&state.join("installation.json")).unwrap();
     let credential =
         crate::durable_host::membership::load_joined_credential(&state, &installation).unwrap();
-    let boot: BootId = "boot/recording-recovery-child".into();
-    assert_ne!(credential.boot_id, boot);
+    let previous = std::env::var("CONDUIT_RECORDING_PREVIOUS_BOOT").unwrap();
+    assert_ne!(credential.boot_id.as_str(), previous);
     let plan: PlanId = "plan/recording-recovery-child".into();
     let play: ActivePlayId = "play/recording-recovery-child".into();
     let context = || RecordingContext {
         host: &credential.host_id,
-        boot: &boot,
+        boot: &credential.boot_id,
         plan: &plan,
         play: &play,
     };
