@@ -1321,6 +1321,12 @@ authored appliance kernel. It checks the original Plan and Play, each sequence
 and Boot time, and the distinct sample dispositions without allocating during
 Play. Geometry refusal produces no sealed generation.
 
+The shared series proof composes two independently configured producer
+histories with overlapping sequences and different Boot clocks. It checks
+that a foreign generation refuses without consuming a slot, each series
+retains its own failure and gap, and unit changes preserve source quantities
+and time coordinates.
+
 The remaining production qualification starts with the installed sampler's
 admitted capture and Boot clock, binds that producer to the planned member
 Cord, and follows the retained recording into ordinary browser and native
