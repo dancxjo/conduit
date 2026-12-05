@@ -38,6 +38,13 @@ impl InstalledRemoteFragment {
         &mut self,
         endpoint: RemoteEndpointId,
     ) -> Result<Option<conduit_kernel::RemoteTerminalDisposition>, String> {
+        use conduit_kernel::{KernelEventKind, SignQuery};
+        if self
+            .kernel_signs()
+            .contains_kind(KernelEventKind::RunCancelled)
+        {
+            return Err("cancelled member fragment has no normal input terminal".into());
+        }
         let cord = self.endpoint_cord(endpoint, RemoteCordDirection::Egress)?;
         self.scheduler
             .remote_egress_terminal_disposition(endpoint, cord)

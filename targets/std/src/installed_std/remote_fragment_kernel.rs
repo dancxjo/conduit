@@ -67,6 +67,7 @@ mod microphone;
 mod output_storage;
 mod runtime_storage;
 mod scheduler_storage;
+mod timer;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -92,6 +93,7 @@ pub struct InstalledRemoteFragment {
     vision_tracker: Option<crate::vision_tracker::LocalVisionTracker>,
     provider_play_id: Option<conduit_core::ActivePlayId>,
     vision_call_identity: Option<vision::VisionCallIdentity>,
+    deadlines: timer::MemberDeadlines,
     pending_body_context: Option<HostCallRequest>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
@@ -216,6 +218,7 @@ impl InstalledRemoteFragment {
             worker_text_basis,
             provider_play_id,
             vision_call_identity,
+            deadlines: timer::MemberDeadlines::new(),
             pending_body_context: None,
             delivered_body_context: None,
             data_text_hosts,
@@ -228,19 +231,6 @@ impl InstalledRemoteFragment {
     pub fn sessions_mut(&mut self) -> &mut RemoteCordSessions {
         &mut self.sessions
     }
-    pub fn next_host_request(&mut self) -> Option<HostCallRequest> {
-        self.scheduler.next_host_request()
-    }
-    pub fn complete_host_call(
-        &mut self,
-        request: HostCallRequest,
-        outcome: HostCallOutcome,
-    ) -> Result<(), String> {
-        self.scheduler
-            .complete_host_call(request.node, request.request, outcome)
-            .map_err(|error| format!("complete remote std host-call: {error:?}"))
-    }
-
     pub fn complete_portable_host_call(
         &mut self,
         request: HostCallRequest,
@@ -661,7 +651,9 @@ impl InstalledRemoteFragment {
         self.text_output_buffer.clear();
         self.scheduler
             .cancel()
-            .map_err(|error| format!("cancel remote std fragment: {error:?}"))
+            .map_err(|error| format!("cancel remote std fragment: {error:?}"))?;
+        self.deadlines.clear();
+        Ok(())
     }
 
     /// Records an exact admitted Line failure before cancelling kernel work.

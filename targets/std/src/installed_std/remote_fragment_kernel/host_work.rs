@@ -1,7 +1,7 @@
 //! Owned compatibility descriptions and borrowed views of admitted Host work.
 use super::InstalledRemoteFragment;
 use conduit_core::HostCallContractId;
-use conduit_kernel::scheduler::HostCallRequest;
+use conduit_kernel::{scheduler::HostCallRequest, HostCallOutcome};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteHostWork {
@@ -22,6 +22,19 @@ pub struct RemoteHostWorkRef<'a> {
 }
 
 impl InstalledRemoteFragment {
+    pub fn next_host_request(&mut self) -> Option<HostCallRequest> {
+        self.scheduler.next_host_request()
+    }
+    pub fn complete_host_call(
+        &mut self,
+        request: HostCallRequest,
+        outcome: HostCallOutcome,
+    ) -> Result<(), String> {
+        self.scheduler
+            .complete_host_call(request.node, request.request, outcome)
+            .map_err(|error| format!("complete remote std host-call: {error:?}"))
+    }
+
     pub fn host_request_view(
         &self,
         request: HostCallRequest,

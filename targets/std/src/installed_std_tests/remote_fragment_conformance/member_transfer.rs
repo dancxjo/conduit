@@ -2,7 +2,7 @@
 use super::FixedClock;
 use crate::{
     remote_cord_sessions::{CommittedTcpMemberCord, MemberCordEvent},
-    CommittedMemberFragments,
+    CommittedMemberFragments, TimerAdapter,
 };
 use conduit_core::MonotonicInstant;
 use conduit_kernel::{
@@ -12,30 +12,48 @@ use conduit_kernel::{
 
 const DEADLINE_MILLIS: u32 = 2_000;
 
+struct MemberTimer {
+    basis: FixedClock,
+    millis: u64,
+}
+
+impl TimerAdapter for MemberTimer {
+    fn wait(&mut self, _: std::time::Duration) {
+        panic!("member deadline polling must never sleep");
+    }
+
+    fn monotonic_now_ms(&mut self) -> Option<u64> {
+        self.basis.0.ticks().checked_add(self.millis)
+    }
+
+    fn monotonic_ticks_on(&mut self, basis: &conduit_core::MonotonicClockIdentity) -> Option<u64> {
+        self.basis
+            .monotonic_ticks_on(basis)?
+            .checked_add(self.millis)
+    }
+}
+
 pub(super) fn check_committed_tick(
     (source, source_cord): (&mut CommittedMemberFragments, &mut CommittedTcpMemberCord),
     (sink, sink_cord): (&mut CommittedMemberFragments, &mut CommittedTcpMemberCord),
     samples: &[MonotonicInstant; 2],
 ) {
-    let mut source_clock = FixedClock(samples[0].clone());
+    let mut source_clock = MemberTimer {
+        basis: FixedClock(samples[0].clone()),
+        millis: 0,
+    };
     let mut offered = false;
     for _ in 0..16 {
         if let Some(request) = source[0].next_host_request() {
-            let view = source[0].host_request_view(request).unwrap();
-            assert_eq!(
-                view.contract_id,
-                &conduit_core::wait_host_call_requirement().contract_id
-            );
-            source[0]
-                .complete_host_call(
-                    request,
-                    HostCallOutcome {
-                        disposition: HostCallDisposition::Completed,
-                        output: None,
-                        failure: None,
-                    },
-                )
-                .unwrap();
+            assert!(source[0]
+                .arm_member_deadline(request, &mut source_clock)
+                .unwrap());
+            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
+            source_clock.millis += 6;
+            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
+            source_clock.millis += 1;
+            assert!(source[0].poll_member_deadline(&mut source_clock).unwrap());
+            assert!(!source[0].poll_member_deadline(&mut source_clock).unwrap());
         }
         source[0].step_with_body_time(&mut source_clock).unwrap();
         if source_cord.send_next(source).unwrap() {
@@ -44,6 +62,7 @@ pub(super) fn check_committed_tick(
         }
     }
     assert!(offered);
+    assert_eq!(source_clock.millis, 7);
     assert!(!source_cord.advance_input_terminal(source).unwrap());
     assert!(!source_cord.send_next(source).unwrap());
     assert_eq!(
