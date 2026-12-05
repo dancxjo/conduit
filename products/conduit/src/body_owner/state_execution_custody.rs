@@ -347,15 +347,7 @@ pub(super) fn history(root: &Path, host: &str, body: &str) -> Result<Value, Stri
     // Legacy latest remains available without pretending an archive was committed.
     let mut values = Vec::with_capacity(prepared.index.history.len());
     for hash in &prepared.index.history {
-        if let Some(value) = prepared
-            .additions
-            .iter()
-            .find(|r| bytes(r).is_ok_and(|b| digest(&b) == *hash))
-        {
-            values.push(value.receipt.clone());
-        } else {
-            values.push(read_record(root, hash, host, body)?.receipt);
-        }
+        values.push(live_receipt(root, &prepared, hash)?);
     }
     Ok(
         serde_json::json!({"schema":"conduit.body/execution-history@1", "coverage":"this-installed-owner-root", "historical_only":true, "custodian_host_id":host,
@@ -364,6 +356,42 @@ pub(super) fn history(root: &Path, host: &str, body: &str) -> Result<Value, Stri
         "archive_records_committed":prepared.additions.is_empty(), "retired_archives":prepared.index.archives, "receipt_digests":prepared.index.history, "receipts":values}),
     )
 }
+fn live_receipt(root: &Path, prepared: &Prepared, hash: &str) -> Result<Value, String> {
+    if let Some(entry) = prepared
+        .additions
+        .iter()
+        .find(|entry| bytes(entry).is_ok_and(|encoded| digest(&encoded) == hash))
+    {
+        return Ok(entry.receipt.clone());
+    }
+    let index = &prepared.index;
+    Ok(read_record(root, hash, &index.host_id, &index.body_id)?.receipt)
+}
+
+/// Find a unique historical receipt under the same retained custody, including
+/// any selected archives. Work retains at most one decoded archive at a time.
+#[cfg(target_os = "linux")]
+pub(super) fn find_receipt(
+    root: &Path,
+    host: &str,
+    body: &str,
+    matches: impl Fn(&Value) -> bool,
+) -> Result<Option<Value>, String> {
+    let prepared = prepare(root, host, body, None)?;
+    let mut found = None;
+    let mut visit = |receipt| {
+        if matches(&receipt) && found.replace(receipt).is_some() {
+            return Err("multiple execution receipts match the retained attempt".into());
+        }
+        Ok(())
+    };
+    transfer::visit_retired(root, &prepared.index, &mut visit)?;
+    for hash in &prepared.index.history {
+        visit(live_receipt(root, &prepared, hash)?)?;
+    }
+    Ok(found)
+}
+
 pub(super) fn require_capacity(
     root: &Path,
     host: &str,

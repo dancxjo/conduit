@@ -33,21 +33,12 @@ impl Owner {
             return Err("invalid recording recovery signature length".into());
         }
         self.ensure_execution_retained(root)?;
-        let history = super::super::super::state::execution_history(root)?;
-        let receipts = history["receipts"]
-            .as_array()
-            .ok_or("execution history receipts absent")?;
         let signed_attempt = serde_json::json!(producer_signature);
-        let mut matching = receipts
-            .iter()
-            .rev()
-            .filter_map(|receipt| receipt.get("recording_acceptance"))
-            .filter(|value| value["producer_signature"] == signed_attempt);
-        let retained: RetainedRecordingAcceptance = if let Some(value) = matching.next() {
-            if matching.next().is_some() {
-                return Err("multiple retained acceptances for the original signed attempt".into());
-            }
-            serde_json::from_value(value.clone())
+        let matching = super::super::super::state::find_execution_receipt(root, |receipt| {
+            receipt["recording_acceptance"]["producer_signature"] == signed_attempt
+        })?;
+        let retained: RetainedRecordingAcceptance = if let Some(mut receipt) = matching {
+            serde_json::from_value(receipt["recording_acceptance"].take())
         } else {
             // Read the earlier dedicated receipt format for existing roots.
             let legacy = root.join("body/recording-acceptance.json");

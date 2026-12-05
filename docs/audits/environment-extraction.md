@@ -1275,7 +1275,10 @@ retirement write, reopens the byte-identical pending generation in a new
 process, and retries the same journaled receipt with unchanged Owner execution
 history. `--conduit-bin` exercises the release CLI for configuration and
 explicit member return. A separate process confirms the original generation
-retired and refuses a different reference.
+retired and refuses a different reference. Receipt replay resolves the
+original signed attempt across the current execution index and its selected,
+verified archives. Corrupt archive data or an ambiguous match refuses
+recovery before another Recorder Play can start.
 
 After pinned-TLS publication and retirement, the proof reopens that exact
 Recorder file through the ordinary selected History Source on a fresh Boot

@@ -377,6 +377,19 @@ pub(super) fn execution_history(root: &Path) -> Result<serde_json::Value, String
     };
     execution_custody::history(root, &installation.host_id, &binding.body_id)
 }
+#[cfg(target_os = "linux")]
+pub(super) fn find_execution_receipt(
+    root: &Path,
+    matches: impl Fn(&serde_json::Value) -> bool,
+) -> Result<Option<serde_json::Value>, String> {
+    recover(root)?;
+    let installation = read_installation(&root.join("installation.json"))?;
+    let binding = installation
+        .body_state
+        .as_ref()
+        .ok_or("execution custody requires a retained Body")?;
+    execution_custody::find_receipt(root, &installation.host_id, &binding.body_id, matches)
+}
 pub(super) fn require_execution_capacity(root: &Path) -> Result<(), String> {
     require_execution_capacity_for(root, 1)
 }
