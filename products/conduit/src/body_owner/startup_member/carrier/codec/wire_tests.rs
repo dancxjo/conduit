@@ -83,7 +83,7 @@ fn fixed_commit_wire_preserves_retained_scope_and_refuses_missing_fields() {
 }
 
 #[test]
-fn fixed_fragment_commit_wire_retains_the_entire_preparation_receipt() {
+fn fragment_readiness_and_commit_wire_retain_the_entire_preparation_receipt() {
     let (host, session, delegated, receiver) =
         crate::durable_host_control::startup_member::prepared_wire_custody();
     let receipt = MemberFragmentPreparationReceipt {
@@ -103,6 +103,33 @@ fn fixed_fragment_commit_wire_retains_the_entire_preparation_receipt() {
         .unwrap()
         .into_shared();
     let session_id = receiver.wire_session_id();
+    let ready_length = encode_retained_command(
+        &workspace,
+        &super::super::fragments::FragmentCommand::ConfirmCords {
+            session_id,
+            receipt: &receipt,
+        },
+    )
+    .unwrap();
+    let bytes = workspace.lock().unwrap().write_buffer()[..ready_length].to_vec();
+    let reply = crate::host_rendezvous::wire_fixture_exchange(&bytes, |command| match command {
+        Command::ConfirmFragmentCords {
+            session_id: actual,
+            receipt: decoded,
+        } => {
+            assert_eq!(actual, session_id);
+            assert_eq!(*decoded, receipt);
+            Ok(Reply::FragmentCordsReady { receipt: decoded })
+        }
+        _ => panic!("expected fragment Cord confirmation"),
+    })
+    .unwrap();
+    crate::durable_host_control::startup_member::preflight::reply(&reply).unwrap();
+    let result: Response = serde_json::from_slice(&reply).unwrap();
+    assert!(
+        matches!(result.reply, Reply::FragmentCordsReady { receipt: actual } if *actual == receipt)
+    );
+
     let retained = session.evidence();
     let length =
         Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained).unwrap();
