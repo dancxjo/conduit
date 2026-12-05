@@ -174,25 +174,14 @@ pub(in crate::durable_host) fn publish_pending(
     let installation = super::super::read_installation(&state.join("installation.json"))?;
     let credential = load_joined_credential(state, &installation)?;
     let owner = selected_owner_pin(state)?;
+    let timeout = super::return_client::validate_member_encounter(&credential, actual, encounter)?;
     let candidate = &encounter.candidate;
-    let remaining = candidate
-        .expires_at_millis
-        .saturating_sub(current_time_millis()?);
-    if remaining == 0
-        || !(1..=30_000).contains(&candidate.attempt_timeout_millis)
-        || candidate.line_family != conduit_body::RendezvousLineFamily::AuthenticatedTlsStream
-        || encounter.body_id != credential.body_id
-        || encounter.part_id != credential.part_id
-        || encounter.host_id != credential.host_id
-        || actual.host_id != credential.host_id
-        || actual.boot_id != credential.boot_id
+    if actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
-        || !pending
-            .matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
+        || !pending.matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
     {
         return Err("recording requires the selected current producer and carrier".into());
     }
-    let timeout = Duration::from_millis(remaining.min(u64::from(candidate.attempt_timeout_millis)));
     let residence = RecordingResidence::open(state)?;
     let retained_attempt = if context.boot == &actual.boot_id {
         if let Some(previous) = previous_retirement {
