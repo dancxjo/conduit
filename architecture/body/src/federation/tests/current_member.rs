@@ -230,3 +230,6 @@ fn scoped_session_rechecks_exact_part_and_body_before_effect_authority() {
 
 #[path = "current_member/challenge_slot.rs"]
 mod challenge_slot;
+
+#[path = "current_member/member_payload.rs"]
+mod member_payload;
