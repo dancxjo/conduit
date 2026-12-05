@@ -286,7 +286,7 @@ impl DurableHostRuntime {
             use crate::durable_host::owner::StartupSelection;
             *running = Some(match selection {
                 StartupSelection::Single(selection) => OwnedRunWorker::General(
-                    owner.start_member_service_run(root, maximum_millis, selection)?,
+                    owner.start_member_service_run(root, maximum_millis, *selection)?,
                 ),
                 StartupSelection::Cohort(selection) => OwnedRunWorker::Cohort(Box::new(
                     owner.start_cohort_service_run(root, maximum_millis, selection)?,
