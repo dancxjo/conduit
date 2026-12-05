@@ -105,7 +105,15 @@ fn export_one_committed_sampler_generation() {
         std::env::var_os("CONDUIT_SAMPLER_PROOF_OUTPUT").expect("sampler evidence path"),
     );
     assert!(output.is_absolute());
-    run(0, TestProfile::Export(output));
+    let scenario = match std::env::var("CONDUIT_SAMPLER_PROOF_CAPTURE")
+        .unwrap()
+        .as_str()
+    {
+        "available" => 0,
+        "timeout" => 2,
+        _ => panic!("unsupported installed Recorder proof capture"),
+    };
+    run(scenario, TestProfile::Export(output));
 }
 
 enum TestProfile {

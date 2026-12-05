@@ -48,6 +48,7 @@ pub(super) fn sampler_generation(
     root: &Path,
     host: &HostId,
     boot: &BootId,
+    available: bool,
 ) -> Option<SamplerProof> {
     let program = std::env::var_os("CONDUIT_RECORDING_SAMPLER_PROBE")?;
     let output = root.join("sampler-proof.json");
@@ -59,6 +60,10 @@ pub(super) fn sampler_generation(
         ])
         .env("CONDUIT_SAMPLER_PROOF_HOST", host.as_str())
         .env("CONDUIT_SAMPLER_PROOF_BOOT", boot.as_str())
+        .env(
+            "CONDUIT_SAMPLER_PROOF_CAPTURE",
+            if available { "available" } else { "timeout" },
+        )
         .env("CONDUIT_SAMPLER_PROOF_OUTPUT", &output)
         .output()
         .unwrap();

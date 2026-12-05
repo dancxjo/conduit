@@ -176,11 +176,14 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     let advertisement = producer.receipt.host_advertisement.clone();
     let producer_host = advertisement.host_id.clone();
     let producer_boot = advertisement.boot_id.clone();
-    let sampler = if matches!(installed_route, Some(InstalledRoute::Publish)) {
-        recovery::sampler_generation(&root, &producer_host, &producer_boot)
-    } else {
-        None
-    };
+    let sampler = installed_route.as_ref().and_then(|route| {
+        recovery::sampler_generation(
+            &root,
+            &producer_host,
+            &producer_boot,
+            matches!(route, InstalledRoute::Publish),
+        )
+    });
     let plan = sampler
         .as_ref()
         .map_or_else(|| "plan/fixture-producer".into(), |s| s.plan_id.clone());
@@ -214,6 +217,14 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
         },
     };
     let pending = if let Some(sampler) = sampler {
+        if !matches!(installed_route, Some(InstalledRoute::Publish)) {
+            let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
+            reader.read(&sampler.sealed).unwrap();
+            let sample = reader.sample(0).unwrap();
+            assert_eq!(sample.disposition, RecordingDisposition::CaptureTimeout);
+            assert_eq!(sample.sampled_at_boot_ms, recovery::CAPTURED_AT_BOOT_MS);
+            assert!(sample.observation.is_none());
+        }
         conduit_dht11_observation::recording::PendingRecordingSnapshot::recover(
             context(),
             &contract,

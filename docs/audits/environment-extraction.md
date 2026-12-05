@@ -1268,7 +1268,9 @@ signing, and the Owner retains its issued challenge before returning it.
 For first publication, the proof runs the authored sampler under the exact
 producer Host and Boot with a simulated pulse provider. The checked kernel
 commits the observation, and the producer seals it under that Plan and Play
-before the installed route sends it over pinned TLS. The recovery cases cover
+before the installed route sends it over pinned TLS. The recovery cases
+start with a kernel-committed capture timeout under the same exact producer
+selection. They preserve its Boot time and unavailable disposition through
 a signed payload that never reached the Owner and a Recorder effect that
 committed before the Owner journal. A fresh Recorder Play can reconcile the exact retained
 snapshot under its current admitted storage binding. The Owner signs and
