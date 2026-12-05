@@ -14,7 +14,7 @@ const MAXIMUM_SELECTION_BYTES: u64 = 512 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum StartupSelection {
-    Single(StartupMemberSelection),
+    Single(Box<StartupMemberSelection>),
     Cohort(CohortSelection),
 }
 
