@@ -11,6 +11,7 @@ depends on semantic, application, target, or proof packages.
 |---|---|---|
 | `lib.rs` | universal architecture | Exact identity types and the generic plot/host/boot/plan/play/line/sign records shared by the architecture. It is the crate facade, not a domain attic. |
 | `plan_verification.rs` | universal architecture | Existing sealed Plan and fragment verification with a bounded local preparation scratch descriptor; no selection or execution authority. |
+| `active_play_identity.rs` | universal architecture | Canonical Active Play binding and verification from exact Host, Boot, Plan and sequence identity. |
 | `sign_identity.rs` | universal architecture | Streaming canonical Sign identity transcript, preserving existing identity bytes without a retained encoding buffer. |
 | `base_registry.rs` | universal architecture | Bounded thin-host truth for exact base provider identity, generation, lifecycle, enforcement class, and ordinary capability/resource offer aggregation; no planning, authority issuance, or effects. |
 | `base_capability.rs` | universal architecture | Opaque issuer-private base capability possession, exact per-play scope narrowing, finite operation leases, revocation, and non-secret lifecycle inspection. |
