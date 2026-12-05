@@ -245,6 +245,7 @@ fn initial_body_bundle_is_selected_by_the_shared_inventory() {
         ),
         ("stem", "stem/main"),
         ("resident-ambient-wallpaper", "resident-ambient-wallpaper"),
+        ("ambient-home", "ambient-resident"),
     ];
     assert_eq!(plots.len(), expected.len());
     for (plot, (slug, entry)) in plots.iter().zip(expected) {
@@ -450,6 +451,25 @@ fn workspace_catalog_preserves_memory_lantern_semantic_editor_requirement() {
         .unwrap()
         .iter()
         .all(|plot| plot["slug"] != "quantity-projection"));
+    let home = catalog["plots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|plot| plot["slug"] == "ambient-home")
+        .unwrap();
+    assert_eq!(home["entry"], "ambient-resident");
+    assert_eq!(
+        home["source"],
+        fs::read_to_string(root.join("plots/ambient-home/main.conduit")).unwrap()
+    );
+    assert_eq!(
+        home["required_kinds"],
+        serde_json::json!([
+            conduit_semantic_catalog::AMBIENT_HOME_OBSERVE_KIND,
+            conduit_semantic_catalog::AMBIENT_HOME_FACE_KIND,
+            "time/every"
+        ])
+    );
     let memory = catalog["plots"]
         .as_array()
         .unwrap()

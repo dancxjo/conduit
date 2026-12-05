@@ -49,7 +49,14 @@ use protocol::{
 };
 use std::collections::BTreeMap;
 
+#[cfg(feature = "creche-surface")]
+mod home_publication;
+mod home_publication_sample;
+
 struct TourSession {
+    home_sample: Option<Box<home_publication_sample::HomeSample>>,
+    #[cfg(feature = "creche-surface")]
+    home_publication: Option<Box<home_publication::HomePublication>>,
     thermostat_face: Option<Box<thermostat_face::ThermostatFace>>,
     #[cfg(feature = "creche-surface")]
     body_face_publication: Option<Box<body_face_publication::BodyFaceContext>>,
@@ -245,6 +252,9 @@ impl TourSession {
             play_sequence,
         );
         let mut session = Self {
+            home_sample: None,
+            #[cfg(feature = "creche-surface")]
+            home_publication: None,
             _resource_admissions: None,
             cancellation: None,
             scheduler,
@@ -300,12 +310,20 @@ impl TourSession {
         // uncertainty must not yield a successful parent terminal receipt.
         #[cfg(feature = "creche-surface")]
         let companion = self.retire_body_face();
+        #[cfg(feature = "creche-surface")]
+        let home = self
+            .home_publication
+            .as_mut()
+            .map(|context| context.retire())
+            .transpose();
         let parent = self
             .scheduler
             .cancel()
             .map_err(|error| format!("{error:?}"));
         #[cfg(feature = "creche-surface")]
         companion?;
+        #[cfg(feature = "creche-surface")]
+        home?;
         parent?;
         let sign = bind_sign(
             &self.host_id,

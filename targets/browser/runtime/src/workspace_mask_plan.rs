@@ -82,6 +82,27 @@ mod installed_offer_tests {
     use conduit_core::{BootId, HostId};
 
     #[test]
+    fn the_existing_graphical_routes_share_one_mask_capability_instance() {
+        let host = crate::installed_browser::membership_advertisement(
+            "host/browser-mask".into(),
+            "boot/browser-mask".into(),
+        );
+        let initial = planned_mask(&host, MASK_SOURCE, "browser-graphical").unwrap();
+        let alternate =
+            planned_mask(&host, ALTERNATE_MASK_SOURCE, "browser-graphical-alternate").unwrap();
+        let first = &initial.plan.fragments[0].placements[0];
+        let second = &alternate.plan.fragments[0].placements[0];
+        assert_ne!(first.placement_id, second.placement_id);
+        assert_eq!(first.capability_id, second.capability_id);
+        let offer = host
+            .capabilities
+            .iter()
+            .find(|offer| offer.capability_id == first.capability_id)
+            .unwrap();
+        assert_eq!(offer.limits.max_active_instances, 1);
+    }
+
+    #[test]
     fn dom_mask_plan_requires_the_current_advertised_back_and_face_resource() {
         let host = crate::installed_browser::membership_advertisement(
             HostId::from("host/browser-mask"),

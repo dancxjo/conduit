@@ -346,6 +346,7 @@ pub(super) fn reviewed_browser_host_with_inventory(
     catalogs: &mut super::catalog_preparation::CatalogPreparation,
 ) -> Result<conduit_core::HostAdvertisement, String> {
     let mut host = crate::installed_browser::advertisement(host, boot);
+    crate::membership_abi::ambient_home::apply_selection(&mut host, true);
     for entry in inventory {
         let (startup, base_profile) = catalogs.get(entry.face)?;
         // Selectors are specific to this checked document, not retained in the

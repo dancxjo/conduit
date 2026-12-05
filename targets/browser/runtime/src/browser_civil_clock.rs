@@ -1,5 +1,6 @@
 //! Bounded browser civil clock replies.
 
+pub(crate) mod home_observation;
 pub(crate) mod observation;
 
 use conduit_core::{LocalDate, LocalDateTime, LocalTime, TemporalScale, UtcOffsetSeconds};

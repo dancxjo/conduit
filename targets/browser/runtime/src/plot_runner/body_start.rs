@@ -126,6 +126,7 @@ pub(super) fn prepare(
         request.local_host_id.clone(),
         request.local_boot_id.clone(),
     );
+    crate::membership_abi::ambient_home::apply_selection(&mut host, true);
     if request.observations.len() > host.resources.len() {
         return Err("Body resource observations exceed the installed resource bound".into());
     }
@@ -367,7 +368,18 @@ pub(super) fn prepare(
         &request.source,
         request.owner_face_revision.as_deref(),
     )?;
+    let home_sample = super::home_publication_sample::HomeSample::prepare(&fragments)?;
+    #[cfg(feature = "creche-surface")]
+    let home_publication = super::home_publication::HomePublication::prepare(
+        &request.plan,
+        &wake_at_start,
+        started_evidence.as_ref(),
+        home_sample.as_deref(),
+    )?;
     let mut session = TourSession {
+        home_sample,
+        #[cfg(feature = "creche-surface")]
+        home_publication,
         _resource_admissions: Some(resources),
         cancellation: None,
         scheduler,

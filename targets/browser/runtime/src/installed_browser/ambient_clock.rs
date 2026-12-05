@@ -3,7 +3,9 @@ use super::{
     factory::{validate_placement, BrowserInstallation},
     BrowserBack,
 };
-use crate::browser_civil_clock::{observation::PreparedObservation, *};
+use crate::browser_civil_clock::{
+    home_observation::PreparedHomeObservation, observation::PreparedObservation, *,
+};
 use conduit_core::{
     kind_id, resource_requirement, ArtifactId, Back, BackOfferBuilder, CapabilityId,
     CapabilityOffer, ConfigurationValue, ExecutionProfileId, HostCallContractId,
@@ -53,7 +55,13 @@ fn offer() -> CapabilityOffer {
 
 fn prepare(placement: &PlannedGear, values: &mut HostedValueStore) -> Result<BrowserBack, String> {
     validate_placement(placement, &offer())?;
-    let timezone = placement
+    let observation = PreparedObservation::prepare(planned_timezone(placement)?)?;
+    ClockBack::prepare(observation, values, PREPARED_BYTES as usize)
+        .map(BrowserBack::installed_step)
+}
+
+fn planned_timezone(placement: &PlannedGear) -> Result<String, String> {
+    placement
         .configuration
         .iter()
         .find_map(|entry| match (entry.key.as_str(), &entry.value) {
@@ -62,32 +70,82 @@ fn prepare(placement: &PlannedGear, values: &mut HostedValueStore) -> Result<Bro
             }
             _ => None,
         })
-        .ok_or("missing planned clock timezone")?;
-    let observation = PreparedObservation::prepare(timezone)?;
-    if observation.prepared_heap_bytes() + core::mem::size_of::<ClockBack>()
-        > PREPARED_BYTES as usize
-    {
-        return Err("clock observation preparation exceeded admitted storage".into());
-    }
-    let empty = values
-        .store(&[])
-        .map_err(|error| format!("prepare clock request: {error:?}"))?;
-    Ok(BrowserBack::installed_step(ClockBack {
-        observation,
-        empty,
-        sequence: 0,
-        pending: false,
-    }))
+        .ok_or_else(|| "missing planned clock timezone".into())
 }
 
-struct ClockBack {
-    observation: PreparedObservation,
+pub(super) fn prepare_home(
+    placement: &PlannedGear,
+    values: &mut HostedValueStore,
+    wallpaper: &[u8],
+    admitted_bytes: usize,
+) -> Result<BrowserBack, String> {
+    let observation =
+        crate::browser_civil_clock::home_observation::PreparedHomeObservation::prepare(
+            planned_timezone(placement)?,
+            wallpaper,
+        )?;
+    ClockBack::prepare(observation, values, admitted_bytes).map(BrowserBack::installed_step)
+}
+
+trait ClockObservation {
+    fn prepared_heap_bytes(&self) -> usize;
+    fn compose(&mut self, reply: CivilClockReply<'_>) -> Result<&[u8], String>;
+    fn encoded(&self) -> &[u8];
+}
+
+impl ClockObservation for PreparedObservation {
+    fn prepared_heap_bytes(&self) -> usize {
+        self.prepared_heap_bytes()
+    }
+    fn compose(&mut self, reply: CivilClockReply<'_>) -> Result<&[u8], String> {
+        self.compose(reply)
+    }
+    fn encoded(&self) -> &[u8] {
+        self.encoded()
+    }
+}
+
+impl ClockObservation for PreparedHomeObservation {
+    fn prepared_heap_bytes(&self) -> usize {
+        self.prepared_heap_bytes()
+    }
+    fn compose(&mut self, reply: CivilClockReply<'_>) -> Result<&[u8], String> {
+        self.compose(reply)
+    }
+    fn encoded(&self) -> &[u8] {
+        self.encoded()
+    }
+}
+
+struct ClockBack<Observation> {
+    observation: Observation,
     empty: ValueRef,
     sequence: u32,
     pending: bool,
 }
 
-impl<const PORTS: usize> StepBack<PORTS> for ClockBack {
+impl<Observation: ClockObservation> ClockBack<Observation> {
+    fn prepare(
+        observation: Observation,
+        values: &mut HostedValueStore,
+        admitted_bytes: usize,
+    ) -> Result<Self, String> {
+        if observation.prepared_heap_bytes() + core::mem::size_of::<Self>() > admitted_bytes {
+            return Err("clock observation preparation exceeded admitted storage".into());
+        }
+        let empty = values
+            .store(&[])
+            .map_err(|error| format!("prepare clock request: {error:?}"))?;
+        Ok(Self {
+            observation,
+            empty,
+            sequence: 0,
+            pending: false,
+        })
+    }
+}
+
+impl<Observation: ClockObservation, const PORTS: usize> StepBack<PORTS> for ClockBack<Observation> {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         let request = RequestId(self.sequence);
         if let Some((completed, outcome)) = io.host_completion() {
@@ -109,10 +167,14 @@ impl<const PORTS: usize> StepBack<PORTS> for ClockBack {
             let Ok(value) = self.observation.compose(reply) else {
                 return invalid();
             };
+            let byte_len = value.len() as u32;
+            if !io.output_ready_for(PortId(0), byte_len) {
+                return StepOutcome::Await;
+            }
             io.consume_host_completion()
                 .expect("observed clock completion");
-            io.send_prepared(PortId(0), value.len() as u32)
-                .expect("ready clock output");
+            io.send_prepared(PortId(0), byte_len)
+                .expect("exact ready clock output");
             self.pending = false;
             return StepOutcome::Progress;
         }
@@ -162,4 +224,30 @@ fn invalid() -> StepOutcome {
         code: FailureCode::InvalidLifecycle,
         detail: 223,
     })
+}
+
+#[cfg(test)]
+mod home_preparation_tests {
+    use super::*;
+
+    #[test]
+    fn composed_home_uses_clock_step_only_with_enough_prepared_backing() {
+        let prepare = || {
+            PreparedHomeObservation::prepare(
+                "America/Los_Angeles".into(),
+                br#"{"reason":"provider-unavailable"}"#,
+            )
+            .unwrap()
+        };
+        let mut values = HostedValueStore::new(1, 1, 1).unwrap();
+        let required = prepare().prepared_heap_bytes()
+            + core::mem::size_of::<ClockBack<PreparedHomeObservation>>();
+        assert!(ClockBack::prepare(prepare(), &mut values, required - 1).is_err());
+        let back = ClockBack::prepare(prepare(), &mut values, required).unwrap();
+        assert!(
+            <ClockBack<_> as StepBack<1>>::prepared_output(&back, PortId(0))
+                .unwrap()
+                .is_empty()
+        );
+    }
 }
