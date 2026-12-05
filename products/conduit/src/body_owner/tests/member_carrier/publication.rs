@@ -12,6 +12,9 @@ use conduit_dht11_observation::{
 use conduit_std_host::StdHostConfig;
 use std::path::Path;
 
+#[path = "publication/history.rs"]
+mod history;
+
 fn sources(
     root: &Path,
     reference: &BoundedResourceRef,
@@ -356,8 +359,9 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             receipts[0]["play"]["active_play_id"]
         );
         recovery::verify_after_process_restart(&producer.root, &reference, None);
-        crate::durable_host::selected_host_configuration::reopen_committed_recording(
-            &root.join("snapshots"),
+        history::prove_retained_face(
+            &root,
+            &credential.body_id,
             &reference,
             context(),
             StdHostConfig {

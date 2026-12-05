@@ -1282,7 +1282,12 @@ Recorder file through the ordinary selected History Source on a fresh Boot
 of the Recorder's Host. The initialized worker retains the original producer
 Host, Boot, Plan and Play from the checked recording. Selecting a different
 producer Boot refuses initialization. Both attempts preserve the Recorder's
-files byte for byte.
+files byte for byte. With explicit workset approval supplied by the test, the
+retained Body runs the History Source and publishes the original producer
+identity, sequence, Boot clock and typed quantities in its Face. The native
+CPU scene and authenticated browser CPU runtime consume the same Face. The
+browser returns its Show acknowledgement over the planned Line. This run
+has one producer and uses the browser runtime's native ABI.
 
 A separate software proof runs the checked sampler Plan through the kernel
 with a simulated pulse provider. It checks the admitted request identity,

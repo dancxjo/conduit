@@ -138,7 +138,7 @@ pub(crate) fn reopen_committed_recording(
     reference: &BoundedResourceRef,
     context: RecordingContext<'_>,
     current: StdHostConfig,
-) {
+) -> StdHost {
     let original = records(directory);
     let producer = [
         context.host.as_str(),
@@ -160,7 +160,6 @@ pub(crate) fn reopen_committed_recording(
             .unwrap()
             .idle_backing_is_reserved
     );
-    drop(host);
     let (checked, image) = equipment_for(
         directory,
         reference,
@@ -173,6 +172,7 @@ pub(crate) fn reopen_committed_recording(
     );
     assert!(open(selection(&checked, &image)).is_err());
     assert_eq!(records(directory), original);
+    host
 }
 
 fn initialize(selected: &Selection) -> Result<StdHost, String> {

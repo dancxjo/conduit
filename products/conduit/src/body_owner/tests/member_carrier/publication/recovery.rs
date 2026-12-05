@@ -1,7 +1,7 @@
 //! A fresh process reads exactly the producer retirement retained by the Owner-route fixture.
 use super::*;
 
-const CAPTURED_AT_BOOT_MS: u64 = 137;
+pub(super) const CAPTURED_AT_BOOT_MS: u64 = 137;
 
 pub(super) fn configure_recorder(root: &Path, host: &Path, source: &Path, producer: &Path) {
     if let Some(binary) = std::env::var_os("CONDUIT_RECORDING_PROOF_BIN") {
