@@ -6,7 +6,11 @@ use crate::durable_host_control::environment_history_fixture::{
 };
 use conduit_body::MembershipCredential;
 use conduit_core::HostAdvertisement;
-use std::{fs, time::Instant};
+use std::{
+    fs,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 pub(in crate::durable_host) fn recover_on_pinned_tls(
     owner: Owner,
@@ -64,6 +68,7 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
             let mut producer = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--ignored", "recording_recovery_producer_process"])
                 .env("CONDUIT_RECORDING_RECOVERY_PROCESS", &fixture)
+                .current_dir(producer_root)
                 .spawn()
                 .unwrap();
             let result = (|| {
@@ -109,11 +114,51 @@ fn recording_recovery_producer_process() {
         std::path::PathBuf::from(std::env::var_os("CONDUIT_RECORDING_RECOVERY_PROCESS").unwrap());
     let (actual, encounter): (HostAdvertisement, MemberEncounter) =
         serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
-    super::super::return_client::return_on_actual_host(
-        fixture.parent().unwrap(),
-        &actual,
-        &encounter,
-        true,
-    )
-    .unwrap();
+    // The producer test installation may be deep enough to exceed sun_path.
+    // Both producer endpoints use the same installed directory via its cwd.
+    let root = Path::new(".");
+    let descriptor = root.join("recovery-encounter.json");
+    fs::write(&descriptor, serde_json::to_vec(&encounter).unwrap()).unwrap();
+    crate::durable_host_control::ensure_secret(root).unwrap();
+    let host = conduit_std_host::StdHost::from_advertisement(actual).unwrap();
+    let runtime = crate::durable_host_control::DurableHostRuntime::new(
+        "fixture/recording-producer".into(),
+        "fixture/recording-producer".into(),
+        host,
+    );
+    let finished = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let service = scope.spawn(|| {
+            let stop = Instant::now() + Duration::from_secs(10);
+            crate::durable_host_control::serve_with_test_foreground(root, runtime, &mut |_| {
+                if finished.load(Ordering::Acquire) {
+                    return Err("producer recovery fixture completed".into());
+                }
+                if Instant::now() >= stop {
+                    return Err("producer recovery fixture outlived its deadline".into());
+                }
+                Ok(())
+            })
+        });
+        let endpoint = root.join("control.sock");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !endpoint.exists() && Instant::now() < deadline && !service.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !endpoint.exists() {
+            finished.store(true, Ordering::Release);
+            panic!(
+                "producer control socket did not start: {:?}",
+                service.join().unwrap()
+            );
+        }
+        let result =
+            super::super::return_client::return_installed_member(root, &descriptor, true, true);
+        finished.store(true, Ordering::Release);
+        assert_eq!(
+            service.join().unwrap().unwrap_err(),
+            "producer recovery fixture completed"
+        );
+        result.unwrap();
+    });
 }
