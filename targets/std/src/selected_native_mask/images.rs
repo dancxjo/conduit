@@ -1,9 +1,15 @@
 //! Explicitly owned immutable pixels; a key or received Face grants no access.
 use super::*;
+mod cache;
+mod read;
 use conduit_body::BodyId;
+pub(super) use read::{NativeMaskFrameImages, NativeMaskImageRead};
 use sha2::{Digest, Sha256};
 pub const NATIVE_MASK_IMAGE_PREPARATION_BYTES: usize = 12 * 1024 * 1024;
 pub const NATIVE_MASK_IMAGE_RETAINED_BYTES: usize = 10 * 1024 * 1024;
+// The operation owns one explicitly bounded capability and Cord. Every
+// variable identifier is capped at 512 bytes before the issuer clones it.
+const IMAGE_READ_OPERATION_BYTES: usize = 256 * 1024;
 pub struct NativeMaskImagePlane {
     pub original_sha256: [u8; 32],
     pub version_sha256: [u8; 32],
@@ -99,9 +105,9 @@ pub struct NativeMaskImageBackingReceipt {
     pub image_heap_charge: usize,
 }
 pub(super) struct NativeMaskImages {
-    _data: NativeMaskImageData,
-    _body: BodyId,
-    _reservation: BaseBackingReservation,
+    data: NativeMaskImageData,
+    body: BodyId,
+    reservation: BaseBackingReservation,
     receipt: NativeMaskImageBackingReceipt,
     _heap: ImageMemoryLease,
 }
@@ -148,6 +154,7 @@ impl NativeMaskImages {
             .checked_add(initial.body.retained_backing_bytes())
             .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
             .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Self>()))
+            .and_then(|bytes| bytes.checked_add(IMAGE_READ_OPERATION_BYTES))
             .ok_or("native images retained sum")?;
         if retained > initial.retained_bytes {
             return Err("native images exceed admitted retained data".into());
@@ -156,9 +163,9 @@ impl NativeMaskImages {
             .checked_add(actual_token)
             .ok_or("native image retained identity overflow")?;
         Ok(Self {
-            _data: data,
-            _body: initial.body,
-            _reservation: reservation,
+            data,
+            body: initial.body,
+            reservation,
             receipt: NativeMaskImageBackingReceipt {
                 retained_data_bytes: retained,
                 runtime_pool_bytes: initial.preparation_bytes + token_bytes,

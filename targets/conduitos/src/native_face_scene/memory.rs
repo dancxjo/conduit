@@ -56,6 +56,31 @@ fn string_capacity(bytes: usize, strings: usize) -> Result<usize> {
 }
 
 impl NativeFaceScene {
+    /// Memory for the built-in Picture Frame expression without a temperature
+    /// override. Both passes use the same flat document formatter and text census.
+    pub fn picture_frame_preparation_memory(
+        face: &Face,
+        width: u16,
+        height: u16,
+    ) -> Result<NativeSceneMemory> {
+        let mut scene = Self::default_preparation_memory(face, width, height)?;
+        // Date, time and weather Strings plus the immutable image key. Overlay
+        // text uses the graphics text ceiling, including the weather fallback.
+        let overlay = sum([
+            string_capacity(3 * conduit_face::MAX_GRAPHICS_TEXT_BYTES, 3)?,
+            2 * conduit_face::MAX_FACE_ID_BYTES,
+        ])?;
+        scene.retained_bytes = add(scene.retained_bytes, overlay)?;
+        // The second pass rebuilds the document while the original rows live.
+        // The built-in Look uses a bounded typed decoder and fixed token table.
+        scene.preparation_peak_bytes = sum([
+            mul(scene.preparation_peak_bytes, 2)?,
+            mul(conduit_face::MAX_LOOK_BYTES, 8)?,
+            overlay,
+        ])?;
+        Ok(scene)
+    }
+
     /// Allocation-free admission input for `prepare_with_input` at default100%
     /// Editorial metrics. No configured recipe/Look, graph, quantity-series,
     /// argument drafts or generated contract formatter is admitted by this receipt.

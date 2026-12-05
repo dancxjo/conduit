@@ -504,3 +504,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "native-compositor-core"))]
+pub use crate::native_surface_possession::ActiveNativeSurfacePossession;

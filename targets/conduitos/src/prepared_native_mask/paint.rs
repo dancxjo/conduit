@@ -66,7 +66,7 @@ impl PreparedNativeMask {
                                 crate::display::DisplayError::InvalidExtent,
                             )
                         })?;
-                        images.with_frame(scene.face(), &frame, |resolver| {
+                        images.with_frame(scene.face(), &show, &frame, |resolver| {
                             target.render(&frame.scene, resolver)
                         })
                     },
