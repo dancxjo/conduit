@@ -106,3 +106,56 @@ fn extracted_identity_keeps_original_digest_bytes_and_child_capacity() {
         assert_eq!(old.capacity(), extracted.capacity());
     }
 }
+
+#[test]
+fn separate_canonical_observations_preserve_subjects_without_swapping_producers() {
+    let prepared = PreparedAmbientFaces::prepare().unwrap();
+    let mut clock_basis = basis();
+    clock_basis.checked_plot_id = "plot/separate-clock".into();
+    clock_basis.plan_id = "plan/separate-clock".into();
+    let mut photo_basis = basis();
+    photo_basis.checked_plot_id = "plot/separate-wallpaper".into();
+    photo_basis.plan_id = "plan/separate-wallpaper".into();
+
+    let references = ambient_clock_subject_refs(&clock_basis, &photo_basis).unwrap();
+    let current_clock = clock(&prepared, "fresh", 150, 150)
+        .canonical_bytes()
+        .unwrap();
+    let current_photo = observed_wallpaper(&prepared, "available", 301_000)
+        .canonical_bytes()
+        .unwrap();
+    let clock_face = prepared
+        .clock_canonical_observation(clock_basis.clone(), &current_clock)
+        .unwrap();
+    let photo_face = prepared
+        .wallpaper_canonical_observation(photo_basis.clone(), &current_photo)
+        .unwrap();
+    assert_refs(&references, &clock_face, &photo_face);
+    assert_eq!(clock_face.basis, clock_basis);
+    assert_eq!(photo_face.basis, photo_basis);
+
+    assert!(prepared
+        .clock_canonical_observation(clock_basis.clone(), &current_photo)
+        .is_err());
+    assert!(prepared
+        .wallpaper_canonical_observation(photo_basis.clone(), &current_clock)
+        .is_err());
+
+    let next_clock = clock(&prepared, "stale", 450, 450)
+        .canonical_bytes()
+        .unwrap();
+    let next_photo = observed_wallpaper(&prepared, "stale", 301_000)
+        .canonical_bytes()
+        .unwrap();
+    assert_ne!(current_clock, next_clock);
+    assert_ne!(current_photo, next_photo);
+    assert_refs(
+        &references,
+        &prepared
+            .clock_canonical_observation(clock_basis, &next_clock)
+            .unwrap(),
+        &prepared
+            .wallpaper_canonical_observation(photo_basis, &next_photo)
+            .unwrap(),
+    );
+}

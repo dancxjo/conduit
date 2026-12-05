@@ -273,6 +273,12 @@ impl BrowserMaskRuntime {
             .map_err(|error| format!("retire browser Mask: {error:?}"))
     }
 
+    #[cfg(feature = "creche-surface")]
+    pub(crate) fn acknowledges_show(&self, show_id: &str) -> bool {
+        self.show.show_id.as_str() == show_id
+            && self.show.show.lifecycle == conduit_face::ManifestationLifecycle::Available
+    }
+
     pub(crate) fn face_view(&self, admitted: bool) -> crate::owner_face_mask::FaceView {
         crate::owner_face_mask::view::local_view_admitted(
             &self.body_plan.body_id,

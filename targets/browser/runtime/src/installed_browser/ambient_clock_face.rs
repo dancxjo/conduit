@@ -66,6 +66,10 @@ fn present(placement: &PlannedGear, input: &[u8]) -> Result<BrowserHostResult, S
 pub(crate) fn readout(input: &[u8]) -> Result<(String, String), String> {
     let value = conduit_core::validate_canonical_structured_value(input)
         .map_err(|error| format!("decode ambient Face: {error:?}"))?;
+    observation_readout(value)
+}
+
+pub(crate) fn observation_readout(value: Observation<'_>) -> Result<(String, String), String> {
     let date = label(field(value, "local_date")?)?;
     let time = label(field(value, "local_time")?)?;
     let timezone = label(field(value, "timezone")?)?;

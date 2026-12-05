@@ -8,10 +8,8 @@ use crate::{
     },
     NativeReadContext, NativeSourceWorkerProvider, WorkerFailure,
 };
-use conduit_core::{
-    validate_canonical_structured_value as canonical, PreparedStructuredComposer as Composer,
-    StructuredInfoTypeShape,
-};
+use conduit_core::validate_canonical_structured_value as canonical;
+use conduit_semantic_catalog::PreparedAmbientHomeComposition;
 #[cfg(all(target_os = "linux", feature = "linux-display"))]
 pub(crate) use configuration::stage_ambient_worker;
 pub use configuration::{ambient_home_connection_limits, CheckedAmbientHomeSource};
@@ -25,7 +23,7 @@ pub struct PreparedAmbientHomeObservation {
     clock: PreparedLiveClock,
     clock_bytes: Box<[u8]>,
     wallpaper: PreparedWallpaperObservation,
-    home: Composer,
+    home: PreparedAmbientHomeComposition,
 }
 
 impl PreparedAmbientHomeObservation {
@@ -53,30 +51,18 @@ impl PreparedAmbientHomeObservation {
         wallpaper: WallpaperPreparation,
     ) -> Result<Self, String> {
         let types = conduit_semantic_catalog::prepare_ambient_display_types()?;
-        let ty = &types
+        let home = PreparedAmbientHomeComposition::prepare(&types)?;
+        let wallpaper_type = &types
             .native_types
             .iter()
-            .find(|ty| ty.name == "AmbientHomeObservation")
-            .ok_or("missing AmbientHomeObservation")?
+            .find(|ty| ty.name == "AmbientWallpaperObservation")
+            .ok_or("missing AmbientWallpaperObservation")?
             .value_type;
-        let StructuredInfoTypeShape::Record {
-            fields: [clock_field, wallpaper_field],
-            ..
-        } = ty.shape()
-        else {
-            return Err("unexpected Home observation fields".into());
-        };
-        if clock_field.name() != "clock_weather" || wallpaper_field.name() != "wallpaper" {
-            return Err("unexpected Home observation field order".into());
-        }
         Ok(Self {
             clock: PreparedLiveClock::prepare(timezone, endpoint)?,
             clock_bytes: vec![0; CLOCK_OBSERVATION_BYTES].into_boxed_slice(),
-            wallpaper: PreparedWallpaperObservation::prepare_with_type(
-                wallpaper,
-                wallpaper_field.value_type(),
-            )?,
-            home: Composer::new(ty, HOME_OBSERVATION_BYTES).map_err(debug_error)?,
+            wallpaper: PreparedWallpaperObservation::prepare_with_type(wallpaper, wallpaper_type)?,
+            home,
         })
     }
 
@@ -102,13 +88,9 @@ impl PreparedAmbientHomeObservation {
         let wallpaper =
             canonical(self.wallpaper.observe_at(instant)).map_err(|_| WorkerFailure::Provider)?;
         self.home
-            .record(&[clock, wallpaper])
+            .compose(clock, wallpaper)
             .map_err(|_| WorkerFailure::InvalidOutput)
     }
-}
-
-fn debug_error(error: impl core::fmt::Debug) -> String {
-    format!("{error:?}")
 }
 
 // SAFETY: both contributors use fixed prepared backing and the nested clock

@@ -250,6 +250,8 @@ export function bindBrowserRuntimeBridge(api, { context }) {
   };
   return Object.freeze({
     bodyFacePrepare: bytes => bodyFace('conduit_browser_body_face_prepare', bytes, true),
+    homeFacePrepare: request => bodyFace('conduit_browser_home_face_prepare', encoder.encode(JSON.stringify(request))),
+    homeFaceAcknowledge: request => bodyFace('conduit_browser_home_face_acknowledge', request),
     bodyFaceAcknowledge: message => bodyFace('conduit_browser_body_face_acknowledge', message),
     bodyFaceInteract: message => bodyFace('conduit_browser_body_face_interact', message),
     bodyFaceObservation: () => bodyFace('conduit_browser_body_face_observation'),

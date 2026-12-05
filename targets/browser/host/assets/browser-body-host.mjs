@@ -9,7 +9,7 @@ import { BrowserStorageRefusal } from "./browser-application-storage.mjs";
 import { executeResourceStorageEffect } from "./browser-resource-storage.mjs";
 import { CIVIL_CLOCK_REPLY_BYTES, prepareBrowserCivilClockReply } from "./browser-civil-clock.mjs";
 import { createBrowserMonotonicTimer } from "./browser-monotonic-timer.mjs";
-import { renderPhotoCaption, prepareBrowserWallpaperDeck } from "./browser-wallpaper-deck.mjs";
+import { manifestAmbientHome, manifestWallpaper, prepareBrowserWallpaperDeck, presentHomeShow, selectHomeMaskSlots } from "./browser-wallpaper-deck.mjs";
 import { manifestApplicationView } from "./application-face.mjs";
 import { bindBrowserRuntimeBridge } from "./browser-runtime-bridge.mjs";
 
@@ -21,6 +21,7 @@ const TEMPLATE = "conduit.resource/named-pattern-storage-slot@1";
 const CLOCK = "conduit.resource/monotonic-millisecond-timer-slot@1";
 const CIVIL_CLOCK = "conduit.resource/browser-civil-clock-slot@1";
 const WALLPAPER = "conduit.resource/browser-wallpaper-slot@1";
+const HOME_OBSERVATION = "browser/ambient-home-observation@1";
 const WALLPAPER_CLOCK = "conduit.host/browser-wallpaper-clock@1";
 const CIVIL_CLOCK_OPERATION = "conduit.host/browser-civil-clock@1";
 const MEMORY = "conduit.resource/runtime-memory@1";
@@ -96,56 +97,14 @@ export function manifestBrowserText(output, effect) {
   }
 }
 
-function manifestWallpaper(output, wallpaper, deck) {
-  if (wallpaper?.status === "unavailable") {
-    output.textContent = `Wallpaper unavailable: ${wallpaper.reason}`;
-    return;
-  }
-  if (wallpaper?.status !== "available") throw new Error("invalid wallpaper presentation");
-  const { reference, title } = wallpaper;
-  if (!Number.isInteger(reference?.width) || reference.width < 1 || reference.width > 1024
-      || !Number.isInteger(reference.height) || reference.height < 1 || reference.height > 600) {
-    throw new Error("wallpaper dimensions exceed the admitted display bound");
-  }
-  const current = output.querySelector(":scope > figure > canvas");
-  const label = current?.parentElement.querySelector("figcaption") ?? output.ownerDocument.createElement("figcaption");
-  if (current?.dataset.version === reference.version && current?.dataset.identity === reference.identity) {
-    renderPhotoCaption(label, wallpaper);
-    return;
-  }
-  const canvas = output.ownerDocument.createElement("canvas");
-  canvas.width = reference.width;
-  canvas.height = reference.height;
-  canvas.style.maxWidth = "100%";
-  canvas.style.height = "auto";
-  canvas.dataset.version = reference.version;
-  canvas.dataset.identity = reference.identity;
-  canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", title);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("wallpaper canvas is unavailable");
-  const pixels = context.createImageData(reference.width, reference.height);
-  if (!deck?.copyPixels?.(reference, pixels.data)) {
-    throw new Error("wallpaper resource differs from the admitted image");
-  }
-  context.putImageData(pixels, 0, 0);
-  renderPhotoCaption(label, wallpaper);
-  if (current) {
-    current.replaceWith(canvas);
-    return;
-  }
-  const figure = output.ownerDocument.createElement("figure");
-  figure.style.margin = "0";
-  figure.append(canvas, label);
-  output.replaceChildren(figure);
-}
-
 export async function prepareBrowserBodyHost(options) {
   const { proposal, hostId, bootId, externallyManagedPlanIds = [] } = options;
   const planned = proposal?.plan?.plots?.some(({ plan }) =>
     !externallyManagedPlanIds.includes(plan.plan_id) && plan.fragments.some(fragment =>
       fragment.host_id === hostId && fragment.boot_id === bootId
-      && fragment.placements.some(placement => placement.implementation_id === "browser/ambient-wallpaper@1")));
+      && fragment.placements.some(placement =>
+        placement.implementation_id === "browser/ambient-wallpaper@1"
+        || placement.implementation_id === HOME_OBSERVATION)));
   if (!planned) return acquireBrowserBodyHost(options);
 
   const deadline = AbortSignal.timeout(15_000);
@@ -219,6 +178,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
     if (placements.length > maximumPlacements) throw new Error("browser Body placement bound exceeded");
   }
   const maskTopologies = proposal.plan.mask_topologies ?? [];
+  const homeMasks = selectHomeMaskSlots(maskTopologies);
   if (!Array.isArray(maskTopologies) || maskTopologies.length > 16) throw new Error('browser Mask topology bound exceeded');
   const canonicalPatchbayOwners = new Set(maskTopologies
     .filter(topology => topology.face?.source_placement_id == null && patchbayOwners.has(topology.face?.plot?.checked_plot_id))
@@ -252,6 +212,12 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
   let wallpaperPlacement = null;
   for (const placement of placements) {
     if (!Array.isArray(placement.resources) || placement.resources.length > 64) throw new Error("browser resource binding bound exceeded");
+    const home = placement.implementation_id === HOME_OBSERVATION;
+    if (home && (placement.kind_id !== "ambient/resident-observation"
+        || !placement.resources.some(resource => resource.class_id === WALLPAPER)
+        || !placement.resources.some(resource => resource.class_id === CIVIL_CLOCK))) {
+      throw new Error("Ambient Home requires both planned observation resources");
+    }
     for (const resource of placement.resources) {
       if (resource.class_id === STEM) {
         if (stemPlacement || resource.units !== 1 || placement.kind_id !== "stem/prepare"
@@ -294,8 +260,10 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       if (resource.class_id === WALLPAPER) {
         const call = placement.host_calls?.[0];
         if (!wallpaperDeck || wallpaperPlacement || resource.units !== 1
-            || placement.host_calls?.length !== 1 || call?.contract_id !== WALLPAPER_CLOCK
-            || call.maximum_output_bytes !== 8 || call.maximum_input_bytes !== 0) {
+            || placement.host_calls?.length !== 1
+            || call?.contract_id !== (home ? CIVIL_CLOCK_OPERATION : WALLPAPER_CLOCK)
+            || call.maximum_output_bytes !== (home ? CIVIL_CLOCK_REPLY_BYTES : 8)
+            || call.maximum_input_bytes !== 0) {
           throw new Error("wallpaper binding differs from its prepared Host resource");
         }
         wallpaperPlacement = placement.placement_id;
@@ -662,6 +630,7 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
       return onTutorialPresenterRequest(effect);
     }
     if (effect.effect_kind === "manifestation") {
+      if (effect.face_kind === "face/resident-ambient-home" && homeMasks.has(effect.placement_id)) return;
       const output = slots.get(effect.placement_id);
       if (!output) throw new Error("browser face slot not acquired");
       output.dataset.hostId = effect.host_id;
@@ -679,6 +648,10 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
         output.setAttribute("aria-label", dataLabel);
       }
       const namedValue = value => typeof dataLabel === "string" ? `${dataLabel}: ${value}` : value;
+      if (effect.face_kind === "face/resident-ambient-home") {
+        manifestAmbientHome(output, effect, (surface, value) => manifestWallpaper(surface, value, wallpaperDeck));
+        return;
+      }
       if (effect.face_kind === "face/ambient-wallpaper-observation") {
         manifestWallpaper(output, effect.wallpaper, wallpaperDeck);
         return;
@@ -816,6 +789,11 @@ export function acquireBrowserBodyHost({ api, hostId, bootId, proposal: supplied
           signal: dispatchController.signal, isCurrent: () => !closed, admittedInput,
           onCompleted(effect) {
             if (effect.effect_kind === "stem-prepare") stemProvider.completed?.();
+            const mask = homeMasks.get(effect.placement_id);
+            if (mask && effect.face_kind === "face/resident-ambient-home") {
+              presentHomeShow(bridge, started.play, effect, slots.get(mask),
+                (surface, value) => manifestWallpaper(surface, value, wallpaperDeck));
+            }
           },
         });
       })()
