@@ -211,16 +211,17 @@ export function openBrowserHumanInput({
   };
 
   const releaseCapture = () => {
-    if (capturedPointer !== null && target.hasPointerCapture?.(capturedPointer)) target.releasePointerCapture(capturedPointer);
+    const pointer = capturedPointer;
     capturedPointer = null;
+    if (pointer !== null && target.hasPointerCapture?.(pointer)) target.releasePointerCapture(pointer);
   };
-  const end = (code) => {
+  const end = (code, message) => {
     // Attention can return. Later DOM lifecycle events cannot
     // downgrade a retired/page-lost owner into a recoverable focus refusal.
     if (closed || (terminal && !["FocusLost", "PageInactive"].includes(terminal.code))) return;
-    terminal = new BrowserInputRefusal(code, code === "PageLost"
+    terminal = new BrowserInputRefusal(code, message ?? (code === "PageLost"
       ? "browser page was lost while input was pending"
-      : code === "PageInactive" ? "browser input document is hidden" : "browser input target lost focus");
+      : code === "PageInactive" ? "browser input document is hidden" : "browser input target lost focus"));
     releaseCapture();
     nativePointer = null;
     requireFreshPointer = true;
@@ -232,6 +233,12 @@ export function openBrowserHumanInput({
     modifierBits = 0;
     while (keyboardWaiters.length) keyboardWaiters.shift().reject(terminal);
     while (buttonWaiters.length) buttonWaiters.shift().reject(terminal);
+  };
+  const pointerInterrupted = event => {
+    if (nativePointer === event.pointerId) nativePointer = null;
+    if (capturedPointer !== event.pointerId) return;
+    end("InputContinuityLost", "The browser interrupted the captured pointer before its release.");
+    for (const consume of pointerConsumers) consume(null, terminal);
   };
   const restoreFocus = () => {
     if (!["FocusLost", "PageInactive"].includes(terminal?.code)) return;
@@ -246,6 +253,8 @@ export function openBrowserHumanInput({
   target.addEventListener("pointerdown", onPointer, true);
   target.addEventListener("pointermove", onPointer, true);
   target.addEventListener("pointerup", onPointer, true);
+  target.addEventListener("pointercancel", pointerInterrupted, true);
+  target.addEventListener("lostpointercapture", pointerInterrupted, true);
   const pageLost = () => end("PageLost");
   const focusLost = () => end("FocusLost");
   const visibility = () => document?.visibilityState === "hidden" ? end("PageInactive") : restoreFocus();
@@ -327,6 +336,8 @@ export function openBrowserHumanInput({
       target.removeEventListener("pointerdown", onPointer, true);
       target.removeEventListener("pointermove", onPointer, true);
       target.removeEventListener("pointerup", onPointer, true);
+      target.removeEventListener("pointercancel", pointerInterrupted, true);
+      target.removeEventListener("lostpointercapture", pointerInterrupted, true);
       document?.removeEventListener?.("visibilitychange", visibility);
       window.removeEventListener?.("pagehide", pageLost);
       window.removeEventListener?.("blur", focusLost);

@@ -345,3 +345,31 @@ test("element-scoped physical input leaves its native DOM editor descendant auth
   expect(await page.evaluate(() => globalThis.elementPlotKey)).toEqual([4,0,0]);
   await page.evaluate(() => globalThis.__conduitHumanInput.adapter.close());
 });
+
+test("cancelling the captured pointer refuses the pending transition without inventing a release", async ({ page }) => {
+  await page.goto("/proof/browser/browser-human-input.test.html");
+  await expect(page.locator("#status")).toHaveText("ready");
+  const surface = page.locator("#surface");
+  await page.evaluate(() => {
+    const target = document.querySelector("#surface");
+    target.addEventListener("pointerdown", event => { window.capturedId = event.pointerId; }, { once: true });
+    window.firstPress = window.__conduitHumanInput.adapter.nextButton();
+  });
+  const bounds = await surface.boundingBox();
+  await page.mouse.move(bounds.x + 20, bounds.y + 20);
+  await page.mouse.down();
+  expect(await page.evaluate(async () => (await window.firstPress).pressed)).toBe(true);
+  await page.evaluate(() => {
+    const target = document.querySelector("#surface");
+    window.pendingTransition = window.__conduitHumanInput.adapter.nextButton().catch(error => error.code);
+    target.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: window.capturedId + 1 }));
+  });
+  await expect(page.locator("#pointer")).toContainText('"primary_pressed":true');
+  await page.evaluate(() => document.querySelector("#surface").dispatchEvent(
+    new PointerEvent("pointercancel", { bubbles: true, pointerId: window.capturedId }),
+  ));
+  await expect(page.locator("#pointer")).toHaveText("InputContinuityLost");
+  expect(await page.evaluate(() => window.pendingTransition)).toBe("InputContinuityLost");
+  await page.mouse.up();
+  await expect(page.locator("#pointer")).toHaveText("InputContinuityLost");
+});

@@ -181,7 +181,7 @@ export function createBodyInputRouting({ plots, foreground, maximumPlacements })
   return Object.freeze({
     withdrawFocus(error) {
       if (terminal) return;
-      if (error.code === "PageLost") { fail(error); return; }
+      if (error.code === "PageLost" || error.code === "InputContinuityLost") { fail(error); return; }
       if (suspended) return;
       suspended = true;
       generation = Symbol();
