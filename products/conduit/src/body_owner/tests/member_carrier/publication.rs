@@ -329,10 +329,10 @@ fn run(recording: bool, installed_route: bool) {
                 5000,
             )
             .unwrap();
-        let retained: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(root.join("body/recording-acceptance.json")).unwrap(),
-        )
-        .unwrap();
+        assert!(!root.join("body/recording-acceptance.json").exists());
+        let history = super::super::super::state::execution_history(&root).unwrap();
+        let retained =
+            &history["receipts"].as_array().unwrap().last().unwrap()["recording_acceptance"];
         assert_eq!(
             retained["accepting_play"],
             serde_json::json!(committed_play)

@@ -124,9 +124,43 @@ impl Owner {
         let source = super::super::super::retained_source::checked(root)?
             .ok_or("retained recording Source is absent")?;
         self.plan_selected_residence(&source)?;
-        let outcome =
-            self.run_selected_residence(root, Some(attributed.payload().to_vec()), maximum_millis)?;
-        let super::super::residence::ResidenceCompletion::Published(reference) = outcome.completion
+        let mut reply = None;
+        self.run_selected_residence_with_receipt(
+            root,
+            Some(attributed.payload().to_vec()),
+            maximum_millis,
+            |owner, outcome| {
+                let retained =
+                    owner.recording_acceptance(session, signature, &attributed, outcome)?;
+                let acceptance = retained
+                    .acceptance_signature
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "recording acceptance signature length")?;
+                reply = Some((retained.accepting_play.clone(), acceptance));
+                let encoded = serde_json::to_vec(&retained)
+                    .map_err(|error| format!("encode recording acceptance: {error}"))?;
+                if encoded.len() as u64 > MAXIMUM_ACCEPTANCE_BYTES {
+                    return Err("recording acceptance exceeds finite residence".into());
+                }
+                serde_json::to_value(retained)
+                    .map(Some)
+                    .map_err(|error| error.to_string())
+            },
+        )?;
+        reply.ok_or_else(|| "recording acceptance missing after retained execution".into())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn recording_acceptance(
+        &self,
+        session: &conduit_core::LinkBindingId,
+        signature: &[u8],
+        attributed: &conduit_body::AttributedCurrentMemberPayload<'_>,
+        outcome: &super::super::residence::ResidenceOutcome,
+    ) -> Result<RetainedRecordingAcceptance, String> {
+        let super::super::residence::ResidenceCompletion::Published(reference) =
+            &outcome.completion
         else {
             return Err("selected recording publication did not commit".into());
         };
@@ -151,12 +185,8 @@ impl Owner {
             .member_carrier_identity
             .as_ref()
             .ok_or("original owner signing custody absent")?;
-        let acceptance = identity.sign_recording_acceptance(
-            &witness,
-            &outcome.report,
-            &reference,
-            &attributed,
-        )?;
+        let acceptance =
+            identity.sign_recording_acceptance(&witness, &outcome.report, reference, attributed)?;
         let play = &outcome.report.report().play.active_play_id;
         let transcript = conduit_body::current_member_payload_acceptance_transcript(
             attributed.challenge(),
@@ -164,24 +194,14 @@ impl Owner {
             play,
         )
         .map_err(|error| format!("recording acceptance transcript: {error:?}"))?;
-        let retained = RetainedRecordingAcceptance {
+        Ok(RetainedRecordingAcceptance {
             schema: ACCEPTANCE_SCHEMA.into(),
             challenge: attributed.challenge().clone(),
             accepting_play: play.clone(),
             transcript,
             producer_signature: signature.to_vec(),
             acceptance_signature: acceptance.to_vec(),
-        };
-        let encoded = serde_json::to_vec(&retained)
-            .map_err(|error| format!("encode recording acceptance: {error}"))?;
-        if encoded.len() as u64 > MAXIMUM_ACCEPTANCE_BYTES {
-            return Err("recording acceptance exceeds finite residence".into());
-        }
-        crate::durable_host::write_bytes_atomic(
-            &root.join("body/recording-acceptance.json"),
-            &encoded,
-        )?;
-        Ok((play.clone(), acceptance))
+        })
     }
 
     /// Recover the original signed reply for a currently authenticated
@@ -212,12 +232,33 @@ impl Owner {
                 &active.member.host_advertisement,
             )
             .map_err(|error| format!("recording recovery member: {error:?}"))?;
-        let bytes = crate::durable_host::bounded_read(
-            &root.join("body/recording-acceptance.json"),
-            MAXIMUM_ACCEPTANCE_BYTES,
-        )?;
-        let retained: RetainedRecordingAcceptance = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("decode recording acceptance: {error}"))?;
+        if producer_signature.len() != 64 {
+            return Err("invalid recording recovery signature length".into());
+        }
+        let history = super::super::state::execution_history(root)?;
+        let receipts = history["receipts"]
+            .as_array()
+            .ok_or("execution history receipts absent")?;
+        let signed_attempt = serde_json::json!(producer_signature);
+        let mut matching = receipts
+            .iter()
+            .rev()
+            .filter_map(|receipt| receipt.get("recording_acceptance"))
+            .filter(|value| value["producer_signature"] == signed_attempt);
+        let retained: RetainedRecordingAcceptance = if let Some(value) = matching.next() {
+            if matching.next().is_some() {
+                return Err("multiple retained acceptances for the original signed attempt".into());
+            }
+            serde_json::from_value(value.clone())
+        } else {
+            // Read the earlier dedicated receipt format for existing roots.
+            let bytes = crate::durable_host::bounded_read(
+                &root.join("body/recording-acceptance.json"),
+                MAXIMUM_ACCEPTANCE_BYTES,
+            )?;
+            serde_json::from_slice(&bytes)
+        }
+        .map_err(|error| format!("decode recording acceptance: {error}"))?;
         let challenge = &retained.challenge;
         let current_owner = self.member_carrier_peer()?;
         if retained.schema != ACCEPTANCE_SCHEMA
