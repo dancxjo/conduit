@@ -53,6 +53,96 @@ fn publishes_and_reopens_an_exact_generation_under_new_boot_authority_without_pl
     assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
 }
 #[test]
+fn staged_generation_stays_private_until_publication() {
+    let root = Root::prepare();
+    let directory = root.directory();
+    let (write, reference) = fixture::placement("boot/staging", true, 2);
+    let (read, _) = fixture::placement("boot/reading", false, 2);
+    let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
+    let staged = {
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+        writer.stage(authority(&write), b"[]").unwrap()
+    };
+    assert!(matches!(reader.read(authority(&read)), Err(E::Missing)));
+    assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
+
+    staged.publish().unwrap();
+    assert_eq!(reader.read(authority(&read)).unwrap(), b"[]");
+    assert_eq!(fs::read_dir(&root.path).unwrap().count(), 1);
+}
+
+#[test]
+fn recovered_stage_requires_current_write_authority_and_exact_bytes() {
+    let root = Root::prepare();
+    let (original, reference) = fixture::placement("boot/original", true, 2);
+    {
+        let directory = root.directory();
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &original, &reference).unwrap();
+        let _retained = writer.stage(authority(&original), b"[]").unwrap();
+    }
+
+    let directory = root.directory();
+    let (current, _) = fixture::placement("boot/current", true, 2);
+    let mut writer = PreparedFileSnapshot::prepare(&directory, &current, &reference).unwrap();
+    assert!(matches!(
+        writer.reconcile_publication(authority(&original), b"[]"),
+        Err(E::Binding(SnapshotRefusal::StaleBoot))
+    ));
+    assert!(matches!(
+        writer.reconcile_publication(authority(&current), b"{}"),
+        Err(E::StagedRecordMismatch)
+    ));
+    let path = published_path(&root, &current, &reference);
+    assert!(!path.exists());
+    writer
+        .reconcile_publication(authority(&current), b"[]")
+        .unwrap();
+    assert!(path.exists());
+    let (read, _) = fixture::placement("boot/current", false, 2);
+    let mut reader = PreparedFileSnapshot::prepare(&directory, &read, &reference).unwrap();
+    assert_eq!(reader.read(authority(&read)).unwrap(), b"[]");
+}
+
+#[test]
+fn reconciliation_finishes_linked_publication_without_removing_foreign_candidates() {
+    let root = Root::prepare();
+    let directory = root.directory();
+    let (write, reference) = fixture::placement("boot/current", true, 2);
+    let path = published_path(&root, &write, &reference);
+    let pending = root.path.join(format!(
+        ".pending-{}",
+        path.file_name().unwrap().to_str().unwrap()
+    ));
+    {
+        let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+        let _retained = writer.stage(authority(&write), b"[]").unwrap();
+    }
+    // Model interruption immediately after the non-replacing link.
+    fs::hard_link(&pending, &path).unwrap();
+    let mut writer = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    writer
+        .reconcile_publication(authority(&write), b"[]")
+        .unwrap();
+    assert!(path.exists());
+    assert!(!pending.exists());
+
+    let mut reopened = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    reopened
+        .reconcile_publication(authority(&write), b"[]")
+        .unwrap();
+
+    // Equal bytes in a different inode cannot establish custody of both names.
+    fs::copy(&path, &pending).unwrap();
+    let mut reopened = PreparedFileSnapshot::prepare(&directory, &write, &reference).unwrap();
+    assert!(matches!(
+        reopened.reconcile_publication(authority(&write), b"[]"),
+        Err(E::StagedRecordMismatch)
+    ));
+    assert!(path.exists());
+    assert!(pending.exists());
+}
+
+#[test]
 fn wrong_authority_and_extent_refuse_before_filesystem_work_and_preserve_preparation() {
     let root = Root::prepare();
     let directory = root.directory();
