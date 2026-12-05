@@ -33,6 +33,53 @@ pub(super) fn configure_recorder(root: &Path, host: &Path, source: &Path, produc
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SamplerProof {
+    host_id: HostId,
+    boot_id: BootId,
+    pub(super) plan_id: PlanId,
+    pub(super) active_play_id: ActivePlayId,
+    pub(super) reference: Vec<u8>,
+    pub(super) sealed: String,
+}
+
+pub(super) fn sampler_generation(
+    root: &Path,
+    host: &HostId,
+    boot: &BootId,
+) -> Option<SamplerProof> {
+    let program = std::env::var_os("CONDUIT_RECORDING_SAMPLER_PROBE")?;
+    let output = root.join("sampler-proof.json");
+    let result = std::process::Command::new(program)
+        .args([
+            "--exact",
+            "export_one_committed_sampler_generation",
+            "--ignored",
+        ])
+        .env("CONDUIT_SAMPLER_PROOF_HOST", host.as_str())
+        .env("CONDUIT_SAMPLER_PROOF_BOOT", boot.as_str())
+        .env("CONDUIT_SAMPLER_PROOF_OUTPUT", &output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success()
+            && String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"),
+        "authored sampler probe failed: {}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+    let evidence = crate::durable_host::bounded_read(&output, 12 * 1024).unwrap();
+    let proof: SamplerProof = serde_json::from_slice(&evidence).unwrap();
+    assert_eq!(&proof.host_id, host);
+    assert_eq!(&proof.boot_id, boot);
+    assert_eq!(
+        bind_active_play(&proof.plan_id, host, boot, 0).active_play_id,
+        proof.active_play_id
+    );
+    Some(proof)
+}
+
 pub(super) fn append_decoded_capture(
     snapshot: &mut PreparedRecordingSnapshot,
     contract: &ObservationContract,

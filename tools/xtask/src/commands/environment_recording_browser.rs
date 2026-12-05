@@ -115,7 +115,9 @@ pub(super) fn prove(root: &Path, handbook_package: &Path, committed: bool) -> Re
         "--exact",
     ]);
     if committed {
+        let sampler = super::environment_body_residence::build_recording_sampler(root)?;
         command
+            .env("CONDUIT_RECORDING_SAMPLER_PROBE", sampler)
             .env("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR", &service)
             .env("CONDUIT_RECORDING_PROOF_BIN", &binary);
     } else {

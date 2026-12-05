@@ -170,8 +170,18 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     let advertisement = producer.receipt.host_advertisement.clone();
     let producer_host = advertisement.host_id.clone();
     let producer_boot = advertisement.boot_id.clone();
-    let plan: PlanId = "plan/fixture-producer".into();
-    let play: ActivePlayId = "play/fixture-producer".into();
+    let sampler = if matches!(installed_route, Some(InstalledRoute::Publish)) {
+        recovery::sampler_generation(&root, &producer_host, &producer_boot)
+    } else {
+        None
+    };
+    let plan = sampler
+        .as_ref()
+        .map_or_else(|| "plan/fixture-producer".into(), |s| s.plan_id.clone());
+    let play = sampler.as_ref().map_or_else(
+        || "play/fixture-producer".into(),
+        |s| s.active_play_id.clone(),
+    );
     let context = || RecordingContext {
         host: &producer_host,
         boot: &producer_boot,
@@ -181,7 +191,9 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     let contract = ObservationContract::prepare().unwrap();
     let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap();
     let reference = BoundedResourceRef {
-        identity: ResourceSemanticIdentity::from_digest([61; 32]),
+        identity: ResourceSemanticIdentity::from_digest(
+            [if sampler.is_some() { 3 } else { 61 }; 32],
+        ),
         content_profile: "text/json-utf8@1".into(),
         access_class: "resource/snapshot@1".into(),
         extent: ResourceExtent {
@@ -189,20 +201,34 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             items: Some(1),
         },
         lifetime: ResourceLifetime {
-            version: ResourceVersionIdentity::from_digest([62; 32]),
+            version: ResourceVersionIdentity::from_digest(
+                [if sampler.is_some() { 4 } else { 62 }; 32],
+            ),
             expires_at: None,
         },
     };
-    let mut snapshot =
-        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
-    if matches!(installed_route, Some(InstalledRoute::Publish)) {
-        recovery::append_decoded_capture(&mut snapshot, &contract);
+    let pending = if let Some(sampler) = sampler {
+        conduit_dht11_observation::recording::PendingRecordingSnapshot::recover(
+            context(),
+            &contract,
+            1,
+            &reference,
+            &sampler.reference,
+            &sampler.sealed,
+        )
+        .unwrap()
     } else {
-        snapshot
-            .append(1, 10, RecordingDisposition::CaptureTimeout, None)
-            .unwrap();
-    }
-    let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
+        let mut snapshot =
+            PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+        if matches!(installed_route, Some(InstalledRoute::Publish)) {
+            recovery::append_decoded_capture(&mut snapshot, &contract);
+        } else {
+            snapshot
+                .append(1, 10, RecordingDisposition::CaptureTimeout, None)
+                .unwrap();
+        }
+        PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap()
+    };
     let residence = RecordingResidence::open(&producer.root).unwrap();
     assert!(matches!(
         residence

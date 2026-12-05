@@ -95,6 +95,19 @@ fn finite_authored_sampler_seals_each_committed_acquisition_inside_play() {
     }
 }
 
+#[cfg(feature = "recording")]
+#[test]
+#[ignore = "requires an exact producer Host/Boot and new evidence file"]
+fn export_one_committed_sampler_generation() {
+    assert!(std::env::var_os("CONDUIT_SAMPLER_PROOF_HOST").is_some());
+    assert!(std::env::var_os("CONDUIT_SAMPLER_PROOF_BOOT").is_some());
+    let output = std::path::PathBuf::from(
+        std::env::var_os("CONDUIT_SAMPLER_PROOF_OUTPUT").expect("sampler evidence path"),
+    );
+    assert!(output.is_absolute());
+    run(0, TestProfile::Export(output));
+}
+
 enum TestProfile {
     Single,
     Overnight,
@@ -102,21 +115,25 @@ enum TestProfile {
     Consumed,
     #[cfg(feature = "recording")]
     Record,
+    #[cfg(feature = "recording")]
+    Export(std::path::PathBuf),
 }
 fn run(scenario: usize, profile: TestProfile) {
     let overnight = matches!(profile, TestProfile::Overnight);
     let consumed = matches!(profile, TestProfile::Consumed);
     let from_make = matches!(profile, TestProfile::Make | TestProfile::Consumed);
     #[cfg(feature = "recording")]
-    let records = matches!(profile, TestProfile::Record);
-    #[cfg(not(feature = "recording"))]
-    let records = false;
-    let source = if overnight {
-        conduit_environment_runtime::construction::compile_default().unwrap()
-    } else if from_make || records {
-        compile(4, 3000).unwrap()
-    } else {
-        compile(1, 0).unwrap()
+    let records = matches!(profile, TestProfile::Record | TestProfile::Export(_));
+    let source = match &profile {
+        TestProfile::Overnight => {
+            conduit_environment_runtime::construction::compile_default().unwrap()
+        }
+        TestProfile::Make | TestProfile::Consumed => compile(4, 3000).unwrap(),
+        #[cfg(feature = "recording")]
+        TestProfile::Record => compile(4, 3000).unwrap(),
+        #[cfg(feature = "recording")]
+        TestProfile::Export(_) => compile(1, 0).unwrap(),
+        TestProfile::Single => compile(1, 0).unwrap(),
     };
     let count = source.count;
     let period_ms = source.period_ms;
@@ -325,6 +342,10 @@ fn run(scenario: usize, profile: TestProfile) {
     #[cfg(feature = "recording")]
     if let Some(recording) = recording.as_mut() {
         recording.verify(count.try_into().unwrap(), period_ms, 137, scenario);
+        if let TestProfile::Export(output) = profile {
+            let mut output = std::fs::File::create_new(output).unwrap();
+            recording.export(&mut output);
+        }
     }
     if overnight {
         eprintln!("overnight_post_step_peak_live_items={peak_items} overnight_post_step_peak_live_bytes={peak_bytes}");

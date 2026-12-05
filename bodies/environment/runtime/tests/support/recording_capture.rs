@@ -15,6 +15,7 @@ pub(super) struct Prepared<'a> {
     play: ActivePlayId,
     contract: &'a ObservationContract,
     snapshot: PreparedRecordingSnapshot,
+    reference: BoundedResourceRef,
     scratch: [u8; conduit_dht11_observation::MAXIMUM_BYTES as usize],
 }
 
@@ -52,6 +53,7 @@ impl<'a> Prepared<'a> {
             play,
             contract,
             snapshot,
+            reference,
             scratch: [0; conduit_dht11_observation::MAXIMUM_BYTES as usize],
         }
     }
@@ -64,6 +66,25 @@ impl<'a> Prepared<'a> {
         publication
             .append_acquired(tick, &mut self.snapshot, &mut self.scratch)
             .unwrap();
+    }
+
+    #[allow(
+        dead_code,
+        reason = "only the authored appliance proof exports custody"
+    )]
+    pub(super) fn export(&mut self, output: impl std::io::Write) {
+        serde_json::to_writer(
+            output,
+            &serde_json::json!({
+                "host_id": self.host,
+                "boot_id": self.boot,
+                "plan_id": self.plan,
+                "active_play_id": self.play,
+                "reference": self.reference.encode().unwrap(),
+                "sealed": self.snapshot.seal().unwrap(),
+            }),
+        )
+        .unwrap();
     }
 
     pub(super) fn verify(

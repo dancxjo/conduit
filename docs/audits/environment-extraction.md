@@ -1265,10 +1265,12 @@ configuration. The test initializes the Recorder from that retained selection
 on a fresh Boot. The producer residence retains the sealed generation before
 signing, and the Owner retains its issued challenge before returning it.
 
-The proof sends a checked DHT11 result derived from a simulated wire frame over
-pinned TLS. It covers first publication, recovery when the signed payload
-never reached the Owner, and recovery after the Recorder effect but before
-the Owner journal. A fresh Recorder Play can reconcile the exact retained
+For first publication, the proof runs the authored sampler under the exact
+producer Host and Boot with a simulated pulse provider. The checked kernel
+commits the observation, and the producer seals it under that Plan and Play
+before the installed route sends it over pinned TLS. The recovery cases cover
+a signed payload that never reached the Owner and a Recorder effect that
+committed before the Owner journal. A fresh Recorder Play can reconcile the exact retained
 snapshot under its current admitted storage binding. The Owner signs and
 journals acceptance after that Play commits. The test also refuses a producer
 retirement write, reopens the byte-identical pending generation in a new

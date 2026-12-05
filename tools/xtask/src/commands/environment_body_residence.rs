@@ -135,6 +135,7 @@ pub(super) fn installed_recording(
         return Err("installed Recorder qualification requires Linux".into());
     }
     let conduit_bin = conduit_bin.map(Path::canonicalize).transpose()?;
+    let sampler = build_recording_sampler(root)?;
     for case in [
         "installed_producer_publishes_and_retires_on_pinned_tls",
         "fresh_boot_after_recorder_effect_recovers_and_retires_exact_generation",
@@ -149,7 +150,8 @@ pub(super) fn installed_recording(
             .args([
                 "test", "--locked", "-p", "conduit", "--bin", "conduit", &name, "--", "--exact",
             ])
-            .env_remove("CONDUIT_RECORDING_PROOF_BIN");
+            .env_remove("CONDUIT_RECORDING_PROOF_BIN")
+            .env("CONDUIT_RECORDING_SAMPLER_PROBE", &sampler);
         if let Some(binary) = &conduit_bin {
             command.env("CONDUIT_RECORDING_PROOF_BIN", binary);
         }
@@ -171,6 +173,49 @@ pub(super) fn installed_recording(
         }
     }
     Ok(())
+}
+
+/// Build the standalone appliance test before running the product proof. The
+/// installed test executes this exact binary with its own producer Host/Boot.
+pub(super) fn build_recording_sampler(root: &Path) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let output = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "test",
+            "--locked",
+            "--manifest-path",
+            "bodies/environment/runtime/Cargo.toml",
+            "--features",
+            "construction,recording",
+            "--test",
+            "appliance_kernel",
+            "--no-run",
+            "--message-format=json",
+        ])
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .output()?;
+    std::io::stderr().write_all(&output.stderr)?;
+    if !output.status.success() {
+        std::io::stderr().write_all(&output.stdout)?;
+        return Err("authored sampler proof build failed".into());
+    }
+    let mut executables = String::from_utf8(output.stdout)?
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["target"]["name"] == "appliance_kernel"
+        })
+        .filter_map(|message| message["executable"].as_str().map(std::path::PathBuf::from))
+        .collect::<Vec<_>>();
+    if executables.len() != 1 {
+        return Err("Cargo did not report exactly one authored sampler proof executable".into());
+    }
+    let executable = executables.pop().unwrap().canonicalize()?;
+    if !executable.is_file() {
+        return Err("authored sampler proof executable is missing".into());
+    }
+    Ok(executable)
 }
 
 fn unit_tests(
