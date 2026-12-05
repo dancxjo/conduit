@@ -20,7 +20,7 @@ pub(crate) fn carrier_label(encounter: &MemberEncounter) -> LineId {
     )
     .into()
 }
-pub(super) fn serve(
+pub(in crate::durable_host::routed_join) fn serve(
     state: &Path,
     encounter: &MemberEncounter,
     listener: &SecureWebSocketListener,
@@ -63,7 +63,7 @@ pub(super) fn serve(
     result.and(retired)
 }
 
-pub(in crate::durable_host::routed_join) fn serve_with(
+fn serve_with(
     encounter: &MemberEncounter,
     line: &mut SecureWebSocketLine,
     frame: MemberReturnFrame,

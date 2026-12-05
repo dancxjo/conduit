@@ -443,14 +443,15 @@ fn run(recording: bool, installed_route: bool) {
         )
         .unwrap();
         drop(residence);
-        let exact_acceptance = crate::durable_host::routed_join::recover_on_pinned_tls(
-            &mut owner,
+        let history_before = state::execution_history(&root).unwrap();
+        crate::durable_host::routed_join::recover_on_pinned_tls(
+            owner,
             &root,
             &producer.root,
             &returned,
             &returned_advertisement,
         );
-        assert_eq!(exact_acceptance, (committed_play, acceptance));
+        assert_eq!(state::execution_history(&root).unwrap(), history_before);
         let residence = RecordingResidence::open(&producer.root).unwrap();
         assert!(matches!(
             residence

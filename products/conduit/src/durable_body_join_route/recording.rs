@@ -54,19 +54,6 @@ pub(super) fn serve_if_requested(
     expiry: u64,
     bytes: &[u8],
 ) -> Result<bool, String> {
-    serve_with_recovery(line, state, session, expiry, bytes, |payload, signature| {
-        crate::durable_host_control::recover_recording(state, session.clone(), payload, signature)
-    })
-}
-
-fn serve_with_recovery(
-    line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine,
-    state: &Path,
-    session: &LinkBindingId,
-    expiry: u64,
-    bytes: &[u8],
-    recover: impl FnOnce(String, Vec<u8>) -> Result<(ActivePlayId, [u8; 64]), String>,
-) -> Result<bool, String> {
     if bytes.len() > MAXIMUM_PUBLISH_FRAME {
         return Ok(false);
     }
@@ -84,7 +71,12 @@ fn serve_with_recovery(
             if expiry <= current_time_millis()? {
                 return Err("recording recovery carrier expired".into());
             }
-            let (play, signature) = recover(payload, signature)?;
+            let (play, signature) = crate::durable_host_control::recover_recording(
+                state,
+                session.clone(),
+                payload,
+                signature,
+            )?;
             send(
                 line,
                 &RecordingResponse::Accepted {

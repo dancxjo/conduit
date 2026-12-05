@@ -1,17 +1,20 @@
 //! Exercise the installed recovery client and Owner on a real pinned TLS socket.
 use super::*;
 use crate::durable_host::owner::Owner;
+use crate::durable_host_control::environment_history_fixture::{
+    serve_owner, FixtureIdentity, FixtureStop,
+};
 use conduit_body::MembershipCredential;
-use conduit_core::{HostAdvertisement, LineSecurity};
-use std::{cell::RefCell, fs};
+use conduit_core::HostAdvertisement;
+use std::{fs, time::Instant};
 
 pub(in crate::durable_host) fn recover_on_pinned_tls(
-    owner: &mut Owner,
+    owner: Owner,
     owner_root: &Path,
     producer_root: &Path,
     credential: &MembershipCredential,
     actual: &HostAdvertisement,
-) -> (ActivePlayId, [u8; 64]) {
+) {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let certificate = owner_root.join("recovery-fixture-cert.pem");
@@ -48,69 +51,69 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
         host_id: credential.host_id.clone(),
         candidate,
     };
-    let owner = RefCell::new(owner);
+    let fixture = producer_root.join("recording-recovery-process.json");
+    fs::write(&fixture, serde_json::to_vec(&(actual, &encounter)).unwrap()).unwrap();
     std::thread::scope(|scope| {
-        let client = scope.spawn(|| {
-            super::super::return_client::return_on_actual_host(
-                producer_root,
-                actual,
-                &encounter,
-                true,
-            )
-        });
-        let mut line = listener
-            .accept_with_timeout(Duration::from_secs(3))
-            .unwrap();
-        line.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let frame = receive(&mut line).unwrap();
-        let (_, session, expiry) = super::super::member_return::serve_current_member_fixture(
-            &encounter,
-            &mut line,
-            frame,
-            |credential, actual, label, expires| {
-                owner.borrow_mut().begin_current_member_carrier(
-                    &credential,
-                    &actual,
-                    label,
-                    LineSecurity::AuthenticatedEncrypted,
-                    expires,
-                    128,
+        let exchange = scope.spawn(move || {
+            let endpoint = owner_root.join("control.sock");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !endpoint.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(endpoint.exists());
+            let mut producer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "recording_recovery_producer_process"])
+                .env("CONDUIT_RECORDING_RECOVERY_PROCESS", &fixture)
+                .spawn()
+                .unwrap();
+            let result = (|| {
+                let mut line = listener
+                    .accept_with_timeout(Duration::from_secs(3))
+                    .map_err(|error| format!("accept recording fixture: {error:?}"))?;
+                line.set_read_timeout(Some(Duration::from_secs(3)))
+                    .map_err(|error| format!("set recording fixture deadline: {error:?}"))?;
+                let frame = receive(&mut line)?;
+                super::super::member_return::serve_current_member_fixture(
+                    owner_root, &encounter, &listener, &mut line, frame,
                 )
+            })();
+            if result.is_err() {
+                let _ = producer.kill();
+            }
+            let status = producer.wait().unwrap();
+            result.unwrap();
+            assert!(status.success());
+        });
+        let served = serve_owner(
+            owner_root,
+            owner,
+            None,
+            FixtureIdentity {
+                target_id: "fixture/recording-recovery".into(),
+                image_content_digest: "fixture/recording-recovery".into(),
             },
-            |challenge, signature| {
-                owner
-                    .borrow_mut()
-                    .complete_current_member_carrier(&challenge, signature)
-            },
-            |session| owner.borrow_mut().retire_current_member_carrier(&session),
+            Duration::from_secs(15),
+            Duration::from_secs(3),
+            || Ok(exchange.is_finished()),
         )
         .unwrap();
-        let mut bytes = vec![0; MAXIMUM_PUBLISH_FRAME];
-        let length = line.receive_binary(&mut bytes).unwrap();
-        let mut acceptance = None;
-        assert!(serve_with_recovery(
-            &mut line,
-            owner_root,
-            &session,
-            expiry,
-            &bytes[..length],
-            |payload, signature| {
-                let result = owner.borrow().recover_member_recording_acceptance(
-                    owner_root,
-                    &session,
-                    payload.as_bytes(),
-                    &signature,
-                )?;
-                acceptance = Some(result.clone());
-                Ok(result)
-            },
-        )
-        .unwrap());
-        assert!(client.join().unwrap().unwrap() == *credential);
-        owner
-            .borrow_mut()
-            .retire_current_member_carrier(&session)
-            .unwrap();
-        acceptance.unwrap()
-    })
+        exchange.join().unwrap();
+        assert_eq!(served.stop, FixtureStop::Requested);
+    });
+}
+
+#[test]
+#[ignore = "spawned by the selected Recorder acceptance fixture"]
+fn recording_recovery_producer_process() {
+    let fixture =
+        std::path::PathBuf::from(std::env::var_os("CONDUIT_RECORDING_RECOVERY_PROCESS").unwrap());
+    let (actual, encounter): (HostAdvertisement, MemberEncounter) =
+        serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
+    super::super::return_client::return_on_actual_host(
+        fixture.parent().unwrap(),
+        &actual,
+        &encounter,
+        true,
+    )
+    .unwrap();
 }
