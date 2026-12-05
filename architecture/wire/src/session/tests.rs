@@ -127,11 +127,21 @@ fn planned_connection(expected: &SessionBinding, base: BaseImplementationId) -> 
 
 fn trigger(machine: &mut SessionMachine) {
     let binding = machine.binding().clone();
+    assert_eq!(
+        machine.outbound_startup(),
+        Some(SessionStartupMessage::Hello)
+    );
     machine.admit_outbound(binding.hello_frame()).unwrap();
+    assert_eq!(machine.outbound_startup(), None);
     machine.admit_inbound(binding.hello_frame()).unwrap();
+    assert_eq!(
+        machine.outbound_startup(),
+        Some(SessionStartupMessage::Ready)
+    );
     machine
         .admit_outbound(binding.frame(SessionMessage::Ready))
         .unwrap();
+    assert_eq!(machine.outbound_startup(), None);
     machine
         .admit_inbound(binding.frame(SessionMessage::Ready))
         .unwrap();

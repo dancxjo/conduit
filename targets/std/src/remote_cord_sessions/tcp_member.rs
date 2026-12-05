@@ -9,7 +9,7 @@ use crate::{
 };
 use conduit_kernel::RemoteEndpointId;
 use conduit_protected_line::ProtectedSessionPolicy;
-use conduit_wire::SessionMessage;
+use conduit_wire::{SessionMessage, SessionStartupMessage};
 use std::net::TcpStream;
 
 pub struct PreparedTcpMemberCord {
@@ -93,6 +93,33 @@ impl PreparedTcpMemberCord {
 }
 
 impl CommittedTcpMemberCord {
+    /// Send at most one startup frame from the original wire state machine.
+    /// Once Hello is sent, waiting for its peer performs no additional send.
+    pub fn advance_startup(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+    ) -> Result<bool, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        let startup = local
+            .sessions()
+            .get(self.transport.cord.endpoint())
+            .ok_or(MemberCordRefusal::Preparation)?
+            .machine()
+            .outbound_startup();
+        let message = match startup {
+            Some(SessionStartupMessage::Hello) => None,
+            Some(SessionStartupMessage::Ready) => Some(SessionMessage::Ready),
+            None => return Ok(false),
+        };
+        self.transport.cord.send_via(
+            local,
+            &mut self.transport.workspace,
+            &mut self.transport.carrier,
+            message,
+        )?;
+        Ok(true)
+    }
+
     pub fn send(
         &mut self,
         committed: &mut CommittedMemberFragments,

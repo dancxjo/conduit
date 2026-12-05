@@ -13,6 +13,13 @@ enum SessionFailureState {
     Failed(u16),
 }
 
+/// Startup frame the original session may send next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionStartupMessage {
+    Hello,
+    Ready,
+}
+
 /// Allocation-stable lifecycle verifier for one exact directional session.
 /// It owns no socket and performs no retry; lines may only submit inbound
 /// and outbound frames in the order admitted here.
@@ -61,6 +68,23 @@ impl SessionMachine {
 
     pub fn binding(&self) -> &SessionBinding {
         &self.binding
+    }
+
+    pub fn outbound_startup(&self) -> Option<SessionStartupMessage> {
+        if self.local_failure.is_some()
+            || self.peer_failure.is_some()
+            || self.local_terminal.is_some()
+            || self.peer_terminal.is_some()
+        {
+            return None;
+        }
+        if !self.local_hello {
+            Some(SessionStartupMessage::Hello)
+        } else if self.peer_hello && !self.local_ready {
+            Some(SessionStartupMessage::Ready)
+        } else {
+            None
+        }
     }
 
     pub fn is_active(&self) -> bool {
