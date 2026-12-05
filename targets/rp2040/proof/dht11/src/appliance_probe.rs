@@ -8,6 +8,7 @@ use conduit_environment_runtime::appliance::{
     make_material::{ApplianceMakeMaterial, StagedMakeAppliance},
     ApplianceBack,
 };
+use conduit_environment_runtime::publication::PublicationChannel;
 use conduit_kernel::{self as k, scheduler::SchedulerStatus};
 use conduit_pulse_capture::{installation::*, owner::*, *};
 use conduit_rp2040_pulse_capture::PicoPulseCapture;
@@ -160,6 +161,11 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
     let prepared_line = line;
     probe_heap::ALLOCATOR.seal();
     let mut pending_timer: Option<(k::NodeId, k::RequestId, Instant)> = None;
+    // This finite diagnostic checks that the authored sequential appliance
+    // commits exactly one outcome before issuing its next electrical request.
+    let mut pending_capture: Option<(k::RequestId, Option<u64>)> = None;
+    let mut committed = 0;
+    let mut acquisition = [None; 4];
     let mut calls = 0u64;
     let mut drained = false;
     for _ in 0..count * 2000 {
@@ -184,13 +190,25 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
             serviced = true;
             let input = k.kernel.host_value(request.input.value).unwrap();
             let bytes = if request.node == pulse_node {
+                assert!(pending_capture.is_none());
                 calls += 1;
-                Some(
-                    owner
-                        .invoke(request.node, request.call, request.request, input)
-                        .await
-                        .unwrap(),
-                )
+                let mut started = None;
+                let bytes = owner
+                    .invoke_observing_acquisition(
+                        request.node,
+                        request.call,
+                        request.request,
+                        input,
+                        |node, id| {
+                            assert_eq!(node, pulse_node);
+                            assert_eq!(id, request.request);
+                            started = Some(Instant::now().as_millis());
+                        },
+                    )
+                    .await
+                    .unwrap();
+                pending_capture = Some((request.request, started));
+                Some(bytes)
             } else if request.node == tick_node {
                 assert!(pending_timer.is_none());
                 let duration = u64::from_le_bytes(input.try_into().unwrap());
@@ -223,7 +241,27 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                 )
                 .unwrap();
         }
-        match k.kernel.step().unwrap() {
+        let status = k.kernel.step().unwrap();
+        for driver in k.kernel.drivers() {
+            let ApplianceBack::Publication(back) = driver else {
+                continue;
+            };
+            let Some(snapshot) = back.snapshot() else {
+                continue;
+            };
+            if snapshot.sequence <= committed {
+                continue;
+            }
+            let (request, started) = pending_capture.take().expect("one admitted pulse request");
+            assert_eq!(snapshot.sequence, committed + 1);
+            assert_eq!(
+                started.is_none(),
+                snapshot.channel == PublicationChannel::GeometryRefusal
+            );
+            acquisition[snapshot.channel.index()] = Some((snapshot.sequence, request, started));
+            committed = snapshot.sequence;
+        }
+        match status {
             SchedulerStatus::Drained => {
                 drained = true;
                 break;
@@ -237,7 +275,11 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
         }
     }
     assert!(
-        drained && calls == count && u64::from(owner.inspection().completed_operations) == count
+        drained
+            && pending_capture.is_none()
+            && committed == count
+            && calls == count
+            && u64::from(owner.inspection().completed_operations) == count
     );
     let (peak, retained, after) = probe_heap::ALLOCATOR.observation();
     assert_eq!(allocations, after);
@@ -252,6 +294,15 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                 let mut line = heapless::String::<256>::new();
                 writeln!(line,"{{\"schema\":\"conduit.appliance-pico@1\",\"phase\":\"retained-publication\",\"channel\":\"{}\",\"sequence\":{},\"canonical_bytes\":{}}}", snapshot.channel.kind_id(), snapshot.sequence, snapshot.canonical.len()).unwrap();
                 let _ = link.write_text(&line).await;
+                let (sequence, request, started) = acquisition[snapshot.channel.index()]
+                    .expect("retained publication acquisition");
+                assert_eq!(sequence, snapshot.sequence);
+                if let Some(ticks) = started {
+                    line.clear();
+                    writeln!(line,"{{"schema":"conduit.appliance-pico@1","phase":"retained-acquisition","boot":"{boot}","sequence":{sequence},"pulse_request":{},"acquired_ms":{ticks}}}", request.0).unwrap();
+                    let _ = link.write_text(&line).await;
+                }
+
             }
         }
     }
