@@ -1,6 +1,16 @@
 //! Current-member recording attribution against selected Owner custody.
 use super::*;
 
+/// The Owner keeps the signed receipt before transport can lose its reply.
+#[derive(serde::Serialize)]
+struct RetainedRecordingAcceptance<'a> {
+    challenge: &'a conduit_body::CurrentMemberPayloadChallenge,
+    accepting_play: &'a conduit_core::ActivePlayId,
+    transcript: [u8; 32],
+    producer_signature: &'a [u8],
+    acceptance_signature: &'a [u8],
+}
+
 impl Owner {
     /// Issue one challenge for the exact current member and selected JSON
     /// residence. A signed payload remains attribution, not publication approval.
@@ -142,10 +152,25 @@ impl Owner {
             &reference,
             &attributed,
         )?;
-        Ok((
-            outcome.report.report().play.active_play_id.clone(),
-            acceptance,
-        ))
+        let play = &outcome.report.report().play.active_play_id;
+        let transcript = conduit_body::current_member_payload_acceptance_transcript(
+            attributed.challenge(),
+            attributed.payload(),
+            play,
+        )
+        .map_err(|error| format!("recording acceptance transcript: {error:?}"))?;
+        let retained = RetainedRecordingAcceptance {
+            challenge: attributed.challenge(),
+            accepting_play: play,
+            transcript,
+            producer_signature: signature,
+            acceptance_signature: &acceptance,
+        };
+        crate::durable_host::write_json_atomic(
+            &root.join("body/recording-acceptance.json"),
+            &retained,
+        )?;
+        Ok((play.clone(), acceptance))
     }
 
     /// Consume a matching attempt before decoding or effects. Current member,
