@@ -133,6 +133,20 @@ pub(super) fn encode_commit(
     receipt: &DelegatedBodyPreparationReceipt,
     biography: &BodyBiographyEvidence,
 ) -> Result<usize, String> {
+    encode_retained_command(
+        workspace,
+        &BorrowedCommand::Commit {
+            session_id,
+            preparation_id: &receipt.preparation_id,
+            biography,
+        },
+    )
+}
+
+pub(super) fn encode_retained_command(
+    workspace: &Arc<Mutex<StartupMemberControlWorkspace>>,
+    command: &impl Serialize,
+) -> Result<usize, String> {
     let mut workspace = workspace
         .lock()
         .map_err(|_| "startup workspace unavailable")?;
@@ -142,11 +156,7 @@ pub(super) fn encode_commit(
         &Frame {
             kind: "startup-member",
             protocol: 1,
-            command: &BorrowedCommand::Commit {
-                session_id,
-                preparation_id: &receipt.preparation_id,
-                biography,
-            },
+            command,
         },
     )
     .map_err(|_| "retained startup Commit exceeds its finite frame")?;

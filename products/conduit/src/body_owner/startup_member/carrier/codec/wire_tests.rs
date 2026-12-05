@@ -81,3 +81,49 @@ fn fixed_commit_wire_preserves_retained_scope_and_refuses_missing_fields() {
     ));
     receiver.release().unwrap();
 }
+
+#[test]
+fn fixed_fragment_commit_wire_retains_the_entire_preparation_receipt() {
+    let (host, session, delegated, receiver) =
+        crate::durable_host_control::startup_member::prepared_wire_custody();
+    let receipt = MemberFragmentPreparationReceipt {
+        global_play: delegated.global_play,
+        host_id: delegated.host_id,
+        boot_id: delegated.boot_id,
+        offer_generation: delegated.offer_generation,
+        fragments: vec![conduit_std_host::FragmentPreparationReceipt {
+            fragment_id: session.realization().unwrap().plan.plots[0].plan.fragments[0]
+                .fragment_id
+                .clone(),
+            play: delegated.member_play,
+        }],
+    };
+    let workspace = host
+        .prepare_startup_member_control_workspace()
+        .unwrap()
+        .into_shared();
+    let session_id = receiver.wire_session_id();
+    let retained = session.evidence();
+    let length =
+        Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained).unwrap();
+    let bytes = workspace.lock().unwrap().write_buffer()[..length].to_vec();
+    let reply = crate::host_rendezvous::wire_fixture_exchange(&bytes, |command| match command {
+        Command::CommitFragments {
+            session_id: actual,
+            receipt: decoded,
+            biography,
+        } => {
+            assert_eq!(actual, session_id);
+            assert_eq!(*decoded, receipt);
+            assert_eq!(*biography, *retained);
+            Ok(Reply::FragmentsCommitted { receipt: decoded })
+        }
+        _ => panic!("expected fragment Commit"),
+    })
+    .unwrap();
+    crate::durable_host_control::startup_member::preflight::reply(&reply).unwrap();
+    let result: Response = serde_json::from_slice(&reply).unwrap();
+    assert!(
+        matches!(result.reply, Reply::FragmentsCommitted { receipt: actual } if *actual == receipt)
+    );
+}
