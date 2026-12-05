@@ -76,6 +76,7 @@ impl StdHost {
                 body_time: None,
                 clock_quality: None,
                 last_clock_sample: None,
+                funded_clock: None,
                 _image_memory: Some([lowering_lease, runtime_lease]),
             }),
             Err(error) => {

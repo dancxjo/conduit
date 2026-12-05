@@ -380,7 +380,7 @@ fn cross_host_quality_admission_checks_the_whole_elapsed_horizon() {
     let stale = sample("host/a", "boot/replaced", 100);
     let (results, probe) = allocation_probe::observe(|| {
         [
-            ready.require_ready_with_execution_bounds(&correlation, &at, zero, zero),
+            ready.require_ready_at_ticks(&correlation, at.clock(), at.ticks(), zero, zero),
             ready.require_ready_with_execution_bounds(&correlation, &stale, zero, zero),
             ready.require_ready_with_execution_bounds(
                 &correlation,

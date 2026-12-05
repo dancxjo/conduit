@@ -16,6 +16,7 @@ use conduit_kernel::scheduler::{HostCallRequest, SchedulerStatus};
 use core::ops::{Deref, DerefMut};
 
 mod funded;
+mod funded_clock;
 
 pub struct AdmittedRemoteFragment {
     runtime: InstalledRemoteFragment,
@@ -25,6 +26,7 @@ pub struct AdmittedRemoteFragment {
     body_time: Option<(BodyTimeRequirement, BodyHostTimeAdmission)>,
     clock_quality: Option<BodyTimeQuality>,
     last_clock_sample: Option<conduit_core::MonotonicInstant>,
+    funded_clock: Option<funded_clock::FundedRemoteClock>,
     _image_memory: Option<[crate::kernel_preparation::ImageMemoryLease; 2]>,
 }
 
@@ -33,6 +35,7 @@ pub struct AdmittedRemoteFragment {
 pub enum RemoteBodyTimeStepRefusal {
     NotQualified,
     Quality(BodyTimeQuality),
+    Readiness(BodyTimeRefusal),
     Kernel(String),
 }
 
@@ -62,6 +65,15 @@ impl AdmittedRemoteFragment {
         &mut self,
         timer: &mut T,
     ) -> Result<SchedulerStatus, RemoteBodyTimeStepRefusal> {
+        if let Some(clock) = &mut self.funded_clock {
+            clock
+                .advance(timer)
+                .map_err(RemoteBodyTimeStepRefusal::Readiness)?;
+            return self
+                .runtime
+                .step_body_time_admitted()
+                .map_err(RemoteBodyTimeStepRefusal::Kernel);
+        }
         let (requirement, admission) = self
             .body_time
             .as_ref()
@@ -283,6 +295,7 @@ impl StdHost {
             body_time: None,
             clock_quality: None,
             last_clock_sample: None,
+            funded_clock: None,
             _image_memory: None,
         })
     }

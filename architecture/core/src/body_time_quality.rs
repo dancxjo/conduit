@@ -5,8 +5,8 @@ use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BodyClockCorrelation, BodyTimeEstimate, BodyTimeRefusal, MonotonicDuration, MonotonicInstant,
-    TemporalScale, MAXIMUM_TEMPORAL_IDENTITY_BYTES,
+    BodyClockCorrelation, BodyTimeEstimate, BodyTimeRefusal, MonotonicClockIdentity,
+    MonotonicDuration, MonotonicInstant, TemporalScale, MAXIMUM_TEMPORAL_IDENTITY_BYTES,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,8 +83,27 @@ impl BodyTimeRequirement {
         transport_uncertainty: MonotonicDuration,
         scheduler_uncertainty: MonotonicDuration,
     ) -> Result<(), BodyTimeRefusal> {
+        self.require_ready_at_ticks(
+            correlation,
+            sample.clock(),
+            sample.ticks(),
+            transport_uncertainty,
+            scheduler_uncertainty,
+        )
+    }
+
+    /// Check a fresh reading on an independently selected clock without
+    /// constructing an owned instant or diagnostic projection.
+    pub fn require_ready_at_ticks(
+        &self,
+        correlation: &BodyClockCorrelation,
+        clock: &MonotonicClockIdentity,
+        ticks: u64,
+        transport_uncertainty: MonotonicDuration,
+        scheduler_uncertainty: MonotonicDuration,
+    ) -> Result<(), BodyTimeRefusal> {
         let tolerance = self.execution_tolerance(transport_uncertainty, scheduler_uncertainty)?;
-        self.project_horizon(correlation, sample, tolerance)?
+        self.project_horizon(correlation, clock, ticks, tolerance)?
             .horizon
             .map(|_| ())
     }
@@ -152,7 +171,7 @@ impl BodyTimeRequirement {
         tolerance: u64,
     ) -> BodyTimeQuality {
         let HorizonProjection { now, horizon } =
-            match self.project_horizon(correlation, sample, tolerance) {
+            match self.project_horizon(correlation, sample.clock(), sample.ticks(), tolerance) {
                 Ok(projections) => projections,
                 Err(reason) => return BodyTimeQuality::Unsupported { reason },
             };
@@ -171,7 +190,8 @@ impl BodyTimeRequirement {
     fn project_horizon(
         &self,
         correlation: &BodyClockCorrelation,
-        sample: &MonotonicInstant,
+        clock: &MonotonicClockIdentity,
+        ticks: u64,
         tolerance: u64,
     ) -> Result<HorizonProjection, BodyTimeRefusal> {
         if self.body_basis != correlation.body_basis()
@@ -179,16 +199,14 @@ impl BodyTimeRequirement {
         {
             return Err(BodyTimeRefusal::DifferentBody);
         }
-        let clock = sample.clock();
-        let now = correlation.project_ticks(clock, sample.ticks(), true)?;
+        let now = correlation.project_ticks(clock, ticks, true)?;
         if !within_tolerance(&now, tolerance) {
             return Err(BodyTimeRefusal::InsufficientQuality);
         }
         let horizon = (|| {
             let local = convert_duration(self.horizon, clock.scale())
                 .ok_or(BodyTimeRefusal::InvalidHorizon)?;
-            let ticks = sample
-                .ticks()
+            let ticks = ticks
                 .checked_add(local.ticks())
                 .ok_or(BodyTimeRefusal::InvalidHorizon)?;
             let estimate = correlation.project_ticks(clock, ticks, true)?;

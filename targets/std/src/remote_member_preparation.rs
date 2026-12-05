@@ -95,9 +95,6 @@ impl StdHost {
         let count = scope.local_fragments().flatten().count();
         let selected_image = self.kernel_resources.has_image_bounds();
         let memory = if selected_image {
-            if body_time.is_some() {
-                return Err("selected IMAGE member BodyTime needs owned clock backing".into());
-            }
             self.kernel_resources.preflight_image_shape(
                 scope
                     .local_fragments()
@@ -123,6 +120,9 @@ impl StdHost {
         for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
             let admitted = match body_time {
+                Some(admission) if selected_image => {
+                    self.prepare_funded_remote_body_time(scope, admission, timer)
+                }
                 Some(admission) => {
                     self.prepare_remote_fragment_with_body_time(plan, admission, fragment, timer)
                 }

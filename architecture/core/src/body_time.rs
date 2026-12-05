@@ -323,6 +323,38 @@ impl BodyClockCorrelation {
         self.local_anchor.clock()
     }
 
+    /// Requested String backing of an owned clone, excluding inline fields.
+    pub fn clone_backing_bytes(&self) -> Option<usize> {
+        let clock = self.local_clock();
+        let reserve = self
+            .body_basis
+            .len()
+            .checked_add(clock.host_id().as_str().len())?
+            .checked_add(clock.boot_id().as_str().len())?
+            .checked_add(clock.basis_id().len())?;
+        match &self.provenance {
+            ClockProvenance::Peer {
+                host_id,
+                boot_id,
+                admission_reference,
+                policy_id,
+                ..
+            } => reserve
+                .checked_add(host_id.as_str().len())?
+                .checked_add(boot_id.as_str().len())?
+                .checked_add(admission_reference.len())?
+                .checked_add(policy_id.len()),
+            ClockProvenance::External {
+                provider_id,
+                admission_reference,
+                policy_id,
+            } => reserve
+                .checked_add(provider_id.len())?
+                .checked_add(admission_reference.len())?
+                .checked_add(policy_id.len()),
+        }
+    }
+
     pub fn body_basis(&self) -> &str {
         &self.body_basis
     }
