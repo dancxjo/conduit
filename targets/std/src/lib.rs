@@ -208,6 +208,7 @@ mod remote_host_fragment;
 mod remote_member_preparation;
 pub use remote_host_fragment::{AdmittedRemoteFragment, RemoteBodyTimeStepRefusal};
 pub use remote_member_preparation::{
+    SelectedMemberTcpConnection,
     CommittedMemberFragments, FragmentPreparationReceipt, MemberFragmentPreparationReceipt,
     PreparedMemberFragments,
 };

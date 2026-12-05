@@ -9,6 +9,8 @@ use conduit_core::{ActivePlayIdentity, BootId, FragmentId, HostId, OfferGenerati
 use serde::{Deserialize, Serialize};
 mod owner;
 mod storage;
+mod tcp;
+pub use tcp::SelectedMemberTcpConnection;
 
 /// Publish only after every fragment assigned to this Host has been funded.
 /// The caller authenticates this receipt against the actual member carrier.
@@ -34,12 +36,14 @@ pub struct PreparedMemberFragments {
     receipt: MemberFragmentPreparationReceipt,
     fragments: Vec<AdmittedRemoteFragment>,
     memory: Option<ImageMemoryLease>,
+    tcp_cords: Option<tcp::MemberTcpCords>,
 }
 
 #[must_use = "the original Host must release the committed fragments"]
 pub struct CommittedMemberFragments {
     fragments: Vec<AdmittedRemoteFragment>,
     _memory: Option<ImageMemoryLease>,
+    tcp_cords: Option<tcp::MemberTcpCords>,
 }
 
 impl CommittedMemberFragments {
@@ -170,6 +174,7 @@ impl StdHost {
             },
             fragments: Vec::with_capacity(count),
             memory,
+            tcp_cords: None,
         };
         for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
@@ -210,6 +215,7 @@ impl StdHost {
         Ok(CommittedMemberFragments {
             fragments: std::mem::take(&mut ticket.fragments),
             _memory: ticket.memory.clone(),
+            tcp_cords: ticket.tcp_cords.take(),
         })
     }
 
@@ -218,6 +224,7 @@ impl StdHost {
         ticket: &mut PreparedMemberFragments,
     ) -> Result<(), String> {
         self.require_member_fragment_owner(ticket)?;
+        ticket.tcp_cords.take();
         let mut first_error = None;
         while let Some(fragment) = ticket.fragments.pop() {
             if let Err(error) = self.release_remote_fragment(fragment) {

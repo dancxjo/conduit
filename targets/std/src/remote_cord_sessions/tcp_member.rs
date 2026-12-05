@@ -64,6 +64,15 @@ impl PreparedMemberCord {
 }
 
 impl PreparedTcpMemberCord {
+    pub(crate) fn matches_endpoint(
+        &self,
+        fragment: &AdmittedRemoteFragment,
+        endpoint: RemoteEndpointId,
+    ) -> bool {
+        self.transport.cord.endpoint() == endpoint
+            && self.transport.cord.require_local_play(fragment).is_ok()
+    }
+
     /// Promote only after the original Host returns the committed runtimes.
     /// A refused activation leaves the caller's socket and buffers intact.
     pub fn activate(
