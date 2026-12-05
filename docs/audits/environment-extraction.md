@@ -1282,7 +1282,11 @@ with a simulated pulse provider. It checks the admitted request identity,
 captures simulated Boot time at acquisition, and seals the committed
 publication under the exact producer Plan and Play without allocating at
 append. The geometry refusal produces no acquisition time and cannot seal
-a recording.
+a recording. The authored appliance test also exercises repeated acquisition.
+A second pulse can become dispatchable before the prior publication commits.
+The sampler leaves that request in its admitted kernel slot until its one
+acquisition record is consumed by the committed publication. Other Host
+Calls remain eligible. The Pico diagnostic uses the same bounded handoff.
 
 The remaining production qualification starts with the installed sampler's
 admitted capture and Boot clock, binds that producer to the planned member
