@@ -337,6 +337,10 @@ pub(super) enum Request {
         protocol: u16,
         token: Vec<u8>,
     },
+    BodyMaintenanceLull {
+        protocol: u16,
+        token: Vec<u8>,
+    },
     Join {
         protocol: u16,
         token: Vec<u8>,
@@ -472,6 +476,7 @@ impl Request {
             | Request::BodyStart { token, .. }
             | Request::BodyStartRenewing { token, .. }
             | Request::BodyLull { token, .. }
+            | Request::BodyMaintenanceLull { token, .. }
             | Request::Join { token, .. }
             | Request::InstallBodyContext { token, .. }
             | Request::ObserveLocalModelPool { token, .. }

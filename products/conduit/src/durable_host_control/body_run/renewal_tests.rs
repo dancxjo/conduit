@@ -78,3 +78,46 @@ fn explicit_lull_disarms_renewal_even_when_deadline_already_requested_stop() {
     assert!(!runtime.host.body_is_running());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
+    let (root, mut runtime) = fixture();
+    let HostSource::Body { owner, .. } = &runtime.host else {
+        panic!("expected installed owner");
+    };
+    crate::durable_host::owner::fill_to_last_execution_slot(&root, owner);
+    runtime
+        .start_owned_body_selected(5_000, None, None, 0, false)
+        .unwrap();
+    let wait = Instant::now() + Duration::from_secs(4);
+    let play = loop {
+        runtime.progress_owned_body().unwrap();
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            panic!("expected installed owner");
+        };
+        if let Some(play) = owner.current_play_id() {
+            break play.as_str().to_owned();
+        }
+        assert!(Instant::now() < wait, "Play must start");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    assert_eq!(
+        runtime
+            .request_owned_body_lull_with_reservation(true)
+            .unwrap_err(),
+        "execution custody capacity exhausted before Play"
+    );
+    assert_eq!(
+        runtime.request_owned_body_lull().unwrap(),
+        (Some(play), true),
+        "ordinary Lull must still be able to stop the same Play"
+    );
+    let wait = Instant::now() + Duration::from_secs(10);
+    while runtime.host.body_is_running() {
+        runtime.progress_owned_body().unwrap();
+        assert!(Instant::now() < wait, "owner must settle after Lull");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
