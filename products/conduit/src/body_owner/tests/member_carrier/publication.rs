@@ -346,6 +346,7 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             &credential,
             &advertisement,
             Some(PublicationFixture::new(context(), &pending)),
+            false,
         );
         let history = state::execution_history(&root).unwrap();
         let receipts = history["receipts"].as_array().unwrap();
@@ -638,6 +639,16 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             .unwrap();
         drop(residence);
         let history_before = state::execution_history(&root).unwrap();
+        if committed.is_some() {
+            owner = crate::durable_host::routed_join::verify_retirement_refusal_on_pinned_tls(
+                owner,
+                &root,
+                &producer.root,
+                &returned,
+                &returned_advertisement,
+            );
+            assert_eq!(state::execution_history(&root).unwrap(), history_before);
+        }
         crate::durable_host::routed_join::recover_on_pinned_tls(
             owner,
             &root,

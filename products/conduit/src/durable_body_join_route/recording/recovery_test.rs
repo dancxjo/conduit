@@ -23,7 +23,40 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
     credential: &MembershipCredential,
     actual: &HostAdvertisement,
 ) {
-    run_on_pinned_tls(owner, owner_root, producer_root, credential, actual, None);
+    run_on_pinned_tls(
+        owner,
+        owner_root,
+        producer_root,
+        credential,
+        actual,
+        None,
+        false,
+    );
+}
+
+pub(in crate::durable_host) fn verify_retirement_refusal_on_pinned_tls(
+    owner: Owner,
+    owner_root: &Path,
+    producer_root: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+) -> Owner {
+    let generation = producer_root.join("body/recording-generation.json");
+    let before = fs::read(&generation).unwrap();
+    let candidate = generation.with_extension("tmp");
+    fs::create_dir(&candidate).unwrap();
+    let owner = run_on_pinned_tls(
+        owner,
+        owner_root,
+        producer_root,
+        credential,
+        actual,
+        None,
+        true,
+    );
+    fs::remove_dir(candidate).unwrap();
+    assert_eq!(fs::read(generation).unwrap(), before);
+    owner
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,7 +114,8 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
     credential: &MembershipCredential,
     actual: &HostAdvertisement,
     publication: Option<PublicationFixture>,
-) {
+    expect_retirement_refusal: bool,
+) -> Owner {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let certificate = owner_root.join("recovery-fixture-cert.pem");
@@ -121,7 +155,7 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
     let fixture = producer_root.join("recording-recovery-process.json");
     fs::write(
         &fixture,
-        serde_json::to_vec(&(actual, &encounter, publication)).unwrap(),
+        serde_json::to_vec(&(actual, &encounter, publication, expect_retirement_refusal)).unwrap(),
     )
     .unwrap();
     std::thread::scope(|scope| {
@@ -171,7 +205,8 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
         .unwrap();
         exchange.join().unwrap();
         assert_eq!(served.stop, FixtureStop::Requested);
-    });
+        served.owner
+    })
 }
 
 #[test]
@@ -179,10 +214,11 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
 fn recording_recovery_producer_process() {
     let fixture =
         std::path::PathBuf::from(std::env::var_os("CONDUIT_RECORDING_RECOVERY_PROCESS").unwrap());
-    let (actual, encounter, publication): (
+    let (actual, encounter, publication, expect_retirement_refusal): (
         HostAdvertisement,
         MemberEncounter,
         Option<PublicationFixture>,
+        bool,
     ) = serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
     // The producer test installation may be deep enough to exceed sun_path.
     // Both producer endpoints use the same installed directory via its cwd.
@@ -246,6 +282,11 @@ fn recording_recovery_producer_process() {
             service.join().unwrap().unwrap_err(),
             "producer recovery fixture completed"
         );
-        result.unwrap();
+        if expect_retirement_refusal {
+            let error = result.unwrap_err();
+            assert!(error.contains("os error 21"), "{error}");
+        } else {
+            result.unwrap();
+        }
     });
 }

@@ -349,5 +349,6 @@ fn receive_acceptance(
 mod recovery_test;
 #[cfg(test)]
 pub(in crate::durable_host) use recovery_test::{
-    recover_on_pinned_tls, run_on_pinned_tls, PublicationFixture,
+    recover_on_pinned_tls, run_on_pinned_tls, verify_retirement_refusal_on_pinned_tls,
+    PublicationFixture,
 };

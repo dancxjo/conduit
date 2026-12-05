@@ -35,6 +35,9 @@ and fresh-Boot recovery after a disconnect before the Owner receives the chunk o
 an interruption between the Recorder effect and the Owner journal. The Owner
 journals the exact committed Play before the producer
 retires its generation. A separate process checks the retained retirement.
+The receipt replay case also blocks the producer's retirement write, checks
+that the pending generation stays byte-for-byte intact, and retries with the
+same Owner receipt.
 The proof uses a simulated DHT11 frame and a test-only interruption. Pico
 acquisition and physical acceptance remain separate requirements.
 
