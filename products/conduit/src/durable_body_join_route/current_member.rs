@@ -63,7 +63,7 @@ pub(super) fn serve(
     result.and(retired)
 }
 
-fn serve_with(
+pub(in crate::durable_host::routed_join) fn serve_with(
     encounter: &MemberEncounter,
     line: &mut SecureWebSocketLine,
     frame: MemberReturnFrame,

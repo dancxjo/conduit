@@ -442,42 +442,16 @@ fn run(recording: bool, installed_route: bool) {
             &returned_advertisement,
         )
         .unwrap();
-        let (new_carrier, owner_proof) = begin(&mut owner, &returned, &returned_advertisement);
-        assert_eq!(new_carrier.responder, fresh_peer);
-        let producer_proof = signature(&new_carrier, &key);
-        conduit_body::FederatedReceivingSession::establish(
-            new_carrier.clone(),
-            producer_proof,
-            owner_proof,
-            crate::durable_host::current_time_millis().unwrap(),
-        )
-        .unwrap();
-        owner
-            .complete_current_member_carrier(&new_carrier, producer_proof)
-            .unwrap();
-        let (recovered_play, recovered_signature) = owner
-            .recover_member_recording_acceptance(
-                &root,
-                &new_carrier.session_id,
-                pending.content().as_bytes(),
-                retained_attempt.signature(),
-            )
-            .unwrap();
-        assert_eq!(
-            (&recovered_play, recovered_signature),
-            (&committed_play, acceptance)
+        drop(residence);
+        let exact_acceptance = crate::durable_host::routed_join::recover_on_pinned_tls(
+            &mut owner,
+            &root,
+            &producer.root,
+            &returned,
+            &returned_advertisement,
         );
-        let verified = retained_attempt
-            .verify_recovered_acceptance(
-                &producer.root,
-                &returned,
-                &returned_advertisement,
-                &reopened,
-                &recovered_play,
-                &recovered_signature,
-            )
-            .unwrap();
-        residence.retire(&verified).unwrap();
+        assert_eq!(exact_acceptance, (committed_play, acceptance));
+        let residence = RecordingResidence::open(&producer.root).unwrap();
         assert!(matches!(
             residence
                 .recover(context(), &contract, 1, &reference)

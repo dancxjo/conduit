@@ -185,6 +185,8 @@ mod current_member;
 pub(crate) use current_member::resume as resume_current_member;
 #[cfg(all(target_os = "linux", feature = "native-display"))]
 pub(crate) use current_member::resume_with_receiver as resume_current_member_with_receiver;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use current_member::serve_with as serve_current_member_fixture;
 
 fn refuse(line: &mut conduit_std_host::secure_websocket::SecureWebSocketLine, error: &str) {
     let _ = send(
