@@ -335,6 +335,11 @@ pub(super) fn check_tcp_ticket_custody(
         .unwrap();
     let mut cord = active.activate_tcp_cord(&local_play, endpoint).unwrap();
     assert!(active.activate_tcp_cord(&local_play, endpoint).is_err());
+    #[cfg(unix)]
+    {
+        assert!(cord.poll_receive(&mut sink_active, 2000).is_err());
+        assert!(cord.poll_receive(&mut active, 2000).unwrap().is_none());
+    }
     cord.send(&mut active, None).unwrap();
     peer.join().unwrap();
     drop(cord);

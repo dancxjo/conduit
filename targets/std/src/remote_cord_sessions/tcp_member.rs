@@ -119,6 +119,34 @@ impl CommittedTcpMemberCord {
         )
     }
 
+    /// An idle socket leaves the protected channel and kernel state intact.
+    /// Once a frame starts, the original finite read deadline still applies.
+    #[cfg(unix)]
+    pub fn poll_receive(
+        &mut self,
+        committed: &mut CommittedMemberFragments,
+        timeout_millis: u32,
+    ) -> Result<Option<MemberCordEvent>, MemberCordRefusal> {
+        let local = self.transport.committed_endpoint(committed)?;
+        match self.transport.carrier.read_ready() {
+            Ok(false) => Ok(None),
+            Ok(true) => self
+                .transport
+                .cord
+                .receive_and_apply_via(
+                    local,
+                    &mut self.transport.workspace,
+                    &mut self.transport.carrier,
+                    timeout_millis,
+                )
+                .map(Some),
+            Err(error) => {
+                self.transport.cord.close_channel();
+                Err(MemberCordRefusal::Carrier(error))
+            }
+        }
+    }
+
     pub fn receive(
         &mut self,
         committed: &mut CommittedMemberFragments,

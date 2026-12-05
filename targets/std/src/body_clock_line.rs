@@ -80,6 +80,31 @@ impl<S: BorrowMut<TcpStream>> ProtectedTcpFrameCarrier<S> {
     pub fn new(stream: S, timeout: Duration) -> Self {
         Self { stream, timeout }
     }
+
+    /// Observe socket readiness without waiting, consuming bytes, or
+    /// changing its mode. EOF is ready so the framed read reports the loss.
+    #[cfg(unix)]
+    pub(crate) fn read_ready(&mut self) -> Result<bool, CarrierFailure> {
+        use std::os::fd::AsRawFd;
+
+        let mut fd = libc::pollfd {
+            fd: self.stream.borrow_mut().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // The live borrow owns the descriptor for this single nonblocking call.
+        let result = unsafe { libc::poll(&mut fd, 1, 0) };
+        if result < 0 {
+            return match std::io::Error::last_os_error().kind() {
+                std::io::ErrorKind::Interrupted => Ok(false),
+                _ => Err(CarrierFailure::Lost),
+            };
+        }
+        if fd.revents & libc::POLLNVAL != 0 {
+            return Err(CarrierFailure::Lost);
+        }
+        Ok(fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0)
+    }
 }
 
 impl<S: BorrowMut<TcpStream>> ProtectedFrameCarrier for ProtectedTcpFrameCarrier<S> {
