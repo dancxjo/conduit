@@ -137,7 +137,9 @@ fn clear_token(request: &mut Request) {
         #[cfg(all(test, feature = "member-return-prototype"))]
         Request::BodyMemberImageReturn { token, .. } => token.fill(0),
         #[cfg(target_os = "linux")]
-        Request::Notebook { token, .. } => token.fill(0),
+        Request::Notebook { token, .. }
+        | Request::MemberRecordingBegin { token, .. }
+        | Request::MemberRecordingPublish { token, .. } => token.fill(0),
         Request::BodyInspect { token, .. }
         | Request::BodyInvite { token, .. }
         | Request::BodyPrepareInvitationRoute { token, .. }

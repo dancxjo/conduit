@@ -106,7 +106,7 @@ impl Owner {
             return Err("recording publication requires a finite residence deadline".into());
         }
         let attributed = self.authenticate_member_recording(session, payload, signature)?;
-        let source = super::super::retained_source::checked(root)?
+        let source = super::super::super::retained_source::checked(root)?
             .ok_or("retained recording Source is absent")?;
         self.plan_selected_residence(&source)?;
         let outcome =
