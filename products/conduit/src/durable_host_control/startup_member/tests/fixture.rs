@@ -54,7 +54,7 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
                 },
                 conduit_planner::ConnectionQueueLimits {
                     item_capacity: 1,
-                    byte_capacity: conduit_time::TICK_ENCODED_LEN as u32,
+                    byte_capacity: conduit_time::TICK_ENCODED_LEN,
                 },
             )
         })
@@ -70,7 +70,7 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
             connection_bases: &Default::default(),
             line_candidates: &Default::default(),
             connection_item_capacity: 1,
-            connection_byte_capacity: conduit_time::TICK_ENCODED_LEN as u32,
+            connection_byte_capacity: conduit_time::TICK_ENCODED_LEN,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
