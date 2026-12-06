@@ -20,6 +20,15 @@ pub struct NativeSurfacePossessionReceipt {
     pub lifecycle: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeSurfacePossessionError {
+    InvalidPlan,
+    ClaimRefused,
+    RetirementRefused,
+}
+
+use NativeSurfacePossessionError::{ClaimRefused, InvalidPlan, RetirementRefused};
+
 // One exact renderer resource operation, retained until its Mask Play retires.
 #[allow(dead_code)]
 pub struct ActiveNativeSurfacePossession {
@@ -36,7 +45,7 @@ impl ActiveNativeSurfacePossession {
         plan: &Plan,
         active_play_id: ActivePlayId,
         renderer: &conduit_core::PlacementId,
-    ) -> Result<Self, ()> {
+    ) -> Result<Self, NativeSurfacePossessionError> {
         let mut connections = plan
             .fragments
             .iter()
@@ -44,31 +53,31 @@ impl ActiveNativeSurfacePossession {
             .filter(|connection| {
                 connection.sink_placement_id == *renderer && connection.resource.is_some()
             });
-        let connection = connections.next().ok_or(())?;
+        let connection = connections.next().ok_or(InvalidPlan)?;
         if connections.next().is_some() {
-            return Err(());
+            return Err(InvalidPlan);
         }
-        let resource = connection.resource.as_ref().ok_or(())?;
+        let resource = connection.resource.as_ref().ok_or(InvalidPlan)?;
         let source = plan
             .fragments
             .iter()
             .flat_map(|fragment| &fragment.placements)
             .find(|placement| placement.placement_id == connection.source_placement_id)
-            .ok_or(())?;
+            .ok_or(InvalidPlan)?;
         let sink = plan
             .fragments
             .iter()
             .flat_map(|fragment| &fragment.placements)
             .find(|placement| placement.placement_id == connection.sink_placement_id)
-            .ok_or(())?;
-        let base = source.base.as_ref().ok_or(())?;
+            .ok_or(InvalidPlan)?;
+        let base = source.base.as_ref().ok_or(InvalidPlan)?;
         let mut grants = sink
             .authority
             .iter()
             .filter(|grant| grant.host_call_contract_id.as_str() == "conduit.host/present@1");
-        let authority = grants.next().ok_or(())?;
+        let authority = grants.next().ok_or(InvalidPlan)?;
         if grants.next().is_some() {
-            return Err(());
+            return Err(InvalidPlan);
         }
         let binding = &resource.source_binding;
         // All owned strings come from this finite set plus fixed literals.
@@ -102,7 +111,7 @@ impl ActiveNativeSurfacePossession {
             || binding.compute.is_some()
             || binding.content.is_some()
         {
-            return Err(());
+            return Err(InvalidPlan);
         }
         if base.provider_instance_id != provider.entry.provider_instance_id
             || base.provider_generation != provider.entry.provider_generation
@@ -112,7 +121,7 @@ impl ActiveNativeSurfacePossession {
                 .iter()
                 .any(|pool| pool.pool_id == binding.pool_id)
         {
-            return Err(());
+            return Err(InvalidPlan);
         }
         let generation = ResourceGenerationId(format!(
             "{}/generation/{}",
@@ -175,14 +184,14 @@ impl ActiveNativeSurfacePossession {
             provider.issuer_key,
             1,
         )
-        .map_err(|_| ())?;
-        let handle = table.issue(request).map_err(|_| ())?;
+        .map_err(|_| ClaimRefused)?;
+        let handle = table.issue(request).map_err(|_| ClaimRefused)?;
         let offered =
             OfferedResourceCord::new(plan.plan_id.clone(), active_play_id, connection, handle)
-                .map_err(|_| ())?;
+                .map_err(|_| ClaimRefused)?;
         let cord = offered
             .accept(&connection.sink_placement_id, &connection.sink_port_id)
-            .map_err(|_| ())?;
+            .map_err(|_| ClaimRefused)?;
         let claim = BaseOperationClaim {
             host_id: scope.host_id,
             boot_id: scope.boot_id,
@@ -207,11 +216,11 @@ impl ActiveNativeSurfacePossession {
         })
     }
 
-    pub fn authorize(&mut self) -> Result<(), ()> {
+    pub fn authorize(&mut self) -> Result<(), NativeSurfacePossessionError> {
         self.lease = Some(
             self.cord
                 .authorize(&mut self.table, &self.claim)
-                .map_err(|_| ())?,
+                .map_err(|_| ClaimRefused)?,
         );
         Ok(())
     }
@@ -221,17 +230,23 @@ impl ActiveNativeSurfacePossession {
         self.lease.as_ref().map(|_| &self.claim)
     }
 
-    pub fn complete_and_retire(mut self) -> Result<NativeSurfacePossessionReceipt, ()> {
+    pub fn complete_and_retire(
+        mut self,
+    ) -> Result<NativeSurfacePossessionReceipt, NativeSurfacePossessionError> {
         self.cord
-            .complete(&mut self.table, self.lease.take().ok_or(())?, 1)
-            .map_err(|_| ())?;
+            .complete(
+                &mut self.table,
+                self.lease.take().ok_or(RetirementRefused)?,
+                1,
+            )
+            .map_err(|_| RetirementRefused)?;
         let inspection = self
             .cord
             .retire(&mut self.table, ResourcePortLifecycle::Play)
-            .map_err(|_| ())?;
-        let capability = self.table.inspections().next().ok_or(())?;
+            .map_err(|_| RetirementRefused)?;
+        let capability = self.table.inspections().next().ok_or(RetirementRefused)?;
         if capability.lifecycle != CapabilityLifecycle::Revoked {
-            return Err(());
+            return Err(RetirementRefused);
         }
         Ok(NativeSurfacePossessionReceipt {
             connection_id: inspection.connection_id,

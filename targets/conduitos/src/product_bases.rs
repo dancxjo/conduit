@@ -20,6 +20,11 @@ mod prepared_native_mask;
 #[cfg(all(feature = "native-compositor-core", not(target_os = "none")))]
 pub use prepared_native_mask::{NoNativeMaskImages, PreparedNativeMask, PreparedNativeMaskImages};
 
+#[cfg(all(target_os = "linux", feature = "native-compositor-core"))]
+pub use crate::native_surface_possession::{
+    ActiveNativeSurfacePossession, NativeSurfacePossessionError,
+};
+
 pub use crate::native_surface_provider::{
     InitializedNativeOutput, NativeSurfaceProvider, SurfaceProviderError,
 };
@@ -504,6 +509,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(all(target_os = "linux", feature = "native-compositor-core"))]
-pub use crate::native_surface_possession::ActiveNativeSurfacePossession;
