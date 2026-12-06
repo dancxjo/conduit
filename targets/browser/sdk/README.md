@@ -33,6 +33,12 @@ const participation = await host.participate({
 });
 ```
 
+For durable return, save both arguments from `onCredential(credential, pendingReturn)`
+together and await the storage write. Pass the pair back as `retainedCredential`
+and `retainedReturn` when the Host returns. A pending proof lets the owner recover
+a committed credential if its acknowledgement was lost. The Host still signs a
+fresh challenge to return.
+
 The Body remains the authority for planning and claiming a Play. Once that
 authority supplies an exact proposal and Play identity, the participation can
 acquire this Host's page resources and run the Play without exposing raw WASM

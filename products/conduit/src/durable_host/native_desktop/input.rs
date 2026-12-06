@@ -1,6 +1,32 @@
 //! Every genuine normalized occurrence retains its original ordering and edge.
 use super::*;
 use conduit_semantic_catalog::NormalizedPointerSample;
+use conduitos::native_compositor::CompositionReceipt;
+use std::io::Write;
+
+pub(super) struct InputFeedback {
+    sequence: u64,
+    observed_at: NativeInputTime,
+    superseded: u8,
+}
+impl InputFeedback {
+    pub(super) fn report(self, receipt: Option<&CompositionReceipt>) {
+        let Some(receipt) = receipt else { return };
+        let Some(elapsed) = self.observed_at.elapsed_millis() else {
+            return;
+        };
+        let _ = writeln!(
+            std::io::stderr(),
+            "native input {} presented face={} mask-play={} play-sequence={} sdl_age_ms={elapsed} superseded={}",
+            self.sequence,
+            receipt.face_id.as_str(),
+            receipt.active_play_id.as_str(),
+            receipt.play_sequence,
+            self.superseded,
+        );
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PointerHistory {
     pub(super) pressed: bool,
@@ -31,6 +57,7 @@ impl NativeDesktop {
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
         event: NativeInput,
+        observed_at: Option<NativeInputTime>,
     ) -> Result<(), String> {
         let press = if let NativeInput::Pointer(sample) = &event {
             self.history.observe(sample)?
@@ -53,6 +80,13 @@ impl NativeDesktop {
             .checked_add(1)
             .ok_or("native input sequence exhausted")?;
         self.input_sequence = sequence;
+        let feedback = || {
+            observed_at.map(|observed_at| InputFeedback {
+                sequence,
+                observed_at,
+                superseded: 0,
+            })
+        };
         let model = self.model.as_ref().ok_or("native model absent")?;
         let shown = model.get().shown.as_ref().ok_or("native Show absent")?;
         self.carrier
@@ -103,24 +137,48 @@ impl NativeDesktop {
                             {
                                 return Err(error.as_str().to_string());
                             }
-                            session
+                            let presented = session
                                 .flush()
                                 .map_err(|error| error.as_str().to_string())?;
+                            if let Some(feedback) = feedback() {
+                                feedback.report(presented.as_ref());
+                            }
                             return Ok(None);
                         }
                         Err(error) => return Err(error.as_str().to_string()),
                     };
                     match result {
                         FaceSceneInput::Submitted { interaction, .. } => {
-                            session
+                            let presented = session
                                 .flush()
                                 .map_err(|error| error.as_str().to_string())?;
+                            if let Some(feedback) = feedback() {
+                                feedback.report(presented.as_ref());
+                            }
                             session
                                 .submit(*interaction)
                                 .map(Some)
                                 .map_err(|error| error.as_str().to_string())
                         }
-                        _ => {
+                        FaceSceneInput::Changed if held => {
+                            self.pending_input_feedback = feedback().map(|mut current| {
+                                if let Some(previous) = self.pending_input_feedback.take() {
+                                    current.superseded = previous.superseded.saturating_add(1);
+                                }
+                                current
+                            });
+                            Ok(None)
+                        }
+                        FaceSceneInput::Changed => {
+                            let presented = session
+                                .flush()
+                                .map_err(|error| error.as_str().to_string())?;
+                            if let Some(feedback) = feedback() {
+                                feedback.report(presented.as_ref());
+                            }
+                            Ok(None)
+                        }
+                        FaceSceneInput::Unchanged => {
                             if !held {
                                 session
                                     .flush()

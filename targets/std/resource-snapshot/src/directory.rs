@@ -96,6 +96,7 @@ impl SnapshotDirectory {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Name {
     bytes: [u8; 80],
     length: usize,

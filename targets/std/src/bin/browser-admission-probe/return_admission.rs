@@ -56,6 +56,7 @@ pub(super) fn accept_return(
         .send(&BrowserAdmissionEgress::ReturnChallenge {
             protocol: BROWSER_ADMISSION_PROTOCOL,
             challenge: return_challenge,
+            recovered_credential: None,
         })
         .map_err(|error| format!("send return challenge: {error:?}"))?;
     let proof = receive_return_proof(&mut socket)?;

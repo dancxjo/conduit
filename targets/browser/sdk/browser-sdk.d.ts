@@ -94,7 +94,8 @@ export class BrowserHost {
     invitation: string;
     expectedBodyId?: string | null;
     retainedCredential?: Readonly<Record<string, unknown>> | null;
-    onCredential?: (credential: Readonly<Record<string, unknown>>) => void | Promise<void>;
+    retainedReturn?: Readonly<Record<string, unknown>> | null;
+    onCredential?: (credential: Readonly<Record<string, unknown>>, pendingReturn: Readonly<Record<string, unknown>> | null) => void | Promise<void>;
     onState?: (state: string) => void;
     onBiographyEvidence?: (evidence: Readonly<Record<string, unknown>>) => void;
     onOfferEvidence?: (evidence: Readonly<Record<string, unknown>>) => void;

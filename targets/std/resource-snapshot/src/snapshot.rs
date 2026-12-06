@@ -5,13 +5,18 @@ use conduit_core::{
 use conduit_resource_snapshot::{
     PreparedSnapshotRecord, SnapshotRecordSelection, SnapshotRefusal, MAXIMUM_RECORD_BYTES,
 };
-use std::{io, os::fd::AsRawFd};
+use std::{
+    fs::Metadata,
+    io,
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoStage {
     CreateCandidate,
     WriteCandidate,
     SyncCandidate,
+    SyncStagedDirectory,
     PublishLink,
     RemoveCandidate,
     SyncDirectory,
@@ -23,6 +28,7 @@ pub enum FileSnapshotRefusal {
     Binding(SnapshotRefusal),
     InvalidKey,
     InvalidFile,
+    StagedRecordMismatch,
     AlreadyAttempted,
     CandidateNameExists,
     PublishedNameExists,
@@ -61,6 +67,36 @@ pub struct PreparedFileSnapshot<'a> {
     attempted: bool,
     buffer_len: usize,
 }
+/// Exact candidate created through a selected write binding. Publishing consumes
+/// this handle. Dropping it retains the private candidate for Root reconciliation.
+#[must_use = "a staged snapshot is private until its publication is completed"]
+pub struct StagedFileSnapshot<'a> {
+    directory: &'a SnapshotDirectory,
+    published: Name,
+    candidate: Name,
+}
+
+impl StagedFileSnapshot<'_> {
+    /// Expose the staged candidate without replacing another published generation.
+    pub fn publish(self) -> Result<(), FileSnapshotRefusal> {
+        self.directory
+            .link(self.candidate.cstr(), self.published.cstr())
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::EEXIST) {
+                    FileSnapshotRefusal::PublishedNameExists
+                } else {
+                    failure(IoStage::PublishLink, true, e)
+                }
+            })?;
+        self.directory
+            .unlink(self.candidate.cstr())
+            .map_err(|e| failure(IoStage::RemoveCandidate, true, e))?;
+        self.directory
+            .sync()
+            .map_err(|e| failure(IoStage::SyncDirectory, true, e))
+    }
+}
+
 impl<'a> PreparedFileSnapshot<'a> {
     pub fn prepare(
         directory: &'a SnapshotDirectory,
@@ -118,6 +154,90 @@ impl<'a> PreparedFileSnapshot<'a> {
         authority: &AuthorityBinding,
         content: &[u8],
     ) -> Result<(), FileSnapshotRefusal> {
+        self.write_candidate(authority, content)?.publish()
+    }
+
+    /// Retain the exact selected bytes and sync their private name. The ordinary
+    /// reader continues to resolve only the independently published name.
+    pub fn stage(
+        &mut self,
+        authority: &AuthorityBinding,
+        content: &[u8],
+    ) -> Result<StagedFileSnapshot<'a>, FileSnapshotRefusal> {
+        let staged = self.write_candidate(authority, content)?;
+        staged
+            .directory
+            .sync()
+            .map_err(|e| failure(IoStage::SyncStagedDirectory, false, e))?;
+        Ok(staged)
+    }
+
+    /// Reconcile a transaction whose Owner has authorized final publication.
+    /// Current write authority and the exact expected record are required even
+    /// if the published name already exists. A second name may be removed only
+    /// when it links to the same inode.
+    pub fn reconcile_publication(
+        &mut self,
+        authority: &AuthorityBinding,
+        expected_content: &[u8],
+    ) -> Result<(), FileSnapshotRefusal> {
+        if self.attempted {
+            return Err(FileSnapshotRefusal::AlreadyAttempted);
+        }
+
+        let expected = self.record.publication(authority, expected_content)?;
+        let published =
+            Self::match_named_record(self.directory, &self.published, &mut self.buffer, expected)?;
+        let candidate =
+            Self::match_named_record(self.directory, &self.candidate, &mut self.buffer, expected)?;
+        match (published, candidate) {
+            (None, None) => Err(FileSnapshotRefusal::Missing),
+            (None, Some(_)) => {
+                self.attempted = true;
+                StagedFileSnapshot {
+                    directory: self.directory,
+                    published: self.published.clone(),
+                    candidate: self.candidate.clone(),
+                }
+                .publish()
+            }
+            (Some(published), candidate) => {
+                if let Some(candidate) = candidate {
+                    if (published.dev(), published.ino()) != (candidate.dev(), candidate.ino()) {
+                        return Err(FileSnapshotRefusal::StagedRecordMismatch);
+                    }
+                    self.attempted = true;
+                    self.directory
+                        .unlink(self.candidate.cstr())
+                        .map_err(|e| failure(IoStage::RemoveCandidate, true, e))?;
+                }
+                self.attempted = true;
+                self.directory
+                    .sync()
+                    .map_err(|e| failure(IoStage::SyncDirectory, true, e))
+            }
+        }
+    }
+
+    fn match_named_record(
+        directory: &SnapshotDirectory,
+        name: &Name,
+        buffer: &mut [u8; MAXIMUM_RECORD_BYTES],
+        expected: &[u8],
+    ) -> Result<Option<Metadata>, FileSnapshotRefusal> {
+        match Self::load_named_record(directory, name, buffer) {
+            Ok((length, metadata)) if &buffer[..length] == expected => Ok(Some(metadata)),
+            Ok(_) => Err(FileSnapshotRefusal::StagedRecordMismatch),
+            Err(FileSnapshotRefusal::Missing) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_candidate(
+        &mut self,
+        authority: &AuthorityBinding,
+        content: &[u8],
+    ) -> Result<StagedFileSnapshot<'a>, FileSnapshotRefusal> {
         if self.attempted {
             return Err(FileSnapshotRefusal::AlreadyAttempted);
         }
@@ -164,21 +284,11 @@ impl<'a> PreparedFileSnapshot<'a> {
         candidate
             .sync_all()
             .map_err(|e| failure(IoStage::SyncCandidate, false, e))?;
-        self.directory
-            .link(self.candidate.cstr(), self.published.cstr())
-            .map_err(|e| {
-                if e.raw_os_error() == Some(libc::EEXIST) {
-                    FileSnapshotRefusal::PublishedNameExists
-                } else {
-                    failure(IoStage::PublishLink, true, e)
-                }
-            })?;
-        self.directory
-            .unlink(self.candidate.cstr())
-            .map_err(|e| failure(IoStage::RemoveCandidate, true, e))?;
-        self.directory
-            .sync()
-            .map_err(|e| failure(IoStage::SyncDirectory, true, e))
+        Ok(StagedFileSnapshot {
+            directory: self.directory,
+            published: self.published.clone(),
+            candidate: self.candidate.clone(),
+        })
     }
     /// Preflight authority before opening a file. Oversized, nonregular,
     /// corrupt and symlink records never become successful content.
@@ -196,16 +306,23 @@ impl<'a> PreparedFileSnapshot<'a> {
         authority: &AuthorityBinding,
     ) -> Result<(), FileSnapshotRefusal> {
         self.record.check_read_binding(authority)?;
-        let file = self
-            .directory
-            .open(self.published.cstr(), libc::O_RDONLY)
-            .map_err(|e| {
-                if e.raw_os_error() == Some(libc::ENOENT) {
-                    FileSnapshotRefusal::Missing
-                } else {
-                    failure(IoStage::OpenRead, false, e)
-                }
-            })?;
+        self.buffer_len =
+            Self::load_named_record(self.directory, &self.published, &mut self.buffer)?.0;
+        Ok(())
+    }
+
+    fn load_named_record(
+        directory: &SnapshotDirectory,
+        name: &Name,
+        buffer: &mut [u8; MAXIMUM_RECORD_BYTES],
+    ) -> Result<(usize, Metadata), FileSnapshotRefusal> {
+        let file = directory.open(name.cstr(), libc::O_RDONLY).map_err(|e| {
+            if e.raw_os_error() == Some(libc::ENOENT) {
+                FileSnapshotRefusal::Missing
+            } else {
+                failure(IoStage::OpenRead, false, e)
+            }
+        })?;
         let metadata = file
             .metadata()
             .map_err(|e| failure(IoStage::Read, false, e))?;
@@ -219,7 +336,7 @@ impl<'a> PreparedFileSnapshot<'a> {
             let count = unsafe {
                 libc::read(
                     file.as_raw_fd(),
-                    self.buffer[read..length].as_mut_ptr().cast(),
+                    buffer[read..length].as_mut_ptr().cast(),
                     length - read,
                 )
             };
@@ -245,7 +362,6 @@ impl<'a> PreparedFileSnapshot<'a> {
         if count != 0 {
             return Err(FileSnapshotRefusal::InvalidFile);
         }
-        self.buffer_len = length;
-        Ok(())
+        Ok((length, metadata))
     }
 }

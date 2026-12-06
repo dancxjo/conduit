@@ -256,7 +256,7 @@ export function openBrowserHumanInput({
   target.addEventListener("pointercancel", pointerInterrupted, true);
   target.addEventListener("lostpointercapture", pointerInterrupted, true);
   const pageLost = () => end("PageLost");
-  const focusLost = () => end("FocusLost");
+  const focusLost = () => end(document?.visibilityState === "hidden" ? "PageInactive" : "FocusLost");
   const visibility = () => document?.visibilityState === "hidden" ? end("PageInactive") : restoreFocus();
   document?.addEventListener?.("visibilitychange", visibility);
   if (focusOwner && (document?.visibilityState === "hidden" || document?.hasFocus?.() === false)) {
