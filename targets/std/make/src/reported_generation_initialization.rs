@@ -28,3 +28,11 @@ pub(super) fn offer() -> ImplementationOffer {
         build_feature: None,
     }
 }
+
+pub(super) fn pair_offer() -> ImplementationOffer {
+    ImplementationOffer {
+        base_kind: conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE.into(),
+        implementation_id: conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_DRIVER.into(),
+        ..offer()
+    }
+}

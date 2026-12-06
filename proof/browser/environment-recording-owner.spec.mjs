@@ -23,6 +23,8 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
   const nativeView = parseCaptureJSON(await readFile(path.join(native, 'available-view.json'), 'utf8'));
   const ready = JSON.parse(await readFile(path.join(service, 'ready.json'), 'utf8'));
   const samples = ready.samples_per_channel ?? 64;
+  const channels = ready.channels ?? 2;
+  assert.ok(channels === 2 || (channels === 4 && samples === 1));
   assert.ok(samples === 1 || samples === 64);
   const points = samples === 64 ? 16 : 1;
   const omitted = samples === 64 ? 16 : 0;
@@ -89,11 +91,11 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
   const capture = async identity => {
     await expect(page.locator('[data-owner-face-refresh]')).toBeEnabled();
     await page.locator('[data-owner-face-refresh]').click();
-    await expect.poll(() => page.evaluate(expected => {
+    await expect.poll(() => page.evaluate(({ samples, channels }) => {
       const view = globalThis.__conduitOwnerParticipation.face();
       return view?.show_state === 'available'
-        && view.subjects?.filter(s => s.quantity_series?.plot?.source_samples === expected).length === 2;
-    }, samples), { timeout: 15_000 }).toBe(true);
+        && view.subjects?.filter(s => s.quantity_series?.plot?.source_samples === samples).length === channels;
+    }, { samples, channels }), { timeout: 15_000 }).toBe(true);
     const occurrence = await page.evaluate(() => {
       const api = globalThis.__conduitOwnerParticipation;
       return { view: api.face(), canonical: api.canonicalFaceJSON(), credential: api.credential(), host: api.host() };
@@ -133,14 +135,24 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
       assert.deepEqual(recordingFacts(canonical.face), recordingFacts(nativeFace));
     }
     const series = occurrence.view.subjects.filter(s => s.quantity_series?.plot);
-    assert.equal(series.length, 2);
-    await expect(page.locator('.owner-face-series')).toHaveCount(2);
+    assert.equal(series.length, channels);
+    await expect(page.locator('.owner-face-series')).toHaveCount(channels);
     await expect(page.locator('.owner-face-series svg circle')).toHaveCount(2 * points);
     for (const reading of series) {
       assert.equal(reading.quantity_series.plot.source_samples, samples);
-      assert.equal(reading.quantity_series.plot.points.length, points);
+      const unavailableProducer = channels === 4 && reading.identity.startsWith('second/');
+      if (channels === 4) {
+        const nativeSeries = nativeView.subjects.find(subject => subject.identity === reading.identity);
+        assert.deepEqual(reading.quantity_series.plot, nativeSeries.quantity_series.plot);
+      }
+      assert.equal(reading.quantity_series.plot.points.length, unavailableProducer ? 0 : points);
       assert.equal(reading.quantity_series.plot.omitted_points, omitted);
-      assert.equal(reading.quantity_series.plot.unavailable_samples, unavailable);
+      assert.equal(reading.quantity_series.plot.unavailable_samples, unavailableProducer ? 1 : unavailable);
+    }
+    if (channels === 4) {
+      const titles = series.flatMap(({ quantity_series: { plot } }) =>
+        plot.points.map(point => `Sequence ${point.sequence}; producer Boot ${point.boot_ms} ms; ${point.value}`));
+      await expect(page.locator('.owner-face-series svg circle title')).toHaveText(titles);
     }
     if (samples === 64) assert.ok(Buffer.byteLength(JSON.stringify(canonical.face)) > 60 * 1024);
     return { occurrence, canonical, source, acknowledged };
@@ -172,7 +184,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     await expect.poll(() => {
       const face = command('face', ['--json']).face;
       return face.properties.filter(p => p.name === 'visible-samples' && p.value?.Count === samples).length;
-    }, { timeout: 15_000, intervals: [250, 500] }).toBe(2);
+    }, { timeout: 15_000, intervals: [250, 500] }).toBe(channels);
     const { occurrence, canonical, source, acknowledged } = await capture(identity);
     let returned = null;
     if (committed) {
@@ -208,7 +220,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
       started = true;
       await expect.poll(() => command('face', ['--json']).face.properties
         .filter(p => p.name === 'visible-samples' && p.value?.Count === samples).length,
-      { timeout: 15_000, intervals: [250, 500] }).toBe(2);
+      { timeout: 15_000, intervals: [250, 500] }).toBe(channels);
       returned = await capture(fresh);
       assert.equal(returned.occurrence.credential.part_id, original.part_id);
       assert.notEqual(returned.occurrence.credential.boot_id, original.boot_id);
@@ -230,7 +242,7 @@ test('complete original readings traverse a live Owner and fresh ordinary WASM M
     await writeFile(path.join(output, 'owner-show-response.json'), JSON.stringify(acknowledged.response));
     await writeFile(path.join(output, 'result.json'), JSON.stringify({
       schema: 'conduit.proof/environment-recording-owner-browser@1',
-      accepted: true, body_id: ready.body_id, browser_host_id: identity.hostId,
+      accepted: true, channels, body_id: ready.body_id, browser_host_id: identity.hostId,
       browser_boot_id: occurrence.credential.boot_id,
       face_id: canonical.face.identity, face_revision: canonical.face_revision_decimal,
       show_id: occurrence.view.show_id, chromium: true, wasm: true,

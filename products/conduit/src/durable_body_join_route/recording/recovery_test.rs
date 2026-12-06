@@ -68,6 +68,7 @@ pub(in crate::durable_host) struct PublicationFixture {
     play: ActivePlayId,
     reference: Vec<u8>,
     content: String,
+    interrupt_receipt: bool,
 }
 
 impl PublicationFixture {
@@ -80,7 +81,13 @@ impl PublicationFixture {
             play: context.play.clone(),
             reference: pending.expected_reference().to_vec(),
             content: pending.content().into(),
+            interrupt_receipt: false,
         }
+    }
+
+    pub(in crate::durable_host) fn interrupt_receipt(mut self) -> Self {
+        self.interrupt_receipt = true;
+        self
     }
 
     fn publish(
@@ -106,7 +113,25 @@ impl PublicationFixture {
             &self.content,
         )
         .map_err(|error| format!("fixture generation: {error:?}"))?;
-        super::publish_pending(root, actual, encounter, context(), &pending, None).map(|_| ())
+        if self.interrupt_receipt {
+            let result = super::publish_pending_with_receipt(
+                root,
+                actual,
+                encounter,
+                context(),
+                &pending,
+                None,
+                true,
+            )?;
+            if result.is_some() {
+                return Err(
+                    "fixture expected a newly published recording without a receipt".into(),
+                );
+            }
+            Ok(())
+        } else {
+            super::publish_pending(root, actual, encounter, context(), &pending, None).map(|_| ())
+        }
     }
 }
 
@@ -155,6 +180,9 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
         host_id: credential.host_id.clone(),
         candidate,
     };
+    let interrupt_receipt = publication
+        .as_ref()
+        .is_some_and(|item| item.interrupt_receipt);
     let fixture = producer_root.join("recording-recovery-process.json");
     fs::write(
         &fixture,
@@ -186,11 +214,20 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
                     owner_root, &encounter, &listener, &mut line, frame,
                 )
             })();
-            if result.is_err() {
+            if result.is_err() && !interrupt_receipt {
                 let _ = producer.kill();
             }
             let status = producer.wait().unwrap();
-            result.unwrap();
+            if interrupt_receipt {
+                // The producer deliberately closed after sending the signed
+                // payload. The caller must independently verify the committed
+                // receipt before attempting the normal recovery route.
+                if let Err(error) = result {
+                    assert_eq!(error, "send:Transport(BrokenPipe)");
+                }
+            } else {
+                result.unwrap();
+            }
             assert!(status.success());
         });
         let served = serve_owner(

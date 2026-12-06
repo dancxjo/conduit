@@ -83,6 +83,14 @@ fn source_grant(config: &StdHostConfig) -> AuthorityGrant {
     }
 }
 fn body_plan(host: &StdHost) -> (Wake, BodyPlan) {
+    body_plan_for(
+        host,
+        include_str!("../../../../plots/environment-recording-history/main.conduit"),
+        "environment-recording-history",
+    )
+}
+
+fn body_plan_for(host: &StdHost, source: &str, entry: &str) -> (Wake, BodyPlan) {
     use conduit_plot::*;
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
@@ -94,16 +102,9 @@ fn body_plan(host: &StdHost) -> (Wake, BodyPlan) {
     .unwrap();
     conduit_semantic_catalog::install_reported_generation_face_kind(&mut startup, &mut profile)
         .unwrap();
-    let checked = check_syntax_document(
-        &parse_syntax_document(include_str!(
-            "../../../../plots/environment-recording-history/main.conduit"
-        )),
-        &startup,
-    )
-    .unwrap();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     // Ordinary closed-root expansion, never the unbound authoring entrance.
-    let expanded =
-        expand_canonical_plot(&checked, "environment-recording-history", &profile).unwrap();
+    let expanded = expand_canonical_plot(&checked, entry, &profile).unwrap();
     let hosts = std::slice::from_ref(host.advertisement());
     let placements = conduit_planner::default_expanded_placements(&expanded, hosts).unwrap();
     let queues =
@@ -183,6 +184,65 @@ impl BodyFaceContributionObserver for Capture {
         Ok(())
     }
 }
+fn run_until_two_contributions(
+    host: &mut StdHost,
+    wake: &Wake,
+    plan: &BodyPlan,
+) -> (ImageBodyRunReport, Capture) {
+    let control = crate::RunControl::default();
+    let mut observer = Capture {
+        control: control.clone(),
+        current: None,
+        accepted: 0,
+        stop: Some(crate::RunControlRequestId::new("fixture/captured-history-complete").unwrap()),
+    };
+    let report = std::thread::scope(|scope| {
+        let (done, finish) = std::sync::mpsc::sync_channel::<()>(1);
+        let stop = control.clone();
+        scope.spawn(move || {
+            if finish.recv_timeout(Duration::from_secs(30)).is_err() {
+                let _ = stop.request_stop(
+                    crate::RunControlRequestId::new("fixture/captured-history-deadline").unwrap(),
+                );
+            }
+        });
+        // The actual admitted monotonic timer preserves the authored one-second
+        // cadence. The watchdog bounds a failed test, never drives an action.
+        let result = host.run_selected_image_body_plan_with_face_to(
+            BodyRunRequest {
+                wake,
+                plan,
+                control: &control,
+                keyboard: None,
+            },
+            &mut Vec::new(),
+            &mut ThreadTimer,
+            &mut observer,
+            |_, _| Ok(()),
+        );
+        let _ = done.send(());
+        result
+    })
+    .unwrap();
+    assert!(
+        report.report().failure.is_none(),
+        "{:?}",
+        report.report().failure
+    );
+    assert!(
+        report.report().kernel_failure.is_none(),
+        "{:?}",
+        report.report().kernel_failure
+    );
+    assert!(
+        report.report().cleanup_failure.is_none(),
+        "{:?}",
+        report.report().cleanup_failure
+    );
+    assert_eq!(observer.accepted, 2);
+    (report, observer)
+}
+
 #[test]
 fn closed_selected_image_freezes_all_sixty_four_original_readings_and_commits_two_channels() {
     let root = Directory::new();
@@ -214,57 +274,7 @@ fn closed_selected_image_freezes_all_sixty_four_original_readings_and_commits_tw
             .idle_backing_is_reserved
     );
     let (wake, plan) = body_plan(&host);
-    let control = crate::RunControl::default();
-    let mut observer = Capture {
-        control: control.clone(),
-        current: None,
-        accepted: 0,
-        stop: Some(crate::RunControlRequestId::new("fixture/captured-history-complete").unwrap()),
-    };
-    let report = std::thread::scope(|scope| {
-        let (done, finish) = std::sync::mpsc::sync_channel::<()>(1);
-        let stop = control.clone();
-        scope.spawn(move || {
-            if finish.recv_timeout(Duration::from_secs(30)).is_err() {
-                let _ = stop.request_stop(
-                    crate::RunControlRequestId::new("fixture/captured-history-deadline").unwrap(),
-                );
-            }
-        });
-        // The actual admitted monotonic timer preserves the authored one-second
-        // cadence. The watchdog bounds a failed test, never drives an action.
-        let result = host.run_selected_image_body_plan_with_face_to(
-            BodyRunRequest {
-                wake: &wake,
-                plan: &plan,
-                control: &control,
-                keyboard: None,
-            },
-            &mut Vec::new(),
-            &mut ThreadTimer,
-            &mut observer,
-            |_, _| Ok(()),
-        );
-        let _ = done.send(());
-        result
-    })
-    .unwrap();
-    assert!(
-        report.report().failure.is_none(),
-        "{:?}",
-        report.report().failure
-    );
-    assert!(
-        report.report().kernel_failure.is_none(),
-        "{:?}",
-        report.report().kernel_failure
-    );
-    assert!(
-        report.report().cleanup_failure.is_none(),
-        "{:?}",
-        report.report().cleanup_failure
-    );
-    assert_eq!(observer.accepted, 2);
+    let (report, observer) = run_until_two_contributions(&mut host, &wake, &plan);
     let source = plan.plots[0].plan.fragments[0]
         .placements
         .iter()
@@ -402,3 +412,6 @@ fn closed_selected_image_freezes_all_sixty_four_original_readings_and_commits_tw
 
 #[path = "admission_tests.rs"]
 mod admission;
+
+#[path = "installed_tests/paired.rs"]
+mod paired;

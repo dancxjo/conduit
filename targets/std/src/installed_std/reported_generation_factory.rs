@@ -11,8 +11,26 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static PAIR_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+fn selected_offer(placement: &PlannedGear) -> Result<conduit_core::CapabilityOffer, String> {
+    match placement.implementation_id.as_str() {
+        conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION => {
+            conduit_std_offers::reported_generation_face_offer()
+        }
+        conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION => {
+            conduit_std_offers::reported_generation_pair_face_offer()
+        }
+        _ => Err("unknown reported generation Face implementation".into()),
+    }
+}
+
 pub(super) fn label(placement: &PlannedGear) -> Result<&str, String> {
-    let offer = conduit_std_offers::reported_generation_face_offer()?;
+    let offer = selected_offer(placement)?;
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.semantic_contract != offer.semantic_contract
@@ -33,7 +51,7 @@ pub(super) fn label(placement: &PlannedGear) -> Result<&str, String> {
 }
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     label(placement)?;
-    let maximum_value_bytes = conduit_semantic_catalog::reported_generation_maximum_bytes()?;
+    let maximum_value_bytes = placement.limits.max_queue_bytes;
     Ok(BackBudget {
         // Custody holds the current input across both calls. The Source may
         // complete its next read before those calls release the current value.

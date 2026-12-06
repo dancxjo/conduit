@@ -373,3 +373,65 @@ fn every_original_disposition_survives_the_new_canonical_envelope() {
         assert_eq!(sample.observation.is_some(), expected == D::Available);
     }
 }
+
+#[test]
+fn exact_pair_preserves_both_originals_and_refuses_repeated_producers() {
+    let contract = ObservationContract::prepare().unwrap();
+    let first = Producer::new();
+    let second = Producer {
+        host: "host/second".into(),
+        boot: "boot/second".into(),
+        plan: "plan/second".into(),
+        play: "play/second".into(),
+    };
+    let first_json = chunk(&first, &contract, &[(1, 500, D::Available)]);
+    let second_json = chunk(&second, &contract, &[(1, 9000, D::Checksum)]);
+    let first = encode(&first, &contract, &first_json);
+    let mut names = channels();
+    names[0].source_identity = "source/second/t";
+    names[0].channel_identity = "channel/second/t";
+    names[1].source_identity = "source/second/h";
+    names[1].channel_identity = "channel/second/h";
+    let mut second_encoder = Encoder::prepare(second.context(), &contract, 1, names).unwrap();
+    second_encoder.read_next(&second_json).unwrap();
+    let second_encoded = second_encoder.encode().unwrap();
+
+    let pair = g::pair::encode([&first, &second_encoded], &contract).unwrap();
+    assert!(pair.len() <= g::pair::maximum_canonical_bytes().unwrap() as usize);
+    assert!(g::pair::maximum_canonical_bytes().unwrap() <= 16 * 1024);
+    let decoder = g::pair::PreparedReportedRecordingPairInput::prepare().unwrap();
+    let [mut left, mut right] = decoder.decode(&pair, &contract).unwrap();
+    assert_eq!(left.original_json(), first_json);
+    assert_eq!(right.original_json(), second_json);
+    assert_eq!(left.sample(0).unwrap().sampled_at_boot_ms, 500);
+    let unavailable = right.sample(0).unwrap();
+    assert_eq!(unavailable.sampled_at_boot_ms, 9000);
+    assert_eq!(unavailable.disposition, D::Checksum);
+    assert_eq!(
+        right.producer(),
+        ["host/second", "boot/second", "plan/second", "play/second"]
+    );
+    assert!(decoder.decode(&pair[..pair.len() - 1], &contract).is_err());
+    assert!(matches!(
+        g::pair::encode([&first, &first], &contract),
+        Err(Refusal::Identity)
+    ));
+    assert!(matches!(
+        g::pair::encode(
+            [&first, &encode(&second, &contract, &second_json)],
+            &contract
+        ),
+        Err(Refusal::Identity)
+    ));
+    let typed_first = conduit_core::validate_canonical_structured_value(&first).unwrap();
+    let mut composer = conduit_core::PreparedStructuredComposer::new(
+        &g::pair::value_type().unwrap(),
+        g::pair::maximum_canonical_bytes().unwrap() as usize,
+    )
+    .unwrap();
+    let replay = composer.collection(&[typed_first, typed_first]).unwrap();
+    assert!(matches!(
+        decoder.decode(replay, &contract),
+        Err(Refusal::Identity)
+    ));
+}

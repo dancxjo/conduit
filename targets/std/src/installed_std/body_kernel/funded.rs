@@ -167,10 +167,12 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
                         | conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
+                        | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
+                        | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
@@ -189,6 +191,7 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
+                        | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                 ) {
                     Some(
                         native
@@ -232,6 +235,8 @@ impl TickPreparationLayout {
                         == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
                     || gear.implementation_id.as_str()
                         == conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
+                    || gear.implementation_id.as_str()
+                        == conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
                 {
                     super::super::face_contribution_route::InstalledFaceRoute::preparation_backing_bound(
                         request.plan,
