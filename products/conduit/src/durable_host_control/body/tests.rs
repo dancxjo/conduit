@@ -275,5 +275,65 @@ fn service_resumes_one_body_and_serializes_invitation_admission_on_current_boot(
         serde_json::from_slice(&fs::read(root.join("body/biography.json")).unwrap()).unwrap();
     assert_eq!(retained["body_id"], body_id);
     assert_eq!(retained["membership"]["parts"].as_array().unwrap().len(), 2);
+
+    #[cfg(unix)]
+    {
+        use std::{
+            io::ErrorKind,
+            os::unix::net::UnixListener,
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let biography_path = root.join("body/biography.json");
+        let mut biography = fs::read(&biography_path).unwrap();
+        biography.push(b'\n');
+        fs::write(&biography_path, biography).unwrap();
+        fs::write(root.join("control.token"), token).unwrap();
+        fs::write(
+            root.join("runtime.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema":"conduit.install/durable-host-runtime@1",
+                "host_id":"host/service-body-test",
+                "boot_id":"boot/service",
+                "offer_generation":1,
+                "process_id":std::process::id(),
+                "release_bundle_sha256":format!("sha256:{:x}", Sha256::digest(b"test bundle")),
+                "body_id":body_id,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let listener = UnixListener::bind(root.join("control.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let status_root = root.clone();
+        let reader = thread::spawn(move || crate::durable_host::body_status(&status_root, true));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut responses = 0;
+        while !reader.is_finished() {
+            assert!(Instant::now() < deadline, "live Body status did not settle");
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    super::super::client_frame::serve_client(
+                        &root,
+                        &mut stream,
+                        &mut runtime,
+                        &token,
+                    )
+                    .unwrap();
+                    responses += 1;
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("accept fixture control request: {error}"),
+            }
+        }
+        reader.join().unwrap().unwrap();
+        assert_eq!(
+            responses, 2,
+            "status must authenticate and inspect the live owner"
+        );
+    }
     fs::remove_dir_all(root).unwrap();
 }

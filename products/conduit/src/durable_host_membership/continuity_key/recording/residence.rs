@@ -27,6 +27,8 @@ enum Generation {
 pub(in crate::durable_host) struct RetainedAttempt {
     pub(super) challenge: CurrentMemberPayloadChallenge,
     pub(super) producer_signature: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<RecordingOrigin>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -43,18 +45,14 @@ impl RetainedAttempt {
         &self.producer_signature
     }
 
-    /// Check the old signed acceptance under the same installed Owner key.
-    /// Current custody must retain the producer's Host, Part and continuity
-    /// key. Recovery never grants authority to resend samples as a fresh Play.
-    pub(in crate::durable_host) fn verify_recovered_acceptance<'a>(
+    /// Prove the exact historic bytes and original Owner before any send.
+    pub(in crate::durable_host) fn verify_recovery_request(
         &self,
-        state: &'a Path,
+        state: &Path,
         current: &MembershipCredential,
         actual: &HostAdvertisement,
-        pending: &'a PendingRecordingSnapshot,
-        play: &conduit_core::ActivePlayId,
-        signature: &[u8],
-    ) -> Result<VerifiedRecordingAcceptance<'a>, String> {
+        pending: &PendingRecordingSnapshot,
+    ) -> Result<(), String> {
         let installation =
             super::super::super::read_installation(&state.join("installation.json"))?;
         let installed = super::super::super::load_joined_credential(state, &installation)?;
@@ -80,6 +78,29 @@ impl RetainedAttempt {
         {
             return Err("recording recovery differs from retained installed custody".into());
         }
+        conduit_body::verify_current_member_payload_signature(
+            challenge,
+            &key.verifying_key(),
+            pending.content().as_bytes(),
+            &self.producer_signature,
+        )
+        .map_err(|error| format!("recover producer recording attribution: {error:?}"))
+    }
+
+    /// Check the old signed acceptance under the same installed Owner key.
+    /// Current custody must retain the producer's Host, Part and continuity
+    /// key. Recovery never grants authority to resend samples as a fresh Play.
+    pub(in crate::durable_host) fn verify_recovered_acceptance<'a>(
+        &self,
+        state: &'a Path,
+        current: &MembershipCredential,
+        actual: &HostAdvertisement,
+        pending: &'a PendingRecordingSnapshot,
+        play: &conduit_core::ActivePlayId,
+        signature: &[u8],
+    ) -> Result<VerifiedRecordingAcceptance<'a>, String> {
+        self.verify_recovery_request(state, current, actual, pending)?;
+        let challenge = &self.challenge;
         let payload = pending.content().as_bytes();
         conduit_body::verify_current_member_payload_acceptance(
             challenge,
@@ -184,6 +205,7 @@ impl RecordingResidence {
         let next = RetainedAttempt {
             challenge: signed.challenge.clone(),
             producer_signature: signed.signature.to_vec(),
+            origin: Some(signed.origin.clone()),
         };
         match attempt {
             Some(existing) if existing.as_ref() == &next => self.sync_directory(),
@@ -210,6 +232,52 @@ impl RecordingResidence {
             }
             _ => Err("recording recovery requires the exact pending generation".into()),
         }
+    }
+
+    /// Reopen an attempt retained before transmission using the original
+    /// selection. No new challenge or signature is issued during recovery.
+    pub(in crate::durable_host) fn reopen_signed_generation(
+        &self,
+    ) -> Result<(PendingRecordingSnapshot, RetainedAttempt), String> {
+        let Some(Generation::Pending {
+            reference,
+            content,
+            attempt: Some(attempt),
+            ..
+        }) = self.read()?
+        else {
+            return Err("recording recovery requires a retained signed attempt".into());
+        };
+        let origin = attempt
+            .origin
+            .as_ref()
+            .ok_or("the retained recording attempt predates installed recovery provenance")?;
+        let selected = BoundedResourceRef::decode(&reference)
+            .map_err(|e| format!("recover recording reference: {e:?}"))?;
+        if recording_reference_scope(&selected)
+            .map_err(|e| format!("recover recording scope: {e:?}"))?
+            != attempt.challenge.selected_scope
+        {
+            return Err("retained recording reference differs from signed attempt".into());
+        }
+        let context = RecordingContext {
+            host: &attempt.challenge.member.host_id,
+            boot: &attempt.challenge.member.boot_id,
+            plan: &origin.plan,
+            play: &origin.play,
+        };
+        let contract = ObservationContract::prepare()
+            .map_err(|e| format!("prepare recording recovery contract: {e:?}"))?;
+        let pending = PendingRecordingSnapshot::recover(
+            context,
+            &contract,
+            origin.samples,
+            &selected,
+            &reference,
+            &content,
+        )
+        .map_err(|e| format!("reopen retained recording generation: {e:?}"))?;
+        Ok((pending, *attempt))
     }
 
     /// Replace one exact retired generation with a separately selected pending

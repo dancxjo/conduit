@@ -6,6 +6,12 @@ use super::{
 use std::path::Path;
 
 pub(super) fn read_installation(path: &Path) -> Result<Installation, String> {
+    read_with_biography(path, false, false, false)
+}
+
+/// The running owner's control response supplies live biography truth.
+/// Offline status still verifies the exact retained biography before use.
+pub(super) fn read_installation_for_body_status(path: &Path) -> Result<Installation, String> {
     read(path, false, false, false)
 }
 
@@ -14,7 +20,7 @@ pub(super) fn read_installation_for_equipment_change(
     change: &selected_speech::Change,
     todo_change: &selected_todo::Change,
 ) -> Result<Installation, String> {
-    read(
+    read_with_biography(
         path,
         matches!(
             change,
@@ -29,7 +35,33 @@ pub(super) fn read_installation_for_equipment_change(
 }
 
 pub(super) fn read_for_configuration_change(path: &Path) -> Result<Installation, String> {
-    read(path, false, false, true)
+    read_with_biography(path, false, false, true)
+}
+
+fn read_with_biography(
+    path: &Path,
+    explicit_reselection: bool,
+    explicit_todo_reselection: bool,
+    explicit_configuration_reselection: bool,
+) -> Result<Installation, String> {
+    let value = read(
+        path,
+        explicit_reselection,
+        explicit_todo_reselection,
+        explicit_configuration_reselection,
+    )?;
+    if let Some(binding) = &value.body_state {
+        read_checked_biography(binding)?;
+    }
+    Ok(value)
+}
+
+pub(super) fn read_checked_biography(binding: &super::BodyBinding) -> Result<Vec<u8>, String> {
+    let bytes = bounded_read(Path::new(&binding.biography_path), 2 * 1024 * 1024)?;
+    if digest(&bytes) != binding.biography_sha256 {
+        return Err("retained body biography identity is invalid or stale".into());
+    }
+    Ok(bytes)
 }
 
 fn read(
@@ -72,16 +104,10 @@ fn read(
             }
         }
     }
-    if let Some(binding) = &value.body_state {
-        if binding.body_id.is_empty()
-            || !valid_digest(&binding.biography_sha256)
-            || digest(&bounded_read(
-                Path::new(&binding.biography_path),
-                2 * 1024 * 1024,
-            )?) != binding.biography_sha256
-        {
-            return Err("retained body biography identity is invalid or stale".into());
-        }
+    if value.body_state.as_ref().is_some_and(|binding| {
+        binding.body_id.is_empty() || !valid_digest(&binding.biography_sha256)
+    }) {
+        return Err("retained body biography identity is invalid or stale".into());
     }
     if value.body_state.is_some() && value.joined_body_state.is_some() {
         return Err("installed host cannot own and join different Body state".into());

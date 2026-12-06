@@ -31,8 +31,10 @@ const MAXIMUM_BODY_ADMISSION_BYTES: u64 = 2 * 1024 * 1024;
 #[path = "durable_host/selection_recovery_tests.rs"]
 mod selection_recovery_tests;
 
+mod body_status;
 #[path = "durable_host/installation_read.rs"]
 mod installation_read;
+pub(crate) use body_status::run as body_status;
 use installation_read::{read_installation, read_installation_for_equipment_change};
 #[path = "durable_host/installation_configured.rs"]
 mod installation_configured;
@@ -565,97 +567,6 @@ pub(crate) use startup_member::{
     current_joined_credential, current_joined_owner_pin, export_member_contact,
     install_member_contact, sign_startup_member_challenge,
 };
-
-pub(crate) fn body_status(state_dir: &Path, json: bool) -> Result<(), String> {
-    let installation = read_installation(&state_dir.join("installation.json"))?;
-    if let Some(binding) = &installation.joined_body_state {
-        return membership::status(state_dir, &installation, binding, json);
-    }
-    let runtime = observe_current_runtime(state_dir, &installation)?;
-    if runtime.is_some() {
-        let truth = crate::durable_host_control::inspect_owned_body(state_dir)?;
-        if json {
-            println!("{}", truth);
-        } else {
-            println!(
-                "Body {}",
-                truth["biography"]["body_id"].as_str().unwrap_or("unknown")
-            );
-            println!(
-                "current Host {} Boot {}",
-                truth["host"]["host_id"].as_str().unwrap_or("unknown"),
-                truth["host"]["boot_id"].as_str().unwrap_or("unknown")
-            );
-            println!("state {}", truth["biography"]["body"]["state"]);
-            println!(
-                "members {}",
-                truth["biography"]["membership"]["parts"]
-                    .as_array()
-                    .map_or(0, Vec::len)
-            );
-            println!("remote carrier availability unobserved");
-        }
-        return Ok(());
-    }
-    let binding = installation
-        .body_state
-        .as_ref()
-        .ok_or("this installed host has no current body")?;
-    let biography_bytes = bounded_read(Path::new(&binding.biography_path), 2 * 1024 * 1024)?;
-    let biography: conduit_body::BodyBiographyEvidence =
-        serde_json::from_slice(&biography_bytes)
-            .map_err(|error| format!("retained body biography: {error}"))?;
-    biography
-        .validate()
-        .map_err(|error| format!("retained body biography refused: {error:?}"))?;
-    if biography.body_id.as_str() != binding.body_id {
-        return Err("retained body biography belongs to another body".into());
-    }
-    let present_parts = biography
-        .membership
-        .parts
-        .iter()
-        .filter(|part| part.current.is_some())
-        .count();
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "schema": "conduit.body/installed-status@1",
-                "body_id": binding.body_id,
-                "biography_sha256": binding.biography_sha256,
-                "biography_path": binding.biography_path,
-                "host_id": installation.host_id,
-                "boot_id": runtime.as_ref().map(|status| status.boot_id.as_str()),
-                "offer_generation": runtime.as_ref().map(|status| status.offer_generation),
-                "presence": if runtime.is_some() { "current" } else { "installed-offline" },
-                "member_count": biography.membership.parts.len(),
-                "present_member_count": present_parts,
-                "present_member_count_basis": "retained-membership-snapshot",
-                "remote_carrier_availability": "unobserved",
-            })
-        );
-    } else {
-        println!("Body {}", binding.body_id);
-        println!("biography {}", binding.biography_sha256);
-        match runtime {
-            Some(status) => println!(
-                "current host {} boot {} offers generation {}",
-                status.host_id, status.boot_id, status.offer_generation
-            ),
-            None => println!(
-                "Host {} is installed but not observed running",
-                installation.host_id
-            ),
-        }
-        println!(
-            "members {} ({} last recorded present; remote carrier availability unobserved)",
-            biography.membership.parts.len(),
-            present_parts
-        );
-    }
-    Ok(())
-}
 
 fn current_body_id(installation: &Installation) -> Option<&str> {
     installation
@@ -1381,6 +1292,26 @@ mod tests {
             installation_before
         );
         assert!(!state.join("runtime.json").exists());
+
+        // Simulate a reader observing the biography after its atomic rename
+        // and before the corresponding installation digest is published.
+        fs::write(
+            &biography_path,
+            [biography_before.as_slice(), b"\n"].concat(),
+        )
+        .unwrap();
+        assert!(installation_read::read_installation_for_body_status(
+            &state.join("installation.json"),
+        )
+        .is_ok());
+        assert_eq!(
+            body_status(&state, true).unwrap_err(),
+            "retained body biography identity is invalid or stale"
+        );
+        assert_eq!(
+            read_installation(&state.join("installation.json")).unwrap_err(),
+            "retained body biography identity is invalid or stale"
+        );
         fs::remove_dir_all(state.parent().unwrap()).unwrap();
     }
 

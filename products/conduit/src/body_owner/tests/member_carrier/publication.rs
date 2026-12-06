@@ -364,7 +364,9 @@ fn run(recording: bool, installed_route: bool) {
             .is_err());
         drop(residence);
         let residence = RecordingResidence::open(&producer.root).unwrap();
-        let retained_attempt = residence.retained_attempt(&pending).unwrap().unwrap();
+        let (reopened, retained_attempt) = residence.reopen_signed_generation().unwrap();
+        assert_eq!(reopened.expected_reference(), pending.expected_reference());
+        assert_eq!(reopened.content(), pending.content());
         assert_eq!(retained_attempt.signature(), signed.signature());
         let mut foreign_boot = advertisement.clone();
         foreign_boot.boot_id = "boot/unadmitted-recording-recovery".into();
@@ -440,42 +442,17 @@ fn run(recording: bool, installed_route: bool) {
             &returned_advertisement,
         )
         .unwrap();
-        let (new_carrier, owner_proof) = begin(&mut owner, &returned, &returned_advertisement);
-        assert_eq!(new_carrier.responder, fresh_peer);
-        let producer_proof = signature(&new_carrier, &key);
-        conduit_body::FederatedReceivingSession::establish(
-            new_carrier.clone(),
-            producer_proof,
-            owner_proof,
-            crate::durable_host::current_time_millis().unwrap(),
-        )
-        .unwrap();
-        owner
-            .complete_current_member_carrier(&new_carrier, producer_proof)
-            .unwrap();
-        let (recovered_play, recovered_signature) = owner
-            .recover_member_recording_acceptance(
-                &root,
-                &new_carrier.session_id,
-                pending.content().as_bytes(),
-                retained_attempt.signature(),
-            )
-            .unwrap();
-        assert_eq!(
-            (&recovered_play, recovered_signature),
-            (&committed_play, acceptance)
+        drop(residence);
+        let history_before = state::execution_history(&root).unwrap();
+        crate::durable_host::routed_join::recover_on_pinned_tls(
+            owner,
+            &root,
+            &producer.root,
+            &returned,
+            &returned_advertisement,
         );
-        let verified = retained_attempt
-            .verify_recovered_acceptance(
-                &producer.root,
-                &returned,
-                &returned_advertisement,
-                &pending,
-                &recovered_play,
-                &recovered_signature,
-            )
-            .unwrap();
-        residence.retire(&verified).unwrap();
+        assert_eq!(state::execution_history(&root).unwrap(), history_before);
+        let residence = RecordingResidence::open(&producer.root).unwrap();
         assert!(matches!(
             residence
                 .recover(context(), &contract, 1, &reference)
