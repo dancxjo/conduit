@@ -12,7 +12,10 @@ use conduit_dht11_observation::{
 };
 use std::{
     fs,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Instant,
 };
 
@@ -159,13 +162,13 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
     )
     .unwrap();
     std::thread::scope(|scope| {
+        seed_stale_control_socket(owner_root);
+        let (ready, started) = mpsc::sync_channel(1);
+        let mut ready = Some(ready);
         let exchange = scope.spawn(move || {
-            let endpoint = owner_root.join("control.sock");
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while !endpoint.exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(endpoint.exists());
+            started
+                .recv_timeout(Duration::from_secs(3))
+                .expect("Owner control actor did not start");
             let mut producer = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--ignored", "recording_recovery_producer_process"])
                 .env("CONDUIT_RECORDING_RECOVERY_PROCESS", &fixture)
@@ -200,7 +203,14 @@ pub(in crate::durable_host) fn run_on_pinned_tls(
             },
             Duration::from_secs(15),
             Duration::from_secs(3),
-            || Ok(exchange.is_finished()),
+            || {
+                if let Some(ready) = ready.take() {
+                    ready
+                        .send(())
+                        .map_err(|_| "Recorder Owner test client departed")?;
+                }
+                Ok(exchange.is_finished())
+            },
         )
         .unwrap();
         exchange.join().unwrap();
@@ -236,12 +246,21 @@ fn recording_recovery_producer_process() {
         "fixture/recording-producer".into(),
         host,
     );
+    seed_stale_control_socket(root);
     let finished = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let service = scope.spawn(|| {
+        let (ready, started) = mpsc::sync_channel(1);
+        let mut ready = Some(ready);
+        let finished_for_service = &finished;
+        let service = scope.spawn(move || {
             let stop = Instant::now() + Duration::from_secs(10);
             crate::durable_host_control::serve_with_test_foreground(root, runtime, &mut |_| {
-                if finished.load(Ordering::Acquire) {
+                if let Some(ready) = ready.take() {
+                    ready
+                        .send(())
+                        .map_err(|_| "Recorder producer test client departed")?;
+                }
+                if finished_for_service.load(Ordering::Acquire) {
                     return Err("producer recovery fixture completed".into());
                 }
                 if Instant::now() >= stop {
@@ -250,15 +269,10 @@ fn recording_recovery_producer_process() {
                 Ok(())
             })
         });
-        let endpoint = root.join("control.sock");
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !endpoint.exists() && Instant::now() < deadline && !service.is_finished() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if !endpoint.exists() {
+        if let Err(error) = started.recv_timeout(Duration::from_secs(3)) {
             finished.store(true, Ordering::Release);
             panic!(
-                "producer control socket did not start: {:?}",
+                "producer control actor did not start: {error}: {:?}",
                 service.join().unwrap()
             );
         }
@@ -289,4 +303,13 @@ fn recording_recovery_producer_process() {
             result.unwrap();
         }
     });
+}
+
+// A prior service can leave a socket inode after exiting. Exercise that case
+// even on the first fixture Boot; existence cannot witness the new actor.
+fn seed_stale_control_socket(root: &Path) {
+    let endpoint = root.join("control.sock");
+    if !endpoint.exists() {
+        drop(std::os::unix::net::UnixListener::bind(endpoint).unwrap());
+    }
 }

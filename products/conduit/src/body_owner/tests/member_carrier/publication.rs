@@ -10,7 +10,12 @@ use conduit_dht11_observation::{
     ObservationContract,
 };
 use conduit_std_host::StdHostConfig;
-use std::path::Path;
+use std::{path::Path, sync::Mutex};
+
+// Each case qualifies a single Owner and producer under their real protocol
+// deadlines. Schedule these multi-process fixtures separately in the parallel
+// product shard; libtest concurrence is outside the fixture topology.
+static RECORDING_FIXTURE: Mutex<()> = Mutex::new(());
 
 #[path = "publication/history.rs"]
 mod history;
@@ -136,6 +141,9 @@ enum InstalledRoute {
 }
 
 fn run(recording: bool, installed_route: Option<InstalledRoute>) {
+    let _fixture = RECORDING_FIXTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let live_service = match installed_route {
         Some(InstalledRoute::Publish) => {
             std::env::var_os("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR")
