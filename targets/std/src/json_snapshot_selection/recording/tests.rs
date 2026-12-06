@@ -213,3 +213,54 @@ fn retained_producer_selection_refuses_invalid_identity_and_sample_bounds() {
         retained.retained_backing_bytes().unwrap() > core::mem::size_of::<RecordingSelection>()
     );
 }
+
+#[test]
+fn generation_preflight_checks_original_plan_and_selected_cardinality() {
+    use conduit_dht11_observation::recording::RecordingDisposition;
+    let selected = Selected::prepare();
+    let record = |plan| {
+        let mut snapshot = PreparedRecordingSnapshot::prepare(
+            RecordingContext {
+                plan,
+                ..selected.context()
+            },
+            &selected.contract,
+            2,
+            &selected.reference,
+        )
+        .unwrap();
+        for sequence in 1..=2 {
+            snapshot
+                .append(
+                    sequence,
+                    sequence,
+                    RecordingDisposition::CaptureTimeout,
+                    None,
+                )
+                .unwrap();
+        }
+        snapshot.seal().unwrap().to_owned()
+    };
+    let select = |samples| {
+        RecordingSelection::new(
+            selected.host.clone(),
+            selected.boot.clone(),
+            selected.plan.clone(),
+            selected.play.clone(),
+            ObservationContract::prepare().unwrap(),
+            samples,
+        )
+        .unwrap()
+    };
+    let admitted = select(2);
+    assert!(admitted
+        .validate_generation(record(&selected.plan).as_bytes())
+        .is_ok());
+    let foreign_plan = "plan/foreignx".into();
+    assert!(admitted
+        .validate_generation(record(&foreign_plan).as_bytes())
+        .is_err());
+    assert!(select(1)
+        .validate_generation(record(&selected.plan).as_bytes())
+        .is_err());
+}

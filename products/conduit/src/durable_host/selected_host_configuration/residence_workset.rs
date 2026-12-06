@@ -62,25 +62,7 @@ fn bounded_image(image: &HostImage) -> Result<(), String> {
 }
 /// Derive recipes solely from the explicitly checked workset and operator Make
 /// configuration. The eventual initializer separately acquires real custody.
-pub(super) fn prepare(
-    host_source: &str,
-    workset_source: &str,
-    image: Option<&HostImage>,
-) -> Result<Prepared, String> {
-    prepare_selected(host_source, workset_source, image, None)
-}
-
-#[cfg(test)]
-pub(super) fn prepare_recording(
-    host_source: &str,
-    workset_source: &str,
-    image: Option<&HostImage>,
-    producer: &conduit_std_host::RecordingSelection,
-) -> Result<Prepared, String> {
-    prepare_selected(host_source, workset_source, image, Some(producer))
-}
-
-fn prepare_selected(
+pub(super) fn prepare_selected(
     host_source: &str,
     workset_source: &str,
     image: Option<&HostImage>,

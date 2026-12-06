@@ -3,10 +3,12 @@
 use alloc::{string::String, vec};
 use conduit_core as c;
 use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog};
+mod acquisition;
 mod back;
 #[cfg(feature = "recording")]
 mod recording;
 mod sequence;
+pub use acquisition::{AcquisitionRefusal, CommittedAcquisition, PublicationAcquisition};
 pub use back::{PublicationBack, PublicationSnapshot};
 #[cfg(feature = "recording")]
 pub use recording::PublicationRecordingRefusal;

@@ -210,7 +210,9 @@ impl Owner {
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
     ) -> Result<ResidenceOutcome, String> {
-        self.run_selected_residence_with_receipt(root, payload, maximum_millis, |_, _| Ok(None))
+        self.run_selected_residence_with_receipt(root, payload, maximum_millis, None, |_, _| {
+            Ok(None)
+        })
     }
 
     pub(super) fn run_selected_residence_with_receipt(
@@ -218,6 +220,7 @@ impl Owner {
         root: &Path,
         payload: Option<Vec<u8>>,
         maximum_millis: u64,
+        recording_recovery_digest: Option<[u8; 32]>,
         acceptance: impl FnOnce(&Self, &ResidenceOutcome) -> Result<Option<serde_json::Value>, String>,
     ) -> Result<ResidenceOutcome, String> {
         self.ensure_execution_retained(root)?;
@@ -315,7 +318,7 @@ impl Owner {
                             control: &control,
                             keyboard: None,
                         },
-                        worker_selection.execution(),
+                        worker_selection.execution(recording_recovery_digest),
                         &inputs,
                         &mut currents,
                         &mut output,

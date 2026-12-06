@@ -32,5 +32,6 @@ pub(in crate::installed_std::body_kernel) fn prepare_recording<'a>(
         selected,
         selected.base_id().as_str(),
         producer,
+        context.selection.recording_recovery_digest,
     )
 }

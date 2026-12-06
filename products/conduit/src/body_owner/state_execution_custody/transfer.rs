@@ -40,12 +40,21 @@ fn archive_path(root: &Path, receipt: &archive::Receipt) -> std::path::PathBuf {
 }
 
 pub(super) fn verify_retired(root: &Path, index: &Index) -> Result<(), String> {
+    visit_retired(root, index, &mut |_| Ok(()))
+}
+
+pub(super) fn visit_retired(
+    root: &Path,
+    index: &Index,
+    visit: &mut impl FnMut(Value) -> Result<(), String>,
+) -> Result<(), String> {
     for receipt in &index.archives {
-        archive::read(
+        archive::visit(
             &archive_path(root, receipt),
             receipt,
             &index.host_id,
             &index.body_id,
+            visit,
         )?;
     }
     Ok(())

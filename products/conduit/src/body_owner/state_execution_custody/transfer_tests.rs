@@ -98,3 +98,28 @@ fn selected_archive_replays_after_partial_retirement_and_refuses_corruption() {
     f.replay().unwrap();
     f.verify_committed();
 }
+
+#[test]
+fn exact_receipt_lookup_covers_retired_custody_without_expanding_live_history() {
+    let f = Fixture::staged();
+    f.journal();
+    f.replay().unwrap();
+    f.verify_committed();
+
+    let live = history(&f.root, "host", "body").unwrap();
+    assert_eq!(live["receipts"], json!([{"body_id": "body", "ordinal": 3}]));
+    for ordinal in 1..=3 {
+        assert_eq!(
+            find_receipt(&f.root, "host", "body", |value| value["ordinal"] == ordinal).unwrap(),
+            Some(json!({"body_id": "body", "ordinal": ordinal}))
+        );
+    }
+    assert_eq!(
+        find_receipt(&f.root, "host", "body", |value| value["ordinal"] == 4).unwrap(),
+        None
+    );
+    assert!(find_receipt(&f.root, "host", "body", |value| value["ordinal"] != 2).is_err());
+
+    fs::write(archive_path(&f.root, &f.transfer.archive), b"corrupt").unwrap();
+    assert!(find_receipt(&f.root, "host", "body", |value| value["ordinal"] == 3).is_err());
+}

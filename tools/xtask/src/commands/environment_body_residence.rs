@@ -125,6 +125,100 @@ pub(super) fn runtime(root: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Installed Recorder publication and fresh-Boot recovery on real pinned TLS.
+/// The sample acquisition and process interruption are software fixtures.
+pub(super) fn installed_recording(
+    root: &Path,
+    conduit_bin: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    if !cfg!(target_os = "linux") {
+        return Err("installed Recorder qualification requires Linux".into());
+    }
+    let conduit_bin = conduit_bin.map(Path::canonicalize).transpose()?;
+    let sampler = build_recording_sampler(root)?;
+    for case in [
+        "installed_producer_publishes_and_retires_on_pinned_tls",
+        "fresh_boot_after_recorder_effect_recovers_and_retires_exact_generation",
+        "fresh_boot_recovers_signed_recording_that_never_reached_owner",
+        "selected_owner_route_returns_acceptance_only_for_the_retained_source_commit",
+        "fresh_boot_recovers_and_retires_from_archived_recorder_acceptance",
+    ] {
+        let name =
+            format!("durable_host::owner::controller::tests::member_carrier::publication::{case}");
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(root)
+            .args([
+                "test", "--locked", "-p", "conduit", "--bin", "conduit", &name, "--", "--exact",
+            ])
+            .env_remove("CONDUIT_RECORDING_PROOF_BIN")
+            .env("CONDUIT_RECORDING_SAMPLER_PROBE", &sampler);
+        if let Some(binary) = &conduit_bin {
+            command.env("CONDUIT_RECORDING_PROOF_BIN", binary);
+        }
+        let result = command.output()?;
+        std::io::stdout().write_all(&result.stdout)?;
+        std::io::stderr().write_all(&result.stderr)?;
+        let output = String::from_utf8_lossy(&result.stdout);
+        let summary = output
+            .lines()
+            .rfind(|line| line.starts_with("test result:"));
+        if !result.status.success()
+            || !summary.is_some_and(|line| {
+                line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
+            })
+            || !output.contains("recording_recovery_producer_process ... ok")
+            || !output.contains("fresh_producer_process_recovers_exact_retired_reference ... ok")
+        {
+            return Err(format!("installed Recorder qualification failed: {case}").into());
+        }
+    }
+    Ok(())
+}
+
+/// Build the standalone appliance test before running the product proof. The
+/// installed test executes this exact binary with its own producer Host/Boot.
+pub(super) fn build_recording_sampler(root: &Path) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let output = Command::new("cargo")
+        .current_dir(root)
+        .args([
+            "test",
+            "--locked",
+            "--manifest-path",
+            "bodies/environment/runtime/Cargo.toml",
+            "--features",
+            "construction,recording",
+            "--test",
+            "appliance_kernel",
+            "--no-run",
+            "--message-format=json",
+        ])
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .output()?;
+    std::io::stderr().write_all(&output.stderr)?;
+    if !output.status.success() {
+        std::io::stderr().write_all(&output.stdout)?;
+        return Err("authored sampler proof build failed".into());
+    }
+    let mut executables = String::from_utf8(output.stdout)?
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| {
+            message["reason"] == "compiler-artifact"
+                && message["target"]["name"] == "appliance_kernel"
+        })
+        .filter_map(|message| message["executable"].as_str().map(std::path::PathBuf::from))
+        .collect::<Vec<_>>();
+    if executables.len() != 1 {
+        return Err("Cargo did not report exactly one authored sampler proof executable".into());
+    }
+    let executable = executables.pop().unwrap().canonicalize()?;
+    if !executable.is_file() {
+        return Err("authored sampler proof executable is missing".into());
+    }
+    Ok(executable)
+}
+
 fn unit_tests(
     root: &Path,
     package: &str,

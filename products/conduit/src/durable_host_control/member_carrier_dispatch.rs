@@ -67,8 +67,8 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
             producer_nonce,
             ..
         } if protocol == PROTOCOL => match &mut runtime.host {
-            HostSource::Body { owner, .. } => owner
-                .begin_member_recording(&session, producer_nonce)
+            HostSource::Body { owner, root, .. } => owner
+                .begin_installed_member_recording(root, &session, producer_nonce)
                 .map(
                     |(challenge, signature)| Response::MemberRecordingChallenge {
                         protocol: PROTOCOL,
@@ -111,7 +111,7 @@ pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Resp
             payload,
             signature,
             ..
-        } if protocol == PROTOCOL => match &runtime.host {
+        } if protocol == PROTOCOL => match &mut runtime.host {
             HostSource::Body { owner, root, .. } => owner
                 .recover_member_recording_acceptance(root, &session, payload.as_bytes(), &signature)
                 .map(|(play, signature)| Response::MemberRecordingAccepted {

@@ -98,12 +98,7 @@ pub(super) fn prepare(
     Ok((receipt, encoded))
 }
 
-pub(super) fn verify(
-    encoded: &[u8],
-    receipt: &Receipt,
-    host: &str,
-    body: &str,
-) -> Result<Vec<String>, String> {
+fn checked(encoded: &[u8], receipt: &Receipt, host: &str, body: &str) -> Result<Segment, String> {
     if encoded.len() as u64 > MAX_ARCHIVE_BYTES || digest(encoded) != receipt.sha256 {
         return Err("execution archive bytes differ from the selected receipt".into());
     }
@@ -112,7 +107,7 @@ pub(super) fn verify(
     if segment.records.len() != receipt.records {
         return Err("execution archive record count differs from the selected receipt".into());
     }
-    Ok(segment.digests)
+    Ok(segment)
 }
 
 pub(super) fn read(
@@ -121,6 +116,23 @@ pub(super) fn read(
     host: &str,
     body: &str,
 ) -> Result<Vec<String>, String> {
+    Ok(read_segment(path, receipt, host, body)?.digests)
+}
+
+pub(super) fn visit(
+    path: &Path,
+    receipt: &Receipt,
+    host: &str,
+    body: &str,
+    visit: &mut impl FnMut(Value) -> Result<(), String>,
+) -> Result<(), String> {
+    for entry in read_segment(path, receipt, host, body)?.records {
+        visit(entry.receipt)?;
+    }
+    Ok(())
+}
+
+fn read_segment(path: &Path, receipt: &Receipt, host: &str, body: &str) -> Result<Segment, String> {
     if !fs::symlink_metadata(path)
         .map_err(|error| error.to_string())?
         .is_file()
@@ -128,5 +140,5 @@ pub(super) fn read(
         return Err("execution archive is not an ordinary file".into());
     }
     let encoded = bounded_read(path, MAX_ARCHIVE_BYTES)?;
-    verify(&encoded, receipt, host, body)
+    checked(&encoded, receipt, host, body)
 }

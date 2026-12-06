@@ -1,0 +1,160 @@
+//! Same Body and retained Recorder generation through the ordinary History Source.
+//! The workset approval is explicitly supplied by the trusted test fixture.
+use super::*;
+use conduit_body::{BodyId, BodyState};
+use conduit_face::PreparedQuantitySeries;
+use conduitos::native_face_scene::NativeFaceScene;
+use std::time::{Duration, Instant};
+
+const HISTORY_SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../plots/environment-recording-history/main.conduit"
+));
+
+pub(super) fn prove_retained_face(
+    root: &Path,
+    body: &BodyId,
+    reference: &BoundedResourceRef,
+    producer: RecordingContext<'_>,
+    current: StdHostConfig,
+    live_service: Option<&Path>,
+) {
+    let host = crate::durable_host::selected_host_configuration::reopen_committed_recording(
+        &root.join("snapshots"),
+        reference,
+        RecordingContext { ..producer },
+        current.clone(),
+    );
+    let retained = state::load(root).unwrap().unwrap();
+    assert_eq!(&retained.body_id, body);
+    let mut owner = Owner::resume(host, retained).unwrap();
+    owner.restore_execution(root).unwrap();
+    owner.persist(root).unwrap();
+
+    let source = crate::plot_source::parse(HISTORY_SOURCE).unwrap();
+    let plot = source
+        .expand_named_for_authoring("environment-recording-history")
+        .unwrap();
+    let expected = owner.session.evidence().clone();
+    owner
+        .commit_admitted_workset_revision(root, &expected, &[(&source, &plot)])
+        .unwrap();
+    let browser =
+        crate::durable_host::owner::controller::participants::BrowserHistoryProof::prepare_local(
+            &mut owner,
+            root,
+            live_service.map(|service| service.join("native-abi")),
+        );
+    let mut worker = owner.start_service_run(root, 30_000, false, 0).unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    let face = loop {
+        assert!(!worker.progress(&mut owner, root).unwrap());
+        if let Some(contribution) = owner.runtime_face.as_ref() {
+            assert!(owner.runtime_face_scope_matches_current(contribution));
+            assert_eq!(contribution.scope().boot(), &current.boot_id);
+            break owner.local_face_snapshot().unwrap();
+        }
+        assert!(
+            Instant::now() < until,
+            "committed History Source emitted no Face"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(face.basis.body_id.as_ref(), Some(body));
+    for (channel, value) in [
+        ("channel/t", Quantity::new(20, Unit::Celsius)),
+        ("channel/h", Quantity::new(50, Unit::Percent)),
+    ] {
+        let series = PreparedQuantitySeries::prepare(&face, channel, 64).unwrap();
+        assert_eq!(
+            series.producer(),
+            [
+                producer.host.as_str(),
+                producer.boot.as_str(),
+                producer.plan.as_str(),
+                producer.play.as_str(),
+            ]
+        );
+        let [sample] = series.samples() else {
+            panic!("one original committed sample expected");
+        };
+        assert_eq!(
+            (sample.sequence, sample.boot_ms),
+            (1, recovery::CAPTURED_AT_BOOT_MS)
+        );
+        assert_eq!(sample.value, Some(value));
+    }
+    let mut scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
+    let mut displayed = String::new();
+    for _ in 0..scene.pages() {
+        let frame = scene.frame().unwrap();
+        assert_eq!(frame.face_id, &face.identity);
+        for command in frame.scene.commands() {
+            displayed.push_str(command.payload());
+        }
+        scene.turn_page(true);
+    }
+    assert!(displayed.contains("Temperature"));
+    assert!(displayed.contains("Relative humidity"));
+
+    browser.verify_same_face(&mut owner, root, &face);
+    worker.request_lull().unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    while !worker.progress(&mut owner, root).unwrap() {
+        assert!(Instant::now() < until, "History Source failed to retire");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner.session.evidence().body.state, BodyState::Lulled);
+    assert_eq!(&state::load(root).unwrap().unwrap().body_id, body);
+    if let Some(service) = live_service {
+        serve_browser(root, service, owner, body, &current);
+    }
+}
+
+fn serve_browser(
+    root: &Path,
+    service: &Path,
+    owner: Owner,
+    body: &BodyId,
+    current: &StdHostConfig,
+) {
+    use crate::durable_host_control::environment_history_fixture::{
+        serve_owner, FixtureIdentity, FixtureStop,
+    };
+    let binary = std::path::PathBuf::from(
+        std::env::var_os("CONDUIT_RECORDING_PROOF_BIN").expect("current product CLI"),
+    );
+    assert!(binary.is_absolute() && binary.is_file());
+    let ready = serde_json::json!({
+        "schema": "conduit.proof/environment-recording-owner-service@1",
+        "state_dir": root, "binary": binary, "body_id": body,
+        "owner_host_id": current.host_id, "owner_boot_id": current.boot_id,
+        "fixture": "authenticated-committed-recording", "samples_per_channel": 1,
+    });
+    std::fs::write(
+        service.join("ready.json"),
+        serde_json::to_vec(&ready).unwrap(),
+    )
+    .unwrap();
+    let served = serve_owner(
+        root,
+        owner,
+        None,
+        FixtureIdentity {
+            target_id: "test/committed-recording-owner".into(),
+            image_content_digest: "test/committed-recording-history".into(),
+        },
+        Duration::from_secs(120),
+        Duration::from_secs(15),
+        || Ok(service.join("stop").is_file()),
+    )
+    .unwrap();
+    assert_eq!(served.stop, FixtureStop::Requested);
+    assert_eq!(&served.owner.session.evidence().body_id, body);
+    assert!(served.owner.current_play_id().is_none());
+    assert_eq!(
+        served.owner.session.evidence().body.state,
+        BodyState::Lulled
+    );
+    std::fs::write(service.join("retired"), "ordinary Lull completed").unwrap();
+}

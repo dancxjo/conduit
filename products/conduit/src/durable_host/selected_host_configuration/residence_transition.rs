@@ -12,11 +12,11 @@ pub(super) fn commit_if_changed(
     next: &Selection,
 ) -> Result<bool, String> {
     let Some(prior) = prior else { return Ok(false) };
-    let (Some(old_text), Some(new_text)) = (&prior.residence_source, &next.residence_source) else {
+    let (Some(_), Some(new_text)) = (&prior.residence_source, &next.residence_source) else {
         return Ok(false);
     };
-    let old = residence_workset::prepare(&prior.source, old_text, prior.host_image.as_ref())?;
-    let new = residence_workset::prepare(&next.source, new_text, next.host_image.as_ref())?;
+    let (old, _) = prior.prepare_residence()?;
+    let (new, producer) = next.prepare_residence()?;
     if old.source.expanded.source_document_id == new.source.expanded.source_document_id
         && old.source.expanded.checked_plot_id == new.source.expanded.checked_plot_id
     {
@@ -26,7 +26,7 @@ pub(super) fn commit_if_changed(
     let expected = super::super::owner::residence_transition_basis(root, &old.source)?;
     let installation = super::super::read_installation(&root.join("installation.json"))?;
     let boot = super::super::fresh_identity("boot/residence-preparation", &installation.host_id);
-    let (host, selection) = body_residence::initialize(
+    let (host, selection) = body_residence::initialize_selected(
         StdHostConfig {
             host_id: installation.host_id.into(),
             boot_id: boot.into(),
@@ -37,6 +37,7 @@ pub(super) fn commit_if_changed(
         &new.checked,
         &new.source,
         &new.software,
+        producer,
     )?;
     super::super::owner::Owner::commit_stopped_residence_recovery(
         root,

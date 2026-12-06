@@ -19,6 +19,7 @@ use std::{
 pub(crate) struct ResidenceSelection {
     state_root: PathBuf,
     selected: Option<Arc<SelectedJsonSnapshotResidence>>,
+    recording_producer: Option<Arc<conduit_std_host::RecordingSelection>>,
     source: PlotIdentity,
     host: HostId,
     boot: BootId,
@@ -26,6 +27,25 @@ pub(crate) struct ResidenceSelection {
     output: PortId,
 }
 impl ResidenceSelection {
+    pub(crate) fn recording_producer(&self) -> Option<&conduit_std_host::RecordingSelection> {
+        self.recording_producer.as_deref()
+    }
+
+    pub(crate) fn require_recording_producer(
+        &self,
+        host: &HostId,
+        boot: &BootId,
+    ) -> Result<(), String> {
+        if self
+            .recording_producer
+            .as_ref()
+            .is_some_and(|producer| !producer.matches_producer(host, boot))
+        {
+            return Err("authenticated member differs from selected recording producer".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn matches_resident(&self, resident: &conduit_body::ResidentPlot) -> bool {
         self.source.source_document_id == resident.source_document_id
             && self.source.checked_plot_id == resident.checked_plot_id
@@ -52,10 +72,14 @@ impl ResidenceSelection {
             1
         }
     }
-    pub(crate) fn execution(&self) -> BodyExecutionResidence<'_> {
+    pub(crate) fn execution(
+        &self,
+        recording_recovery_digest: Option<[u8; 32]>,
+    ) -> BodyExecutionResidence<'_> {
         BodyExecutionResidence {
             state_root: self.state_root(),
             json_snapshot: self.json(),
+            recording_recovery_digest,
             current_output_capacity: self.output_capacity(),
         }
     }
@@ -232,19 +256,7 @@ fn ports(
 /// is advertised. Original grants arise solely from checked local operator intent
 /// and actual acquired descriptor custody; producer payloads are not consulted.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn initialize(
-    config: StdHostConfig,
-    image: &HostImage,
-    catalog: &MakeCatalog,
-    checked: &CheckedHostConfiguration,
-    source: &ExpandedAuthoringPlot,
-    software: &[CapabilityOffer],
-) -> Result<(StdHost, Arc<ResidenceSelection>), String> {
-    initialize_selected(config, image, catalog, checked, source, software, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn initialize_selected(
+pub(super) fn initialize_selected(
     config: StdHostConfig,
     image: &HostImage,
     catalog: &MakeCatalog,
@@ -330,7 +342,7 @@ fn initialize_selected(
     };
     let host_id = config.host_id.clone();
     let boot_id = config.boot_id.clone();
-    let host = if let Some(producer) = producer {
+    let host = if let Some(producer) = producer.as_ref() {
         StdHost::from_selected_recording_body_residence_image(
             config,
             image,
@@ -340,7 +352,7 @@ fn initialize_selected(
             software,
             &state_root,
             selected.clone().ok_or("recording directory absent")?,
-            producer,
+            Arc::clone(producer),
         )?
     } else {
         StdHost::from_selected_body_residence_image(
@@ -357,6 +369,7 @@ fn initialize_selected(
     let custody = Arc::new(ResidenceSelection {
         state_root,
         selected,
+        recording_producer: producer,
         source: PlotIdentity {
             source_document_id: source.expanded.source_document_id.clone(),
             checked_plot_id: source.expanded.checked_plot_id.clone(),
@@ -381,6 +394,7 @@ pub(crate) fn authentication_fixture(
     Arc::new(ResidenceSelection {
         state_root: PathBuf::new(),
         selected: Some(Arc::new(selected)),
+        recording_producer: None,
         source: PlotIdentity {
             source_document_id: source.expanded.source_document_id.clone(),
             checked_plot_id: source.expanded.checked_plot_id.clone(),
@@ -401,28 +415,8 @@ pub(crate) fn initialized_test_fixture(
     host_source: &str,
     workset_source: &str,
 ) -> Result<(StdHost, Arc<ResidenceSelection>, ExpandedAuthoringPlot), String> {
-    let prepared = super::residence_workset::prepare(host_source, workset_source, None)?;
-    let (host, selected) = initialize(
-        config,
-        &prepared.image,
-        &prepared.catalog,
-        &prepared.checked,
-        &prepared.source,
-        &prepared.software,
-    )?;
-    Ok((host, selected, prepared.source))
-}
-
-/// CPU fixture only: actual member/Line selection is not yet wired here.
-#[cfg(test)]
-pub(crate) fn initialized_recording_test_fixture(
-    config: StdHostConfig,
-    host_source: &str,
-    workset_source: &str,
-    producer: Arc<conduit_std_host::RecordingSelection>,
-) -> Result<(StdHost, Arc<ResidenceSelection>, ExpandedAuthoringPlot), String> {
     let prepared =
-        super::residence_workset::prepare_recording(host_source, workset_source, None, &producer)?;
+        super::residence_workset::prepare_selected(host_source, workset_source, None, None)?;
     let (host, selected) = initialize_selected(
         config,
         &prepared.image,
@@ -430,7 +424,7 @@ pub(crate) fn initialized_recording_test_fixture(
         &prepared.checked,
         &prepared.source,
         &prepared.software,
-        Some(producer),
+        None,
     )?;
     Ok((host, selected, prepared.source))
 }

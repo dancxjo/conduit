@@ -4,7 +4,7 @@ use conduit_face::{
 };
 use serde_json::Value;
 
-pub(super) fn complete_view(face: &Face, view: &Value) {
+pub(super) fn complete_view(face: &Face, view: &Value, expected_samples: usize) {
     assert_eq!(view["face_id"], face.identity.as_str());
     assert_eq!(view["face_revision"], face.revision.to_string());
     let subjects = view["subjects"].as_array().unwrap();
@@ -104,11 +104,17 @@ pub(super) fn complete_view(face: &Face, view: &Value) {
         {
             series += 1;
             let prepared = PreparedQuantitySeries::prepare(face, &subject.identity, 64).unwrap();
-            assert_eq!(prepared.samples().len(), 64);
+            assert_eq!(prepared.samples().len(), expected_samples);
             let expected = prepared.project(None, 16).unwrap();
-            assert_eq!(expected.points.len(), 16);
-            assert_eq!(expected.omitted_points, 16);
-            assert_eq!(expected.unavailable_samples, 32);
+            if expected_samples == 64 {
+                assert_eq!(expected.points.len(), 16);
+                assert_eq!(expected.omitted_points, 16);
+                assert_eq!(expected.unavailable_samples, 32);
+            } else {
+                assert_eq!(expected.points.len(), 1);
+                assert_eq!(expected.omitted_points, 0);
+                assert_eq!(expected.unavailable_samples, 0);
+            }
             assert_eq!(
                 reading["quantity_series"]["plot"],
                 serde_json::to_value(expected).unwrap()
