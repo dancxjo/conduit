@@ -207,6 +207,27 @@ pub(in crate::durable_host) fn publish_pending(
     pending: &conduit_dht11_observation::recording::PendingRecordingSnapshot,
     previous_retirement: Option<&conduit_core::BoundedResourceRef>,
 ) -> Result<ActivePlayId, String> {
+    publish_pending_with_receipt(
+        state,
+        actual,
+        encounter,
+        context,
+        pending,
+        previous_retirement,
+        false,
+    )?
+    .ok_or("recording publication receipt was deliberately interrupted".into())
+}
+
+fn publish_pending_with_receipt(
+    state: &Path,
+    actual: &conduit_core::HostAdvertisement,
+    encounter: &super::MemberEncounter,
+    context: RecordingContext<'_>,
+    pending: &conduit_dht11_observation::recording::PendingRecordingSnapshot,
+    previous_retirement: Option<&conduit_core::BoundedResourceRef>,
+    interrupt_receipt: bool,
+) -> Result<Option<ActivePlayId>, String> {
     use super::super::membership::{
         load_joined_credential, selected_owner_pin, sign_pending_recording,
         PendingProducerChallenge, RecordingResidence,
@@ -279,7 +300,7 @@ pub(in crate::durable_host) fn publish_pending(
             &signature,
         )?;
         residence.retire(&verified)?;
-        return Ok(play);
+        return Ok(Some(play));
     }
     let reopened = residence.reopen_unsigned_generation(actual)?;
     let pending = &reopened;
@@ -321,10 +342,13 @@ pub(in crate::durable_host) fn publish_pending(
             signature: signed.signature().to_vec(),
         },
     )?;
+    if cfg!(test) && interrupt_receipt {
+        return Ok(None);
+    }
     let (play, signature) = receive_acceptance(&mut line)?;
     let verified = signed.verify_acceptance(actual, &play, &signature)?;
     residence.retire(&verified)?;
-    Ok(play)
+    Ok(Some(play))
 }
 
 fn receive_acceptance(

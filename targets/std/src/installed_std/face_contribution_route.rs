@@ -3,7 +3,10 @@ use super::{
     ambient_home_route::AmbientHomeRoute,
     back::InstalledBack,
     quantity_observation_route::{QuantityObservationProjector, QuantityObservationRoute},
-    reported_generation_route::{ReportedGenerationProjector, ReportedGenerationRoute},
+    reported_generation_route::{
+        PreparedIndependentRecordingHistoryFace, ReportedGenerationPairRoute,
+        ReportedGenerationProjector, ReportedGenerationRoute,
+    },
     InstalledScheduler,
 };
 use crate::body_execution::face_contribution::{
@@ -20,6 +23,7 @@ pub(super) enum InstalledFaceRoute {
     Ambient(AmbientHomeRoute),
     Quantity(QuantityObservationRoute),
     Reported(ReportedGenerationRoute),
+    ReportedPair(ReportedGenerationPairRoute),
 }
 macro_rules! route_method {
     ($name:ident (&self) -> $result:ty) => {
@@ -28,6 +32,7 @@ macro_rules! route_method {
                 Self::Ambient(route) => route.$name(),
                 Self::Quantity(route) => route.$name(),
                 Self::Reported(route) => route.$name(),
+                Self::ReportedPair(route) => route.$name(),
             }
         }
     };
@@ -38,6 +43,26 @@ impl InstalledFaceRoute {
         placement: &PlannedGear,
         back: &InstalledBack,
     ) -> Result<Self, String> {
+        if placement.implementation_id.as_str()
+            == conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
+        {
+            let InstalledBack::ReportedGenerationFace(back) = back else {
+                return Err(
+                    "paired reported generation Face call has no matching installed Back".into(),
+                );
+            };
+            return ReportedGenerationPairRoute::prepare(
+                context,
+                back.observation(),
+                super::reported_generation_factory::label(placement)?,
+                (
+                    conduit_std_offers::REPORTED_GENERATION_PAIR_PROJECT_CALL,
+                    conduit_std_offers::REPORTED_GENERATION_PAIR_CUSTODY_CALL,
+                ),
+                PreparedIndependentRecordingHistoryFace::prepare,
+            )
+            .map(Self::ReportedPair);
+        }
         if placement.implementation_id.as_str()
             == conduit_std_offers::REPORTED_GENERATION_FACE_IMPLEMENTATION
         {
@@ -114,6 +139,34 @@ impl InstalledFaceRoute {
                 core::mem::size_of::<ReportedGenerationRoute>(),
             )
         } else if placement.implementation_id.as_str()
+            == conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
+        {
+            let workspace =
+                conduit_semantic_catalog::reported_generation_pair_face_workspace_bytes()? as usize;
+            let projector = PreparedIndependentRecordingHistoryFace::prepare()?;
+            let required = projector
+                .retained_backing_bytes()
+                .and_then(|bytes| bytes.checked_add(projector.projection_workspace_bytes()?))
+                .ok_or("paired reported generation projector backing overflow")?;
+            if required > workspace {
+                return Err(
+                    "paired reported generation projector exceeds its declared preparation profile"
+                        .into(),
+                );
+            }
+            (
+                ReportedGenerationPairRoute::preparation_backing_bound(
+                    body,
+                    plot,
+                    fragment,
+                    placement,
+                    super::reported_generation_factory::label(placement)?.len(),
+                    workspace,
+                    projector.fragment_backing_bound(),
+                )?,
+                core::mem::size_of::<ReportedGenerationPairRoute>(),
+            )
+        } else if placement.implementation_id.as_str()
             == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
         {
             (
@@ -146,6 +199,7 @@ impl InstalledFaceRoute {
             Self::Ambient(route) => route.attach_image_memory(memory),
             Self::Quantity(route) => route.attach_image_memory(memory),
             Self::Reported(route) => route.attach_image_memory(memory),
+            Self::ReportedPair(route) => route.attach_image_memory(memory),
         }
     }
     pub(super) fn dispatch(
@@ -157,6 +211,7 @@ impl InstalledFaceRoute {
             Self::Ambient(route) => route.dispatch(kernel, request),
             Self::Quantity(route) => route.dispatch(kernel, request),
             Self::Reported(route) => route.dispatch(kernel, request),
+            Self::ReportedPair(route) => route.dispatch(kernel, request),
         }
     }
     pub(super) fn poll(
@@ -168,6 +223,7 @@ impl InstalledFaceRoute {
             Self::Ambient(route) => route.poll(kernel, observer),
             Self::Quantity(route) => route.poll(kernel, observer),
             Self::Reported(route) => route.poll(kernel, observer),
+            Self::ReportedPair(route) => route.poll(kernel, observer),
         }
     }
     pub(super) fn handles(&self, request: HostCallRequest) -> bool {
@@ -175,6 +231,7 @@ impl InstalledFaceRoute {
             Self::Ambient(route) => route.handles(request),
             Self::Quantity(route) => route.handles(request),
             Self::Reported(route) => route.handles(request),
+            Self::ReportedPair(route) => route.handles(request),
         }
     }
     route_method!(additional_backing_bytes(&self) -> Result<usize, String>);

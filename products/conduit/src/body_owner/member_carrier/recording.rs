@@ -23,7 +23,88 @@ struct RetainedRecordingAcceptance {
     acceptance_signature: Vec<u8>,
 }
 
+impl RetainedRecordingAcceptance {
+    fn verify_payload(&self, payload: &[u8]) -> Result<(), String> {
+        let challenge = &self.challenge;
+        let transcript = conduit_body::current_member_payload_acceptance_transcript(
+            challenge,
+            payload,
+            &self.accepting_play,
+        )
+        .map_err(|error| format!("recover recording acceptance transcript: {error:?}"))?;
+        if transcript != self.transcript {
+            return Err("recording recovery payload differs from the committed receipt".into());
+        }
+        conduit_body::verify_current_member_payload_signature(
+            challenge,
+            &challenge.member.verifying_key,
+            payload,
+            &self.producer_signature,
+        )
+        .map_err(|error| format!("verify retained producer attribution: {error:?}"))?;
+        conduit_body::verify_current_member_payload_acceptance(
+            challenge,
+            &challenge.receiver,
+            payload,
+            &self.accepting_play,
+            &self.acceptance_signature,
+        )
+        .map_err(|error| format!("recover signed recording acceptance: {error:?}"))
+    }
+}
+
 impl Owner {
+    #[cfg(test)]
+    pub(crate) fn verify_committed_recording_for_history(
+        &self,
+        root: &std::path::Path,
+        reference: &conduit_core::BoundedResourceRef,
+        producer: conduit_dht11_observation::recording::RecordingContext<'_>,
+        payload: &[u8],
+    ) -> Result<(), String> {
+        use conduit_dht11_observation::{
+            recording::{recording_reference_scope, PreparedRecordingReader},
+            ObservationContract,
+        };
+        let scope = recording_reference_scope(reference)
+            .map_err(|error| format!("recording History reference scope: {error:?}"))?;
+        let scope_value = serde_json::json!(scope);
+        let mut receipt = super::super::state::find_execution_receipt(root, |receipt| {
+            receipt["recording_acceptance"]["challenge"]["selected_scope"] == scope_value
+        })?
+        .ok_or("recording History requires a retained Recorder acceptance")?;
+        let accepted: RetainedRecordingAcceptance =
+            serde_json::from_value(receipt["recording_acceptance"].take())
+                .map_err(|error| format!("decode recording History acceptance: {error}"))?;
+        let current_owner = self.member_carrier_peer()?;
+        let challenge = &accepted.challenge;
+        if accepted.schema != ACCEPTANCE_SCHEMA
+            || challenge.body_id != self.session.evidence().body_id
+            || &challenge.member.host_id != producer.host
+            || &challenge.member.boot_id != producer.boot
+            || challenge.receiver.host_id != current_owner.host_id
+            || challenge.receiver.verifying_key != current_owner.verifying_key
+            || challenge.selected_scope != scope
+            || challenge.payload_contract != "environment/recording-chunk@1"
+            || reference.extent.bytes != payload.len() as u64
+            || receipt["play"]["active_play_id"] != serde_json::json!(accepted.accepting_play)
+        {
+            return Err(
+                "recording History differs from its retained authenticated acceptance".into(),
+            );
+        }
+        accepted.verify_payload(payload)?;
+        let contract = ObservationContract::prepare()
+            .map_err(|error| format!("recording History observation contract: {error:?}"))?;
+        let mut reader = PreparedRecordingReader::prepare(producer, &contract)
+            .map_err(|error| format!("recording History context: {error:?}"))?;
+        let payload =
+            core::str::from_utf8(payload).map_err(|_| "recording History payload is not UTF-8")?;
+        reader
+            .read(payload)
+            .map_err(|error| format!("recording History original: {error:?}"))
+    }
+
     pub(crate) fn begin_installed_member_recording(
         &mut self,
         root: &std::path::Path,

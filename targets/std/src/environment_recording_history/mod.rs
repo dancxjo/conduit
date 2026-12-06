@@ -4,14 +4,18 @@ mod capture;
 mod configuration;
 mod connection_limits;
 mod freeze;
+mod paired_capture;
 mod selection;
 use crate::{NativeReadContext, NativeSourceWorkerProvider, WorkerFailure};
 pub use capture::{prepare_capture, provider_preparation_bytes};
 use conduit_core::{AuthorityGrant, BoundedResourceRef, ResourceReferenceBinding};
 use conduit_linux_snapshot_store::{SnapshotDirectory, SnapshotRecordSelection};
-pub use configuration::CheckedEnvironmentRecordingHistory;
+pub use configuration::{
+    CheckedEnvironmentRecordingHistory, CheckedEnvironmentRecordingPairHistory,
+};
 pub use connection_limits::environment_recording_history_connection_limits;
 use freeze::{freeze_generation, freeze_preparation_backing_bound};
+pub use paired_capture::{pair_provider_preparation_bytes, prepare_pair_capture};
 use selection::selected_capture_preparation_backing_bound;
 pub(crate) use selection::validate_capture_selection;
 

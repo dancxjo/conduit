@@ -97,6 +97,8 @@ impl Selection {
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                         | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_BASE
+                        | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE
+                        | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
                 )
             {
                 return Err(
@@ -111,6 +113,7 @@ impl Selection {
                 base.kind.as_str(),
                 conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                     | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
+                    | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
             ) && base.initialization.is_some()
         });
         if quantity_selected {
@@ -121,12 +124,13 @@ impl Selection {
             if super::environment_recording_history::selected(&checked) {
                 return super::environment_recording_history::initialize(config, image, &checked);
             }
-            if checked
-                .configuration()
-                .bases
-                .iter()
-                .any(|base| base.kind == conduit_std_offers::REPORTED_GENERATION_FACE_BASE)
-            {
+            if checked.configuration().bases.iter().any(|base| {
+                matches!(
+                    base.kind.as_str(),
+                    conduit_std_offers::REPORTED_GENERATION_FACE_BASE
+                        | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
+                )
+            }) {
                 return Err(
                     "reported generation projection requires its selected recording Source".into(),
                 );

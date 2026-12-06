@@ -20,6 +20,9 @@ static RECORDING_FIXTURE: Mutex<()> = Mutex::new(());
 #[path = "publication/history.rs"]
 mod history;
 
+#[path = "publication/paired.rs"]
+mod paired;
+
 fn sources(
     root: &Path,
     reference: &BoundedResourceRef,
@@ -114,6 +117,11 @@ fn installed_producer_publishes_and_retires_on_pinned_tls() {
     run(true, Some(InstalledRoute::Publish));
 }
 
+#[test]
+fn same_body_accepts_and_retires_two_independent_installed_recording_producers() {
+    run(true, Some(InstalledRoute::Pair));
+}
+
 #[path = "publication/recovery.rs"]
 mod recovery;
 
@@ -138,6 +146,7 @@ enum InstalledRoute {
     Interrupted,
     Publish,
     BeforePayload,
+    Pair,
 }
 
 fn run(recording: bool, installed_route: Option<InstalledRoute>) {
@@ -145,7 +154,7 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let live_service = match installed_route {
-        Some(InstalledRoute::Publish) => {
+        Some(InstalledRoute::Publish | InstalledRoute::Pair) => {
             std::env::var_os("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR")
                 .map(std::path::PathBuf::from)
         }
@@ -189,7 +198,7 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             &root,
             &producer_host,
             &producer_boot,
-            matches!(route, InstalledRoute::Publish),
+            matches!(route, InstalledRoute::Publish | InstalledRoute::Pair),
         )
     });
     let plan = sampler
@@ -225,7 +234,10 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
         },
     };
     let pending = if let Some(sampler) = sampler {
-        if !matches!(installed_route, Some(InstalledRoute::Publish)) {
+        if !matches!(
+            installed_route,
+            Some(InstalledRoute::Publish | InstalledRoute::Pair)
+        ) {
             let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
             reader.read(&sampler.sealed).unwrap();
             let sample = reader.sample(0).unwrap();
@@ -245,7 +257,10 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     } else {
         let mut snapshot =
             PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
-        if matches!(installed_route, Some(InstalledRoute::Publish)) {
+        if matches!(
+            installed_route,
+            Some(InstalledRoute::Publish | InstalledRoute::Pair)
+        ) {
             recovery::append_decoded_capture(&mut snapshot, &contract);
         } else {
             snapshot
@@ -274,7 +289,10 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     assert!(residence
         .reopen_unsigned_generation(&different_boot)
         .is_err());
-    if matches!(installed_route, Some(InstalledRoute::Publish)) {
+    if matches!(
+        installed_route,
+        Some(InstalledRoute::Publish | InstalledRoute::Pair)
+    ) {
         let file = producer.root.join("body/recording-generation.json");
         let mut legacy: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -401,7 +419,10 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
     });
     crate::durable_host::write_json_atomic(&producer.root.join("body/member-contact.json"), &pin)
         .unwrap();
-    if matches!(installed_route, Some(InstalledRoute::Publish)) {
+    if matches!(
+        installed_route,
+        Some(InstalledRoute::Publish | InstalledRoute::Pair)
+    ) {
         use crate::durable_host::routed_join::{run_on_pinned_tls, PublicationFixture};
         recovery::verify_decoded_capture(context(), &contract, pending.content());
         std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
@@ -423,11 +444,27 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
             receipts[0]["play"]["active_play_id"]
         );
         recovery::verify_after_process_restart(&producer.root, &reference, None);
+        if matches!(installed_route, Some(InstalledRoute::Pair)) {
+            paired::publish_second(
+                &root,
+                &credential.body_id,
+                &owner_peer,
+                &reference,
+                context(),
+                pending.content().as_bytes(),
+                live_service.as_deref(),
+            );
+            if live_service.is_none() {
+                std::fs::remove_dir_all(root).unwrap();
+            }
+            return;
+        }
         history::prove_retained_face(
             &root,
             &credential.body_id,
             &reference,
             context(),
+            pending.content().as_bytes(),
             StdHostConfig {
                 host_id: owner_peer.host_id.clone(),
                 boot_id: "boot/recording-history-reopened".into(),
@@ -542,7 +579,9 @@ fn run(recording: bool, installed_route: Option<InstalledRoute>) {
                     .is_none());
                 None
             }
-            InstalledRoute::Publish => unreachable!("installed publication was already exercised"),
+            InstalledRoute::Publish | InstalledRoute::Pair => {
+                unreachable!("installed publication was already exercised")
+            }
         };
         assert!(!root.join("body/recording-acceptance.json").exists());
         if let Some((committed_play, acceptance)) = &committed {
