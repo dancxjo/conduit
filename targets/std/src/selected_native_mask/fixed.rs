@@ -17,6 +17,7 @@ impl SelectedNativeMaskBase {
         initial: super::initialization::InitialNativeMask,
     ) -> Result<Self, String> {
         let super::initialization::InitialNativeMask {
+            picture_frame,
             provider,
             entry,
             width,
@@ -72,6 +73,7 @@ impl SelectedNativeMaskBase {
             .map(|images| images::NativeMaskImages::initialize(host, &entry, images))
             .transpose()?;
         Ok(Self {
+            picture_frame,
             kernel: Some(kernel),
             raster: Some(raster),
             owner: None,
@@ -80,8 +82,9 @@ impl SelectedNativeMaskBase {
             preparation_heap: None,
             admission_heap: None,
             input,
+            image_read: None,
             images,
-            _provider: provider,
+            provider,
             entry,
             _backing: backing,
             receipt: NativeMaskFixedBackingReceipt {

@@ -24,6 +24,10 @@ pub(super) fn check_image(
     Ok(checked)
 }
 impl Selection {
+    #[cfg(all(target_os = "linux", feature = "native-display"))]
+    pub(in crate::durable_host) fn configuration_id(&self) -> &str {
+        &self.configuration_id
+    }
     pub(in crate::durable_host) fn host_image(&self) -> Option<&HostImage> {
         self.host_image.as_ref()
     }
@@ -83,6 +87,9 @@ impl Selection {
         #[cfg(all(target_os = "linux", feature = "native-display"))] scanout: Option<
             &mut conduit_linux_display::Scanout<'_>,
         >,
+        #[cfg(all(target_os = "linux", feature = "native-display"))] native_images: Option<
+            conduit_std_host::selected_native_mask::NativeMaskImageInitialization,
+        >,
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
@@ -93,6 +100,7 @@ impl Selection {
                     base.kind.as_str(),
                     "audio/speaker"
                         | "display/scanout"
+                        | "viewer/visual-preferences"
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                         | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
@@ -152,6 +160,9 @@ impl Selection {
                 None
             };
             if ambient_selected {
+                if native_images.is_some() {
+                    return Err("joined Mask cache cannot share the local Ambient source".into());
+                }
                 if input.is_some() {
                     return Err("selected local Ambient/input composition is not yet admitted; native desktop requires its separately selected current owner route".into());
                 }
@@ -165,14 +176,19 @@ impl Selection {
                 );
             }
             let catalog = conduit_workspace_make::catalog();
-            return match selected.as_ref() {
-                Some(speaker) => {
+            return match (selected.as_ref(), native_images) {
+                (Some(speaker), images) => {
                     StdHost::from_selected_timer_native_mask_with_equipment_and_playback_image(
-                        config, image, &catalog, &checked, parameters, output, None, input, None,
+                        config, image, &catalog, &checked, parameters, output, None, input, images,
                         speaker,
                     )
                 }
-                None => StdHost::from_selected_timer_native_mask_with_equipment_image(
+                (None, Some(images)) => {
+                    StdHost::from_selected_timer_native_mask_with_equipment_and_images_image(
+                        config, image, &catalog, &checked, parameters, output, None, input, images,
+                    )
+                }
+                (None, None) => StdHost::from_selected_timer_native_mask_with_equipment_image(
                     config, image, &catalog, &checked, parameters, output, None, input,
                 ),
             };
