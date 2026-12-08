@@ -34,6 +34,9 @@ impl NativeDesktop {
             .as_mut()
             .ok_or("native carrier absent")?
             .with_mut(NativeRoute::refresh)?;
+        // Release the prior Scene and model before funding their replacements.
+        // Keep scanout stable while the new Show is prepared and acknowledged.
+        self.retire_presentation(runtime, output)?;
         self.present(runtime, output)
     }
     fn present(
@@ -49,7 +52,6 @@ impl NativeDesktop {
         let host = runtime.presentation_host_mut()?;
         let actual = host.advertisement();
         // SAFETY: generic preparse fences and census precede owning decode.
-        // Both independent contexts stay live during replacement overlap.
         let model = unsafe {
             host.prepare_native_context(model_bytes, model_bytes, || {
                 carrier.get().decode_snapshot(actual).map(|snapshot| Model {
@@ -195,8 +197,21 @@ impl NativeDesktop {
     ) -> Result<(), String> {
         self.available = false;
         self.pending_input_feedback = None;
+        let _ = self.capture_reading(runtime, output);
+        self.retire_presentation(runtime, output)?;
+        withdraw_pixels(output)?;
+        self.carrier = None;
+        self.input_fence = true;
+        self.fence_reported = false;
+        Ok(())
+    }
+
+    fn retire_presentation(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
         if self.admitted {
-            let _ = self.capture_reading(runtime, output);
             let model = self
                 .model
                 .as_ref()
@@ -211,11 +226,7 @@ impl NativeDesktop {
             }?;
         }
         self.admitted = false;
-        withdraw_pixels(output)?;
         self.model = None;
-        self.carrier = None;
-        self.input_fence = true;
-        self.fence_reported = false;
         Ok(())
     }
 }
