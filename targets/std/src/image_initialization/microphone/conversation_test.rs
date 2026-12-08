@@ -134,6 +134,7 @@ fn check_turn_with_image(
         >> request: Text
         >> body-context: $BodyConversationContext
         audio: audio/pcm-frames@1...| >>
+        reply: Text...| >>
     ) {",
             )
             .lines()
@@ -152,7 +153,12 @@ fn check_turn_with_image(
                 "context.context >> prompt.context",
                 "body-context >> prompt.context",
             )
-            .replace("voice.audio >> convert.audio", "voice.audio >> audio");
+            .replace("voice.audio >> convert.audio", "voice.audio >> audio")
+            .replace(
+                "reply-text.text >> commit.generated",
+                "reply-text.text >> commit.generated
+    reply-text.text >> reply",
+            );
         replay_source.as_str()
     } else {
         source
@@ -176,6 +182,7 @@ fn check_turn_with_image(
                 "audio",
                 conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
             ),
+            (PortDirection::Output, "reply", 4096),
         ]);
     } else {
         fore.push((
@@ -316,6 +323,8 @@ fn check_turn_with_image(
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut audio_frames = 0;
     let mut audible = false;
+    let mut reply_text = None;
+    let mut output_pcm = Vec::new();
     let mut dispatched = BTreeMap::new();
     loop {
         if let Err(error) = play.step() {
@@ -378,6 +387,19 @@ fn check_turn_with_image(
         if spoken {
             if let Some(result) = play
                 .runtime_mut()
+                .take_external_fore("reply", track)
+                .unwrap()
+            {
+                assert!(
+                    reply_text.is_none(),
+                    "only one prerecorded user turn was admitted"
+                );
+                let reply = core::str::from_utf8(&result.bytes).unwrap().to_owned();
+                assert!(!reply.trim().is_empty());
+                reply_text = Some(reply);
+            }
+            if let Some(result) = play
+                .runtime_mut()
                 .take_external_fore("audio", track)
                 .unwrap()
             {
@@ -388,12 +410,11 @@ fn check_turn_with_image(
                 assert!(!header.discontinuity());
                 audio_frames += u64::from(header.frame_count());
                 audible |= bytes.iter().any(|&byte| byte != 0);
-                if audible && audio_frames >= 4096 {
-                    println!(
-                        "ordinary checked speech-to-speech Play emitted {audio_frames} frames"
-                    );
-                    break;
-                }
+                output_pcm.extend_from_slice(bytes);
+            }
+            if let Some(reply) = reply_text.as_ref().filter(|_| audible) {
+                println!("ordinary checked speech-to-speech Play emitted {audio_frames} frames from reply {reply:?}");
+                break;
             }
         } else if let Some(result) = play
             .runtime_mut()
@@ -409,6 +430,13 @@ fn check_turn_with_image(
             break;
         }
         if Instant::now() >= deadline {
+            if let Some(path) = std::env::var_os("PETE_REPLAY_REPLY_PCM") {
+                std::fs::write(path, &output_pcm).unwrap();
+            }
+            eprintln!(
+                "Observed reply PCM: frames={audio_frames}, bytes={}, nonzero={audible}",
+                output_pcm.len()
+            );
             for fragment in &plan.plots[0].plan.fragments {
                 for gear in &fragment.placements {
                     let node = play
@@ -438,6 +466,11 @@ fn check_turn_with_image(
             panic!("checked conversation Play did not emit output; Host Calls dispatched by node: {dispatched:?}");
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+    if spoken {
+        if let Some(path) = std::env::var_os("PETE_REPLAY_REPLY_PCM") {
+            std::fs::write(path, &output_pcm).unwrap();
+        }
     }
     host.release_remote_fragment(play).unwrap();
     assert_eq!(meter.load(Ordering::Acquire), baseline);
