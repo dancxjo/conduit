@@ -6,9 +6,16 @@ use crate::durable_host_control::environment_history_fixture::{
 };
 use conduit_body::MembershipCredential;
 use conduit_core::HostAdvertisement;
+use conduit_dht11_observation::{
+    recording::{PendingRecordingSnapshot, RecordingContext},
+    ObservationContract,
+};
 use std::{
     fs,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Instant,
 };
 
@@ -19,6 +26,99 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
     credential: &MembershipCredential,
     actual: &HostAdvertisement,
 ) {
+    run_on_pinned_tls(
+        owner,
+        owner_root,
+        producer_root,
+        credential,
+        actual,
+        None,
+        false,
+    );
+}
+
+pub(in crate::durable_host) fn verify_retirement_refusal_on_pinned_tls(
+    owner: Owner,
+    owner_root: &Path,
+    producer_root: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+) -> Owner {
+    let generation = producer_root.join("body/recording-generation.json");
+    let before = fs::read(&generation).unwrap();
+    let candidate = generation.with_extension("tmp");
+    fs::create_dir(&candidate).unwrap();
+    let owner = run_on_pinned_tls(
+        owner,
+        owner_root,
+        producer_root,
+        credential,
+        actual,
+        None,
+        true,
+    );
+    fs::remove_dir(candidate).unwrap();
+    assert_eq!(fs::read(generation).unwrap(), before);
+    owner
+}
+
+#[derive(Serialize, Deserialize)]
+pub(in crate::durable_host) struct PublicationFixture {
+    plan: conduit_core::PlanId,
+    play: ActivePlayId,
+    reference: Vec<u8>,
+    content: String,
+}
+
+impl PublicationFixture {
+    pub(in crate::durable_host) fn new(
+        context: RecordingContext<'_>,
+        pending: &PendingRecordingSnapshot,
+    ) -> Self {
+        Self {
+            plan: context.plan.clone(),
+            play: context.play.clone(),
+            reference: pending.expected_reference().to_vec(),
+            content: pending.content().into(),
+        }
+    }
+
+    fn publish(
+        self,
+        root: &Path,
+        actual: &HostAdvertisement,
+        encounter: &MemberEncounter,
+    ) -> Result<(), String> {
+        let context = || RecordingContext {
+            host: &actual.host_id,
+            boot: &actual.boot_id,
+            plan: &self.plan,
+            play: &self.play,
+        };
+        let reference = conduit_core::BoundedResourceRef::decode(&self.reference)
+            .map_err(|error| format!("fixture reference: {error:?}"))?;
+        let pending = PendingRecordingSnapshot::recover(
+            context(),
+            &ObservationContract::prepare().unwrap(),
+            1,
+            &reference,
+            &self.reference,
+            &self.content,
+        )
+        .map_err(|error| format!("fixture generation: {error:?}"))?;
+        super::publish_pending(root, actual, encounter, context(), &pending, None).map(|_| ())
+    }
+}
+
+pub(in crate::durable_host) fn run_on_pinned_tls(
+    owner: Owner,
+    owner_root: &Path,
+    producer_root: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+    publication: Option<PublicationFixture>,
+    expect_retirement_refusal: bool,
+) -> Owner {
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let certificate = owner_root.join("recovery-fixture-cert.pem");
@@ -56,15 +156,19 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
         candidate,
     };
     let fixture = producer_root.join("recording-recovery-process.json");
-    fs::write(&fixture, serde_json::to_vec(&(actual, &encounter)).unwrap()).unwrap();
+    fs::write(
+        &fixture,
+        serde_json::to_vec(&(actual, &encounter, publication, expect_retirement_refusal)).unwrap(),
+    )
+    .unwrap();
     std::thread::scope(|scope| {
+        seed_stale_control_socket(owner_root);
+        let (ready, started) = mpsc::sync_channel(1);
+        let mut ready = Some(ready);
         let exchange = scope.spawn(move || {
-            let endpoint = owner_root.join("control.sock");
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while !endpoint.exists() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(endpoint.exists());
+            started
+                .recv_timeout(Duration::from_secs(3))
+                .expect("Owner control actor did not start");
             let mut producer = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--ignored", "recording_recovery_producer_process"])
                 .env("CONDUIT_RECORDING_RECOVERY_PROCESS", &fixture)
@@ -99,12 +203,20 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
             },
             Duration::from_secs(15),
             Duration::from_secs(3),
-            || Ok(exchange.is_finished()),
+            || {
+                if let Some(ready) = ready.take() {
+                    ready
+                        .send(())
+                        .map_err(|_| "Recorder Owner test client departed")?;
+                }
+                Ok(exchange.is_finished())
+            },
         )
         .unwrap();
         exchange.join().unwrap();
         assert_eq!(served.stop, FixtureStop::Requested);
-    });
+        served.owner
+    })
 }
 
 #[test]
@@ -112,11 +224,19 @@ pub(in crate::durable_host) fn recover_on_pinned_tls(
 fn recording_recovery_producer_process() {
     let fixture =
         std::path::PathBuf::from(std::env::var_os("CONDUIT_RECORDING_RECOVERY_PROCESS").unwrap());
-    let (actual, encounter): (HostAdvertisement, MemberEncounter) =
-        serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
+    let (actual, encounter, publication, expect_retirement_refusal): (
+        HostAdvertisement,
+        MemberEncounter,
+        Option<PublicationFixture>,
+        bool,
+    ) = serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
     // The producer test installation may be deep enough to exceed sun_path.
     // Both producer endpoints use the same installed directory via its cwd.
     let root = Path::new(".");
+    if let Some(publication) = publication {
+        publication.publish(root, &actual, &encounter).unwrap();
+        return;
+    }
     let descriptor = root.join("recovery-encounter.json");
     fs::write(&descriptor, serde_json::to_vec(&encounter).unwrap()).unwrap();
     crate::durable_host_control::ensure_secret(root).unwrap();
@@ -126,12 +246,21 @@ fn recording_recovery_producer_process() {
         "fixture/recording-producer".into(),
         host,
     );
+    seed_stale_control_socket(root);
     let finished = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        let service = scope.spawn(|| {
+        let (ready, started) = mpsc::sync_channel(1);
+        let mut ready = Some(ready);
+        let finished_for_service = &finished;
+        let service = scope.spawn(move || {
             let stop = Instant::now() + Duration::from_secs(10);
             crate::durable_host_control::serve_with_test_foreground(root, runtime, &mut |_| {
-                if finished.load(Ordering::Acquire) {
+                if let Some(ready) = ready.take() {
+                    ready
+                        .send(())
+                        .map_err(|_| "Recorder producer test client departed")?;
+                }
+                if finished_for_service.load(Ordering::Acquire) {
                     return Err("producer recovery fixture completed".into());
                 }
                 if Instant::now() >= stop {
@@ -140,25 +269,47 @@ fn recording_recovery_producer_process() {
                 Ok(())
             })
         });
-        let endpoint = root.join("control.sock");
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !endpoint.exists() && Instant::now() < deadline && !service.is_finished() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if !endpoint.exists() {
+        if let Err(error) = started.recv_timeout(Duration::from_secs(3)) {
             finished.store(true, Ordering::Release);
             panic!(
-                "producer control socket did not start: {:?}",
+                "producer control actor did not start: {error}: {:?}",
                 service.join().unwrap()
             );
         }
-        let result =
-            super::super::return_client::return_installed_member(root, &descriptor, true, true);
+        let result = if let Some(binary) = std::env::var_os("CONDUIT_RECORDING_PROOF_BIN") {
+            let output = std::process::Command::new(binary)
+                .args(["body", "return", "--state-dir", ".", "--descriptor"])
+                .arg(&descriptor)
+                .args(["--authorize-return", "--recover-recording"])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+        } else {
+            super::super::return_client::return_installed_member(root, &descriptor, true, true)
+        };
         finished.store(true, Ordering::Release);
         assert_eq!(
             service.join().unwrap().unwrap_err(),
             "producer recovery fixture completed"
         );
-        result.unwrap();
+        if expect_retirement_refusal {
+            let error = result.unwrap_err();
+            assert!(error.contains("os error 21"), "{error}");
+        } else {
+            result.unwrap();
+        }
     });
+}
+
+// A prior service can leave a socket inode after exiting. Exercise that case
+// even on the first fixture Boot; existence cannot witness the new actor.
+fn seed_stale_control_socket(root: &Path) {
+    let endpoint = root.join("control.sock");
+    if !endpoint.exists() {
+        drop(std::os::unix::net::UnixListener::bind(endpoint).unwrap());
+    }
 }

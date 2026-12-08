@@ -33,6 +33,28 @@ pub struct RecordingSelection {
     samples: usize,
 }
 impl RecordingSelection {
+    /// Compare the original acquisition Boot, including when a later member
+    /// Boot submits the exact retained generation for recovery.
+    pub fn matches_producer(&self, host: &HostId, boot: &BootId) -> bool {
+        &self.host == host && &self.boot == boot
+    }
+
+    /// Validate the selected generation before Owner custody is occupied. The
+    /// Recorder Back still independently validates its input at execution.
+    pub fn validate_generation(&self, payload: &[u8]) -> Result<(), String> {
+        let content = core::str::from_utf8(payload)
+            .map_err(|error| format!("recording generation is not UTF-8: {error}"))?;
+        let mut reader = PreparedRecordingReader::prepare(self.context(), &self.contract)
+            .map_err(|error| format!("prepare selected recording generation: {error:?}"))?;
+        reader
+            .read(content)
+            .map_err(|error| format!("validate selected recording generation: {error:?}"))?;
+        if reader.len() != self.samples {
+            return Err("recording generation differs from selected sample count".into());
+        }
+        Ok(())
+    }
+
     pub fn new(
         host: HostId,
         boot: BootId,

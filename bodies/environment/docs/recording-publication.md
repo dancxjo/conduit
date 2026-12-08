@@ -27,3 +27,19 @@ The recurring kernel path allocates no Rust heap. These tests do not establish
 actual file/browser durability, live capability admission, a native producer Line,
 Body membership, Pi boot or overnight operation. Those integrations remain part
 of the continuing recorder appliance work (#6295).
+
+`cargo xtask prove environment recording-installed` checks the production Linux
+Recorder residence and member return client with separate producer processes and
+pinned TLS. It exercises first publication, replay of an already retained receipt,
+and fresh-Boot recovery after a disconnect before the Owner receives the chunk or
+an interruption between the Recorder effect and the Owner journal. The Owner
+journals the exact committed Play before the producer
+retires its generation. A separate process checks the retained retirement.
+The receipt replay case also blocks the producer's retirement write, checks
+that the pending generation stays byte-for-byte intact, and retries with the
+same Owner receipt.
+The proof uses a simulated DHT11 frame and a test-only interruption. Pico
+acquisition and physical acceptance remain separate requirements.
+
+Pass `--conduit-bin` with an installed executable path to exercise its
+`host service configure` and `body return` commands in the disposable proof.

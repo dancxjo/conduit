@@ -31,12 +31,16 @@ mod preparation_tests;
 mod pulse;
 #[path = "support/pulse_budget.rs"]
 mod pulse_budget;
+#[cfg(feature = "recording")]
+#[path = "support/recording_capture.rs"]
+mod recording_capture;
 #[path = "appliance_support/software.rs"]
 mod software_tests;
 use conduit_core as c;
 use conduit_environment_runtime::appliance::ApplianceBack as Driver;
 use conduit_environment_runtime::{
-    construction::compile, publication::PublicationChannel as Channel,
+    construction::compile,
+    publication::{PublicationAcquisition, PublicationChannel as Channel},
 };
 use conduit_kernel::{self as k, scheduler::SchedulerStatus, ValueStorage};
 const N: usize = 15;
@@ -83,22 +87,61 @@ fn consumed_make_material_commits_all_capture_outcomes_without_play_allocation()
         run(scenario, TestProfile::Consumed);
     }
 }
+#[cfg(feature = "recording")]
+#[test]
+fn finite_authored_sampler_seals_each_committed_acquisition_inside_play() {
+    for scenario in 0..=6 {
+        run(scenario, TestProfile::Record);
+    }
+}
+
+#[cfg(feature = "recording")]
+#[test]
+#[ignore = "requires an exact producer Host/Boot and new evidence file"]
+fn export_one_committed_sampler_generation() {
+    assert!(std::env::var_os("CONDUIT_SAMPLER_PROOF_HOST").is_some());
+    assert!(std::env::var_os("CONDUIT_SAMPLER_PROOF_BOOT").is_some());
+    let output = std::path::PathBuf::from(
+        std::env::var_os("CONDUIT_SAMPLER_PROOF_OUTPUT").expect("sampler evidence path"),
+    );
+    assert!(output.is_absolute());
+    let scenario = match std::env::var("CONDUIT_SAMPLER_PROOF_CAPTURE")
+        .unwrap()
+        .as_str()
+    {
+        "available" => 0,
+        "timeout" => 2,
+        _ => panic!("unsupported installed Recorder proof capture"),
+    };
+    run(scenario, TestProfile::Export(output));
+}
+
 enum TestProfile {
     Single,
     Overnight,
     Make,
     Consumed,
+    #[cfg(feature = "recording")]
+    Record,
+    #[cfg(feature = "recording")]
+    Export(std::path::PathBuf),
 }
 fn run(scenario: usize, profile: TestProfile) {
     let overnight = matches!(profile, TestProfile::Overnight);
     let consumed = matches!(profile, TestProfile::Consumed);
     let from_make = matches!(profile, TestProfile::Make | TestProfile::Consumed);
-    let source = if overnight {
-        conduit_environment_runtime::construction::compile_default().unwrap()
-    } else if from_make {
-        compile(4, 3000).unwrap()
-    } else {
-        compile(1, 0).unwrap()
+    #[cfg(feature = "recording")]
+    let records = matches!(profile, TestProfile::Record | TestProfile::Export(_));
+    let source = match &profile {
+        TestProfile::Overnight => {
+            conduit_environment_runtime::construction::compile_default().unwrap()
+        }
+        TestProfile::Make | TestProfile::Consumed => compile(4, 3000).unwrap(),
+        #[cfg(feature = "recording")]
+        TestProfile::Record => compile(4, 3000).unwrap(),
+        #[cfg(feature = "recording")]
+        TestProfile::Export(_) => compile(1, 0).unwrap(),
+        TestProfile::Single => compile(1, 0).unwrap(),
     };
     let count = source.count;
     let period_ms = source.period_ms;
@@ -205,16 +248,38 @@ fn run(scenario: usize, profile: TestProfile) {
     let tick_node = prepared.tick_node;
     let mut drained = false;
     let mut waits = 0_u64;
+    let mut acquisitions = PublicationAcquisition::prepare(pulse_node);
+    #[cfg(feature = "recording")]
+    let contract =
+        records.then(|| conduit_dht11_observation::ObservationContract::prepare().unwrap());
+    #[cfg(feature = "recording")]
+    let mut recording = contract.as_ref().map(|contract| {
+        recording_capture::Prepared::new(&plan, contract, count.try_into().unwrap())
+    });
     let mut peak_items = 0;
     let mut peak_bytes = 0;
     let ((), allocation) = allocation_probe::observe(|| {
         for _ in 0..count * 2000 {
-            if let Some(request) = kernel.next_host_request() {
+            if let Some(request) = kernel.next_host_request_matching(|request| {
+                request.node != pulse_node || !acquisitions.has_pending()
+            }) {
                 let input = kernel.host_value(request.input.value).unwrap();
+                let mut acquisition_tick = None;
                 let bytes = if request.node == pulse_node {
                     Some(
-                        block_on(owner.invoke(request.node, request.call, request.request, input))
-                            .unwrap(),
+                        block_on(owner.invoke_observing_acquisition(
+                            request.node,
+                            request.call,
+                            request.request,
+                            input,
+                            |node, id| {
+                                assert_eq!((node, id), (request.node, request.request));
+                                assert!(acquisition_tick
+                                    .replace(137 + acquisitions.committed() * period_ms)
+                                    .is_none());
+                            },
+                        ))
+                        .unwrap(),
                     )
                 } else if request.node == tick_node {
                     assert_eq!(input, c::encode_monotonic_duration(period_ms));
@@ -241,8 +306,33 @@ fn run(scenario: usize, profile: TestProfile) {
                         },
                     )
                     .unwrap();
+                if request.node == pulse_node {
+                    acquisitions
+                        .complete_capture(request.node, request.request, acquisition_tick)
+                        .unwrap();
+                }
             }
             let status = kernel.step().unwrap();
+            for driver in kernel.drivers() {
+                let Driver::Publication(back) = driver else {
+                    continue;
+                };
+                let Some(snapshot) = back.snapshot() else {
+                    continue;
+                };
+                if snapshot.sequence <= acquisitions.committed() {
+                    continue;
+                }
+                let acquisition = acquisitions.commit(&snapshot).unwrap();
+                assert_eq!(
+                    acquisition.sampled_at_boot_ms(),
+                    (scenario != 4).then_some(137 + (snapshot.sequence - 1) * period_ms)
+                );
+                #[cfg(feature = "recording")]
+                if let Some(recording) = recording.as_mut() {
+                    recording.append(&acquisition);
+                }
+            }
             peak_items = peak_items.max(kernel.values().used_items());
             peak_bytes = peak_bytes.max(kernel.values().used_bytes());
             if status == SchedulerStatus::Drained {
@@ -252,9 +342,19 @@ fn run(scenario: usize, profile: TestProfile) {
         }
     });
     assert!(drained);
+    assert!(!acquisitions.has_pending());
+    assert_eq!(acquisitions.committed(), count);
     assert_eq!((allocation.allocations, allocation.reallocations), (0, 0));
     assert_eq!(effects.get(), count as usize * usize::from(scenario != 4));
     assert_eq!(waits, count);
+    #[cfg(feature = "recording")]
+    if let Some(recording) = recording.as_mut() {
+        recording.verify(count.try_into().unwrap(), period_ms, 137, scenario);
+        if let TestProfile::Export(output) = profile {
+            let mut output = std::fs::File::create_new(output).unwrap();
+            recording.export(&mut output);
+        }
+    }
     if overnight {
         eprintln!("overnight_post_step_peak_live_items={peak_items} overnight_post_step_peak_live_bytes={peak_bytes}");
         eprintln!("overnight_samples={count} period_ms={period_ms} logical_elapsed_ms={} value_slots=9 value_bytes=11716",waits*period_ms);

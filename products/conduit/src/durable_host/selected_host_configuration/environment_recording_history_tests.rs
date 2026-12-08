@@ -56,6 +56,25 @@ fn records(path: &Path) -> BTreeMap<std::ffi::OsString, Vec<u8>> {
         .collect()
 }
 fn equipment(path: &Path, reference: &BoundedResourceRef) -> (CheckedHostConfiguration, HostImage) {
+    equipment_for(
+        path,
+        reference,
+        [
+            "host/reported",
+            "boot/reported",
+            "plan/reported",
+            "play/reported",
+        ],
+    )
+}
+
+fn equipment_for(
+    path: &Path,
+    reference: &BoundedResourceRef,
+    producer: [&str; 4],
+) -> (CheckedHostConfiguration, HostImage) {
+    let [producer_host, producer_boot, producer_plan, producer_play] =
+        producer.map(|identity| serde_json::to_string(identity).unwrap());
     let directory = serde_json::to_string(path.to_str().unwrap()).unwrap();
     let reference = reference
         .encode()
@@ -71,7 +90,7 @@ fn equipment(path: &Path, reference: &BoundedResourceRef) -> (CheckedHostConfigu
  schema = 1
  target = {{architecture: "x86_64", machine: "computer", os: "linux"}}
  base = {{kind: "timer/monotonic", implementation: "hosted/monotonic-clock@1"}}
- base = {{kind: "{ENVIRONMENT_RECORDING_HISTORY_BASE}", implementation: "{ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION}", initialization: {{source_pool: "history/source", memory_pool: "history/source-memory", capture_access: "operator-admitted", directory: {directory}, reference: "{reference}", producer_host: "host/reported", producer_boot: "boot/reported", producer_plan: "plan/reported", producer_play: "play/reported", temperature_source: "source/t", temperature_channel: "channel/t", temperature_name: "Temperature", humidity_source: "source/h", humidity_channel: "channel/h", humidity_name: "Relative humidity"}}}}
+ base = {{kind: "{ENVIRONMENT_RECORDING_HISTORY_BASE}", implementation: "{ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION}", initialization: {{source_pool: "history/source", memory_pool: "history/source-memory", capture_access: "operator-admitted", directory: {directory}, reference: "{reference}", producer_host: {producer_host}, producer_boot: {producer_boot}, producer_plan: {producer_plan}, producer_play: {producer_play}, temperature_source: "source/t", temperature_channel: "channel/t", temperature_name: "Temperature", humidity_source: "source/h", humidity_channel: "channel/h", humidity_name: "Relative humidity"}}}}
  base = {{kind: "{REPORTED_GENERATION_FACE_BASE}", implementation: "{REPORTED_GENERATION_FACE_DRIVER}", initialization: {{face_pool: "history/face", memory_pool: "history/face-memory"}}}}
  capability = {{kind: "time/every", pinned_implementation: "{TIME_EVERY_IMPLEMENTATION}"}}
  capability = {{kind: "data/environment-recording-history", pinned_implementation: "{ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION}"}}
@@ -110,8 +129,52 @@ fn selection(checked: &CheckedHostConfiguration, image: &HostImage) -> Selection
         configuration_id: checked.configuration_id().into(),
         host_image: Some(image.clone()),
         residence_source: None,
+        recording_producer: None,
     }
 }
+/// Open the actual Recorder file in the ordinary selected History Source.
+pub(crate) fn reopen_committed_recording(
+    directory: &Path,
+    reference: &BoundedResourceRef,
+    context: RecordingContext<'_>,
+    current: StdHostConfig,
+) -> StdHost {
+    let original = records(directory);
+    let producer = [
+        context.host.as_str(),
+        context.boot.as_str(),
+        context.plan.as_str(),
+        context.play.as_str(),
+    ];
+    let (checked, image) = equipment_for(directory, reference, producer);
+    let open = |selected: Selection| {
+        selected.initialize_image(
+            current.clone(),
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
+        )
+    };
+    let host = open(selection(&checked, &image)).unwrap();
+    assert!(
+        host.native_source_worker_inspection()
+            .unwrap()
+            .idle_backing_is_reserved
+    );
+    let (checked, image) = equipment_for(
+        directory,
+        reference,
+        [
+            producer[0],
+            "boot/foreign-recording",
+            producer[2],
+            producer[3],
+        ],
+    );
+    assert!(open(selection(&checked, &image)).is_err());
+    assert_eq!(records(directory), original);
+    host
+}
+
 fn initialize(selected: &Selection) -> Result<StdHost, String> {
     selected.initialize_image(
         config(),

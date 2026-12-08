@@ -14,6 +14,7 @@ pub(crate) struct JsonSnapshotHost<'a> {
     write: bool,
     authority: AuthorityBinding,
     provider: PreparedJsonSnapshot<'a>,
+    recovery_digest: Option<[u8; 32]>,
 }
 impl<'a> JsonSnapshotHost<'a> {
     pub(super) fn prepare(
@@ -57,6 +58,7 @@ impl<'a> JsonSnapshotHost<'a> {
                 write,
                 authority: placement.authority[0].clone(),
                 provider,
+                recovery_digest: None,
             });
         }
         if selected.is_some() && result.is_none() {
@@ -73,6 +75,7 @@ impl<'a> JsonSnapshotHost<'a> {
         selected: &'a SelectedJsonSnapshotResidence,
         expected_base: &str,
         producer: &crate::json_snapshot_selection::recording::RecordingSelection,
+        recovery_digest: Option<[u8; 32]>,
     ) -> Result<
         (
             Self,
@@ -110,6 +113,7 @@ impl<'a> JsonSnapshotHost<'a> {
                 write: true,
                 authority: authority.clone(),
                 provider,
+                recovery_digest,
             },
             super::back::InstalledBack::RecordingSnapshot(Box::new(back)),
             observer,
@@ -127,6 +131,13 @@ impl<'a> JsonSnapshotHost<'a> {
             return Err(JsonSnapshotFileRefusal::InvalidBinding);
         }
         if self.write {
+            if let Some(expected) = self.recovery_digest {
+                use sha2::{Digest, Sha256};
+                if <[u8; 32]>::from(Sha256::digest(input)) != expected {
+                    return Err(JsonSnapshotFileRefusal::WrongReference);
+                }
+                return self.provider.reconcile_recording(&self.authority, input);
+            }
             self.provider.publish(&self.authority, input)
         } else {
             self.provider.read(&self.authority, input)
@@ -205,6 +216,7 @@ pub(crate) fn prepare_recording_test<'a>(
         selected,
         expected_base,
         producer,
+        None,
     )?;
     let retained = back.allocation_capacity();
     Ok((host, back, observer, retained))

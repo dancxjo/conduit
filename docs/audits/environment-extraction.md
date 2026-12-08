@@ -1255,3 +1255,88 @@ same checked history graph on browser and native Masks with independent
 producer identities, gaps, staleness and units before retiring the earlier
 proof routes. These checkpoints cover software evidence. Physical acceptance
 remains open.
+
+## Recorder recovery qualification, in development
+
+The Recorder recovery implementation has passed local software qualification
+through `cargo xtask prove environment recording-installed`. The selected Linux
+Host retains the exact producer Host, Boot, Plan, Play and sample count in its
+configuration. The test initializes the Recorder from that retained selection
+on a fresh Boot. The producer residence retains the sealed generation before
+signing, and the Owner retains its issued challenge before returning it.
+
+For first publication, the proof runs the authored sampler under the exact
+producer Host and Boot with a simulated pulse provider. The checked kernel
+commits the observation, and the producer seals it under that Plan and Play
+before the installed route sends it over pinned TLS. The recovery cases
+start with a kernel-committed capture timeout under the same exact producer
+selection. They preserve its Boot time and unavailable disposition through
+a signed payload that never reached the Owner and a Recorder effect that
+committed before the Owner journal. A fresh Recorder Play can reconcile the exact retained
+snapshot under its current admitted storage binding. The Owner signs and
+journals acceptance after that Play commits. The test also refuses a producer
+retirement write, reopens the byte-identical pending generation in a new
+process, and retries the same journaled receipt with unchanged Owner execution
+history. `--conduit-bin` exercises the release CLI for configuration and
+explicit member return. A separate process confirms the original generation
+retired and refuses a different reference. Receipt replay resolves the
+original signed attempt across the current execution index and its selected,
+verified archives. The archive recovery case publishes a real signed
+acceptance, places it in a verified archive, and checks that a fresh
+producer Boot retires the original generation over pinned TLS without
+adding a new execution receipt. Corrupt archive data or an ambiguous match
+refuses recovery before another Recorder Play can start.
+
+After pinned-TLS publication and retirement, the proof reopens that exact
+Recorder file through the ordinary selected History Source on a fresh Boot
+of the Recorder's Host. The initialized worker retains the original producer
+Host, Boot, Plan and Play from the checked recording. Selecting a different
+producer Boot refuses initialization. Both attempts preserve the Recorder's
+files byte for byte. With explicit workset approval supplied by the test, the
+retained Body runs the History Source and publishes the original producer
+identity, sequence, Boot clock and typed quantities in its Face. The native
+CPU scene and authenticated browser CPU runtime consume the same Face. The
+browser returns its Show acknowledgement over the planned Line.
+
+`cargo xtask prove environment recording-committed-browser HANDBOOK-PACKAGE`
+continues that one-producer proof in pinned Chromium. The CPU browser leaves
+and its admission window closes before the ordinary control actor serves the
+same retained Body. A fresh WASM Host joins over its own authenticated Line,
+starts a new History Play through the control actor, and receives the current
+Face and an accepted Show. The proof checks the original producer context,
+sequence, Boot clock and displayed quantities against the CPU proof.
+Leaving the browser withdraws its current Part without stopping the active
+History Play. The owner then Lulls explicitly, as fresh-Boot admission
+requires a Lulled Body. Reloading returns the same browser Host and Part
+under a new Boot. A new History Play presents the same committed recording,
+and the Owner accepts a distinct Show before ordinary Lull.
+
+A separate software proof runs the checked sampler Plan through the kernel
+with a simulated pulse provider. It checks the admitted request identity,
+captures simulated Boot time at acquisition, and seals the committed
+publication under the exact producer Plan and Play without allocating at
+append. The geometry refusal produces no acquisition time and cannot seal
+a recording. The authored appliance test also exercises repeated acquisition.
+A second pulse can become dispatchable before the prior publication commits.
+The sampler leaves that request in its admitted kernel slot until its one
+acquisition record is consumed by the committed publication. Other Host
+Calls remain eligible. The Pico diagnostic uses the same bounded handoff.
+The returned acquisition borrows the exact committed publication, so the
+recording caller appends the checked value and its paired Boot time together.
+The recording proof also seals four successive publications from the actual
+authored appliance kernel. It checks the original Plan and Play, each sequence
+and Boot time, and the distinct sample dispositions without allocating during
+Play. Geometry refusal produces no sealed generation.
+
+The shared series proof composes two independently configured producer
+histories with overlapping sequences and different Boot clocks. It checks
+that a foreign generation refuses without consuming a slot, each series
+retains its own failure and gap, and unit changes preserve source quantities
+and time coordinates.
+
+The remaining production qualification starts with the installed sampler's
+admitted capture and Boot clock, binds that producer to the planned member
+Cord, and follows the retained recording into ordinary browser and native
+Masks with independent producer identities. The existing Pico diagnostic
+build exercises compile-time composition. Physical acquisition, physical
+retirement qualification, and accepted release evidence remain open.

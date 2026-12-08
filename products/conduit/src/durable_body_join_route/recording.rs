@@ -1,6 +1,7 @@
 //! One Recorder exchange on the already authenticated current-member carrier.
 use super::*;
 use conduit_core::{ActivePlayId, LinkBindingId};
+use conduit_dht11_observation::recording::RecordingContext;
 
 const SCHEMA: &str = "conduit.body/member-recording@1";
 // JSON can expand one payload byte to six characters. The remaining space
@@ -202,7 +203,7 @@ pub(in crate::durable_host) fn publish_pending(
     state: &Path,
     actual: &conduit_core::HostAdvertisement,
     encounter: &super::MemberEncounter,
-    context: conduit_dht11_observation::recording::RecordingContext<'_>,
+    context: RecordingContext<'_>,
     pending: &conduit_dht11_observation::recording::PendingRecordingSnapshot,
     previous_retirement: Option<&conduit_core::BoundedResourceRef>,
 ) -> Result<ActivePlayId, String> {
@@ -218,17 +219,16 @@ pub(in crate::durable_host) fn publish_pending(
     let candidate = &encounter.candidate;
     if actual.boot_id != credential.boot_id
         || context.host != &actual.host_id
-        || !pending
-            .matches_context(conduit_dht11_observation::recording::RecordingContext { ..context })
+        || !pending.matches_context(RecordingContext { ..context })
     {
         return Err("recording requires the selected current producer and carrier".into());
     }
     let residence = RecordingResidence::open(state)?;
     let retained_attempt = if context.boot == &actual.boot_id {
         if let Some(previous) = previous_retirement {
-            residence.advance(previous, pending)?;
+            residence.advance(RecordingContext { ..context }, previous, pending)?;
         } else {
-            residence.retain(pending)?;
+            residence.retain(RecordingContext { ..context }, pending)?;
         }
         residence.retained_attempt(pending)?
     } else {
@@ -281,6 +281,8 @@ pub(in crate::durable_host) fn publish_pending(
         residence.retire(&verified)?;
         return Ok(play);
     }
+    let reopened = residence.reopen_unsigned_generation(actual)?;
+    let pending = &reopened;
     let attempt = PendingProducerChallenge::begin()?;
     send(
         &mut line,
@@ -346,4 +348,7 @@ fn receive_acceptance(
 #[path = "recording/recovery_test.rs"]
 mod recovery_test;
 #[cfg(test)]
-pub(in crate::durable_host) use recovery_test::recover_on_pinned_tls;
+pub(in crate::durable_host) use recovery_test::{
+    recover_on_pinned_tls, run_on_pinned_tls, verify_retirement_refusal_on_pinned_tls,
+    PublicationFixture,
+};

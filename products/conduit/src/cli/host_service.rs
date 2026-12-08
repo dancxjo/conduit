@@ -31,6 +31,11 @@ pub(crate) enum HostServiceCommand {
         /// Explicit one-Plot State/JSON Source; prepare its IMAGE for the next Linux Boot.
         #[arg(long, requires = "configuration", conflicts_with = "clear")]
         residence_source: Option<PathBuf>,
+        /// Exact producer generation selection for an environmental Recorder residence.
+        /// Supply JSON with schema `conduit.environment/recording-producer@1`,
+        /// host_id, boot_id, plan_id, active_play_id, and samples.
+        #[arg(long, requires = "residence_source", conflicts_with = "clear")]
+        recording_producer: Option<PathBuf>,
         /// Explicitly remove retained checked initialization.
         #[arg(long)]
         clear: bool,

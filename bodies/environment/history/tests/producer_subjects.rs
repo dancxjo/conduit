@@ -1,10 +1,10 @@
 #[path = "common/identity.rs"]
 mod common;
-use conduit_core::{ActivePlayId, BootId, HostId, PlanId};
+use conduit_core::{ActivePlayId, BootId, HostId, PlanId, Quantity, Unit};
 use conduit_dht11_observation::recording::{
     PreparedRecordingChunk, RecordingContext, RecordingDisposition,
 };
-use conduit_dht11_observation::ObservationContract;
+use conduit_dht11_observation::{ObservationContract, PreparedObservationQuantityForms};
 use conduit_environment_history::{HistoryFaceRefusal, PreparedHistoryFace};
 use conduit_face::{Face, FaceBasis};
 
@@ -12,7 +12,12 @@ use conduit_face::{Face, FaceBasis};
 fn two_producer_boots_keep_disjoint_subjects_and_independent_time_domains() {
     let contract = ObservationContract::prepare().unwrap();
     let mut fragments = Vec::new();
-    for (label, times) in [("blue", [1000, 11000]), ("yellow", [9000, 9001])] {
+    let mut first_generation: Option<String> = None;
+    let mut forms = PreparedObservationQuantityForms::prepare(&contract).unwrap();
+    for (label, times, temperature, humidity) in [
+        ("blue", [1000, 2000, 11000], 20, 50),
+        ("yellow", [9000, 9001, 9002], 22, 55),
+    ] {
         let host = HostId::from(format!("host/{label}"));
         let boot = BootId::from(format!("boot/{label}"));
         let plan = PlanId::from(format!("plan/{label}"));
@@ -26,13 +31,44 @@ fn two_producer_boots_keep_disjoint_subjects_and_independent_time_domains() {
         let subject = format!("history/{label}");
         let mut history =
             PreparedHistoryFace::prepare_for_subject(context(), &contract, 1, &subject).unwrap();
+        let temperature_tenths = (temperature * 10_i16).to_le_bytes();
+        let humidity_tenths = (humidity * 10_u16).to_le_bytes();
+        let observation = forms
+            .unpack(&[
+                temperature_tenths[0],
+                temperature_tenths[1],
+                humidity_tenths[0],
+                humidity_tenths[1],
+            ])
+            .unwrap();
         let mut chunk = PreparedRecordingChunk::prepare(context(), &contract).unwrap();
-        for (index, time) in times.into_iter().enumerate() {
+        for ((sequence, time), disposition) in [1, 2, 4].into_iter().zip(times).zip([
+            RecordingDisposition::Available,
+            RecordingDisposition::Checksum,
+            RecordingDisposition::Available,
+        ]) {
             chunk
-                .append(index as u64 + 1, time, RecordingDisposition::Checksum, None)
+                .append(
+                    sequence,
+                    time,
+                    disposition,
+                    (disposition == RecordingDisposition::Available).then_some(observation),
+                )
                 .unwrap();
         }
-        history.read_next(chunk.seal().unwrap()).unwrap();
+        if let Some(foreign) = &first_generation {
+            let before = history.recovered();
+            assert!(matches!(
+                history.read_next(foreign),
+                Err(HistoryFaceRefusal::Recording(_))
+            ));
+            assert_eq!(history.recovered(), before);
+        }
+        let sealed = chunk.seal().unwrap();
+        history.read_next(sealed).unwrap();
+        if first_generation.is_none() {
+            first_generation = Some(sealed.to_owned());
+        }
         fragments.push(
             history
                 .series_contribution(
@@ -68,14 +104,26 @@ fn two_producer_boots_keep_disjoint_subjects_and_independent_time_domains() {
         vec![],
     )
     .unwrap();
-    for (label, times) in [("blue", [1000, 11000]), ("yellow", [9000, 9001])] {
+    let original = face.clone();
+    for (label, times, temperature, middle_coordinate) in [
+        ("blue", [1000, 2000, 11000], 20, 100_000),
+        ("yellow", [9000, 9001, 9002], 22, 500_000),
+    ] {
         let series = conduit_face::PreparedQuantitySeries::prepare(
             &face,
             &format!("history/{label}/series/temperature"),
             16,
         )
         .unwrap();
-        assert_eq!(series.producer()[0], format!("host/{label}"));
+        assert_eq!(
+            series.producer(),
+            [
+                format!("host/{label}"),
+                format!("boot/{label}"),
+                format!("plan/{label}"),
+                format!("play/{label}"),
+            ]
+        );
         assert_eq!(
             series
                 .samples()
@@ -85,9 +133,38 @@ fn two_producer_boots_keep_disjoint_subjects_and_independent_time_domains() {
             times
         );
         assert_eq!(series.time_millionths(0), Some(0));
-        assert_eq!(series.producer()[1], format!("boot/{label}"));
-        assert_eq!(series.time_millionths(1), Some(1_000_000));
+        assert_eq!(series.time_millionths(1), Some(middle_coordinate));
+        assert_eq!(series.time_millionths(2), Some(1_000_000));
+        assert_eq!(
+            series.samples()[0].value,
+            Some(Quantity::new(temperature, Unit::Celsius))
+        );
+        assert_eq!(series.samples()[1].value, None);
+        assert_eq!(series.samples()[1].unavailable_reason, Some("checksum"));
+        assert_eq!(series.samples()[2].gap_before, Some((3, 3)));
+
+        let kelvin = series.project(Some(Unit::Kelvin), 16).unwrap();
+        let fahrenheit = series.project(Some(Unit::Fahrenheit), 16).unwrap();
+        assert_eq!(kelvin.source_samples, 3);
+        assert_eq!((kelvin.unavailable_samples, kelvin.gap_runs), (1, 1));
+        assert_eq!(kelvin.points.len(), 2);
+        assert_eq!(fahrenheit.points.len(), 2);
+        let (expected_kelvin, expected_fahrenheit) = if label == "blue" {
+            ("293.15 K", "68 °F")
+        } else {
+            ("295.15 K", "71.6 °F")
+        };
+        assert_eq!(kelvin.minimum.as_deref(), Some(expected_kelvin));
+        assert_eq!(fahrenheit.minimum.as_deref(), Some(expected_fahrenheit));
+        for (left, right) in kelvin.points.iter().zip(&fahrenheit.points) {
+            assert_eq!(
+                (&left.sequence, &left.boot_ms),
+                (&right.sequence, &right.boot_ms)
+            );
+            assert_eq!(left.time_millionths, right.time_millionths);
+        }
     }
+    assert_eq!(face, original);
 }
 #[test]
 fn subject_bound_reserves_the_full_u64_sample_suffix_before_preparation() {

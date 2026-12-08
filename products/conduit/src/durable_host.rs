@@ -131,6 +131,7 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             configuration,
             image,
             residence_source,
+            recording_producer,
             clear,
             state_dir,
         } => selected_host_configuration::configure_with_residence(
@@ -139,6 +140,7 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             clear,
             image.as_deref(),
             residence_source.as_deref(),
+            recording_producer.as_deref(),
         ),
         HostServiceCommand::ConfigureMaskCache {
             policy,

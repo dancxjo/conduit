@@ -7,7 +7,7 @@ mod face_exchange;
 #[cfg(all(test, target_os = "linux"))]
 mod full_history_proof;
 #[cfg(all(test, target_os = "linux"))]
-pub(super) use full_history_proof::Browser64Proof;
+pub(super) use full_history_proof::BrowserHistoryProof;
 mod pending_action;
 mod service;
 #[cfg(any(unix, windows))]
