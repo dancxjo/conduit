@@ -42,6 +42,35 @@ impl NativeFaceScene {
         height: u16,
         interaction_admitted: bool,
     ) -> Result<Self, FaceSceneError> {
+        let mut scene = Self::empty_reader(face, width, height, interaction_admitted)?;
+        let (mut primary, mut details) = document::prepare(&scene.face, interaction_admitted)?;
+        scene.quantity_series =
+            quantity_series::prepare(&scene.face, &mut primary, None, &mut details);
+        let spacing = layout::RowSpacing::legacy(SPACE_SM);
+        let viewport = layout::Viewport::for_face(
+            scene.screen,
+            100,
+            Typography::EDITORIAL,
+            spacing,
+            &scene.face,
+            interaction_admitted,
+            [&primary, &details],
+        )?;
+        document::omit_encounter_heading(&mut primary, &scene.face, &viewport.chrome, 100);
+        scene.primary =
+            layout::admit_with_expression_selected(primary, SPACE_XL, 1, spacing, &viewport)?;
+        scene.details =
+            layout::admit_with_expression_selected(details, SPACE_XL, 1, spacing, &viewport)?;
+        scene.header_top = viewport.chrome.top;
+        Ok(scene)
+    }
+
+    fn empty_reader(
+        face: Face,
+        width: u16,
+        height: u16,
+        interaction_admitted: bool,
+    ) -> Result<Self, FaceSceneError> {
         let face = checked_face::SceneFace::validate(face)?;
         if width < 320 || height < 240 || width > 16_384 || height > 16_384 {
             return Err(FaceSceneError::InvalidExtent);
@@ -52,33 +81,16 @@ impl NativeFaceScene {
             width,
             height,
         };
-        let (mut primary, mut details) = document::prepare(&face, interaction_admitted)?;
-        let quantity_series = quantity_series::prepare(&face, &mut primary, None, &mut details);
-        let spacing = layout::RowSpacing::legacy(SPACE_SM);
-        let viewport = layout::Viewport::for_face(
-            screen,
-            100,
-            Typography::EDITORIAL,
-            spacing,
-            &face,
-            interaction_admitted,
-            [&primary, &details],
-        )?;
-        document::omit_encounter_heading(&mut primary, &face, &viewport.chrome, 100);
         Ok(Self {
-            quantity_series,
+            quantity_series: None,
             picture_frame: None,
-            primary: layout::admit_with_expression_selected(
-                primary, SPACE_XL, 1, spacing, &viewport,
-            )?,
-            details: layout::admit_with_expression_selected(
-                details, SPACE_XL, 1, spacing, &viewport,
-            )?,
+            primary: Vec::new(),
+            details: Vec::new(),
             graph_reading: graph_reading::GraphReading::prepare(&face)?,
             face,
             screen,
             text_scale_percent: 100,
-            header_top: viewport.chrome.top,
+            header_top: layout::HEADER,
             focus_marker_width: 2,
             look_corners: None,
             typography: Typography::EDITORIAL,
@@ -310,7 +322,7 @@ impl NativeFaceScene {
     ) -> Result<Self, FaceSceneError> {
         let typography = metrics.typography;
         let scale = expression.expression.text_scale_percent;
-        let mut scene = Self::prepare_with_input(face, width, height, interaction_admitted)?;
+        let mut scene = Self::empty_reader(face, width, height, interaction_admitted)?;
         scene.typography = typography;
         scene.text_scale_percent = scale;
         let picture_frame = expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID;

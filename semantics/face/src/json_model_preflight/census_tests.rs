@@ -12,7 +12,8 @@ fn counts_immediate_elements_and_conservative_escaped_string_bytes() {
             arrays: 3,
             object_or_string_array_elements: 3,
             numeric_array_elements: 4,
-            string_source_bytes: 5 + 3 + 7 + 3 + 5
+            string_source_bytes: 5 + 3 + 7 + 3 + 5,
+            largest_string_source_bytes: 7,
         }
     );
     assert!(serde_json::from_slice::<serde_json::Value>(bytes).is_ok());

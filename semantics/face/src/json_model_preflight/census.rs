@@ -16,6 +16,8 @@ pub struct JsonModelShape {
     /// Source bytes between quotes, including escape spelling. This bounds the
     /// decoded UTF-8 bytes of all keys and values without decoding them here.
     pub string_source_bytes: usize,
+    /// Longest single JSON string spelling, including escapes and keys.
+    pub largest_string_source_bytes: usize,
 }
 
 pub fn json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModelRefusal> {
@@ -167,7 +169,10 @@ impl Scan<'_> {
         loop {
             match self.bytes.get(self.at).copied() {
                 Some(b'"') => {
-                    self.shape.string_source_bytes += self.at - start;
+                    let bytes = self.at - start;
+                    self.shape.string_source_bytes += bytes;
+                    self.shape.largest_string_source_bytes =
+                        self.shape.largest_string_source_bytes.max(bytes);
                     self.at += 1;
                     return Ok(());
                 }

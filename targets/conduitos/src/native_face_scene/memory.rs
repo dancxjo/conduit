@@ -79,10 +79,12 @@ impl NativeFaceScene {
             2 * conduit_face::MAX_FACE_ID_BYTES,
         ])?;
         scene.retained_bytes = add(scene.retained_bytes, overlay)?;
-        // The second pass rebuilds the document while the original rows live.
-        // The built-in Look uses a bounded typed decoder and fixed token table.
+        // The selected reader prepares its document directly. Picture Frame
+        // compositions can partition controls into a second primary layout
+        // and extend existing rows, so keep the extra allowance for that case.
+        let layouts = if face.composition.is_empty() { 1 } else { 2 };
         scene.preparation_peak_bytes = sum([
-            mul(scene.preparation_peak_bytes, 2)?,
+            mul(scene.preparation_peak_bytes, layouts)?,
             mul(conduit_face::MAX_LOOK_BYTES, 8)?,
             overlay,
         ])?;
