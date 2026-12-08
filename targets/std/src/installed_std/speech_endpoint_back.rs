@@ -197,3 +197,7 @@ fn endpoint_backing_matches_requested_preparation_storage() {
         SpeechEndpointBack::backing_bytes()
     );
 }
+
+#[cfg(all(test, feature = "playback-fixture"))]
+#[path = "speech_endpoint_back/funded_test.rs"]
+mod funded_test;
