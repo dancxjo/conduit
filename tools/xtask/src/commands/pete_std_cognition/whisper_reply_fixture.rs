@@ -4,19 +4,26 @@ use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog};
 
 const SITUATE_CLIP_KIND: &str = "fixture/pete-situate-committed-clip";
 
-pub(super) fn install(startup: &mut StartupCatalog, profile: &mut ProfileCatalog) -> Result<(), String> {
+pub(super) fn install(
+    startup: &mut StartupCatalog,
+    profile: &mut ProfileCatalog,
+) -> Result<(), String> {
     conduit_tongues::install_speech_recognition_catalog(startup, profile)?;
     startup.insert_value_kind_alias("PcmClip", kind_id(conduit_audio::AUDIO_PCM_CLIP_INFO_ID))?;
     startup.insert(KindSignature {
         kind: conduit_tongues::SPEECH_ENDPOINT_KIND.into(),
         startup_parameters: Vec::new(),
     })?;
-    profile.insert_kind(conduit_tongues::speech_endpoint_contract()).map_err(|error| error.to_string())?;
+    profile
+        .insert_kind(conduit_tongues::speech_endpoint_contract())
+        .map_err(|error| error.to_string())?;
     startup.insert(KindSignature {
         kind: SITUATE_CLIP_KIND.into(),
         startup_parameters: Vec::new(),
     })?;
-    profile.insert_kind(contract()).map_err(|error| error.to_string())
+    profile
+        .insert_kind(contract())
+        .map_err(|error| error.to_string())
 }
 
 fn contract() -> Kind {
@@ -35,11 +42,12 @@ fn contract() -> Kind {
 
 #[test]
 fn one_play_checked_plot_connects_whisper_turn_to_ryan() {
-    let seed = conduit_chat::episode_history_checkpoint::upgrade(
-        &conduit_chat::initial_episode_memory(),
-    )
-    .unwrap();
-    let plot = super::checked_whisper_reply_fixture(&seed).unwrap().expanded;
+    let seed =
+        conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
+            .unwrap();
+    let plot = super::checked_whisper_reply_fixture(&seed)
+        .unwrap()
+        .expanded;
     let kinds = [
         conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND,
         SITUATE_CLIP_KIND,
@@ -52,19 +60,34 @@ fn one_play_checked_plot_connects_whisper_turn_to_ryan() {
     let gear_ids: Vec<_> = kinds
         .into_iter()
         .map(|kind| {
-            let mut matching = plot.gears.iter().filter(|gear| gear.kind_id.as_str() == kind);
+            let mut matching = plot
+                .gears
+                .iter()
+                .filter(|gear| gear.kind_id.as_str() == kind);
             let gear = matching.next().unwrap_or_else(|| panic!("missing {kind}"));
             assert!(matching.next().is_none(), "duplicate {kind}");
             &gear.gear_id
         })
         .collect();
     for (from, to) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)] {
-        assert!(plot.connections.iter().any(|cord| {
-            &cord.source_gear_id == gear_ids[from] && &cord.sink_gear_id == gear_ids[to]
-        }), "missing Cord from {} to {}", kinds[from], kinds[to]);
+        assert!(
+            plot.connections.iter().any(|cord| {
+                &cord.source_gear_id == gear_ids[from] && &cord.sink_gear_id == gear_ids[to]
+            }),
+            "missing Cord from {} to {}",
+            kinds[from],
+            kinds[to]
+        );
     }
-    for kind in ["speech/commit-reply-events", "speech/synthesize-reply-events", "audio/continuous-play"] {
-        assert!(plot.gears.iter().any(|gear| gear.kind_id.as_str() == kind), "missing {kind}");
+    for kind in [
+        "speech/commit-reply-events",
+        "speech/synthesize-reply-events",
+        "audio/continuous-play",
+    ] {
+        assert!(
+            plot.gears.iter().any(|gear| gear.kind_id.as_str() == kind),
+            "missing {kind}"
+        );
     }
 }
 
@@ -103,8 +126,8 @@ fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
         0,
     )
     .map_err(|_| 2u16)?;
-    let anchor = conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 128_000, at, 0)
-        .map_err(|_| 2u16)?;
+    let anchor =
+        conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 128_000, at, 0).map_err(|_| 2u16)?;
     let frame = conduit_pete::pete_frame_from_committed_clip(
         &turn,
         &anchor,
@@ -130,7 +153,10 @@ pub(super) fn attach_recognizer(host: &mut conduit_std_host::StdHost) {
         .unwrap()
         .declare_language_coverage(coverage)
         .unwrap()
-        .initialize(WhisperLimits::clip_recognition(1, std::time::Duration::from_secs(20)))
+        .initialize(WhisperLimits::clip_recognition(
+            1,
+            std::time::Duration::from_secs(20),
+        ))
         .unwrap();
     host.attach_whisper_clip_recognizer(adapter).unwrap();
 }

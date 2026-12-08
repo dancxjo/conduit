@@ -366,9 +366,11 @@ pub(super) fn execute_pcm_stream(
     assert!(pcm.len().is_multiple_of(2));
     let mut play = host.prepare_remote_fragment(fragment).unwrap();
     let track = ConnectionTrack::Payload;
-    let body = conduit_chat::encode_body_conversation_context(&context(authoring).unwrap()).unwrap();
+    let body =
+        conduit_chat::encode_body_conversation_context(&context(authoring).unwrap()).unwrap();
     assert_eq!(
-        play.admit_external_fore("context", track, 0, &body).unwrap(),
+        play.admit_external_fore("context", track, 0, &body)
+            .unwrap(),
         RemoteIngressOutcome::Accepted { sequence: 0 }
     );
     let mut episodes = Vec::with_capacity(2);
@@ -390,8 +392,14 @@ pub(super) fn execute_pcm_stream(
         loop {
             assert!(Instant::now() < deadline, "PCM input timed out");
             host.poll_fixture_committed_clip_call(&mut play).unwrap();
-            assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
-            match play.admit_external_fore("pcm", track, sequence, &frame).unwrap() {
+            assert_ne!(
+                settle(host, &mut play, &mut episodes),
+                SchedulerStatus::Drained
+            );
+            match play
+                .admit_external_fore("pcm", track, sequence, &frame)
+                .unwrap()
+            {
                 RemoteIngressOutcome::Accepted { sequence: actual } if actual == sequence => break,
                 RemoteIngressOutcome::Full { sequence: actual } if actual == sequence => {
                     std::thread::sleep(Duration::from_millis(1));
@@ -401,10 +409,25 @@ pub(super) fn execute_pcm_stream(
         }
     }
     loop {
-        assert!(Instant::now() < deadline, "endpoint or speech reply timed out");
+        assert!(
+            Instant::now() < deadline,
+            "endpoint or speech reply timed out"
+        );
         host.poll_fixture_committed_clip_call(&mut play).unwrap();
-        assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
-        if episodes.len() >= 2 && play.playback_reports().next().unwrap().1.metrics.frames_committed > 0 {
+        assert_ne!(
+            settle(host, &mut play, &mut episodes),
+            SchedulerStatus::Drained
+        );
+        if episodes.len() >= 2
+            && play
+                .playback_reports()
+                .next()
+                .unwrap()
+                .1
+                .metrics
+                .frames_committed
+                > 0
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -412,12 +435,20 @@ pub(super) fn execute_pcm_stream(
     assert_eq!(episodes.len(), 2);
     for episode in &episodes {
         assert!(episode.response().is_some());
-        println!("Endpoint episode {} heard {:?}, source {}", episode.episode(), episode.observation().content(), episode.observation().identity());
+        println!(
+            "Endpoint episode {} heard {:?}, source {}",
+            episode.episode(),
+            episode.observation().content(),
+            episode.observation().identity()
+        );
     }
     for port in ["context", "pcm"] {
         play.close_external_fore(port, track).unwrap();
     }
-    assert_eq!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+    assert_eq!(
+        settle(host, &mut play, &mut episodes),
+        SchedulerStatus::Drained
+    );
     let (_, report) = play.playback_reports().next().unwrap();
     assert_eq!(report.metrics.underruns, 0);
     assert_eq!(report.metrics.discontinuities, 0);

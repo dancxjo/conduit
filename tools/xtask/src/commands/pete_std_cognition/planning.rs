@@ -182,7 +182,10 @@ fn authoring_source_with_fixture(
         conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile)?;
         conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profile)?;
         spoken = [source, speech_source].join("\n");
-        (spoken.as_str(), fixture_source.map_or("pete-spoken-history", |(_, entry)| entry))
+        (
+            spoken.as_str(),
+            fixture_source.map_or("pete-spoken-history", |(_, entry)| entry),
+        )
     } else {
         (source, entry)
     };
@@ -286,16 +289,23 @@ fn plan_with_mode(
     } else {
         conduit_chat::MAXIMUM_EPISODE_CHECKPOINT_BYTES
     };
-    let clip_input = authoring.expanded.gears.iter().any(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND);
-    let endpoint_input = authoring.expanded.gears.iter().any(|gear| {
-        gear.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND
+    let clip_input = authoring.expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
     });
+    let endpoint_input = authoring
+        .expanded
+        .gears
+        .iter()
+        .any(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND);
     let (input_port, input_bytes) = if endpoint_input {
         ("pcm", conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES)
     } else if clip_input {
         ("clips", conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32)
     } else {
-        ("frames", conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32)
+        (
+            "frames",
+            conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32,
+        )
     };
     let boundaries = [
         ("context", PortDirection::Input, 32_768),
@@ -442,7 +452,9 @@ fn checked_spoken_plot(
     let source = [
         include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit"),
         if reply_events {
-            include_str!("../../../../../plots/pete-cognition-cadenced/spoken-addressed-replies.conduit")
+            include_str!(
+                "../../../../../plots/pete-cognition-cadenced/spoken-addressed-replies.conduit"
+            )
         } else {
             include_str!("../../../../../plots/pete-cognition-cadenced/spoken-history.conduit")
         },
@@ -516,9 +528,10 @@ mod spoken_fixture_setup;
 #[path = "spoken_execution_fixture.rs"]
 mod spoken_execution_fixture;
 
-
 #[cfg(test)]
-fn checked_whisper_reply_fixture(seed: &[u8]) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+fn checked_whisper_reply_fixture(
+    seed: &[u8],
+) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
     checked_whisper_fixture(seed, false)
 }
 
@@ -527,10 +540,18 @@ fn checked_whisper_fixture(
     seed: &[u8],
     stream_pcm: bool,
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
-    let speech = include_str!("../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit");
+    let speech = include_str!(
+        "../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit"
+    );
     let source;
     let (fixture, entry) = if stream_pcm {
-        source = [speech, include_str!("../../../../../plots/pete-cognition-cadenced/whisper-pcm-fixture.conduit")].join("\n");
+        source = [
+            speech,
+            include_str!(
+                "../../../../../plots/pete-cognition-cadenced/whisper-pcm-fixture.conduit"
+            ),
+        ]
+        .join("\n");
         (source.as_str(), "pete-whisper-pcm-fixture")
     } else {
         (speech, "pete-whisper-addressed-fixture")
@@ -539,7 +560,9 @@ fn checked_whisper_fixture(
         Some(seed),
         false,
         true,
-        Some(include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit")),
+        Some(include_str!(
+            "../../../../../plots/pete-cognition-cadenced/committed-reply.conduit"
+        )),
         Some((fixture, entry)),
     )
 }
