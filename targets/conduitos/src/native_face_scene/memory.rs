@@ -56,14 +56,15 @@ fn string_capacity(bytes: usize, strings: usize) -> Result<usize> {
 }
 
 impl NativeFaceScene {
-    /// Memory for the built-in Picture Frame expression without a temperature
-    /// override. Both passes use the same flat document formatter and text census.
+    /// Memory for the built-in Picture Frame, including viewer-local weather
+    /// wording when a regional temperature preference was selected.
     pub fn picture_frame_preparation_memory(
         face: &Face,
         width: u16,
         height: u16,
+        localized_weather: bool,
     ) -> Result<NativeSceneMemory> {
-        let mut scene = Self::default_preparation_memory(face, width, height)?;
+        let mut scene = Self::flat_preparation_memory(face, width, height, localized_weather)?;
         // Date, time and weather Strings plus the immutable image key. Overlay
         // text uses the graphics text ceiling, including the weather fallback.
         let overlay = sum([
@@ -91,6 +92,15 @@ impl NativeFaceScene {
         width: u16,
         height: u16,
     ) -> Result<NativeSceneMemory> {
+        Self::flat_preparation_memory(face, width, height, false)
+    }
+
+    fn flat_preparation_memory(
+        face: &Face,
+        width: u16,
+        height: u16,
+        localized_weather: bool,
+    ) -> Result<NativeSceneMemory> {
         if width < 320 || height < 240 || width > 16_384 || height > 16_384 {
             return Err(NativeSceneMemoryRefusal::Extent);
         }
@@ -107,7 +117,7 @@ impl NativeFaceScene {
             }) {
             return Err(NativeSceneMemoryRefusal::Unsupported);
         }
-        let counts = text::census(face)?;
+        let counts = text::census(face, localized_weather)?;
         let primary_rows = counts.primary_bytes.min(layout::MAX_ROWS);
         let detail_rows = counts.detail_bytes.min(layout::MAX_ROWS);
         let row_text = add(counts.primary_bytes, counts.detail_bytes)?;

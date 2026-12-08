@@ -95,6 +95,16 @@ impl Selection {
         let checked = self.checked()?;
         let ambient_selected = super::ambient::selected(&checked);
         for base in &checked.configuration().bases {
+            #[cfg(all(target_os = "linux", target_env = "gnu", feature = "native-display"))]
+            if base.kind == "locale/regional-preferences" && scanout.is_some() {
+                let mask =
+                    conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
+                        &checked,
+                    )?;
+                if mask.input().is_some() && mask.picture_frame() {
+                    continue;
+                }
+            }
             if base.initialization.is_some()
                 && !matches!(
                     base.kind.as_str(),

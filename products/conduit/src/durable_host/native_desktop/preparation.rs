@@ -69,6 +69,7 @@ impl NativeDesktop {
             &snapshot.route.planned_mask,
             (width, height),
             picture_frame,
+            self.preferred_temperature.is_some(),
             model.get().shapes.face,
             model.get().shapes.plan,
         )?;
@@ -97,7 +98,7 @@ impl NativeDesktop {
                         height,
                         snapshot.interactions_admitted,
                         expression,
-                        None,
+                        self.preferred_temperature,
                     ),
                     None => NativeFaceScene::prepare_with_input(
                         snapshot.face.clone(),
