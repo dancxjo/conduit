@@ -39,6 +39,47 @@ mod unix {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exchange_and_cancellation_fit_their_charge_and_reuse_the_slot() {
+        use super::super::{Exchange, Slot, WorkerExit};
+        use generation_transport::Cancellation;
+        use std::sync::Arc;
+
+        let probe = crate::allocation_probe::begin();
+        let exchange = Arc::new(Exchange::default());
+        let cancellation = Cancellation::new();
+        assert_eq!(
+            probe.finish_bytes(),
+            Exchange::backing_bytes() + Cancellation::backing_bytes(),
+        );
+
+        let mut slot = Slot {
+            input: Vec::with_capacity(8),
+            output: Vec::with_capacity(16),
+            placement: 0,
+            next_sequence: 0,
+            terminal: LocalModelAdapterTerminal::Failed,
+        };
+        let probe = crate::allocation_probe::begin();
+        for sequence in 0..16 {
+            slot.next_sequence = sequence;
+            assert!(exchange.submit(slot).is_ok());
+            let request = exchange.receive().unwrap();
+            exchange.publish(request);
+            slot = exchange.poll().unwrap().unwrap();
+            assert_eq!(slot.next_sequence, sequence);
+            cancellation.cancel();
+            cancellation.reset();
+        }
+        exchange.close();
+        assert!(exchange.receive().is_none());
+        drop(WorkerExit(Arc::clone(&exchange)));
+        assert!(exchange.poll().is_err());
+        assert!(exchange.submit(slot).is_err());
+        assert_eq!(probe.finish_bytes(), 0);
+    }
+
     #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
     fn image_ledger_fixture() -> crate::StdHost {
         let mut host = crate::StdHost::new();

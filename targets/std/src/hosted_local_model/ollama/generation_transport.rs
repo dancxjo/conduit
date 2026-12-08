@@ -37,6 +37,16 @@ impl Cancellation {
         Self(Arc::new(AtomicBool::new(false)))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn backing_bytes() -> usize {
+        std::alloc::Layout::new::<[usize; 2]>()
+            .extend(std::alloc::Layout::new::<AtomicBool>())
+            .expect("fixed generation cancellation layout")
+            .0
+            .pad_to_align()
+            .size()
+    }
+
     pub(super) fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }

@@ -21,6 +21,7 @@ const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 mod discovery;
 mod generation_transport;
 mod generation_worker;
+mod generation_exchange;
 mod protocol;
 mod request;
 mod run_identity;

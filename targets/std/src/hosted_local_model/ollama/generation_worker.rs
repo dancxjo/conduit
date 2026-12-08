@@ -6,10 +6,8 @@ use crate::{
     kernel_preparation::ImageMemoryLease,
     selected_native_source::{OwnedLinuxThread as EffectThread, OwnedLinuxThreadJoinFailure},
 };
-use std::sync::{
-    Arc,
-    mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
-};
+use super::generation_exchange::{Exchange, WorkerExit};
+use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
 use std::thread::JoinHandle as EffectThread;
 
@@ -19,7 +17,7 @@ const EFFECT_STACK_BYTES: u32 = 2 * 1024 * 1024;
 const MAXIMUM_EFFECT_MAPPING_BYTES: u32 = EFFECT_STACK_BYTES + 64 * 1024;
 const MAXIMUM_PLACEMENTS: usize = 8;
 
-struct Slot {
+pub(super) struct Slot {
     input: Vec<u8>,
     output: Vec<u8>,
     placement: usize,
@@ -28,8 +26,7 @@ struct Slot {
 }
 pub(super) struct Worker {
     placements: Arc<Vec<PlannedGear>>,
-    submit: Option<SyncSender<Slot>>,
-    completed: Receiver<Slot>,
+    exchange: Arc<Exchange>,
     slot: Option<Slot>,
     thread: Option<EffectThread>,
     cancelled: bool,
@@ -122,11 +119,12 @@ impl Worker {
             generation_transport: transport,
         });
         let table = Arc::clone(&placements);
-        let (submit, requests) = sync_channel::<Slot>(1);
-        let (results, completed) = sync_channel(1);
+        let exchange = Arc::new(Exchange::default());
+        let worker = WorkerExit(Arc::clone(&exchange));
         let run = move || {
             let mut adapter = adapter;
-            while let Ok(mut slot) = requests.recv() {
+            let worker = worker;
+            while let Some(mut slot) = worker.0.receive() {
                 adapter.next_request_sequence =
                     adapter.next_request_sequence.max(slot.next_sequence);
                 slot.terminal =
@@ -136,9 +134,7 @@ impl Worker {
                     slot.output.clear();
                     slot.terminal = LocalModelAdapterTerminal::InvalidStructuredResult;
                 }
-                if results.send(slot).is_err() {
-                    break;
-                }
+                worker.0.publish(slot);
             }
         };
         #[cfg(target_os = "linux")]
@@ -155,8 +151,7 @@ impl Worker {
             .map_err(|e| format!("prepare model effect worker: {e}"))?;
         Ok(Self {
             placements,
-            submit: Some(submit),
-            completed,
+            exchange,
             slot: Some(Slot {
                 input: Vec::with_capacity(input),
                 output: Vec::with_capacity(output),
@@ -202,22 +197,19 @@ impl Worker {
         // request must finish cleanup before this token can be reset.
         self.cancellation.reset();
         self.cancelled = false;
-        match self.submit.as_ref().unwrap().try_send(slot) {
+        match self.exchange.submit(slot) {
             Ok(()) => None,
-            Err(
-                std::sync::mpsc::TrySendError::Full(slot)
-                | std::sync::mpsc::TrySendError::Disconnected(slot),
-            ) => {
+            Err(slot) => {
                 self.slot = Some(slot);
                 Some(LocalModelAdapterTerminal::ProviderLost)
             }
         }
     }
     pub(super) fn poll(&mut self, output: &mut Vec<u8>) -> Option<LocalModelAdapterTerminal> {
-        let mut slot = match self.completed.try_recv() {
-            Ok(slot) => slot,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => {
+        let mut slot = match self.exchange.poll() {
+            Ok(Some(slot)) => slot,
+            Ok(None) => return None,
+            Err(()) => {
                 return Some(LocalModelAdapterTerminal::ProviderLost);
             }
         };
@@ -239,7 +231,7 @@ impl Worker {
     }
     pub(super) fn retire(&mut self) -> u64 {
         self.cancel();
-        self.submit.take();
+        self.exchange.close();
         if let Some(thread) = self.thread.take() {
             #[cfg(target_os = "linux")]
             if thread.join_with_status() == Err(OwnedLinuxThreadJoinFailure::TerminationUnknown) {
@@ -278,7 +270,8 @@ fn validate_prepared_storage(
     Ok(())
 }
 
-/// Fixed provider wire buffers, exchange slots, guarded mapping, and charge.
+/// Fixed provider wire buffers, exchange slots, bounded thread startup,
+/// guarded mapping, and charge.
 /// Full admission additionally requires the worker's metadata and per-call work.
 #[cfg(target_os = "linux")]
 fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'static str> {
@@ -286,6 +279,9 @@ fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'stat
         .checked_add(input)
         .and_then(|n| n.checked_add(output))
         .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
+        .and_then(|n| n.checked_add(Exchange::backing_bytes()))
+        .and_then(|n| n.checked_add(EffectThread::STARTUP_CONTROL_MAX_BYTES))
+        .and_then(|n| n.checked_add(generation_transport::Cancellation::backing_bytes()))
         .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))
         .ok_or("Ollama prepared storage backing overflow")
 }
