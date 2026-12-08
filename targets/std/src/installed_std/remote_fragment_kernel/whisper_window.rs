@@ -98,7 +98,7 @@ impl InstalledRemoteFragment {
             .ok_or("Whisper window has no exact lowered node")?;
         let language = self.whisper_languages.get(node)?;
         language
-            .validate_provider(adapter)
+            .validate_standing_provider(adapter)
             .map_err(|error| format!("validate Whisper Language: {error:?}"))?;
         let output = match gear.implementation_id.as_str() {
             conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => WindowOutput::Events,

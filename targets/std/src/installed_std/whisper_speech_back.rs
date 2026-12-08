@@ -169,7 +169,17 @@ pub(super) fn failure_outcome(
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
     let offer = conduit_std_offers::whisper_speech_offer();
-    validate_offer(placement, &offer)
+    validate_finite_offer(placement, &offer)
+}
+
+fn validate_finite_offer(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<(), String> {
+    validate_offer(placement, offer)?;
+    crate::hosted_language::admit(placement)
+        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
+    Ok(())
 }
 
 fn validate_offer(
@@ -192,8 +202,6 @@ fn validate_offer(
     {
         return Err("planned Whisper speech recognition does not match its installation".into());
     }
-    crate::hosted_language::admit(placement)
-        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
     Ok(())
 }
 
@@ -209,7 +217,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn clip_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
+    validate_finite_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
     Ok(BackBudget {
         value_items: 1,
         value_bytes: conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES as u32,
@@ -238,7 +246,7 @@ fn prepare_clip(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
+    validate_finite_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
     Ok(InstalledBack::WhisperSpeech(WhisperSpeechBack {
         pending: None,
         next_request: 0,

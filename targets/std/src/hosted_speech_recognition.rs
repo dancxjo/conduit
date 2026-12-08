@@ -272,6 +272,17 @@ impl WhisperSpeechAdapter {
         Ok(())
     }
 
+    pub(crate) fn validate_standing_language(
+        &self,
+        expected: [u8; 32],
+        request: &conduit_language::LanguageRequest,
+    ) -> Result<(), WhisperFailure> {
+        self.validate_language_declaration(expected)?;
+        crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), request)
+            .map(|_| ())
+            .map_err(WhisperFailure::Language)
+    }
+
     pub fn limits(&self) -> WhisperLimits {
         self.limits
     }

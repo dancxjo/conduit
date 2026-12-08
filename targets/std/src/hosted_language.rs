@@ -89,20 +89,38 @@ pub(crate) fn admit(placement: &PlannedGear) -> Result<LanguageRequest, HostedLa
 pub(crate) fn admit_with_coverage_digest(
     placement: &PlannedGear,
 ) -> Result<(LanguageRequest, [u8; 32]), HostedLanguageRefusal> {
-    use sha2::{Digest, Sha256};
-
     let request = request(placement)?;
+    let bytes = exact_coverage_bytes(placement)?;
+    let coverage =
+        LanguageCoverage::decode(bytes).map_err(|_| HostedLanguageRefusal::Configuration)?;
+    admit_language_coverage(&request, Some(&coverage)).map_err(HostedLanguageRefusal::Coverage)?;
+    Ok((request, digest_coverage(bytes)))
+}
+
+/// Bind to the checked declaration by identity, then admit against the
+/// initialized provider's retained value before starting a standing worker.
+pub(crate) fn standing_request_with_coverage_digest(
+    placement: &PlannedGear,
+) -> Result<(LanguageRequest, [u8; 32]), HostedLanguageRefusal> {
+    Ok((
+        request(placement)?,
+        digest_coverage(exact_coverage_bytes(placement)?),
+    ))
+}
+
+fn exact_coverage_bytes(placement: &PlannedGear) -> Result<&[u8], HostedLanguageRefusal> {
     let [value] = placement.realization_properties.as_slice() else {
         return Err(HostedLanguageRefusal::Configuration);
     };
     if value.profile() != &language_coverage_profile() {
         return Err(HostedLanguageRefusal::Configuration);
     }
-    let bytes = value.canonical_value();
-    let coverage =
-        LanguageCoverage::decode(bytes).map_err(|_| HostedLanguageRefusal::Configuration)?;
-    admit_language_coverage(&request, Some(&coverage)).map_err(HostedLanguageRefusal::Coverage)?;
-    Ok((request, Sha256::digest(bytes).into()))
+    Ok(value.canonical_value())
+}
+
+fn digest_coverage(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
 }
 
 pub(crate) fn declare(

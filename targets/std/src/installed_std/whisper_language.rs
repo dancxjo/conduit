@@ -68,9 +68,17 @@ impl WhisperLanguages {
 
 impl PreparedWhisperLanguage {
     pub(super) fn prepare(placement: &conduit_core::PlannedGear) -> Result<Self, String> {
-        let (request, coverage_digest) =
+        let standing = matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+        );
+        let (request, coverage_digest) = if standing {
+            crate::hosted_language::standing_request_with_coverage_digest(placement)
+        } else {
             crate::hosted_language::admit_with_coverage_digest(placement)
-                .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
+        }
+        .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
         Ok(Self {
             request,
             coverage_digest,
@@ -86,6 +94,13 @@ impl PreparedWhisperLanguage {
         adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
     ) -> Result<(), crate::hosted_speech_recognition::WhisperFailure> {
         adapter.validate_language_declaration(self.coverage_digest)
+    }
+
+    pub(super) fn validate_standing_provider(
+        &self,
+        adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    ) -> Result<(), crate::hosted_speech_recognition::WhisperFailure> {
+        adapter.validate_standing_language(self.coverage_digest, &self.request)
     }
 }
 

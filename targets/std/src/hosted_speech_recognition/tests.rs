@@ -515,14 +515,23 @@ fn coverage_check_retains_the_exact_selected_declaration_without_allocating() {
     );
     let different = conduit_language::language_coverage_property(different).unwrap();
     let different: [u8; 32] = Sha256::digest(different.canonical_value()).into();
+    let valid_request = english();
+    let wrong_request = crate::hosted_language::tests::request("language/french");
     let probe = crate::allocation_probe::begin();
-    let exact = adapter.validate_language_declaration(expected);
-    let mismatch = adapter.validate_language_declaration(different);
+    let exact = adapter.validate_standing_language(expected, &valid_request);
+    let mismatch = adapter.validate_standing_language(different, &valid_request);
+    let wrong_language = adapter.validate_standing_language(expected, &wrong_request);
     assert_eq!(probe.finish_bytes(), 0);
     assert_eq!(exact, Ok(()));
     assert_eq!(
         mismatch,
         Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact))
+    );
+    assert_eq!(
+        wrong_language,
+        Err(WhisperFailure::Language(HostedLanguageRefusal::Coverage(
+            conduit_language::LanguageCoverageRefusal::Language,
+        ))),
     );
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
