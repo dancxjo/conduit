@@ -27,11 +27,12 @@ impl NativeFaceScene {
     }
 
     fn shelf_handle(&self) -> LayoutRect {
+        let width = (self.screen.width / 3).min(144);
         LayoutRect {
-            x: (self.screen.width / 2 - 32) as i16,
-            y: (self.screen.height - 26) as i16,
-            width: 64,
-            height: 26,
+            x: ((self.screen.width - width) / 2) as i16,
+            y: (self.screen.height - 44) as i16,
+            width,
+            height: 44,
         }
     }
 
@@ -71,9 +72,16 @@ impl NativeFaceScene {
     }
 
     pub(super) fn activate_shelf(&mut self, x: i16, y: i16) -> FaceSceneInput {
-        let Some(control) = self.shelf_hit(x, y) else {
-            return FaceSceneInput::Unchanged;
-        };
+        self.shelf_hit(x, y)
+            .map_or(FaceSceneInput::Unchanged, |control| {
+                self.activate_shelf_control(control)
+            })
+    }
+
+    // This affects only local reading. Commit at contact so touch jitter,
+    // release position and Show renewal cannot discard a recognized choice.
+    pub(super) fn activate_shelf_control(&mut self, control: ShelfControl) -> FaceSceneInput {
+        self.cancel_pointer_gesture();
         self.input.shelf_open = control == ShelfControl::Handle;
         match control {
             ShelfControl::Reading => self.show_details(false),
@@ -88,19 +96,43 @@ impl NativeFaceScene {
         &self,
         scene: &mut GraphicsScene,
     ) -> Result<(), FaceSceneError> {
-        if scene.commands().len() == conduit_face::MAX_GRAPHICS_COMMANDS {
+        if !self.touch_shelf_enabled || !self.local_input_available || self.input.shelf_open {
             return Ok(());
         }
+        let bounds = self.shelf_handle();
+        let theme = if self.shelf_available() {
+            GraphicsPaintRole::Accent
+        } else {
+            GraphicsPaintRole::Muted
+        };
         push(
             scene,
-            GraphicsCommand::text(
-                self.shelf_handle(),
+            GraphicsCommand::rect(
+                bounds,
                 self.screen,
-                GraphicsPaintRole::Accent,
-                "Views",
-            )
-            .and_then(|command| command.with_text_role(GraphicsTextRole::Label)),
+                GraphicsPaintRole::Surface,
+                GraphicsShapeStyle::RoundedFill,
+            ),
+        )?;
+        let text = LayoutRect {
+            x: bounds.x + ((bounds.width - 54) / 2) as i16,
+            y: bounds.y + 10,
+            width: 54,
+            height: 30,
+        };
+        push(
+            scene,
+            GraphicsCommand::text(text, self.screen, theme, "Views")
+                .and_then(|command| command.with_text_role(GraphicsTextRole::Label)),
         )
+    }
+
+    /// Fixed local chrome for a translated reading page. It is painted once
+    /// in screen coordinates after both pages, independent of their offsets.
+    pub(crate) fn shelf_overlay(&self) -> Result<GraphicsScene, FaceSceneError> {
+        let mut scene = GraphicsScene::empty();
+        self.append_shelf_handle(&mut scene)?;
+        Ok(scene)
     }
 
     pub(super) fn shelf_frame(&self) -> Result<FaceFrame<'_>, FaceSceneError> {
@@ -201,21 +233,37 @@ mod tests {
         let mut scene = NativeFaceScene::prepare(face.clone(), 1024, 600).unwrap();
         scene.enable_touch_reading_shelf();
         let tap = |scene: &mut NativeFaceScene, x, y| {
-            scene.pointer_sample(x, y, true, true, &show, 1).unwrap();
-            assert!(matches!(
-                scene.pointer_sample(x, y, false, false, &show, 1).unwrap(),
-                FaceSceneInput::Changed
-            ));
+            let down = scene.pointer_sample(x, y, true, true, &show, 1).unwrap();
+            let up = scene.pointer_sample(x, y, false, false, &show, 1).unwrap();
+            assert!(
+                matches!(down, FaceSceneInput::Changed) || matches!(up, FaceSceneInput::Changed)
+            );
         };
+        assert!(
+            scene
+                .frame()
+                .unwrap()
+                .scene
+                .commands()
+                .iter()
+                .any(|command| command.payload() == "Views")
+        );
+        // The broad hit region resolves immediately. Held travel and release
+        // over the Graph card must not pick a second control.
+        assert!(matches!(
+            scene
+                .pointer_sample(566, 567, true, true, &show, 1)
+                .unwrap(),
+            FaceSceneInput::Changed
+        ));
+        assert!(scene.input.shelf_open);
         scene
-            .pointer_sample(512, 592, true, true, &show, 1)
+            .pointer_sample(566, 540, true, false, &show, 2)
             .unwrap();
         scene
-            .pointer_sample(512, 530, true, false, &show, 1)
+            .pointer_sample(566, 540, false, false, &show, 3)
             .unwrap();
-        scene
-            .pointer_sample(512, 500, false, false, &show, 1)
-            .unwrap();
+        assert!(!scene.showing_diagram());
         assert!(scene.input.shelf_open);
         assert_eq!(scene.page(), 0);
         assert!(scene.frame().unwrap().hits.is_empty());
@@ -229,6 +277,15 @@ mod tests {
         let mut renewed = NativeFaceScene::prepare(face.clone(), 1024, 600).unwrap();
         renewed.enable_touch_reading_shelf();
         assert!(renewed.restore_reading_position(position));
+        assert!(
+            renewed
+                .frame()
+                .unwrap()
+                .scene
+                .commands()
+                .iter()
+                .any(|command| command.payload() == "Views")
+        );
         let graph = renewed.graph_projection().unwrap();
         assert_eq!(graph.cursor.focus.as_deref(), Some(identity));
         let linear = conduit_face::render_linear_navigation(

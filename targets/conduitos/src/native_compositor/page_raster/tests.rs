@@ -105,7 +105,7 @@ fn stitched_paths_text_and_coverage_match_cropped_complete_pages_in_both_directi
     let expected = [full(&pages[0]), full(&pages[1])];
     for offsets in [[-16, 48], [16, -48], [-63, 1], [63, -1], [0, 64], [-64, 0]] {
         let mut target = SurfaceBuffer::new(64, 40).unwrap();
-        render_pages(&mut target, &offsets, None, None, true, |i, page| {
+        render_pages(&mut target, &offsets, None, None, true, None, |i, page| {
             page.render(&pages[i], None)
         })
         .unwrap();
@@ -128,6 +128,42 @@ fn stitched_paths_text_and_coverage_match_cropped_complete_pages_in_both_directi
         }
     }
 }
+#[test]
+fn fixed_chrome_is_composited_over_both_translated_pages() {
+    let pages = [scene(false), scene(true)];
+    let mut overlay = GraphicsScene::empty();
+    overlay
+        .push(
+            GraphicsCommand::rect(
+                rect(27, 35, 10, 4),
+                rect(0, 0, 64, 40),
+                Paint::Success,
+                GraphicsShapeStyle::Fill,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let expected = full(&overlay);
+    for split in [1, 28, 32, 36, 63] {
+        let mut target = SurfaceBuffer::new(64, 40).unwrap();
+        render_pages(
+            &mut target,
+            &[split - 64, split],
+            None,
+            None,
+            true,
+            Some(&overlay),
+            |index, page| page.render(&pages[index], None),
+        )
+        .unwrap();
+        for y in 35..39 {
+            for x in 27..37 {
+                assert_eq!(target.pixels[y * 64 + x], expected.pixels[y * 64 + x]);
+            }
+        }
+    }
+}
+
 #[test]
 fn translated_spans_clip_once_and_keep_source_and_destination_bounds_distinct() {
     let mut target = SurfaceBuffer::new(5, 2).unwrap();
@@ -153,20 +189,22 @@ fn translated_spans_clip_once_and_keep_source_and_destination_bounds_distinct() 
 fn callback_must_render_once_and_cannot_swallow_a_render_failure() {
     let mut target = SurfaceBuffer::new(64, 40).unwrap();
     assert_eq!(
-        render_pages(&mut target, &[], None, None, true, |_, _| Ok(())),
+        render_pages(&mut target, &[], None, None, true, None, |_, _| Ok(())),
         Err(NativeCompositorError::InvalidBounds)
     );
     assert_eq!(
-        render_pages(&mut target, &[0, 0, 0], None, None, true, |_, _| Ok(())),
+        render_pages(&mut target, &[0, 0, 0], None, None, true, None, |_, _| Ok(
+            ()
+        )),
         Err(NativeCompositorError::InvalidBounds)
     );
     assert_eq!(
-        render_pages(&mut target, &[0], None, None, true, |_, _| Ok(())),
+        render_pages(&mut target, &[0], None, None, true, None, |_, _| Ok(())),
         Err(NativeCompositorError::ServiceProtocol)
     );
     let page_scene = scene(false);
     assert_eq!(
-        render_pages(&mut target, &[0], None, None, true, |_, page| {
+        render_pages(&mut target, &[0], None, None, true, None, |_, page| {
             page.render(&page_scene, None)?;
             let _ = page.render(&page_scene, None);
             Ok(())
@@ -239,7 +277,7 @@ fn image_to_text_seam_matches_independent_complete_image_sampling_in_both_direct
             };
             let order = if reverse { [1, 0] } else { [0, 1] };
             let mut actual = SurfaceBuffer::new(64, 40).unwrap();
-            render_pages(&mut actual, &offsets, None, None, true, |i, page| {
+            render_pages(&mut actual, &offsets, None, None, true, None, |i, page| {
                 page.render(pages[order[i]], Some(&images))
             })
             .unwrap();

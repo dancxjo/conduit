@@ -7,7 +7,7 @@ use crate::display::{
 use conduit_face::{GraphicsTextRole, LayoutRect};
 
 /// Four common chrome commands plus either separator/footer or two page labels.
-pub(super) const COMMANDS: usize = 6;
+pub(super) const COMMANDS: usize = 7;
 const EDGE: u16 = 8;
 pub(super) const HEADER: u16 = 56;
 pub(super) const FOOTER: u16 = 56;

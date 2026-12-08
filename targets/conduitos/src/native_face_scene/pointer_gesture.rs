@@ -7,14 +7,12 @@ enum Target {
     Control(FaceControl),
     Subject(usize),
     Page(bool),
-    Shelf(reading_shelf::ShelfControl),
 }
 
 pub(super) struct PendingGesture {
     target: Option<Target>,
     swipe: bool,
     horizontal: bool,
-    shelf_start: bool,
     vertical: bool,
     offset: i16,
     x: i16,
@@ -92,6 +90,9 @@ impl NativeFaceScene {
                 FaceSceneInput::Unchanged
             });
         }
+        if press_edge && let Some(control) = self.shelf_hit(x, y) {
+            return Ok(self.activate_shelf_control(control));
+        }
         if self.reading_settle_pending() {
             self.cancel_pointer_gesture();
             return Ok(FaceSceneInput::Changed);
@@ -112,12 +113,10 @@ impl NativeFaceScene {
         };
         if press_edge {
             let swipe = !self.input.shelf_open && self.page_controls()?.is_some();
-            let shelf_start = target == Some(Target::Shelf(reading_shelf::ShelfControl::Handle));
             self.input.pointer = (target.is_some() || swipe).then_some(PendingGesture {
                 target,
                 swipe,
                 horizontal: false,
-                shelf_start,
                 vertical: false,
                 offset: 0,
                 x,
@@ -180,15 +179,6 @@ impl NativeFaceScene {
             });
         }
         let tap = self.input.pointer.take().unwrap();
-        if tap.shelf_start
-            && tap.vertical
-            && !tap.horizontal
-            && i32::from(tap.y) - i32::from(y) >= 40
-            && self.shelf_available()
-        {
-            self.input.shelf_open = true;
-            return Ok(FaceSceneInput::Changed);
-        }
         if tap.swipe
             && tap.horizontal
             && dx.unsigned_abs() >= u32::from((self.screen.width / 5).max(48))
@@ -219,10 +209,7 @@ impl NativeFaceScene {
     }
 
     fn pointer_target(&self, x: i16, y: i16) -> Result<Option<Target>, FaceSceneError> {
-        if let Some(control) = self.shelf_hit(x, y) {
-            return Ok(Some(Target::Shelf(control)));
-        }
-        if self.input.shelf_open {
+        if self.shelf_hit(x, y).is_some() || self.input.shelf_open {
             return Ok(None);
         }
         if let Some((forward, available)) = self.page_target(x, y)? {
