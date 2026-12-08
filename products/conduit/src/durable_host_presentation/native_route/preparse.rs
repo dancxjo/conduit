@@ -36,3 +36,24 @@ impl NativeRoute {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authored_native_mask_plan_fits_closed_preparse_grammar() {
+        use conduit_conduitos_mask_offer::{prepare_stage, Adapter};
+        let stage = prepare_stage(
+            Adapter::Native,
+            &"host/native-mask-fixture".into(),
+            &"boot/native-mask-fixture".into(),
+            1,
+            None,
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&stage.planned_mask.plan).unwrap();
+        assert!(PlannedMaskPlot::native_json_plan_preparation_bytes(&bytes).is_ok());
+        assert!(PlannedMaskPlot::generic_json_plan_preparation_bytes(&bytes).is_err());
+    }
+}

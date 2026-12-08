@@ -132,8 +132,9 @@ impl PlannedMaskPlot {
         memory::generic_preparation_bytes(bytes)
     }
 
-    /// Closed native family: plain local resource cords and ResourcePorts laws;
-    /// configured, recursive and generated constructor families remain refused.
+    /// Closed native family: local resource cords, ResourcePorts laws and
+    /// bounded construction labels. Other configuration and recursive
+    /// constructor families remain refused.
     pub fn native_json_plan_preparation_bytes(bytes: &[u8]) -> Result<usize, &'static str> {
         memory::native_preparation_bytes(bytes)
     }

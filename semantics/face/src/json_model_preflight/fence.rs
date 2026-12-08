@@ -59,6 +59,9 @@ impl Grammar {
         }
 
         if matches!(self, Self::NativePlan) {
+            if key == b"configuration" {
+                return native_label_configuration(value);
+            }
             if key == b"laws" {
                 return native_laws(value);
             }
@@ -89,6 +92,71 @@ fn skip_space(bytes: &[u8]) -> &[u8] {
         .take_while(|byte| matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
         .count();
     &bytes[length..]
+}
+
+// Native Mask Gears carry one bounded Text label and its checked Kind rule.
+fn native_label_configuration(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    let bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    let bytes =
+        strip_tokens(bytes, &[b"{", br#""key""#, b":", br#""label""#, b","]).ok_or(refused)?;
+    if let Some(label) = strip_tokens(
+        bytes,
+        &[br#""value""#, b":", b"{", br#""Text""#, b":", b"\""],
+    ) {
+        let length = label
+            .iter()
+            .take(conduit_core::MAXIMUM_DATA_LABEL_BYTES as usize + 1)
+            .position(|byte| *byte == b'"')
+            .ok_or(refused)?;
+        let raw = &label[..length];
+        if !raw.contains(&b'\\')
+            && core::str::from_utf8(raw).is_ok_and(conduit_core::valid_data_label)
+            && strip_tokens(&label[length + 1..], &[b"}", b"}", b"]"]).is_some()
+        {
+            return Ok(());
+        }
+    } else if strip_tokens(
+        bytes,
+        &[
+            br#""default_value""#,
+            b":",
+            b"{",
+            br#""Text""#,
+            b":",
+            br#""""#,
+            b"}",
+            b",",
+            br#""rule""#,
+            b":",
+            b"{",
+            br#""DataLabel""#,
+            b":",
+            b"{",
+            br#""maximum""#,
+            b":",
+            b"128",
+            b"}",
+            b"}",
+            b"}",
+            b"]",
+        ],
+    )
+    .is_some()
+    {
+        return Ok(());
+    }
+    Err(refused)
+}
+
+fn strip_tokens<'a>(mut bytes: &'a [u8], tokens: &[&[u8]]) -> Option<&'a [u8]> {
+    for token in tokens {
+        bytes = skip_space(bytes).strip_prefix(token)?;
+    }
+    Some(bytes)
 }
 
 // Only this plain semantic-law variant has an owning receipt. The ordinary
