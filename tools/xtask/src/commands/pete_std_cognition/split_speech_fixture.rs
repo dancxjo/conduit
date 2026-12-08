@@ -55,7 +55,7 @@ pub(super) fn verify(
     );
     let audio_bound = conduit_std_offers::RYAN_PCM_BLOCK_BYTES;
     let base = BaseImplementationId::from("fixture/pete-pcm-return@1");
-    let line = process_owned_line_offer_with_limits(
+    let mut line = process_owned_line_offer_with_limits(
         "line/fixture/pete-pcm-return",
         "binding/fixture/pete-pcm-return",
         base.clone(),
@@ -69,6 +69,7 @@ pub(super) fn verify(
             maximum_frame_bytes: 8_192,
         },
     );
+    line.contract.scope = conduit_core::LineScope::PointToPoint;
     let candidates = BTreeMap::from([((ryan, convert), vec![line.line_id.clone()])]);
     let plan = plan_with_speech_routes(
         &advertisements,
