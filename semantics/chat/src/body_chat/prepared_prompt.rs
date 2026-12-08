@@ -1,6 +1,7 @@
 //! Installed prompt history uses a finite ring allocated before execution.
-use super::{decode_body_conversation_context, BodyChatMessage, BodyChatRefusal, BodyChatRole};
-use super::{message_text, prompt_encoding, BodyConversationalSummary};
+use super::context_projection::ContextProjection;
+use super::{message_text, prompt_encoding, MAXIMUM_BODY_CONVERSATIONAL_SUMMARY_BYTES};
+use super::{BodyChatMessage, BodyChatRefusal, BodyChatRole};
 use super::{MAXIMUM_BODY_CHAT_HISTORY_ITEMS, MAXIMUM_BODY_CHAT_PROMPT_BYTES};
 use alloc::{boxed::Box, vec::Vec};
 use sha2::{Digest, Sha256};
@@ -28,13 +29,17 @@ impl Slot {
 }
 
 pub struct PreparedBodyChatPrompt {
-    context: Option<(BodyConversationalSummary, [u8; 32])>,
+    context: Option<(ContextProjection, [u8; 32])>,
     history: Box<[Slot]>,
     oldest: usize,
     length: usize,
 }
 
 impl PreparedBodyChatPrompt {
+    pub const fn history_backing_bytes() -> usize {
+        MAXIMUM_BODY_CHAT_HISTORY_ITEMS * core::mem::size_of::<Slot>()
+    }
+
     pub fn prepare(history_items: usize) -> Result<Self, BodyChatRefusal> {
         if history_items == 0 || history_items > MAXIMUM_BODY_CHAT_HISTORY_ITEMS {
             return Err(BodyChatRefusal::HistoryBoundExceeded);
@@ -50,10 +55,13 @@ impl PreparedBodyChatPrompt {
     }
 
     pub fn replace_context(&mut self, encoded: &[u8]) -> Result<(), BodyChatRefusal> {
-        let context = decode_body_conversation_context(encoded)?;
-        let summary = BodyConversationalSummary::project(&context)?;
-        let digest = Sha256::digest(summary.canonical_bytes()?).into();
-        self.context = Some((summary, digest));
+        let context = ContextProjection::parse(encoded)?;
+        let mut summary_bytes = [0; MAXIMUM_BODY_CONVERSATIONAL_SUMMARY_BYTES];
+        let length = serde_json_core::to_slice(&context.summary(), &mut summary_bytes)
+            .map_err(|_| BodyChatRefusal::ContextBoundExceeded)?;
+        prompt_encoding::canonicalize_escape_hex(&mut summary_bytes[..length]);
+        let digest = Sha256::digest(&summary_bytes[..length]).into();
+        self.context = Some((context, digest));
         Ok(())
     }
 
@@ -66,7 +74,7 @@ impl PreparedBodyChatPrompt {
         input: &[u8],
         output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
     ) -> Result<usize, BodyChatRefusal> {
-        let (summary, digest) = self
+        let (context, digest) = self
             .context
             .as_ref()
             .ok_or(BodyChatRefusal::MalformedContext)?;
@@ -75,8 +83,13 @@ impl PreparedBodyChatPrompt {
         for (offset, slot) in history[..self.length].iter_mut().enumerate() {
             *slot = self.history[(self.oldest + offset) % self.history.len()].view();
         }
-        let (_, length) =
-            prompt_encoding::render(message, summary, digest, &history[..self.length], output)?;
+        let (_, length) = prompt_encoding::render(
+            message,
+            &context.summary(),
+            digest,
+            &history[..self.length],
+            output,
+        )?;
         self.push(BodyChatRole::Human, message);
         Ok(length)
     }

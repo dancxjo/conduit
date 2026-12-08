@@ -173,6 +173,7 @@ impl InstalledRemoteFragment {
         )?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         add(output_storage::provider_placement_backing_bytes(fragment, lowered)?)?;
+        add(super::super::body_chat_prompt_back::retained_backing_bytes(fragment))?;
         add(super::super::generated_speech_commit_back::retained_reply_backing_bytes(fragment)?)?;
         add(super::super::generated_speech_commit_back::reply_work_backing_bytes(fragment)?)?;
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);

@@ -26,13 +26,13 @@ impl RequestIdentity {
 }
 
 #[derive(Serialize)]
-struct Prompt<'a> {
+struct Prompt<'a, S> {
     schema: &'static str,
     request_identity: &'a str,
     instruction: &'static str,
     current_message: &'a str,
     history: &'a [HistoryItem<'a>],
-    body: &'a BodyConversationalSummary,
+    body: &'a S,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -50,7 +50,7 @@ impl HistoryItem<'_> {
 
 pub(super) fn render(
     message: &str,
-    body: &BodyConversationalSummary,
+    body: &impl Serialize,
     body_digest: &[u8; 32],
     history: &[HistoryItem<'_>],
     output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
@@ -84,7 +84,7 @@ pub(super) fn render(
 
 // The slice encoder emits uppercase hexadecimal digits in JSON escapes.
 // Preserve the existing serde_json prompt bytes, including lowercase escapes.
-fn canonicalize_escape_hex(bytes: &mut [u8]) {
+pub(super) fn canonicalize_escape_hex(bytes: &mut [u8]) {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] != b'\\' {

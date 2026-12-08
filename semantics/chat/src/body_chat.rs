@@ -198,6 +198,9 @@ pub use context_codec::{
 #[path = "body_chat/prompt_encoding.rs"]
 mod prompt_encoding;
 
+#[path = "body_chat/context_projection.rs"]
+mod context_projection;
+
 #[path = "body_chat/prepared_prompt.rs"]
 mod prepared_prompt;
 pub use prepared_prompt::PreparedBodyChatPrompt;

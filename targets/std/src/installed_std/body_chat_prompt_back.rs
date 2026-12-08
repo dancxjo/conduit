@@ -178,20 +178,35 @@ impl BodyChatPromptHost {
     }
 }
 
+fn selects_prompt(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str() == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+}
+
+pub(super) fn retained_backing_bytes(fragment: &conduit_core::PlanFragment) -> usize {
+    let selected = fragment
+        .placements
+        .iter()
+        .filter(|placement| selects_prompt(placement))
+        .count();
+    if selected == 0 {
+        return 0;
+    }
+    fragment.placements.len() * core::mem::size_of::<Option<BodyChatPromptHost>>()
+        + selected
+            * (conduit_chat::PreparedBodyChatPrompt::history_backing_bytes()
+                + conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES)
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_prompt) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
+        .map(|placement| selects_prompt(placement).then(BodyChatPromptHost::new))
         .collect()
 }
 
@@ -327,6 +342,42 @@ mod tests {
         assert!(second.contains("I am running the Tour."));
         assert!(second.contains("\"present_hosts\":1"));
         assert!(!second.contains("Latimer"));
+    }
+
+    #[test]
+    fn installed_context_update_matches_owned_projection_without_allocating() {
+        let mut context = conduit_chat::decode_body_conversation_context(&context()).unwrap();
+        context.display_name = "Pete \"é\"\u{b}".into();
+        let encoded = conduit_chat::encode_body_conversation_context(&context).unwrap();
+        let mut host = BodyChatPromptHost::new();
+        let probe = crate::allocation_probe::begin();
+        host.execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &encoded)
+            .unwrap();
+        assert_eq!(probe.finish(), 0);
+        let mut reference = conduit_chat::BodyChatPromptState::new(
+            &encoded,
+            conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+        )
+        .unwrap();
+        let input = b"Which Body is this?";
+        let expected = reference.request(input).unwrap();
+        let actual = host
+            .execute(conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION, input)
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual, expected.encoded_request);
+        let mut malformed = encoded;
+        malformed.push(b' ');
+        assert!(host
+            .execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &malformed)
+            .is_err());
+        let expected = reference.request(input).unwrap();
+        assert_eq!(
+            host.execute(conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION, input)
+                .unwrap()
+                .unwrap(),
+            expected.encoded_request
+        );
     }
 
     #[test]

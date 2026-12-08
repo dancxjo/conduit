@@ -35,7 +35,10 @@ pub fn encode_body_conversation_context_slice(
     if encoded.len() < MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
         return Err(BodyChatRefusal::ContextBoundExceeded);
     }
-    serde_json_core::to_slice(context, encoded).map_err(|_| BodyChatRefusal::ContextBoundExceeded)
+    let length = serde_json_core::to_slice(context, encoded)
+        .map_err(|_| BodyChatRefusal::ContextBoundExceeded)?;
+    super::prompt_encoding::canonicalize_escape_hex(&mut encoded[..length]);
+    Ok(length)
 }
 
 pub fn decode_body_conversation_context(

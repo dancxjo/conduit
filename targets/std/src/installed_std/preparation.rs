@@ -177,6 +177,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
+            | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
             // Inline driver state only. Provider, Language and transport
             // allocations are separate from this ordinary driver layout.
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
