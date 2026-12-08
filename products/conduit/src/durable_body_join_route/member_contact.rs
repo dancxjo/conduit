@@ -63,6 +63,13 @@ pub(crate) fn serve_standing_body_member_route(
             &mut line,
         );
         if let Err(error) = result {
+            let code = if error.len() <= 256 && error.bytes().all(|byte| (32..=126).contains(&byte))
+            {
+                error.as_str()
+            } else {
+                "member-contact-refusal-detail-invalid"
+            };
+            eprintln!("standing member contact refused: {code}");
             refuse(&mut line, &error);
         }
         let _ = line.close();
