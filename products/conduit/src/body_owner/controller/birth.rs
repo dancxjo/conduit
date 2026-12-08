@@ -117,6 +117,7 @@ impl Owner {
             thermostat_live: None,
             runtime_face_updates: 0,
             runtime_face_inspection: false,
+            runtime_face_library: false,
             runtime_face: None,
             runtime_patchbay: None,
             patchbay_inspection: false,

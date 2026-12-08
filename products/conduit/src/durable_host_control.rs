@@ -60,12 +60,24 @@ fn supports_remote_mask_action_intent(intent: &str) -> bool {
         )
 }
 
+pub(crate) fn supports_native_mask_action_intent(intent: &str) -> bool {
+    supports_remote_mask_action_intent(intent)
+        || matches!(
+            intent,
+            "conduit.intent/wake@1"
+                | "conduit.intent/lull@1"
+                | "conduit.intent/open-body-overview@1"
+                | "conduit.intent/open-inspection@1"
+                | "conduit.intent/open-plot-library@1"
+        )
+}
+
 /// Native return needs a route before reviewed Plot actions become available.
 /// This permits route setup only; it does not make an unavailable action executable.
 pub(crate) fn has_native_return_route_intent(face: &Face) -> bool {
     face.actions
         .iter()
-        .any(|action| supports_remote_mask_action_intent(&action.intent))
+        .any(|action| supports_native_mask_action_intent(&action.intent))
 }
 
 /// Browser interaction admission still requires an available, dispatched action.

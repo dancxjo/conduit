@@ -59,7 +59,7 @@ impl NativeDesktop {
         event: NativeInput,
         observed_at: Option<NativeInputTime>,
     ) -> Result<(), String> {
-        let press = if let NativeInput::Pointer(sample) = &event {
+        let press = if let NativeInput::Pointer(sample) | NativeInput::Touch(sample) = &event {
             self.history.observe(sample)?
         } else {
             false
@@ -71,9 +71,13 @@ impl NativeDesktop {
             }
             return Ok(());
         }
+        let touch = matches!(&event, NativeInput::Touch(_));
         let held = defer_held_feedback(&event, press);
         if !held {
             self.flush(runtime, output)?;
+        }
+        if !self.check_current_show(runtime, output)? {
+            return Ok(());
         }
         let sequence = self
             .input_sequence
@@ -89,11 +93,6 @@ impl NativeDesktop {
         };
         let model = self.model.as_ref().ok_or("native model absent")?;
         let shown = model.get().shown.as_ref().ok_or("native Show absent")?;
-        self.carrier
-            .as_ref()
-            .ok_or("native carrier absent")?
-            .get()
-            .check_show(shown)?;
         let submitted =
             runtime
                 .presentation_host_mut()?
@@ -102,7 +101,7 @@ impl NativeDesktop {
                         return Err("native input Show differs from owner acknowledgement".into());
                     }
                     let result = match event {
-                        NativeInput::Pointer(sample) => {
+                        NativeInput::Pointer(sample) | NativeInput::Touch(sample) => {
                             let scene = session.scene().ok_or("native Scene absent")?;
                             let bounds = scene.bounds();
                             let x = (sample.position_x as u64
@@ -111,7 +110,19 @@ impl NativeDesktop {
                             let y = (sample.position_y as u64
                                 * u64::from(bounds.height.saturating_sub(1))
                                 / 1_000_000) as u32;
-                            session.pointer_sample(x, y, sample.primary_pressed, press, sequence)
+                            let result = session.pointer_sample(
+                                x,
+                                y,
+                                sample.primary_pressed,
+                                press,
+                                sequence,
+                            );
+                            if touch {
+                                session
+                                    .hide_pointer()
+                                    .map_err(|error| error.as_str().to_string())?;
+                            }
+                            result
                         }
                         NativeInput::Key(key) => session.key(key, sequence),
                         _ => return Ok(None),
@@ -210,7 +221,7 @@ impl NativeDesktop {
 }
 
 fn defer_held_feedback(event: &NativeInput, press: bool) -> bool {
-    matches!(event,NativeInput::Pointer(sample) if sample.primary_pressed && !press)
+    matches!(event,NativeInput::Pointer(sample) | NativeInput::Touch(sample) if sample.primary_pressed && !press)
 }
 #[cfg(test)]
 mod tests {
