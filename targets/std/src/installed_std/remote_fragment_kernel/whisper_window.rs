@@ -35,18 +35,30 @@ impl WindowOutput {
         self,
         clip: &[u8],
         result: conduit_tongues::SpeechRecognitionResult,
-    ) -> Result<Option<Vec<u8>>, WhisperFailure> {
+        output: &mut Vec<u8>,
+    ) -> Result<bool, WhisperFailure> {
         match self {
-            Self::Events => conduit_tongues::encode_window_event(result)
-                .map_err(|_| WhisperFailure::OutputOverflow),
-            Self::CommittedClips => conduit_tongues::encode_recognized_clip_result(clip, result)
-                .map_err(|error| match error {
-                    conduit_tongues::ClipCommitRefusal::InvalidClip => WhisperFailure::InvalidClip,
-                    conduit_tongues::ClipCommitRefusal::OutputBound => {
-                        WhisperFailure::OutputOverflow
-                    }
-                    _ => WhisperFailure::InvalidProvider,
-                }),
+            Self::Events => {
+                let event = conduit_tongues::encode_window_event(result)
+                    .map_err(|_| WhisperFailure::OutputOverflow)?;
+                output.clear();
+                let Some(event) = event else {
+                    return Ok(false);
+                };
+                if event.len() > output.capacity() {
+                    return Err(WhisperFailure::OutputOverflow);
+                }
+                output.extend_from_slice(&event);
+                Ok(true)
+            }
+            Self::CommittedClips => conduit_tongues::encode_recognized_clip_result_into(
+                clip, result, output,
+            )
+            .map_err(|error| match error {
+                conduit_tongues::ClipCommitRefusal::InvalidClip => WhisperFailure::InvalidClip,
+                conduit_tongues::ClipCommitRefusal::OutputBound => WhisperFailure::OutputOverflow,
+                _ => WhisperFailure::InvalidProvider,
+            }),
         }
     }
 }
@@ -80,6 +92,11 @@ impl InstalledRemoteFragment {
         language
             .validate_provider(adapter)
             .map_err(|error| format!("validate Whisper Language: {error:?}"))?;
+        let output = match gear.implementation_id.as_str() {
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => WindowOutput::Events,
+            _ => WindowOutput::CommittedClips,
+        };
+        self.whisper_output = Vec::with_capacity(output.maximum_bytes() as usize);
         self.whisper_window_worker = Some(
             crate::hosted_speech_recognition::WhisperWindowWorker::prepare(
                 adapter,
@@ -177,7 +194,11 @@ impl InstalledRemoteFragment {
                 let work = self.host_request_view(request)?;
                 let output = WindowOutput::for_operation(work.contract_id.as_str())
                     .ok_or("Whisper window completion has no exact output operation")?;
-                output.encode(work.input, result)
+                let input = self
+                    .scheduler
+                    .host_value(request.input.value)
+                    .map_err(|error| format!("read Whisper window input: {error:?}"))?;
+                output.encode(input, result, &mut self.whisper_output)
             }
             Err(error) => Err(error),
         };
@@ -220,22 +241,21 @@ impl InstalledRemoteFragment {
     fn finish_whisper_window(
         &mut self,
         request: HostCallRequest,
-        event: Result<Option<Vec<u8>>, WhisperFailure>,
+        event: Result<bool, WhisperFailure>,
     ) -> Result<(), String> {
-        let event = match event {
-            Ok(event) => event,
+        let has_output = match event {
+            Ok(has_output) => has_output,
             Err(error) => {
                 return self
                     .complete_host_call(request, whisper_speech_back::failure_outcome(error));
             }
         };
         let maximum_output_bytes = self.host_request_view(request)?.maximum_output_bytes;
-        let output = event
-            .as_deref()
-            .map(|bytes| {
+        let output = has_output
+            .then(|| {
                 let value = self
                     .scheduler
-                    .store_host_value(bytes)
+                    .store_host_value(&self.whisper_output)
                     .map_err(|error| format!("store Whisper window event: {error:?}"))?;
                 BoundedValueRef::new(value, maximum_output_bytes)
                     .map_err(|error| format!("bound Whisper window event: {error:?}"))
