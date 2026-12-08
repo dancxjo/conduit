@@ -99,17 +99,7 @@ impl NativeDesktop {
             NativeInputRefusal,
         >,
     ) -> Result<(), String> {
-        if let Some(carrier) = self.carrier.as_ref() {
-            if carrier.get().check().is_err() || carrier.get().renewal_due() {
-                let wait = carrier.get().remaining();
-                // The scanout remains during this bounded replacement. Release
-                // the Show and fence input before waiting on the next carrier.
-                self.release_show(runtime, output)?;
-                // The current finite owner return server owns its listener
-                // until this grant ends. Do not overlap a replacement Resume.
-                self.next_refresh = Instant::now() + wait + self.reconnect;
-            }
-        }
+        self.release_expired_show(runtime, output)?;
         if !self.admitted && Instant::now() >= self.next_refresh {
             if let Err(error) = self.connect(runtime, output) {
                 self.retire_for_reconnect(runtime, output)?;
@@ -212,11 +202,32 @@ impl NativeDesktop {
             && !this.history.pressed
             && !settling
             && Instant::now() >= this.next_refresh
+            && this
+                .carrier
+                .as_ref()
+                .is_some_and(|carrier| !carrier.get().renewal_due())
         {
             if let Err(error) = this.refresh(turn.runtime, turn.output) {
                 this.retire_for_reconnect(turn.runtime, turn.output)?;
                 eprintln!("native desktop refresh refused:{error:.160}");
             }
+        }
+        Ok(())
+    }
+
+    fn release_expired_show(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        if self
+            .carrier
+            .as_ref()
+            .is_some_and(|carrier| carrier.get().check().is_err())
+        {
+            // Preserve scanout through replacement while fencing the expired Show.
+            self.release_show(runtime, output)?;
+            self.next_refresh = Instant::now() + self.reconnect;
         }
         Ok(())
     }

@@ -310,8 +310,21 @@ impl NativeFaceScene {
     ) -> Result<Self, FaceSceneError> {
         let typography = metrics.typography;
         let mut scene = Self::prepare_with_input(face, width, height, interaction_admitted)?;
-        let (mut primary, mut details) =
-            document::prepare_for_viewer(&scene.face, interaction_admitted, metrics.temperature)?;
+        let picture_frame = expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID;
+        let cover = if picture_frame {
+            scene.prepare_picture_cover(metrics.temperature)?
+        } else {
+            None
+        };
+        let (mut primary, mut details) = document::prepare_reader(
+            &scene.face,
+            interaction_admitted,
+            metrics.temperature,
+            cover
+                .as_ref()
+                .filter(|_| !scene.face.composition.is_empty())
+                .map(|(_, property)| *property),
+        )?;
         scene.quantity_series =
             quantity_series::prepare(&scene.face, &mut primary, metrics.temperature, &mut details);
         let scale = expression.expression.text_scale_percent;
@@ -327,9 +340,7 @@ impl NativeFaceScene {
         )?;
         document::omit_encounter_heading(&mut primary, &scene.face, &viewport.chrome, scale);
         let mut controls = Vec::new();
-        if expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID
-            && !scene.face.composition.is_empty()
-        {
+        if picture_frame && !scene.face.composition.is_empty() {
             (controls, primary) = primary
                 .into_iter()
                 .partition(|item| matches!(item.part, layout::NativePart::Control));
@@ -358,6 +369,9 @@ impl NativeFaceScene {
         }
         scene.details =
             layout::admit_with_expression_selected(details, SPACE_XL, 1, spacing, &viewport)?;
+        if let Some((cover, _)) = cover {
+            scene.enable_picture_frame(cover);
+        }
         scene.header_top = viewport.chrome.top;
         scene.text_scale_percent = scale;
         scene.typography = typography;

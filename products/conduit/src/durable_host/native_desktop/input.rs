@@ -90,11 +90,20 @@ impl NativeDesktop {
         };
         let model = self.model.as_ref().ok_or("native model absent")?;
         let shown = model.get().shown.as_ref().ok_or("native Show absent")?;
-        self.carrier
+        let current = self
+            .carrier
             .as_ref()
             .ok_or("native carrier absent")?
             .get()
-            .check_show(shown)?;
+            .check_show(shown);
+        if let Err(error) = current {
+            self.release_expired_show(runtime, output)?;
+            return if self.carrier.is_none() {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
         let submitted =
             runtime
                 .presentation_host_mut()?

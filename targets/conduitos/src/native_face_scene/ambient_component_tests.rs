@@ -700,7 +700,7 @@ fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
     };
     let mut scene = prepare(before.clone());
     let last = scene.pages() - 1;
-    assert!(last >= 2);
+    assert_eq!(last, 2);
     assert!(
         scene
             .primary

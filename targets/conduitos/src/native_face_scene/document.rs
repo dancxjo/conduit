@@ -77,7 +77,39 @@ pub(super) fn prepare_for_viewer(
     interaction_admitted: bool,
     preferred: Option<conduit_core::Unit>,
 ) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
+    prepare_reader(face, interaction_admitted, preferred, None)
+}
+
+pub(super) fn prepare_reader(
+    face: &Face,
+    interaction_admitted: bool,
+    preferred: Option<conduit_core::Unit>,
+    cover_property: Option<usize>,
+) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
     let plan = plan_face_utterances(face).map_err(|_| FaceSceneError::DocumentBound)?;
+    let cover_subject = cover_property.map(|index| face.properties[index].subject.as_str());
+    let cover_parent = cover_subject.and_then(|image| {
+        let contains = |relation: &&conduit_face::FaceRelationship| {
+            relation.kind == conduit_face::FaceRelationshipKind::Contains
+        };
+        face.relationships
+            .iter()
+            .filter(contains)
+            .find(|relation| relation.target == image)
+            .filter(|parent| {
+                face.relationships
+                    .iter()
+                    .filter(contains)
+                    .all(|relation| relation.source != parent.source || relation.target == image)
+            })
+            .and_then(|parent| {
+                face.subjects.iter().find(|subject| {
+                    subject.identity == parent.source
+                        && matches!(subject.role, FaceRole::Document | FaceRole::Region)
+                })
+            })
+            .map(|subject| subject.identity.as_str())
+    });
     let mut primary = Vec::new();
     let mut details = Vec::with_capacity(plan.clauses.len());
     for (index, subject) in face.subjects.iter().enumerate().filter(|(_, subject)| {
@@ -182,6 +214,14 @@ pub(super) fn prepare_for_viewer(
             .iter()
             .find(|subject| subject.identity.as_str() == provenance.identity())
             .ok_or(FaceSceneError::InvalidFace)?;
+        if [cover_subject, cover_parent].contains(&Some(subject.identity.as_str()))
+            && !face
+                .actions
+                .iter()
+                .any(|action| action.target == subject.identity)
+        {
+            continue;
+        }
         if face.disclosures.iter().any(|disclosure| {
             disclosure.subject == subject.identity
                 && (matches!(
@@ -307,6 +347,15 @@ pub(super) fn prepare_for_viewer(
                 continue;
             }
             if let FacePropertyValue::TypedValue { contract, bytes } = &property.value {
+                if cover_subject.is_some()
+                    && conduit_core::primitive_info_kind(contract.value_kind.as_str()).is_none()
+                    && face
+                        .text
+                        .iter()
+                        .any(|text| text.subject == subject.identity)
+                {
+                    continue;
+                }
                 let value = conduit_face::display_typed_value(contract, bytes);
                 if subject.role == FaceRole::Info {
                     append(item(property.name.clone(), GraphicsTextRole::Label));

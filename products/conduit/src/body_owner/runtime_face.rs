@@ -312,6 +312,11 @@ fn home_library_navigation_keeps_the_body_and_rejects_the_retired_show() {
     assert_eq!(result["context"], "library");
     let library = owner.project_body_face(None).unwrap().face;
     assert!(library.interaction_context.identity.contains("/library/"));
+    assert!(library
+        .subjects
+        .iter()
+        .any(|subject| subject.name == "Plots library"));
+    assert!(library.composition.is_empty());
     assert_eq!(library.basis.body_id, show.show.body_id);
     assert!(owner.navigate_home_inspection(&show, &interaction).is_err());
 

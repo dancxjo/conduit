@@ -3,8 +3,9 @@
 use alloc::{format, vec::Vec};
 
 use crate::{
-    FaceAction, FaceDisclosure, FaceProperty, FacePropertyValue, FaceRelationship,
-    FaceRelationshipKind, FaceRole, FaceSubject, FaceTemporalFact, FaceText, TemporalReference,
+    FaceAction, FaceDisclosure, FaceDisclosureLevel, FaceProperty, FacePropertyValue,
+    FaceRelationship, FaceRelationshipKind, FaceRole, FaceSubject, FaceTemporalFact, FaceText,
+    TemporalReference,
 };
 
 use super::FaceContribution;
@@ -67,6 +68,10 @@ fn append_face_fragment(
         source: context_subject.into(),
         target: provenance.clone(),
         kind: FaceRelationshipKind::Contains,
+    });
+    disclosures.push(FaceDisclosure {
+        subject: provenance.clone(),
+        level: FaceDisclosureLevel::ExactProvenance,
     });
     properties.extend([
         identity_property(
