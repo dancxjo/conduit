@@ -78,6 +78,16 @@ producer acceptance/retirement, or accepted-release delivery. The former standal
 HTML preview and its browser proof have been retired; their historical rendering
 evidence was not ordinary Host membership or Show custody evidence.
 
+The paired browser proof uses two signed Recorder acceptances retained by one
+Body. It checks the four series on the same History Face, including measured
+quantities from the first producer and unavailable samples from the second.
+The browser returns to its original Part on a fresh Boot and the Owner accepts
+a new Show for the current Play.
+
+```sh
+cargo xtask prove environment recording-paired-browser HANDBOOK-PACKAGE
+```
+
 ## Local kernel-committed content
 
 `PreparedCommittedHistoryFace` binds each selected immutable generation to the

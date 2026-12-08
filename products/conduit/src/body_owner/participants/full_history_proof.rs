@@ -96,7 +96,7 @@ impl BrowserHistoryProof {
     }
 
     pub(crate) fn finish(self, owner: &mut Owner, root: &Path) {
-        self.verify(owner, root, None);
+        self.verify(owner, root, None, 2);
     }
 
     pub(crate) fn verify_same_face(
@@ -105,10 +105,25 @@ impl BrowserHistoryProof {
         root: &Path,
         original: &conduit_face::Face,
     ) {
-        self.verify(owner, root, Some(original));
+        self.verify(owner, root, Some(original), 2);
     }
 
-    fn verify(mut self, owner: &mut Owner, root: &Path, original: Option<&conduit_face::Face>) {
+    pub(crate) fn verify_paired_face(
+        self,
+        owner: &mut Owner,
+        root: &Path,
+        original: &conduit_face::Face,
+    ) {
+        self.verify(owner, root, Some(original), 4);
+    }
+
+    fn verify(
+        mut self,
+        owner: &mut Owner,
+        root: &Path,
+        original: Option<&conduit_face::Face>,
+        channels: usize,
+    ) {
         let credential = &self.snapshot.credential;
         let request = OwnerFaceSnapshotRequest {
             schema: OWNER_FACE_REQUEST_SCHEMA.into(),
@@ -167,10 +182,10 @@ impl BrowserHistoryProof {
         });
         let (basis, prepared) = self.runtime.prepare(&request.body_id, &frame);
         assert_eq!(prepared["show_state"], "prepared");
-        assertions::complete_view(&face, &prepared, expected_samples);
+        assertions::complete_view(&face, &prepared, expected_samples, channels);
         let (available, show) = self.runtime.acknowledge(&prepared);
         assert_eq!(available["show_state"], "available");
-        assertions::complete_view(&face, &available, expected_samples);
+        assertions::complete_view(&face, &available, expected_samples, channels);
         let (canonical, decoded) = self.runtime.canonical();
         assert_eq!(
             canonical, raw,
@@ -226,7 +241,7 @@ impl BrowserHistoryProof {
                     "browser_host": self.runtime.host, "browser_boot": self.runtime.boot,
                     "face_id": face.identity, "face_revision": face.revision.to_string(),
                     "face_bytes": raw.len(), "frame_bytes": frame.len(),
-                    "full_readings_per_channel": expected_samples, "channels": 2,
+                    "full_readings_per_channel": expected_samples, "channels": channels,
                     "chromium": false, "wasm": false, "physical_show": false,
                 }))
                 .unwrap(),

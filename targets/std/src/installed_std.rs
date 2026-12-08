@@ -77,6 +77,7 @@ mod quantity_observation_factory;
 mod quantity_observation_route;
 mod reported_generation_factory;
 mod reported_generation_route;
+pub use reported_generation_route::PreparedIndependentRecordingHistoryFace;
 mod startup_chime_back;
 mod startup_contract;
 mod startup_source_back;

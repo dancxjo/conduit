@@ -4,6 +4,9 @@ use conduit_host_make::CheckedHostConfiguration;
 use conduit_std_offers::{
     REPORTED_GENERATION_FACE_BASE as BASE, REPORTED_GENERATION_FACE_DRIVER as DRIVER,
     REPORTED_GENERATION_FACE_IMPLEMENTATION as IMPLEMENTATION,
+    REPORTED_GENERATION_PAIR_FACE_BASE as PAIR_BASE,
+    REPORTED_GENERATION_PAIR_FACE_DRIVER as PAIR_DRIVER,
+    REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION as PAIR_IMPLEMENTATION,
 };
 
 pub(super) fn prepare(
@@ -13,18 +16,59 @@ pub(super) fn prepare(
     checked: &CheckedHostConfiguration,
     initial: &InitialBases<'_>,
 ) -> Result<BaseProviderEntry, String> {
+    prepare_projection(config, image, catalog, checked, initial, false)
+}
+
+pub(super) fn prepare_pair(
+    config: &StdHostConfig,
+    image: &HostImage,
+    catalog: &MakeCatalog,
+    checked: &CheckedHostConfiguration,
+    initial: &InitialBases<'_>,
+) -> Result<BaseProviderEntry, String> {
+    prepare_projection(config, image, catalog, checked, initial, true)
+}
+
+fn prepare_projection(
+    config: &StdHostConfig,
+    image: &HostImage,
+    catalog: &MakeCatalog,
+    checked: &CheckedHostConfiguration,
+    initial: &InitialBases<'_>,
+    paired: bool,
+) -> Result<BaseProviderEntry, String> {
+    let (kind, driver, implementation, other_projection, instance, offer) = if paired {
+        (
+            PAIR_BASE,
+            PAIR_DRIVER,
+            PAIR_IMPLEMENTATION,
+            IMPLEMENTATION,
+            "reported-generation-pair-face",
+            conduit_std_offers::reported_generation_pair_face_offer()?,
+        )
+    } else {
+        (
+            BASE,
+            DRIVER,
+            IMPLEMENTATION,
+            PAIR_IMPLEMENTATION,
+            "reported-generation-face",
+            conduit_std_offers::reported_generation_face_offer()?,
+        )
+    };
     conduit_host_make::verify_configuration_image(checked, image, catalog)?;
     let manifest = &image.manifest;
     if manifest.source_configuration_id.as_deref() != Some(checked.configuration_id())
         || manifest
             .implementations
             .iter()
-            .filter(|id| id.as_str() == IMPLEMENTATION)
+            .filter(|id| id.as_str() == implementation)
             .count()
             != 1
         || manifest.implementations.iter().any(|id| {
             conduit_std_offers::AmbientFaceProjection::for_implementation(id).is_some()
                 || id == conduit_std_offers::QUANTITY_OBSERVATION_FACE_IMPLEMENTATION
+                || id == other_projection
         })
         || manifest.base_selections.iter().any(|base| {
             base.kind == conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
@@ -40,16 +84,16 @@ pub(super) fn prepare(
     let mut selected = manifest
         .base_selections
         .iter()
-        .filter(|base| base.kind == BASE);
+        .filter(|base| base.kind == kind);
     let base = selected
         .next()
-        .filter(|base| base.driver == DRIVER)
+        .filter(|base| base.driver == driver)
         .ok_or("reported generation Face requires its compiled projection Base")?;
     if selected.next().is_some()
         || !checked
             .resolved_bases()
             .iter()
-            .any(|(kind, driver)| kind == BASE && driver == DRIVER)
+            .any(|(base, selected)| base == kind && selected == driver)
     {
         return Err(
             "reported generation projection Base is ambiguous or differs from checked Source"
@@ -60,7 +104,7 @@ pub(super) fn prepare(
         .configuration()
         .bases
         .iter()
-        .filter(|base| base.kind == BASE);
+        .filter(|base| base.kind == kind);
     let declaration = declarations
         .next()
         .filter(|_| declarations.next().is_none())
@@ -72,7 +116,7 @@ pub(super) fn prepare(
         .checked_values(
             catalog
                 .initialization_contracts
-                .get(DRIVER)
+                .get(driver)
                 .ok_or("reported generation projection initialization contract missing")?,
         )?;
     let text = |key: &str| match values.get(key) {
@@ -84,7 +128,6 @@ pub(super) fn prepare(
     if face_pool == memory_pool || !valid_data_label(face_pool) || !valid_data_label(memory_pool) {
         return Err("reported generation projection requires distinct exact named pools".into());
     }
-    let offer = conduit_std_offers::reported_generation_face_offer()?;
     let mut resources = Vec::with_capacity(offer.resource_requirements.len());
     for requirement in &offer.resource_requirements {
         let name = match requirement.class_id.as_str() {
@@ -118,14 +161,14 @@ pub(super) fn prepare(
     Ok(BaseProviderEntry {
         base_id: base.id.as_str().into(),
         provider_instance_id: format!(
-            "{}/{}/reported-generation-face",
+            "{}/{}/{instance}",
             config.host_id.as_str(),
             config.boot_id.as_str()
         )
         .into(),
         provider_generation: config.offer_generation.0,
-        implementation_id: DRIVER.into(),
-        mechanism_family: BASE.into(),
+        implementation_id: driver.into(),
+        mechanism_family: kind.into(),
         enforcement_class: BaseEnforcementClass::Cooperative,
         lifecycle: BaseLifecycle::Ready,
         capabilities: vec![offer],

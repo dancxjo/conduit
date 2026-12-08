@@ -15,11 +15,15 @@ fn basis() -> FaceContributionBasis {
     }
 }
 fn fixture() -> (Vec<u8>, String, [Quantity; 2]) {
+    fixture_for("reported", "", 0)
+}
+
+fn fixture_for(producer: &str, suffix: &str, start_ms: u64) -> (Vec<u8>, String, [Quantity; 2]) {
     let (host, boot, plan, play) = (
-        "reported/host".into(),
-        "reported/boot".into(),
-        "reported/plan".into(),
-        "reported/play".into(),
+        format!("{producer}/host").into(),
+        format!("{producer}/boot").into(),
+        format!("{producer}/plan").into(),
+        format!("{producer}/play").into(),
     );
     let context = || RecordingContext {
         host: &host,
@@ -36,7 +40,7 @@ fn fixture() -> (Vec<u8>, String, [Quantity; 2]) {
     });
     let mut earlier = PreparedRecordingChunk::prepare(context(), &contract).unwrap();
     earlier
-        .append(1, 0, D::Available, Some(observation))
+        .append(1, start_ms, D::Available, Some(observation))
         .unwrap();
     let mut latest = PreparedRecordingChunk::prepare(context(), &contract).unwrap();
     for index in 0..64_u64 {
@@ -44,7 +48,7 @@ fn fixture() -> (Vec<u8>, String, [Quantity; 2]) {
         latest
             .append(
                 index + 4,
-                index * index * 7 + 1,
+                index * index * 7 + 1 + start_ms,
                 disposition,
                 (disposition == D::Available).then_some(observation),
             )
@@ -57,15 +61,15 @@ fn fixture() -> (Vec<u8>, String, [Quantity; 2]) {
         64,
         [
             ReportedGenerationChannel {
-                source_identity: "source/t",
+                source_identity: &format!("source/t{suffix}"),
                 source_name: "Temperature source",
-                channel_identity: "series/t",
+                channel_identity: &format!("series/t{suffix}"),
                 channel_name: "Temperature",
             },
             ReportedGenerationChannel {
-                source_identity: "source/h",
+                source_identity: &format!("source/h{suffix}"),
                 source_name: "Humidity source",
-                channel_identity: "series/h",
+                channel_identity: &format!("series/h{suffix}"),
                 channel_name: "Humidity",
             },
         ],
@@ -192,4 +196,68 @@ fn raw_json_wrong_domain_encoding_and_invalid_inspecting_basis_refuse() {
     assert!(projector.project(invalid, &encoded, "History").is_err());
     assert!(projector.project(basis(), &encoded, "").is_err());
     assert!(projector.project(basis(), &encoded, "History").is_ok());
+}
+
+#[test]
+fn exact_paired_payload_projects_both_complete_histories_with_separate_clocks() {
+    let (first, _, quantities) = fixture();
+    let (second, _, _) = fixture_for("independent", "/second", 1000);
+    let projector = PreparedIndependentRecordingHistoryFace::prepare().unwrap();
+    let pair = conduit_dht11_observation::reported_generation::pair::encode(
+        [&first, &second],
+        &projector.contract,
+    )
+    .unwrap();
+    let fragment = projector
+        .project(basis(), &pair, "Recording history")
+        .unwrap();
+    let bytes = inspection_fragment_backing_bytes(&fragment).unwrap();
+    assert!(bytes <= projector.fragment_backing_bound());
+    assert!(bytes < projector.projection_workspace_bytes().unwrap());
+    assert!(projector.retained_backing_bytes().unwrap() > 0);
+    let face = face(fragment);
+    for (name, host, boot, time, quantity) in [
+        (
+            "series/t",
+            "reported/host",
+            "reported/boot",
+            1,
+            quantities[0],
+        ),
+        (
+            "series/h",
+            "reported/host",
+            "reported/boot",
+            1,
+            quantities[1],
+        ),
+        (
+            "series/t/second",
+            "independent/host",
+            "independent/boot",
+            1001,
+            quantities[0],
+        ),
+        (
+            "series/h/second",
+            "independent/host",
+            "independent/boot",
+            1001,
+            quantities[1],
+        ),
+    ] {
+        let series = PreparedQuantitySeries::prepare(&face, name, 64).unwrap();
+        assert_eq!(&series.producer()[..2], &[host, boot]);
+        assert_eq!(series.samples().len(), 64);
+        assert_eq!(series.samples()[0].sequence, 4);
+        assert_eq!(series.samples()[0].boot_ms, time);
+        assert_eq!(series.samples()[0].value, Some(quantity));
+        assert_eq!(
+            series.samples()[1].unavailable_reason,
+            Some("capture-timeout")
+        );
+    }
+    assert!(projector
+        .project(basis(), &first, "Recording history")
+        .is_err());
 }

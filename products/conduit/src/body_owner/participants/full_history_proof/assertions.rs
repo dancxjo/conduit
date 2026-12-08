@@ -4,7 +4,12 @@ use conduit_face::{
 };
 use serde_json::Value;
 
-pub(super) fn complete_view(face: &Face, view: &Value, expected_samples: usize) {
+pub(super) fn complete_view(
+    face: &Face,
+    view: &Value,
+    expected_samples: usize,
+    expected_channels: usize,
+) {
     assert_eq!(view["face_id"], face.identity.as_str());
     assert_eq!(view["face_revision"], face.revision.to_string());
     let subjects = view["subjects"].as_array().unwrap();
@@ -110,7 +115,7 @@ pub(super) fn complete_view(face: &Face, view: &Value, expected_samples: usize) 
                 assert_eq!(expected.points.len(), 16);
                 assert_eq!(expected.omitted_points, 16);
                 assert_eq!(expected.unavailable_samples, 32);
-            } else {
+            } else if expected_channels == 2 {
                 assert_eq!(expected.points.len(), 1);
                 assert_eq!(expected.omitted_points, 0);
                 assert_eq!(expected.unavailable_samples, 0);
@@ -122,5 +127,5 @@ pub(super) fn complete_view(face: &Face, view: &Value, expected_samples: usize) 
             assert!(reading["quantity_series"]["refusal"].is_null());
         }
     }
-    assert_eq!(series, 2);
+    assert_eq!(series, expected_channels);
 }

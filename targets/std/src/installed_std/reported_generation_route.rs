@@ -5,14 +5,19 @@ use super::prepared_face_route::{PreparedFaceProjector, PreparedFaceRoute};
 use conduit_core::{validate_canonical_structured_value, Quantity};
 use conduit_dht11_observation::{
     recording::RecordingDisposition as D,
-    reported_generation::PreparedReportedRecordingGenerationInput, ObservationContract,
+    reported_generation::{
+        pair::PreparedReportedRecordingPairInput, PreparedReportedRecordingGenerationInput,
+        ReportedRecordingGeneration,
+    },
+    ObservationContract,
 };
 use conduit_face::{
-    inspection_fragment_backing_bytes, project_reported_quantity_channels,
-    reported_quantity_fragment_backing_bound, reported_quantity_projection_workspace_bytes,
-    FaceContributionBasis, FaceFragment, FaceProperty, FacePropertyValue as V,
-    ReportedQuantityChannel, ReportedQuantityObservation, ReportedQuantityOutcome,
-    ReportedQuantityRecovery, MAX_FACE_ID_BYTES, MAX_REPORTED_QUANTITY_OBSERVATIONS,
+    inspection_fragment_backing_bytes, project_independent_reported_quantity_histories,
+    project_reported_quantity_channels, reported_quantity_fragment_backing_bound,
+    reported_quantity_projection_workspace_bytes, FaceContributionBasis, FaceFragment,
+    FaceProperty, FacePropertyValue as V, ReportedQuantityChannel, ReportedQuantityObservation,
+    ReportedQuantityOutcome, ReportedQuantityRecovery, MAX_FACE_ID_BYTES,
+    MAX_REPORTED_QUANTITY_OBSERVATIONS,
 };
 use core::mem::size_of;
 
@@ -67,20 +72,140 @@ impl PreparedFaceProjector for ReportedGenerationProjector {
         bytes: &[u8],
         label: &str,
     ) -> Result<FaceFragment, String> {
-        if basis.required_interaction_context.is_some()
-            || [
-                basis.checked_plot_id.as_str(),
-                basis.plan_id.as_str(),
-                basis.active_play_id.as_str(),
-            ]
-            .iter()
-            .any(|id| id.is_empty() || id.len() > MAX_FACE_ID_BYTES)
-            || !conduit_core::valid_data_label(label)
-        {
-            return Err("reported generation requires exact inspecting basis and label".into());
-        }
-        let mut generation = self.input.decode(bytes, &self.contract).map_err(debug)?;
-        let recovery = generation.recovery();
+        validate_basis(&basis, label)?;
+        let prepared =
+            PreparedReportedRows::new(self.input.decode(bytes, &self.contract).map_err(debug)?)?;
+        let rows = prepared.borrowed_rows();
+        let channels = prepared.channels()?;
+        let mut fragment = project_reported_quantity_channels(
+            basis,
+            &[(channels[0], &rows[0]), (channels[1], &rows[1])],
+            label,
+        )
+        .map_err(debug)?;
+        fragment.properties.reserve_exact(RECOVERY_PROPERTIES);
+        prepared.append_recovery(&mut fragment, &channels);
+        check_fragment(fragment, fragment_backing_bound())
+    }
+    fn retained_backing_bytes(&self) -> Option<usize> {
+        self.input
+            .retained_backing_bytes()?
+            .checked_add(self.contract.retained_backing_bytes()?)
+    }
+    fn projection_workspace_bytes(&self) -> Option<usize> {
+        projection_workspace(&self.contract)
+    }
+    fn fragment_backing_bound(&self) -> usize {
+        fragment_backing_bound()
+    }
+    fn fragment_backing_bytes(&self, fragment: &FaceFragment) -> Option<usize> {
+        inspection_fragment_backing_bytes(fragment)
+    }
+}
+/// Prepared semantic projector for the exact two-producer History payload.
+/// Storage authorization and the installed Face route's custody are separate.
+pub struct PreparedIndependentRecordingHistoryFace {
+    input: PreparedReportedRecordingPairInput,
+    contract: ObservationContract,
+}
+
+impl PreparedIndependentRecordingHistoryFace {
+    pub fn prepare() -> Result<Self, String> {
+        Ok(Self {
+            input: PreparedReportedRecordingPairInput::prepare().map_err(debug)?,
+            contract: ObservationContract::prepare().map_err(debug)?,
+        })
+    }
+
+    pub fn retained_backing_bytes(&self) -> Option<usize> {
+        self.input
+            .retained_backing_bytes()?
+            .checked_add(self.contract.retained_backing_bytes()?)
+    }
+
+    pub fn projection_workspace_bytes(&self) -> Option<usize> {
+        projection_workspace(&self.contract)?.checked_mul(2)
+    }
+
+    pub fn fragment_backing_bound(&self) -> usize {
+        2 * fragment_backing_bound()
+    }
+
+    pub fn project(
+        &self,
+        basis: FaceContributionBasis,
+        bytes: &[u8],
+        label: &str,
+    ) -> Result<FaceFragment, String> {
+        validate_basis(&basis, label)?;
+        let [first, second] = self.input.decode(bytes, &self.contract).map_err(debug)?;
+        let first = PreparedReportedRows::new(first)?;
+        let second = PreparedReportedRows::new(second)?;
+        let first_rows = first.borrowed_rows();
+        let second_rows = second.borrowed_rows();
+        let first_channels = first.channels()?;
+        let second_channels = second.channels()?;
+        let mut fragment = project_independent_reported_quantity_histories(
+            basis,
+            [
+                [
+                    (first_channels[0], &first_rows[0]),
+                    (first_channels[1], &first_rows[1]),
+                ],
+                [
+                    (second_channels[0], &second_rows[0]),
+                    (second_channels[1], &second_rows[1]),
+                ],
+            ],
+            label,
+        )
+        .map_err(debug)?;
+        fragment.properties.reserve_exact(2 * RECOVERY_PROPERTIES);
+        first.append_recovery(&mut fragment, &first_channels);
+        second.append_recovery(&mut fragment, &second_channels);
+        check_fragment(fragment, self.fragment_backing_bound())
+    }
+}
+
+pub(super) type ReportedGenerationPairRoute =
+    PreparedFaceRoute<PreparedIndependentRecordingHistoryFace>;
+
+impl PreparedFaceProjector for PreparedIndependentRecordingHistoryFace {
+    const NAME: &'static str = "Reported recording generation pair";
+
+    fn project(
+        &self,
+        basis: FaceContributionBasis,
+        bytes: &[u8],
+        label: &str,
+    ) -> Result<FaceFragment, String> {
+        Self::project(self, basis, bytes, label)
+    }
+
+    fn retained_backing_bytes(&self) -> Option<usize> {
+        Self::retained_backing_bytes(self)
+    }
+
+    fn projection_workspace_bytes(&self) -> Option<usize> {
+        Self::projection_workspace_bytes(self)
+    }
+
+    fn fragment_backing_bound(&self) -> usize {
+        Self::fragment_backing_bound(self)
+    }
+
+    fn fragment_backing_bytes(&self, fragment: &FaceFragment) -> Option<usize> {
+        inspection_fragment_backing_bytes(fragment)
+    }
+}
+
+struct PreparedReportedRows {
+    generation: ReportedRecordingGeneration,
+    observations: Vec<OwnedObservation>,
+}
+
+impl PreparedReportedRows {
+    fn new(mut generation: ReportedRecordingGeneration) -> Result<Self, String> {
         let mut owned = Vec::with_capacity(generation.len());
         for index in 0..generation.len() {
             let sample = generation
@@ -123,27 +248,38 @@ impl PreparedFaceProjector for ReportedGenerationProjector {
                 unavailable,
             });
         }
+        Ok(Self {
+            generation,
+            observations: owned,
+        })
+    }
+
+    fn borrowed_rows(&self) -> [Vec<ReportedQuantityObservation<'_>>; CHANNELS] {
         // Both immutable quantity owners and borrowed row tables coexist during
         // allocating projection. Their exact finite backing is charged below.
-        let rows: [Vec<ReportedQuantityObservation<'_>>; CHANNELS] =
-            core::array::from_fn(|channel| {
-                owned
-                    .iter()
-                    .map(|sample| ReportedQuantityObservation {
-                        sequence: sample.sequence,
-                        sampled_at_boot_ms: sample.boot_ms,
-                        gap_before: sample.gap_before,
-                        outcome: match &sample.quantities {
-                            Some(quantities) => {
-                                ReportedQuantityOutcome::Available(&quantities[channel])
-                            }
-                            None => ReportedQuantityOutcome::Unavailable(
-                                sample.unavailable.expect("checked failure reason"),
-                            ),
-                        },
-                    })
-                    .collect()
-            });
+        core::array::from_fn(|channel| {
+            self.observations
+                .iter()
+                .map(|sample| ReportedQuantityObservation {
+                    sequence: sample.sequence,
+                    sampled_at_boot_ms: sample.boot_ms,
+                    gap_before: sample.gap_before,
+                    outcome: match &sample.quantities {
+                        Some(quantities) => {
+                            ReportedQuantityOutcome::Available(&quantities[channel])
+                        }
+                        None => ReportedQuantityOutcome::Unavailable(
+                            sample.unavailable.expect("checked failure reason"),
+                        ),
+                    },
+                })
+                .collect()
+        })
+    }
+
+    fn channels(&self) -> Result<[ReportedQuantityChannel<'_>; CHANNELS], String> {
+        let generation = &self.generation;
+        let recovery = generation.recovery();
         let channel = |index| {
             let names = generation.channel(index).ok_or("reported channel absent")?;
             Ok::<_, String>(ReportedQuantityChannel {
@@ -160,14 +296,15 @@ impl PreparedFaceProjector for ReportedGenerationProjector {
                 }),
             })
         };
-        let channels = [channel(0)?, channel(1)?];
-        let mut fragment = project_reported_quantity_channels(
-            basis,
-            &[(channels[0], &rows[0]), (channels[1], &rows[1])],
-            label,
-        )
-        .map_err(debug)?;
-        fragment.properties.reserve_exact(RECOVERY_PROPERTIES);
+        Ok([channel(0)?, channel(1)?])
+    }
+
+    fn append_recovery(
+        &self,
+        fragment: &mut FaceFragment,
+        channels: &[ReportedQuantityChannel<'_>; CHANNELS],
+    ) {
+        let recovery = self.generation.recovery();
         for channel in channels {
             for (name, value) in [
                 ("recovered-first-sequence", recovery.first_sequence),
@@ -180,42 +317,51 @@ impl PreparedFaceProjector for ReportedGenerationProjector {
                 });
             }
         }
-        fragment.validate_bounds().map_err(debug)?;
-        if inspection_fragment_backing_bytes(&fragment)
-            .ok_or("reported fragment backing unsupported")?
-            > fragment_backing_bound()
-        {
-            return Err("reported fragment exceeds its admitted64 profile".into());
-        }
-        Ok(fragment)
-    }
-    fn retained_backing_bytes(&self) -> Option<usize> {
-        self.input
-            .retained_backing_bytes()?
-            .checked_add(self.contract.retained_backing_bytes()?)
-    }
-    fn projection_workspace_bytes(&self) -> Option<usize> {
-        PreparedReportedRecordingGenerationInput::decoding_backing_bound(&self.contract)?
-            .checked_add(MAX_REPORTED_QUANTITY_OBSERVATIONS.checked_mul(
-                size_of::<OwnedObservation>()
-                    + CHANNELS * size_of::<ReportedQuantityObservation<'_>>(),
-            )?)?
-            .checked_add(reported_quantity_projection_workspace_bytes(
-                MAX_REPORTED_QUANTITY_OBSERVATIONS,
-                CHANNELS,
-                true,
-            )?)?
-            // Recovery append may coexist with the old/new aggregate property
-            // tables; generic three-envelope allowance covers existing fields.
-            .checked_add(3 * extra_fragment_bytes())
-    }
-    fn fragment_backing_bound(&self) -> usize {
-        fragment_backing_bound()
-    }
-    fn fragment_backing_bytes(&self, fragment: &FaceFragment) -> Option<usize> {
-        inspection_fragment_backing_bytes(fragment)
     }
 }
+
+fn validate_basis(basis: &FaceContributionBasis, label: &str) -> Result<(), String> {
+    if basis.required_interaction_context.is_some()
+        || [
+            basis.checked_plot_id.as_str(),
+            basis.plan_id.as_str(),
+            basis.active_play_id.as_str(),
+        ]
+        .iter()
+        .any(|id| id.is_empty() || id.len() > MAX_FACE_ID_BYTES)
+        || !conduit_core::valid_data_label(label)
+    {
+        return Err("reported generation requires exact inspecting basis and label".into());
+    }
+    Ok(())
+}
+
+fn check_fragment(fragment: FaceFragment, bound: usize) -> Result<FaceFragment, String> {
+    fragment.validate_bounds().map_err(debug)?;
+    if inspection_fragment_backing_bytes(&fragment)
+        .ok_or("reported fragment backing unsupported")?
+        > bound
+    {
+        return Err("reported fragment exceeds its admitted64 profile".into());
+    }
+    Ok(fragment)
+}
+
+fn projection_workspace(contract: &ObservationContract) -> Option<usize> {
+    PreparedReportedRecordingGenerationInput::decoding_backing_bound(contract)?
+        .checked_add(MAX_REPORTED_QUANTITY_OBSERVATIONS.checked_mul(
+            size_of::<OwnedObservation>() + CHANNELS * size_of::<ReportedQuantityObservation<'_>>(),
+        )?)?
+        .checked_add(reported_quantity_projection_workspace_bytes(
+            MAX_REPORTED_QUANTITY_OBSERVATIONS,
+            CHANNELS,
+            true,
+        )?)?
+        // Recovery append may coexist with the old/new aggregate property
+        // tables; generic three-envelope allowance covers existing fields.
+        .checked_add(3 * extra_fragment_bytes())
+}
+
 fn reason(disposition: D) -> Option<&'static str> {
     Some(match disposition {
         D::Available => return None,

@@ -1,0 +1,9 @@
+# Independent producer contexts, clocks, gaps and failure outcomes remain in
+# each typed recording. Host selection admits the two capture sources.
+plot environment-recording-pair-history {
+    cadence: time/every(1s)
+    recordings: data/environment-recording-pair-history
+    history: face/reported-generation-pair-series("Environment recording history")
+    cadence.tick >> recordings.tick
+    recordings.observations >> history.observations
+}

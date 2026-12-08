@@ -11,9 +11,50 @@ pub const REPORTED_GENERATION_PROJECT_CALL: &str = "conduit.host/reported-genera
 pub const REPORTED_GENERATION_CUSTODY_CALL: &str =
     "conduit.host/reported-generation-transfer-custody@1";
 
+pub const REPORTED_GENERATION_PAIR_FACE_BASE: &str =
+    conduit_semantic_catalog::REPORTED_GENERATION_PAIR_FACE_KIND;
+pub const REPORTED_GENERATION_PAIR_FACE_DRIVER: &str = "std/reported-generation-pair-face@1";
+pub const REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION: &str =
+    "std/reported-generation-pair-series@1";
+pub const REPORTED_GENERATION_PAIR_PROJECT_CALL: &str =
+    "conduit.host/reported-generation-pair-project@1";
+pub const REPORTED_GENERATION_PAIR_CUSTODY_CALL: &str =
+    "conduit.host/reported-generation-pair-transfer-custody@1";
+
 pub fn reported_generation_face_offer() -> Result<CapabilityOffer, String> {
-    let kind = conduit_semantic_catalog::reported_generation_face_kind()?;
-    let maximum = conduit_semantic_catalog::reported_generation_maximum_bytes()?;
+    face_offer(
+        conduit_semantic_catalog::reported_generation_face_kind()?,
+        REPORTED_GENERATION_FACE_IMPLEMENTATION,
+        "std/reported-generation-face-hosted@1",
+        [
+            REPORTED_GENERATION_PROJECT_CALL,
+            REPORTED_GENERATION_CUSTODY_CALL,
+        ],
+        conduit_semantic_catalog::reported_generation_face_workspace_bytes()?,
+    )
+}
+
+pub fn reported_generation_pair_face_offer() -> Result<CapabilityOffer, String> {
+    face_offer(
+        conduit_semantic_catalog::reported_generation_pair_face_kind()?,
+        REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION,
+        "std/reported-generation-pair-face-hosted@1",
+        [
+            REPORTED_GENERATION_PAIR_PROJECT_CALL,
+            REPORTED_GENERATION_PAIR_CUSTODY_CALL,
+        ],
+        conduit_semantic_catalog::reported_generation_pair_face_workspace_bytes()?,
+    )
+}
+
+fn face_offer(
+    kind: conduit_core::Kind,
+    implementation: &str,
+    profile: &str,
+    operations: [&'static str; 2],
+    workspace: u32,
+) -> Result<CapabilityOffer, String> {
+    let maximum = kind.limits.max_queue_bytes;
     let operation = |contract: &'static str| HostCallRequirement {
         contract_id: contract.into(),
         target_kind: Some(kind.kind_id.clone()),
@@ -21,12 +62,9 @@ pub fn reported_generation_face_offer() -> Result<CapabilityOffer, String> {
         maximum_input_bytes: maximum,
         maximum_output_bytes: 0,
     };
-    let calls = vec![
-        operation(REPORTED_GENERATION_PROJECT_CALL),
-        operation(REPORTED_GENERATION_CUSTODY_CALL),
-    ];
+    let calls = operations.into_iter().map(operation).collect();
     let digest = semantic_digest(
-        REPORTED_GENERATION_FACE_IMPLEMENTATION,
+        implementation,
         concat!(
             include_str!("reported_generation_face.rs"),
             include_str!("../../src/installed_std/reported_generation_factory.rs"),
@@ -52,6 +90,7 @@ pub fn reported_generation_face_offer() -> Result<CapabilityOffer, String> {
             include_str!("../../../../mechanisms/devices/dht11/src/recording_backing.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/wire.rs"),
+            include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/pair.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/schema.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/backing.rs"),
             include_str!("../../../../mechanisms/devices/dht11/build.rs"),
@@ -72,17 +111,14 @@ pub fn reported_generation_face_offer() -> Result<CapabilityOffer, String> {
     Ok(BackOfferBuilder::new(
         kind,
         Back {
-            capability_id: REPORTED_GENERATION_FACE_IMPLEMENTATION.into(),
-            implementation_id: REPORTED_GENERATION_FACE_IMPLEMENTATION.into(),
-            execution_profile_id: "std/reported-generation-face-hosted@1".into(),
+            capability_id: implementation.into(),
+            implementation_id: implementation.into(),
+            execution_profile_id: profile.into(),
             artifact_id: artifact.into(),
             host_calls: calls,
             resource_requirements: vec![
                 resource_requirement(FACE_RESOURCE_CLASS, 1),
-                resource_requirement(
-                    RUNTIME_MEMORY_RESOURCE_CLASS,
-                    conduit_semantic_catalog::reported_generation_face_workspace_bytes()?,
-                ),
+                resource_requirement(RUNTIME_MEMORY_RESOURCE_CLASS, workspace),
             ],
             authority_requirements: vec![],
         },

@@ -48,6 +48,14 @@ deterministic_not_applicable = "selected IMAGE and independently admitted immuta
 browser_safe_not_applicable = "the Source requires an installed Host with an explicitly selected original recording; the browser consumes the resulting Owner Face through its separately admitted Mask route"
 
 [[plots]]
+slug = "environment-recording-pair-history"
+title = "Environment Recording Pair History"
+entry = "environment-recording-pair-history"
+workspace_catalog = false
+deterministic = { package = "conduit-semantic-catalog", test = "environment_recording_history", case = "paired_history_plot_requires_an_exact_two_recording_cord" }
+browser_safe_not_applicable = "The Source needs separately authorized original recordings on an installed Host."
+
+[[plots]]
 slug = "ambient-wallpaper"
 title = "Wallpaper Observation"
 entry = "ambient-wallpaper"

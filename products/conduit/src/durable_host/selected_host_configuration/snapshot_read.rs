@@ -30,6 +30,15 @@ impl<'directory> ReadBinding<'directory> {
         directory: &'directory SnapshotDirectory,
         reference: BoundedResourceRef,
     ) -> Result<Self, String> {
+        Self::authorize_named(config, directory, reference, "environment-recording")
+    }
+
+    pub(super) fn authorize_named(
+        config: &StdHostConfig,
+        directory: &'directory SnapshotDirectory,
+        reference: BoundedResourceRef,
+        selection: &str,
+    ) -> Result<Self, String> {
         if reference.access_class.as_str() != SNAPSHOT_ACCESS_CLASS {
             return Err("captured read exceeds the reviewed reference profile".into());
         }
@@ -38,7 +47,7 @@ impl<'directory> ReadBinding<'directory> {
         let kind = kind_id("resource/snapshot-read");
         let capability: CapabilityId = READ_OPERATION.into();
         let grant = AuthorityGrant {
-            grant_id: format!("{}/environment-recording-read", boot.as_str()).into(),
+            grant_id: format!("{}/{selection}-read", boot.as_str()).into(),
             contract_id: AUTHORITY_CONTRACT.into(),
             host_call_contract_id: READ_OPERATION.into(),
             subject_kind: kind.clone(),
@@ -60,7 +69,7 @@ impl<'directory> ReadBinding<'directory> {
             version: reference.lifetime.version,
             content_profile: reference.content_profile.clone(),
             access_class: SNAPSHOT_ACCESS_CLASS.into(),
-            handle: format!("{}/environment-recording-file", boot.as_str()).into(),
+            handle: format!("{}/{selection}-file", boot.as_str()).into(),
             authority_contract: grant.contract_id.clone(),
             authority_grant: grant.grant_id.clone(),
             maximum_bytes: MAXIMUM_SNAPSHOT_BYTES as u64,
@@ -70,7 +79,7 @@ impl<'directory> ReadBinding<'directory> {
         // This descriptor is a current-Boot read lease over actual held bytes.
         // Opening a directory establishes no durable storage Back or recovery.
         let residence = ResourceBinding {
-            pool_id: format!("{}/environment-recording-read", boot.as_str()).into(),
+            pool_id: format!("{}/{selection}-read", boot.as_str()).into(),
             class_id: SNAPSHOT_ACCESS_CLASS.into(),
             units: 1,
             compute: None,

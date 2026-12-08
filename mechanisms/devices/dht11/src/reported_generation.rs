@@ -2,6 +2,7 @@
 //! The original sealed JSON is preserved byte-for-byte. Earlier accepted chunks
 //! affect recovery/outside counts and the first boundary only, never retention.
 mod backing;
+pub mod pair;
 mod schema;
 mod wire;
 use crate::{recording::*, ObservationContract};

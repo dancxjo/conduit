@@ -244,3 +244,60 @@ fn data_sixteen_projection_retains_its_exact_fact_order_and_separate_bound() {
         ]
     );
 }
+
+#[test]
+fn two_producers_project_four_channels_without_sharing_clock_or_identity() {
+    let temperature = conduit_core::Quantity::new(20, conduit_core::Unit::Celsius);
+    let humidity = conduit_core::Quantity::new(50, conduit_core::Unit::Percent);
+    let temperature_rows = samples(&temperature);
+    let humidity_rows = samples(&humidity);
+    let mut later_temperature = temperature_rows.clone();
+    let mut later_humidity = humidity_rows.clone();
+    for row in later_temperature.iter_mut().chain(&mut later_humidity) {
+        row.sampled_at_boot_ms += 500;
+    }
+    let first = [
+        (
+            channel("source/a/t", "series/a/t"),
+            temperature_rows.as_slice(),
+        ),
+        (
+            channel("source/a/h", "series/a/h"),
+            humidity_rows.as_slice(),
+        ),
+    ];
+    let other = |source, series| ReportedQuantityChannel {
+        producer: ["host/b", "boot/b", "plan/b", "play/b"],
+        ..channel(source, series)
+    };
+    let second = [
+        (
+            other("source/b/t", "series/b/t"),
+            later_temperature.as_slice(),
+        ),
+        (other("source/b/h", "series/b/h"), later_humidity.as_slice()),
+    ];
+    let project = |producers| {
+        project_independent_reported_quantity_histories(basis(), producers, "Reported history")
+    };
+    let face = face(project([first, second]).unwrap());
+    for (name, host, first_time, quantity) in [
+        ("series/a/t", "reported/host", 0, temperature),
+        ("series/a/h", "reported/host", 0, humidity),
+        ("series/b/t", "host/b", 500, temperature),
+        ("series/b/h", "host/b", 500, humidity),
+    ] {
+        let series = PreparedQuantitySeries::prepare(&face, name, 64).unwrap();
+        assert_eq!(series.producer()[0], host);
+        assert_eq!(series.samples().len(), 64);
+        assert_eq!(series.samples()[0].sequence, 1);
+        assert_eq!(series.samples()[0].boot_ms, first_time);
+        assert_eq!(series.samples()[0].value, Some(quantity));
+        assert_eq!(series.samples()[1].unavailable_reason, Some("checksum"));
+    }
+    assert!(project([first, first]).is_err());
+    assert!(project([first, [first[0], second[1]]]).is_err());
+    let mut collision = second;
+    collision[0].0.source_identity = first[0].0.source_identity;
+    assert!(project([first, collision]).is_err());
+}
