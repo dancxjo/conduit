@@ -1,12 +1,23 @@
 //! Run an unrelated text Plot while the speech Play owns a pending Host Call.
 use conduit_core::{port_id, BaseImplementationId, ConnectionTrack, PortDirection};
-use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
 use conduit_planner::{
     default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
     ForeBoundaryKey, PlanningOptions,
 };
-use conduit_std_host::StdHost;
+use conduit_std_host::{
+    ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter, StdHost, ThreadTimer,
+};
 use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Output(Vec<ExternalForeDelivery>);
+
+impl ExternalForeOutputAdapter for Output {
+    fn deliver(&mut self, value: ExternalForeDelivery) -> Result<(), String> {
+        self.0.push(value);
+        Ok(())
+    }
+}
 
 pub(in crate::commands::pete_std_cognition) fn run(
     host: &mut StdHost,
@@ -72,40 +83,29 @@ pub(in crate::commands::pete_std_cognition) fn run(
     let [fragment] = plan.fragments.as_slice() else {
         panic!("expected one independently admitted text fragment");
     };
-    let mut play = host.prepare_remote_fragment(fragment).unwrap();
-    assert_ne!(play.identity().active_play_id.as_str(), speech_play);
-    let track = ConnectionTrack::Payload;
-    assert_eq!(
-        play.admit_external_fore("text", track, 0, b"independent plot")
-            .unwrap(),
-        RemoteIngressOutcome::Accepted { sequence: 0 },
-    );
-    let mut observed = None;
-    for _ in 0..64 {
-        if let Some(request) = play.next_host_request() {
-            assert!(play.complete_portable_host_call(request).unwrap());
-        }
-        let status = play.step().unwrap();
-        if let Some(value) = play.take_external_fore("upper", track).unwrap() {
-            assert!(observed.replace(value).is_none());
-        }
-        if observed.is_some() && matches!(status, SchedulerStatus::Idle | SchedulerStatus::Drained)
-        {
-            break;
-        }
-    }
-    assert_eq!(observed.unwrap().bytes, b"INDEPENDENT PLOT");
-    assert!(matches!(
-        play.step().unwrap(),
-        SchedulerStatus::Idle | SchedulerStatus::Drained
-    ));
-    play.cancel().unwrap();
-    assert_eq!(play.step().unwrap(), SchedulerStatus::Cancelled);
+    let mut observed = Output::default();
+    let report = host
+        .run_external_plot_to(
+            fragment.clone(),
+            &[ExternalForeInput {
+                front_port_id: port_id("text"),
+                track: ConnectionTrack::Payload,
+                bytes: b"independent plot".to_vec(),
+            }],
+            &mut observed,
+            &mut Vec::new(),
+            &mut ThreadTimer,
+        )
+        .unwrap();
+    assert!(report.speech_recognition.is_empty());
+    let kernel = report.kernel.unwrap();
+    assert_ne!(kernel.active_play_id.as_str(), speech_play);
+    assert_eq!(observed.0.len(), 1);
+    assert_eq!(observed.0[0].bytes, b"INDEPENDENT PLOT");
     println!(
         "Plan {} Play {} completed its text result while speech Play {} awaited {pending_call}",
         fragment.plan_id.as_str(),
-        play.identity().active_play_id.as_str(),
+        kernel.active_play_id.as_str(),
         speech_play,
     );
-    host.release_remote_fragment(play).unwrap();
 }

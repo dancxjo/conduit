@@ -106,3 +106,34 @@ impl crate::StdHost {
         play.poll_whisper_window(self.speech_recognition.as_mut())
     }
 }
+
+/// A one-shot Play publishes only the receipts collected during its own run.
+/// Preserve any preexisting adapter receipt for its original caller.
+pub(crate) struct WhisperRunReceiptScope<'a> {
+    adapter: &'a mut super::WhisperSpeechAdapter,
+    prior: Option<super::WhisperRecognitionReceipt>,
+}
+
+impl super::WhisperSpeechAdapter {
+    pub(crate) fn scope_run_receipt(&mut self) -> WhisperRunReceiptScope<'_> {
+        let prior = self.take_receipt();
+        WhisperRunReceiptScope {
+            adapter: self,
+            prior,
+        }
+    }
+}
+
+impl WhisperRunReceiptScope<'_> {
+    pub(crate) fn adapter(&mut self) -> &mut super::WhisperSpeechAdapter {
+        self.adapter
+    }
+}
+
+impl Drop for WhisperRunReceiptScope<'_> {
+    fn drop(&mut self) {
+        // Any unpublished receipt from this scope cannot be attributed by a
+        // later run, including when this Play returned early with an error.
+        self.adapter.last_receipt = self.prior.take();
+    }
+}
