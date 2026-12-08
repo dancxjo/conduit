@@ -149,6 +149,9 @@ pub(crate) fn reopen_committed_recording_pair(
     let host = selection(&checked, &image)
         .initialize_image(
             current,
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
             #[cfg(all(target_os = "linux", feature = "native-display"))]
             None,
         )
