@@ -87,14 +87,12 @@ pub(super) fn execute(
     assert_eq!(*episodes[1].episode(), 2);
     if verified_turns.is_empty() {
         assert_eq!(*episodes[1].recalled().get()[0].episode(), 1);
-        assert!(
-            episodes[1]
-                .response()
-                .unwrap()
-                .content()
-                .to_ascii_lowercase()
-                .contains("copper kite")
-        );
+        assert!(episodes[1]
+            .response()
+            .unwrap()
+            .content()
+            .to_ascii_lowercase()
+            .contains("copper kite"));
     } else {
         assert_eq!(verified_turns.len(), 2);
         for (episode, (content, sign)) in episodes[1..].iter().zip(verified_turns) {
@@ -180,11 +178,24 @@ fn settle(
     play: &mut AdmittedRemoteFragment,
     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
 ) -> SchedulerStatus {
+    settle_with_whisper_dispatch(host, play, episodes).0
+}
+
+fn settle_with_whisper_dispatch(
+    host: &mut StdHost,
+    play: &mut AdmittedRemoteFragment,
+    episodes: &mut Vec<conduit_chat::EpisodeRecord>,
+) -> (SchedulerStatus, bool) {
+    let mut whisper_dispatched = false;
     for _ in 0..12_000 {
         let mut transferred = false;
         if let Some(request) = play.next_host_request() {
-            let handled = play.complete_portable_host_call(request).unwrap()
-                || host.begin_fixture_committed_clip_call(play, request).unwrap()
+            let began_whisper = host
+                .begin_fixture_committed_clip_call(play, request)
+                .unwrap();
+            whisper_dispatched |= began_whisper;
+            let handled = began_whisper
+                || play.complete_portable_host_call(request).unwrap()
                 || play.complete_fixture_audio_host_call(request).unwrap()
                 || host
                     .complete_remote_voice_host_call(play, request, || false)
@@ -212,7 +223,7 @@ fn settle(
         }
         let status = play.step().unwrap();
         if !transferred && !matches!(status, SchedulerStatus::Progress { .. }) {
-            return status;
+            return (status, whisper_dispatched);
         }
     }
     panic!("Pete fixture exceeded its bounded step count");
@@ -230,30 +241,50 @@ pub(super) fn execute_whisper_clips(
     let track = ConnectionTrack::Payload;
     let value = conduit_chat::encode_body_conversation_context(&context).unwrap();
     assert_eq!(
-        play.admit_external_fore("context", track, 0, &value).unwrap(),
+        play.admit_external_fore("context", track, 0, &value)
+            .unwrap(),
         RemoteIngressOutcome::Accepted { sequence: 0 }
     );
     let clips = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
     let mut episodes = Vec::with_capacity(2);
+    let clips = [("addressed-c.pcm", 320), ("addressed-d.pcm", 32_000)]
+        .map(|(name, frame)| recorded_clip(&std::fs::read(clips.join(name)).unwrap(), frame));
+    assert_eq!(
+        play.admit_external_fore("clips", track, 0, &clips[0])
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    let (status, dispatched) = settle_with_whisper_dispatch(host, &mut play, &mut episodes);
+    assert_ne!(status, SchedulerStatus::Drained);
+    assert!(dispatched && episodes.is_empty());
+    assert_eq!(
+        play.admit_external_fore("clips", track, 1, &clips[1])
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 1 }
+    );
+    assert_eq!(
+        play.admit_external_fore("clips", track, 2, &clips[1])
+            .unwrap(),
+        RemoteIngressOutcome::Full { sequence: 2 }
+    );
+    println!("Clip 1 admitted while clip 0 recognition was pending; clip 2 refused at the one-item boundary");
+
     let mut prior_frames = 0;
-    for (sequence, (name, start, expected_sign)) in [
-        ("addressed-c.pcm", 320, "4aa191eaecdff519cb00c719f394ba572f508a0ac0dcf7a24fca107e4ebc5207"),
-        ("addressed-d.pcm", 32_000, "a342446d1c39fe388b2026411c3f781898f69e523fb737123185316cc4bdabdf"),
+    for (sequence, expected_sign) in [
+        "4aa191eaecdff519cb00c719f394ba572f508a0ac0dcf7a24fca107e4ebc5207",
+        "a342446d1c39fe388b2026411c3f781898f69e523fb737123185316cc4bdabdf",
     ]
     .into_iter()
     .enumerate()
     {
-        let pcm = std::fs::read(clips.join(name)).unwrap();
-        let clip = recorded_clip(&pcm, start);
-        assert_eq!(
-            play.admit_external_fore("clips", track, sequence as u64, &clip).unwrap(),
-            RemoteIngressOutcome::Accepted { sequence: sequence as u64 }
-        );
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             assert!(Instant::now() < deadline, "speech turn timed out");
             host.poll_fixture_committed_clip_call(&mut play).unwrap();
-            assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+            assert_ne!(
+                settle(host, &mut play, &mut episodes),
+                SchedulerStatus::Drained
+            );
             let (_, report) = play.playback_reports().next().unwrap();
             if episodes.len() > sequence && report.metrics.frames_committed > prior_frames {
                 assert_eq!(episodes[sequence].observation().identity(), expected_sign);
@@ -268,7 +299,10 @@ pub(super) fn execute_whisper_clips(
     for port in ["context", "clips"] {
         play.close_external_fore(port, track).unwrap();
     }
-    assert_eq!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+    assert_eq!(
+        settle(host, &mut play, &mut episodes),
+        SchedulerStatus::Drained
+    );
     assert_eq!(episodes.len(), 2);
     let (_, report) = play.playback_reports().next().unwrap();
     assert_eq!(report.metrics.underruns, 0);
