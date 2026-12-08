@@ -22,8 +22,12 @@ pub(super) fn run(
             .find(|part| part.host_id == host.advertisement().host_id)
             .unwrap()
     };
-    let mut source = compute.prepare_remote_fragment(fragment_for(compute)).unwrap();
-    let mut sink = speaker.prepare_remote_fragment(fragment_for(speaker)).unwrap();
+    let mut source = compute
+        .prepare_remote_fragment(fragment_for(compute))
+        .unwrap();
+    let mut sink = speaker
+        .prepare_remote_fragment(fragment_for(speaker))
+        .unwrap();
     assert_ne!(source.identity().host_id, sink.identity().host_id);
     assert_eq!(source.sessions().len(), 1);
     assert_eq!(sink.sessions().len(), 1);
@@ -39,7 +43,9 @@ pub(super) fn run(
     let context = context(authoring).unwrap();
     let encoded = conduit_chat::encode_body_conversation_context(&context).unwrap();
     assert_eq!(
-        source.admit_external_fore("context", track, 0, &encoded).unwrap(),
+        source
+            .admit_external_fore("context", track, 0, &encoded)
+            .unwrap(),
         RemoteIngressOutcome::Accepted { sequence: 0 }
     );
     let mut episodes = Vec::with_capacity(2);
@@ -59,7 +65,10 @@ pub(super) fn run(
             assert!(Instant::now() < deadline, "split PCM input timed out");
             let (status, _, _, _) = pump(&mut source, &mut sink);
             assert_ne!(status, SchedulerStatus::Drained);
-            match source.admit_external_fore("pcm", track, sequence, &frame).unwrap() {
+            match source
+                .admit_external_fore("pcm", track, sequence, &frame)
+                .unwrap()
+            {
                 RemoteIngressOutcome::Accepted { sequence: actual } if actual == sequence => break,
                 RemoteIngressOutcome::Full { sequence: actual } if actual == sequence => {
                     std::thread::sleep(Duration::from_millis(1));
@@ -71,7 +80,17 @@ pub(super) fn run(
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
         let (_, _, count, sent) = pump(&mut source, &mut sink);
-        if count == 2 && sent > 0 && sink.playback_reports().next().unwrap().1.metrics.frames_committed > 0 {
+        if count == 2
+            && sent > 0
+            && sink
+                .playback_reports()
+                .next()
+                .unwrap()
+                .1
+                .metrics
+                .frames_committed
+                > 0
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -87,7 +106,10 @@ pub(super) fn run(
             sink.close_ingress(ingress).unwrap();
             closed = true;
         }
-        if closed && source_status == SchedulerStatus::Drained && sink_status == SchedulerStatus::Drained {
+        if closed
+            && source_status == SchedulerStatus::Drained
+            && sink_status == SchedulerStatus::Drained
+        {
             break;
         }
     }
@@ -136,7 +158,10 @@ fn return_audio(
     };
     assert_eq!(value.sequence, expected_sequence);
     assert!(value.bytes.len() <= conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize);
-    match sink.admit_ingress(ingress, value.sequence, &value.bytes).unwrap() {
+    match sink
+        .admit_ingress(ingress, value.sequence, &value.bytes)
+        .unwrap()
+    {
         RemoteIngressOutcome::Accepted { sequence } if sequence == value.sequence => {
             source.accept_egress(&value).unwrap();
             source.deliver_egress(&value).unwrap();
