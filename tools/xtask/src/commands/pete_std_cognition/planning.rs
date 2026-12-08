@@ -396,9 +396,21 @@ fn plan_with_mode(
 
 #[cfg(test)]
 fn checked_spoken_history(seed: &[u8]) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+    checked_spoken_plot(seed, false)
+}
+
+#[cfg(test)]
+fn checked_spoken_plot(
+    seed: &[u8],
+    reply_events: bool,
+) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
     let source = [
         include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit"),
-        include_str!("../../../../../plots/pete-cognition-cadenced/spoken-history.conduit"),
+        if reply_events {
+            include_str!("../../../../../plots/pete-cognition-cadenced/spoken-reply-events.conduit")
+        } else {
+            include_str!("../../../../../plots/pete-cognition-cadenced/spoken-history.conduit")
+        },
     ]
     .join("\n");
     authoring_source(Some(seed), true, true, Some(&source))
@@ -472,7 +484,7 @@ fn exercise_spoken_pete(execute: bool) {
     let seed =
         conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
             .unwrap();
-    let plot = checked_spoken_history(&seed).unwrap();
+    let plot = checked_spoken_plot(&seed, execute).unwrap();
     let model = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:latest").unwrap();
     assert_eq!(
         model.model_content_identity,
@@ -523,7 +535,14 @@ fn exercise_spoken_pete(execute: bool) {
     )
     .unwrap();
     host.attach_selected_playback(speaker.clone()).unwrap();
-    let ryan = RyanBodyProvider::prepare_local(
+    let prepare_ryan = RyanBodyProvider::prepare_local;
+    #[cfg(feature = "pete-playback-fixture")]
+    let prepare_ryan = if execute {
+        RyanBodyProvider::prepare_local_reply_events_fixture
+    } else {
+        prepare_ryan
+    };
+    let ryan = prepare_ryan(
         host.advertisement(),
         std::env::var_os("CONDUIT_RYAN_PROOF_WORKER")
             .unwrap()
@@ -555,7 +574,11 @@ fn exercise_spoken_pete(execute: bool) {
     )
     .unwrap();
     for implementation in [
-        conduit_std_offers::RYAN_STREAM_IMPLEMENTATION,
+        if execute {
+            conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+        } else {
+            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+        },
         conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
     ] {
         let gear = plan
