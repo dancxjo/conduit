@@ -104,6 +104,24 @@ impl PreparedRyanStream {
         }
     }
 
+    /// Accept a bounded reply event or an acknowledgement continuation.
+    pub fn next_encoded_reply_event(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<&[u8]>, RyanStreamFailure> {
+        if input == [0] && self.pending.is_some() {
+            return self.next(input, cancelled);
+        }
+        match conduit_tongues::CommittedReplySpeech::decode(input) {
+            Ok(event) => self.next_reply_event(event, cancelled),
+            Err(_) => {
+                let _ = self.worker.unload();
+                Err(RyanStreamFailure::InvalidInput)
+            }
+        }
+    }
+
     fn advance_reply(
         &mut self,
         event: conduit_tongues::CommittedReplySpeech,
