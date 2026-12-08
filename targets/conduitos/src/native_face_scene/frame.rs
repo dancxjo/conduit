@@ -8,7 +8,14 @@ impl NativeFaceScene {
     }
 
     pub fn frame(&self) -> Result<FaceFrame<'_>, FaceSceneError> {
-        self.frame_at_page(self.page)
+        if self.input.shelf_open {
+            return self.shelf_frame();
+        }
+        let mut frame = self.frame_at_page(self.page)?;
+        if self.shelf_available() && self.page_drag_offset() == 0 {
+            self.append_shelf_handle(&mut frame.scene)?;
+        }
+        Ok(frame)
     }
 
     /// Render one existing reading page without changing selection or input.

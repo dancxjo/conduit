@@ -27,6 +27,7 @@ pub(super) struct InputState {
     action: Option<usize>,
     values: Vec<Option<Vec<u8>>>,
     pub(super) submitted: bool,
+    pub(super) shelf_open: bool,
     pub(super) pointer: Option<super::pointer_gesture::PendingGesture>,
 }
 
@@ -116,6 +117,9 @@ impl NativeFaceScene {
             self.cancel_pointer_gesture();
             return Ok(FaceSceneInput::Changed);
         }
+        if self.shelf_hit(x, y).is_some() || self.input.shelf_open {
+            return Ok(self.activate_shelf(x, y));
+        }
         if let Some(changed) = self.pointer_page(x, y)? {
             return Ok(if changed {
                 FaceSceneInput::Changed
@@ -199,6 +203,13 @@ impl NativeFaceScene {
             return Err(FaceSceneError::UnsupportedInput);
         }
         self.check_show(show)?;
+        if self.input.shelf_open {
+            if event.transition() == KeyTransition::Pressed && event.usage() == 41 {
+                self.input.shelf_open = false;
+                return Ok(FaceSceneInput::Changed);
+            }
+            return Ok(FaceSceneInput::Unchanged);
+        }
         if let Some(result) = self.graph_key(event)? {
             return Ok(result);
         }

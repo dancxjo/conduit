@@ -467,6 +467,7 @@ impl NativeFaceScene {
             reading_motion: reading_presentation::ReadingMotion::default(),
             interaction_admitted,
             local_input_available: true,
+            touch_shelf_enabled: false,
             local_creche_preferences: false,
             local_notice: None,
         })
