@@ -48,7 +48,7 @@ impl Worker {
         // The bounded process-group profile is Unix-specific. Other hosted
         // profiles keep their existing publication-only cancellation behavior.
         let transport = if cfg!(unix) {
-            Some(generation_transport::Transport::prepare()?)
+            Some(generation_transport::Transport::prepare(&owner.endpoint)?)
         } else {
             None
         };

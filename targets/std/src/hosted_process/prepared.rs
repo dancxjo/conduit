@@ -100,6 +100,15 @@ impl PreparedProcess {
         prepared.diagnostic = Some(String::with_capacity(super::layout::DIAGNOSTIC_BYTES));
         Ok(prepared)
     }
+    pub(crate) fn stdout(&self) -> &CapturedOutput {
+        &self.out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
     pub(crate) fn reserved_backing_bytes(&self) -> usize {
         self.reserved_backing_bytes
     }
@@ -110,7 +119,7 @@ impl PreparedProcess {
     ) -> Result<Self, ProcessError> {
         Self::prepare_with_output_bound(request, maximum_input_bytes, 131_116)
     }
-    pub(super) fn prepare_with_output_bound(
+    pub(crate) fn prepare_with_output_bound(
         request: &ProcessRequest<'_>,
         maximum_input_bytes: usize,
         maximum_stdout_bytes: usize,

@@ -6,10 +6,10 @@ mod unix {
     #[test]
     fn cancelled_before_dispatch_never_contacts_provider() {
         let server = Server::start([]);
-        let transport = Transport::prepare().unwrap();
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
         transport.cancellation.cancel();
         assert_eq!(
-            transport.generate(&server.endpoint, b"{}"),
+            transport.generate(b"{}"),
             Err(LocalModelAdapterTerminal::Cancelled)
         );
         assert!(server.requests.try_recv().is_err());
@@ -18,10 +18,9 @@ mod unix {
     #[test]
     fn stalled_response_cancellation_reaps_before_return_and_discards_bytes() {
         let server = Server::start([Response::Hold(LATE)]);
-        let transport = Transport::prepare().unwrap();
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
         let cancellation = transport.cancellation();
-        let endpoint = server.endpoint.clone();
-        let worker = thread::spawn(move || transport.generate(&endpoint, b"{}"));
+        let worker = thread::spawn(move || transport.generate(b"{}").map(<[u8]>::to_vec));
         server.request();
         let started = Instant::now();
         cancellation.cancel();
@@ -40,32 +39,28 @@ mod unix {
     #[test]
     fn timeout_loss_and_success_have_distinct_transport_dispositions() {
         let server = Server::start([Response::Hold(LATE), Response::Lost, Response::Json(FRESH)]);
-        let mut transport = Transport::prepare().unwrap();
-        transport.timeout = Duration::from_millis(40);
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
+        transport.process.set_timeout(Duration::from_millis(40));
         assert_eq!(
-            transport.generate(&server.endpoint, b"{}"),
+            transport.generate(b"{}"),
             Err(LocalModelAdapterTerminal::TimedOut)
         );
-        transport.timeout = Duration::from_secs(2);
+        transport.process.set_timeout(Duration::from_secs(2));
         assert_eq!(
-            transport.generate(&server.endpoint, b"{}"),
+            transport.generate(b"{}"),
             Err(LocalModelAdapterTerminal::ProviderLost)
         );
-        assert_eq!(
-            transport.generate(&server.endpoint, b"{}"),
-            Ok(FRESH.as_bytes().to_vec())
-        );
+        assert_eq!(transport.generate(b"{}"), Ok(FRESH.as_bytes()));
     }
 
     #[test]
     fn old_cancellation_token_cannot_abort_a_fresh_transport() {
-        let old = Transport::prepare().unwrap();
+        let server = Server::start([Response::Hold(FRESH)]);
+        let old = Transport::prepare(&server.endpoint).unwrap();
         let old_token = old.cancellation();
         drop(old);
-        let replacement = Transport::prepare().unwrap();
-        let server = Server::start([Response::Hold(FRESH)]);
-        let endpoint = server.endpoint.clone();
-        let running = thread::spawn(move || replacement.generate(&endpoint, b"{}"));
+        let mut replacement = Transport::prepare(&server.endpoint).unwrap();
+        let running = thread::spawn(move || replacement.generate(b"{}").map(<[u8]>::to_vec));
         server.request();
         old_token.cancel();
         server.send_late();
@@ -75,8 +70,8 @@ mod unix {
     #[test]
     fn oversized_response_is_not_parsed_as_a_retained_success_prefix() {
         let server = Server::start([Response::Bytes(vec![b'x'; MAXIMUM_RESPONSE_BYTES + 1])]);
-        let transport = Transport::prepare().unwrap();
-        let result = transport.generate(&server.endpoint, b"{}");
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
+        let result = transport.generate(b"{}");
         assert!(
             matches!(
                 result,
@@ -96,9 +91,9 @@ mod unix {
         .unwrap();
         assert!(response.len() > 131_116);
         let server = Server::start([Response::Bytes(response.clone())]);
-        let transport = Transport::prepare().unwrap();
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
         assert_eq!(MAXIMUM_RESPONSE_BYTES, 16 * 1024 * 1024);
-        let retained = transport.generate(&server.endpoint, b"{}").unwrap();
+        let retained = transport.generate(b"{}").unwrap();
         assert!(
             retained == response,
             "valid model wire metadata was changed or truncated"
@@ -106,8 +101,24 @@ mod unix {
     }
 
     #[test]
+    fn success_and_loss_reuse_the_same_prepared_wire_storage() {
+        let server = Server::start([Response::Json(FRESH), Response::Lost, Response::Json(FRESH)]);
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
+        let address = transport.process.stdout().retained.as_ptr();
+        let capacity = transport.process.stdout().retained.capacity();
+        assert_eq!(capacity, MAXIMUM_RESPONSE_BYTES);
+        assert_eq!(transport.generate(b"{}"), Ok(FRESH.as_bytes()));
+        assert_eq!(
+            transport.generate(b"{}"),
+            Err(LocalModelAdapterTerminal::ProviderLost)
+        );
+        assert_eq!(transport.generate(b"{}"), Ok(FRESH.as_bytes()));
+        assert_eq!(transport.process.stdout().retained.as_ptr(), address);
+        assert_eq!(transport.process.stdout().retained.capacity(), capacity);
+    }
+
+    #[test]
     fn buffered_cleanup_overflow_cannot_rewrite_an_established_terminal() {
-        use crate::hosted_process::CapturedOutput;
         use std::os::unix::process::ExitStatusExt;
         for (terminal, expected, bound_retired) in [
             (
@@ -141,18 +152,10 @@ mod unix {
                 false,
             ),
         ] {
-            let report = ProcessReport {
-                terminal,
-                stdout: CapturedOutput {
-                    retained: Vec::new(),
-                    observed_bytes: MAXIMUM_RESPONSE_BYTES as u64 + 1,
-                },
-                stderr: CapturedOutput::default(),
-                elapsed_millis: 1,
-                launched: true,
-                stdout_bound_retired: bound_retired,
-            };
-            assert_eq!(finish(report), Err(expected));
+            assert_eq!(
+                finish(terminal, bound_retired, MAXIMUM_RESPONSE_BYTES as u64 + 1),
+                Err(expected)
+            );
         }
     }
 }

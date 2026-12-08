@@ -84,7 +84,7 @@ impl FiniteWorkBudget {
 }
 impl OllamaLocalModelAdapter {
     pub(super) fn generate_with_budget(
-        &self,
+        &mut self,
         input: &str,
         tokens: u64,
         structured: bool,

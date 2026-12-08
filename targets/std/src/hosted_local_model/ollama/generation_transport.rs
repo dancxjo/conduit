@@ -13,15 +13,12 @@
 //! Exceeding the wire ceiling fails instead of parsing a truncated body. The
 //! ordinary process entrance retains its smaller capture policy.
 use super::LocalModelAdapterTerminal;
-use crate::hosted_process::{
-    run_process_with_input_and_output_bounds, ProcessReport, ProcessRequest, ProcessTerminal,
-};
+use crate::hosted_process::{PreparedProcess, ProcessRequest, ProcessTerminal};
 use std::{
     ffi::OsString,
-    path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -53,13 +50,12 @@ impl Cancellation {
 }
 
 pub(super) struct Transport {
-    executable: PathBuf,
+    process: PreparedProcess,
     cancellation: Cancellation,
-    timeout: Duration,
 }
 
 impl Transport {
-    pub(super) fn prepare() -> Result<Self, String> {
+    pub(super) fn prepare(endpoint: &str) -> Result<Self, String> {
         let executable = std::env::var_os("PATH")
             .into_iter()
             .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
@@ -67,22 +63,6 @@ impl Transport {
             .find(|candidate| executable(candidate))
             .and_then(|candidate| candidate.canonicalize().ok())
             .ok_or("prepare generation transport: curl executable is unavailable")?;
-        Ok(Self {
-            executable,
-            cancellation: Cancellation::new(),
-            timeout: REQUEST_TIMEOUT,
-        })
-    }
-
-    pub(super) fn cancellation(&self) -> Cancellation {
-        self.cancellation.clone()
-    }
-
-    pub(super) fn generate(
-        &self,
-        endpoint: &str,
-        body: &[u8],
-    ) -> Result<Vec<u8>, LocalModelAdapterTerminal> {
         let arguments = [
             "--silent".into(),
             "--show-error".into(),
@@ -97,39 +77,60 @@ impl Transport {
         ];
         let environment = [(OsString::from("LC_ALL"), OsString::from("C"))];
         let request = ProcessRequest {
-            program: &self.executable,
+            program: &executable,
             arguments: &arguments,
             environment: &environment,
-            stdin: body,
+            // Select a piped stdin. The actual request bytes arrive at capture.
+            stdin: b"{}",
             maximum_stdout_bytes: MAXIMUM_RESPONSE_BYTES,
             maximum_stderr_bytes: MAXIMUM_DIAGNOSTIC_BYTES,
-            timeout: self.timeout,
+            timeout: REQUEST_TIMEOUT,
             require_process_group: true,
         };
-        let report = run_process_with_input_and_output_bounds(
+        let process = PreparedProcess::prepare_with_output_bound(
             &request,
             MAXIMUM_REQUEST_BYTES,
             MAXIMUM_RESPONSE_BYTES,
-            || self.cancellation.requested(),
         )
-        .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?;
-        finish(report)
+        .map_err(|error| format!("prepare generation process: {error:?}"))?;
+        Ok(Self {
+            process,
+            cancellation: Cancellation::new(),
+        })
+    }
+
+    pub(super) fn cancellation(&self) -> Cancellation {
+        self.cancellation.clone()
+    }
+
+    pub(super) fn generate(&mut self, body: &[u8]) -> Result<&[u8], LocalModelAdapterTerminal> {
+        let (terminal, bound_retired) = self
+            .process
+            .capture(body, || self.cancellation.requested())
+            .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?;
+        let output = self.process.stdout();
+        finish(terminal, bound_retired, output.observed_bytes)?;
+        Ok(&output.retained)
     }
 }
 
-fn finish(report: ProcessReport) -> Result<Vec<u8>, LocalModelAdapterTerminal> {
-    match report.terminal {
+fn finish(
+    terminal: ProcessTerminal,
+    bound_retired: bool,
+    observed_bytes: u64,
+) -> Result<(), LocalModelAdapterTerminal> {
+    match terminal {
         ProcessTerminal::Cancelled => Err(LocalModelAdapterTerminal::Cancelled),
         ProcessTerminal::TimedOut => Err(LocalModelAdapterTerminal::TimedOut),
         ProcessTerminal::Exited(status) if status.code() == Some(28) => {
             Err(LocalModelAdapterTerminal::TimedOut)
         }
-        _ if report.stdout_bound_retired => Err(LocalModelAdapterTerminal::ResponseBoundExceeded),
+        _ if bound_retired => Err(LocalModelAdapterTerminal::ResponseBoundExceeded),
         ProcessTerminal::Exited(status) if status.success() => {
-            if report.stdout.observed_bytes > MAXIMUM_RESPONSE_BYTES as u64 {
+            if observed_bytes > MAXIMUM_RESPONSE_BYTES as u64 {
                 Err(LocalModelAdapterTerminal::ResponseBoundExceeded)
             } else {
-                Ok(report.stdout.retained)
+                Ok(())
             }
         }
         ProcessTerminal::Exited(_) | ProcessTerminal::ProviderLost(_) => {

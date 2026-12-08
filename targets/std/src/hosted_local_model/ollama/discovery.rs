@@ -143,7 +143,7 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let adapter = OllamaLocalModelAdapter {
+        let mut adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
             model_name: self.model_name,

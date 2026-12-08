@@ -4,7 +4,7 @@ use conduit_face::GenerativePresenterInput;
 
 impl OllamaLocalModelAdapter {
     pub(super) fn generate(
-        &self,
+        &mut self,
         input: &str,
         maximum_tokens: u64,
         structured: bool,
@@ -27,13 +27,14 @@ impl OllamaLocalModelAdapter {
         }
         let body = serde_json::to_vec(&request)
             .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
-        let bytes = match &self.generation_transport {
-            Some(transport) => transport.generate(&self.endpoint, &body)?,
-            None => curl_json(&self.endpoint, "/api/generate", Some(&body))
-                .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?,
-        };
-        let response: GenerateResponse = serde_json::from_slice(&bytes)
-            .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
+        let response: GenerateResponse = match &mut self.generation_transport {
+            Some(transport) => serde_json::from_slice(transport.generate(&body)?),
+            None => serde_json::from_slice(
+                &curl_json(&self.endpoint, "/api/generate", Some(&body))
+                    .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?,
+            ),
+        }
+        .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
         if response.done != Some(true) {
             return Err(LocalModelAdapterTerminal::InvalidStructuredResult);
         }
