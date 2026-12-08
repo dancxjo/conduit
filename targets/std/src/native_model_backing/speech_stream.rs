@@ -117,6 +117,11 @@ impl PreparedRyanStream {
 
     /// A continuation is issued by the speech Back after the previous PCM
     /// block is accepted on its output cord.
+    #[cfg(test)]
+    pub(crate) fn has_pending_pcm(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn next(
         &mut self,
         input: &[u8],

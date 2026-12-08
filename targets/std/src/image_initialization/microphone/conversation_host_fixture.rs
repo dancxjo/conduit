@@ -18,12 +18,27 @@ pub(super) fn audio_host(
     let coverage_file = root.join("coverage.native");
     let silence = "\\000\\000".repeat(320);
     let payload = if let Some(reviewed) = reviewed {
-        let mut pcm = fs::read(&reviewed.pcm).unwrap();
-        assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
-        pcm.resize(pcm.len().next_multiple_of(640), 0);
-        let path = root.join("speech.pcm");
-        fs::write(&path, pcm).unwrap();
-        format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{silence}'; done\n/bin/cat {path:?}\nwhile :; do printf '{silence}'; done")
+        let save_clip = |name, source: &Path| {
+            let mut pcm = fs::read(source).unwrap();
+            assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
+            pcm.resize(pcm.len().next_multiple_of(640), 0);
+            let path = root.join(name);
+            fs::write(&path, pcm).unwrap();
+            path
+        };
+        let path = save_clip("speech.pcm", &reviewed.pcm);
+        let mut payload = format!(
+            "for i in 1 2 3 4 5 6 7 8 9 10; do printf '{silence}'; done\n/bin/cat {path:?}\n"
+        );
+        if let Some(second) = &reviewed.second_pcm {
+            let next = save_clip("speech-second.pcm", second);
+            let trigger = root.join("second-turn");
+            payload.push_str(&format!(
+                "while [ ! -f {trigger:?} ]; do printf '{silence}'; done\n/bin/cat {next:?}\n"
+            ));
+        }
+        payload.push_str(&format!("while :; do printf '{silence}'; done"));
+        payload
     } else {
         let speech = "\\020\\020".repeat(320);
         format!(

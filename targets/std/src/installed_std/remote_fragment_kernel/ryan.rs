@@ -110,6 +110,13 @@ pub(super) fn complete(
 }
 
 impl InstalledRemoteFragment {
+    #[cfg(test)]
+    pub(crate) fn has_pending_ryan_pcm(&self) -> bool {
+        self.ryan
+            .iter()
+            .any(|(_, session)| session.has_pending_pcm())
+    }
+
     pub(crate) fn prepare_ryan_sessions(
         &mut self,
         fragment: &PlanFragment,

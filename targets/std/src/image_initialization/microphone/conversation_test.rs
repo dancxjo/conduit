@@ -17,6 +17,8 @@ use conduit_plot::{
     ProfileCatalog, StartupCatalog,
 };
 use host_fixture::audio_host;
+#[path = "conversation_reply_fixture.rs"]
+mod reply_fixture;
 use std::{collections::BTreeMap, path::PathBuf, sync::atomic::Ordering, time::Instant};
 
 #[test]
@@ -28,6 +30,7 @@ struct ReviewedWhisper {
     executable: PathBuf,
     model: PathBuf,
     pcm: PathBuf,
+    second_pcm: Option<PathBuf>,
 }
 
 #[test]
@@ -40,6 +43,7 @@ fn checked_audio_body_recognizes_reviewed_pete_speech() {
             executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
             model: path("PETE_REAL_WHISPER_MODEL"),
             pcm: clips.join("addressed-c.pcm"),
+            second_pcm: None,
         }),
         "Pete, what did I just ask you?",
     );
@@ -48,6 +52,7 @@ fn checked_audio_body_recognizes_reviewed_pete_speech() {
             executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
             model: path("PETE_REAL_WHISPER_MODEL"),
             pcm: clips.join("addressed-d.pcm"),
+            second_pcm: None,
         }),
         "Pete, tell me your name.",
     );
@@ -74,6 +79,7 @@ fn checked_audio_body_answers_a_whisper_turn_through_ryan() {
             executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
             model: path("PETE_REAL_WHISPER_MODEL"),
             pcm: path("PETE_REAL_WHISPER_CLIPS").join("addressed-d.pcm"),
+            second_pcm: Some(path("PETE_REAL_WHISPER_CLIPS").join("addressed-c.pcm")),
         }),
         "Pete, tell me your name.",
         true,
@@ -134,6 +140,7 @@ fn check_turn_with_image(
         >> request: Text
         >> body-context: $BodyConversationContext
         audio: audio/pcm-frames@1...| >>
+        turns: CommittedClipTurn...| >>
         reply: Text...| >>
     ) {",
             )
@@ -155,6 +162,11 @@ fn check_turn_with_image(
             )
             .replace("voice.audio >> convert.audio", "voice.audio >> audio")
             .replace(
+                "recognize.turns >> speech-text.message",
+                "recognize.turns >> speech-text.message
+    recognize.turns >> turns",
+            )
+            .replace(
                 "reply-text.text >> commit.generated",
                 "reply-text.text >> commit.generated
     reply-text.text >> reply",
@@ -169,7 +181,14 @@ fn check_turn_with_image(
     let hosts = [host.advertisement().clone()];
     let placements = default_expanded_placements(&expanded.expanded, &hosts).unwrap();
     let track = ConnectionTrack::Payload;
-    let mut fore = vec![(PortDirection::Input, "request", 16)];
+    let mut fore = vec![
+        (PortDirection::Input, "request", 16),
+        (
+            PortDirection::Output,
+            "turns",
+            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+        ),
+    ];
     if spoken {
         fore.extend([
             (
@@ -184,12 +203,6 @@ fn check_turn_with_image(
             ),
             (PortDirection::Output, "reply", 4096),
         ]);
-    } else {
-        fore.push((
-            PortDirection::Output,
-            "turns",
-            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
-        ));
     }
     let boundaries = fore
         .into_iter()
@@ -321,10 +334,7 @@ fn check_turn_with_image(
         );
     }
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut audio_frames = 0;
-    let mut audible = false;
-    let mut reply_text = None;
-    let mut output_pcm = Vec::new();
+    let mut replies = reply_fixture::Replies::default();
     let mut dispatched = BTreeMap::new();
     loop {
         if let Err(error) = play.step() {
@@ -385,35 +395,8 @@ fn check_turn_with_image(
             host.poll_fixture_background_generation(&mut play).unwrap();
         }
         if spoken {
-            if let Some(result) = play
-                .runtime_mut()
-                .take_external_fore("reply", track)
-                .unwrap()
-            {
-                assert!(
-                    reply_text.is_none(),
-                    "only one prerecorded user turn was admitted"
-                );
-                let reply = core::str::from_utf8(&result.bytes).unwrap().to_owned();
-                assert!(!reply.trim().is_empty());
-                reply_text = Some(reply);
-            }
-            if let Some(result) = play
-                .runtime_mut()
-                .take_external_fore("audio", track)
-                .unwrap()
-            {
-                let (header, bytes) =
-                    conduit_audio::PcmFrameHeader::decode_frame(&result.bytes).unwrap();
-                assert_eq!(header.start_frame(), audio_frames);
-                assert_eq!(header.sample_rate_hz(), 22050);
-                assert!(!header.discontinuity());
-                audio_frames += u64::from(header.frame_count());
-                audible |= bytes.iter().any(|&byte| byte != 0);
-                output_pcm.extend_from_slice(bytes);
-            }
-            if let Some(reply) = reply_text.as_ref().filter(|_| audible) {
-                println!("ordinary checked speech-to-speech Play emitted {audio_frames} frames from reply {reply:?}");
+            #[cfg(all(feature = "native-model-backing", target_env = "gnu"))]
+            if replies.poll(&mut play, root.path(), expected) {
                 break;
             }
         } else if let Some(result) = play
@@ -430,13 +413,8 @@ fn check_turn_with_image(
             break;
         }
         if Instant::now() >= deadline {
-            if let Some(path) = std::env::var_os("PETE_REPLAY_REPLY_PCM") {
-                std::fs::write(path, &output_pcm).unwrap();
-            }
-            eprintln!(
-                "Observed reply PCM: frames={audio_frames}, bytes={}, nonzero={audible}",
-                output_pcm.len()
-            );
+            replies.save_pcm();
+            eprintln!("Observed reply PCM: {} frames", replies.frames);
             for fragment in &plan.plots[0].plan.fragments {
                 for gear in &fragment.placements {
                     let node = play
@@ -468,9 +446,7 @@ fn check_turn_with_image(
         std::thread::sleep(Duration::from_millis(2));
     }
     if spoken {
-        if let Some(path) = std::env::var_os("PETE_REPLAY_REPLY_PCM") {
-            std::fs::write(path, &output_pcm).unwrap();
-        }
+        replies.save_pcm();
     }
     host.release_remote_fragment(play).unwrap();
     assert_eq!(meter.load(Ordering::Acquire), baseline);
