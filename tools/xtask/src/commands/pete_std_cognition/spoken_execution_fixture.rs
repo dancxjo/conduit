@@ -199,7 +199,8 @@ fn settle_with_whisper_dispatch(
             whisper_dispatched |= began_whisper;
             let handled = began_whisper
                 || play.complete_portable_host_call(request).unwrap()
-                || play.complete_fixture_audio_host_call(request).unwrap()
+                || (play.playback_reports().next().is_some()
+                    && play.complete_fixture_audio_host_call(request).unwrap())
                 || host
                     .complete_remote_voice_host_call(play, request, || false)
                     .unwrap();
