@@ -58,9 +58,9 @@ pub(super) fn run(
             .unwrap(),
         RemoteIngressOutcome::Accepted { sequence: 0 }
     );
-    let mut episodes = Vec::with_capacity(2);
+    let mut episodes = Vec::with_capacity(3);
     let mut returned = 0;
-    let deadline = Instant::now() + Duration::from_secs(210);
+    let deadline = Instant::now() + Duration::from_secs(250);
     let mut pump = |compute: &mut StdHost,
                     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
                     wire: &mut wire::FixtureLink,
@@ -120,14 +120,60 @@ pub(super) fn run(
         .encode_frame(&silence)
         .unwrap()
     });
+    let recovery_start = quiet_start + quiet_blocks * pcm_frames_per_block;
+    let clips_root = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
+    let mut recovery_pcm = std::fs::read(clips_root.join("addressed-d.pcm")).unwrap();
+    recovery_pcm.extend_from_slice(&[0; 32_000]);
+    let recovery_blocks = recovery_pcm.len().div_ceil(silence.len()) as u64;
+    let recovery_input = recovery_pcm
+        .chunks(silence.len())
+        .enumerate()
+        .map(|(index, pcm)| {
+            PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                (pcm.len() / 2).try_into().unwrap(),
+                7,
+                recovery_start + index as u64 * pcm_frames_per_block,
+                false,
+            )
+            .unwrap()
+            .encode_frame(pcm)
+            .unwrap()
+        });
     let mut quiet_wall_start = None;
+    let mut pre_recovery_frames = None;
     let mut last_quiet_admission = None;
     let mut longest_gap = Duration::ZERO;
     let mut replies_during_quiet = 0;
-    for frame in voiced_input.into_iter().chain(quiet_input) {
+    let quiet_end = voiced_blocks + quiet_blocks;
+    for frame in voiced_input
+        .into_iter()
+        .chain(quiet_input)
+        .chain(recovery_input)
+    {
         if captured == voiced_blocks {
             assert_eq!(clips, 2);
             quiet_wall_start = Some(Instant::now());
+        }
+        if captured == quiet_end {
+            assert_eq!(clips, 2, "quiet input must produce no additional clips");
+            assert_eq!(episodes.len(), 2);
+            let quiet_wall = quiet_wall_start.take().unwrap().elapsed();
+            assert!(quiet_wall >= period * quiet_blocks as u32);
+            let gap = sink
+                .kernel_signs()
+                .retention_gap()
+                .expect("quiet input must cross the trace horizon before speech returns");
+            let (_, audio) = sink.playback_reports().next().unwrap();
+            let frames = audio.metrics.frames_committed;
+            assert_eq!(frames, 57_400);
+            pre_recovery_frames = Some(frames);
+            println!(
+                "Before third utterance: {quiet_blocks} quiet blocks in {quiet_wall:?} wall time, longest interval {longest_gap:?}, zero new clips, {replies_during_quiet} reply blocks, {} evicted trace events",
+                gap.entries,
+            );
         }
         assert!(Instant::now() < deadline, "split PCM input timed out");
         let (status, _, _, sent) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
@@ -171,22 +217,13 @@ pub(super) fn run(
         }
         captured += 1;
     }
-    assert_eq!(captured, voiced_blocks + quiet_blocks);
-    assert_eq!(clips, 2, "the quiet tail must produce no additional clips");
-    let quiet_wall = quiet_wall_start.unwrap().elapsed();
-    assert!(quiet_wall >= period * quiet_blocks as u32);
-    assert!(
-        replies_during_quiet > 0,
-        "return audio must progress while capture remains open"
-    );
-    println!(
-        "Quiet tail processed {quiet_blocks} blocks (120 seconds of capture-clock audio) in {quiet_wall:?} wall time; longest input interval {longest_gap:?}; zero clips and {replies_during_quiet} reply blocks delivered before capture closed",
-    );
+    assert_eq!(captured, quiet_end + recovery_blocks);
+    assert_eq!(clips, 3);
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
         let (_, _, count, sent) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
-        if count == 2
-            && sent > 0
+        if count == 3
+            && sent > replies_during_quiet
             && sink
                 .playback_reports()
                 .next()
@@ -228,10 +265,12 @@ pub(super) fn run(
             break;
         }
     }
-    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes.len(), 3);
     assert!(episodes.iter().all(|episode| episode.response().is_some()));
     let (_, audio) = sink.playback_reports().next().unwrap();
-    assert_eq!(audio.metrics.frames_committed, 57_400);
+    let recovery_frames = audio.metrics.frames_committed - pre_recovery_frames.unwrap();
+    assert!(recovery_frames > 0);
+    println!("Third utterance produced {recovery_frames} new playback frames on the same Plays");
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
     println!(

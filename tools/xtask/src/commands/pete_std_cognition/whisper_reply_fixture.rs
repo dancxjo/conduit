@@ -119,8 +119,10 @@ fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
         0,
     )
     .map_err(|_| 2u16)?;
+    // The recorded fixture also admits a two-minute quiet interval followed
+    // by another reviewed clip on the same sample clock.
     let anchor =
-        conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 128_000, at, 0).map_err(|_| 2u16)?;
+        conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 2_240_000, at, 0).map_err(|_| 2u16)?;
     let frame = conduit_pete::pete_frame_from_committed_clip(
         &turn,
         &anchor,
