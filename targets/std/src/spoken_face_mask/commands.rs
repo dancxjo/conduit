@@ -33,7 +33,7 @@ impl SpokenFaceSession {
                     .iter()
                     .any(|subject| subject.role == FaceRole::Gear)
                 {
-                    guide.push_str(" Type read graph to hear the structure. Type inspect graph followed by a Gear, Port, or Cord name to hear its details.");
+                    guide.push_str(" Type read graph to hear the structure. Type inspect graph followed by a Gear, Port, or Cord name to hear its details. Type inspect exact graph followed by the name to spell out identifiers.");
                 }
                 self.begin_message(guide);
             }
@@ -84,7 +84,7 @@ impl SpokenFaceSession {
                 if self.reading.take().is_some() {
                     interrupted = Some(self.finish_turn_receipt(SpokenTurnOutcome::Cancelled));
                 }
-                self.begin_cursor_clauses();
+                self.begin_cursor_clauses(selection.speech);
             }
             ReaderCommand::ReadAll
             | ReaderCommand::ReadCurrentItems
@@ -155,7 +155,7 @@ impl SpokenFaceSession {
                         "No next matching item. Focus unchanged.".into()
                     });
                 } else {
-                    self.begin_cursor_clauses();
+                    self.begin_cursor_clauses(ProjectionSpeech::Exact);
                 }
             }
             ReaderCommand::Stop => {

@@ -1,18 +1,31 @@
 //! Commands that select an exact Patchbay projection for text or speech.
 use conduit_face::{Face, FaceDepth, FacePropertyValue, FaceRole};
-use conduit_std_host::spoken_face_mask::{ReaderCommand, ReaderProjection};
+use conduit_std_host::spoken_face_mask::{ProjectionSpeech, ReaderCommand, ReaderProjection};
 use patchbay_application::PatchbayNavigationProjection;
 
 pub(super) fn parse(line: &str, face: &Face) -> Option<Result<ReaderCommand, &'static str>> {
-    let subject = if line == "read graph" {
-        None
-    } else {
-        Some(line.strip_prefix("inspect graph ")?)
+    let (subject, speech) = match line {
+        "read graph" => (None, ProjectionSpeech::Graph),
+        "read exact graph" => (None, ProjectionSpeech::Exact),
+        _ => {
+            if let Some(subject) = line.strip_prefix("inspect exact graph ") {
+                (Some(subject), ProjectionSpeech::Exact)
+            } else {
+                (
+                    Some(line.strip_prefix("inspect graph ")?),
+                    ProjectionSpeech::Graph,
+                )
+            }
+        }
     };
-    Some(read_graph(face, subject))
+    Some(read_graph(face, subject, speech))
 }
 
-fn read_graph(face: &Face, subject: Option<&str>) -> Result<ReaderCommand, &'static str> {
+fn read_graph(
+    face: &Face,
+    subject: Option<&str>,
+    speech: ProjectionSpeech,
+) -> Result<ReaderCommand, &'static str> {
     let mut bundle =
         PatchbayNavigationProjection::for_graph(face).map_err(|_| "no graph on this Face")?;
     if let Some(name) = subject {
@@ -58,6 +71,7 @@ fn read_graph(face: &Face, subject: Option<&str>) -> Result<ReaderCommand, &'sta
         .graph_reading_projection(face)
         .map_err(|_| "cannot read this graph projection")?;
     Ok(ReaderCommand::ReadProjection(Box::new(ReaderProjection {
+        speech,
         navigation: bundle.navigation,
         projection,
         cursor: bundle.cursor,

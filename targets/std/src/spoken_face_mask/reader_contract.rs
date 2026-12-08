@@ -9,9 +9,16 @@ use super::SpokenTurnReceipt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReaderProjection {
+    pub speech: ProjectionSpeech,
     pub navigation: FaceNavigation,
     pub projection: FaceProjection,
     pub cursor: FaceCursor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionSpeech {
+    Exact,
+    Graph,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +98,7 @@ pub(super) enum Reading {
     Clauses {
         current: Option<usize>,
         offset: usize,
+        speech: ProjectionSpeech,
     },
     Message {
         text: String,
