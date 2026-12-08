@@ -212,6 +212,32 @@ fn prompt_keeps_owned_history_but_sends_only_the_recent_suffix_that_fits() {
 }
 
 #[test]
+fn prepared_prompt_output_preserves_json_escaping_and_refusal_history() {
+    let mut source = context();
+    source.display_name = "Roseau \"é\"\u{b}".into();
+    let encoded = serde_json::to_vec(&source).unwrap();
+    let mut owned = BodyChatPromptState::new(&encoded, 4).unwrap();
+    let mut prepared = owned.clone();
+    let message = "What does \\u000B mean?\n\u{e}";
+    let expected = owned.request(message.as_bytes()).unwrap();
+    let mut output = [0; MAXIMUM_BODY_CHAT_PROMPT_BYTES];
+    let length = prepared
+        .request_into(message.as_bytes(), &mut output)
+        .unwrap();
+    assert_eq!(&output[..length], expected.encoded_request);
+    let json = std::str::from_utf8(&output[..length]).unwrap();
+    assert!(json.contains(&serde_json::to_string(message).unwrap()));
+    assert!(json.contains(&serde_json::to_string(&source.display_name).unwrap()));
+    let history = prepared.history().clone();
+    let oversized = [b'x'; MAXIMUM_BODY_CHAT_PROMPT_BYTES];
+    assert!(matches!(
+        prepared.request_into(&oversized, &mut output),
+        Err(conduit_chat::BodyChatRefusal::PromptBoundExceeded)
+    ));
+    assert_eq!(prepared.history(), &history);
+}
+
+#[test]
 fn canonical_body_chat_is_an_ordinary_checked_plot() {
     let source = include_str!("../../../plots/body-chat/main.conduit");
     let mut startup = StartupCatalog::new();

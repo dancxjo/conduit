@@ -4,7 +4,7 @@
 use alloc::string::ToString;
 #[cfg(feature = "plot-catalog")]
 use alloc::vec;
-use alloc::{collections::VecDeque, format, string::String, vec::Vec};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
 use conduit_core::CapabilityLimits;
 #[cfg(feature = "plot-catalog")]
 use conduit_core::{
@@ -16,8 +16,7 @@ use serde::{ser::SerializeStruct, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatRole, BodyChatRoleForm,
-    BodyConversationalSummary,
+    BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatRole, BodyConversationalSummary,
 };
 
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
@@ -263,15 +262,8 @@ fn validate_context(
     Ok(())
 }
 
-#[derive(Serialize)]
-struct Prompt<'a> {
-    schema: &'static str,
-    request_identity: &'a str,
-    instruction: &'static str,
-    current_message: &'a str,
-    history: &'a VecDeque<BodyChatHistoryItem>,
-    body: &'a BodyConversationalSummary,
-}
+#[path = "body_chat/prompt_encoding.rs"]
+mod prompt_encoding;
 
 #[derive(Clone, Debug)]
 pub struct BodyChatPromptState {
@@ -317,45 +309,43 @@ impl BodyChatPromptState {
         &mut self,
         message: &[u8],
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
-        let message = decode_message(message)?;
-        let model_context_sha256 = self.model_context_sha256;
-        let mut recent_history = self.history.clone();
-        let (request_identity, encoded_request) = loop {
-            let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
-            digest.update(model_context_sha256);
-            digest.update(message.get().as_bytes());
-            for item in &recent_history {
-                digest.update(BodyChatRoleForm::encode(*item.role()));
-                digest.update(item.text().get().as_bytes());
-            }
-            let request_identity = format!("body-chat-request/{:x}", digest.finalize());
-            let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
-                request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
-                current_message: message.get(),
-                history: &recent_history,
-                body: &self.model_context,
-            };
-            let encoded = serde_json::to_vec(&prompt).map_err(|_| BodyChatRefusal::Encoding)?;
-            if encoded.len() <= MAXIMUM_BODY_CHAT_PROMPT_BYTES {
-                break (request_identity, encoded);
-            }
-            if recent_history.pop_front().is_none() {
-                return Err(BodyChatRefusal::PromptBoundExceeded);
-            }
-        };
-        self.push(
-            BodyChatHistoryItem::new(BodyChatRole::Human, message)
-                .map_err(|_| BodyChatRefusal::MessageBoundExceeded)?,
-        );
+        let mut encoded_request = [0; MAXIMUM_BODY_CHAT_PROMPT_BYTES];
+        let (request_identity, length) = self.render_request(message, &mut encoded_request)?;
         Ok(BodyChatGenerationRequest {
-            request_identity,
+            request_identity: request_identity.as_str().into(),
             context_basis: self.context.basis.clone(),
-            model_context_sha256,
-            encoded_request,
+            model_context_sha256: self.model_context_sha256,
+            encoded_request: encoded_request[..length].to_vec(),
         })
+    }
+
+    /// Render into caller-owned storage and record the human turn only on success.
+    pub fn request_into(
+        &mut self,
+        message: &[u8],
+        output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
+    ) -> Result<usize, BodyChatRefusal> {
+        self.render_request(message, output)
+            .map(|(_, length)| length)
+    }
+
+    fn render_request(
+        &mut self,
+        message: &[u8],
+        output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
+    ) -> Result<(prompt_encoding::RequestIdentity, usize), BodyChatRefusal> {
+        let message = decode_message(message)?;
+        let rendered = prompt_encoding::render(
+            message.get(),
+            &self.model_context,
+            &self.model_context_sha256,
+            &self.history,
+            output,
+        )?;
+        let item = BodyChatHistoryItem::new(BodyChatRole::Human, message)
+            .map_err(|_| BodyChatRefusal::MessageBoundExceeded)?;
+        self.push(item);
+        Ok(rendered)
     }
 
     pub fn record_response(&mut self, response: &[u8]) -> Result<(), BodyChatRefusal> {

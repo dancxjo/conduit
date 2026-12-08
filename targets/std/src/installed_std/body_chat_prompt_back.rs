@@ -134,14 +134,14 @@ impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
-    output: Vec<u8>,
+    output: Box<[u8; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]>,
 }
 
 impl BodyChatPromptHost {
     fn new() -> Self {
         Self {
             state: None,
-            output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
+            output: Box::new([0; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]),
         }
     }
     pub(super) fn execute(
@@ -167,17 +167,15 @@ impl BodyChatPromptHost {
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
-                let request = self
+                let length = self
                     .state
                     .as_mut()
                     .ok_or_else(|| {
                         "Body Chat message arrived before current body context".to_string()
                     })?
-                    .request(input)
+                    .request_into(input, &mut self.output)
                     .map_err(|error| format!("Body Chat message: {error:?}"))?;
-                self.output.clear();
-                self.output.extend_from_slice(&request.encoded_request);
-                Ok(Some(&self.output))
+                Ok(Some(&self.output[..length]))
             }
             conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION => {
                 self.state
@@ -187,9 +185,8 @@ impl BodyChatPromptHost {
                     })?
                     .record_response(input)
                     .map_err(|error| format!("Body Chat response: {error:?}"))?;
-                self.output.clear();
-                self.output.extend_from_slice(input);
-                Ok(Some(&self.output))
+                self.output[..input.len()].copy_from_slice(input);
+                Ok(Some(&self.output[..input.len()]))
             }
             _ => Err("unknown Body Chat prompt operation".into()),
         }
