@@ -15,17 +15,17 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(in crate::durable_host) struct CrechePackage {
+pub struct CrechePackage {
     spore: BuiltSpore,
     artifact: File,
 }
 
 impl CrechePackage {
-    pub(in crate::durable_host) fn spore(&self) -> &BuiltSpore {
+    pub fn spore(&self) -> &BuiltSpore {
         &self.spore
     }
 
-    pub(in crate::durable_host) fn artifact_reader(&mut self) -> impl Read + Seek + '_ {
+    pub fn artifact_reader(&mut self) -> impl Read + Seek + '_ {
         PackageReader(&mut self.artifact)
     }
 }

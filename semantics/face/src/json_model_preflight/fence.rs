@@ -162,7 +162,7 @@ fn native_face_composition(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
         for key in [br#""identity""#.as_slice(), br#""source""#, br#""target""#] {
             bytes = skip_space(bytes.strip_prefix(key).ok_or(refused)?);
             bytes = skip_space(bytes.strip_prefix(b":").ok_or(refused)?);
-            bytes = bytes.strip_prefix(&[b'"']).ok_or(refused)?;
+            bytes = bytes.strip_prefix(b"\"").ok_or(refused)?;
             let length = bytes
                 .iter()
                 .take(crate::MAX_FACE_ID_BYTES + 1)

@@ -29,15 +29,19 @@ pub(super) fn selected(checked: &CheckedHostConfiguration) -> bool {
     })
 }
 
+pub(super) struct OwnerEquipment<'a> {
+    pub compiler: Option<conduit_std_host::ImageImmediateSource<'a>>,
+    pub cpu: Option<conduit_std_host::SelectedCpuWorkspace>,
+    pub creche: Option<conduit_std_host::ImageCrecheSlot<'a>>,
+}
+
 pub(super) fn initialize(
     config: StdHostConfig,
     image: &HostImage,
     checked: &CheckedHostConfiguration,
     playback: Option<&conduit_std_host::hosted_audio::HostedPlaybackSelection>,
     cache: Option<RetainedSourceCache>,
-    compiler: Option<conduit_std_host::ImageImmediateSource<'_>>,
-    cpu: Option<conduit_std_host::SelectedCpuWorkspace>,
-    creche: Option<conduit_std_host::ImageCrecheSlot<'_>>,
+    equipment: OwnerEquipment<'_>,
 ) -> Result<StdHost, String> {
     let (grant, prepare_deck) = prepare_provider(&config, checked, cache)?;
     // The locally selected checked configuration explicitly admits the exact
@@ -52,9 +56,9 @@ pub(super) fn initialize(
             playback,
             grant,
             prepare_deck,
-            compiler,
-            cpu,
-            creche,
+            equipment.compiler,
+            equipment.cpu,
+            equipment.creche,
         )
     }
 }

@@ -7,6 +7,7 @@ use conduit_host_make::{
 };
 use conduit_std_host::hosted_creche::CrecheLimits;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     ffi::CString,
     fs::{File, OpenOptions},
@@ -23,13 +24,12 @@ use std::{
 mod encounter;
 #[path = "creche/retained_pico.rs"]
 mod retained_pico;
-pub(in crate::durable_host) use encounter::{
-    CrecheEncounterAdapter, CrecheEncounterController, CrechePackage,
-};
+pub use encounter::{CrecheEncounterAdapter, CrecheEncounterController, CrechePackage};
 
 // JSON escaping can expand a 256-byte refusal reason sixfold. The
 // remaining frame holds the terminal evidence schema and request.
 const MINIMUM_TERMINAL_EVIDENCE_BYTES: u64 = 2048;
+const MAXIMUM_SOURCE_BYTES: u64 = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,19 +51,18 @@ struct Parameters {
 
 /// Prior Make inputs and output directory custody. A caller still needs an
 /// initialized encounter owner before it can offer the inspected slot.
-pub(in crate::durable_host) struct PreparedCreche {
-    pub slot_identity: String,
-    pub limits: CrecheLimits,
-    pub configuration: CheckedHostConfiguration,
-    pub image: HostImage,
-    pub image_manifest: Vec<u8>,
-    pub release: VerifiedHostReleaseBytes,
+pub struct PreparedCreche {
+    slot_identity: String,
+    limits: CrecheLimits,
+    configuration: CheckedHostConfiguration,
+    image: HostImage,
+    image_manifest: Vec<u8>,
+    release: VerifiedHostReleaseBytes,
     /// Exact payload descriptor at byte zero. Packaging must reverify it
     /// while writing since a descriptor does not make the inode immutable.
-    pub payload: File,
-    pub package_directory: File,
-    pub maximum_manifest_bytes: usize,
-    pub maximum_artifact_bytes: u64,
+    payload: File,
+    package_directory: File,
+    maximum_artifact_bytes: u64,
     historical_pico: bool,
     encounter_occupied: AtomicBool,
 }
@@ -129,7 +128,7 @@ fn pinned_read(path: &Path, expected: &str, maximum: u64) -> Result<Vec<u8>, Str
     if bytes.is_empty() || bytes.len() as u64 > maximum {
         return Err("Crèche input changed beyond its finite file bound".into());
     }
-    if super::super::digest(&bytes).strip_prefix("sha256:") != Some(expected) {
+    if format!("{:x}", Sha256::digest(&bytes)) != expected {
         return Err("selected Crèche input digest differs from its pin".into());
     }
     Ok(bytes)
@@ -182,11 +181,13 @@ fn parameters(
     Ok(parameters)
 }
 
-pub(super) fn validate(initialization: &BaseInitialization) -> Result<(), String> {
+/// Check selected Crèche parameters without opening any retained files.
+pub fn validate(initialization: &BaseInitialization) -> Result<(), String> {
     parameters(initialization, &conduit_workspace_make::catalog()).map(|_| ())
 }
 
-pub(super) fn image_slot(
+/// Prepare the selected IMAGE slot with privately retained, verified prior Make inputs.
+pub fn image_slot(
     initialization: &BaseInitialization,
 ) -> Result<conduit_std_host::ImageCrecheSlot<'_>, String> {
     let parameters = parameters(initialization, &conduit_workspace_make::catalog())?;
@@ -194,7 +195,7 @@ pub(super) fn image_slot(
     // backing bytes. Preparation also holds Make catalogues, parser workspace,
     // canonical projections and streaming verification buffers. The UF2 file
     // itself is streamed through one descriptor and never retained in RAM.
-    let document_bytes = super::MAXIMUM_SOURCE_BYTES as usize
+    let document_bytes = MAXIMUM_SOURCE_BYTES as usize
         + parameters.maximum_manifest_bytes
         + parameters.maximum_manifest_bytes.min(256 * 1024);
     let retained_bytes = 1024 * 1024 + 64 * document_bytes;
@@ -207,9 +208,7 @@ pub(super) fn image_slot(
     })
 }
 
-pub(in crate::durable_host) fn prepare(
-    initialization: &BaseInitialization,
-) -> Result<PreparedCreche, String> {
+fn prepare(initialization: &BaseInitialization) -> Result<PreparedCreche, String> {
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let parameters = parameters(initialization, &catalog)?;
@@ -217,7 +216,7 @@ pub(in crate::durable_host) fn prepare(
     let source = pinned_read(
         &parameters.host_configuration,
         &parameters.host_configuration_sha256,
-        super::MAXIMUM_SOURCE_BYTES,
+        MAXIMUM_SOURCE_BYTES,
     )?;
     let source =
         std::str::from_utf8(&source).map_err(|_| "Crèche destination Source is not UTF-8")?;
@@ -315,7 +314,6 @@ pub(in crate::durable_host) fn prepare(
         release,
         payload,
         package_directory,
-        maximum_manifest_bytes: parameters.maximum_manifest_bytes,
         maximum_artifact_bytes: parameters.maximum_artifact_bytes,
         historical_pico,
         encounter_occupied: AtomicBool::new(false),

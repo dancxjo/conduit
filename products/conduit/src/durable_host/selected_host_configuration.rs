@@ -3,6 +3,8 @@ use super::{
     bounded_read, installation_read, owner_lock, read_installation, running_target_id,
     write_json_atomic,
 };
+#[cfg(target_os = "linux")]
+use conduit::creche;
 use conduit_host_make::{
     canonical_host_configuration_conduit, check_host_configuration,
     parse_host_configuration_conduit, CheckedHostConfiguration,
@@ -13,9 +15,6 @@ use std::path::Path;
 
 #[path = "selected_host_configuration/ambient.rs"]
 mod ambient;
-#[cfg(target_os = "linux")]
-#[path = "selected_host_configuration/creche.rs"]
-pub(super) mod creche;
 #[cfg(target_os = "linux")]
 #[path = "selected_host_configuration/environment_recording_history.rs"]
 mod environment_recording_history;

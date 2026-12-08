@@ -293,7 +293,7 @@ impl Selection {
                         })
                         .and_then(|base| base.initialization.as_ref())
                         .ok_or("Crèche requires exact checked initialization")?;
-                    Some(super::creche::image_slot(initialization)?)
+                    Some(conduit::creche::image_slot(initialization)?)
                 }
                 #[cfg(not(target_os = "linux"))]
                 return Err("selected Crèche requires Linux owner custody".into());
@@ -306,9 +306,11 @@ impl Selection {
                 &checked,
                 selected.as_ref(),
                 ambient_cache,
-                compiler,
-                cpu,
-                creche,
+                super::ambient::OwnerEquipment {
+                    compiler,
+                    cpu,
+                    creche,
+                },
             );
         }
         if let Some(selected) = selected {

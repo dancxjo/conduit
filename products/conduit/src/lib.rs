@@ -4,6 +4,8 @@
 #[path = "../../../semantics/face/tests/common/mod.rs"]
 mod mask_test_common;
 
+#[cfg(target_os = "linux")]
+pub mod creche;
 mod hosted_two_std;
 mod plot_source;
 mod product_execution;

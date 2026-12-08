@@ -1,14 +1,22 @@
 use super::*;
 use serde_json::json;
-use std::{fs, os::unix::fs::DirBuilderExt};
+use std::{
+    fs,
+    os::unix::fs::DirBuilderExt,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(
-            super::super::super::fresh_identity("conduit-creche-preflight", "uf2-pins")
-                .replace('/', "-"),
-        );
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "conduit-creche-preflight-{}-{timestamp}",
+            std::process::id()
+        ));
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path)
     }
@@ -21,8 +29,7 @@ impl Drop for Directory {
 
 #[test]
 fn pinned_uf2_preflight_retains_only_verified_inputs() {
-    const SOURCE: &str =
-        include_str!("../../../../../../targets/rp2040/profiles/pico-w.host.conduit");
+    const SOURCE: &str = include_str!("../../../../targets/rp2040/profiles/pico-w.host.conduit");
     const PAYLOAD: &[u8] = b"retained prior Make payload fixture";
     let root = Directory::new();
     let packages = conduit_workspace_make::package_set();
@@ -44,7 +51,7 @@ fn pinned_uf2_preflight_retains_only_verified_inputs() {
         },
     )
     .unwrap();
-    let digest = super::super::super::digest;
+    let digest = |bytes: &[u8]| format!("sha256:{:x}", Sha256::digest(bytes));
     let payload_digest = digest(PAYLOAD);
     let aggregate = digest(
         format!("conduit.release/host-bundle-content@1\0firmware.uf2\0{payload_digest}\n")
@@ -111,7 +118,6 @@ fn pinned_uf2_preflight_retains_only_verified_inputs() {
     assert_eq!(prepared.image_manifest, image_bytes);
     assert_eq!(prepared.image.manifest.output, SporeOutputKind::Uf2);
     assert_eq!(prepared.maximum_artifact_bytes, 65536);
-    assert_eq!(prepared.maximum_manifest_bytes, 65536);
     assert_eq!(prepared.limits.maximum_polls, 60000);
     assert!(prepared.package_directory.metadata().unwrap().is_dir());
 

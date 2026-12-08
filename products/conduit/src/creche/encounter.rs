@@ -22,17 +22,17 @@ use std::{
 
 #[path = "encounter/package.rs"]
 mod package;
-pub(in crate::durable_host) use package::CrechePackage;
+pub use package::CrechePackage;
 use package::Package;
 
-pub(in crate::durable_host) struct CrecheEncounterAdapter {
+pub struct CrecheEncounterAdapter {
     shared: Arc<Encounter>,
     evidence: Vec<u8>,
     outcome: Option<CrecheOutcome>,
     retired: bool,
 }
 
-pub(in crate::durable_host) struct CrecheEncounterController {
+pub struct CrecheEncounterController {
     shared: Arc<Encounter>,
 }
 
@@ -87,14 +87,14 @@ enum State {
 }
 
 impl PreparedCreche {
-    pub(in crate::durable_host) fn resource_offer(&self) -> ResourceOffer {
+    pub fn resource_offer(&self) -> ResourceOffer {
         resource_offer(&self.slot_identity, CRECHE_RESOURCE, 1)
     }
 
     /// Claim the installed slot with one privately issued invitation.
     /// The Body owner must qualify the encounter, service effect and handoff
     /// storage against the selected IMAGE before installing/activating it.
-    pub(in crate::durable_host) fn bind(
+    pub fn bind(
         self: &Arc<Self>,
         biography: BodyBiographyEvidence,
         invitation: PortableInvitation,
@@ -139,10 +139,7 @@ impl CrecheEncounterController {
     /// Service entry after the actual selected Mask/owner has reviewed this
     /// exact destination. The service owns that interaction and must supply
     /// the checked configuration identity returned for it.
-    pub(in crate::durable_host) fn produce_reviewed(
-        &self,
-        configuration_id: &str,
-    ) -> Result<(), String> {
+    pub fn produce_reviewed(&self, configuration_id: &str) -> Result<(), String> {
         let shared = &self.shared;
         if configuration_id != shared.inputs.configuration.configuration_id() {
             return Err("Crèche review differs from the retained destination".into());
@@ -159,7 +156,7 @@ impl CrecheEncounterController {
         Ok(())
     }
 
-    pub(in crate::durable_host) fn take_products(&self) -> Result<Option<CrechePackage>, String> {
+    pub fn take_products(&self) -> Result<Option<CrechePackage>, String> {
         let mut state = self
             .shared
             .state

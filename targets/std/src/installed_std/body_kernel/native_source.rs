@@ -49,7 +49,7 @@ pub(super) fn prepare<'a>(
 ) -> Result<[Option<NativeSourceRoute<'a>>; 2], String> {
     let mut routes = [None, None];
     if let Some(native) = native {
-        for (route, owner) in routes.iter_mut().zip(native.owners.into_iter()) {
+        for (route, owner) in routes.iter_mut().zip(native.owners) {
             if let Some(owner) = owner {
                 *route = prepare_one(
                     owner,

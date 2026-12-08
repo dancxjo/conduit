@@ -17,6 +17,8 @@ use conduit_std_host::{
 use conduit_std_offers::*;
 use sha2::{Digest, Sha256};
 
+type PreparedProviderResult = Result<Box<dyn ImmediateNativeSource>, String>;
+
 /// The authenticated local Source scope grants one immutable input to this
 /// fresh Boot. The factory must run after the parent admits its IMAGE budget.
 /// It does no Source acquisition, catalogue build or process work before then.
@@ -30,7 +32,7 @@ pub fn prepare_provider<'a>(
         NativeSourceDefinition,
         ImmediateSourcePreparationBudget,
         ResourcePoolId,
-        impl FnOnce() -> Result<Box<dyn ImmediateNativeSource>, String> + 'a,
+        impl FnOnce() -> PreparedProviderResult + 'a,
     ),
     String,
 > {
