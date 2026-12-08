@@ -136,7 +136,7 @@ impl WhisperTranscript<'_> {
 }
 
 pub struct WhisperSpeechAdapter {
-    discovery: WhisperDiscovery,
+    discovery: Arc<WhisperDiscovery>,
     limits: WhisperLimits,
     workspace: PathBuf,
     #[cfg(target_os = "linux")]
@@ -182,7 +182,7 @@ impl WhisperDiscovery {
         workspace::private_directory(&workspace)?;
         let provider_identity = self.provider_identity();
         Ok(WhisperSpeechAdapter {
-            discovery: self,
+            discovery: Arc::new(self),
             limits,
             workspace,
             #[cfg(target_os = "linux")]

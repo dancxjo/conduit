@@ -49,7 +49,7 @@ impl WhisperWindowWorker {
         capacity: usize,
     ) -> Result<Self, String> {
         // The adapter owns its workspace until this worker has retired.
-        let discovery = adapter.discovery.clone();
+        let discovery = Arc::clone(&adapter.discovery);
         let workspace = adapter.workspace.clone();
         let limits = adapter.limits;
         #[cfg(target_os = "linux")]
@@ -180,6 +180,46 @@ mod tests {
     use super::super::WhisperLimits;
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_preparation_shares_coverage_and_fits_declared_storage() {
+        let (root, executable, model) = fixture("#!/bin/sh\nexit 1\n");
+        let adapter = discover(&executable, &model)
+            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+            .unwrap();
+        let language = crate::hosted_language::tests::request("language/english");
+        let input = conduit_audio::MAXIMUM_PCM_CLIP_BYTES;
+        // Retained input buffer, mailbox Arc, cloned path and request identity,
+        // and the existing owned Linux thread's control/start-packet bound.
+        let heap_limit = input
+            + core::mem::size_of::<Mailbox>()
+            + 2 * core::mem::size_of::<usize>()
+            + adapter.workspace.as_os_str().len()
+            + language.language().get().len()
+            + 1024;
+        let probe = crate::allocation_probe::begin();
+        let worker = WhisperWindowWorker::prepare(&adapter, language.clone(), input).unwrap();
+        let requested_heap = probe.finish_bytes();
+        assert!(
+            requested_heap <= heap_limit,
+            "{requested_heap} exceeds {heap_limit}"
+        );
+        assert_eq!(Arc::strong_count(&adapter.discovery), 2);
+        let mapping = worker
+            .worker
+            .as_ref()
+            .unwrap()
+            .stack_mapping_bytes()
+            .unwrap();
+        assert!(mapping > LAUNCH_STACK_BYTES as usize);
+        assert!(mapping <= MAXIMUM_LAUNCH_MAPPING_BYTES as usize);
+        println!("whisper launch requested_heap={requested_heap} heap_limit={heap_limit} stack_mapping={mapping}");
+        drop(worker);
+        assert_eq!(Arc::strong_count(&adapter.discovery), 1);
+        drop(adapter);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn one_window_worker_reuses_its_only_slot_across_two_turns() {
