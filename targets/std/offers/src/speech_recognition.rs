@@ -164,6 +164,9 @@ pub fn committed_turn_to_text_std_offer() -> CapabilityOffer {
     )
 }
 
+pub const ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION: &str = "std/addressed-turn-to-text@1";
+pub const ADDRESSED_TURN_TO_TEXT_ARTIFACT: &str = "conduit-std-host/addressed-turn-to-text@1";
+
 pub fn addressed_turn_to_text_std_offer() -> CapabilityOffer {
     addressed_turn_to_text_std_offer_ref().clone()
 }
@@ -177,8 +180,8 @@ pub fn addressed_turn_to_text_std_offer_ref() -> &'static CapabilityOffer {
             Back {
                 capability_id: "std-addressed-turn-to-text-v1".into(),
                 execution_profile_id: RECOGNITION_TO_TEXT_STD_PROFILE.into(),
-                implementation_id: RECOGNITION_TO_TEXT_STD_IMPLEMENTATION.into(),
-                artifact_id: RECOGNITION_TO_TEXT_STD_ARTIFACT.into(),
+                implementation_id: ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION.into(),
+                artifact_id: ADDRESSED_TURN_TO_TEXT_ARTIFACT.into(),
                 host_calls: Vec::new(),
                 resource_requirements: Vec::new(),
                 authority_requirements: Vec::new(),

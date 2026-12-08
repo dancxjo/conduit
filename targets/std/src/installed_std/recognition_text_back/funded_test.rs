@@ -31,8 +31,8 @@ fn authored_addressed_turn_runs_and_releases_the_funded_member() {
     }"#;
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let plot = expand_canonical_plot_for_authoring(&checked, "addressed", &catalog).unwrap();
-    let mut host = crate::StdHost::new();
-    host.advertisement.capabilities.push(offer);
+    let mut host = checked_address_host();
+    assert!(host.advertisement().capabilities.contains(&offer));
     let advertisements = [host.advertisement().clone()];
     let choices = default_expanded_placements(&plot.expanded, &advertisements).unwrap();
     let boundaries = BTreeMap::from(
@@ -93,9 +93,6 @@ fn authored_addressed_turn_runs_and_releases_the_funded_member() {
     let wake = body.wake(1, "addressed/wake".into()).unwrap().1;
     let plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
     let play = BodyPlayIdentity::bind(&plan, 1);
-    host.kernel_resources
-        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-        .unwrap();
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &plan, &play, host.advertisement()).unwrap();
     use conduit_plan_lowering::lowering::{
@@ -165,4 +162,45 @@ fn exercise_address(runtime: &mut crate::InstalledRemoteFragment) {
     }
     runtime.close_external_fore("messages", track).unwrap();
     assert!((0..8).any(|_| runtime.step().unwrap() == SchedulerStatus::Drained));
+}
+
+fn checked_address_host() -> crate::StdHost {
+    use conduit_host_make::{
+        BuildInputs, build_default_host_image, check_host_configuration,
+        parse_host_configuration_conduit,
+    };
+    let source = include_str!("../../../profiles/raspberry-pi-3-tick-workset.host.conduit")
+        .replace("raspberry-pi-3-model-b-plus-rev-1.3", "raspberry-pi-5-model-b-rev-1.1-8gb")
+        .replace(
+            "  limits =",
+            "  capability = {kind: \"speech/addressed-turn-to-text\", pinned_implementation: \"std/addressed-turn-to-text@1\"}\n  limits =",
+        );
+    let catalog = conduit_workspace_make::catalog();
+    let packages = conduit_workspace_make::package_set();
+    let checked = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &packages,
+    )
+    .unwrap();
+    let (image, _) = build_default_host_image(
+        checked.profile().clone(),
+        &catalog,
+        &packages,
+        &BuildInputs {
+            source_identity: "fixture/selected-addressed-speech".into(),
+            toolchain_available: true,
+        },
+    )
+    .unwrap();
+    crate::StdHost::from_selected_timer_image(
+        crate::StdHostConfig {
+            host_id: "host/addressed-speech".into(),
+            boot_id: "boot/addressed-speech".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        },
+        &image,
+        &catalog,
+    )
+    .unwrap()
 }

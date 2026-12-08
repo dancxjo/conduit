@@ -167,8 +167,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => {
                 core::mem::size_of::<conduit_kernel::ValueRef>()
             }
-            conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
-                if placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND =>
+            conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION =>
             {
                 super::recognition_text_back::addressed_backing_bytes(placement)?
             }

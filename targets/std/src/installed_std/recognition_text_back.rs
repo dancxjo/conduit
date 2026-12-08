@@ -13,6 +13,12 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static ADDRESSED_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) struct RecognitionTextBack {
     pending: Option<RequestId>,
     next_request: u32,
@@ -183,9 +189,8 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id.as_str()
             != conduit_std_offers::RECOGNITION_TO_TEXT_STD_PROFILE
-        || placement.implementation_id.as_str()
-            != conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
-        || placement.artifact_id.as_str() != conduit_std_offers::RECOGNITION_TO_TEXT_STD_ARTIFACT
+        || placement.implementation_id != offer.implementation.implementation_id
+        || placement.artifact_id != offer.implementation.artifact_id
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
