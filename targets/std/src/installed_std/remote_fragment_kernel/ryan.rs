@@ -40,7 +40,14 @@ pub(super) fn complete(
         .iter_mut()
         .find(|(node, _)| *node == request.node)
         .ok_or("Body Ryan request has no selected session")?;
-    let outcome = match session.next(input, cancelled) {
+    let result = match operation.contract_id.as_str() {
+        conduit_std_offers::RYAN_STREAM_OPERATION => session.next(input, cancelled),
+        conduit_std_offers::RYAN_REPLY_STREAM_OPERATION => {
+            session.next_encoded_reply_event(input, cancelled)
+        }
+        _ => return Err("Body Ryan request selected an unknown Host Call".into()),
+    };
+    let outcome = match result {
         Ok(block) => HostCallOutcome {
             disposition: HostCallDisposition::Completed,
             output: block
@@ -113,8 +120,11 @@ impl InstalledRemoteFragment {
             .placements
             .iter()
             .filter(|placement| {
-                placement.implementation_id.as_str()
-                    == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                matches!(
+                    placement.implementation_id.as_str(),
+                    conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                        | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+                )
             })
             .map(|placement| {
                 let provider =

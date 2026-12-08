@@ -27,7 +27,11 @@ impl InstalledRemoteFragment {
             target_arch = "x86_64",
             target_env = "gnu"
         ))]
-        if operation.contract_id.as_str() == conduit_std_offers::RYAN_STREAM_OPERATION {
+        if matches!(
+            operation.contract_id.as_str(),
+            conduit_std_offers::RYAN_STREAM_OPERATION
+                | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
+        ) {
             super::ryan::complete(
                 operation,
                 request,
