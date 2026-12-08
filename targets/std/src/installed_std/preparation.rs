@@ -159,20 +159,24 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
     let mut bytes = MAX_NODES * core::mem::size_of::<InstalledBack>();
     for placement in &fragment.placements {
         let budget = back_budget(placement)?;
-        let slots = match placement.implementation_id.as_str() {
+        let backing = match placement.implementation_id.as_str() {
             conduit_std_offers::TICK_IMPLEMENTATION => budget
                 .host_requests
-                .checked_mul(2)
+                .checked_mul(2 * core::mem::size_of::<conduit_kernel::ValueRef>())
                 .ok_or("finite Tick driver backing overflow")?,
-            conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
+            conduit_std_offers::TIME_EVERY_IMPLEMENTATION => {
+                core::mem::size_of::<conduit_kernel::ValueRef>()
+            }
+            conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
+                super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()
+            }
             conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
         };
-        bytes = slots
-            .checked_mul(core::mem::size_of::<conduit_kernel::ValueRef>())
-            .and_then(|backing| backing.checked_add(bytes))
+        bytes = bytes
+            .checked_add(backing)
             .ok_or("ordinary driver backing overflow")?;
     }
     Ok(bytes)

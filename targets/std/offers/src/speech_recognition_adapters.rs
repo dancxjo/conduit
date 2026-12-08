@@ -16,6 +16,16 @@ pub const SPEECH_RESULT_TO_EVENT_OPERATION: &str = "conduit.host/speech-result-t
 pub const SPEECH_ENDPOINT_IMPLEMENTATION: &str = "std/speech-endpoint-windows@1";
 
 pub fn speech_endpoint_offer() -> CapabilityOffer {
+    speech_endpoint_offer_ref().clone()
+}
+
+pub fn speech_endpoint_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::LazyLock<CapabilityOffer> =
+        std::sync::LazyLock::new(build_speech_endpoint_offer);
+    &OFFER
+}
+
+fn build_speech_endpoint_offer() -> CapabilityOffer {
     offer(
         conduit_tongues::speech_endpoint_contract(),
         "std-speech-endpoint-windows-v1",

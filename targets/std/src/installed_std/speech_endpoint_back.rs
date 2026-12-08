@@ -32,6 +32,19 @@ pub(super) struct SpeechEndpointBack {
 }
 
 impl SpeechEndpointBack {
+    pub(super) const fn backing_bytes() -> usize {
+        CLIP_BYTES + EnergyEndpoint::backing_bytes()
+    }
+
+    fn new() -> Self {
+        Self {
+            endpoint: EnergyEndpoint::default(),
+            clip: vec![0; CLIP_BYTES].into_boxed_slice(),
+            pending: 0,
+            sent: false,
+        }
+    }
+
     pub(super) fn allocation_capacity(&self) -> usize {
         self.clip.len() + self.endpoint.allocation_capacity()
     }
@@ -151,7 +164,7 @@ fn fail(code: FailureCode) -> StepOutcome {
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     super::speech_recognition_adapter_back::validate(
         placement,
-        &conduit_std_offers::speech_endpoint_offer(),
+        conduit_std_offers::speech_endpoint_offer_ref(),
     )?;
     Ok(BackBudget {
         value_items: 2,
@@ -167,10 +180,20 @@ fn prepare(
     _: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     budget(placement)?;
-    Ok(InstalledBack::SpeechEndpoint(SpeechEndpointBack {
-        endpoint: EnergyEndpoint::default(),
-        clip: vec![0; CLIP_BYTES].into_boxed_slice(),
-        pending: 0,
-        sent: false,
-    }))
+    Ok(InstalledBack::SpeechEndpoint(SpeechEndpointBack::new()))
+}
+
+#[cfg(test)]
+#[test]
+fn endpoint_backing_matches_requested_preparation_storage() {
+    let allocation = crate::allocation_probe::begin();
+    let endpoint = SpeechEndpointBack::new();
+    assert_eq!(
+        allocation.finish_bytes(),
+        SpeechEndpointBack::backing_bytes()
+    );
+    assert_eq!(
+        endpoint.allocation_capacity(),
+        SpeechEndpointBack::backing_bytes()
+    );
 }

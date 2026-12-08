@@ -31,7 +31,7 @@ impl Default for EnergyEndpoint {
         Self {
             framer: EndpointPcmFramer::default(),
             window: Window {
-                pcm: vec![0; MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES].into_boxed_slice(),
+                pcm: vec![0; Self::backing_bytes()].into_boxed_slice(),
                 frames: 0,
                 onset: 0,
                 speech: 0,
@@ -42,6 +42,10 @@ impl Default for EnergyEndpoint {
 }
 
 impl EnergyEndpoint {
+    pub const fn backing_bytes() -> usize {
+        MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES
+    }
+
     pub fn allocation_capacity(&self) -> usize {
         self.window.pcm.len()
     }

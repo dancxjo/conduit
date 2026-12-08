@@ -43,12 +43,6 @@ impl StdHost {
             return Err("selected IMAGE does not fund a standing microphone provider".into());
         }
         if fragment.placements.iter().any(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
-        }) {
-            return Err("selected IMAGE does not fund the remote speech endpoint workspace".into());
-        }
-        if fragment.placements.iter().any(|placement| {
             matches!(
                 placement.implementation_id.as_str(),
                 conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
