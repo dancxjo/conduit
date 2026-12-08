@@ -6,8 +6,7 @@ use conduit_ai::{
     FiniteClassification, FiniteEmbedding, InterpretationDisposition, InterpretationProvenance,
     InterpretationRequest, LlmDeterminismProfile, LlmWorkBounds, LocalModelCachePolicy,
     LocalModelIdentity, LocalModelKindProfile, LocalModelLifecycleState, LocalModelLimits,
-    LocalModelOffer, ModelDerivedResult, ModelInterpretation, ModelResultDisposition,
-    ModelResultProvenance, ModelWorkAccounting, ProfileReportedConfidence, ValidatedExtraction,
+    LocalModelOffer, ModelInterpretation, ProfileReportedConfidence, ValidatedExtraction,
 };
 use conduit_core::PlannedGear;
 use serde_json::json;
@@ -19,6 +18,7 @@ const REQUEST_TIMEOUT_SECONDS: &str = "120";
 const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 
 mod discovery;
+mod model_result;
 mod generation_transport;
 mod generation_worker;
 mod generation_exchange;
@@ -361,54 +361,9 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 LocalModelAdapterTerminal::Produced
             };
         }
-        let sequence = self.next_request_sequence;
-        self.next_request_sequence = self.next_request_sequence.saturating_add(1);
-        let contract = match conduit_ai::llm_contract(placement.kind_id.as_str()) {
-            Some(contract) => contract,
-            None => return LocalModelAdapterTerminal::Refused,
-        };
-        let result = ModelDerivedResult {
-            provenance: ModelResultProvenance::ModelDerived,
-            payload_kind: contract.result_payload_kind.as_str().into(),
-            accounting: ModelWorkAccounting {
-                input_bytes: input.len() as u64,
-                context_items: 1,
-                output_bytes: payload.len() as u64,
-                work_units,
-                history_items: 0,
-            },
-            payload,
-            implementation_identity: format!(
-                "{}/{}",
-                conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
-                self.offer.identity.model_content_identity
-            ),
-            request_identity: run_identity::identity("request", placement, sequence),
-            run_identity: run_identity::identity("run", placement, sequence),
-            confidence: None,
-            disposition: if truncated {
-                ModelResultDisposition::Truncated
-            } else {
-                ModelResultDisposition::Produced
-            },
-            determinism: self.offer.determinism,
-        };
-        if result.validate(&contract).is_err() {
-            return LocalModelAdapterTerminal::Failed;
-        }
-        if !wire_buffer::serialize_result(
-            output,
-            maximum_output_bytes as usize,
-            &result,
-            self.generation_transport.is_some(),
-        ) {
-            return LocalModelAdapterTerminal::Failed;
-        }
-        if truncated {
-            LocalModelAdapterTerminal::Truncated
-        } else {
-            LocalModelAdapterTerminal::Produced
-        }
+        self.finish_model_result(
+            placement, input.len(), payload, truncated, work_units, maximum_output_bytes, output,
+        )
     }
 
     fn execute_stream(

@@ -278,6 +278,7 @@ fn prepared_storage_backing(
         .and_then(|n| n.checked_add(output))
         .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
         .and_then(|n| n.checked_add(Exchange::backing_bytes()))
+        .and_then(|n| n.checked_add(super::model_result::generation_result_metadata_bytes(owner)))
         .and_then(|n| n.checked_add(EffectThread::STARTUP_CONTROL_MAX_BYTES))
         .and_then(|n| n.checked_add(generation_transport::Cancellation::backing_bytes()))
         .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))

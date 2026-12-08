@@ -1,6 +1,7 @@
 #[cfg(unix)]
 mod unix {
     use super::super::*;
+    use conduit_ai::ModelDerivedResult;
     use crate::hosted_local_model::ollama::{
         generation_transport::test_support::*,
         work_budget::tests::{finite_adapter_fixture, placement, set},
