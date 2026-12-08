@@ -237,6 +237,35 @@ impl RyanBodyProvider {
         clock: u64,
         origin_frame: u64,
     ) -> Result<PreparedRyanStream, String> {
+        self.validate_session(placement)?;
+        let frontend = self.frontend.clone();
+        let worker = PreparedNativeSpeech::prepare_at(
+            &self.worker,
+            self.profile.clone(),
+            self.backing,
+            &self.resource,
+            clock,
+            origin_frame,
+        )
+        .map_err(refusal)?;
+        PreparedRyanStream::prepare(frontend, worker, placement, Duration::from_secs(15))
+            .map_err(|error| format!("prepare Ryan stream: {error:?}"))
+    }
+    pub(crate) fn start_funded(
+        &self,
+        placement: &PlannedGear,
+        clock: u64,
+        ledger: &crate::kernel_preparation::KernelResourceLedger,
+    ) -> Result<PreparedRyanStream, String> {
+        self.validate_session(placement)?;
+        let worker = PreparedNativeSpeech::prepare_funded_at(
+            &self.worker, self.profile.clone(), self.backing, &self.resource, clock, 0, ledger,
+        )?;
+        PreparedRyanStream::prepare(self.frontend.clone(), worker, placement, Duration::from_secs(15))
+            .map_err(|error| format!("prepare funded Ryan stream: {error:?}"))
+    }
+
+    fn validate_session(&self, placement: &PlannedGear) -> Result<(), String> {
         crate::installed_std::speech_synthesis_back::validate(placement)?;
         let limits =
             crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
@@ -264,19 +293,9 @@ impl RyanBodyProvider {
         {
             return Err("Ryan provider differs from the selected worker or voice custody".into());
         }
-        let frontend = self.frontend.clone();
-        let worker = PreparedNativeSpeech::prepare_at(
-            &self.worker,
-            self.profile.clone(),
-            self.backing,
-            &self.resource,
-            clock,
-            origin_frame,
-        )
-        .map_err(refusal)?;
-        PreparedRyanStream::prepare(frontend, worker, placement, Duration::from_secs(15))
-            .map_err(|error| format!("prepare Ryan stream: {error:?}"))
+        Ok(())
     }
+
 }
 
 fn refusal(error: super::NativeBackingRefusal) -> String {

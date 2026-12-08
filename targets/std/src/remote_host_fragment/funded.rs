@@ -14,8 +14,26 @@ impl StdHost {
         &mut self,
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_funded_remote_fragment_inner(scope, RemoteSignRetention::default(), false)
+    }
+
+    #[cfg(all(test, feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(crate) fn prepare_funded_ryan_fixture(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+        retention: RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_funded_remote_fragment_inner(scope, retention, true)
+    }
+
+    fn prepare_funded_remote_fragment_inner(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+        retention: RemoteSignRetention,
+        allow_ryan_fixture: bool,
+    ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
-        if fragment.placements.iter().any(|placement| {
+        if !allow_ryan_fixture && fragment.placements.iter().any(|placement| {
             matches!(
                 placement.implementation_id.as_str(),
                 conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
@@ -59,7 +77,6 @@ impl StdHost {
         )?;
         let lowered = lower_prepared_body_fragment(scope, lowering_bytes)
             .map_err(|e| format!("funded remote lowering: {e:?}"))?;
-        let retention = RemoteSignRetention::default();
         let runtime_bytes =
             InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
         let reservation_bytes = self
@@ -98,6 +115,12 @@ impl StdHost {
                 self.speech_recognition.as_ref(),
                 Some(&self.kernel_resources),
             )?;
+            #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+            if allow_ryan_fixture {
+                runtime.prepare_ryan_sessions_with(
+                    fragment, self.ryan_body_voice.as_ref(), Some(&self.kernel_resources),
+                )?;
+            }
             runtime.prepare_funded_background_generation(
                 self.local_model.as_deref_mut(),
                 &self.kernel_resources,

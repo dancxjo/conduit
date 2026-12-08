@@ -192,6 +192,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
                 if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND => 0,
             #[cfg(test)]
+            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION => 0,
+            #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
         };

@@ -53,6 +53,17 @@ fn checked_body_play_renders_generated_replies_as_ryan_pcm() {
     exercise_thinking(ThinkingOutput::Voice);
 }
 
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+#[ignore = "requires reviewed local Ryan assets, native worker and Ollama"]
+fn checked_body_play_funds_ryan_voice_to_pcm() {
+    exercise_thinking(ThinkingOutput::FundedVoice);
+}
+
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_funds_two_committed_speech_replies() {
@@ -70,6 +81,12 @@ enum ThinkingOutput {
         target_env = "gnu"
     ))]
     Voice,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    FundedVoice,
 }
 
 fn exercise_thinking(output: ThinkingOutput) {
@@ -78,13 +95,25 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_arch = "x86_64",
         target_env = "gnu"
     ))]
-    let render_voice = output == ThinkingOutput::Voice;
+    let render_voice = matches!(output, ThinkingOutput::Voice | ThinkingOutput::FundedVoice);
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    let funded_voice = output == ThinkingOutput::FundedVoice;
     #[cfg(not(all(
         feature = "native-model-backing",
         target_arch = "x86_64",
         target_env = "gnu"
     )))]
     let render_voice = false;
+    #[cfg(not(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
+    let funded_voice = false;
     let commit_only = output == ThinkingOutput::Segment;
     let project_text = output != ThinkingOutput::Result;
     let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
@@ -128,6 +157,13 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_env = "gnu"
     )))]
     let authority = Vec::new();
+
+    if funded_voice {
+        let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
+        bounds.heap_arena_bytes = 1100 * 1024 * 1024;
+        bounds.evidence_items = 32768;
+        host.kernel_resources.bind_image_bounds(&bounds).unwrap();
+    }
 
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
@@ -249,16 +285,38 @@ fn exercise_thinking(output: ThinkingOutput) {
     if render_voice {
         crate::InstalledRemoteFragment::prove_reply_committer_host_backing(scope.fragment());
         crate::InstalledRemoteFragment::prove_ryan_provider_metadata(scope.fragment(), &host);
-        let admitted = host
-            .prepare_fixture_remote_fragment(
-                scope.fragment(),
-                crate::RemoteSignRetention {
-                    event_items: 8192,
-                    remote_items: 8192,
-                },
-            )
-            .unwrap();
-        thinking_voice::render(&mut host, admitted);
+        let retention = crate::RemoteSignRetention {
+            event_items: 8192,
+            remote_items: 8192,
+        };
+        if funded_voice {
+            let memory = host.kernel_resources.image_memory_observer();
+            let baseline = memory.load(Ordering::Acquire);
+            assert!(host
+                .prepare_funded_remote_fragment(scope)
+                .err()
+                .unwrap()
+                .contains("does not fund the Ryan provider"));
+            assert_eq!(memory.load(Ordering::Acquire), baseline);
+            let probe = crate::allocation_probe::begin();
+            let admitted = host.prepare_funded_ryan_fixture(scope, retention).unwrap();
+            let requested = probe.finish_bytes();
+            let charged = memory.load(Ordering::Acquire) - baseline;
+            assert!(charged > 768 * 1024 * 1024);
+            assert!(requested < charged);
+            println!(
+                "funded Ryan Body Play={} reserved={charged} preparation_requested={requested}",
+                admitted.identity().active_play_id.as_str(),
+            );
+            thinking_voice::render(&mut host, admitted);
+            assert_eq!(memory.load(Ordering::Acquire), baseline);
+            assert!(host.kernel_resources.is_idle());
+        } else {
+            let admitted = host
+                .prepare_fixture_remote_fragment(scope.fragment(), retention)
+                .unwrap();
+            thinking_voice::render(&mut host, admitted);
+        }
         return;
     }
     let memory = host.kernel_resources.image_memory_observer();

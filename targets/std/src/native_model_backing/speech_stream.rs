@@ -76,6 +76,10 @@ impl PreparedRyanStream {
         })
     }
 
+    pub(crate) fn retire(&mut self) -> Result<(), String> {
+        self.worker.unload().map_err(|error| format!("retire Ryan stream: {error:?}"))
+    }
+
     /// A continuation is issued by the speech Back after the previous PCM
     /// block is accepted on its output cord.
     pub fn next(

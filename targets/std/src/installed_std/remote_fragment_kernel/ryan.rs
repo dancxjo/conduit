@@ -115,31 +115,63 @@ impl InstalledRemoteFragment {
         fragment: &PlanFragment,
         provider: Option<&RyanBodyProvider>,
     ) -> Result<(), String> {
+        self.prepare_ryan_sessions_with(fragment, provider, None)
+    }
+
+    pub(crate) fn prepare_ryan_sessions_with(
+        &mut self,
+        fragment: &PlanFragment,
+        provider: Option<&RyanBodyProvider>,
+        ledger: Option<&crate::kernel_preparation::KernelResourceLedger>,
+    ) -> Result<(), String> {
         use sha2::{Digest, Sha256};
-        self.ryan = fragment
+        let placements = fragment
             .placements
             .iter()
-            .filter(|placement| {
-                matches!(
-                    placement.implementation_id.as_str(),
-                    conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
-                        | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
-                )
-            })
-            .map(|placement| {
-                let provider =
-                    provider.ok_or("selected remote Ryan Back has no initialized provider")?;
-                let node = self
-                    .lowered
-                    .identity
-                    .node_for_placement(&placement.placement_id)
-                    .ok_or("selected remote Ryan Back has no exact lowered node")?;
-                let digest = Sha256::digest(placement.placement_id.as_str().as_bytes());
-                let seed =
-                    u64::from_le_bytes(digest[..8].try_into().expect("fixed placement digest"));
-                Ok((node, provider.start(placement, seed)?))
-            })
-            .collect::<Result<_, String>>()?;
+            .filter(|placement| is_ryan(placement));
+        let mut sessions = Vec::with_capacity(placements.clone().count());
+        for placement in placements {
+            let provider =
+                provider.ok_or("selected remote Ryan Back has no initialized provider")?;
+            let node = self
+                .lowered
+                .identity
+                .node_for_placement(&placement.placement_id)
+                .ok_or("selected remote Ryan Back has no exact lowered node")?;
+            let digest = Sha256::digest(placement.placement_id.as_str().as_bytes());
+            let seed = u64::from_le_bytes(digest[..8].try_into().expect("fixed placement digest"));
+            let session = match ledger {
+                Some(ledger) => provider.start_funded(placement, seed, ledger)?,
+                None => provider.start(placement, seed)?,
+            };
+            sessions.push((node, session));
+        }
+        self.ryan = sessions;
         Ok(())
     }
+
+    pub(crate) fn retire_ryan_sessions(&mut self) -> Result<(), String> {
+        for (_, session) in &mut self.ryan {
+            session.retire()?;
+        }
+        self.ryan.clear();
+        Ok(())
+    }
+}
+
+fn is_ryan(placement: &conduit_core::PlannedGear) -> bool {
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+    )
+}
+
+pub(super) fn session_table_backing_bytes(fragment: &PlanFragment) -> Option<usize> {
+    fragment
+        .placements
+        .iter()
+        .filter(|placement| is_ryan(placement))
+        .count()
+        .checked_mul(core::mem::size_of::<(NodeId, PreparedRyanStream)>())
 }

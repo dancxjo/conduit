@@ -160,6 +160,8 @@ impl InstalledRemoteFragment {
                 .ok_or("remote runtime backing overflow")?;
             Ok::<_, &str>(())
         };
+        #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        add(ryan::session_table_backing_bytes(fragment).ok_or("Ryan session table backing overflow")?)?;
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
         add(Self::pcm_conversion_preparation_bytes(fragment, lowered)?)?;
         add(Self::whisper_output_preparation_bytes(fragment))?;
