@@ -80,6 +80,21 @@ mod unix {
         assert_eq!(probe.finish_bytes(), 0);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_adapter_clone_matches_its_memory_recipe() {
+        use super::super::{adapter_clone_backing, clone_worker_adapter};
+        let owner = finite_adapter_fixture();
+        let probe = crate::allocation_probe::begin();
+        let backing = adapter_clone_backing(&owner).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let copy = Box::new(clone_worker_adapter(&owner, None));
+        assert_eq!(probe.finish_bytes(), backing);
+        assert_eq!(copy.offer, owner.offer);
+        assert_eq!(copy.endpoint, owner.endpoint);
+    }
+
     #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
     fn image_ledger_fixture() -> crate::StdHost {
         let mut host = crate::StdHost::new();
@@ -103,7 +118,7 @@ mod unix {
         let ledger = &host.kernel_resources;
         let observer = ledger.image_memory_observer();
         let baseline = observer.load(Ordering::Acquire);
-        let backing = prepared_storage_backing(8, 1024).unwrap();
+        let backing = prepared_storage_backing(&owner, 8, 1024).unwrap();
         let short = ledger.fund_tick_preparation(backing - 1).unwrap();
         assert!(
             Worker::prepare_with_storage(&owner, core::slice::from_ref(&flow), Some(short))
@@ -142,7 +157,7 @@ mod unix {
         let ledger = &host.kernel_resources;
         let observer = ledger.image_memory_observer();
         let baseline = observer.load(Ordering::Acquire);
-        let backing = prepared_storage_backing(256, 4096).unwrap();
+        let backing = prepared_storage_backing(&adapter, 256, 4096).unwrap();
         let lease = ledger.fund_tick_preparation(backing).unwrap();
         let table = std::sync::Arc::new(vec![flow.clone()]);
         adapter.generation_worker = Some(

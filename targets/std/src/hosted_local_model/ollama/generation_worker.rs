@@ -58,7 +58,7 @@ impl Worker {
             .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND);
         let (count, input, output) = funding_shape(selected.clone())?;
         #[cfg(target_os = "linux")]
-        validate_prepared_storage(prepared_storage_lease.as_ref(), input, output)?;
+        validate_prepared_storage(owner, prepared_storage_lease.as_ref(), input, output)?;
         let mut admitted = Vec::with_capacity(count);
         admitted.extend(selected.cloned());
         Self::prepare_shared_with_storage(
@@ -97,7 +97,7 @@ impl Worker {
         #[cfg(target_os = "linux")] prepared_storage_lease: Option<ImageMemoryLease>,
     ) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
-        validate_prepared_storage(prepared_storage_lease.as_ref(), input, output)?;
+        validate_prepared_storage(owner, prepared_storage_lease.as_ref(), input, output)?;
         // The bounded process-group profile is Unix-specific. Other hosted
         // profiles keep their existing publication-only cancellation behavior.
         let transport = if cfg!(unix) {
@@ -109,15 +109,7 @@ impl Worker {
             .as_ref()
             .map(generation_transport::Transport::cancellation)
             .unwrap_or_else(generation_transport::Cancellation::new);
-        let adapter = Box::new(OllamaLocalModelAdapter {
-            offer: owner.offer.clone(),
-            endpoint: owner.endpoint.clone(),
-            model_name: owner.model_name.clone(),
-            next_request_sequence: owner.next_request_sequence,
-            active_stream: None,
-            generation_worker: None,
-            generation_transport: transport,
-        });
+        let adapter = Box::new(clone_worker_adapter(owner, transport));
         let table = Arc::clone(&placements);
         let exchange = Arc::new(Exchange::default());
         let worker = WorkerExit(Arc::clone(&exchange));
@@ -255,6 +247,7 @@ impl Worker {
 
 #[cfg(target_os = "linux")]
 fn validate_prepared_storage(
+    owner: &OllamaLocalModelAdapter,
     lease: Option<&ImageMemoryLease>,
     input: usize,
     output: usize,
@@ -263,7 +256,7 @@ fn validate_prepared_storage(
         if !cfg!(conduit_prepared_process_layout) {
             return Err("prepared Ollama storage requires a qualified process layout".into());
         }
-        if lease.reserved_bytes() < prepared_storage_backing(input, output)? {
+        if lease.reserved_bytes() < prepared_storage_backing(owner, input, output)? {
             return Err("Ollama prepared storage reservation is too small".into());
         }
     }
@@ -272,11 +265,16 @@ fn validate_prepared_storage(
 
 /// Fixed provider wire buffers, exchange slots, bounded thread startup,
 /// guarded mapping, and charge.
-/// Full admission additionally requires the worker's metadata and per-call work.
+/// Full admission additionally requires executable discovery and per-call work.
 #[cfg(target_os = "linux")]
-fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'static str> {
-    generation_transport::wire_buffer_backing_bytes()
-        .checked_add(input)
+fn prepared_storage_backing(
+    owner: &OllamaLocalModelAdapter,
+    input: usize,
+    output: usize,
+) -> Result<usize, &'static str> {
+    generation_transport::prepared_transport_backing_bytes(&owner.endpoint)?
+        .checked_add(adapter_clone_backing(owner)?)
+        .and_then(|n| n.checked_add(input))
         .and_then(|n| n.checked_add(output))
         .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
         .and_then(|n| n.checked_add(Exchange::backing_bytes()))
@@ -284,6 +282,61 @@ fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'stat
         .and_then(|n| n.checked_add(generation_transport::Cancellation::backing_bytes()))
         .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))
         .ok_or("Ollama prepared storage backing overflow")
+}
+
+fn clone_worker_adapter(
+    owner: &OllamaLocalModelAdapter,
+    transport: Option<generation_transport::Transport>,
+) -> OllamaLocalModelAdapter {
+    OllamaLocalModelAdapter {
+        offer: owner.offer.clone(),
+        endpoint: owner.endpoint.clone(),
+        model_name: owner.model_name.clone(),
+        next_request_sequence: owner.next_request_sequence,
+        active_stream: None,
+        generation_worker: None,
+        generation_transport: transport,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn adapter_clone_backing(owner: &OllamaLocalModelAdapter) -> Result<usize, &'static str> {
+    let LocalModelOffer {
+        identity,
+        supported_profiles,
+        limits: _,
+        initialized: _,
+        lifecycle: _,
+        determinism: _,
+    } = &owner.offer;
+    let LocalModelIdentity {
+        runtime_name,
+        runtime_version,
+        runtime_build_identity,
+        model_name,
+        model_content_identity,
+        architecture,
+        parameter_profile,
+        quantization,
+    } = identity;
+    [
+        runtime_name,
+        runtime_version,
+        runtime_build_identity,
+        model_name,
+        model_content_identity,
+        architecture,
+        parameter_profile,
+        quantization,
+        &owner.endpoint,
+        &owner.model_name,
+    ]
+    .into_iter()
+    .map(|value| value.len())
+    .chain([std::mem::size_of_val(supported_profiles.as_slice())])
+    .try_fold(std::mem::size_of::<OllamaLocalModelAdapter>(), |bytes, amount| {
+        bytes.checked_add(amount).ok_or("generation adapter backing overflow")
+    })
 }
 
 impl OllamaLocalModelAdapter {

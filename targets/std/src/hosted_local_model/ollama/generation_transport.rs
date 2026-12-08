@@ -29,6 +29,20 @@ const MAXIMUM_RESPONSE_BYTES: usize = super::MAXIMUM_INVENTORY_BYTES;
 const MAXIMUM_DIAGNOSTIC_BYTES: usize = 4_096;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
+const CURL_ARGUMENTS: [&str; 9] = [
+    "--silent",
+    "--show-error",
+    "--fail",
+    "--max-time",
+    super::REQUEST_TIMEOUT_SECONDS,
+    "--header",
+    "content-type: application/json",
+    "--data-binary",
+    "@-",
+];
+const COMPLETION_PATH: &str = "/api/generate";
+const MAXIMUM_CURL_PROGRAM_BYTES: usize = 4096;
+
 #[derive(Clone)]
 pub(super) struct Cancellation(Arc<AtomicBool>);
 
@@ -60,12 +74,33 @@ impl Cancellation {
     }
 }
 
+/// Selected command preparation and its bounded spawn residual, plus the
+/// request buffer. Executable discovery and the external child are separate.
 #[cfg(target_os = "linux")]
-pub(super) const fn wire_buffer_backing_bytes() -> usize {
-    MAXIMUM_REQUEST_BYTES
-        + MAXIMUM_RESPONSE_BYTES
-        + MAXIMUM_DIAGNOSTIC_BYTES
-        + crate::hosted_process::layout::DIAGNOSTIC_BYTES
+pub(super) fn prepared_transport_backing_bytes(endpoint: &str) -> Result<usize, &'static str> {
+    let url_bytes = endpoint
+        .len()
+        .checked_add(COMPLETION_PATH.len())
+        .ok_or("generation URL backing overflow")?;
+    let mut argument_lengths = CURL_ARGUMENTS
+        .iter()
+        .map(|value| value.len())
+        .chain([url_bytes]);
+    let layout = crate::hosted_process::layout::process_layout(
+        MAXIMUM_CURL_PROGRAM_BYTES,
+        argument_lengths.clone(),
+        MAXIMUM_RESPONSE_BYTES,
+        MAXIMUM_DIAGNOSTIC_BYTES,
+    )?;
+    // The caller-owned argv and fixed LC_ALL pair coexist with the Command.
+    argument_lengths.try_fold(
+        MAXIMUM_REQUEST_BYTES
+            .checked_add(layout.preparation_bytes)
+            .and_then(|n| n.checked_add(layout.spawn_bytes))
+            .and_then(|n| n.checked_add("LC_ALL".len() + "C".len()))
+            .ok_or("generation command backing overflow")?,
+        |bytes, length| bytes.checked_add(length).ok_or("generation argument backing overflow"),
+    )
 }
 
 pub(super) struct Transport {
@@ -76,28 +111,33 @@ pub(super) struct Transport {
 
 impl Transport {
     pub(super) fn prepare(endpoint: &str) -> Result<Self, String> {
-        let executable = std::env::var_os("PATH")
-            .into_iter()
-            .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let executable = std::env::split_paths(&search_path)
             .map(|directory| directory.join("curl"))
             .find(|candidate| executable(candidate))
             .and_then(|candidate| candidate.canonicalize().ok())
             .ok_or("prepare generation transport: curl executable is unavailable")?;
-        let arguments = [
-            "--silent".into(),
-            "--show-error".into(),
-            "--fail".into(),
-            "--max-time".into(),
-            super::REQUEST_TIMEOUT_SECONDS.into(),
-            "--header".into(),
-            "content-type: application/json".into(),
-            "--data-binary".into(),
-            "@-".into(),
-            format!("{endpoint}/api/generate").into(),
-        ];
+        Self::prepare_program(endpoint, &executable)
+    }
+
+    fn prepare_program(endpoint: &str, executable: &std::path::Path) -> Result<Self, String> {
+        if cfg!(conduit_prepared_process_layout)
+            && executable.as_os_str().len() > MAXIMUM_CURL_PROGRAM_BYTES
+        {
+            return Err("prepare generation transport: curl program path is too long".into());
+        }
+        let mut url = String::with_capacity(endpoint.len() + COMPLETION_PATH.len());
+        url.push_str(endpoint);
+        url.push_str(COMPLETION_PATH);
+        let mut arguments = CURL_ARGUMENTS
+            .map(OsString::from)
+            .into_iter()
+            .chain([url.into()]);
+        let arguments: [OsString; CURL_ARGUMENTS.len() + 1] =
+            std::array::from_fn(|_| arguments.next().expect("fixed curl arguments"));
         let environment = [(OsString::from("LC_ALL"), OsString::from("C"))];
         let request = ProcessRequest {
-            program: &executable,
+            program: executable,
             arguments: &arguments,
             environment: &environment,
             // Select a piped stdin. The actual request bytes arrive at capture.

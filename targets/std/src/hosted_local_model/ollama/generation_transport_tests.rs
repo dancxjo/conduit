@@ -143,6 +143,23 @@ mod unix {
         assert_eq!(transport.request.as_ptr(), address);
     }
 
+    #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
+    #[test]
+    fn selected_curl_buffer_and_command_preparation_fit_the_worker_charge() {
+        let endpoint = "http://127.0.0.1:11434";
+        let program = std::path::Path::new("/usr/bin/curl");
+        let probe = crate::allocation_probe::begin();
+        let admitted = prepared_transport_backing_bytes(endpoint).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let transport = Transport::prepare_program(endpoint, program).unwrap();
+        let requested = probe.finish_bytes();
+        assert!(
+            requested + transport.process.spawn_backing_bytes()
+                <= admitted + Cancellation::backing_bytes()
+        );
+    }
+
     #[cfg(conduit_prepared_process_layout)]
     #[test]
     fn prepared_curl_spawn_requests_fit_the_reviewed_process_recipe() {
