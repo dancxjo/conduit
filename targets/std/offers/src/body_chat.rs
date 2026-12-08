@@ -34,6 +34,11 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
             artifact_id: ArtifactId::from(BODY_CHAT_PROMPT_STD_ARTIFACT),
             host_calls: vec![
                 operation(
+                    BODY_CHAT_CONTEXT_OPERATION,
+                    conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
+                    0,
+                ),
+                operation(
                     BODY_CHAT_MESSAGE_OPERATION,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
                     conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
@@ -42,11 +47,6 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
                     BODY_CHAT_RESPONSE_OPERATION,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
                     conduit_chat::BodyChatMessage::MAXIMUM_BYTES as u32,
-                ),
-                operation(
-                    BODY_CHAT_CONTEXT_OPERATION,
-                    conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
-                    0,
                 ),
             ],
             resource_requirements: vec![],
@@ -96,6 +96,7 @@ mod tests {
         assert_eq!(prompt.outputs, prompt_contract.outputs);
         assert_eq!(prompt.limits, prompt_contract.limits);
         assert_eq!(prompt.host_calls.len(), 3);
+        assert!(prompt.host_calls.windows(2).all(|pair| pair[0] < pair[1]));
 
         let context = body_conversation_context_std_offer();
         let context_contract = conduit_chat::body_conversation_context_semantic_contract();

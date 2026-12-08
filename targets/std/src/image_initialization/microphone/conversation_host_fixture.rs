@@ -1,0 +1,147 @@
+//! Construct the checked Host from reviewed replay or deterministic input.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+fn save_executable(path: &Path, script: &str) {
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+pub(super) fn audio_host(
+    root: &Path,
+    reviewed: Option<&ReviewedWhisper>,
+    configure: impl FnOnce(&mut HostConfiguration),
+) -> StdHost {
+    use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
+    let microphone = root.join("arecord");
+    let coverage_file = root.join("coverage.native");
+    let silence = "\\000\\000".repeat(320);
+    let payload = if let Some(reviewed) = reviewed {
+        let mut pcm = fs::read(&reviewed.pcm).unwrap();
+        assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
+        pcm.resize(pcm.len().next_multiple_of(640), 0);
+        let path = root.join("speech.pcm");
+        fs::write(&path, pcm).unwrap();
+        format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{silence}'; done\n/bin/cat {path:?}\nwhile :; do printf '{silence}'; done")
+    } else {
+        let speech = "\\020\\020".repeat(320);
+        format!(
+            r#"i=0
+while :; do
+    if [ "$i" -ge 20 ] && [ "$i" -lt 35 ]; then printf '{speech}'; else printf '{silence}'; fi
+    i=$((i+1))
+done"#
+        )
+    };
+    let script = format!(
+        r#"#!/bin/sh
+set -e
+if [ "$2" = "-l" ]; then
+    printf '%s\n' 'card 65535: PeteFixture [Pete fixture], device 7: Fixture [Fixture]'
+    exit 0
+fi
+{payload}
+"#
+    );
+    save_executable(&microphone, &script);
+    let (whisper, model) = if let Some(reviewed) = reviewed {
+        (reviewed.executable.clone(), reviewed.model.clone())
+    } else {
+        let whisper = root.join("whisper");
+        let model = root.join("model.bin");
+        save_executable(
+            &whisper,
+            r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+    if [ "$1" = --output-file ]; then out=$2; shift 2; else shift; fi
+done
+printf 'Pete, hello\n' > "${out}.txt"
+"#,
+        );
+        fs::write(&model, b"synthetic review model").unwrap();
+        (whisper, model)
+    };
+    let discovery = WhisperDiscovery::inspect(&whisper, &model).unwrap();
+    let coverage = crate::hosted_language::tests::fixture_coverage(
+        &discovery.provider_identity(),
+        "en",
+        "language/english",
+    );
+    fs::write(&coverage_file, coverage.clone().encode().unwrap()).unwrap();
+    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(20));
+    let (recognition, _) = super::super::checked_recognizer_fixture::build(
+        &whisper,
+        &model,
+        &coverage_file,
+        &discovery,
+        limits,
+        768 * 1024 * 1024,
+    );
+    let mut source = recognition.configuration().clone();
+    source.limits.heap_arena_bytes = 1024 * 1024 * 1024;
+    source.bases.push(ConfigurationBase {
+        kind: BASE_KIND.into(),
+        implementation: Some(CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION.into()),
+        implementations: vec![],
+        initialization: Some(
+            serde_json::from_value(serde_json::json!({
+                "executable": microphone,
+                "executable_sha256": format!("{:x}", Sha256::digest(script.as_bytes())),
+                "card_id": "PeteFixture",
+                "base_identity": "alsa-card-65535",
+                "device": 7,
+                "capture_milliseconds": 1000,
+                "timeout_milliseconds": 3000,
+            }))
+            .unwrap(),
+        ),
+    });
+    for offer in [
+        conduit_std_offers::standing_microphone_pcm_offer(),
+        conduit_std_offers::speech_endpoint_offer(),
+    ] {
+        source.capabilities.push(CapabilityIntent {
+            kind: offer.kind_id.as_str().into(),
+            pinned_implementation: Some(offer.implementation.implementation_id.as_str().into()),
+        });
+    }
+    source.resources.push(ResourceBudget {
+        id: "std/audio/alsa-input/alsa-card-65535/card-PeteFixture/device-7".into(),
+        class: MICROPHONE_CAPTURE_RESOURCE_CLASS.into(),
+        slots: 1,
+        bytes: 32000,
+    });
+    configure(&mut source);
+    let catalog = conduit_workspace_make::catalog();
+    let packages = conduit_workspace_make::package_set();
+    let checked = check_host_configuration(source, &catalog, &packages).unwrap();
+    let (image, _) = build_default_host_image(
+        checked.profile().clone(),
+        &catalog,
+        &packages,
+        &BuildInputs {
+            source_identity: "fixture/checked-speech-input".into(),
+            toolchain_available: true,
+        },
+    )
+    .unwrap();
+    let recognizer = discovery
+        .declare_language_coverage(coverage)
+        .unwrap()
+        .initialize(limits)
+        .unwrap();
+    StdHost::from_selected_speech_input_image(
+        StdHostConfig {
+            host_id: "host/speech".into(),
+            boot_id: "boot/speech".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        &image,
+        &catalog,
+        &checked,
+        Some(recognizer),
+        None,
+    )
+    .unwrap()
+}

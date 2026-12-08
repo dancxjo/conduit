@@ -99,6 +99,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::whisper_clip_speech_offer(),
             conduit_std_offers::speech_endpoint_offer(),
             conduit_std_offers::model_result_flow_to_text_std_offer(),
+            conduit_std_offers::body_chat_prompt_std_offer(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
             conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),

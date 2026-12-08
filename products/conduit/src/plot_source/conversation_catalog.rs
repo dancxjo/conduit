@@ -76,8 +76,8 @@ mod tests {
         for kind in [
             "media/listen-microphone-pcm",
             "speech/endpoint-windows",
-            "speech/recognize-windows",
-            "speech/addressed-turn-to-text",
+            "speech/recognize-committed-clips",
+            "speech/addressed-clip-to-text",
             "llm/generate-flow",
             "speech/commit-generated-replies",
             "speech/synthesize-stream",
@@ -115,7 +115,6 @@ mod tests {
         let members = [
             "endpoint",
             "recognize",
-            "recognized",
             "speech-text",
             "model",
             "reply-text",
