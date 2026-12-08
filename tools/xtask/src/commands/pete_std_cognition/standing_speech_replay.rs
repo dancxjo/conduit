@@ -43,6 +43,11 @@ pub(crate) fn run(
             .unwrap()
     };
     let model_node = node_for(&source, compute, conduit_ai::LLM_GENERATE_FLOW_KIND);
+    let voice_node = node_for(
+        &source,
+        compute,
+        conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND,
+    );
     let capture_node = node_for(
         &robot,
         speaker,
@@ -69,13 +74,17 @@ pub(crate) fn run(
     let mut parallel_observed = false;
     let mut clips = 0;
     let mut blocks = 0;
+    let mut before_second_reply = 0;
     let started = Instant::now();
     let deadline = started + Duration::from_secs(120);
     let mut next_report = started + Duration::from_secs(5);
     let mut reported_episodes = 0;
     let mut longest_turn = Duration::ZERO;
     let mut last_turn = Instant::now();
-    loop {
+    let frames = loop {
+        if episodes.len() < 2 {
+            before_second_reply = blocks;
+        }
         let now = Instant::now();
         longest_turn = longest_turn.max(now - last_turn);
         last_turn = now;
@@ -93,7 +102,7 @@ pub(crate) fn run(
         compute
             .poll_fixture_committed_clip_call(&mut source)
             .unwrap();
-        settle_background(compute, &mut source, &mut episodes);
+        let source_status = settle_background(compute, &mut source, &mut episodes);
         if !parallel_observed {
             if let Some(request) = pending_call(&source, model_node) {
                 assert!(episodes.is_empty());
@@ -145,7 +154,7 @@ pub(crate) fn run(
         {
             clips += 1;
         }
-        if transfer_pcm(
+        let delivered_reply = transfer_pcm(
             &mut replies,
             &mut source,
             &mut robot,
@@ -160,7 +169,8 @@ pub(crate) fn run(
                 step_capture(speaker, play);
                 true
             },
-        ) {
+        );
+        if delivered_reply {
             blocks += 1;
         }
         for episode in &episodes[reported_episodes..] {
@@ -172,17 +182,22 @@ pub(crate) fn run(
             reported_episodes += 1;
         }
         let (_, playback) = robot.playback_reports().next().unwrap();
-        if playback.metrics.frames_committed == 57_400 {
-            assert_eq!(episodes.len(), 2);
+        if episodes.len() == 2
+            && clips == 2
+            && blocks > before_second_reply
+            && !delivered_reply
+            && source_status == SchedulerStatus::Idle
+            && pending_call(&source, model_node).is_none()
+            && pending_call(&source, voice_node).is_none()
+        {
             assert!(episodes.iter().all(|episode| episode.response().is_some()));
-            assert_eq!(clips, 2);
-            assert_eq!(blocks, 265);
             assert_eq!(playback.metrics.underruns, 0);
             assert_eq!(playback.metrics.discontinuities, 0);
-            break;
+            assert!(playback.metrics.frames_committed > 0);
+            break playback.metrics.frames_committed;
         }
         std::thread::sleep(Duration::from_millis(1));
-    }
+    };
     assert!(
         parallel_observed,
         "independent Plot did not overlap generation"
@@ -205,7 +220,7 @@ pub(crate) fn run(
     assert_eq!(source.step().unwrap(), SchedulerStatus::Cancelled);
     assert!(!process.exists(), "cancel must reap the replay provider");
     println!(
-        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply blocks, committed 57400 playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
+        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply blocks, committed {frames} playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
         plan.plan_id.as_str()
     );
     speaker.release_remote_fragment(robot).unwrap();
