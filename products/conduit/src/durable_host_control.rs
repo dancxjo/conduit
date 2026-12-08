@@ -68,6 +68,7 @@ pub(crate) fn supports_native_mask_action_intent(intent: &str) -> bool {
                 | "conduit.intent/lull@1"
                 | "conduit.intent/open-body-overview@1"
                 | "conduit.intent/open-inspection@1"
+                | "conduit.intent/open-plot-library@1"
         )
 }
 

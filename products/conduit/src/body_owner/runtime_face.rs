@@ -96,7 +96,9 @@ impl Owner {
                     && action.arguments.is_empty()
                     && matches!(
                         action.intent.as_str(),
-                        "conduit.intent/open-inspection@1" | "conduit.intent/open-body-overview@1"
+                        "conduit.intent/open-inspection@1"
+                            | "conduit.intent/open-body-overview@1"
+                            | "conduit.intent/open-plot-library@1"
                     )
             })
     }
@@ -125,29 +127,34 @@ impl Owner {
         interaction: &conduit_face::FaceInteraction,
     ) -> Result<serde_json::Value, String> {
         use conduit_face::FaceOperatorActionKind;
-        let (inspect, patchbay) = match action {
+        let (inspect, patchbay, library) = match action {
             FaceOperatorActionKind::OpenInspection(plot)
                 if self
                     .runtime_patchbay
                     .as_ref()
                     .is_some_and(|route| route.matches_plot(plot)) =>
             {
-                (false, true)
+                (false, true, false)
             }
             FaceOperatorActionKind::OpenInspection(plot)
                 if self
                     .current_home_fragment()
                     .is_some_and(|home| *plot == home.basis.checked_plot_id) =>
             {
-                (true, false)
+                (true, false, false)
             }
-            FaceOperatorActionKind::OpenOverview => (false, false),
+            FaceOperatorActionKind::OpenOverview => (false, false, false),
+            FaceOperatorActionKind::OpenLibrary => (false, false, true),
             _ => return Err("action does not target a current inspection".into()),
         };
-        if self.runtime_face_inspection != inspect || self.patchbay_inspection != patchbay {
+        if self.runtime_face_inspection != inspect
+            || self.patchbay_inspection != patchbay
+            || self.runtime_face_library != library
+        {
             self.advance_runtime_face_revision()?;
             self.runtime_face_inspection = inspect;
             self.patchbay_inspection = patchbay;
+            self.runtime_face_library = library;
         }
         Ok(serde_json::json!({
             "schema": "conduit.body/inspection-navigation@1",
@@ -155,7 +162,7 @@ impl Owner {
             "prior_face_id": interaction.face_id,
             "prior_show_id": interaction.show_id,
             "interaction_id": interaction.identity.as_str(),
-            "context": if patchbay { "patchbay" } else if inspect { "inspection" } else { "overview" }
+            "context": if patchbay { "patchbay" } else if inspect { "inspection" } else if library { "library" } else { "overview" }
         }))
     }
 
@@ -279,4 +286,44 @@ impl Owner {
                 })
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn home_library_navigation_keeps_the_body_and_rejects_the_retired_show() {
+    use conduit_face::FaceInteraction;
+
+    let (root, mut owner) = crate::durable_host::owner::service_workset_fixture();
+    let navigation = |owner: &Owner, intent| {
+        let face = owner.project_body_face(None).unwrap().face;
+        let offered = face
+            .actions
+            .iter()
+            .find(|action| action.intent == intent)
+            .unwrap();
+        let show = crate::mask_test_common::available_mask_show(&face);
+        let interaction =
+            FaceInteraction::new(&face, &show, &offered.identity, &offered.target, vec![], 1)
+                .unwrap();
+        (show, interaction)
+    };
+    let (show, interaction) = navigation(&owner, "conduit.intent/open-plot-library@1");
+    let result = owner.navigate_home_inspection(&show, &interaction).unwrap();
+    assert_eq!(result["context"], "library");
+    let library = owner.project_body_face(None).unwrap().face;
+    assert!(library.interaction_context.identity.contains("/library/"));
+    assert_eq!(library.basis.body_id, show.show.body_id);
+    assert!(owner.navigate_home_inspection(&show, &interaction).is_err());
+
+    let (show, interaction) = navigation(&owner, "conduit.intent/open-body-overview@1");
+    let result = owner.navigate_home_inspection(&show, &interaction).unwrap();
+    assert_eq!(result["context"], "overview");
+    assert!(owner
+        .project_body_face(None)
+        .unwrap()
+        .face
+        .interaction_context
+        .identity
+        .contains("/overview/"));
+    std::fs::remove_dir_all(root).unwrap();
 }

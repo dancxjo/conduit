@@ -239,7 +239,11 @@ impl Owner {
             })
             .transpose()?
             .unwrap_or_default();
-        let mut context = FaceContext::Overview;
+        let mut context = if self.runtime_face_library {
+            FaceContext::Library
+        } else {
+            FaceContext::Overview
+        };
         let mut focus = FaceFocus::Body;
         let home = self.current_home_fragment();
         let patchbay = self
