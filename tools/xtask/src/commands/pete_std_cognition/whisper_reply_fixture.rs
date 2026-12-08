@@ -8,6 +8,11 @@ pub(super) fn install(startup: &mut StartupCatalog, profile: &mut ProfileCatalog
     conduit_tongues::install_speech_recognition_catalog(startup, profile)?;
     startup.insert_value_kind_alias("PcmClip", kind_id(conduit_audio::AUDIO_PCM_CLIP_INFO_ID))?;
     startup.insert(KindSignature {
+        kind: conduit_tongues::SPEECH_ENDPOINT_KIND.into(),
+        startup_parameters: Vec::new(),
+    })?;
+    profile.insert_kind(conduit_tongues::speech_endpoint_contract()).map_err(|error| error.to_string())?;
+    startup.insert(KindSignature {
         kind: SITUATE_CLIP_KIND.into(),
         startup_parameters: Vec::new(),
     })?;
@@ -98,7 +103,7 @@ fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
         0,
     )
     .map_err(|_| 2u16)?;
-    let anchor = conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 64_000, at, 0)
+    let anchor = conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 128_000, at, 0)
         .map_err(|_| 2u16)?;
     let frame = conduit_pete::pete_frame_from_committed_clip(
         &turn,

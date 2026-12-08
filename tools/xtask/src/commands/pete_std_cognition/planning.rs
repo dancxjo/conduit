@@ -287,13 +287,19 @@ fn plan_with_mode(
         conduit_chat::MAXIMUM_EPISODE_CHECKPOINT_BYTES
     };
     let clip_input = authoring.expanded.gears.iter().any(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND);
+    let endpoint_input = authoring.expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND
+    });
+    let (input_port, input_bytes) = if endpoint_input {
+        ("pcm", conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES)
+    } else if clip_input {
+        ("clips", conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32)
+    } else {
+        ("frames", conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32)
+    };
     let boundaries = [
         ("context", PortDirection::Input, 32_768),
-        (
-            if clip_input { "clips" } else { "frames" },
-            PortDirection::Input,
-            if clip_input { conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32 } else { conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32 },
-        ),
+        (input_port, PortDirection::Input, input_bytes),
         ("episodes", PortDirection::Output, 32_768),
     ]
     .into_iter()
@@ -349,7 +355,9 @@ fn plan_with_mode(
                 .iter()
                 .find(|gear| gear.gear_id == cord.source_gear_id)
                 .unwrap();
-            let maximum = if matches!(
+            let maximum = if source.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND {
+                conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
+            } else if matches!(
                 source.kind_id.as_str(),
                 conduit_chat::EPISODE_RETRIEVAL_PRODUCER_KIND
                     | conduit_chat::EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND
@@ -476,21 +484,28 @@ fn cadenced_spoken_history_has_one_checked_episode_to_playback_chain() {
 #[test]
 #[ignore = "requires an explicitly supplied reviewed Ryan voice fixture"]
 fn spoken_pete_plan_selects_ryan_and_the_fixture_speaker_without_starting() {
-    spoken_fixture_setup::exercise(false, false);
+    spoken_fixture_setup::exercise(false, false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires a reviewed Ryan voice and local pinned Gemma on the fixture host"]
 fn spoken_pete_drains_a_real_model_reply_to_the_deterministic_sink() {
-    spoken_fixture_setup::exercise(true, false);
+    spoken_fixture_setup::exercise(true, false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires reviewed Whisper, Gemma, and Ryan assets on the fixture Host"]
 fn one_play_runs_reviewed_whisper_gemma_and_ryan() {
-    spoken_fixture_setup::exercise(true, true);
+    spoken_fixture_setup::exercise(true, true, false);
+}
+
+#[cfg(all(test, feature = "pete-playback-fixture"))]
+#[test]
+#[ignore = "requires reviewed recorded PCM, Whisper, Gemma, and Ryan"]
+fn one_play_endpoints_pcm_before_whisper_gemma_and_ryan() {
+    spoken_fixture_setup::exercise(true, true, true);
 }
 
 #[cfg(test)]
@@ -504,15 +519,28 @@ mod spoken_execution_fixture;
 
 #[cfg(test)]
 fn checked_whisper_reply_fixture(seed: &[u8]) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+    checked_whisper_fixture(seed, false)
+}
+
+#[cfg(test)]
+fn checked_whisper_fixture(
+    seed: &[u8],
+    stream_pcm: bool,
+) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+    let speech = include_str!("../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit");
+    let source;
+    let (fixture, entry) = if stream_pcm {
+        source = [speech, include_str!("../../../../../plots/pete-cognition-cadenced/whisper-pcm-fixture.conduit")].join("\n");
+        (source.as_str(), "pete-whisper-pcm-fixture")
+    } else {
+        (speech, "pete-whisper-addressed-fixture")
+    };
     authoring_source_with_fixture(
         Some(seed),
         false,
         true,
         Some(include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit")),
-        Some((
-            include_str!("../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit"),
-            "pete-whisper-addressed-fixture",
-        )),
+        Some((fixture, entry)),
     )
 }
 

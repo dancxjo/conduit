@@ -1,7 +1,7 @@
 //! Prepare the exact dependencies of the local recorded speech proof.
 use super::*;
 
-pub(super) fn exercise(execute: bool, recognize: bool) {
+pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool) {
     #[cfg(not(feature = "pete-playback-fixture"))]
     assert!(!execute);
 
@@ -26,7 +26,7 @@ pub(super) fn exercise(execute: bool, recognize: bool) {
         conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
             .unwrap();
     let plot = if recognize {
-        checked_whisper_reply_fixture(&seed)
+        checked_whisper_fixture(&seed, stream_pcm)
     } else {
         checked_spoken_plot(&seed, execute)
     }
@@ -152,7 +152,9 @@ pub(super) fn exercise(execute: bool, recognize: bool) {
     }
     #[cfg(feature = "pete-playback-fixture")]
     if execute {
-        if recognize {
+        if stream_pcm {
+            spoken_execution_fixture::execute_pcm_stream(&mut host, &plot, &plan);
+        } else if recognize {
             spoken_execution_fixture::execute_whisper_clips(&mut host, &plot, &plan);
         } else {
             spoken_execution_fixture::execute(&mut host, &plot, &plan);

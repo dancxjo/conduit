@@ -349,3 +349,83 @@ fn recorded_clip(raw: &[u8], start: u64) -> Vec<u8> {
         .collect();
     encode_pcm_clip(&blocks.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap()
 }
+
+pub(super) fn execute_pcm_stream(
+    host: &mut StdHost,
+    authoring: &conduit_plot::ExpandedAuthoringPlot,
+    fragment: &PlanFragment,
+) {
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+    use std::time::{Duration, Instant};
+
+    let clips = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
+    let mut pcm = std::fs::read(clips.join("addressed-c.pcm")).unwrap();
+    pcm.extend_from_slice(&[0; 32_000]);
+    pcm.extend_from_slice(&std::fs::read(clips.join("addressed-d.pcm")).unwrap());
+    pcm.extend_from_slice(&[0; 32_000]);
+    assert!(pcm.len().is_multiple_of(2));
+    let mut play = host.prepare_remote_fragment(fragment).unwrap();
+    let track = ConnectionTrack::Payload;
+    let body = conduit_chat::encode_body_conversation_context(&context(authoring).unwrap()).unwrap();
+    assert_eq!(
+        play.admit_external_fore("context", track, 0, &body).unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    let mut episodes = Vec::with_capacity(2);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    for (index, block) in pcm.chunks(640).enumerate() {
+        let sequence = index as u64;
+        let frame = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            16_000,
+            PcmChannelLayout::Mono,
+            (block.len() / 2).try_into().unwrap(),
+            7,
+            sequence * 320,
+            false,
+        )
+        .unwrap()
+        .encode_frame(block)
+        .unwrap();
+        loop {
+            assert!(Instant::now() < deadline, "PCM input timed out");
+            host.poll_fixture_committed_clip_call(&mut play).unwrap();
+            assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+            match play.admit_external_fore("pcm", track, sequence, &frame).unwrap() {
+                RemoteIngressOutcome::Accepted { sequence: actual } if actual == sequence => break,
+                RemoteIngressOutcome::Full { sequence: actual } if actual == sequence => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                other => panic!("unexpected PCM admission {other:?}"),
+            }
+        }
+    }
+    loop {
+        assert!(Instant::now() < deadline, "endpoint or speech reply timed out");
+        host.poll_fixture_committed_clip_call(&mut play).unwrap();
+        assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+        if episodes.len() >= 2 && play.playback_reports().next().unwrap().1.metrics.frames_committed > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(episodes.len(), 2);
+    for episode in &episodes {
+        assert!(episode.response().is_some());
+        println!("Endpoint episode {} heard {:?}, source {}", episode.episode(), episode.observation().content(), episode.observation().identity());
+    }
+    for port in ["context", "pcm"] {
+        play.close_external_fore(port, track).unwrap();
+    }
+    assert_eq!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+    let (_, report) = play.playback_reports().next().unwrap();
+    assert_eq!(report.metrics.underruns, 0);
+    assert_eq!(report.metrics.discontinuities, 0);
+    println!(
+        "Endpoint speech Plan {} Play {} drained {} playback frames",
+        fragment.plan_id.as_str(),
+        play.identity().active_play_id.as_str(),
+        report.metrics.frames_committed,
+    );
+    host.release_remote_fragment(play).unwrap();
+}
