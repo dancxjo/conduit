@@ -6,7 +6,7 @@ pub(super) struct WhisperLanguages(Vec<Option<PreparedWhisperLanguage>>);
 
 pub(super) struct PreparedWhisperLanguage {
     request: LanguageRequest,
-    coverage: conduit_language::LanguageCoverage,
+    coverage_digest: [u8; 32],
 }
 
 impl WhisperLanguages {
@@ -68,11 +68,13 @@ impl WhisperLanguages {
 
 impl PreparedWhisperLanguage {
     pub(super) fn prepare(placement: &conduit_core::PlannedGear) -> Result<Self, String> {
-        let request = crate::hosted_language::admit(placement)
-            .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
-        let coverage = crate::hosted_language::coverage(placement)
-            .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
-        Ok(Self { request, coverage })
+        let (request, coverage_digest) =
+            crate::hosted_language::admit_with_coverage_digest(placement)
+                .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
+        Ok(Self {
+            request,
+            coverage_digest,
+        })
     }
 
     pub(super) fn request(&self) -> &LanguageRequest {
@@ -83,7 +85,7 @@ impl PreparedWhisperLanguage {
         &self,
         adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
     ) -> Result<(), crate::hosted_speech_recognition::WhisperFailure> {
-        adapter.validate_language_declaration(&self.coverage)
+        adapter.validate_language_declaration(self.coverage_digest)
     }
 }
 

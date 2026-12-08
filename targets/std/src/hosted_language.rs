@@ -84,15 +84,25 @@ pub(crate) fn admit(placement: &PlannedGear) -> Result<LanguageRequest, HostedLa
     Ok(request)
 }
 
-pub(crate) fn coverage(placement: &PlannedGear) -> Result<LanguageCoverage, HostedLanguageRefusal> {
+/// Admit the request against the exact declared coverage once. The prepared
+/// caller can retain a digest without retaining a second decoded coverage tree.
+pub(crate) fn admit_with_coverage_digest(
+    placement: &PlannedGear,
+) -> Result<(LanguageRequest, [u8; 32]), HostedLanguageRefusal> {
+    use sha2::{Digest, Sha256};
+
+    let request = request(placement)?;
     let [value] = placement.realization_properties.as_slice() else {
         return Err(HostedLanguageRefusal::Configuration);
     };
     if value.profile() != &language_coverage_profile() {
         return Err(HostedLanguageRefusal::Configuration);
     }
-    LanguageCoverage::decode(value.canonical_value())
-        .map_err(|_| HostedLanguageRefusal::Configuration)
+    let bytes = value.canonical_value();
+    let coverage =
+        LanguageCoverage::decode(bytes).map_err(|_| HostedLanguageRefusal::Configuration)?;
+    admit_language_coverage(&request, Some(&coverage)).map_err(HostedLanguageRefusal::Coverage)?;
+    Ok((request, Sha256::digest(bytes).into()))
 }
 
 pub(crate) fn declare(

@@ -496,3 +496,34 @@ fn committed_transcript_and_receipt_complete_without_owned_semantic_result() {
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn coverage_check_retains_the_exact_selected_declaration_without_allocating() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 1\n");
+    let adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    let offer = adapter.clip_offer();
+    let [coverage] = offer.realization_properties.as_slice() else {
+        panic!("fixture must select one coverage declaration");
+    };
+    let expected: [u8; 32] = Sha256::digest(coverage.canonical_value()).into();
+    let different = crate::hosted_language::tests::fixture_coverage(
+        &adapter.provider_identity(),
+        "eng",
+        "language/english",
+    );
+    let different = conduit_language::language_coverage_property(different).unwrap();
+    let different: [u8; 32] = Sha256::digest(different.canonical_value()).into();
+    let probe = crate::allocation_probe::begin();
+    let exact = adapter.validate_language_declaration(expected);
+    let mismatch = adapter.validate_language_declaration(different);
+    assert_eq!(probe.finish_bytes(), 0);
+    assert_eq!(exact, Ok(()));
+    assert_eq!(
+        mismatch,
+        Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact))
+    );
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

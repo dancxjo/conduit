@@ -143,6 +143,7 @@ pub struct WhisperSpeechAdapter {
     process_address_space_bytes: Option<core::num::NonZeroU64>,
     last_receipt: Option<RecognitionReceiptData>,
     provider_identity: String,
+    coverage_digest: Option<[u8; 32]>,
     proof_pcm_clip: Option<Vec<u8>>,
     evidence_text: Option<WhisperEvidenceText>,
 }
@@ -176,6 +177,17 @@ impl WhisperDiscovery {
     pub fn initialize(self, limits: WhisperLimits) -> Result<WhisperSpeechAdapter, WhisperFailure> {
         let limits = limits.validate()?;
         self.verify()?;
+        let coverage_digest = self
+            .coverage
+            .as_ref()
+            .map(|coverage| {
+                let property = conduit_language::language_coverage_property(coverage.clone())
+                    .map_err(|error| {
+                        WhisperFailure::Language(HostedLanguageRefusal::Coverage(error))
+                    })?;
+                Ok(Sha256::digest(property.canonical_value()).into())
+            })
+            .transpose()?;
         let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
         let workspace =
             std::env::temp_dir().join(format!("conduit-whisper-{}-{sequence}", std::process::id()));
@@ -189,6 +201,7 @@ impl WhisperDiscovery {
             process_address_space_bytes: None,
             last_receipt: None,
             provider_identity,
+            coverage_digest,
             proof_pcm_clip: None,
             evidence_text: None,
         })
@@ -251,9 +264,9 @@ impl WhisperSpeechAdapter {
 
     pub(crate) fn validate_language_declaration(
         &self,
-        expected: &conduit_language::LanguageCoverage,
+        expected: [u8; 32],
     ) -> Result<(), WhisperFailure> {
-        if self.discovery.coverage.as_ref() != Some(expected) {
+        if self.coverage_digest != Some(expected) {
             return Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact));
         }
         Ok(())
