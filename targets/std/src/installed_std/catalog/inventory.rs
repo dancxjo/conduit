@@ -248,6 +248,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &WAV_ARTIFACT_FACTORY,
     &PCM_PROFILE_CONVERSION_FACTORY,
     &super::super::pcm_profile_conversion_back::FLOW_FACTORY,
+    &super::super::pcm_profile_conversion_back::REPLY_FACTORY,
     &MIDI_OUTPUT_FACTORY,
     &MIDI_INPUT_FACTORY,
     &EXTERNAL_WEBSOCKET_LISTENER_FACTORY,

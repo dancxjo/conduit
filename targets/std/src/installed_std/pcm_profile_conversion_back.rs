@@ -27,14 +27,37 @@ pub(super) static FLOW_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
-fn flow(placement: &PlannedGear) -> bool {
+pub(super) static REPLY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+pub(super) fn output_capacity(contract: &str) -> Option<u32> {
+    match contract {
+        HOST_CALL => Some(conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES),
+        conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OPERATION => {
+            Some(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES)
+        }
+        _ => None,
+    }
+}
+
+fn reply(placement: &PlannedGear) -> bool {
     placement.implementation_id.as_str()
-        == conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
+        == conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
+}
+
+fn flow(placement: &PlannedGear) -> bool {
+    reply(placement)
+        || placement.implementation_id.as_str()
+            == conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
 }
 
 pub(super) struct PcmProfileConversionBack {
     work: Option<super::audio_stream_budget::AudioStreamBudget>,
     pending: Option<RequestId>,
+    maximum_input_bytes: u32,
     next_request: u32,
     emitted: bool,
     closed: bool,
@@ -81,10 +104,7 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             if self.pending.is_some() || self.closed {
                 return step_failure(FailureCode::InvalidLifecycle, 3);
             }
-            let Ok(input) = BoundedValueRef::new(
-                value,
-                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES,
-            ) else {
+            let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return step_failure(FailureCode::InvalidInput, 1);
             };
             if self
@@ -149,11 +169,20 @@ impl PcmProfileConversionHost {
         }
     }
 
-    pub(super) fn convert_reply_event(
+    pub(super) fn execute(
         &mut self,
+        contract: &str,
         input: &[u8],
         output: &mut Vec<u8>,
     ) -> Result<(), Failure> {
+        if contract == conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OPERATION {
+            self.convert_reply_event(input, output)
+        } else {
+            self.convert(input, output)
+        }
+    }
+
+    fn convert_reply_event(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Failure> {
         let event = PcmReplyEvent::decode(input).map_err(|_| Failure {
             code: FailureCode::InvalidInput,
             detail: 10,
@@ -290,10 +319,10 @@ pub(super) fn prepare_hosts(
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
+    let call = &placement.host_calls[0];
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES
-            + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+        value_bytes: call.maximum_input_bytes + call.maximum_output_bytes,
         host_requests: if flow(placement) {
             1
         } else {
@@ -301,7 +330,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
                 as usize
         },
         sign_items: 64,
-        maximum_value_bytes: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+        maximum_value_bytes: call.maximum_output_bytes,
     })
 }
 
@@ -318,6 +347,7 @@ fn prepare(
                 Some(super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?)
             },
             pending: None,
+            maximum_input_bytes: placement.host_calls[0].maximum_input_bytes,
             next_request: 0,
             emitted: false,
             closed: false,
@@ -326,7 +356,9 @@ fn prepare(
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = if flow(placement) {
+    let offer = if reply(placement) {
+        conduit_std_offers::audio_convert_pcm_reply_offer_ref()
+    } else if flow(placement) {
         conduit_std_offers::audio_convert_pcm_flow_offer_ref()
     } else {
         conduit_std_offers::audio_convert_pcm_profile_offer_ref()

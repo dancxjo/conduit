@@ -1,5 +1,5 @@
 //! Construct the finite operation driver set before Play start.
-use super::{MAX_NODES, back::InstalledBack, catalog::factory};
+use super::{back::InstalledBack, catalog::factory, MAX_NODES};
 use conduit_core::PlanFragment;
 use conduit_kernel::HostedValueStore;
 use conduit_plan_lowering::lowering::LoweredPlanFragment;
@@ -177,6 +177,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
             | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
             // Inline driver state only. Provider, Language and transport
