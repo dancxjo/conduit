@@ -137,7 +137,14 @@ fn reviewed_ryan_workers_handoff_contiguous_pcm() {
             PreparedNativeSpeech::pcm_exchange_backing_bytes().unwrap(),
         );
         let start_frame = frames;
-        let count = frontend.encode(text, &mut tokens).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let prepared_frontend = frontend.clone();
+        let count = prepared_frontend.encode(text, &mut tokens).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        println!(
+            "Ryan prepared frontend inline={} Rust heap per utterance=0",
+            std::mem::size_of_val(&prepared_frontend)
+        );
         session.begin(&tokens[..count]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         while !session.poll().unwrap() {

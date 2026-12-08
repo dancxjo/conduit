@@ -22,6 +22,7 @@ type Translate =
 
 static TRANSLATOR: Mutex<Option<Translate>> = Mutex::new(None);
 
+#[derive(Clone)]
 pub struct RyanSpeechFrontend {
     tokens: RyanSpeechTokens,
 }

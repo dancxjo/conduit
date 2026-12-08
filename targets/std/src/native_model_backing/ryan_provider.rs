@@ -13,7 +13,7 @@ use std::{path::PathBuf, time::Duration};
 pub struct RyanBodyProvider {
     worker: PathBuf,
     pronunciation_library: PathBuf,
-    config: Vec<u8>,
+    frontend: RyanSpeechFrontend,
     resource: ImportedOnnxResource,
     profile: NativeCpuProfile,
     backing: NativeBackingGrant,
@@ -158,7 +158,7 @@ impl RyanBodyProvider {
         if reviewed_identity.is_some_and(|reviewed| reviewed != identity) {
             return Err("prepared Ryan provider differs from the reviewed content identity".into());
         }
-        RyanSpeechFrontend::prepare(&pronunciation_library, &config).map_err(refusal)?;
+        let frontend = RyanSpeechFrontend::prepare(&pronunciation_library, &config).map_err(refusal)?;
         let content = ResourceContentRequirement {
             identity: ResourceSemanticIdentity::from_digest(identity),
             version: ResourceVersionIdentity::from_digest(identity),
@@ -196,7 +196,7 @@ impl RyanBodyProvider {
         Ok(Self {
             worker,
             pronunciation_library,
-            config,
+            frontend,
             resource,
             profile,
             backing,
@@ -264,8 +264,7 @@ impl RyanBodyProvider {
         {
             return Err("Ryan provider differs from the selected worker or voice custody".into());
         }
-        let frontend = RyanSpeechFrontend::prepare(&self.pronunciation_library, &self.config)
-            .map_err(refusal)?;
+        let frontend = self.frontend.clone();
         let worker = PreparedNativeSpeech::prepare_at(
             &self.worker,
             self.profile.clone(),

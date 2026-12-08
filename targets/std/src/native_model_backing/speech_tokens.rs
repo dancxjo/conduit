@@ -11,6 +11,8 @@ const CONFIG_SHA256: [u8; 32] = [
 ];
 pub(super) const TOKEN_LIMIT: usize = 256;
 const MAX_CONFIG_BYTES: usize = 16 * 1024;
+// One-byte token IDs in the reviewed Ryan configuration.
+const MAX_PHONEMES: usize = 256;
 
 #[derive(Deserialize)]
 struct VoiceConfig {
@@ -19,8 +21,11 @@ struct VoiceConfig {
 
 /// Admits only the checkpoint's pinned companion configuration. The caller
 /// supplies one normalized phoneme sequence from the selected front end.
+#[derive(Clone)]
 pub struct RyanSpeechTokens {
-    ids: BTreeMap<char, [u8; 1]>,
+    phones: [char; MAX_PHONEMES],
+    ids: [u8; MAX_PHONEMES],
+    count: usize,
 }
 
 impl RyanSpeechTokens {
@@ -39,9 +44,30 @@ impl RyanSpeechTokens {
         {
             return Err(Refusal::InvalidInput);
         }
-        Ok(Self {
-            ids: config.phoneme_id_map,
-        })
+        Self::from_ids(config.phoneme_id_map)
+    }
+
+    fn from_ids(ids: BTreeMap<char, [u8; 1]>) -> Result<Self, Refusal> {
+        if ids.len() > MAX_PHONEMES {
+            return Err(Refusal::Capacity);
+        }
+        let mut tokens = Self {
+            phones: ['\0'; MAX_PHONEMES],
+            ids: [0; MAX_PHONEMES],
+            count: ids.len(),
+        };
+        for (index, (phone, [id])) in ids.into_iter().enumerate() {
+            tokens.phones[index] = phone;
+            tokens.ids[index] = id;
+        }
+        Ok(tokens)
+    }
+
+    fn token_id(&self, phone: char) -> Option<u8> {
+        self.phones[..self.count]
+            .binary_search(&phone)
+            .ok()
+            .map(|index| self.ids[index])
     }
 
     /// Writes one complete token sequence including the boundary and padding
@@ -50,7 +76,7 @@ impl RyanSpeechTokens {
         let limit = output.len().min(TOKEN_LIMIT);
         let mut length = 3;
         for phone in phonemes.chars() {
-            if matches!(phone, '^' | '_' | '$') || !self.ids.contains_key(&phone) {
+            if matches!(phone, '^' | '_' | '$') || self.token_id(phone).is_none() {
                 return Err(Refusal::InvalidInput);
             }
             length += 2;
@@ -66,7 +92,8 @@ impl RyanSpeechTokens {
             .chars()
             .zip(output[2..length - 1].chunks_exact_mut(2))
         {
-            pair.copy_from_slice(&[i64::from(self.ids[&phone][0]), 0]);
+            let id = self.token_id(phone).expect("validated Ryan phoneme");
+            pair.copy_from_slice(&[i64::from(id), 0]);
         }
         output[length - 1] = 2;
         Ok(length)
@@ -79,9 +106,9 @@ mod tests {
 
     #[test]
     fn punctuation_and_stress_keep_order_and_capacity_is_atomic() {
-        let encoder = RyanSpeechTokens {
-            ids: BTreeMap::from([('ˈ', [120]), ('i', [21]), ('.', [10])]),
-        };
+        let encoder =
+            RyanSpeechTokens::from_ids(BTreeMap::from([('ˈ', [120]), ('i', [21]), ('.', [10])]))
+                .unwrap();
         let mut output = [-1; 9];
         assert_eq!(encoder.encode("ˈi.", &mut output).unwrap(), 9);
         assert_eq!(output, [1, 0, 120, 0, 21, 0, 10, 0, 2]);
