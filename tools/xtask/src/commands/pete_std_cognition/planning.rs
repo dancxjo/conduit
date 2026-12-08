@@ -174,6 +174,7 @@ fn authoring_source_with_fixture(
     #[cfg(test)]
     if fixture_source.is_some() {
         whisper_reply_fixture::install(&mut startup, &mut profile)?;
+        conduit_semantic_catalog::install_microphone_clip_catalogs(&mut startup, &mut profile)?;
     }
     let (source, entry) = fixture_source.unwrap_or((source, entry));
     let spoken;
@@ -348,6 +349,9 @@ fn plan_with_speech_routes(
         .gears
         .iter()
         .any(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND);
+    let standing_input = authoring.expanded.gears.iter().any(|gear| {
+        gear.kind_id.as_str() == conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND
+    });
     let (input_port, input_bytes) = if endpoint_input {
         ("pcm", conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES)
     } else if clip_input {
@@ -364,6 +368,8 @@ fn plan_with_speech_routes(
         ("episodes", PortDirection::Output, 32_768),
     ]
     .into_iter()
+    .filter(|(name, _, _)| !standing_input || *name != input_port)
+    .chain(standing_input.then_some(("request", PortDirection::Input, 16)))
     .chain(cadenced.then_some(("reflections", PortDirection::Input, 8)))
     .chain(cadenced.then_some((
         "reactions",
@@ -421,6 +427,10 @@ fn plan_with_speech_routes(
             let maximum =
                 if crosses_host && source.kind_id.as_str() == "speech/synthesize-reply-events" {
                     conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+                } else if source.kind_id.as_str()
+                    == conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND
+                {
+                    conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES
                 } else if source.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND {
                     conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
                 } else if matches!(
@@ -568,13 +578,14 @@ mod spoken_execution_fixture;
 fn checked_whisper_reply_fixture(
     seed: &[u8],
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
-    checked_whisper_fixture(seed, false)
+    checked_whisper_fixture(seed, false, false)
 }
 
 #[cfg(test)]
 fn checked_whisper_fixture(
     seed: &[u8],
     stream_pcm: bool,
+    standing: bool,
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
     let speech = include_str!(
         "../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit"
@@ -586,9 +597,21 @@ fn checked_whisper_fixture(
             include_str!(
                 "../../../../../plots/pete-cognition-cadenced/whisper-pcm-fixture.conduit"
             ),
+            if standing {
+                include_str!(
+                    "../../../../../plots/pete-cognition-cadenced/whisper-standing-fixture.conduit"
+                )
+            } else {
+                ""
+            },
         ]
         .join("\n");
-        (source.as_str(), "pete-whisper-pcm-fixture")
+        let name = if standing {
+            "pete-whisper-standing-fixture"
+        } else {
+            "pete-whisper-pcm-fixture"
+        };
+        (source.as_str(), name)
     } else {
         (speech, "pete-whisper-addressed-fixture")
     };

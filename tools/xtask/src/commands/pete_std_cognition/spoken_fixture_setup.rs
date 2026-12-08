@@ -25,8 +25,9 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: 
     let seed =
         conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
             .unwrap();
+    let standing = split && std::env::var_os("PETE_STANDING_CAPTURE_DISCOVERY").is_some();
     let plot = if recognize {
-        checked_whisper_fixture(&seed, stream_pcm)
+        checked_whisper_fixture(&seed, stream_pcm, standing)
     } else {
         checked_spoken_plot(&seed, execute)
     }

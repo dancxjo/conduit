@@ -1,0 +1,16 @@
+# Standing PCM capture and local endpointing before the clip uplink.
+plot pete-whisper-standing-fixture (
+    >> context: BodyConversationContext...|
+    >> request: Text
+    episodes: EpisodeRecord...| >>
+    checkpoints: EpisodeHistoryCheckpointV1... >>
+) {
+    capture: media/listen-microphone-pcm
+    conversation: pete-whisper-pcm-fixture
+
+    request >> capture.request
+    capture.pcm >> conversation.pcm
+    context >> conversation.context
+    conversation.episodes >> episodes
+    conversation.checkpoints >> checkpoints
+}
