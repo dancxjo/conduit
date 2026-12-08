@@ -45,8 +45,20 @@ pub(super) fn run(
     let mut wire = wire::FixtureLink::connect_loopback();
     wire.forward(&mut source, egress, &mut sink, ingress, None);
     wire.reverse(&mut sink, ingress, &mut source, egress, None);
-    wire.forward(&mut source, egress, &mut sink, ingress, Some(SessionMessage::Ready));
-    wire.reverse(&mut sink, ingress, &mut source, egress, Some(SessionMessage::Ready));
+    wire.forward(
+        &mut source,
+        egress,
+        &mut sink,
+        ingress,
+        Some(SessionMessage::Ready),
+    );
+    wire.reverse(
+        &mut sink,
+        ingress,
+        &mut source,
+        egress,
+        Some(SessionMessage::Ready),
+    );
 
     let track = ConnectionTrack::Payload;
     let context = context(authoring).unwrap();
@@ -59,7 +71,9 @@ pub(super) fn run(
     );
     let mut episodes = Vec::with_capacity(2);
     let mut returned = 0;
-    let mut pump = |wire: &mut wire::FixtureLink, source: &mut AdmittedRemoteFragment, sink: &mut AdmittedRemoteFragment| {
+    let mut pump = |wire: &mut wire::FixtureLink,
+                    source: &mut AdmittedRemoteFragment,
+                    sink: &mut AdmittedRemoteFragment| {
         compute.poll_fixture_committed_clip_call(source).unwrap();
         let status = settle(compute, source, &mut episodes);
         if return_audio(wire, source, sink, egress, ingress, returned) {
@@ -112,8 +126,13 @@ pub(super) fn run(
         assert!(Instant::now() < deadline, "split speech Play did not drain");
         let (source_status, sink_status, _, sequence) = pump(&mut wire, &mut source, &mut sink);
         if !closed && source.egress_terminal(egress).unwrap() {
-            let terminal = SessionMessage::InputClosed { final_sequence: sequence };
-            assert_eq!(wire.forward(&mut source, egress, &mut sink, ingress, Some(terminal)), terminal);
+            let terminal = SessionMessage::InputClosed {
+                final_sequence: sequence,
+            };
+            assert_eq!(
+                wire.forward(&mut source, egress, &mut sink, ingress, Some(terminal)),
+                terminal
+            );
             sink.close_ingress(ingress).unwrap();
             closed = true;
         }
@@ -170,7 +189,10 @@ fn return_audio(
     };
     assert_eq!(value.sequence, expected_sequence);
     assert!(value.bytes.len() <= conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize);
-    let offered = SessionMessage::Offered { sequence: value.sequence, payload: &value.bytes };
+    let offered = SessionMessage::Offered {
+        sequence: value.sequence,
+        payload: &value.bytes,
+    };
     let SessionMessage::Offered { sequence, payload } =
         wire.forward(source, egress, sink, ingress, Some(offered))
     else {
@@ -179,16 +201,25 @@ fn return_audio(
     match sink.admit_ingress(ingress, sequence, payload).unwrap() {
         RemoteIngressOutcome::Accepted { sequence } if sequence == value.sequence => {
             let accepted = SessionMessage::Accepted { sequence };
-            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(accepted)), accepted);
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(accepted)),
+                accepted
+            );
             source.accept_egress(&value).unwrap();
             let delivered = SessionMessage::Delivered { sequence };
-            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(delivered)), delivered);
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(delivered)),
+                delivered
+            );
             source.deliver_egress(&value).unwrap();
             true
         }
         RemoteIngressOutcome::Full { sequence } if sequence == value.sequence => {
             let pressure = SessionMessage::Pressure { sequence };
-            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(pressure)), pressure);
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(pressure)),
+                pressure
+            );
             false
         }
         other => panic!("unexpected PCM return admission {other:?}"),
