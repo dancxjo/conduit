@@ -124,7 +124,7 @@ impl InitialBases<'_> {
                 match (_kind, _driver) {
                     ("viewer/visual-preferences", "hosted/native-visual-preferences@1") => true,
                     ("locale/regional-preferences", "hosted/linux-regional-preferences@1") => {
-                        cfg!(target_env = "gnu") && native.picture_frame && native.input.is_some()
+                        native.supports_regional_preferences()
                     }
                     _ => false,
                 }

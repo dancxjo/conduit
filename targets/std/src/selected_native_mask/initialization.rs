@@ -18,6 +18,10 @@ pub(crate) struct InitialNativeMask {
     pub(crate) token_bytes: usize,
 }
 impl InitialNativeMask {
+    pub(crate) fn supports_regional_preferences(&self) -> bool {
+        cfg!(target_env = "gnu") && self.picture_frame && self.input.is_some()
+    }
+
     pub(crate) fn offers(&self, config: &StdHostConfig) -> HostAdvertisement {
         let mut offered = if self.input.is_some() {
             conduit_conduitos_mask_offer::native_host_advertisement(
