@@ -53,15 +53,18 @@ mod unix {
         flow.kind_id = conduit_ai::LLM_GENERATE_FLOW_KIND.into();
         set(&mut flow, "maximum-input-bytes", 256);
         set(&mut flow, "maximum-output-bytes", 4096);
-        set(&mut flow, "maximum-work-units", 24);
+        set(&mut flow, "maximum-work-units", 128);
         adapter
             .prepare_background_generation(core::slice::from_ref(&flow))
             .unwrap();
         let mut output = Vec::with_capacity(4096);
-        for prompt in [
-            "Reply with one word: ready.",
-            "Reply with one word: steady.",
-        ] {
+        let context = conduit_ai::encode_generation_context(
+            "Reply with only the word stated in the evidence.",
+            r#"{"word":"steady"}"#,
+        )
+        .unwrap();
+        let context = std::str::from_utf8(&context).unwrap();
+        for prompt in ["Reply with one word: ready.", context] {
             assert_eq!(
                 adapter.begin_generation(&flow, prompt.as_bytes(), &mut output),
                 None
@@ -77,6 +80,11 @@ mod unix {
             assert_eq!(terminal, LocalModelAdapterTerminal::Produced);
             let response: ModelDerivedResult = serde_json::from_slice(&output).unwrap();
             assert!(!response.payload.is_empty());
+            println!(
+                "typed-context={} work={}",
+                prompt == context,
+                response.accounting.work_units
+            );
         }
         assert_eq!(
             std::sync::Arc::strong_count(&adapter.generation_worker.as_ref().unwrap().placements),

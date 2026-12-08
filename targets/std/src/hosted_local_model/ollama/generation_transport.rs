@@ -109,7 +109,7 @@ impl Transport {
 
     pub(super) fn generate_json(
         &mut self,
-        request: &serde_json::Value,
+        request: &impl serde::Serialize,
     ) -> Result<&[u8], LocalModelAdapterTerminal> {
         self.request.0.clear();
         serde_json::to_writer(&mut self.request, request).map_err(|error| {
