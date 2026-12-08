@@ -9,6 +9,8 @@ use conduit_text::AddressSet;
 use conduit_time::NativeTemporalInstant;
 use conduit_tongues::{project_committed_turn_text, CommittedUserMessage};
 use sha2::{Digest, Sha256};
+mod capture_clock;
+pub use capture_clock::{CaptureClockAnchor, CaptureClockRefusal};
 
 pub struct PeteAddressedSpeech {
     pub utterance: PeteCognitionUtterance,
