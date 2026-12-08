@@ -40,6 +40,10 @@ pub(crate) fn build(
     for (kind, implementation) in [
         ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
         (
+            conduit_tongues::ADDRESSED_CLIP_TO_TEXT_KIND,
+            conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION,
+        ),
+        (
             "speech/recognize-clip",
             conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
         ),

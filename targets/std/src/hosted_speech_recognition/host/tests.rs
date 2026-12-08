@@ -264,6 +264,12 @@ fn committed_clip_play(
     let source = format!(
         "plot main (\n >> clips: PcmClip...|\n turns: CommittedClipTurn...| >>\n) {{\n recognize: speech/recognize-committed-clips(language-request = {language})\n clips >> recognize.clip\n recognize.turns >> turns\n}}"
     );
+    let source = if funded {
+        source.replace(" turns: CommittedClipTurn...| >>", " turns: CommittedClipTurn...| >>\n utterances: Text...| >>")
+            .replace(" recognize.turns >> turns", " recognize.turns >> turns\n address: speech/addressed-clip-to-text(address = \"Pete\")\n recognize.turns >> address.message\n address.text >> utterances")
+    } else {
+        source
+    };
     let checked = conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(&source),
         &startup,
@@ -274,7 +280,7 @@ fn committed_clip_play(
     let advertisements = [owner.advertisement().clone()];
     let placements =
         conduit_planner::default_expanded_placements(&authoring.expanded, &advertisements).unwrap();
-    let boundaries = [
+    let mut boundaries: BTreeMap<_, _> = [
         (
             "clips",
             PortDirection::Input,
@@ -301,6 +307,19 @@ fn committed_clip_play(
         )
     })
     .collect();
+    if funded {
+        boundaries.insert(
+            ForeBoundaryKey {
+                direction: PortDirection::Output,
+                front_port_id: "utterances".into(),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
+            },
+        );
+    }
     let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authoring,
         &advertisements,
@@ -310,7 +329,7 @@ fn committed_clip_play(
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            connection_byte_capacity: conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
@@ -320,12 +339,17 @@ fn committed_clip_play(
     )
     .unwrap();
     let fragment = &plan.fragments[0];
-    assert_eq!(
-        fragment.placements[0].implementation_id.as_str(),
-        conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+    assert!(
+        fragment
+            .placements
+            .iter()
+            .any(|placement| placement.implementation_id.as_str()
+                == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION)
     );
-    crate::InstalledRemoteFragment::prove_inline_whisper_driver_backing(fragment);
-    crate::InstalledRemoteFragment::prove_sparse_whisper_language_storage(fragment);
+    if !funded {
+        crate::InstalledRemoteFragment::prove_inline_whisper_driver_backing(fragment);
+        crate::InstalledRemoteFragment::prove_sparse_whisper_language_storage(fragment);
+    }
     let memory = funded.then(|| owner.kernel_resources.image_memory_observer());
     use std::sync::atomic::Ordering;
     let baseline = memory.as_ref().map(|meter| meter.load(Ordering::Acquire));
@@ -422,6 +446,18 @@ fn committed_clip_play(
             }
             std::thread::sleep(Duration::from_millis(1));
         };
+        if funded {
+            let utterance = (0..16)
+                .find_map(|_| {
+                    play.step().unwrap();
+                    play.take_external_fore("utterances", track).unwrap()
+                })
+                .expect("addressed clip forwards the utterance");
+            assert_eq!(
+                utterance.bytes.as_slice(),
+                expected.strip_prefix("Pete, ").unwrap().as_bytes()
+            );
+        }
         assert_eq!(turn.message().text, expected);
         assert_ne!(previous.as_ref(), Some(&turn.message().turn_identity));
         previous = Some(turn.message().turn_identity.clone());

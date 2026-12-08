@@ -95,6 +95,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::whisper_clip_speech_offer(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
+            conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),
             conduit_std_offers::ambient_home_source_offer()
                 .expect("shipped Ambient Home observation descriptor"),
             conduit_std_offers::resident_ambient_home_face_offer()

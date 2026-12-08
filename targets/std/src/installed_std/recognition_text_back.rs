@@ -19,6 +19,12 @@ pub(super) static ADDRESSED_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static ADDRESSED_CLIP_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) struct RecognitionTextBack {
     pending: Option<RequestId>,
     next_request: u32,
@@ -111,6 +117,7 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognitionTextBack {
 
 struct AddressedProjection {
     name: Box<str>,
+    committed_clip: bool,
     output: [u8; conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES],
     length: usize,
 }
@@ -134,8 +141,15 @@ impl AddressedProjection {
         if io.consume_fuel(1).is_err() {
             return step_fail(FailureCode::WorkBudgetExhausted, 2);
         }
-        let Ok(length) = conduit_tongues::project_committed_turn_into(input, &mut self.output)
-        else {
+        let projected = if self.committed_clip {
+            conduit_tongues::committed_clip_transcript(input).map(|text| {
+                self.output[..text.len()].copy_from_slice(text.as_bytes());
+                text.len()
+            })
+        } else {
+            conduit_tongues::project_committed_turn_into(input, &mut self.output)
+        };
+        let Ok(length) = projected else {
             return step_fail(FailureCode::InvalidInput, 1);
         };
         let text = std::str::from_utf8(&self.output[..length]).expect("projected UTF-8 speech");
@@ -180,6 +194,9 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND => {
             conduit_std_offers::addressed_turn_to_text_std_offer_ref()
         }
+        conduit_tongues::ADDRESSED_CLIP_TO_TEXT_KIND => {
+            conduit_std_offers::addressed_clip_to_text_std_offer_ref()
+        }
         _ => {
             owned = conduit_std_offers::recognition_to_text_std_offer();
             &owned
@@ -203,13 +220,17 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
-    let addressed = placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND;
+    let addressed = is_addressed(placement);
     Ok(BackBudget {
         value_items: 1,
         value_bytes: conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
         host_requests: usize::from(!addressed),
         sign_items: 16,
-        maximum_value_bytes: if addressed
+        maximum_value_bytes: if placement.kind_id.as_str()
+            == conduit_tongues::ADDRESSED_CLIP_TO_TEXT_KIND
+        {
+            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES
+        } else if addressed
             || placement.kind_id.as_str() == conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND
         {
             conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32
@@ -217,6 +238,13 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
             conduit_tongues::RECOGNITION_RESULT_QUEUE_BYTES
         },
     })
+}
+
+fn is_addressed(placement: &PlannedGear) -> bool {
+    matches!(
+        placement.kind_id.as_str(),
+        conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND | conduit_tongues::ADDRESSED_CLIP_TO_TEXT_KIND
+    )
 }
 
 fn addressed_name(placement: &PlannedGear) -> Result<&str, String> {
@@ -243,9 +271,11 @@ fn prepare(
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
-    let address = if placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND {
+    let address = if is_addressed(placement) {
         Some(Box::new(AddressedProjection {
             name: addressed_name(placement)?.into(),
+            committed_clip: placement.kind_id.as_str()
+                == conduit_tongues::ADDRESSED_CLIP_TO_TEXT_KIND,
             output: [0; conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES],
             length: 0,
         }))

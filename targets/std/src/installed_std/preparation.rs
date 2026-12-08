@@ -167,7 +167,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => {
                 core::mem::size_of::<conduit_kernel::ValueRef>()
             }
-            conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION =>
+            conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION | conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION =>
             {
                 super::recognition_text_back::addressed_backing_bytes(placement)?
             }

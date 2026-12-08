@@ -1,25 +1,25 @@
 //! Portable bounded speech-recognition meaning and one exact fixture adapter.
 
 use conduit_audio::{
-    PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, AUDIO_PCM_CLIP_INFO_ID,
-    AUDIO_PCM_INFO_ID, MAXIMUM_PCM_CLIP_BYTES,
+    AUDIO_PCM_CLIP_INFO_ID, AUDIO_PCM_INFO_ID, MAXIMUM_PCM_CLIP_BYTES, PcmChannelLayout,
+    PcmFrameHeader, PcmSampleRepresentation,
 };
 use conduit_core::{
-    kind_id, port_id, CapabilityLimits, Kind, KindId, KindIdentity, PortDescriptor, PortDirection,
-    PortTemporal,
+    CapabilityLimits, Kind, KindId, KindIdentity, PortDescriptor, PortDirection, PortTemporal,
+    kind_id, port_id,
 };
 use conduit_plot::{
-    rust_binding::NativeRustBinding, KindSignature, ProfileCatalog, StartupCatalog,
+    KindSignature, ProfileCatalog, StartupCatalog, rust_binding::NativeRustBinding,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{string::String, vec, vec::Vec};
 
 use crate::{
+    RecognitionTextRefusal, SpeechRecognitionAttempt, SpeechRecognitionDisposition,
+    SpeechRecognitionRefusal, SpeechRecognitionResult, SpeechRecognitionValueError,
     committed_recognition_turn_contract, committed_turn_to_text_contract,
-    streaming_speech_recognition_contract, RecognitionTextRefusal, SpeechRecognitionAttempt,
-    SpeechRecognitionDisposition, SpeechRecognitionRefusal, SpeechRecognitionResult,
-    SpeechRecognitionValueError,
+    streaming_speech_recognition_contract,
 };
 
 pub const SPEECH_RECOGNIZE_KIND: &str = "speech/recognize";
@@ -328,17 +328,22 @@ pub fn install_speech_recognition_catalog(
             .insert_kind(contract.into_semantic_capability_contract())
             .map_err(|error| error.to_string())?;
     }
-    startup.insert(KindSignature {
-        kind: crate::ADDRESSED_TURN_TO_TEXT_KIND.into(),
-        startup_parameters: vec![conduit_plot::StartupParameterSignature {
-            name: crate::TURN_ADDRESS_KEY.into(),
-            value_type: "Text".into(),
-            default: None,
-        }],
-    })?;
-    profile
-        .insert_kind(crate::addressed_turn_to_text_semantic_contract())
-        .map_err(|error| error.to_string())?;
+    for kind in [
+        crate::addressed_turn_to_text_semantic_contract(),
+        crate::addressed_clip_to_text_semantic_contract(),
+    ] {
+        startup.insert(KindSignature {
+            kind: kind.kind_id.as_str().into(),
+            startup_parameters: vec![conduit_plot::StartupParameterSignature {
+                name: crate::TURN_ADDRESS_KEY.into(),
+                value_type: "Text".into(),
+                default: None,
+            }],
+        })?;
+        profile
+            .insert_kind(kind)
+            .map_err(|error| error.to_string())?;
+    }
     crate::install_speech_recognition_adapters(startup, profile)?;
     Ok(())
 }

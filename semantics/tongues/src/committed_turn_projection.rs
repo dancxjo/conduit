@@ -1,10 +1,10 @@
 //! Project a committed user message with bounded scratch and output.
 use crate::{
-    StreamingRecognitionRefusal as Refusal, MAXIMUM_COMMITTED_USER_MESSAGE_BYTES,
-    MAXIMUM_RECOGNIZED_TEXT_BYTES,
+    MAXIMUM_COMMITTED_USER_MESSAGE_BYTES, MAXIMUM_RECOGNIZED_TEXT_BYTES,
+    StreamingRecognitionRefusal as Refusal,
 };
-use serde::de::{Deserializer, Error, Visitor};
 use serde::Deserialize;
+use serde::de::{Deserializer, Error, Visitor};
 use std::fmt;
 
 pub const ADDRESSED_TURN_TO_TEXT_KIND: &str = "speech/addressed-turn-to-text";
@@ -12,8 +12,8 @@ pub const TURN_ADDRESS_KEY: &str = "address";
 
 pub fn addressed_turn_to_text_semantic_contract() -> conduit_core::Kind {
     use conduit_core::{
-        kind_id, ConfigurationValue, FrontStartupParameter, KindConfigurationField,
-        KindConfigurationRule, KindIdentity,
+        ConfigurationValue, FrontStartupParameter, KindConfigurationField, KindConfigurationRule,
+        KindIdentity, kind_id,
     };
     let mut kind = crate::committed_turn_to_text_contract().into_semantic_capability_contract();
     kind.kind_id = kind_id(ADDRESSED_TURN_TO_TEXT_KIND);
@@ -31,6 +31,70 @@ pub fn addressed_turn_to_text_semantic_contract() -> conduit_core::Kind {
         },
     });
     kind
+}
+
+pub const ADDRESSED_CLIP_TO_TEXT_KIND: &str = "speech/addressed-clip-to-text";
+
+pub fn addressed_clip_to_text_semantic_contract() -> conduit_core::Kind {
+    let mut kind = addressed_turn_to_text_semantic_contract();
+    let committed = crate::speech_recognize_committed_clips_contract();
+    kind.kind_id = ADDRESSED_CLIP_TO_TEXT_KIND.into();
+    kind.kind_contract_revision = "conduit.speech/addressed-clip-to-text@1".into();
+    kind.inputs[0].value_kind = committed.outputs[0].value_kind.clone();
+    kind.limits.max_queue_bytes = crate::MAXIMUM_COMMITTED_CLIP_TURN_BYTES;
+    kind
+}
+
+/// Validate an exact committed clip and borrow its transcript without decoding an owned value.
+pub fn committed_clip_transcript(encoded: &[u8]) -> Result<&str, Refusal> {
+    use conduit_core::{ValidatedCanonicalStructuredValue, validate_canonical_structured_value};
+    let invalid = |_| Refusal::InvalidEvent;
+    if encoded.len() > crate::MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize {
+        return Err(Refusal::BoundExceeded);
+    }
+    let turn = validate_canonical_structured_value(encoded).map_err(invalid)?;
+    if turn.type_bytes() != crate::generated::COMMITTEDCLIPTURN_SEMANTIC_TYPE {
+        return Err(Refusal::InvalidEvent);
+    }
+    fn field<'a>(
+        record: ValidatedCanonicalStructuredValue<'a>,
+        name: &str,
+        kind: &str,
+    ) -> Result<&'a [u8], Refusal> {
+        record
+            .record_field(name)
+            .map_err(|_| Refusal::InvalidEvent)?
+            .ok_or(Refusal::InvalidEvent)?
+            .primitive_bytes(kind)
+            .map_err(|_| Refusal::InvalidEvent)
+    }
+    let clock = field(turn, "sample_clock", "value/u64")?;
+    let frames = field(turn, "frame_count", "value/u32")?;
+    let rate = field(turn, "sample_rate_hz", "value/u32")?;
+    if u64::from_le_bytes(clock.try_into().map_err(|_| Refusal::InvalidEvent)?) == 0
+        || !(1..=conduit_audio::MAXIMUM_PCM_CLIP_FRAMES).contains(&u32::from_le_bytes(
+            frames.try_into().map_err(|_| Refusal::InvalidEvent)?,
+        ))
+        || !(8_000..=192_000).contains(&u32::from_le_bytes(
+            rate.try_into().map_err(|_| Refusal::InvalidEvent)?,
+        ))
+    {
+        return Err(Refusal::InvalidEvent);
+    }
+    let message = turn
+        .record_field("message")
+        .map_err(invalid)?
+        .ok_or(Refusal::InvalidEvent)?;
+    let identity = field(message, "turn_identity", "value/text")?;
+    let text = field(message, "text", "value/text")?;
+    if field(message, "role", "value/text")? != b"user"
+        || field(message, "source", "value/text")? != b"committed-external-speech"
+        || !(1..=256).contains(&identity.len())
+        || !(1..=MAXIMUM_RECOGNIZED_TEXT_BYTES).contains(&text.len())
+    {
+        return Err(Refusal::InvalidEvent);
+    }
+    std::str::from_utf8(text).map_err(|_| Refusal::InvalidEvent)
 }
 
 struct FixedText<const N: usize> {

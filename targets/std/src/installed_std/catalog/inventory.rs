@@ -85,6 +85,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &ADDRESS_DETECT_FACTORY,
     &RECOGNITION_TEXT_FACTORY,
     &super::super::recognition_text_back::ADDRESSED_FACTORY,
+    &super::super::recognition_text_back::ADDRESSED_CLIP_FACTORY,
     &RECOGNIZED_TURN_COMMIT_FACTORY,
     &super::super::speech_endpoint_back::FACTORY,
     &SPEECH_WINDOW_FACTORY,

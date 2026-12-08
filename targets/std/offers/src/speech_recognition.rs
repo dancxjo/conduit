@@ -191,6 +191,29 @@ pub fn addressed_turn_to_text_std_offer_ref() -> &'static CapabilityOffer {
     })
 }
 
+pub const ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION: &str = "std/addressed-clip-to-text@1";
+pub const ADDRESSED_CLIP_TO_TEXT_ARTIFACT: &str = "conduit-std-host/addressed-clip-to-text@1";
+
+pub fn addressed_clip_to_text_std_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        use conduit_core::{Back, BackOfferBuilder};
+        BackOfferBuilder::new(
+            conduit_tongues::addressed_clip_to_text_semantic_contract(),
+            Back {
+                capability_id: "std-addressed-clip-to-text-v1".into(),
+                execution_profile_id: RECOGNITION_TO_TEXT_STD_PROFILE.into(),
+                implementation_id: ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION.into(),
+                artifact_id: ADDRESSED_CLIP_TO_TEXT_ARTIFACT.into(),
+                host_calls: Vec::new(),
+                resource_requirements: Vec::new(),
+                authority_requirements: Vec::new(),
+            },
+        )
+        .build()
+    })
+}
+
 #[derive(Clone, Copy)]
 struct Identity<'a> {
     capability: &'a str,

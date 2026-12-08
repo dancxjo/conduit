@@ -238,7 +238,7 @@ exit 18
             identity
         );
         assert!(host.microphone.is_none());
-        assert_eq!(host.advertisement.capabilities.len(), 3);
+        assert_eq!(host.advertisement.capabilities.len(), 4);
         let offer = |implementation: &str| {
             host.advertisement
                 .capabilities

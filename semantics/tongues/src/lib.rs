@@ -6,10 +6,10 @@ mod generated {
 }
 
 pub use generated::{
-    CommittedClipTurn, CommittedUserMessage, HouseGenerationRequest, LiveConversationSpeechRequirements,
-    RecognitionTextRefusal, RecognizedSpeechText, SpeakableSegment, SpeechCommitReason,
-    SpeechCommitRefusal, SpeechDigest, SpeechOutcome, SpeechOutcomePlayed,
-    SpeechOutcomeWavArtifact, SpeechOutputCondition, SpeechRecognitionAttempt,
+    CommittedClipTurn, CommittedUserMessage, HouseGenerationRequest,
+    LiveConversationSpeechRequirements, RecognitionTextRefusal, RecognizedSpeechText,
+    SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechDigest, SpeechOutcome,
+    SpeechOutcomePlayed, SpeechOutcomeWavArtifact, SpeechOutputCondition, SpeechRecognitionAttempt,
     SpeechRecognitionAudioDigest, SpeechRecognitionDisposition, SpeechRecognitionProviderIdentity,
     SpeechRecognitionRefusal, SpeechRecognitionResult, SpeechRecognitionResultNoSpeech,
     SpeechRecognitionResultRecognized, SpeechRecognitionValueError, SpeechSign, SpeechSignDegraded,
@@ -47,15 +47,19 @@ mod signs;
 mod specimen;
 mod waveform_pcm;
 pub use waveform_pcm::{PreparedWaveformPcm, WaveformPcmRefusal};
-mod speech_commit;
 mod reply_speech;
+mod speech_commit;
 mod speech_recognition;
 mod streaming_recognition;
 
 pub use analysis::*;
-pub use committed_turn_projection::{addressed_turn_to_text_semantic_contract, project_committed_turn_into, ADDRESSED_TURN_TO_TEXT_KIND, TURN_ADDRESS_KEY};
+pub use committed_turn_projection::{
+    ADDRESSED_CLIP_TO_TEXT_KIND, ADDRESSED_TURN_TO_TEXT_KIND, TURN_ADDRESS_KEY,
+    addressed_clip_to_text_semantic_contract, addressed_turn_to_text_semantic_contract,
+    committed_clip_transcript, project_committed_turn_into,
+};
 pub use contract::*;
-pub use endpoint_contract::{speech_endpoint_contract, SPEECH_ENDPOINT_KIND};
+pub use endpoint_contract::{SPEECH_ENDPOINT_KIND, speech_endpoint_contract};
 pub use endpoint_pcm::*;
 pub use energy_endpoint::{EnergyEndpoint, EnergyEndpointReason};
 #[cfg(feature = "speech")]
@@ -67,6 +71,7 @@ pub use planning::*;
 #[cfg(feature = "speech")]
 pub use realization::*;
 pub use recognition_adapters::*;
+pub use reply_speech::*;
 pub use research_compute::*;
 pub use research_data::*;
 pub use research_model::*;
@@ -75,6 +80,5 @@ pub use research_report::*;
 #[cfg(feature = "speech")]
 pub use specimen::*;
 pub use speech_commit::*;
-pub use reply_speech::*;
 pub use speech_recognition::*;
 pub use streaming_recognition::*;
