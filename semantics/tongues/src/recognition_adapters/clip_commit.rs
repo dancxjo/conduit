@@ -47,8 +47,8 @@ pub fn commit_recognized_clip(
         .expect("validated nonempty PCM clip")
         .header;
     CommittedClipTurn::new(
-        clip.frame_count(),
         first.start_frame(),
+        clip.frame_count(),
         message,
         first.clock_id(),
         first.sample_rate_hz(),
@@ -60,10 +60,10 @@ pub fn commit_recognized_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use conduit_plot::rust_binding::NativeRustBinding;
     use conduit_audio::{
         encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     };
+    use conduit_plot::rust_binding::NativeRustBinding;
 
     fn clip(clock: u64) -> Vec<u8> {
         let frame = PcmFrameHeader::new(

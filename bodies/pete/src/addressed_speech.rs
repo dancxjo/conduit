@@ -209,13 +209,20 @@ mod timed_clip_tests {
         let admitted = frame(&result, &anchor).unwrap().unwrap();
         let utterance = admitted.utterance();
         assert_eq!(utterance.content(), "hello");
-        assert_eq!(utterance.observed_at().clock_basis(), "clock/motherbrain-fixture");
+        assert_eq!(
+            utterance.observed_at().clock_basis(),
+            "clock/motherbrain-fixture"
+        );
         assert_eq!(*utterance.observed_at().ticks(), 10_020);
         assert_eq!(*utterance.observed_at().uncertainty_ticks(), 5);
-        assert!(frame(&recognition("Hello everybody"), &anchor).unwrap().is_none());
+        assert!(frame(&recognition("Hello everybody"), &anchor)
+            .unwrap()
+            .is_none());
         assert!(matches!(
             frame(&result, &foreign),
-            Err(PeteRecognizedClipRefusal::CaptureClock(CaptureClockRefusal::DifferentClock))
+            Err(PeteRecognizedClipRefusal::CaptureClock(
+                CaptureClockRefusal::DifferentClock
+            ))
         ));
     }
 }
