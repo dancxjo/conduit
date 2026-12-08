@@ -317,6 +317,9 @@ pub(crate) enum BodyCommand {
         expected_body: String,
         #[arg(long)]
         expected_workload_revision: u64,
+        /// Admit reviewed Patchbay alongside the already retained Ambient Home.
+        #[arg(long)]
+        add_patchbay: bool,
         /// Verify private IMAGE preparation without changing the resident workset.
         #[arg(long)]
         prepare_only: bool,

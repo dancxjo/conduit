@@ -20,6 +20,8 @@ pub(in crate::durable_host) struct AmbientWorksetMigrationReceipt {
     workload_revision: u64,
     prior_plot: ResidentPlot,
     current_plot: ResidentPlot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    patchbay: Option<ResidentPlot>,
 }
 
 /// Invoke only from the explicitly authorized stopped Root entrance while
@@ -30,16 +32,15 @@ pub(in crate::durable_host) fn migrate_stopped_ambient_workset(
     host: StdHost,
     expected_body_id: &str,
     expected_workload_revision: u64,
+    add_patchbay: bool,
 ) -> Result<AmbientWorksetMigrationReceipt, String> {
     state::recover(root)?;
     let before = state::load(root)?.ok_or("Ambient migration requires a retained owner Body")?;
     let prior_plot = prior_basis(&before, expected_body_id, expected_workload_revision)?;
     let prior_sources = state::capture_workset_sources(root, &before)?
-        .ok_or("Ambient migration requires the complete retained legacy Source")?;
+        .ok_or("Ambient migration requires the complete retained Ambient Source")?;
     if !prior_sources.matches_single_source(&prior_plot.source_document_id, ENTRY_NAME) {
-        return Err(
-            "retained Ambient Source or entry differs from the reviewed predecessor".into(),
-        );
+        return Err("retained Ambient Source or entry differs from the reviewed resident".into());
     }
 
     let installation = read_installation(&root.join("installation.json"))?;
@@ -72,6 +73,27 @@ pub(in crate::durable_host) fn migrate_stopped_ambient_workset(
         checked.expanded.checked_plot_id.clone(),
     );
 
+    let patchbay = if add_patchbay {
+        if prior_plot != current_plot {
+            return Err(
+                "Patchbay admission requires the reviewed current Ambient Home resident".into(),
+            );
+        }
+        let source =
+            crate::plot_source::parse(include_str!("../../../../plots/patchbay/main.conduit"))?;
+        let checked = source.expand_named_for_authoring("patchbay")?;
+        Some((source, checked))
+    } else {
+        if prior_plot.source_document_id.as_str() != PREVIOUS_SOURCE
+            || prior_plot.checked_plot_id.as_str() != PREVIOUS_CHECKED
+        {
+            return Err(
+                "Ambient migration predecessor does not match the reviewed installed Plot".into(),
+            );
+        }
+        None
+    };
+
     // Ordinary resume_service rechecks the obsolete Source unconditionally.
     // Resume only the exact retained lifecycle/receipt/admission custody here;
     // the reviewed workset transaction independently plans the new Source.
@@ -80,7 +102,11 @@ pub(in crate::durable_host) fn migrate_stopped_ambient_workset(
     // The preparation Boot has its own recorded continuity observation. The
     // transaction still compares with the original retained biography under
     // the stopped Root locks; reentry grants no new membership.
-    owner.commit_ready_workset_revision(root, &before, &[(&source, &checked)])?;
+    let mut desired = vec![(&source, &checked)];
+    if let Some((source, checked)) = &patchbay {
+        desired.push((source, checked));
+    }
+    owner.commit_ready_workset_revision(root, &before, &desired)?;
     Ok(AmbientWorksetMigrationReceipt {
         body_id: before.body_id,
         host_id,
@@ -89,6 +115,12 @@ pub(in crate::durable_host) fn migrate_stopped_ambient_workset(
         workload_revision: owner.session.evidence().body.workload_revision,
         prior_plot,
         current_plot,
+        patchbay: patchbay.map(|(_, checked)| {
+            ResidentPlot::new(
+                checked.expanded.source_document_id,
+                checked.expanded.checked_plot_id,
+            )
+        }),
     })
 }
 
@@ -106,14 +138,7 @@ fn prior_basis(
         );
     }
     let [prior] = before.body.workset.plots() else {
-        return Err("Ambient migration requires the one reviewed legacy resident Plot".into());
+        return Err("Ambient migration requires the one reviewed Ambient resident Plot".into());
     };
-    if prior.source_document_id.as_str() != PREVIOUS_SOURCE
-        || prior.checked_plot_id.as_str() != PREVIOUS_CHECKED
-    {
-        return Err(
-            "Ambient migration predecessor does not match the reviewed installed Plot".into(),
-        );
-    }
     Ok(prior.clone())
 }

@@ -16,6 +16,8 @@ pub struct JsonModelShape {
     /// Source bytes between quotes, including escape spelling. This bounds the
     /// decoded UTF-8 bytes of all keys and values without decoding them here.
     pub string_source_bytes: usize,
+    /// Longest single JSON string spelling, including escapes and keys.
+    pub largest_string_source_bytes: usize,
 }
 
 pub fn json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModelRefusal> {
@@ -32,7 +34,8 @@ pub fn generic_face_json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModel
     scan(bytes, Grammar::Face)
 }
 
-/// The native reader additionally admits the bounded plain Home composition.
+/// The native reader additionally admits plain Home composition, one action
+/// argument per control, and the bounded Structure reader constraint variants.
 pub fn native_face_json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModelRefusal> {
     if bytes.len() > super::MAX_FACE_JSON_BYTES {
         return Err(JsonModelRefusal::Capacity);
@@ -166,7 +169,10 @@ impl Scan<'_> {
         loop {
             match self.bytes.get(self.at).copied() {
                 Some(b'"') => {
-                    self.shape.string_source_bytes += self.at - start;
+                    let bytes = self.at - start;
+                    self.shape.string_source_bytes += bytes;
+                    self.shape.largest_string_source_bytes =
+                        self.shape.largest_string_source_bytes.max(bytes);
                     self.at += 1;
                     return Ok(());
                 }

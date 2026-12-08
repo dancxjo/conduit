@@ -318,7 +318,11 @@ pub(super) fn reserve_image_memory(
     used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |prior| {
         prior.checked_add(bytes).filter(|next| *next <= limit)
     })
-    .map_err(|_| "selected IMAGE managed backing capacity is unavailable")?;
+    .map_err(|prior| {
+        format!(
+            "selected IMAGE managed backing capacity is unavailable: {prior} charged, {bytes} requested, {limit} allowed"
+        )
+    })?;
     Ok(ImageMemoryLease {
         inner: Arc::new(ImageMemoryCharge {
             used: used.clone(),
