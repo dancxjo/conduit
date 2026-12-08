@@ -19,7 +19,20 @@ const COMMITTED_SERVICE_TEST: &str = concat!(
     "installed_producer_publishes_and_retires_on_pinned_tls"
 );
 
-pub(super) fn prove(root: &Path, handbook_package: &Path, committed: bool) -> Result<()> {
+#[derive(Clone, Copy)]
+pub(super) enum RecordingProof {
+    Full,
+    Committed,
+    Paired,
+}
+
+pub(super) fn prove(root: &Path, handbook_package: &Path, proof: RecordingProof) -> Result<()> {
+    let committed = matches!(proof, RecordingProof::Committed | RecordingProof::Paired);
+    let channels = if matches!(proof, RecordingProof::Paired) {
+        4
+    } else {
+        2
+    };
     if !cfg!(target_os = "linux") {
         return Err("recording Owner browser qualification requires Linux".into());
     }
@@ -93,10 +106,13 @@ pub(super) fn prove(root: &Path, handbook_package: &Path, committed: bool) -> Re
     } else {
         super::environment_recording_source::owner64_abi_evidence(root)?
     };
-    let service_test = if committed {
-        COMMITTED_SERVICE_TEST
-    } else {
-        SERVICE_TEST
+    let service_test = match proof {
+        RecordingProof::Full => SERVICE_TEST,
+        RecordingProof::Committed => COMMITTED_SERVICE_TEST,
+        RecordingProof::Paired => concat!(
+            "durable_host::owner::controller::tests::member_carrier::publication::",
+            "same_body_accepts_and_retires_two_independent_installed_recording_producers"
+        ),
     };
     let log_path = run.join("service.log");
     let log = File::create(&log_path)?;
@@ -180,6 +196,7 @@ pub(super) fn prove(root: &Path, handbook_package: &Path, committed: bool) -> Re
         if result["schema"] != "conduit.proof/environment-recording-owner-browser@1"
             || result["accepted"] != true
             || result["recorder_acknowledgement"] != committed
+            || result["channels"] != channels
         {
             return Err("recording browser did not produce its exact accepted result".into());
         }

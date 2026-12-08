@@ -104,6 +104,11 @@ pub(super) fn is_face_contribution_call(operation: &LoweredHostCall) -> bool {
             conduit_std_offers::REPORTED_GENERATION_PROJECT_CALL,
             conduit_std_offers::REPORTED_GENERATION_CUSTODY_CALL,
         ),
+        (
+            conduit_semantic_catalog::REPORTED_GENERATION_PAIR_FACE_KIND,
+            conduit_std_offers::REPORTED_GENERATION_PAIR_PROJECT_CALL,
+            conduit_std_offers::REPORTED_GENERATION_PAIR_CUSTODY_CALL,
+        ),
     ];
     // Factories validate the complete exact offers before Play. Classification
     // never reconstructs a schema or admits another operation.

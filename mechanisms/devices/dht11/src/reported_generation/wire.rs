@@ -100,7 +100,19 @@ impl PreparedReportedRecordingGenerationInput {
             return Err(Refusal::Capacity);
         }
         self.validator.validate(canonical)?;
-        let value = validate(canonical)?;
+        self.decode_value(validate(canonical)?, contract)
+    }
+
+    // Call only for this exact Type, as checked by either the single-value
+    // validator or the containing pair's validator.
+    pub(super) fn decode_value(
+        &self,
+        value: Borrowed<'_>,
+        contract: &ObservationContract,
+    ) -> Result<ReportedRecordingGeneration, Refusal> {
+        if value.type_bytes().len() + value.value_node().len() > self.maximum as usize {
+            return Err(Refusal::Capacity);
+        }
         let chunks = number(value, "recovered-chunks")?;
         let samples = number(value, "recovered-samples")?;
         if chunks == 0

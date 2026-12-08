@@ -14,16 +14,47 @@ pub const ENVIRONMENT_RECORDING_HISTORY_AUTHORITY: &str =
 pub const ENVIRONMENT_RECORDING_HISTORY_RESOURCE: &str =
     "conduit.resource/environment-recording-history@1";
 
+pub const ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE: &str =
+    conduit_semantic_catalog::ENVIRONMENT_RECORDING_PAIR_HISTORY_KIND;
+pub const ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION: &str =
+    "std/environment-recording-pair-history-worker@1";
+pub const ENVIRONMENT_RECORDING_PAIR_HISTORY_CALL: &str =
+    "conduit.host/environment-recording-pair-history@1";
+
 pub fn environment_recording_history_offer() -> Result<CapabilityOffer, String> {
-    let kind = conduit_semantic_catalog::environment_recording_history_kind()?;
-    let subject = kind.kind_id.clone();
-    let maximum = conduit_semantic_catalog::reported_generation_maximum_bytes()?;
-    let digest = semantic_digest(
+    history_offer(
+        conduit_semantic_catalog::environment_recording_history_kind()?,
         ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION,
+        ENVIRONMENT_RECORDING_HISTORY_CALL,
+        conduit_semantic_catalog::reported_generation_maximum_bytes()?,
+    )
+}
+
+pub fn environment_recording_pair_history_offer() -> Result<CapabilityOffer, String> {
+    let kind = conduit_semantic_catalog::environment_recording_pair_history_kind()?;
+    let maximum = kind.limits.max_queue_bytes;
+    history_offer(
+        kind,
+        ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION,
+        ENVIRONMENT_RECORDING_PAIR_HISTORY_CALL,
+        maximum,
+    )
+}
+
+fn history_offer(
+    kind: conduit_core::Kind,
+    implementation: &str,
+    call: &str,
+    maximum: u32,
+) -> Result<CapabilityOffer, String> {
+    let subject = kind.kind_id.clone();
+    let digest = semantic_digest(
+        implementation,
         concat!(
             include_str!("environment_recording_history.rs"),
             include_str!("../../src/environment_recording_history/mod.rs"),
             include_str!("../../src/environment_recording_history/capture.rs"),
+            include_str!("../../src/environment_recording_history/paired_capture.rs"),
             include_str!("../../src/environment_recording_history/configuration.rs"),
             include_str!("../../src/environment_recording_history/freeze.rs"),
             include_str!("../../src/environment_recording_history/selection.rs"),
@@ -52,6 +83,7 @@ pub fn environment_recording_history_offer() -> Result<CapabilityOffer, String> 
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/schema.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/wire.rs"),
+            include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/pair.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/reported_generation/backing.rs"),
             include_str!("../../../../mechanisms/devices/dht11/src/recording_backing.rs"),
             include_str!("../../../../plots/device-protocols/dht11.conduit"),
@@ -69,12 +101,12 @@ pub fn environment_recording_history_offer() -> Result<CapabilityOffer, String> 
     Ok(BackOfferBuilder::new(
         kind,
         Back {
-            capability_id: ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION.into(),
-            implementation_id: ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION.into(),
+            capability_id: implementation.into(),
+            implementation_id: implementation.into(),
             execution_profile_id: super::AMBIENT_HOME_SOURCE_PROFILE.into(),
             artifact_id: artifact.into(),
             host_calls: vec![HostCallRequirement {
-                contract_id: ENVIRONMENT_RECORDING_HISTORY_CALL.into(),
+                contract_id: call.into(),
                 target_kind: Some(subject.clone()),
                 maximum_in_flight: 1,
                 maximum_input_bytes: conduit_time::TICK_ENCODED_LEN,
@@ -86,7 +118,7 @@ pub fn environment_recording_history_offer() -> Result<CapabilityOffer, String> 
             )],
             authority_requirements: vec![AuthorityRequirement {
                 contract_id: ENVIRONMENT_RECORDING_HISTORY_AUTHORITY.into(),
-                host_call_contract_id: ENVIRONMENT_RECORDING_HISTORY_CALL.into(),
+                host_call_contract_id: call.into(),
                 subject_kind: subject,
             }],
         },

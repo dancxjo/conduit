@@ -1,8 +1,9 @@
 //! Same Body and retained Recorder generation through the ordinary History Source.
 //! The workset approval is explicitly supplied by the trusted test fixture.
 use super::*;
+use crate::durable_host::owner::controller::continuing::RunWorker;
 use conduit_body::{BodyId, BodyState};
-use conduit_face::PreparedQuantitySeries;
+use conduit_face::{Face, PreparedQuantitySeries};
 use conduitos::native_face_scene::NativeFaceScene;
 use std::time::{Duration, Instant};
 
@@ -16,20 +17,57 @@ pub(super) fn prove_retained_face(
     body: &BodyId,
     reference: &BoundedResourceRef,
     producer: RecordingContext<'_>,
+    payload: &[u8],
     current: StdHostConfig,
     live_service: Option<&Path>,
 ) {
-    let host = crate::durable_host::selected_host_configuration::reopen_committed_recording(
-        &root.join("snapshots"),
-        reference,
-        RecordingContext { ..producer },
-        current.clone(),
-    );
+    let (host, captured) =
+        crate::durable_host::selected_host_configuration::reopen_committed_recording(
+            &root.join("snapshots"),
+            reference,
+            RecordingContext { ..producer },
+            current.clone(),
+        );
+    assert_eq!(captured, payload);
     let retained = state::load(root).unwrap().unwrap();
     assert_eq!(&retained.body_id, body);
     let mut owner = Owner::resume(host, retained).unwrap();
     owner.restore_execution(root).unwrap();
     owner.persist(root).unwrap();
+
+    owner
+        .prepare_installed_member_carrier_receiver(root)
+        .unwrap();
+    owner
+        .verify_committed_recording_for_history(
+            root,
+            reference,
+            RecordingContext { ..producer },
+            &captured,
+        )
+        .unwrap();
+    let foreign_plan = PlanId::from("plan/foreign-recording");
+    assert!(owner
+        .verify_committed_recording_for_history(
+            root,
+            reference,
+            RecordingContext {
+                plan: &foreign_plan,
+                ..producer
+            },
+            &captured,
+        )
+        .is_err());
+    let mut changed_payload = captured;
+    changed_payload[0] ^= 1;
+    assert!(owner
+        .verify_committed_recording_for_history(
+            root,
+            reference,
+            RecordingContext { ..producer },
+            &changed_payload,
+        )
+        .is_err());
 
     let source = crate::plot_source::parse(HISTORY_SOURCE).unwrap();
     let plot = source
@@ -45,21 +83,7 @@ pub(super) fn prove_retained_face(
             root,
             live_service.map(|service| service.join("native-abi")),
         );
-    let mut worker = owner.start_service_run(root, 30_000, false, 0).unwrap();
-    let until = Instant::now() + Duration::from_secs(15);
-    let face = loop {
-        assert!(!worker.progress(&mut owner, root).unwrap());
-        if let Some(contribution) = owner.runtime_face.as_ref() {
-            assert!(owner.runtime_face_scope_matches_current(contribution));
-            assert_eq!(contribution.scope().boot(), &current.boot_id);
-            break owner.local_face_snapshot().unwrap();
-        }
-        assert!(
-            Instant::now() < until,
-            "committed History Source emitted no Face"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let (face, mut worker) = start_history(&mut owner, root, &current);
     assert_eq!(face.basis.body_id.as_ref(), Some(body));
     for (channel, value) in [
         ("channel/t", Quantity::new(20, Unit::Celsius)),
@@ -84,30 +108,13 @@ pub(super) fn prove_retained_face(
         );
         assert_eq!(sample.value, Some(value));
     }
-    let mut scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
-    let mut displayed = String::new();
-    for _ in 0..scene.pages() {
-        let frame = scene.frame().unwrap();
-        assert_eq!(frame.face_id, &face.identity);
-        for command in frame.scene.commands() {
-            displayed.push_str(command.payload());
-        }
-        scene.turn_page(true);
-    }
-    assert!(displayed.contains("Temperature"));
-    assert!(displayed.contains("Relative humidity"));
+    verify_native_scene(&face, "Relative humidity");
 
     browser.verify_same_face(&mut owner, root, &face);
-    worker.request_lull().unwrap();
-    let until = Instant::now() + Duration::from_secs(15);
-    while !worker.progress(&mut owner, root).unwrap() {
-        assert!(Instant::now() < until, "History Source failed to retire");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(owner.session.evidence().body.state, BodyState::Lulled);
+    finish_history(&mut owner, root, &mut worker);
     assert_eq!(&state::load(root).unwrap().unwrap().body_id, body);
     if let Some(service) = live_service {
-        serve_browser(root, service, owner, body, &current);
+        serve_browser(root, service, owner, body, &current, 2);
     }
 }
 
@@ -117,6 +124,7 @@ fn serve_browser(
     owner: Owner,
     body: &BodyId,
     current: &StdHostConfig,
+    channels: usize,
 ) {
     use crate::durable_host_control::environment_history_fixture::{
         serve_owner, FixtureIdentity, FixtureStop,
@@ -129,7 +137,7 @@ fn serve_browser(
         "schema": "conduit.proof/environment-recording-owner-service@1",
         "state_dir": root, "binary": binary, "body_id": body,
         "owner_host_id": current.host_id, "owner_boot_id": current.boot_id,
-        "fixture": "authenticated-committed-recording", "samples_per_channel": 1,
+        "fixture": "authenticated-committed-recording", "samples_per_channel": 1, "channels": channels,
     });
     std::fs::write(
         service.join("ready.json"),
@@ -157,4 +165,142 @@ fn serve_browser(
         BodyState::Lulled
     );
     std::fs::write(service.join("retired"), "ordinary Lull completed").unwrap();
+}
+
+fn start_history(owner: &mut Owner, root: &Path, current: &StdHostConfig) -> (Face, RunWorker) {
+    let mut worker = owner.start_service_run(root, 30_000, false, 0).unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    let face = loop {
+        assert!(!worker.progress(owner, root).unwrap());
+        if let Some(contribution) = owner.runtime_face.as_ref() {
+            assert!(owner.runtime_face_scope_matches_current(contribution));
+            assert_eq!(contribution.scope().boot(), &current.boot_id);
+            break owner.local_face_snapshot().unwrap();
+        }
+        assert!(
+            Instant::now() < until,
+            "committed History Source emitted no Face"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    (face, worker)
+}
+
+fn verify_native_scene(face: &Face, humidity_label: &str) {
+    let mut scene = NativeFaceScene::prepare(face.clone(), 640, 480).unwrap();
+    let mut displayed = String::new();
+    for _ in 0..scene.pages() {
+        let frame = scene.frame().unwrap();
+        assert_eq!(frame.face_id, &face.identity);
+        for command in frame.scene.commands() {
+            displayed.push_str(command.payload());
+        }
+        scene.turn_page(true);
+    }
+    assert!(displayed.contains("Temperature"));
+    assert!(displayed.contains(humidity_label), "{displayed}");
+}
+
+fn finish_history(owner: &mut Owner, root: &Path, worker: &mut RunWorker) {
+    worker.request_lull().unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    while !worker.progress(owner, root).unwrap() {
+        assert!(Instant::now() < until, "History Source failed to retire");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(owner.session.evidence().body.state, BodyState::Lulled);
+}
+
+pub(super) fn prove_paired_retained_face(
+    root: &Path,
+    body: &BodyId,
+    originals: [(&BoundedResourceRef, RecordingContext<'_>, &[u8]); 2],
+    current: StdHostConfig,
+    live_service: Option<&Path>,
+) {
+    let (host, captured) =
+        crate::durable_host::selected_host_configuration::reopen_committed_recording_pair(
+            &root.join("snapshots"),
+            originals
+                .each_ref()
+                .map(|(reference, producer, _)| (*reference, RecordingContext { ..*producer })),
+            current.clone(),
+        );
+    let retained = state::load(root).unwrap().unwrap();
+    assert_eq!(&retained.body_id, body);
+    let mut owner = Owner::resume(host, retained).unwrap();
+    owner.restore_execution(root).unwrap();
+    owner.persist(root).unwrap();
+    owner
+        .prepare_installed_member_carrier_receiver(root)
+        .unwrap();
+    for ((reference, producer, expected), bytes) in originals.iter().zip(&captured) {
+        assert_eq!(bytes, expected);
+        owner
+            .verify_committed_recording_for_history(
+                root,
+                reference,
+                RecordingContext { ..*producer },
+                bytes,
+            )
+            .unwrap();
+    }
+    let source = crate::plot_source::parse(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plots/environment-recording-pair-history/main.conduit"
+    )))
+    .unwrap();
+    let plot = source
+        .expand_named_for_authoring("environment-recording-pair-history")
+        .unwrap();
+    let expected = owner.session.evidence().clone();
+    owner
+        .commit_admitted_workset_revision(root, &expected, &[(&source, &plot)])
+        .unwrap();
+    let browser =
+        crate::durable_host::owner::controller::participants::BrowserHistoryProof::prepare_local(
+            &mut owner,
+            root,
+            live_service.map(|service| service.join("native-abi")),
+        );
+    let (face, mut worker) = start_history(&mut owner, root, &current);
+    assert_eq!(face.basis.body_id.as_ref(), Some(body));
+    for (index, slot) in ["first", "second"].into_iter().enumerate() {
+        let producer = &originals[index].1;
+        for (suffix, quantity) in [
+            ("t", Quantity::new(20, Unit::Celsius)),
+            ("h", Quantity::new(50, Unit::Percent)),
+        ] {
+            let channel = format!("{slot}/channel/{suffix}");
+            let series = PreparedQuantitySeries::prepare(&face, &channel, 64).unwrap();
+            assert_eq!(
+                series.producer(),
+                [
+                    producer.host.as_str(),
+                    producer.boot.as_str(),
+                    producer.plan.as_str(),
+                    producer.play.as_str()
+                ]
+            );
+            let [sample] = series.samples() else {
+                panic!("one original committed sample expected for {channel}");
+            };
+            assert_eq!(sample.sequence, 1);
+            if index == 0 {
+                assert_eq!(sample.boot_ms, recovery::CAPTURED_AT_BOOT_MS);
+                assert_eq!(sample.value, Some(quantity));
+            } else {
+                assert_eq!(sample.boot_ms, 901);
+                assert_eq!(sample.value, None);
+                assert_eq!(sample.unavailable_reason, Some("capture-timeout"));
+            }
+        }
+    }
+    verify_native_scene(&face, "Humidity");
+    browser.verify_paired_face(&mut owner, root, &face);
+    finish_history(&mut owner, root, &mut worker);
+    if let Some(service) = live_service {
+        serve_browser(root, service, owner, body, &current, 4);
+    }
 }

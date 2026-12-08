@@ -68,6 +68,36 @@ pub(super) fn residence_transition_basis(
     }
     Ok(expected)
 }
+/// Rotation may leave the previous acceptance available for replay, but it
+/// must never abandon an authenticated unfinished attempt or issuance.
+#[cfg(target_os = "linux")]
+pub(super) fn require_committed_recording_rotation(
+    root: &Path,
+    original: &conduit_core::BoundedResourceRef,
+) -> Result<(), String> {
+    for name in ["recording-attempt.json", "recording-challenge.json"] {
+        match std::fs::symlink_metadata(root.join("body").join(name)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("inspect retained recording attempt: {error}")),
+            Ok(_) => {
+                return Err("Recorder rotation requires no unfinished recording attempt".into())
+            }
+        }
+    }
+    let scope = conduit_dht11_observation::recording::recording_reference_scope(original)
+        .map_err(|error| format!("Recorder rotation reference scope: {error:?}"))?;
+    let scope = serde_json::json!(scope);
+    state::find_execution_receipt(root, |receipt| {
+        let acceptance = &receipt["recording_acceptance"];
+        acceptance["challenge"]["selected_scope"] == scope
+            && acceptance["schema"] == "conduit.body/retained-recording-acceptance@1"
+            && acceptance["accepting_play"].is_string()
+            && acceptance["accepting_play"] == receipt["play"]["active_play_id"]
+    })?
+    .ok_or("Recorder rotation requires the previous committed Recorder acceptance")?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn verify_ambient_preparation_basis(
     root: &Path,

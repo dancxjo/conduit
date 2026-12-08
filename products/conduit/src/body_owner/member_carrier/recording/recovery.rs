@@ -102,23 +102,7 @@ impl Owner {
         {
             return Err("recording recovery differs from the original signed attempt".into());
         }
-        let transcript = conduit_body::current_member_payload_acceptance_transcript(
-            challenge,
-            payload,
-            &retained.accepting_play,
-        )
-        .map_err(|error| format!("recover recording acceptance transcript: {error:?}"))?;
-        if transcript != retained.transcript {
-            return Err("recording recovery payload differs from the committed receipt".into());
-        }
-        conduit_body::verify_current_member_payload_acceptance(
-            challenge,
-            &challenge.receiver,
-            payload,
-            &retained.accepting_play,
-            &retained.acceptance_signature,
-        )
-        .map_err(|error| format!("recover signed recording acceptance: {error:?}"))?;
+        retained.verify_payload(payload)?;
         if let Some(attempt) = attempt::RecordingAttempt::load(root)? {
             if attempt.challenge() == challenge {
                 attempt.clear(root)?;

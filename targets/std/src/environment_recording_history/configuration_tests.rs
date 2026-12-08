@@ -46,12 +46,17 @@ fn checked(
         .map(|(key, value)| format!("{key}: {value}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let kind = if implementation == ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION {
+        ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE
+    } else {
+        ENVIRONMENT_RECORDING_HISTORY_BASE
+    };
     let text = format!(
         r#"host recording-selector-fixture {{
  schema = 1
  target = {{architecture: "x86_64", machine: "computer", os: "linux"}}
- base = {{kind: "{ENVIRONMENT_RECORDING_HISTORY_BASE}", implementation: "{implementation}", initialization: {{{initialization}}}}}
- capability = {{kind: "data/environment-recording-history", pinned_implementation: "{implementation}"}}
+ base = {{kind: "{kind}", implementation: "{implementation}", initialization: {{{initialization}}}}}
+ capability = {{kind: "{kind}", pinned_implementation: "{implementation}"}}
  need = {{id: "recording/source", class: "conduit.resource/environment-recording-history@1", slots: 1, bytes: 16384}}
  need = {{id: "recording/memory", class: "conduit.resource/runtime-memory@1", slots: 67108864, bytes: 67108864}}
  limits = {{static_memory_bytes: 16777216, heap_arena_bytes: 268435456, queue_items: 4096, buffered_bytes: 16777216, active_instances: 512, operation_slots: 256, timer_slots: 128, line_sessions: 64, evidence_items: 4096}}
@@ -208,4 +213,91 @@ fn template_defaults_do_not_supply_omitted_checked_initialization_fields() {
         let error = checked(&values, ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION).unwrap_err();
         assert!(error.contains(&format!("missing initialization field '{key}'")));
     }
+}
+
+#[test]
+fn paired_make_selection_requires_two_distinct_exact_originals_and_producers() {
+    let producer = [
+        "reported/host",
+        "reported/boot",
+        "reported/plan",
+        "reported/play",
+    ];
+    let other_producer = ["second/host", "second/boot", "second/plan", "second/play"];
+    let channels = [
+        [
+            "reported/source/t",
+            "Temperature",
+            "reported/channel/t",
+            "Temperature",
+        ],
+        [
+            "reported/source/h",
+            "Humidity",
+            "reported/channel/h",
+            "Humidity",
+        ],
+    ];
+    let other_channels = [
+        [
+            "second/source/t",
+            "Temperature",
+            "second/channel/t",
+            "Temperature",
+        ],
+        [
+            "second/source/h",
+            "Humidity",
+            "second/channel/h",
+            "Humidity",
+        ],
+    ];
+    let mut second = reference();
+    second.identity = ResourceSemanticIdentity::from_digest([9; 32]);
+    let mut values = json!({
+        "source_pool": "recording/source",
+        "memory_pool": "recording/memory",
+        "capture_access": "operator-admitted",
+        "first_directory": "/nonexistent/first",
+        "first_reference": hex(&reference().encode().unwrap()),
+        "first_producer": json!(producer).to_string(),
+        "first_channels": json!(channels).to_string(),
+        "second_directory": "/nonexistent/second",
+        "second_reference": hex(&second.encode().unwrap()),
+        "second_producer": json!(other_producer).to_string(),
+        "second_channels": json!(other_channels).to_string()
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let select = |values: &serde_json::Map<String, Value>| {
+        checked(values, ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION).and_then(
+            |configuration| {
+                let selected =
+                    CheckedEnvironmentRecordingPairHistory::from_configuration(&configuration)?;
+                Ok(selected
+                    .recordings()
+                    .map(|record| (record.producer[0].to_owned(), record.reference.unwrap())))
+            },
+        )
+    };
+    assert_eq!(
+        select(&values).unwrap(),
+        [
+            ("reported/host".into(), reference()),
+            ("second/host".into(), second),
+        ]
+    );
+    for (key, invalid) in [
+        ("second_producer", json!(producer).to_string()),
+        ("second_producer", "[]".into()),
+        ("second_reference", hex(&reference().encode().unwrap())),
+        ("second_channels", json!(channels).to_string()),
+    ] {
+        let mut invalid_values = values.clone();
+        invalid_values.insert(key.into(), json!(invalid));
+        assert!(select(&invalid_values).is_err());
+    }
+    values.remove("second_reference");
+    assert!(select(&values).is_err());
 }
