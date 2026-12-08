@@ -18,6 +18,7 @@ use std::{
         Arc,
     },
 };
+pub(super) mod phonemizer;
 mod preparation_io;
 mod speech;
 pub use speech::PreparedNativeSpeech;

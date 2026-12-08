@@ -27,7 +27,7 @@ impl From<NativeBackingRefusal> for RyanStreamFailure {
 }
 
 pub struct PreparedRyanStream {
-    frontend: RyanSpeechFrontend,
+    frontend: SpeechFrontend,
     worker: PreparedNativeSpeech,
     identity: Option<[u8; 32]>,
     segments: u32,
@@ -41,9 +41,32 @@ pub struct PreparedRyanStream {
     block: [u8; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
 }
 
+enum SpeechFrontend {
+    Reference(RyanSpeechFrontend),
+    Funded(super::supervisor::phonemizer::PreparedPhonemizer),
+}
+
 impl PreparedRyanStream {
     pub fn prepare(
         frontend: RyanSpeechFrontend,
+        worker: PreparedNativeSpeech,
+        placement: &PlannedGear,
+        timeout: Duration,
+    ) -> Result<Self, RyanStreamFailure> {
+        Self::prepare_with_frontend(SpeechFrontend::Reference(frontend), worker, placement, timeout)
+    }
+
+    pub(super) fn prepare_with_phonemizer(
+        frontend: super::supervisor::phonemizer::PreparedPhonemizer,
+        worker: PreparedNativeSpeech,
+        placement: &PlannedGear,
+        timeout: Duration,
+    ) -> Result<Self, RyanStreamFailure> {
+        Self::prepare_with_frontend(SpeechFrontend::Funded(frontend), worker, placement, timeout)
+    }
+
+    fn prepare_with_frontend(
+        frontend: SpeechFrontend,
         worker: PreparedNativeSpeech,
         placement: &PlannedGear,
         timeout: Duration,
@@ -77,7 +100,12 @@ impl PreparedRyanStream {
     }
 
     pub(crate) fn retire(&mut self) -> Result<(), String> {
-        self.worker.unload().map_err(|error| format!("retire Ryan stream: {error:?}"))
+        let speech = self.worker.unload();
+        let phonemes = match &mut self.frontend {
+            SpeechFrontend::Reference(_) => Ok(()),
+            SpeechFrontend::Funded(worker) => worker.retire(),
+        };
+        speech.and(phonemes).map_err(|error| format!("retire Ryan stream: {error:?}"))
     }
 
     /// A continuation is issued by the speech Back after the previous PCM
@@ -220,7 +248,10 @@ impl PreparedRyanStream {
         }
         let start = Instant::now();
         let mut tokens = [0; TOKEN_LIMIT];
-        let length = self.frontend.encode(&segment.text, &mut tokens)?;
+        let length = match &mut self.frontend {
+            SpeechFrontend::Funded(worker) => worker.encode(&segment.text, &mut tokens, start + self.timeout)?,
+            SpeechFrontend::Reference(frontend) => frontend.encode(&segment.text, &mut tokens)?,
+        };
         self.worker.begin(&tokens[..length])?;
         loop {
             if cancelled() {

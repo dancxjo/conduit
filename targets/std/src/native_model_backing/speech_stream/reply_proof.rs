@@ -42,7 +42,7 @@ fn native_ryan_renews_one_segment_per_reply_without_resetting_pcm() {
     )
     .unwrap();
     let mut voice = PreparedRyanStream {
-        frontend,
+        frontend: SpeechFrontend::Reference(frontend),
         worker,
         identity: None,
         segments: 0,

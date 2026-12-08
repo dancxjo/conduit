@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     let speech = match std::env::args().nth(1).as_deref() {
         Some("--prove") => return super::proof::prove_from_environment(),
+        Some("--ryan-phonemizer") => return super::phonemizer::run(),
         Some("--ryan-medium") => true,
         None => false,
         _ => return Err(NativeBackingRefusal::UnsupportedProfile),

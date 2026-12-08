@@ -8,12 +8,13 @@ use conduit_ai::imported_onnx::ImportedOnnxResource;
 use conduit_core::*;
 use conduit_std_offers::*;
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Mutex, time::Duration};
 
 pub struct RyanBodyProvider {
     worker: PathBuf,
     pronunciation_library: PathBuf,
-    frontend: RyanSpeechFrontend,
+    reference_frontend: Mutex<Option<RyanSpeechFrontend>>,
+    phonemizer_config: Vec<u8>,
     resource: ImportedOnnxResource,
     profile: NativeCpuProfile,
     backing: NativeBackingGrant,
@@ -158,7 +159,8 @@ impl RyanBodyProvider {
         if reviewed_identity.is_some_and(|reviewed| reviewed != identity) {
             return Err("prepared Ryan provider differs from the reviewed content identity".into());
         }
-        let frontend = RyanSpeechFrontend::prepare(&pronunciation_library, &config).map_err(refusal)?;
+        super::speech_tokens::RyanSpeechTokens::prepare(&config).map_err(refusal)?;
+        super::speech_frontend::verify_ryan_library(&pronunciation_library).map_err(refusal)?;
         let content = ResourceContentRequirement {
             identity: ResourceSemanticIdentity::from_digest(identity),
             version: ResourceVersionIdentity::from_digest(identity),
@@ -196,7 +198,8 @@ impl RyanBodyProvider {
         Ok(Self {
             worker,
             pronunciation_library,
-            frontend,
+            reference_frontend: Mutex::new(None),
+            phonemizer_config: config,
             resource,
             profile,
             backing,
@@ -238,7 +241,14 @@ impl RyanBodyProvider {
         origin_frame: u64,
     ) -> Result<PreparedRyanStream, String> {
         self.validate_session(placement)?;
-        let frontend = self.frontend.clone();
+        let frontend = {
+            let mut prepared = self.reference_frontend.lock().map_err(|_| "Ryan phonemizer is unavailable")?;
+            if prepared.is_none() {
+                *prepared = Some(RyanSpeechFrontend::prepare(&self.pronunciation_library, &self.phonemizer_config)
+                    .map_err(refusal)?);
+            }
+            prepared.as_ref().expect("initialized reference phonemizer").clone()
+        };
         let worker = PreparedNativeSpeech::prepare_at(
             &self.worker,
             self.profile.clone(),
@@ -258,10 +268,13 @@ impl RyanBodyProvider {
         ledger: &crate::kernel_preparation::KernelResourceLedger,
     ) -> Result<PreparedRyanStream, String> {
         self.validate_session(placement)?;
+        let phonemizer = super::supervisor::phonemizer::PreparedPhonemizer::prepare(
+            &self.worker, &self.pronunciation_library, &self.phonemizer_config, ledger,
+        )?;
         let worker = PreparedNativeSpeech::prepare_funded_at(
             &self.worker, self.profile.clone(), self.backing, &self.resource, clock, 0, ledger,
         )?;
-        PreparedRyanStream::prepare(self.frontend.clone(), worker, placement, Duration::from_secs(15))
+        PreparedRyanStream::prepare_with_phonemizer(phonemizer, worker, placement, Duration::from_secs(15))
             .map_err(|error| format!("prepare funded Ryan stream: {error:?}"))
     }
 

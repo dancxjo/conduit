@@ -30,19 +30,7 @@ pub struct RyanSpeechFrontend {
 impl RyanSpeechFrontend {
     pub fn prepare(library: &Path, config: &[u8]) -> Result<Self, Refusal> {
         let tokens = RyanSpeechTokens::prepare(config)?;
-        let mut file = std::fs::File::open(library).map_err(|_| Refusal::Io)?;
-        let mut digest = Sha256::new();
-        let mut block = [0; 8192];
-        loop {
-            let count = file.read(&mut block).map_err(|_| Refusal::Io)?;
-            if count == 0 {
-                break;
-            }
-            digest.update(&block[..count]);
-        }
-        if digest.finalize().as_slice() != LIBRARY_SHA256 {
-            return Err(Refusal::IdentityMismatch);
-        }
+        let file = open_verified_library(library)?;
         let mut translator = TRANSLATOR.lock().map_err(|_| Refusal::ProviderLost)?;
         if translator.is_none() {
             *translator = Some(load(file.as_raw_fd())?);
@@ -91,6 +79,27 @@ impl RyanSpeechFrontend {
         }
         Err(Refusal::Capacity)
     }
+}
+
+pub(super) fn verify_ryan_library(library: &Path) -> Result<(), Refusal> {
+    open_verified_library(library).map(drop)
+}
+
+fn open_verified_library(library: &Path) -> Result<std::fs::File, Refusal> {
+    let mut file = std::fs::File::open(library).map_err(|_| Refusal::Io)?;
+    let mut digest = Sha256::new();
+    let mut block = [0; 8192];
+    loop {
+        let count = file.read(&mut block).map_err(|_| Refusal::Io)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&block[..count]);
+    }
+    if digest.finalize().as_slice() != LIBRARY_SHA256 {
+        return Err(Refusal::IdentityMismatch);
+    }
+    Ok(file)
 }
 
 fn append(output: &mut [u8], length: &mut usize, bytes: &[u8]) -> Result<(), Refusal> {

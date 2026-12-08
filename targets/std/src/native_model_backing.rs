@@ -2,6 +2,7 @@
 mod file_identity;
 mod ledger;
 mod process_snapshot;
+mod phonemizer;
 mod profile;
 #[cfg(feature = "native-model-backing")]
 mod proof;
