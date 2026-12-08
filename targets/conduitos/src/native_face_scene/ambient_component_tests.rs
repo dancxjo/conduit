@@ -686,10 +686,10 @@ fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
     let before = picture_fixture()
         .with_composition(vec![
             FaceCompositionRelation::new(
-                "fixture/clock-wallpaper",
+                "fixture/clock-wallpaper".into(),
                 FaceCompositionKind::Associate,
-                CLOCK,
-                IMAGE,
+                CLOCK.into(),
+                IMAGE.into(),
             )
             .unwrap(),
         ])
