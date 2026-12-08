@@ -1,6 +1,7 @@
 //! One pre-admitted worker and one reusable input buffer for Whisper startup.
 use super::{
-    operation::LaunchConfiguration, PendingRecognition, WhisperFailure, WhisperSpeechAdapter,
+    operation::{LaunchConfiguration, PreparedWindowLanguage},
+    PendingRecognition, WhisperFailure, WhisperSpeechAdapter,
 };
 use conduit_language::LanguageRequest;
 use std::sync::{
@@ -50,25 +51,14 @@ pub(crate) struct WhisperWindowWorker {
 
 impl WhisperWindowWorker {
     #[cfg(target_os = "linux")]
-    fn preparation_heap_bytes(
-        adapter: &WhisperSpeechAdapter,
-        language: &LanguageRequest,
-        capacity: usize,
-    ) -> Option<usize> {
+    fn preparation_heap_bytes(adapter: &WhisperSpeechAdapter, capacity: usize) -> Option<usize> {
         if !(1..=conduit_audio::MAXIMUM_PCM_CLIP_BYTES).contains(&capacity) {
             return None;
         }
-        let mut bytes = capacity
+        capacity
             .checked_add(core::mem::size_of::<Mailbox>() + 2 * core::mem::size_of::<usize>())?
             .checked_add(adapter.workspace.as_os_str().len())?
-            .checked_add(language.language().get().len())?
-            .checked_add(JoinHandle::STARTUP_CONTROL_MAX_BYTES)?;
-        if let Some(variety) = language.variety().as_ref() {
-            bytes = bytes
-                .checked_add(variety.identity().get().len())?
-                .checked_add(variety.language().get().len())?;
-        }
-        Some(bytes)
+            .checked_add(JoinHandle::STARTUP_CONTROL_MAX_BYTES)
     }
 
     pub(crate) fn prepare(
@@ -78,7 +68,7 @@ impl WhisperWindowWorker {
     ) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         {
-            let heap_bytes = Self::preparation_heap_bytes(adapter, language, capacity)
+            let heap_bytes = Self::preparation_heap_bytes(adapter, capacity)
                 .ok_or("invalid Whisper launch backing")?;
             Self::prepare_with_bounds(
                 adapter,
@@ -102,7 +92,7 @@ impl WhisperWindowWorker {
         stack_mapping_bytes: u32,
         image_memory: Option<ImageMemoryLease>,
     ) -> Result<Self, String> {
-        let required = Self::preparation_heap_bytes(adapter, language, capacity)
+        let required = Self::preparation_heap_bytes(adapter, capacity)
             .ok_or("invalid Whisper launch backing")?;
         let retained = required
             .checked_add(ImageMemoryLease::owned_backing_bytes())
@@ -125,7 +115,8 @@ impl WhisperWindowWorker {
         language: &LanguageRequest,
         capacity: usize,
     ) -> Result<Self, String> {
-        let language = language.clone();
+        let language = PreparedWindowLanguage::prepare(adapter, language)
+            .map_err(|error| format!("prepare Whisper launch Language: {error}"))?;
         // The adapter owns its workspace until this worker has retired.
         let discovery = Arc::clone(&adapter.discovery);
         let workspace = adapter.workspace.clone();
@@ -213,7 +204,7 @@ impl WhisperWindowWorker {
 }
 
 impl Mailbox {
-    fn serve(&self, configuration: &LaunchConfiguration<'_>, language: &LanguageRequest) {
+    fn serve(&self, configuration: &LaunchConfiguration<'_>, language: &PreparedWindowLanguage) {
         loop {
             let mut slot = self.slot.lock().unwrap();
             while !matches!(&*slot, Slot::Requested(_) | Slot::Stopped) {
@@ -224,7 +215,7 @@ impl Mailbox {
             };
             drop(slot);
             let result = configuration
-                .begin_clip(&input, language, || self.cancelled.load(Ordering::Acquire));
+                .begin_prepared_clip(&input, language, || self.cancelled.load(Ordering::Acquire));
             let mut slot = self.slot.lock().unwrap();
             if matches!(&*slot, Slot::Stopped) {
                 return;
@@ -323,8 +314,11 @@ mod tests {
             .unwrap();
         let language = crate::hosted_language::tests::request("language/english");
         let input = conduit_audio::MAXIMUM_PCM_CLIP_BYTES;
-        let heap_limit =
-            WhisperWindowWorker::preparation_heap_bytes(&adapter, &language, input).unwrap();
+        let unsupported = crate::hosted_language::tests::request("language/french");
+        assert!(WhisperWindowWorker::prepare(&adapter, &unsupported, input).is_err());
+        assert_eq!(Arc::strong_count(&adapter.discovery), 1);
+
+        let heap_limit = WhisperWindowWorker::preparation_heap_bytes(&adapter, input).unwrap();
         assert!(WhisperWindowWorker::prepare_with_bounds(
             &adapter,
             &language,
@@ -475,12 +469,15 @@ mod tests {
         let (root, executable, model) = fixture(
             r#"#!/bin/sh
 out=
+language=
 while [ $# -gt 0 ]; do
     case "$1" in
         --output-file) out=$2; shift 2;;
+        --language) language=$2; shift 2;;
         *) shift;;
     esac
 done
+[ "$language" = en ] || exit 17
 mark="${0%/*}/active-pid"
 if [ ! -e "$mark" ]; then
     printf '%s\n' "$$" > "$mark"
