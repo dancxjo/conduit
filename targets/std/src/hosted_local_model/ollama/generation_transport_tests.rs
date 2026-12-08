@@ -143,6 +143,34 @@ mod unix {
         assert_eq!(transport.request.0.as_ptr(), address);
     }
 
+    #[cfg(conduit_prepared_process_layout)]
+    #[test]
+    fn prepared_curl_spawn_requests_fit_the_reviewed_process_recipe() {
+        let server = Server::start([Response::Json(FRESH), Response::Lost, Response::Json(FRESH)]);
+        let mut transport = Transport::prepare(&server.endpoint).unwrap();
+        assert!(
+            transport.process.reserved_backing_bytes()
+                >= MAXIMUM_RESPONSE_BYTES + MAXIMUM_DIAGNOSTIC_BYTES
+        );
+        let admitted = transport.process.spawn_backing_bytes();
+        assert!(admitted > 0);
+        for expected in [
+            Ok(FRESH.as_bytes()),
+            Err(LocalModelAdapterTerminal::ProviderLost),
+            Ok(FRESH.as_bytes()),
+        ] {
+            let probe = crate::allocation_probe::begin();
+            let result = transport.generate(b"{}");
+            let requested = probe.finish_bytes();
+            assert_eq!(result, expected);
+            assert!(
+                requested <= admitted,
+                "curl requested {requested} against {admitted}"
+            );
+            println!("prepared curl spawn requested={requested} admitted={admitted}");
+        }
+    }
+
     #[test]
     fn buffered_cleanup_overflow_cannot_rewrite_an_established_terminal() {
         use std::os::unix::process::ExitStatusExt;
@@ -179,7 +207,7 @@ mod unix {
             ),
         ] {
             assert_eq!(
-                finish(terminal, bound_retired, MAXIMUM_RESPONSE_BYTES as u64 + 1),
+                finish(&terminal, bound_retired, MAXIMUM_RESPONSE_BYTES as u64 + 1),
                 Err(expected)
             );
         }

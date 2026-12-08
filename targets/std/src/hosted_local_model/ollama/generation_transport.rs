@@ -89,12 +89,13 @@ impl Transport {
             timeout: REQUEST_TIMEOUT,
             require_process_group: true,
         };
-        let process = PreparedProcess::prepare_with_output_bound(
-            &request,
-            MAXIMUM_REQUEST_BYTES,
-            MAXIMUM_RESPONSE_BYTES,
-        )
-        .map_err(|error| format!("prepare generation process: {error:?}"))?;
+        let prepare = if cfg!(conduit_prepared_process_layout) {
+            PreparedProcess::prepare_funded_with_output_bound
+        } else {
+            PreparedProcess::prepare_with_output_bound
+        };
+        let process = prepare(&request, MAXIMUM_REQUEST_BYTES, MAXIMUM_RESPONSE_BYTES)
+            .map_err(|error| format!("prepare generation process: {error:?}"))?;
         Ok(Self {
             process,
             request: RequestBuffer(Vec::with_capacity(MAXIMUM_REQUEST_BYTES)),
@@ -151,13 +152,14 @@ fn capture<'a>(
     let (terminal, bound_retired) = process
         .capture(body, || cancellation.requested())
         .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?;
-    let output = process.stdout();
-    finish(terminal, bound_retired, output.observed_bytes)?;
-    Ok(&output.retained)
+    let result = finish(&terminal, bound_retired, process.stdout().observed_bytes);
+    process.recycle_diagnostic(terminal);
+    result?;
+    Ok(&process.stdout().retained)
 }
 
 fn finish(
-    terminal: ProcessTerminal,
+    terminal: &ProcessTerminal,
     bound_retired: bool,
     observed_bytes: u64,
 ) -> Result<(), LocalModelAdapterTerminal> {
