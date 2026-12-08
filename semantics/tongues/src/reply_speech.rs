@@ -19,9 +19,8 @@ pub fn speech_commit_reply_events_contract() -> conduit_core::Kind {
         .limits
         .max_queue_bytes
         .max(MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32);
-    kind.semantic_laws.push(reply_value_contract(
-        conduit_core::FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
-    ));
+    let location = conduit_core::FrontValueLocation::Output(kind.outputs[0].port_id.clone());
+    add_reply_value_contract(&mut kind, location);
     kind
 }
 
@@ -45,16 +44,17 @@ pub fn speech_synthesize_reply_events_contract() -> conduit_core::Kind {
                 maximum: u64::from(MAXIMUM_SPEECH_REPLIES_PER_PLAY),
             },
         });
-    kind.semantic_laws.push(reply_value_contract(
-        conduit_core::FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
-    ));
+    let location = conduit_core::FrontValueLocation::Input(kind.inputs[0].port_id.clone());
+    add_reply_value_contract(&mut kind, location);
     kind
 }
 
-fn reply_value_contract(
+fn add_reply_value_contract(
+    kind: &mut conduit_core::Kind,
     location: conduit_core::FrontValueLocation,
-) -> conduit_core::KindSemanticLaw {
-    conduit_core::KindSemanticLaw::ValueContracts(vec![conduit_core::FrontValueContract {
+) {
+    use conduit_core::KindSemanticLaw::ValueContracts;
+    let bound = conduit_core::FrontValueContract {
         location,
         contract: conduit_core::CheckedValueContract::new(
             conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND),
@@ -62,7 +62,16 @@ fn reply_value_contract(
             vec![],
         )
         .expect("finite committed reply event"),
-    }])
+    };
+    if let Some(ValueContracts(contracts)) = kind
+        .semantic_laws
+        .iter_mut()
+        .find(|law| matches!(law, ValueContracts(_)))
+    {
+        contracts.push(bound);
+    } else {
+        kind.semantic_laws.push(ValueContracts(vec![bound]));
+    }
 }
 
 pub const COMMITTED_REPLY_SPEECH_VALUE_KIND: &str = "speech/committed-reply-event@1";
