@@ -1,4 +1,5 @@
 //! Exercise the standing microphone Back using a paced replay process.
+use super::super::super::spoken_execution_fixture::settle_background;
 use super::*;
 
 pub(crate) fn run(
@@ -61,24 +62,28 @@ pub(crate) fn run(
         compute
             .poll_fixture_committed_clip_call(&mut source)
             .unwrap();
-        settle(compute, &mut source, &mut episodes);
-        if transfer_pcm(
-            &mut uplink,
-            &mut robot,
-            &mut source,
-            clips_out,
-            clips_in,
-            clips,
-            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
-            |play| {
-                if Instant::now() >= deadline {
-                    return false;
-                }
-                compute.poll_fixture_committed_clip_call(play).unwrap();
-                settle(compute, play, &mut episodes);
-                true
-            },
-        ) {
+        settle_background(compute, &mut source, &mut episodes);
+        // Keep one utterance pending on the bounded uplink if the provider
+        // is still processing the previous turn.
+        if clips == episodes.len() as u64
+            && transfer_pcm(
+                &mut uplink,
+                &mut robot,
+                &mut source,
+                clips_out,
+                clips_in,
+                clips,
+                conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+                |play| {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    compute.poll_fixture_committed_clip_call(play).unwrap();
+                    settle_background(compute, play, &mut episodes);
+                    true
+                },
+            )
+        {
             clips += 1;
         }
         if transfer_pcm(
@@ -111,6 +116,10 @@ pub(crate) fn run(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
+    assert!(
+        longest_turn < Duration::from_secs(2),
+        "shared fixture turn exceeded the capture deadline: {longest_turn:?}"
+    );
     let pid_path = PathBuf::from(std::env::var_os("PETE_REPLAY_PROCESS_ID_PATH").unwrap());
     let pid: u32 = std::fs::read_to_string(pid_path)
         .unwrap()

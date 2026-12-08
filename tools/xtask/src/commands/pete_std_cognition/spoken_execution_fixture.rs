@@ -189,15 +189,36 @@ fn settle_with_whisper_dispatch(
     play: &mut AdmittedRemoteFragment,
     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
 ) -> (SchedulerStatus, bool) {
+    settle_with_generation_mode(host, play, episodes, false)
+}
+
+pub(super) fn settle_background(
+    host: &mut StdHost,
+    play: &mut AdmittedRemoteFragment,
+    episodes: &mut Vec<conduit_chat::EpisodeRecord>,
+) -> SchedulerStatus {
+    settle_with_generation_mode(host, play, episodes, true).0
+}
+
+fn settle_with_generation_mode(
+    host: &mut StdHost,
+    play: &mut AdmittedRemoteFragment,
+    episodes: &mut Vec<conduit_chat::EpisodeRecord>,
+    background: bool,
+) -> (SchedulerStatus, bool) {
     let mut whisper_dispatched = false;
     for _ in 0..12_000 {
-        let mut transferred = false;
+        let mut transferred = background && host.poll_fixture_background_generation(play).unwrap();
         if let Some(request) = play.next_host_request() {
             let began_whisper = host
                 .begin_fixture_committed_clip_call(play, request)
                 .unwrap();
             whisper_dispatched |= began_whisper;
             let handled = began_whisper
+                || (background
+                    && host
+                        .begin_fixture_background_generation(play, request)
+                        .unwrap())
                 || play.complete_portable_host_call(request).unwrap()
                 || (play.playback_reports().next().is_some()
                     && play.complete_fixture_audio_host_call(request).unwrap())
@@ -442,7 +463,6 @@ pub(super) fn execute_pcm_stream(
     );
     host.release_remote_fragment(play).unwrap();
 }
-
 
 pub(super) fn recorded_pcm_frames() -> Vec<Vec<u8>> {
     use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};

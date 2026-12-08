@@ -268,6 +268,34 @@ impl StdHost {
         )
     }
 
+    /// Dispatch the existing asynchronous generation work in a reference fixture.
+    #[cfg(feature = "playback-fixture")]
+    pub fn begin_fixture_background_generation(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        request: HostCallRequest,
+    ) -> Result<bool, String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("background generation fixture differs from the selected Host".into());
+        }
+        fragment
+            .runtime
+            .begin_background_generation(request, self.local_model.as_deref_mut())
+    }
+
+    #[cfg(feature = "playback-fixture")]
+    pub fn poll_fixture_background_generation(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+    ) -> Result<bool, String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("background generation fixture differs from the selected Host".into());
+        }
+        fragment
+            .runtime
+            .poll_background_generation(self.local_model.as_deref_mut(), || false)
+    }
+
     pub fn complete_remote_voice_host_call<F>(
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
