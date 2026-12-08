@@ -21,19 +21,26 @@ impl WhisperLanguages {
                 "recognition Language preparation exceeds the admitted node profile".into(),
             );
         }
+        let mut recognition = fragment
+            .placements
+            .iter()
+            .filter(|placement| {
+                matches!(
+                    placement.kind_id.as_str(),
+                    conduit_tongues::SPEECH_RECOGNIZE_KIND
+                        | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+                        | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
+                        | conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
+                )
+            })
+            .peekable();
+        if recognition.peek().is_none() {
+            return Ok(Self(Vec::new()));
+        }
         let mut prepared = (0..identity.placements.len())
             .map(|_| None)
             .collect::<Vec<_>>();
-        for placement in &fragment.placements {
-            if !matches!(
-                placement.kind_id.as_str(),
-                conduit_tongues::SPEECH_RECOGNIZE_KIND
-                    | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
-                    | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
-                    | conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
-            ) {
-                continue;
-            }
+        for placement in recognition {
             let node = identity
                 .node_for_placement(&placement.placement_id)
                 .ok_or("recognition placement has no exact lowered node")?;
