@@ -12,6 +12,8 @@ use definition::validate_definition;
 mod worker;
 use conduit_core::*;
 use conduit_kernel::NodeId;
+#[cfg(target_os = "linux")]
+pub(crate) use worker::linux_thread::Thread as OwnedLinuxThread;
 pub use worker::{
     NativeReadContext, NativeSourceWorkerProvider, NativeWorkerBudget, WorkerBackingObservation,
     WorkerFailure, NATIVE_SOURCE_WORKER_PROFILE,

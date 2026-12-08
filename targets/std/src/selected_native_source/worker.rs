@@ -8,7 +8,7 @@ use std::{
 };
 #[cfg(target_os = "linux")]
 #[path = "worker/linux_thread.rs"]
-mod linux_thread;
+pub(crate) mod linux_thread;
 #[cfg(target_os = "linux")]
 use linux_thread::Thread as JoinHandle;
 #[cfg(not(target_os = "linux"))]

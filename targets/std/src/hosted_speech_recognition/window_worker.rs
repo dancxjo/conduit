@@ -3,13 +3,22 @@ use super::{
     operation::LaunchConfiguration, PendingRecognition, WhisperFailure, WhisperSpeechAdapter,
 };
 use conduit_language::LanguageRequest;
-use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Condvar, Mutex, TryLockError,
-    },
-    thread::{self, JoinHandle},
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex, TryLockError,
 };
+
+#[cfg(target_os = "linux")]
+use crate::selected_native_source::OwnedLinuxThread as JoinHandle;
+#[cfg(test)]
+use std::thread;
+#[cfg(not(target_os = "linux"))]
+use std::thread::JoinHandle;
+
+#[cfg(target_os = "linux")]
+const LAUNCH_STACK_BYTES: u32 = 2 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MAXIMUM_LAUNCH_MAPPING_BYTES: u32 = LAUNCH_STACK_BYTES + 64 * 1024;
 
 enum Slot {
     Idle(Vec<u8>),
@@ -27,6 +36,9 @@ struct Mailbox {
 
 pub(crate) struct WhisperWindowWorker {
     mailbox: Arc<Mailbox>,
+    #[cfg(target_os = "linux")]
+    worker: Option<JoinHandle>,
+    #[cfg(not(target_os = "linux"))]
     worker: Option<JoinHandle<()>>,
 }
 
@@ -46,16 +58,25 @@ impl WhisperWindowWorker {
             cancelled: AtomicBool::new(false),
         });
         let worker_mailbox = Arc::clone(&mailbox);
-        let worker = thread::Builder::new()
+        let serve = move || {
+            let configuration = LaunchConfiguration {
+                discovery: &discovery,
+                workspace: &workspace,
+                limits,
+            };
+            worker_mailbox.serve(&configuration, &language);
+        };
+        #[cfg(target_os = "linux")]
+        let worker = JoinHandle::spawn_bounded(
+            LAUNCH_STACK_BYTES,
+            MAXIMUM_LAUNCH_MAPPING_BYTES,
+            move |_| serve(),
+        )
+        .map_err(|error| format!("prepare Whisper launch worker: {error:?}"))?;
+        #[cfg(not(target_os = "linux"))]
+        let worker = std::thread::Builder::new()
             .name("conduit-whisper-window".into())
-            .spawn(move || {
-                let configuration = LaunchConfiguration {
-                    discovery: &discovery,
-                    workspace: &workspace,
-                    limits,
-                };
-                worker_mailbox.serve(&configuration, &language);
-            })
+            .spawn(serve)
             .map_err(|error| format!("prepare Whisper launch worker: {error}"))?;
         Ok(Self {
             mailbox,
@@ -165,6 +186,17 @@ mod tests {
         let language = crate::hosted_language::tests::request("language/english");
         let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[0, 0])]).unwrap();
         let mut worker = WhisperWindowWorker::prepare(&adapter, language, clip.len()).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            let bytes = worker
+                .worker
+                .as_ref()
+                .unwrap()
+                .stack_mapping_bytes()
+                .unwrap();
+            assert!(bytes > LAUNCH_STACK_BYTES as usize);
+            assert!(bytes <= MAXIMUM_LAUNCH_MAPPING_BYTES as usize);
+        }
         assert!(matches!(
             worker.dispatch(&vec![0; clip.len() + 1]),
             Err(WhisperFailure::AudioOverflow)

@@ -21,15 +21,26 @@ pub(super) struct Stack {
 // owner transfers to the joining thread and unmaps only after pthread_join.
 unsafe impl Send for Stack {}
 impl Stack {
+    #[cfg(test)]
     fn prepare(budget: NativeWorkerBudget) -> Result<Self, WorkerFailure> {
+        Self::map(
+            budget.requested_stack_bytes,
+            budget.maximum_stack_mapping_bytes,
+        )
+    }
+
+    fn map(
+        requested_stack_bytes: u32,
+        maximum_stack_mapping_bytes: u32,
+    ) -> Result<Self, WorkerFailure> {
         // SAFETY: sysconf has no pointer arguments.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         let guard = usize::try_from(page).map_err(|_| WorkerFailure::Profile)?;
-        let bytes = budget.requested_stack_bytes as usize;
+        let bytes = requested_stack_bytes as usize;
         let length = bytes.checked_add(guard).ok_or(WorkerFailure::Profile)?;
         if guard == 0
             || !bytes.is_multiple_of(guard)
-            || length > budget.maximum_stack_mapping_bytes as usize
+            || length > maximum_stack_mapping_bytes as usize
         {
             return Err(WorkerFailure::Profile);
         }
@@ -81,7 +92,7 @@ impl Drop for Stack {
     }
 }
 #[derive(Clone, Copy)]
-pub(super) struct StackWitness {
+pub(crate) struct StackWitness {
     pub(super) address: usize,
     pub(super) bytes: usize,
     pub(super) guard: usize,
@@ -116,7 +127,7 @@ extern "C" fn entry<F: FnOnce(StackWitness) + Send + 'static>(
     finished.store(true, Ordering::Release);
     std::ptr::null_mut()
 }
-pub(super) struct Thread {
+pub(crate) struct Thread {
     thread: Option<libc::pthread_t>,
     stack: Option<Stack>,
     finished: Arc<AtomicBool>,
@@ -125,6 +136,18 @@ pub(super) struct Thread {
 impl Thread {
     pub(super) fn spawn<F: FnOnce(StackWitness) + Send + 'static>(
         budget: NativeWorkerBudget,
+        run: F,
+    ) -> Result<Self, WorkerFailure> {
+        Self::spawn_bounded(
+            budget.requested_stack_bytes,
+            budget.maximum_stack_mapping_bytes,
+            run,
+        )
+    }
+
+    pub(crate) fn spawn_bounded<F: FnOnce(StackWitness) + Send + 'static>(
+        requested_stack_bytes: u32,
+        maximum_stack_mapping_bytes: u32,
         run: F,
     ) -> Result<Self, WorkerFailure> {
         // With pinned Rust 1.98.1 on Linux, unnamed Thread metadata consists of
@@ -148,7 +171,7 @@ impl Thread {
         {
             return Err(WorkerFailure::Profile);
         }
-        let stack = Stack::prepare(budget)?;
+        let stack = Stack::map(requested_stack_bytes, maximum_stack_mapping_bytes)?;
         let finished = Arc::new(AtomicBool::new(false));
         let panicked = Arc::new(AtomicBool::new(false));
         let start = Box::new(Start {
@@ -196,9 +219,14 @@ impl Thread {
             })
         }
     }
-    pub(super) fn is_finished(&self) -> bool {
+    pub(crate) fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
     }
+    #[cfg(test)]
+    pub(crate) fn stack_mapping_bytes(&self) -> Option<usize> {
+        self.stack.as_ref().map(|stack| stack.length)
+    }
+
     fn join_inner(&mut self) -> Result<(), ()> {
         let Some(thread) = self.thread.take() else {
             return Ok(());
@@ -219,7 +247,7 @@ impl Thread {
             Ok(())
         }
     }
-    pub(super) fn join(mut self) -> Result<(), ()> {
+    pub(crate) fn join(mut self) -> Result<(), ()> {
         self.join_inner()
     }
 }
