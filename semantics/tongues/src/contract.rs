@@ -184,6 +184,7 @@ pub fn install_speech_commit_catalog(
     for kind in [
         crate::speech_commit_semantic_contract(),
         crate::speech_reply_commit_semantic_contract(),
+        crate::speech_commit_reply_events_contract(),
     ] {
         startup.insert(KindSignature {
             kind: kind.kind_id.as_str().into(),
@@ -202,7 +203,12 @@ pub fn install_speech_synthesis_catalog(
 ) -> Result<(), String> {
     conduit_language::install_language_request_type(startup)?;
     install_contract(startup, profile, synthesize_contract(), true)?;
-    install_contract(startup, profile, streaming_synthesize_contract(), true)
+    install_contract(startup, profile, streaming_synthesize_contract(), true)?;
+    install_kind(
+        startup,
+        profile,
+        crate::speech_synthesize_reply_events_contract(),
+    )
 }
 
 fn install_contract(
@@ -220,6 +226,14 @@ fn install_contract(
     } else {
         contract.into_semantic_capability_contract()
     };
+    install_kind(startup, profile, kind)
+}
+
+fn install_kind(
+    startup: &mut StartupCatalog,
+    profile: &mut ProfileCatalog,
+    kind: Kind,
+) -> Result<(), String> {
     startup.insert(KindSignature {
         kind: kind.kind_id.as_str().into(),
         startup_parameters: kind

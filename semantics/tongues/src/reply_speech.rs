@@ -6,6 +6,49 @@ use crate::{
 };
 use conduit_ai::GeneratedReplyEvent;
 
+pub const SPEECH_COMMIT_REPLY_EVENTS_KIND: &str = "speech/commit-reply-events";
+pub const SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND: &str = "speech/synthesize-reply-events";
+
+pub fn speech_commit_reply_events_contract() -> conduit_core::Kind {
+    let mut kind = crate::speech_reply_commit_semantic_contract();
+    kind.kind_id = conduit_core::kind_id(SPEECH_COMMIT_REPLY_EVENTS_KIND);
+    kind.kind_contract_revision = "conduit.speech/commit-reply-events@1".into();
+    kind.outputs[0].value_kind = conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    kind.limits.max_queue_bytes = kind
+        .limits
+        .max_queue_bytes
+        .max(MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32);
+    kind.semantic_laws.push(reply_value_contract(
+        conduit_core::FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
+    ));
+    kind
+}
+
+pub fn speech_synthesize_reply_events_contract() -> conduit_core::Kind {
+    let mut kind = crate::streaming_synthesize_semantic_contract();
+    kind.kind_id = conduit_core::kind_id(SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND);
+    kind.kind_contract_revision = "conduit.speech/synthesize-reply-events@1".into();
+    kind.inputs[0].value_kind = conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    kind.semantic_laws.push(reply_value_contract(
+        conduit_core::FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
+    ));
+    kind
+}
+
+fn reply_value_contract(
+    location: conduit_core::FrontValueLocation,
+) -> conduit_core::KindSemanticLaw {
+    conduit_core::KindSemanticLaw::ValueContracts(vec![conduit_core::FrontValueContract {
+        location,
+        contract: conduit_core::CheckedValueContract::new(
+            conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND),
+            MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+            vec![],
+        )
+        .expect("finite committed reply event"),
+    }])
+}
+
 pub const COMMITTED_REPLY_SPEECH_VALUE_KIND: &str = "speech/committed-reply-event@1";
 const MAGIC: &[u8; 8] = b"CDTSRP01";
 const HEADER_BYTES: usize = 17;
