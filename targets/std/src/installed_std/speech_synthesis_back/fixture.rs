@@ -2,9 +2,9 @@
 use super::validate;
 
 pub(in crate::installed_std) struct FakeSpeechHost {
-    blocks: [Vec<u8>; 3],
-    next: usize,
-    active: bool,
+    pub(super) blocks: [Vec<u8>; 3],
+    pub(super) next: usize,
+    pub(super) active: bool,
 }
 
 impl FakeSpeechHost {
