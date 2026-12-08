@@ -211,3 +211,48 @@ fn stale_retained_writer_is_fenced_without_overwriting_the_newer_workset() {
     assert_eq!(state::load(&root).unwrap().unwrap(), *committed.evidence());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn prepared_boot_workset_commit_uses_retained_cas_and_preserves_part() {
+    let (root, old_owner) = fixture();
+    let retained = old_owner.session.evidence().clone();
+    let host_id = old_owner.host.advertisement().host_id.clone();
+    let part_id = retained.membership.parts[0].part_id.clone();
+    drop(old_owner);
+    let host = conduit_std_host::StdHost::new_with_config(conduit_std_host::StdHostConfig {
+        host_id: host_id.clone(),
+        boot_id: "boot/prepared-workset-owner".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    });
+    let mut prepared = Owner::resume(host, retained.clone()).unwrap();
+    prepared.restore_execution(&root).unwrap();
+    assert_ne!(prepared.session.evidence(), &retained);
+    let (source, plot) = checked("alpha");
+    prepared
+        .commit_ready_workset_revision(&root, &retained, &[(&source, &plot)])
+        .unwrap();
+    let current = state::load(&root).unwrap().unwrap();
+    assert_eq!(current, *prepared.session.evidence());
+    assert_eq!(current.body_id, retained.body_id);
+    assert_eq!(current.membership.parts[0].part_id, part_id);
+    assert_eq!(
+        current.membership.parts[0]
+            .current
+            .as_ref()
+            .unwrap()
+            .host_id,
+        host_id
+    );
+    assert_eq!(current.body.state, BodyState::Lulled);
+    assert_eq!(
+        current.body.workload_revision,
+        retained.body.workload_revision + 1
+    );
+    assert!(prepared.session.realization().is_none());
+    let (source, plot) = checked("beta");
+    assert!(prepared
+        .commit_ready_workset_revision(&root, &retained, &[(&source, &plot)])
+        .is_err());
+    assert_eq!(state::load(&root).unwrap().unwrap(), current);
+    fs::remove_dir_all(root).unwrap();
+}

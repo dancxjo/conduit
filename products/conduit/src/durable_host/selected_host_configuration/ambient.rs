@@ -2,7 +2,7 @@
 use conduit_core::AuthorityGrant;
 use conduit_host_make::{CheckedHostConfiguration, HostImage};
 use conduit_std_host::{
-    ambient_home_observation::CheckedAmbientHomeSource,
+    ambient_home_observation::{AmbientPhotoSource, CheckedAmbientHomeSource},
     ambient_wallpaper::{
         acquisition::{prepare_current_public_deck, PreparationError},
         observation::WallpaperPreparation,
@@ -13,6 +13,15 @@ use conduit_std_offers::{
     ambient_clock_source_offer, ambient_home_source_offer, ambient_wallpaper_source_offer,
     AMBIENT_CLOCK_SOURCE_IMPLEMENTATION, AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION,
 };
+
+#[cfg(target_os = "linux")]
+#[path = "ambient/source_cache.rs"]
+mod source_cache;
+#[cfg(target_os = "linux")]
+pub(in crate::durable_host) use source_cache::{retained_source_cache, RetainedSourceCache};
+
+#[cfg(not(target_os = "linux"))]
+pub(in crate::durable_host) struct RetainedSourceCache;
 
 pub(super) fn selected(checked: &CheckedHostConfiguration) -> bool {
     checked.configuration().bases.iter().any(|base| {
@@ -25,8 +34,9 @@ pub(super) fn initialize(
     image: &HostImage,
     checked: &CheckedHostConfiguration,
     playback: Option<&conduit_std_host::hosted_audio::HostedPlaybackSelection>,
+    cache: Option<RetainedSourceCache>,
 ) -> Result<StdHost, String> {
-    let (grant, acquire_photos) = admitted_provider(&config, checked)?;
+    let (grant, prepare_deck) = prepare_provider(&config, checked, cache)?;
     // The locally selected checked configuration explicitly admits the exact
     // worker endpoint and photo source. The Host reserves their bounded backing
     // before invoking the cooperative worker factory.
@@ -38,15 +48,22 @@ pub(super) fn initialize(
             checked,
             playback,
             grant,
-            || Ok(prepare_photos(acquire_photos)),
+            prepare_deck,
         )
     }
 }
 
-fn admitted_provider(
+pub(in crate::durable_host) fn prepare_provider(
     config: &StdHostConfig,
     checked: &CheckedHostConfiguration,
-) -> Result<(AuthorityGrant, bool), String> {
+    cache: Option<RetainedSourceCache>,
+) -> Result<
+    (
+        AuthorityGrant,
+        impl FnOnce() -> Result<WallpaperPreparation, String> + 'static,
+    ),
+    String,
+> {
     let source = CheckedAmbientHomeSource::from_configuration(checked)?;
     let offer = match source.implementation {
         AMBIENT_CLOCK_SOURCE_IMPLEMENTATION => ambient_clock_source_offer()?,
@@ -65,13 +82,28 @@ fn admitted_provider(
         boot_id: config.boot_id.clone(),
         capability_id: offer.capability_id,
     };
-    Ok((grant, source.acquire_nasa_photos))
+    let photo_source = source.photo_source;
+    if (photo_source == AmbientPhotoSource::RetainedCache) != cache.is_some() {
+        return Err("selected Ambient source requires its exact retained cache policy".into());
+    }
+    Ok((grant, move || match photo_source {
+        AmbientPhotoSource::Disabled => Ok(WallpaperPreparation::NotPrepared),
+        AmbientPhotoSource::NasaApod => Ok(prepare_photos()),
+        AmbientPhotoSource::RetainedCache => {
+            #[cfg(target_os = "linux")]
+            {
+                cache.ok_or("retained source cache absent")?.load()
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = cache;
+                Err("retained Ambient source cache requires Linux".into())
+            }
+        }
+    }))
 }
 
-fn prepare_photos(acquire: bool) -> WallpaperPreparation {
-    if !acquire {
-        return WallpaperPreparation::NotPrepared;
-    }
+fn prepare_photos() -> WallpaperPreparation {
     match prepare_current_public_deck() {
         Ok(deck) => WallpaperPreparation::Ready(Box::new(deck)),
         Err(error) => {
@@ -92,8 +124,9 @@ pub(super) fn initialize_with_display(
     parameters: conduit_workspace_make::CheckedNativeMaskInitialization,
     output: &mut conduit_linux_display::Scanout<'_>,
     playback: Option<&conduit_std_host::hosted_audio::HostedPlaybackSelection>,
+    cache: Option<RetainedSourceCache>,
 ) -> Result<StdHost, String> {
-    let (grant, acquire_photos) = admitted_provider(&config, checked)?;
+    let (grant, prepare_deck) = prepare_provider(&config, checked, cache)?;
     // The same checked local selection admits provider access in both paths.
     unsafe {
         StdHost::from_selected_ambient_home_and_native_mask_image(
@@ -105,7 +138,7 @@ pub(super) fn initialize_with_display(
             output,
             playback,
             grant,
-            || Ok(prepare_photos(acquire_photos)),
+            prepare_deck,
         )
     }
 }

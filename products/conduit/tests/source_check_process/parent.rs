@@ -101,3 +101,18 @@ fn stop_after_actual_child_appearance_discards_output_and_reaps() {
     assert!(matches!(outcome, Err(SourceCheckProcessFailure::Cancelled)));
     assert_eq!(children(), before);
 }
+
+#[test]
+fn a_drifted_compiler_digest_prevents_child_launch() {
+    let (input, _) = input(include_str!("../../../../plots/hello/main.conduit"));
+    let before = children();
+    let result = worker(Duration::from_secs(20), 16 * 1024)
+        .with_executable_identity([0; 32], 512 * 1024 * 1024)
+        .unwrap()
+        .prepare(&input, &RunControl::default());
+    assert!(matches!(
+        result,
+        Err(SourceCheckProcessFailure::ExecutableIdentity)
+    ));
+    assert_eq!(children(), before);
+}

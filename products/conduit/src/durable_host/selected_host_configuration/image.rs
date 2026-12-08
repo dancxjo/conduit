@@ -84,6 +84,7 @@ impl Selection {
     pub(in crate::durable_host) fn initialize_image(
         &self,
         config: StdHostConfig,
+        _installed: Option<(&Path, &crate::durable_host::Installation)>,
         #[cfg(all(target_os = "linux", feature = "native-display"))] scanout: Option<
             &mut conduit_linux_display::Scanout<'_>,
         >,
@@ -94,6 +95,15 @@ impl Selection {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
         let ambient_selected = super::ambient::selected(&checked);
+        #[cfg(target_os = "linux")]
+        let ambient_cache = _installed
+            .map(|(state_dir, installation)| {
+                super::ambient::retained_source_cache(state_dir, installation, &checked)
+            })
+            .transpose()?
+            .flatten();
+        #[cfg(not(target_os = "linux"))]
+        let ambient_cache = None;
         for base in &checked.configuration().bases {
             #[cfg(all(target_os = "linux", target_env = "gnu", feature = "native-display"))]
             if base.kind == "locale/regional-preferences" && scanout.is_some() {
@@ -183,6 +193,7 @@ impl Selection {
                     parameters,
                     output,
                     selected.as_ref(),
+                    ambient_cache,
                 );
             }
             let catalog = conduit_workspace_make::catalog();
@@ -207,7 +218,13 @@ impl Selection {
             return Err("selected scanout requires the native-display product feature and actual initialized output".into());
         }
         if ambient_selected {
-            return super::ambient::initialize(config, image, &checked, selected.as_ref());
+            return super::ambient::initialize(
+                config,
+                image,
+                &checked,
+                selected.as_ref(),
+                ambient_cache,
+            );
         }
         if let Some(selected) = selected {
             StdHost::from_selected_timer_and_playback_image(

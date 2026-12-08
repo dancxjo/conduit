@@ -1,7 +1,7 @@
 //! Borrowed raw envelopes and closed generic-family fences before owned decode.
 use super::*;
 use conduit_face::{
-    json_model_preflight::{generic_face_json_shape, json_shape, JsonModelShape},
+    json_model_preflight::{json_shape, native_face_json_shape, JsonModelShape},
     PlannedMaskPlot,
 };
 
@@ -17,7 +17,7 @@ impl NativeRoute {
     pub(in crate::durable_host) fn preflight_models(&self) -> Result<ModelShapes, String> {
         let (face, route, _) = self.raw_snapshot()?;
         let face_shape =
-            generic_face_json_shape(face.get().as_bytes()).map_err(|error| error.code())?;
+            native_face_json_shape(face.get().as_bytes()).map_err(|error| error.code())?;
         let route_shape = json_shape(route.get().as_bytes()).map_err(|error| error.code())?;
         let route: wire::RawRoute<'_> = serde_json::from_str(route.get())
             .map_err(|error| format!("native route preparse:{error}"))?;

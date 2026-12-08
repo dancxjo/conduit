@@ -20,6 +20,8 @@ pub enum SourceCheckProcessFailure {
     },
     OutputBounds,
     MalformedOutput,
+    ExecutableIdentity,
+    ExecutableBounds,
 }
 /// Descriptive canonical output only. This is not a Native admission witness,
 /// compiler owner, Source grant or resource-retirement capability.
@@ -35,10 +37,12 @@ impl SourceCheckProcessOutput {
 /// Plot input. Calling this helper creates no Ready offer or reservation; the
 /// Root must own the actual selected executable and admit parent/child backing.
 pub struct SourceCheckProcessWorker {
-    executable: PathBuf,
+    pub(super) executable: PathBuf,
     limits: SourceCheckProcessLimits,
-    deadline: Duration,
+    pub(super) deadline: Duration,
     maximum_startup_bytes: usize,
+    maximum_reply_bytes: usize,
+    pub(super) executable_identity: Option<super::executable::ExecutableIdentity>,
 }
 impl SourceCheckProcessWorker {
     pub fn new(
@@ -61,7 +65,17 @@ impl SourceCheckProcessWorker {
             limits,
             deadline,
             maximum_startup_bytes,
+            maximum_reply_bytes: MAXIMUM_REPLY_BYTES,
+            executable_identity: None,
         })
+    }
+    /// Restrict child output to the independently checked reply bound.
+    pub fn with_reply_bound(mut self, bytes: usize) -> Result<Self, SourceCheckProcessFailure> {
+        if bytes == 0 || bytes > MAXIMUM_REPLY_BYTES {
+            return Err(SourceCheckProcessFailure::Bounds);
+        }
+        self.maximum_reply_bytes = bytes;
+        Ok(self)
     }
     /// One child at a time through this owner. Polling kills the child's group
     /// on Stop/deadline; the existing driver waits/reaps before returning.
@@ -104,6 +118,7 @@ impl SourceCheckProcessWorker {
         if control.stop_requested() {
             return Err(SourceCheckProcessFailure::Cancelled);
         }
+        self.observe_executable(control, started)?;
         let remaining = self
             .deadline
             .checked_sub(started.elapsed())
@@ -122,7 +137,7 @@ impl SourceCheckProcessWorker {
                 arguments: &arguments,
                 environment: &[],
                 stdin: &startup.bytes,
-                maximum_stdout_bytes: MAXIMUM_REPLY_BYTES,
+                maximum_stdout_bytes: self.maximum_reply_bytes,
                 maximum_stderr_bytes: 4096,
                 timeout: remaining,
                 require_process_group: true,
@@ -149,7 +164,7 @@ impl SourceCheckProcessWorker {
         if control.stop_requested() {
             return Err(SourceCheckProcessFailure::Cancelled);
         }
-        if report.stdout.observed_bytes > MAXIMUM_REPLY_BYTES as u64 {
+        if report.stdout.observed_bytes > self.maximum_reply_bytes as u64 {
             return Err(SourceCheckProcessFailure::OutputBounds);
         }
         conduit_core::validate_canonical_structured_value(&report.stdout.retained)

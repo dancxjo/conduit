@@ -6,6 +6,7 @@ use super::super::JsonModelRefusal;
 pub(super) enum Grammar {
     Census,
     Face,
+    NativeFace,
     GenericPlan,
     NativePlan,
 }
@@ -39,10 +40,13 @@ impl Grammar {
         }
         let (empty, null) = match self {
             Self::Census => unreachable!(),
-            Self::Face => (FACE_EMPTY, &[][..]),
+            Self::Face | Self::NativeFace => (FACE_EMPTY, &[][..]),
             Self::GenericPlan | Self::NativePlan => (PLAN_EMPTY, PLAN_NULL),
         };
         let value = skip_space(remaining);
+        if matches!(self, Self::NativeFace) && key == b"composition" {
+            return native_face_composition(value);
+        }
         // A selected Line names its Base with a string newtype. A placement's
         // BaseProviderBinding is an owning record, which this model excludes.
         // Strings already have their own conservative census storage charge.
@@ -142,4 +146,47 @@ fn after_array(bytes: &[u8]) -> Option<&[u8]> {
         }
     }
     None
+}
+
+// Canonical native owner serialization orders the four relation fields. Only
+// the two plain Home relations are admitted here. Canonical identity strings
+// need no escapes; the owning decoder still validates their IDs and scope.
+fn native_face_composition(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    let mut bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    for _ in 0..2 {
+        bytes = skip_space(bytes.strip_prefix(b"{").ok_or(refused)?);
+        for key in [br#""identity""#.as_slice(), br#""source""#, br#""target""#] {
+            bytes = skip_space(bytes.strip_prefix(key).ok_or(refused)?);
+            bytes = skip_space(bytes.strip_prefix(b":").ok_or(refused)?);
+            bytes = bytes.strip_prefix(&[b'"']).ok_or(refused)?;
+            let length = bytes
+                .iter()
+                .take(crate::MAX_FACE_ID_BYTES + 1)
+                .position(|byte| *byte == b'"')
+                .ok_or(refused)?;
+            if bytes[..length].contains(&b'\\') {
+                return Err(refused);
+            }
+            bytes = skip_space(&bytes[length + 1..]);
+            bytes = skip_space(bytes.strip_prefix(b",").ok_or(refused)?);
+        }
+        bytes = skip_space(bytes.strip_prefix(br#""kind""#).ok_or(refused)?);
+        bytes = skip_space(bytes.strip_prefix(b":").ok_or(refused)?);
+        bytes = skip_space(
+            bytes
+                .strip_prefix(br#""Subordinate""#)
+                .or_else(|| bytes.strip_prefix(br#""Associate""#))
+                .ok_or(refused)?,
+        );
+        bytes = skip_space(bytes.strip_prefix(b"}").ok_or(refused)?);
+        if bytes.starts_with(b"]") {
+            return Ok(());
+        }
+        bytes = skip_space(bytes.strip_prefix(b",").ok_or(refused)?);
+    }
+    Err(refused)
 }

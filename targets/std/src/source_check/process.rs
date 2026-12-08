@@ -117,5 +117,6 @@ fn analyze(
     owner.project(&input.request)
 }
 
+mod executable;
 mod parent;
 pub use parent::{SourceCheckProcessFailure, SourceCheckProcessOutput, SourceCheckProcessWorker};

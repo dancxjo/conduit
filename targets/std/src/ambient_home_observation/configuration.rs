@@ -6,13 +6,20 @@ use conduit_std_offers::{
 };
 use std::net::SocketAddr;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmbientPhotoSource {
+    Disabled,
+    NasaApod,
+    RetainedCache,
+}
+
 pub struct CheckedAmbientHomeSource<'a> {
     pub implementation: &'a str,
     pub timezone: Option<&'a str>,
     pub weather_endpoint: Option<SocketAddr>,
     pub source_pool: &'a str,
     pub memory_pool: &'a str,
-    pub acquire_nasa_photos: bool,
+    pub photo_source: AmbientPhotoSource,
 }
 
 impl<'a> CheckedAmbientHomeSource<'a> {
@@ -66,12 +73,15 @@ impl<'a> CheckedAmbientHomeSource<'a> {
         if text("provider_access")? != "operator-admitted" {
             return Err("Ambient source requires explicit operator provider access".into());
         }
-        let acquire_nasa_photos = match text("photo_source")? {
-            "nasa-apod" => true,
-            "disabled" => false,
+        let photo_source = match text("photo_source")? {
+            "nasa-apod" => AmbientPhotoSource::NasaApod,
+            "disabled" => AmbientPhotoSource::Disabled,
+            "retained-cache" if cfg!(target_os = "linux") => AmbientPhotoSource::RetainedCache,
             _ => return Err("checked Ambient photo source is unsupported".into()),
         };
-        if implementation == AMBIENT_CLOCK_SOURCE_IMPLEMENTATION && acquire_nasa_photos {
+        if implementation == AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
+            && photo_source != AmbientPhotoSource::Disabled
+        {
             return Err("the standalone clock worker has no admitted photo acquisition".into());
         }
         if weather_endpoint.is_some_and(|address| address.port() == 0) || source_pool == memory_pool
@@ -86,7 +96,7 @@ impl<'a> CheckedAmbientHomeSource<'a> {
             weather_endpoint,
             source_pool,
             memory_pool,
-            acquire_nasa_photos,
+            photo_source,
         })
     }
 }

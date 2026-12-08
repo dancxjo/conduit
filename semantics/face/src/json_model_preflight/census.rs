@@ -32,6 +32,14 @@ pub fn generic_face_json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModel
     scan(bytes, Grammar::Face)
 }
 
+/// The native reader additionally admits the bounded plain Home composition.
+pub fn native_face_json_shape(bytes: &[u8]) -> Result<JsonModelShape, JsonModelRefusal> {
+    if bytes.len() > super::MAX_FACE_JSON_BYTES {
+        return Err(JsonModelRefusal::Capacity);
+    }
+    scan(bytes, Grammar::NativeFace)
+}
+
 pub(crate) fn generic_mask_plan_json_shape(
     bytes: &[u8],
 ) -> Result<JsonModelShape, JsonModelRefusal> {

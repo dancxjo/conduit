@@ -4,6 +4,10 @@ use super::{debug, state, Owner};
 use conduit_body::{BodyBiographyEvidence, BodyState, BodyWorkset, ResidentPlot};
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+#[path = "ambient_workset_migration.rs"]
+pub(super) mod ambient_workset_migration;
+
 impl Owner {
     pub(super) fn require_workset_recovered(&self) -> Result<(), String> {
         if self.workset_recovery_required {
@@ -49,7 +53,7 @@ impl Owner {
     /// Only an already-authorized Root action may invoke this continuation. Its
     /// semantic policy must constrain these actual owned Sources (as the clock
     /// action does), not merely approve a caller-supplied digest or description.
-    /// No public command or ordinary Plot receives this privilege here.
+    /// An ordinary Plot cannot reach this effect.
     fn commit_reviewed_workset_revision(
         &mut self,
         root: &Path,
@@ -59,15 +63,37 @@ impl Owner {
             &conduit_plot::ExpandedAuthoringPlot,
         )],
     ) -> Result<(), String> {
+        if self.session.evidence() != expected {
+            return Err("workset revision differs from the current owner basis".into());
+        }
+        self.commit_ready_workset_revision(root, expected, sources)
+    }
+
+    /// Commit against the retained biography even when a privately prepared
+    /// Boot has recorded new continuity observations in the staged session.
+    fn commit_ready_workset_revision(
+        &mut self,
+        root: &Path,
+        expected: &BodyBiographyEvidence,
+        sources: &[(
+            &crate::plot_source::CanonicalSource,
+            &conduit_plot::ExpandedAuthoringPlot,
+        )],
+    ) -> Result<(), String> {
+        let current = self.session.evidence();
+        if current.body_id != expected.body_id
+            || current.body.workload_revision != expected.body.workload_revision
+            || current.body.workset != expected.body.workset
+            || expected.body.state != BodyState::Lulled
+        {
+            return Err("workset revision differs from the retained Lulled Body basis".into());
+        }
         self.ensure_execution_retained(root)?;
         if self.host.is_playing()
             || self.session.realization().is_some()
             || self.session.evidence().body.state != BodyState::Lulled
         {
             return Err("workset revision requires a Lulled owner and a retired Play".into());
-        }
-        if self.session.evidence() != expected {
-            return Err("workset revision differs from the current owner basis".into());
         }
         if sources.len() > conduit_body::MAX_BODY_PLOTS {
             return Err("workset revision exceeds Body capacity".into());
