@@ -46,7 +46,7 @@ impl InstalledRemoteFragment {
             .map_err(|error| format!("close local PCM Fore: {error:?}"))
     }
 
-    fn retire_settled_local_pcm_fore(&mut self, port: &str) -> Result<u16, String> {
+    pub fn retire_settled_local_pcm_fore(&mut self, port: &str) -> Result<u16, String> {
         let fore = self.exact_local_pcm_fore(port)?;
         let (endpoint, cord) = (fore.endpoint, fore.cord);
         self.scheduler

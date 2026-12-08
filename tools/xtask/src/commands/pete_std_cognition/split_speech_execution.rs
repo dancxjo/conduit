@@ -197,6 +197,9 @@ pub(super) fn run(
             RemoteIngressOutcome::Accepted { sequence: captured },
         );
         step_speaker(&mut sink);
+        // Release settled local observation history before more work needs
+        // event Sign capacity. The checked kernel refuses unsettled inputs.
+        assert_eq!(sink.retire_settled_local_pcm_fore("pcm").unwrap(), 1);
         if transfer_pcm(
             &mut capture_wire,
             &mut sink,
