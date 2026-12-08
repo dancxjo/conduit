@@ -142,6 +142,21 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             residence_source.as_deref(),
             recording_producer.as_deref(),
         ),
+        HostServiceCommand::ConfigureMaskCache {
+            policy,
+            clear,
+            state_dir,
+        } => {
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            {
+                runtime_preparation::photo_cache::configure(&state_dir, policy.as_deref(), clear)
+            }
+            #[cfg(not(all(target_os = "linux", feature = "native-display")))]
+            {
+                let _ = (policy, clear, state_dir);
+                Err("native Mask cache requires a Linux native-display build".into())
+            }
+        }
         HostServiceCommand::Install {
             manifest,
             state_dir,

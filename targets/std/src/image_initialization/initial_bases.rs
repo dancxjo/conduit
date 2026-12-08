@@ -117,6 +117,17 @@ impl InitialBases<'_> {
                 scanout.entry.base_id.as_str() == _id
                     && scanout.entry.mechanism_family.as_str() == _kind
                     && scanout.entry.implementation_id.as_str() == _driver
+            }) || self.native_mask.as_ref().is_some_and(|native| {
+                // The native constructor has already checked the selected
+                // IMAGE against its Host configuration. Local presentation
+                // preferences are consumed by the Mask and offer no resources.
+                match (_kind, _driver) {
+                    ("viewer/visual-preferences", "hosted/native-visual-preferences@1") => true,
+                    ("locale/regional-preferences", "hosted/linux-regional-preferences@1") => {
+                        native.supports_regional_preferences()
+                    }
+                    _ => false,
+                }
             })
         }
         #[cfg(not(all(target_os = "linux", feature = "linux-display")))]

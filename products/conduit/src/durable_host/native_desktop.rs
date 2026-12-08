@@ -49,6 +49,7 @@ pub(super) struct NativeDesktop {
     next_refresh: Instant,
     reconnect: Duration,
     reading: Option<NativeReadingPosition>,
+    preferred_temperature: Option<conduit_core::Unit>,
     reported_failure: bool,
 }
 impl NativeDesktop {
@@ -58,6 +59,12 @@ impl NativeDesktop {
             return Err("native desktop requires one already-admitted joined Body and no locally owned Body".into());
         }
         let contact = durable_host::membership::selected_member_contact(state)?;
+        let preferred_temperature = durable_host::viewer_preferences(state)?
+            .and_then(|preferences| preferences.temperature)
+            .map(|temperature| match temperature {
+                conduit_face::TemperatureDisplayUnit::Celsius => conduit_core::Unit::Celsius,
+                conduit_face::TemperatureDisplayUnit::Fahrenheit => conduit_core::Unit::Fahrenheit,
+            });
         Ok(Self {
             carrier: None,
             model: None,
@@ -75,6 +82,7 @@ impl NativeDesktop {
             next_refresh: Instant::now(),
             reconnect: Duration::from_millis(contact.reconnect_after_millis),
             reading: None,
+            preferred_temperature,
             reported_failure: false,
         })
     }

@@ -9,6 +9,7 @@ use conduit_host_make::{CheckedHostConfiguration, ResourceBudget};
 #[derive(Clone)]
 pub struct CheckedNativeMaskInitialization {
     scanout: CheckedScanoutInitialization,
+    picture_frame: bool,
     surface: ResourceBudget,
     show: ResourceBudget,
     memory: ResourceBudget,
@@ -54,6 +55,7 @@ impl CheckedNativeMaskInitialization {
         }
         Ok(Self {
             scanout,
+            picture_frame: super::viewer_look::picture_frame(checked)?,
             surface,
             show,
             memory,
@@ -62,6 +64,9 @@ impl CheckedNativeMaskInitialization {
     }
     pub fn configuration_id(&self) -> &str {
         self.scanout.configuration_id()
+    }
+    pub fn picture_frame(&self) -> bool {
+        self.picture_frame
     }
     pub fn scanout(&self) -> &CheckedScanoutInitialization {
         &self.scanout

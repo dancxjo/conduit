@@ -50,3 +50,17 @@ sudo systemctl daemon-reload
 Restore the old unit if one existed, then restore the individually recorded
 enabled and active states of the console and Host services. Changing the release
 or its selected Host configuration requires preparing the unit again.
+
+For a joined Host configured with the Picture Frame Look, stop the service
+before selecting its local photo cache. The policy binds the immutable
+manifest and its SHA-256 to the installed Host, joined Body, checked
+configuration, and release bundle. Retain a policy for the new release
+before restarting after an upgrade.
+
+```sh
+conduit host service configure-mask-cache /absolute/path/to/cache-policy.json --state-dir /absolute/path/to/state
+```
+
+Use `configure-mask-cache --clear` with the same state directory to return
+to the ordinary reader on the next Boot. Photo pixels can be read only for
+the exact admitted Show and a matching immutable image version.
