@@ -22,6 +22,7 @@ pub struct RyanBodyProvider {
     pool: ResourceOffer,
     grant: AuthorityGrant,
     generation: OfferGeneration,
+    reply_events: bool,
 }
 
 impl RyanBodyProvider {
@@ -37,6 +38,60 @@ impl RyanBodyProvider {
         grant_id: &str,
         reviewed_identity: Option<[u8; 32]>,
         maximum_calls: u16,
+    ) -> Result<Self, String> {
+        Self::prepare_local_mode(
+            host,
+            worker,
+            pronunciation_library,
+            config,
+            checkpoint,
+            runtime_library,
+            grant_id,
+            reviewed_identity,
+            maximum_calls,
+            false,
+        )
+    }
+
+    #[cfg(feature = "playback-fixture")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_local_reply_events_fixture(
+        host: &HostAdvertisement,
+        worker: PathBuf,
+        pronunciation_library: PathBuf,
+        config: Vec<u8>,
+        checkpoint: &std::path::Path,
+        runtime_library: String,
+        grant_id: &str,
+        reviewed_identity: Option<[u8; 32]>,
+        maximum_calls: u16,
+    ) -> Result<Self, String> {
+        Self::prepare_local_mode(
+            host,
+            worker,
+            pronunciation_library,
+            config,
+            checkpoint,
+            runtime_library,
+            grant_id,
+            reviewed_identity,
+            maximum_calls,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_local_mode(
+        host: &HostAdvertisement,
+        worker: PathBuf,
+        pronunciation_library: PathBuf,
+        config: Vec<u8>,
+        checkpoint: &std::path::Path,
+        runtime_library: String,
+        grant_id: &str,
+        reviewed_identity: Option<[u8; 32]>,
+        maximum_calls: u16,
+        reply_events: bool,
     ) -> Result<Self, String> {
         let resource = super::ryan_local::load_checkpoint(checkpoint)?;
         Self::prepare(
@@ -56,6 +111,7 @@ impl RyanBodyProvider {
             },
             grant_id,
             reviewed_identity,
+            reply_events,
         )
     }
 
@@ -70,6 +126,7 @@ impl RyanBodyProvider {
         backing: NativeBackingGrant,
         grant_id: &str,
         reviewed_identity: Option<[u8; 32]>,
+        reply_events: bool,
     ) -> Result<Self, String> {
         profile.validate().map_err(refusal)?;
         backing.validate().map_err(refusal)?;
@@ -116,7 +173,11 @@ impl RyanBodyProvider {
             publication_slots: 0,
             sensitive: false,
         };
-        let offer = ryan_streaming_offer(content.clone());
+        let offer = if reply_events {
+            ryan_reply_streaming_offer(content.clone())
+        } else {
+            ryan_streaming_offer(content.clone())
+        };
         let mut pool = resource_offer("pool/ryan-native-voice", RYAN_RESOURCE_CLASS, 1);
         pool.content = Some(ResourceContentOffer {
             contract: content,
@@ -144,6 +205,7 @@ impl RyanBodyProvider {
             pool,
             grant,
             generation: host.offer_generation,
+            reply_events,
         })
     }
 
@@ -179,7 +241,8 @@ impl RyanBodyProvider {
         let limits =
             crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
                 .map_err(|error| error.to_string())?;
-        if limits.maximum_segments > u32::from(self.profile.maximum_calls) {
+        if limits.maximum_segments * limits.maximum_replies > u32::from(self.profile.maximum_calls)
+        {
             return Err("Ryan plan exceeds the attached worker call reservation".into());
         }
         let [resource] = placement.resources.as_slice() else {
@@ -191,6 +254,7 @@ impl RyanBodyProvider {
         if placement.host_id != self.grant.host_id
             || placement.boot_id != self.grant.boot_id
             || placement.offer_generation != self.generation
+            || placement.capability_id != self.grant.capability_id
             || authority.grant_id != self.grant.grant_id
             || resource.pool_id != self.pool.pool_id
             || resource.content != self.pool.content
@@ -237,13 +301,21 @@ impl crate::StdHost {
             .expect("prepared voice content")
             .contract;
         advertisement.resources.push(provider.pool.clone());
-        let offer = ryan_streaming_offer(content.clone());
+        let (offer, commit) = if provider.reply_events {
+            (
+                ryan_reply_streaming_offer(content.clone()),
+                generated_reply_events_commit_offer(),
+            )
+        } else {
+            (
+                ryan_streaming_offer(content.clone()),
+                generated_reply_commit_offer(),
+            )
+        };
         advertisement
             .capabilities
             .retain(|current| current.kind_id != offer.kind_id);
-        advertisement
-            .capabilities
-            .extend([offer, conduit_std_offers::generated_reply_commit_offer()]);
+        advertisement.capabilities.extend([offer, commit]);
         advertisement.resources.sort();
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;
         let ledger = self.kernel_resources.replacement_for(&advertisement)?;

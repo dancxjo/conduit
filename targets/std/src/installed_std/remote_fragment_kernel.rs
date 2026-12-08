@@ -4,18 +4,18 @@
 //! bytes and reports acceptance/delivery through these bounded methods.
 
 use super::{
-    InstalledScheduler, MAX_CORDS, MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
-    kernel_preparation::KernelTables, preparation, supports,
+    kernel_preparation::KernelTables, preparation, supports, InstalledScheduler, MAX_CORDS,
+    MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
 };
 use crate::remote_cord_sessions::RemoteCordSessions;
-use conduit_core::{HostAdvertisement, PlanFragment, bind_active_play, kind_id};
+use conduit_core::{bind_active_play, kind_id, HostAdvertisement, PlanFragment};
 use conduit_kernel::scheduler::{HostCallRequest, RemoteIngressOutcome};
 use conduit_kernel::{
     BoundedValueRef, CordId, HostCallDisposition, HostCallOutcome, HostedSignLog, HostedValueStore,
     RemoteEndpointId,
 };
 use conduit_plan_lowering::lowering::{
-    LoweredPlanFragment, RemoteCordDirection, lower_plan_fragment,
+    lower_plan_fragment, LoweredPlanFragment, RemoteCordDirection,
 };
 
 mod body_time_step;
@@ -318,6 +318,7 @@ impl InstalledRemoteFragment {
                 call.contract_id.as_str(),
                 conduit_std_offers::MICROPHONE_PCM_OPERATION
                     | conduit_std_offers::RYAN_STREAM_OPERATION
+                    | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
                     | conduit_std_offers::AUDIO_PLAY_ALSA_HW_OPERATION
             )
         })
