@@ -9,7 +9,9 @@ use std::sync::{
 };
 
 #[cfg(target_os = "linux")]
-use crate::selected_native_source::OwnedLinuxThread as JoinHandle;
+use crate::{
+    kernel_preparation::ImageMemoryLease, selected_native_source::OwnedLinuxThread as JoinHandle,
+};
 #[cfg(test)]
 use std::thread;
 #[cfg(not(target_os = "linux"))]
@@ -40,6 +42,9 @@ pub(crate) struct WhisperWindowWorker {
     worker: Option<JoinHandle>,
     #[cfg(not(target_os = "linux"))]
     worker: Option<JoinHandle<()>>,
+    // Field cleanup follows Drop, which joins the worker and retires its pending child.
+    #[cfg(target_os = "linux")]
+    _image_memory: Option<ImageMemoryLease>,
 }
 
 impl WhisperWindowWorker {
@@ -80,6 +85,7 @@ impl WhisperWindowWorker {
                 capacity,
                 heap_bytes,
                 MAXIMUM_LAUNCH_MAPPING_BYTES,
+                None,
             )
         }
         #[cfg(not(target_os = "linux"))]
@@ -93,13 +99,24 @@ impl WhisperWindowWorker {
         capacity: usize,
         heap_bytes: usize,
         stack_mapping_bytes: u32,
+        image_memory: Option<ImageMemoryLease>,
     ) -> Result<Self, String> {
         let required = Self::preparation_heap_bytes(adapter, language, capacity)
             .ok_or("invalid Whisper launch backing")?;
-        if heap_bytes < required || stack_mapping_bytes < MAXIMUM_LAUNCH_MAPPING_BYTES {
+        let retained = required
+            .checked_add(ImageMemoryLease::owned_backing_bytes())
+            .ok_or("Whisper launch lease backing overflow")?;
+        if heap_bytes < required
+            || stack_mapping_bytes < MAXIMUM_LAUNCH_MAPPING_BYTES
+            || image_memory
+                .as_ref()
+                .is_some_and(|lease| lease.reserved_bytes() < retained)
+        {
             return Err("Whisper launch backing reservation is too small".into());
         }
-        Self::start(adapter, language, capacity)
+        let mut worker = Self::start(adapter, language, capacity)?;
+        worker._image_memory = image_memory;
+        Ok(worker)
     }
 
     fn start(
@@ -145,6 +162,8 @@ impl WhisperWindowWorker {
         Ok(Self {
             mailbox,
             worker: Some(worker),
+            #[cfg(target_os = "linux")]
+            _image_memory: None,
         })
     }
 
@@ -258,6 +277,7 @@ mod tests {
             input,
             heap_limit - 1,
             MAXIMUM_LAUNCH_MAPPING_BYTES,
+            None,
         )
         .is_err());
         assert!(WhisperWindowWorker::prepare_with_bounds(
@@ -266,10 +286,11 @@ mod tests {
             input,
             heap_limit,
             MAXIMUM_LAUNCH_MAPPING_BYTES - 1,
+            None,
         )
         .is_err());
         assert_eq!(Arc::strong_count(&adapter.discovery), 1);
-        use crate::kernel_preparation::{image_test_fixture, ImageMemoryLease};
+        use crate::kernel_preparation::image_test_fixture;
         let mut host = crate::StdHost::new();
         host.kernel_resources
             .bind_image_bounds(&image_test_fixture::bounds())
@@ -277,6 +298,21 @@ mod tests {
         let memory = host.kernel_resources.image_memory_observer();
         let baseline = memory.load(Ordering::Acquire);
         let charge = ImageMemoryLease::owned_backing_bytes();
+        let short = host
+            .kernel_resources
+            .fund_tick_preparation(heap_limit + charge - 1)
+            .unwrap();
+        assert!(WhisperWindowWorker::prepare_with_bounds(
+            &adapter,
+            &language,
+            input,
+            heap_limit,
+            MAXIMUM_LAUNCH_MAPPING_BYTES,
+            Some(short),
+        )
+        .is_err());
+        assert_eq!(memory.load(Ordering::Acquire), baseline);
+        assert_eq!(Arc::strong_count(&adapter.discovery), 1);
         let lease = host
             .kernel_resources
             .fund_tick_preparation(heap_limit + charge)
@@ -286,8 +322,9 @@ mod tests {
             &adapter,
             &language,
             input,
-            lease.reserved_bytes() - charge,
+            heap_limit,
             MAXIMUM_LAUNCH_MAPPING_BYTES,
+            Some(lease),
         )
         .unwrap();
         let requested_heap = probe.finish_bytes();
@@ -305,12 +342,11 @@ mod tests {
         assert!(mapping > LAUNCH_STACK_BYTES as usize);
         assert!(mapping <= MAXIMUM_LAUNCH_MAPPING_BYTES as usize);
         println!("whisper launch requested_heap={requested_heap} heap_limit={heap_limit} stack_mapping={mapping}");
-        drop(worker);
         assert_eq!(
             memory.load(Ordering::Acquire),
             baseline + heap_limit + charge
         );
-        drop(lease);
+        drop(worker);
         assert_eq!(memory.load(Ordering::Acquire), baseline);
 
         assert_eq!(Arc::strong_count(&adapter.discovery), 1);
