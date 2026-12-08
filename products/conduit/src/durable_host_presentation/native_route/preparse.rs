@@ -42,7 +42,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn authored_native_mask_plan_fits_closed_preparse_grammar() {
+    fn authored_native_mask_plan_fits_preparse_and_presentation_memory() {
         use conduit_conduitos_mask_offer::{prepare_stage, Adapter};
         let stage = prepare_stage(
             Adapter::Native,
@@ -55,5 +55,41 @@ mod tests {
         let bytes = serde_json::to_vec(&stage.planned_mask.plan).unwrap();
         assert!(PlannedMaskPlot::native_json_plan_preparation_bytes(&bytes).is_ok());
         assert!(PlannedMaskPlot::generic_json_plan_preparation_bytes(&bytes).is_err());
+        let plan = &stage.planned_mask.plan;
+        let face = Face::new(
+            1,
+            conduit_face::FaceBasis {
+                body_id: None,
+                wake_id: None,
+                source_document_id: Some(plan.source_document_id.clone()),
+                checked_plot_id: Some(plan.checked_plot_id.clone()),
+                expanded_plot_id: Some(plan.expanded_plot_id.clone()),
+                plan_id: Some(plan.plan_id.clone()),
+                active_play_id: None,
+                sign_ids: Vec::new(),
+            },
+            vec![conduit_face::FaceSubject {
+                identity: "fixture/root".into(),
+                role: conduit_face::FaceRole::Document,
+                name: "Native Mask fixture".into(),
+            }],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let face_shape = native_face_json_shape(&serde_json::to_vec(&face).unwrap()).unwrap();
+        let (peak, retained) =
+            crate::durable_host::presentation::native_desktop_memory::NativeDesktopMemory::presentation_bytes(
+                &face,
+                &stage.planned_mask,
+                (1024, 600),
+                true,
+                true,
+                face_shape,
+                json_shape(&bytes).unwrap(),
+            )
+            .unwrap();
+        assert!(peak > retained);
     }
 }
