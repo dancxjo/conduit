@@ -87,3 +87,23 @@ fn native_plan_admits_plain_local_resources_without_widening_generic_family() {
     }
     assert!(native_mask_plan_json_shape(br#"{"laws":[{"ResourcePorts":[}]}]}"#).is_err());
 }
+
+#[test]
+fn native_structure_arguments_and_constraints_stay_in_the_accounted_wire_family() {
+    let text = br#"{"arguments":[{"name":"subject","value_name":"Subject","contract":{"value_kind":"value/text","maximum_bytes":256,"constraints":[{"ByteLength":{"minimum":1,"maximum":256}},{"CanonicalMembership":{"members":[[103,101,97,114]],"negated":false}}]}}]}"#;
+    assert_eq!(native_face_json_shape(text), json_shape(text));
+    assert_eq!(
+        generic_face_json_shape(text),
+        Err(JsonModelRefusal::Unsupported)
+    );
+    for refused in [
+        br#"{"arguments":[{},{}]}"#.as_slice(),
+        br#"{"constraints":[{"NearQuantity":{}}]}"#,
+        br#"{"constraints":[{"ByteLength":{},"Unaccounted":{}}]}"#,
+    ] {
+        assert_eq!(
+            native_face_json_shape(refused),
+            Err(JsonModelRefusal::Unsupported)
+        );
+    }
+}

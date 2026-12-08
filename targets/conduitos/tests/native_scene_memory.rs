@@ -292,6 +292,18 @@ fn picture_frame_structure_preparation_and_interaction_fit_the_admission() {
         original.disclosures,
     )
     .unwrap();
+    let wire = serde_json::to_vec(&face).unwrap();
+    let (shape, preparse) = allocation_probe::observe(|| {
+        conduit_face::json_model_preflight::native_face_json_shape(&wire)
+    });
+    assert_eq!((preparse.allocations, preparse.reallocations), (0, 0));
+    let decoded_bound =
+        conduit_face::json_model_preflight::face_model_preparation_bytes(shape.unwrap()).unwrap();
+    let (decoded, allocation) =
+        allocation_probe::observe(|| serde_json::from_slice::<Face>(&wire).unwrap());
+    assert_eq!(decoded, face);
+    assert!(allocation.peak_bytes <= decoded_bound);
+
     let look = picture_frame_expression().unwrap();
     let (memory, census) = allocation_probe::observe(|| {
         NativeFaceScene::picture_frame_preparation_memory(&face, 1024, 600, true)
