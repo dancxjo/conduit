@@ -121,26 +121,26 @@ mod unix {
     fn prepared_json_refuses_overflow_before_dispatch_and_reuses_storage() {
         let server = Server::start([Response::Json(FRESH), Response::Json(FRESH)]);
         let mut transport = Transport::prepare(&server.endpoint).unwrap();
-        assert_eq!(transport.request.0.capacity(), MAXIMUM_REQUEST_BYTES);
+        assert_eq!(transport.request.capacity(), MAXIMUM_REQUEST_BYTES);
         // Exercise the same prepared writer with a deliberately small test slot.
-        transport.request = RequestBuffer(Vec::with_capacity(14));
-        let address = transport.request.0.as_ptr();
+        transport.request = Vec::with_capacity(14);
+        let address = transport.request.as_ptr();
         let large = serde_json::json!({"prompt": "too large"});
         assert_eq!(
             transport.generate_json(&large),
             Err(LocalModelAdapterTerminal::Refused)
         );
         assert!(server.requests.try_recv().is_err());
-        assert_eq!(transport.request.0.as_ptr(), address);
+        assert_eq!(transport.request.as_ptr(), address);
         let exact = serde_json::json!({"prompt": "a"});
         let probe = crate::allocation_probe::begin();
-        transport.request.0.clear();
-        serde_json::to_writer(&mut transport.request, &exact).unwrap();
+        super::super::super::wire_buffer::serialize_into(&mut transport.request, 14, &exact)
+            .unwrap();
         assert_eq!(probe.finish_bytes(), 0);
-        assert_eq!(transport.request.0.len(), 14);
+        assert_eq!(transport.request.len(), 14);
         assert_eq!(transport.generate_json(&exact), Ok(FRESH.as_bytes()));
         assert_eq!(transport.generate_json(&exact), Ok(FRESH.as_bytes()));
-        assert_eq!(transport.request.0.as_ptr(), address);
+        assert_eq!(transport.request.as_ptr(), address);
     }
 
     #[cfg(conduit_prepared_process_layout)]

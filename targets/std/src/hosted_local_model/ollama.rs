@@ -25,6 +25,7 @@ mod protocol;
 mod request;
 mod run_identity;
 mod runtime_state;
+mod wire_buffer;
 mod work_budget;
 pub use discovery::OllamaDiscovery;
 pub(super) use protocol::curl_json;
@@ -394,16 +395,18 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         if result.validate(&contract).is_err() {
             return LocalModelAdapterTerminal::Failed;
         }
-        match serde_json::to_vec(&result) {
-            Ok(encoded) if encoded.len() as u64 <= maximum_output_bytes => {
-                output.extend_from_slice(&encoded);
-                if truncated {
-                    LocalModelAdapterTerminal::Truncated
-                } else {
-                    LocalModelAdapterTerminal::Produced
-                }
-            }
-            _ => LocalModelAdapterTerminal::Failed,
+        if !wire_buffer::serialize_result(
+            output,
+            maximum_output_bytes as usize,
+            &result,
+            self.generation_transport.is_some(),
+        ) {
+            return LocalModelAdapterTerminal::Failed;
+        }
+        if truncated {
+            LocalModelAdapterTerminal::Truncated
+        } else {
+            LocalModelAdapterTerminal::Produced
         }
     }
 
