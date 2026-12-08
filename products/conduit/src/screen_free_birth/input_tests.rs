@@ -225,3 +225,94 @@ fn review_command_reads_current_birth_choices_from_the_face() {
         .iter()
         .any(|clause| clause.contains("Birth:")));
 }
+
+#[test]
+fn inspect_graph_reads_one_gears_facts_in_text_and_spoken_batches() {
+    // Retain two graph subjects and their facts so the test uses the same
+    // bounded terminal Show entrance as an installed screen-free encounter.
+    let source: Face = serde_json::from_str(include_str!(
+        "../../../../proof/conformance/face-waist/domain-derived/patchbay-face.json"
+    ))
+    .unwrap();
+    let subjects: Vec<_> = source
+        .subjects
+        .into_iter()
+        .filter(|subject| subject.role == FaceRole::Gear)
+        .take(2)
+        .collect();
+    let properties = source
+        .properties
+        .into_iter()
+        .filter(|property| {
+            subjects
+                .iter()
+                .any(|subject| subject.identity == property.subject)
+        })
+        .collect();
+    let face = Face::new(
+        source.revision,
+        source.basis,
+        subjects,
+        vec![],
+        properties,
+        vec![],
+    )
+    .unwrap();
+    let gears: Vec<_> = face
+        .subjects
+        .iter()
+        .filter(|subject| subject.role == FaceRole::Gear)
+        .collect();
+    let [gear, other, ..] = gears.as_slice() else {
+        panic!("fixture needs two Gears");
+    };
+    let host = StdHost::new();
+    let mut execution = HostedTerminalMaskExecution::new(host.advertisement()).unwrap();
+    let mut mask =
+        conduit_std_host::terminal_face_mask::TerminalFaceMask::prepare(face.clone(), 80, 24)
+            .unwrap();
+    mask.present(&mut execution, &mut Vec::new()).unwrap();
+    let show = mask.show().unwrap();
+    let command = format!("inspect graph {}", gear.identity);
+    let mut text = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let selection = parse_command(&command, &text, &face).unwrap();
+    let ReaderCommand::ReadProjection(projection) = &selection else {
+        panic!("graph inspection must use the checked projection");
+    };
+    assert_eq!(projection.cursor.focus.as_ref(), Some(&gear.identity));
+    let linear = conduit_face::render_linear_navigation(
+        &face,
+        &projection.navigation,
+        &projection.projection,
+        &projection.cursor,
+    )
+    .unwrap();
+    assert!(linear
+        .lines
+        .iter()
+        .any(|line| line.starts_with("PROPERTY") && line.contains(&gear.identity)));
+    assert!(!linear
+        .lines
+        .iter()
+        .any(|line| line.starts_with("SUBJECT role=Gear") && line.contains(&other.identity)));
+    text.command(&face, show, selection.clone(), 1).unwrap();
+    let clauses = text.take_text_readout().unwrap().unwrap().clauses;
+    assert!(clauses
+        .iter()
+        .any(|clause| clause == &format!("{}, gear.", gear.name)));
+    assert!(!clauses
+        .iter()
+        .any(|clause| clause == &format!("{}, gear.", other.name)));
+
+    let mut spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    spoken.command(&face, show, selection, 1).unwrap();
+    let batch = spoken.next_batch_with_limits(4, 64).unwrap().unwrap();
+    let retained =
+        super::super::selected_playback::verified_spoken_segments(&face, show, &batch).unwrap();
+    assert!(retained
+        .iter()
+        .any(|segment| segment["clause_provenance_debug"]
+            .as_str()
+            .is_some_and(|provenance| provenance.contains(&gear.identity))));
+    assert_eq!(batch.source_show_id, show.show_id.as_str());
+}

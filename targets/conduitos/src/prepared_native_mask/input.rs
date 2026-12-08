@@ -25,11 +25,15 @@ impl PreparedNativeMask {
         if !self.keyboard_ready()? {
             return Err(Error::InputUnavailable);
         }
+        let (scene_x, scene_y) = (
+            i16::try_from(x).unwrap_or(-1),
+            i16::try_from(y).unwrap_or(-1),
+        );
         if press_edge
-            && self
-                .scene
-                .as_ref()
-                .is_some_and(|s| s.page_drag_offset() != 0 || s.reading_settle_pending())
+            && self.scene.as_ref().is_some_and(|scene| {
+                (scene.page_drag_offset() != 0 || scene.reading_settle_pending())
+                    && !scene.views_contact(scene_x, scene_y)
+            })
         {
             return Ok(if self.cancel_pointer_gesture()? {
                 FaceSceneInput::Changed
@@ -62,14 +66,7 @@ impl PreparedNativeMask {
             self.dirty |= scene.clear_local_notice();
         }
         let result = scene
-            .pointer_sample(
-                i16::try_from(x).unwrap_or(-1),
-                i16::try_from(y).unwrap_or(-1),
-                pressed,
-                press_edge,
-                show,
-                sequence,
-            )
+            .pointer_sample(scene_x, scene_y, pressed, press_edge, show, sequence)
             .map_err(Error::Scene)?;
         if !matches!(result, FaceSceneInput::Unchanged) {
             self.dirty = true;

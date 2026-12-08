@@ -95,14 +95,17 @@ impl NativeFaceMask {
             } else {
                 1
             };
+            let overlay = scene.shelf_overlay().map_err(NativeFaceMaskError::Scene)?;
+            let overlay = (!overlay.commands().is_empty()).then_some(&overlay);
             let mut frame_error = None;
             let result = self
                 .compositor
-                .repaint_mask_pages(
+                .repaint_mask_pages_with_overlay(
                     scene.face(),
                     &show,
                     &self.display_base_id,
                     &offsets[..count],
+                    overlay,
                     |index, target| {
                         let page = if index == 0 {
                             presentation.base_page

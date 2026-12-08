@@ -1,6 +1,6 @@
 //! Deterministic semantic reading checks; no browser or guest input enactment.
 use super::*;
-use conduit_face::ProjectionItem;
+use conduit_face::{FaceDepth, ProjectionItem};
 
 fn specimen() -> Face {
     serde_json::from_str(include_str!(

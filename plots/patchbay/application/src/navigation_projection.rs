@@ -3,7 +3,8 @@
 use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 use conduit_face::{
     Face, FaceAspect, FaceCursor, FaceDepth, FaceNavigation, FacePlace, FaceProjection,
-    FaceRelationshipKind, FaceRole, NavigationAspect, NavigationFollow, NavigationPlace,
+    FaceRelationshipKind, FaceRole, NavigationAspect, NavigationFollow, NavigationOperation,
+    NavigationPlace, NavigationState, ProjectionItem,
 };
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,60 @@ impl PatchbayNavigationProjection {
             root,
             PropertyScope::Complete,
         )
+    }
+
+    /// Disclose the exact facts of a subject in the current checked projection.
+    pub fn disclose_subject(&mut self, face: &Face, subject: &str) -> Result<(), String> {
+        // One local selection needs only one history entry.
+        let mut state = NavigationState::new(&self.navigation, self.cursor.clone(), 1)
+            .map_err(|error| format!("invalid Patchbay cursor: {error:?}"))?;
+        state
+            .navigate(
+                face,
+                &self.navigation,
+                face.revision,
+                NavigationOperation::FocusAndDisclose(subject.into(), FaceDepth::Exact),
+            )
+            .map_err(|error| format!("invalid Patchbay focus: {error:?}"))?;
+        self.cursor = state.cursor().clone();
+        Ok(())
+    }
+
+    /// Read the graph's topology, or the facts and connections of one exact
+    /// graph subject when focused. The full navigation still permits any Gear,
+    /// Port and Cord to be reached.
+    pub fn graph_reading_projection(&self, face: &Face) -> Result<FaceProjection, String> {
+        let focus = self.cursor.focus.as_deref();
+        let memberships = self
+            .projection
+            .memberships
+            .iter()
+            .filter(|membership| match (&membership.item, focus) {
+                (ProjectionItem::Subject(_) | ProjectionItem::Relationship(_), None) => true,
+                (_, None) => false,
+                (ProjectionItem::Subject(identity), Some(focus)) => identity == focus,
+                (ProjectionItem::Relationship(index), Some(focus)) => face
+                    .relationships
+                    .get(usize::from(*index))
+                    .is_some_and(|item| item.source == focus || item.target == focus),
+                (ProjectionItem::Property(index), Some(focus)) => face
+                    .properties
+                    .get(usize::from(*index))
+                    .is_some_and(|item| item.subject == focus),
+                (ProjectionItem::Text(index), Some(focus)) => face
+                    .text
+                    .get(usize::from(*index))
+                    .is_some_and(|item| item.subject == focus),
+                (ProjectionItem::Action(identity), Some(focus)) => face
+                    .actions
+                    .iter()
+                    .any(|item| item.identity == *identity && item.target == focus),
+                (ProjectionItem::Composition(_), Some(_)) => false,
+            })
+            .cloned()
+            .collect();
+        FaceProjection::new(face, &self.navigation, memberships)
+            .map_err(|error| format!("invalid Patchbay graph reading: {error:?}"))
     }
 
     pub fn for_zero_body(face: &Face, selected_plot: bool) -> Result<Self, String> {

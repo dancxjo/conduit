@@ -110,6 +110,9 @@ impl NativeDesktop {
                     ),
                 }
                 .map_err(|error| format!("native Scene:{error:?}"))?;
+                if picture_frame {
+                    scene.enable_touch_reading_shelf();
+                }
                 if let Some(reading) = reading {
                     scene.restore_reading_position(reading);
                 }

@@ -1,11 +1,25 @@
 //! Commands, outcomes, and refusals for the mechanical Face reader.
 
 use conduit_face::{
-    Face, FaceInteraction, FaceInteractionRefusal, FaceReadingRefusal, FaceRole,
-    FaceUtterancePlanError, ManifestationLifecycle, MaskShow,
+    Face, FaceCursor, FaceInteraction, FaceInteractionRefusal, FaceNavigation, FaceProjection,
+    FaceReadingRefusal, FaceRole, FaceUtterancePlanError, ManifestationLifecycle, MaskShow,
 };
 
 use super::SpokenTurnReceipt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReaderProjection {
+    pub speech: ProjectionSpeech,
+    pub navigation: FaceNavigation,
+    pub projection: FaceProjection,
+    pub cursor: FaceCursor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionSpeech {
+    Exact,
+    Graph,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReaderCommand {
@@ -13,6 +27,7 @@ pub enum ReaderCommand {
     /// Give the same concise Face-derived opening as the direct spoken Mask.
     Summary,
     ReadAll,
+    ReadProjection(Box<ReaderProjection>),
     /// Read the currently primary Item subjects without selected-detail spill.
     ReadCurrentItems,
     /// Begin a finite page of primary items from the current Face.
@@ -83,6 +98,7 @@ pub(super) enum Reading {
     Clauses {
         current: Option<usize>,
         offset: usize,
+        speech: ProjectionSpeech,
     },
     Message {
         text: String,
@@ -97,6 +113,7 @@ pub(super) fn reading_refusal(refusal: FaceReadingRefusal) -> SpokenFaceRefusal 
         FaceReadingRefusal::StaleFace => SpokenFaceRefusal::StaleFace,
         FaceReadingRefusal::UnknownAction => SpokenFaceRefusal::UnknownAction,
         FaceReadingRefusal::UnknownSubject => SpokenFaceRefusal::UnknownSubject,
+        FaceReadingRefusal::InvalidProjection => SpokenFaceRefusal::InvalidValue,
     }
 }
 

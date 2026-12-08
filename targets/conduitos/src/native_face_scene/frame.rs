@@ -8,7 +8,12 @@ impl NativeFaceScene {
     }
 
     pub fn frame(&self) -> Result<FaceFrame<'_>, FaceSceneError> {
-        self.frame_at_page(self.page)
+        if self.input.shelf_open {
+            return self.shelf_frame();
+        }
+        let mut frame = self.frame_at_page(self.page)?;
+        self.append_shelf_handle(&mut frame.scene)?;
+        Ok(frame)
     }
 
     /// Render one existing reading page without changing selection or input.
@@ -241,7 +246,9 @@ impl NativeFaceScene {
                         .as_ref()
                         .is_some_and(|reading| reading.active)
                 {
-                    if chrome.compact {
+                    if self.shelf_available() {
+                        "Swipe to read".into()
+                    } else if chrome.compact {
                         "Tab subject · Esc graph".into()
                     } else {
                         "Tab next subject · Shift+Tab previous · PgUp/PgDn facts · Esc graph".into()
@@ -253,7 +260,7 @@ impl NativeFaceScene {
                         "Read only · F2".into()
                     }
                 } else if self.showing_diagram {
-                    diagram::link_notice(&self.face, self.screen, page)
+                    diagram::link_notice(&self.face, self.screen, page, self.shelf_available())
                 } else if !self.interaction_admitted && self.has_diagram() {
                     "Read only · PgUp/PgDn pages · F2 facts · F3 Patchbay".into()
                 } else if !self.interaction_admitted {
@@ -282,20 +289,24 @@ impl NativeFaceScene {
             }
         } else {
             chrome.admit_footer(&footer, self.text_scale_percent)?;
-            push(
-                &mut scene,
-                GraphicsCommand::rect(
-                    LayoutRect {
-                        x: SPACE_XL as i16,
-                        y: (chrome.bottom + 2) as i16,
-                        width: self.screen.width - SPACE_XL * 2,
-                        height: 2,
-                    },
-                    self.screen,
-                    GraphicsPaintRole::Border,
-                    GraphicsShapeStyle::Fill,
-                ),
-            )?;
+            // Touch chrome spends this command on Views. In particular, a
+            // saturated diagram keeps its admitted cards, ports and paths.
+            if !self.touch_shelf_enabled || !self.local_input_available {
+                push(
+                    &mut scene,
+                    GraphicsCommand::rect(
+                        LayoutRect {
+                            x: SPACE_XL as i16,
+                            y: (chrome.bottom + 2) as i16,
+                            width: self.screen.width - SPACE_XL * 2,
+                            height: 2,
+                        },
+                        self.screen,
+                        GraphicsPaintRole::Border,
+                        GraphicsShapeStyle::Fill,
+                    ),
+                )?;
+            }
             let bounds = chrome.footer;
             push(
                 &mut scene,

@@ -13,6 +13,7 @@ pub(super) struct PendingGesture {
     target: Option<Target>,
     swipe: bool,
     horizontal: bool,
+    vertical: bool,
     offset: i16,
     x: i16,
     y: i16,
@@ -89,6 +90,9 @@ impl NativeFaceScene {
                 FaceSceneInput::Unchanged
             });
         }
+        if press_edge && let Some(control) = self.shelf_hit(x, y) {
+            return Ok(self.activate_shelf_control(control));
+        }
         if self.reading_settle_pending() {
             self.cancel_pointer_gesture();
             return Ok(FaceSceneInput::Changed);
@@ -108,11 +112,12 @@ impl NativeFaceScene {
             None
         };
         if press_edge {
-            let swipe = self.page_controls()?.is_some();
+            let swipe = !self.input.shelf_open && self.page_controls()?.is_some();
             self.input.pointer = (target.is_some() || swipe).then_some(PendingGesture {
                 target,
                 swipe,
                 horizontal: false,
+                vertical: false,
                 offset: 0,
                 x,
                 y,
@@ -144,8 +149,9 @@ impl NativeFaceScene {
         if lost_target {
             tap.target = None;
         }
-        if tap.swipe && !tap.horizontal {
+        if !tap.horizontal && !tap.vertical {
             if dy > 8 && u32::from(dy) >= dx.unsigned_abs() {
+                tap.vertical = true;
                 tap.swipe = false;
             } else if dx.unsigned_abs() > 8 && dx.unsigned_abs() > u32::from(dy) {
                 tap.horizontal = true;
@@ -203,6 +209,9 @@ impl NativeFaceScene {
     }
 
     fn pointer_target(&self, x: i16, y: i16) -> Result<Option<Target>, FaceSceneError> {
+        if self.shelf_hit(x, y).is_some() || self.input.shelf_open {
+            return Ok(None);
+        }
         if let Some((forward, available)) = self.page_target(x, y)? {
             return Ok(available.then_some(Target::Page(forward)));
         }
