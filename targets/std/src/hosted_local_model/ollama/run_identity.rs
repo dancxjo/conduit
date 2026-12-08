@@ -1,6 +1,11 @@
 //! Adapter counters are scoped to the exact selected Host Boot and placement.
 use conduit_core::PlannedGear;
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
+
+pub(super) const fn identity_bytes(kind: &str) -> usize {
+    kind.len() + "/local-model/".len() + 64
+}
 pub(super) fn identity(kind: &str, placement: &PlannedGear, sequence: u64) -> String {
     let mut digest = Sha256::new();
     digest.update(b"conduit-local-model-attempt-v1\0");
@@ -14,7 +19,10 @@ pub(super) fn identity(kind: &str, placement: &PlannedGear, sequence: u64) -> St
         digest.update(part.as_bytes());
     }
     digest.update(sequence.to_le_bytes());
-    format!("{kind}/local-model/{:x}", digest.finalize())
+    let mut identity = String::with_capacity(identity_bytes(kind));
+    write!(identity, "{kind}/local-model/{:x}", digest.finalize())
+        .expect("writing an attempt identity to String");
+    identity
 }
 
 #[cfg(test)]

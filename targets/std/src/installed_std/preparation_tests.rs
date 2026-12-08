@@ -20,11 +20,14 @@ fn bounds() -> FragmentSetBounds {
 }
 
 fn plans() -> [conduit_core::Plan; 2] {
+    plans_on(&crate::StdHost::new())
+}
+
+fn plans_on(host: &crate::StdHost) -> [conduit_core::Plan; 2] {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_tick_face_catalog(&mut startup, &mut profile).unwrap();
-    let host = crate::StdHost::new();
     let source = include_str!("../../../../plots/clock/main.conduit");
     [source.to_string(), source.replace("1s", "2s")].map(|source| {
         let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
@@ -244,4 +247,125 @@ fn remote_driver_footprint_matches_recurring_and_finite_tick_preparation() {
             prepare_operations(fragment, &lowered, &mut values, &play, None, None).unwrap();
         assert_eq!(probe.finish_bytes(), expected);
     }
+}
+
+#[test]
+fn owner_and_member_commit_and_release_exact_assignments_in_one_body_play() {
+    use crate::body_execution::CommittedBodyStartup;
+    use conduit_body::{
+        Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyPlotPlan, BodyWorkset,
+        ResidentPlot,
+    };
+
+    let mut owner = crate::StdHost::new();
+    let mut member = crate::StdHost::new_with_config(crate::StdHostConfig {
+        host_id: "assignment-member".into(),
+        boot_id: "assignment-member-boot".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    });
+    let [one, two] = plans_on(&owner);
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_tick_face_catalog(&mut startup, &mut profile).unwrap();
+    let source = include_str!("../../../../plots/clock/main.conduit").replace("1s", "3s");
+    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
+    let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
+    let three = member.plan_expanded_local(&expanded).unwrap();
+    let plots = [one, two, three].map(|plan| BodyPlotPlan {
+        plot: ResidentPlot::new(
+            plan.source_document_id.clone(),
+            plan.checked_plot_id.clone(),
+        ),
+        plan,
+    });
+    let body = Body::born_with_plots(
+        BodyWorkset::from_plots(plots.iter().map(|entry| entry.plot.clone())).unwrap(),
+        1,
+        "born".into(),
+    )
+    .unwrap();
+    let (awake, wake) = body.wake(1, "woke".into()).unwrap();
+    let plan = BodyPlan::seal(&wake, plots.into()).unwrap();
+    let provisional = owner.prospective_body_play(&wake, &plan).unwrap();
+    let mut prepared = owner
+        .prepare_owner_fragments(&wake, &plan, &mut crate::ThreadTimer)
+        .unwrap();
+    let play = owner.prospective_body_play(&wake, &plan).unwrap();
+    assert_eq!(play.play_sequence, provisional.play_sequence + 2);
+    let advertisement = owner.advertisement().clone();
+    let receipt = prepared.receipt();
+    assert_eq!(receipt.global_play, play);
+    assert_eq!(receipt.host_id, advertisement.host_id);
+    assert_eq!(receipt.boot_id, advertisement.boot_id);
+    assert_eq!(receipt.offer_generation, advertisement.offer_generation);
+    assert_eq!(receipt.fragments.len(), 2);
+    for fragment in plan
+        .plots
+        .iter()
+        .flat_map(|entry| &entry.plan.fragments)
+        .filter(|fragment| fragment.host_id == advertisement.host_id)
+    {
+        let admitted = prepared.fragment(&fragment.fragment_id).unwrap();
+        assert_eq!(admitted.identity().plan_id, fragment.plan_id);
+    }
+
+    let mut member_prepared = member
+        .prepare_member_fragments(&wake, &plan, &play, None, &mut crate::ThreadTimer)
+        .unwrap();
+    let member_advertisement = member.advertisement().clone();
+    assert_eq!(member_prepared.receipt().fragments.len(), 1);
+    assert!(owner
+        .acknowledge_member_fragment_preparations(&wake, &plan, &[(&advertisement, receipt)])
+        .is_err());
+    let (started_play, started) = owner
+        .acknowledge_member_fragment_preparations(
+            &wake,
+            &plan,
+            &[
+                (&advertisement, receipt),
+                (&member_advertisement, member_prepared.receipt()),
+            ],
+        )
+        .unwrap();
+    assert_eq!(started_play, play);
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut history =
+        BodyBiographyEvidence::born(body, membership, "owner-assignment".into()).unwrap();
+    let next = history.records.last().unwrap().sequence + 1;
+    history.append_wake(awake, started, next).unwrap();
+    let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
+    let mut active = owner
+        .commit_member_fragment_preparation(&mut prepared, &plan, &startup)
+        .unwrap();
+    let mut member_active = member
+        .commit_member_fragment_preparation(&mut member_prepared, &plan, &startup)
+        .unwrap();
+    assert_eq!(active.len(), 2);
+    assert_eq!(member_active.len(), 1);
+    assert!(owner
+        .commit_member_fragment_preparation(&mut prepared, &plan, &startup)
+        .is_err());
+    owner
+        .release_committed_member_fragments(&mut active)
+        .unwrap();
+    member
+        .release_committed_member_fragments(&mut member_active)
+        .unwrap();
+    assert!(active.is_empty());
+    assert!(member_active.is_empty());
+
+    let next_play = owner.prospective_body_play(&wake, &plan).unwrap();
+    assert_ne!(next_play, play);
+    let mut next = owner
+        .prepare_owner_fragments(&wake, &plan, &mut crate::ThreadTimer)
+        .unwrap();
+    assert_eq!(next.receipt().fragments.len(), 2);
+    assert_eq!(
+        next.receipt().global_play.play_sequence,
+        next_play.play_sequence + 2
+    );
+    owner
+        .release_member_fragment_preparation(&mut next)
+        .unwrap();
 }

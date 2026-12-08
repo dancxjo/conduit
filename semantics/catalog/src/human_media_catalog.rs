@@ -142,6 +142,21 @@ pub fn microphone_clip_source_semantic_contract() -> Kind {
     }
 }
 
+pub const MICROPHONE_STANDING_PCM_SOURCE_KIND: &str = "media/listen-microphone-pcm";
+
+/// An explicit request opens clocked PCM for one admitted live Play.
+pub fn microphone_standing_pcm_semantic_contract() -> Kind {
+    let mut contract = microphone_clip_source_semantic_contract();
+    contract.kind_id = kind_id(MICROPHONE_STANDING_PCM_SOURCE_KIND);
+    contract.kind_contract_revision = KindIdentity::from("conduit.media/listen-microphone-pcm@1");
+    contract.outputs[0].port_id = port_id("pcm");
+    contract.outputs[0].value_kind = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.limits.max_queue_bytes =
+        conduit_audio::MAXIMUM_PCM_FRAME_BYTES + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
+    contract
+}
+
 #[cfg(feature = "plot-catalog")]
 pub fn install_microphone_clip_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
@@ -149,20 +164,25 @@ pub fn install_microphone_clip_catalogs(
 ) -> Result<(), alloc::string::String> {
     use conduit_plot::{KindProjection, KindSignature};
 
-    startup.insert(KindSignature {
-        kind: MICROPHONE_CLIP_SOURCE_KIND.into(),
-        startup_parameters: vec![],
-    })?;
-    let contract = microphone_clip_source_semantic_contract();
-    profile
-        .insert(KindProjection {
-            kind_id: contract.kind_id,
-            kind_contract_revision: contract.kind_contract_revision,
-            inputs: contract.inputs,
-            outputs: contract.outputs,
-            configuration: vec![],
-        })
-        .map_err(|error| error.to_string())
+    for contract in [
+        microphone_clip_source_semantic_contract(),
+        microphone_standing_pcm_semantic_contract(),
+    ] {
+        startup.insert(KindSignature {
+            kind: contract.kind_id.as_str().into(),
+            startup_parameters: vec![],
+        })?;
+        profile
+            .insert(KindProjection {
+                kind_id: contract.kind_id,
+                kind_contract_revision: contract.kind_contract_revision,
+                inputs: contract.inputs,
+                outputs: contract.outputs,
+                configuration: vec![],
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "plot-catalog")]

@@ -4,6 +4,10 @@ pub(in crate::installed_std) trait ForeIngress {
         false
     }
 
+    fn invocation_cursor(&self) -> Option<u64> {
+        None
+    }
+
     fn admit(
         &mut self,
         targets: &[(RemoteEndpointId, CordId)],
@@ -16,6 +20,10 @@ pub(in crate::installed_std) trait ForeIngress {
 impl ForeIngress for InstalledScheduler {
     fn has_ready_work(&self) -> bool {
         InstalledScheduler::has_ready_work(self)
+    }
+
+    fn invocation_cursor(&self) -> Option<u64> {
+        Some(self.logical_invocations())
     }
 
     fn admit(

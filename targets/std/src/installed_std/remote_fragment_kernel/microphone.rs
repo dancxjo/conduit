@@ -9,6 +9,11 @@ impl InstalledRemoteFragment {
         microphone: Option<&mut crate::hosted_microphone::AlsaMicrophoneAdapter>,
         cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        if self.host_request_view(request)?.contract_id.as_str()
+            == conduit_std_offers::MICROPHONE_PCM_OPERATION
+        {
+            return self.begin_microphone_pcm(request, microphone, cancelled);
+        }
         let work = self.host_request_view(request)?;
         if work.contract_id.as_str() != conduit_std_offers::MICROPHONE_CLIP_OPERATION {
             return Ok(false);
@@ -16,7 +21,8 @@ impl InstalledRemoteFragment {
         let maximum_output_bytes = work.maximum_output_bytes;
         let placement = self
             .placements
-            .get(usize::from(request.node.0))
+            .as_deref()
+            .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("remote microphone request has no exact placement")?;
         let capture = microphone_host::execute(
             work.input,

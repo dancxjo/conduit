@@ -117,6 +117,7 @@ pub(crate) use measurement_plot_back::tests::plan as measurement_plan_fixture;
 mod math_host;
 mod microphone_clip_back;
 mod microphone_host;
+mod microphone_pcm_back;
 mod midi_input_back;
 mod midi_output_back;
 mod model_host;
@@ -189,8 +190,9 @@ mod robotics_backs;
 mod robotics_effect;
 mod sequence_normalization_back;
 mod simple_face_host;
+mod speech_endpoint_back;
 mod speech_recognition_adapter_back;
-mod speech_synthesis_back;
+pub(crate) mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
 mod state_select_back;
@@ -855,9 +857,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         .placements
         .iter()
         .map(|placement| {
-            if placement.implementation_id.as_str()
-                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-            {
+            if audio_play_back::supports(placement) {
                 audio_play_back::prepare_session(placement, playback).map(Some)
             } else {
                 Ok(None)
@@ -2847,12 +2847,17 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             ) {
                 let projected =
                     if contract.as_str() == conduit_std_offers::GENERATED_CHUNK_TO_TEXT_OPERATION {
-                        conduit_ai::project_encoded_generated_chunk_text(input)
+                        conduit_ai::project_encoded_generated_chunk_text(input).map(Some)
+                    } else if lowered_operation.target_kind.as_ref().is_some_and(|kind| {
+                        kind.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND
+                    }) {
+                        conduit_ai::project_generated_flow_text(input)
                     } else {
-                        conduit_ai::project_generated_text(input)
+                        conduit_ai::project_generated_text(input).map(Some)
                     };
                 let (disposition, output) = match projected {
-                    Ok(text) => {
+                    Ok(None) => (HostCallDisposition::Completed, None),
+                    Ok(Some(text)) => {
                         let value = scheduler
                             .store_host_value(&text)
                             .map_err(|error| format!("store bounded model text: {error:?}"))?;

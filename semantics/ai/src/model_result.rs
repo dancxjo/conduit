@@ -36,28 +36,36 @@ pub struct ModelDerivedResult {
 
 impl ModelDerivedResult {
     pub fn validate(&self, contract: &LlmSemanticContract) -> Result<(), ModelResultInvalidity> {
+        self.validate_bounds(contract.result_payload_kind.as_str(), contract.bounds)
+    }
+
+    pub fn validate_bounds(
+        &self,
+        payload_kind: &str,
+        bounds: crate::LlmWorkBounds,
+    ) -> Result<(), ModelResultInvalidity> {
         if self.implementation_identity.is_empty()
             || self.request_identity.is_empty()
             || self.run_identity.is_empty()
         {
             return Err(ModelResultInvalidity::MissingExactIdentity);
         }
-        if self.payload_kind != contract.result_payload_kind.as_str() {
+        if self.payload_kind != payload_kind {
             return Err(ModelResultInvalidity::UnsupportedPayloadKind);
         }
-        if self.accounting.input_bytes > contract.bounds.maximum_input_bytes() {
+        if self.accounting.input_bytes > bounds.maximum_input_bytes() {
             return Err(ModelResultInvalidity::InputBoundExceeded);
         }
-        if self.accounting.context_items > contract.bounds.maximum_context_items() {
+        if self.accounting.context_items > bounds.maximum_context_items() {
             return Err(ModelResultInvalidity::ContextBoundExceeded);
         }
-        if self.accounting.output_bytes > contract.bounds.maximum_output_bytes() {
+        if self.accounting.output_bytes > bounds.maximum_output_bytes() {
             return Err(ModelResultInvalidity::OutputBoundExceeded);
         }
-        if self.accounting.work_units > contract.bounds.maximum_work_units() {
+        if self.accounting.work_units > bounds.maximum_work_units() {
             return Err(ModelResultInvalidity::WorkBoundExceeded);
         }
-        if self.accounting.history_items > contract.bounds.maximum_history_items() {
+        if self.accounting.history_items > bounds.maximum_history_items() {
             return Err(ModelResultInvalidity::HistoryBoundExceeded);
         }
         if self.accounting.output_bytes != self.payload.len() as u64 {

@@ -71,7 +71,8 @@ pub use member_return_workspace::{
 };
 mod startup_control_workspace;
 pub use startup_control_workspace::{
-    StartupMemberControlWorkspace, STARTUP_MEMBER_CONTROL_FRAME_BYTES,
+    StartupMemberControlWorkspace, StartupMemberHostObservation,
+    STARTUP_MEMBER_CONTROL_FRAME_BYTES, STARTUP_MEMBER_HOST_OBSERVATION_BYTES,
     STARTUP_MEMBER_MAXIMUM_CHIME_RECEIPTS,
 };
 mod fore;

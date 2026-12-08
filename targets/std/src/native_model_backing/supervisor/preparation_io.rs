@@ -7,31 +7,45 @@ use std::{
     time::Instant,
 };
 
-pub(super) struct Deadline {
+pub(super) struct Deadline<'a> {
+    cancellation: Option<&'a dyn Fn() -> bool>,
+    cancelled: Cell<bool>,
     expires: Instant,
     timed_out: Cell<bool>,
 }
-impl Deadline {
+impl<'a> Deadline<'a> {
     pub(super) fn new(expires: Instant) -> Self {
         Self {
             expires,
+            cancellation: None,
+            cancelled: Cell::new(false),
             timed_out: Cell::new(false),
         }
     }
-    pub(super) fn io<'a, T>(&'a self, inner: &'a mut T) -> BoundedIo<'a, T> {
+    pub(super) fn with_cancellation(mut self, cancellation: &'a dyn Fn() -> bool) -> Self {
+        self.cancellation = Some(cancellation);
+        self
+    }
+    pub(super) fn io<'b, T>(&'b self, inner: &'b mut T) -> BoundedIo<'b, T> {
         BoundedIo {
             deadline: self,
             inner,
         }
     }
     pub(super) fn classify(&self, error: NativeBackingRefusal) -> NativeBackingRefusal {
-        if self.timed_out.get() {
+        if self.cancelled.get() {
+            NativeBackingRefusal::Cancelled
+        } else if self.timed_out.get() {
             NativeBackingRefusal::PreparationTimedOut
         } else {
             error
         }
     }
     fn remaining(&self) -> io::Result<std::time::Duration> {
+        if self.cancellation.is_some_and(|cancelled| cancelled()) {
+            self.cancelled.set(true);
+            return Err(io::Error::other("native request cancelled"));
+        }
         let remaining = self.expires.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             self.timed_out.set(true);
@@ -42,7 +56,10 @@ impl Deadline {
     }
     fn wait(&self, fd: i32, events: i16) -> io::Result<()> {
         loop {
-            let remaining = self.remaining()?;
+            let mut remaining = self.remaining()?;
+            if self.cancellation.is_some() {
+                remaining = remaining.min(std::time::Duration::from_millis(10));
+            }
             // Round upward: a sub-millisecond remainder is not a zero-time spin.
             let millis = remaining
                 .as_millis()
@@ -68,7 +85,7 @@ impl Deadline {
     }
 }
 pub(super) struct BoundedIo<'a, T> {
-    deadline: &'a Deadline,
+    deadline: &'a Deadline<'a>,
     inner: &'a mut T,
 }
 impl<T: Read + AsRawFd> Read for BoundedIo<'_, T> {

@@ -165,6 +165,17 @@ impl KernelResourceLedger {
         Ok(())
     }
 
+    pub(crate) fn preflight_remote_sign_retention(&self, required: u16) -> Result<(), String> {
+        if self
+            .image_bounds
+            .as_ref()
+            .is_some_and(|bounds| u32::from(required) > bounds.evidence_items)
+        {
+            return Err("remote Sign reservation exceeds selected IMAGE evidence capacity".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn preflight_image_workset<'a>(
         &self,
         fragments: impl IntoIterator<Item = &'a PlanFragment>,

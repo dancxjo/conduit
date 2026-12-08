@@ -48,6 +48,8 @@ impl InstalledBack {
             Self::RoboticsSource(operation) => operation.allocation_capacity(),
             Self::MusicSynth(_) => 0,
             Self::SpeechSynthesis(_) => 0,
+            Self::SpeechEndpoint(back) => back.allocation_capacity(),
+            Self::RecognitionText(back) => back.allocation_capacity(),
             Self::NativeSpeech(_) => {
                 core::mem::size_of::<conduit_speech::kernel::NativeSpeechBack>()
             }
@@ -62,7 +64,7 @@ impl InstalledBack {
                 operation.values.capacity() + operation.waits.capacity()
             }
             Self::TestPcmSource(_) => 0,
-            Self::MicrophoneClip(_) => 0,
+            Self::MicrophoneClip(_) | Self::MicrophonePcm(_) => 0,
             Self::PcmClipFrames(operation) => operation.allocation_capacity(),
             #[cfg(any(test, feature = "local-model-proof"))]
             Self::TestSpeechSink(_) => 0,

@@ -49,6 +49,9 @@ pub struct PlaybackMetrics {
     pub discontinuities: u32,
     pub underruns: u32,
     pub first_commit_micros: Option<u64>,
+    /// Longest interval between successful writes to the local playback pipe.
+    /// Measures host pipe timing and includes idle time between replies.
+    pub maximum_inter_commit_micros: Option<u64>,
     pub minimum_write_micros: Option<u64>,
     pub maximum_write_micros: Option<u64>,
     pub total_write_micros: u64,
@@ -79,6 +82,7 @@ impl PlaybackMetrics {
             discontinuities: 0,
             underruns: 0,
             first_commit_micros: None,
+            maximum_inter_commit_micros: None,
             minimum_write_micros: None,
             maximum_write_micros: None,
             total_write_micros: 0,
@@ -100,6 +104,7 @@ pub struct AlsaAplaySession {
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
     play_started: Option<Instant>,
+    last_commit: Option<Instant>,
 }
 
 impl AlsaAplaySession {
@@ -114,6 +119,7 @@ impl AlsaAplaySession {
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
             play_started: None,
+            last_commit: None,
         }
     }
 
@@ -161,19 +167,9 @@ impl AlsaAplaySession {
             .ok_or(PlaybackFailure::InvalidLifecycle)?
             .flush()
             .map_err(|_| PlaybackFailure::WriteFailed)?;
+        let committed = Instant::now();
         self.committed_pcm.update(payload);
-        let elapsed = micros(started.elapsed());
-        self.metrics.minimum_write_micros = Some(
-            self.metrics
-                .minimum_write_micros
-                .map_or(elapsed, |current| current.min(elapsed)),
-        );
-        self.metrics.maximum_write_micros = Some(
-            self.metrics
-                .maximum_write_micros
-                .map_or(elapsed, |current| current.max(elapsed)),
-        );
-        self.metrics.total_write_micros = self.metrics.total_write_micros.saturating_add(elapsed);
+        self.record_commit_timing(started, committed);
         self.metrics.blocks_committed = self.metrics.blocks_committed.saturating_add(1);
         self.metrics.frames_committed = self
             .metrics
@@ -185,13 +181,38 @@ impl AlsaAplaySession {
                 .saturating_add(u64::from(header.frame_count)),
         );
         if self.metrics.blocks_committed == 1 {
-            self.metrics.first_commit_micros =
-                self.play_started.map(|start| micros(start.elapsed()));
             self.lifecycle = PlaybackLifecycle::FirstFrameCommitted;
         } else {
             self.lifecycle = PlaybackLifecycle::Active;
         }
         Ok(())
+    }
+
+    fn record_commit_timing(&mut self, started: Instant, committed: Instant) {
+        if let Some(previous) = self.last_commit.replace(committed) {
+            let gap = micros(committed.duration_since(previous));
+            self.metrics.maximum_inter_commit_micros = Some(
+                self.metrics
+                    .maximum_inter_commit_micros
+                    .map_or(gap, |maximum| maximum.max(gap)),
+            );
+        } else {
+            self.metrics.first_commit_micros = self
+                .play_started
+                .map(|start| micros(committed.duration_since(start)));
+        }
+        let elapsed = micros(committed.duration_since(started));
+        self.metrics.minimum_write_micros = Some(
+            self.metrics
+                .minimum_write_micros
+                .map_or(elapsed, |current| current.min(elapsed)),
+        );
+        self.metrics.maximum_write_micros = Some(
+            self.metrics
+                .maximum_write_micros
+                .map_or(elapsed, |current| current.max(elapsed)),
+        );
+        self.metrics.total_write_micros = self.metrics.total_write_micros.saturating_add(elapsed);
     }
 
     pub fn drain(&mut self) -> Result<(), PlaybackFailure> {
@@ -379,6 +400,25 @@ mod tests {
         .unwrap()
         .encode_frame(&[0; PERIOD_FRAMES as usize * super::super::CHANNELS as usize * 2])
         .unwrap()
+    }
+
+    #[test]
+    fn pipe_commit_spacing_tracks_successive_writes_separately() {
+        use std::time::Duration;
+
+        let mut session = AlsaAplaySession::resolved(selection());
+        let origin = Instant::now();
+        let at = |us| origin + Duration::from_micros(us);
+        session.play_started = Some(origin);
+        session.record_commit_timing(at(38), at(40));
+        assert_eq!(session.metrics().first_commit_micros, Some(40));
+        assert_eq!(session.metrics().maximum_inter_commit_micros, None);
+        session.record_commit_timing(at(46), at(50));
+        session.record_commit_timing(at(53), at(55));
+        assert_eq!(session.metrics().maximum_inter_commit_micros, Some(10));
+        assert_eq!(session.metrics().minimum_write_micros, Some(2));
+        assert_eq!(session.metrics().maximum_write_micros, Some(4));
+        assert_eq!(session.metrics().total_write_micros, 8);
     }
 
     #[test]

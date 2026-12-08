@@ -99,7 +99,10 @@ pub use generated::{
     VectorSearchExecutionProofClass, VectorSearchOfferInvalidity, VectorSearchProofClass,
     WeightedSamples, WiredHouseContextItem,
 };
-pub use generation_context::{decode_generation_context, encode_generation_context};
+pub use generation_context::{
+    GenerationContextView, decode_generation_context, encode_generation_context,
+    view_generation_context,
+};
 
 mod bases;
 pub use bases::*;
@@ -126,6 +129,8 @@ mod llm_contract;
 pub use llm_contract::*;
 mod streaming_generation;
 pub use streaming_generation::*;
+mod generated_reply_event;
+pub use generated_reply_event::*;
 mod local_model;
 pub use local_model::*;
 mod cross_host_lifecycle;
@@ -231,7 +236,7 @@ pub use model_work_contract::*;
 
 pub mod integer_categorical;
 pub mod model_resource;
-pub use model_resource::{AdmittedModelResource, ModelResourceRefusal, MODEL_READ_AUTHORITY};
+pub use model_resource::{AdmittedModelResource, MODEL_READ_AUTHORITY, ModelResourceRefusal};
 #[cfg(feature = "kernel-step")]
 pub mod integer_categorical_step;
 

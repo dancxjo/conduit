@@ -39,6 +39,7 @@ impl FakePlaybackSession {
                 discontinuities: 0,
                 underruns: 0,
                 first_commit_micros: None,
+                maximum_inter_commit_micros: None,
                 minimum_write_micros: None,
                 maximum_write_micros: None,
                 total_write_micros: 0,

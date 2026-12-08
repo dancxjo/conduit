@@ -7,6 +7,29 @@ use conduit_plan_lowering::lowering::{
 };
 
 impl StdHost {
+    fn has_image_ryan_provider(&self) -> bool {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.ryan_body_voice
+                .as_ref()
+                .is_some_and(|voice| voice.uses_image_backing(&self.kernel_resources))
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            false
+        }
+    }
+
     /// Reserve both allocation phases against the original IMAGE before
     /// creating an owned runtime. Member collection and transport leases are
     /// separate and must remain in scope before publishing any Prepared receipt.
@@ -14,7 +37,61 @@ impl StdHost {
         &mut self,
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_funded_remote_fragment_inner(scope, RemoteSignRetention::default(), false)
+    }
+
+    #[cfg(all(
+        test,
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    pub(crate) fn prepare_funded_ryan_fixture(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+        retention: RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_funded_remote_fragment_inner(scope, retention, true)
+    }
+
+    fn prepare_funded_remote_fragment_inner(
+        &mut self,
+        scope: PreparedBodyFragment<'_>,
+        retention: RemoteSignRetention,
+        allow_ryan_fixture: bool,
+    ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
+        let has_ryan = fragment.placements.iter().any(|placement| {
+            matches!(
+                placement.implementation_id.as_str(),
+                conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                    | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+            )
+        });
+        if has_ryan && !allow_ryan_fixture && !self.has_image_ryan_provider() {
+            return Err("selected IMAGE does not fund the Ryan provider session".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote audio playback session".into());
+        }
+        let mut microphones = fragment.placements.iter().filter(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+        });
+        let microphone = microphones.next();
+        if microphones.next().is_some() {
+            return Err("selected IMAGE requires one standing PCM placement per microphone".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote Whisper window provider".into());
+        }
         if fragment.connections.iter().any(|cord| {
             cord.admitted_lines.iter().any(|line| {
                 line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted
@@ -32,7 +109,11 @@ impl StdHost {
         )?;
         let lowered = lower_prepared_body_fragment(scope, lowering_bytes)
             .map_err(|e| format!("funded remote lowering: {e:?}"))?;
-        let retention = RemoteSignRetention::default();
+        if has_ryan {
+            self.kernel_resources.preflight_remote_sign_retention(
+                InstalledRemoteFragment::prepared_remote_sign_items(fragment, &lowered, retention)?,
+            )?;
+        }
         let runtime_bytes =
             InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
         let reservation_bytes = self
@@ -59,11 +140,61 @@ impl StdHost {
         )?;
         let prepared = (|| {
             let play = self.issue_kernel_play(fragment)?;
-            let runtime = InstalledRemoteFragment::prepare_lowered(
+            let mut runtime = InstalledRemoteFragment::prepare_lowered(
                 fragment,
                 lowered,
                 play.identity().play_sequence,
                 retention,
+            )?;
+            if let Some(placement) = microphone {
+                let adapter = self
+                    .microphone
+                    .as_ref()
+                    .ok_or("selected IMAGE has no microphone provider")?;
+                if adapter.implementation_id()
+                    != conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+                    || placement
+                        .resources
+                        .as_slice()
+                        .first()
+                        .map(|resource| &resource.pool_id)
+                        != Some(&adapter.resource_pool_id())
+                {
+                    return Err(
+                        "standing PCM placement differs from the selected microphone".into(),
+                    );
+                }
+                let prepared = adapter
+                    .reserve_standing_pcm(
+                        conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES,
+                        &self.kernel_resources,
+                    )
+                    .map_err(|error| error.to_string())?;
+                runtime.retain_prepared_microphone(prepared);
+            }
+            runtime.prepare_pcm_conversion(fragment);
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                Some(&self.kernel_resources),
+            )?;
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            if has_ryan {
+                runtime.prepare_ryan_sessions_with(
+                    fragment,
+                    self.ryan_body_voice.as_ref(),
+                    Some(&self.kernel_resources),
+                )?;
+            }
+            runtime.prepare_funded_background_generation(
+                self.local_model.as_deref_mut(),
+                &self.kernel_resources,
+                &runtime_lease,
             )?;
             Ok((play.identity, runtime))
         })();

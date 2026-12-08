@@ -40,33 +40,59 @@ pub fn recognized_turn_commit_offer() -> CapabilityOffer {
 }
 
 pub fn generated_speech_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(
+        conduit_tongues::speech_commit_semantic_contract(),
+        "std-generated-speech-commit-v2",
+        conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
+    )
+}
+
+pub fn generated_reply_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(
+        conduit_tongues::speech_reply_commit_semantic_contract(),
+        "std-generated-reply-commit-v1",
+        conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
+    )
+}
+
+pub fn generated_reply_events_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(
+        conduit_tongues::speech_commit_reply_events_contract(),
+        "std-generated-reply-events-commit-v1",
+        conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
+    )
+}
+
+fn speech_commit_offer(
+    kind: conduit_core::Kind,
+    capability: &str,
+    maximum_input_bytes: u32,
+) -> CapabilityOffer {
+    let target_kind = kind.outputs[0].value_kind.clone();
+    let maximum_output_bytes =
+        if kind.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+            conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32
+        } else {
+            conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES
+        };
     let operation = |id, input| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
-        target_kind: Some(kind_id(conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND)),
+        target_kind: Some(target_kind.clone()),
         maximum_in_flight: 1,
         maximum_input_bytes: input,
-        maximum_output_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES,
+        maximum_output_bytes,
     };
     let mut offer = BackOfferBuilder::new(
-        conduit_tongues::speech_commit_semantic_contract(),
+        kind,
         Back {
-            capability_id: CapabilityId::from("std-generated-speech-commit-v2"),
+            capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(GENERATED_SPEECH_COMMIT_PROFILE),
             implementation_id: ImplementationId::from(GENERATED_SPEECH_COMMIT_IMPLEMENTATION),
             artifact_id: ArtifactId::from(GENERATED_SPEECH_COMMIT_ARTIFACT),
             host_calls: vec![
-                operation(
-                    GENERATED_SPEECH_PUSH_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
-                operation(
-                    GENERATED_SPEECH_DRAIN_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
-                operation(
-                    GENERATED_SPEECH_CLOSE_OPERATION,
-                    conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
-                ),
+                operation(GENERATED_SPEECH_PUSH_OPERATION, maximum_input_bytes),
+                operation(GENERATED_SPEECH_DRAIN_OPERATION, maximum_input_bytes),
+                operation(GENERATED_SPEECH_CLOSE_OPERATION, maximum_input_bytes),
             ],
             resource_requirements: Vec::new(),
             authority_requirements: Vec::new(),

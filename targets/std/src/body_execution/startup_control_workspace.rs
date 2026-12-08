@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 
 // Same finite joined frame limit as the existing product rendezvous protocol.
 pub const STARTUP_MEMBER_CONTROL_FRAME_BYTES: usize = 512 * 1024;
+/// One initial observation can carry the exact standard Host inventory.
+pub const STARTUP_MEMBER_HOST_OBSERVATION_BYTES: usize = 2 * 1024 * 1024;
 pub const STARTUP_MEMBER_MAXIMUM_CHIME_RECEIPTS: usize =
     crate::installed_std::MAXIMUM_INSTALLED_NODES;
 
@@ -19,7 +21,42 @@ pub struct StartupMemberControlWorkspace {
     _memory: Option<ImageMemoryLease>,
 }
 
+/// Temporary initial Host observation backing, dropped before startup authentication.
+pub struct StartupMemberHostObservation {
+    bytes: Vec<u8>,
+    _memory: Option<ImageMemoryLease>,
+}
+
+impl StartupMemberHostObservation {
+    pub fn buffer(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
 impl StdHost {
+    pub fn prepare_startup_member_host_observation(
+        &self,
+    ) -> Result<StartupMemberHostObservation, String> {
+        self.kernel_resources.require_owner_identity_preparation()?;
+        let bytes = STARTUP_MEMBER_HOST_OBSERVATION_BYTES
+            .checked_add(ImageMemoryLease::owned_backing_bytes())
+            .ok_or("startup Host observation backing overflow")?;
+        let memory = if self.kernel_resources.has_image_bounds() {
+            Some(self.kernel_resources.fund_tick_preparation(bytes)?)
+        } else {
+            None
+        };
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(STARTUP_MEMBER_HOST_OBSERVATION_BYTES)
+            .map_err(|_| "startup Host observation allocation failed")?;
+        buffer.resize(STARTUP_MEMBER_HOST_OBSERVATION_BYTES, 0);
+        Ok(StartupMemberHostObservation {
+            bytes: buffer,
+            _memory: memory,
+        })
+    }
+
     /// The existing owner retains this workspace through terminal or unknown
     /// outcomes. No arbitrary byte grant, counter replacement or growth API.
     pub fn prepare_startup_member_control_workspace(

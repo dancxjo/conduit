@@ -364,3 +364,25 @@ type EpisodeRetrievalCapture = {
     wake_id: Text <= 256B not in [""]
     wake_sequence: U64
 }
+
+# Separate durable history candidate. Selected prompt recall keeps its own bound.
+type EpisodeHistoryRecordsV1 = sequence EpisodeMemory <= 8
+type EpisodeHistoryCheckpointV1 = {
+    completed: U64
+    memories: EpisodeHistoryRecordsV1
+    owner: EpisodeMemoryOwner
+    where (.completed == 0) == (.owner is unbound)
+}
+
+# Bounded capture for the longer history Current with unchanged request budgets.
+type EpisodeHistoryRetrievalCapture = {
+    body_id: Text <= 256B not in [""]
+    clock_class: EpisodeRetrievalClockClass
+    context_policy: Bytes <= 4096B
+    display_name: Text <= 128B not in [""]
+    experience: Bytes <= 131072B
+    intent: Bytes <= 4096B
+    memory: Bytes <= 16384B
+    wake_id: Text <= 256B not in [""]
+    wake_sequence: U64
+}

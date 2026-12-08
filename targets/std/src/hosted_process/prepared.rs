@@ -4,6 +4,8 @@ pub(crate) struct PreparedProcess {
     pub(super) command: Command,
     pub(super) diagnostic: Option<String>,
     reserved_backing_bytes: usize,
+    #[cfg(test)]
+    spawn_backing_bytes: usize,
     pub(super) out: CapturedOutput,
     pub(super) err: CapturedOutput,
     pub(super) maximum_input_bytes: usize,
@@ -55,6 +57,14 @@ impl PreparedProcess {
         request: &ProcessRequest<'_>,
         maximum_input_bytes: usize,
     ) -> Result<Self, ProcessError> {
+        Self::prepare_funded_with_output_bound(request, maximum_input_bytes, 131_116)
+    }
+
+    pub(crate) fn prepare_funded_with_output_bound(
+        request: &ProcessRequest<'_>,
+        maximum_input_bytes: usize,
+        maximum_stdout_bytes: usize,
+    ) -> Result<Self, ProcessError> {
         if !cfg!(conduit_prepared_process_layout) {
             return Err(ProcessError::Unsupported(env!(
                 "CONDUIT_PREPARED_PROCESS_LAYOUT"
@@ -92,7 +102,12 @@ impl PreparedProcess {
             request.maximum_stderr_bytes,
         )
         .map_err(ProcessError::Unsupported)?;
-        let mut prepared = Self::prepare(request, maximum_input_bytes)?;
+        let mut prepared =
+            Self::prepare_with_output_bound(request, maximum_input_bytes, maximum_stdout_bytes)?;
+        #[cfg(test)]
+        {
+            prepared.spawn_backing_bytes = layout.spawn_bytes;
+        }
         prepared.reserved_backing_bytes = layout
             .retained_bytes
             .checked_add(layout.spawn_bytes)
@@ -100,6 +115,29 @@ impl PreparedProcess {
         prepared.diagnostic = Some(String::with_capacity(super::layout::DIAGNOSTIC_BYTES));
         Ok(prepared)
     }
+    pub(crate) fn recycle_diagnostic(&mut self, terminal: ProcessTerminal) {
+        if let (Some(backing), ProcessTerminal::ProviderLost(mut diagnostic)) =
+            (&mut self.diagnostic, terminal)
+        {
+            diagnostic.clear();
+            *backing = diagnostic;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawn_backing_bytes(&self) -> usize {
+        self.spawn_backing_bytes
+    }
+
+    pub(crate) fn stdout(&self) -> &CapturedOutput {
+        &self.out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
     pub(crate) fn reserved_backing_bytes(&self) -> usize {
         self.reserved_backing_bytes
     }
@@ -110,7 +148,7 @@ impl PreparedProcess {
     ) -> Result<Self, ProcessError> {
         Self::prepare_with_output_bound(request, maximum_input_bytes, 131_116)
     }
-    pub(super) fn prepare_with_output_bound(
+    pub(crate) fn prepare_with_output_bound(
         request: &ProcessRequest<'_>,
         maximum_input_bytes: usize,
         maximum_stdout_bytes: usize,
@@ -137,6 +175,8 @@ impl PreparedProcess {
             command,
             diagnostic: None,
             reserved_backing_bytes: 0,
+            #[cfg(test)]
+            spawn_backing_bytes: 0,
             out: CapturedOutput {
                 retained: Vec::with_capacity(request.maximum_stdout_bytes),
                 observed_bytes: 0,

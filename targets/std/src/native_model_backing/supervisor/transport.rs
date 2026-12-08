@@ -1,6 +1,7 @@
 //! Fixed single-request framing; no scheduling or native-session authority.
+use super::super::tensor_wire::{read_part, write_part};
 use super::NativeBackingRefusal;
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -52,24 +53,10 @@ impl Exchange {
             Phase::Pending => {}
             _ => return Err(NativeBackingRefusal::Protocol),
         }
-        if self.sent < self.request.len() {
-            match input.write(&self.request[self.sent..]) {
-                Ok(0) => return Err(NativeBackingRefusal::Io),
-                Ok(n) => self.sent += n,
-                Err(error) if pending(&error) => return Ok(false),
-                Err(_) => return Err(NativeBackingRefusal::Io),
-            }
-            if self.sent < self.request.len() {
-                return Ok(false);
-            }
+        if self.sent < self.request.len() && !write_part(input, &self.request, &mut self.sent)? {
+            return Ok(false);
         }
-        match output.read(&mut self.reply[self.received..]) {
-            Ok(0) => return Err(NativeBackingRefusal::ProviderLost),
-            Ok(n) => self.received += n,
-            Err(error) if pending(&error) => return Ok(false),
-            Err(_) => return Err(NativeBackingRefusal::Io),
-        }
-        if self.received < self.reply.len() {
+        if !read_part(output, &mut self.reply, &mut self.received)? {
             return Ok(false);
         }
         if self.reply[..4] != self.request[1..5] {
@@ -88,11 +75,8 @@ impl Exchange {
         if self.phase != Phase::Ready {
             return Ok(None);
         }
-        match input.write(b"C") {
-            Ok(1) => {}
-            Ok(_) => return Err(NativeBackingRefusal::Io),
-            Err(error) if pending(&error) => return Ok(None),
-            Err(_) => return Err(NativeBackingRefusal::Io),
+        if !write_part(input, b"C", &mut 0)? {
+            return Ok(None);
         }
         let value = f32::from_bits(u32::from_le_bytes(self.reply[4..].try_into().unwrap()));
         self.phase = Phase::Idle;
@@ -104,12 +88,6 @@ impl Exchange {
         self.reply.fill(0);
         self.request.fill(0);
     }
-}
-fn pending(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-    )
 }
 #[cfg(test)]
 #[path = "transport_tests.rs"]

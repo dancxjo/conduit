@@ -12,6 +12,17 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    #[cfg(target_os = "linux")]
+    pub(crate) microphone: Option<super::microphone::InitialMicrophone>,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    pub(crate) ryan: Option<super::ryan::InitialRyan>,
+    #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+    pub(crate) ollama: Option<super::ollama::InitialOllama>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -34,6 +45,60 @@ impl InitialBases<'_> {
         ]
         .into_iter()
         .flatten()
+        .chain(self.ryan_entry())
+        .chain(self.microphone_entry())
+        .chain(self.ollama_entry())
+    }
+
+    fn ollama_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+        {
+            self.ollama.as_ref().map(|ollama| &ollama.entry)
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-model-backing")))]
+        {
+            None
+        }
+    }
+
+    fn microphone_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(target_os = "linux")]
+        {
+            self.microphone.as_ref().map(|microphone| &microphone.entry)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn has_microphone(&self) -> bool {
+        self.microphone_entry().is_some()
+    }
+
+    fn ryan_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.ryan.as_ref().map(|ryan| &ryan.entry)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn has_ryan(&self) -> bool {
+        self.ryan_entry().is_some()
     }
 
     pub(super) fn has_body_residence(&self) -> bool {
@@ -289,6 +354,23 @@ impl InitialBases<'_> {
         #[cfg(target_os = "linux")]
         if let Some(owner) = self.body_residence.take() {
             _host.body_residence = Some(owner);
+        }
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        if let Some(ryan) = self.ryan.take() {
+            _host.ryan_body_voice = Some(ryan.provider);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(microphone) = self.microphone.take() {
+            _host.microphone = Some(microphone.adapter);
+        }
+        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+        if let Some(ollama) = self.ollama.take() {
+            _host.local_model = Some(Box::new(ollama.adapter));
         }
         _host.selected_creche = self.creche.take();
         if let Some(compiler) = self.compiler.take() {

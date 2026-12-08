@@ -105,14 +105,10 @@ pub(super) fn selected_profile(
         .iter()
         .find(|p| p.placement_id == fore.placement_id)
         .ok_or_else(invalid)?;
-    if placement.realization_properties.is_empty() {
-        return Ok(QuantityValueProfile::Decimal);
-    }
-    let kind = QuantityWireContract::property_kind();
     let Some(property) = placement
         .realization_properties
         .iter()
-        .find(|p| p.profile() == &kind)
+        .find(|p| p.profile().as_str() == QuantityWireContract::PROPERTY_KIND)
     else {
         return Ok(QuantityValueProfile::Decimal);
     };

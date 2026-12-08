@@ -34,16 +34,22 @@ enum PreparedFilterOutput {
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<PureExpressionHost>>, String> {
+    let uses_expression = |placement: &PlannedGear| {
+        matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::PURE_EXPRESSION_STD_IMPLEMENTATION
+                | conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
+                | conduit_std_offers::PURE_FILTER_STD_IMPLEMENTATION
+        )
+    };
+    if !fragment.placements.iter().any(uses_expression) {
+        return Ok(Vec::new());
+    }
     fragment
         .placements
         .iter()
         .map(|placement| {
-            if matches!(
-                placement.implementation_id.as_str(),
-                conduit_std_offers::PURE_EXPRESSION_STD_IMPLEMENTATION
-                    | conduit_std_offers::PURE_SCALAR_TAPE_STD_IMPLEMENTATION
-                    | conduit_std_offers::PURE_FILTER_STD_IMPLEMENTATION
-            ) {
+            if uses_expression(placement) {
                 PureExpressionHost::from_placement(placement).map(Some)
             } else {
                 Ok(None)

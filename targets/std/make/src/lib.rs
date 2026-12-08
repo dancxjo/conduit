@@ -10,7 +10,7 @@ mod builder;
 mod cpu_initialization;
 mod creche_initialization;
 mod source_check_initialization;
-pub use cpu_initialization::{CheckedCpuInitialization, CPU_BASE_KIND, CPU_IMPLEMENTATION};
+pub use cpu_initialization::{CPU_BASE_KIND, CPU_IMPLEMENTATION, CheckedCpuInitialization};
 pub use creche_initialization::CRECHE_ENCOUNTER_BASE_KIND;
 pub use source_check_initialization::CheckedSourceCheckInitialization;
 mod directory_initialization;
@@ -18,24 +18,24 @@ mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
 mod microphone_initialization;
+pub mod ollama_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
+pub mod ryan_initialization;
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
 #[cfg(target_os = "linux")]
 pub use linux_builder::*;
 pub use microphone_initialization::{
-    alsa_microphone_initialization_contract, ALSA_MICROPHONE_BASE_KIND,
+    ALSA_MICROPHONE_BASE_KIND, alsa_microphone_initialization_contract,
 };
 
 pub struct HostedMakePackage;
-
 pub const HOSTED_TARGET_ID: &str = "std/x86_64/computer";
 pub const HOSTED_WINDOWS_X86_64_TARGET_ID: &str = "std/x86_64/windows-computer";
 pub const HOSTED_MACOS_AARCH64_TARGET_ID: &str = "std/aarch64/macos-computer";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostedPlatformSupport {
     Supported,
@@ -61,8 +61,7 @@ pub const HOSTED_PLATFORM_VARIANTS: [HostedPlatformVariant; 4] = [
         os: "linux",
         architecture: "aarch64",
         support: HostedPlatformSupport::Planned,
-        reason:
-            "cross-built artifacts exist, but the hosted package has no reviewed launch adapter",
+        reason: "cross-built artifacts exist, but the hosted package has no reviewed launch adapter",
     },
     HostedPlatformVariant {
         os: "windows",
@@ -98,6 +97,11 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::whisper_clip_speech_offer(),
+            conduit_std_offers::speech_endpoint_offer(),
+            conduit_std_offers::model_result_flow_to_text_std_offer(),
+            conduit_std_offers::whisper_committed_clips_offer(),
+            conduit_std_offers::addressed_turn_to_text_std_offer(),
+            conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),
             conduit_std_offers::ambient_home_source_offer()
                 .expect("shipped Ambient Home observation descriptor"),
             conduit_std_offers::resident_ambient_home_face_offer()
@@ -169,6 +173,9 @@ fn package_catalog() -> PackageCatalogContribution {
                     conduit_std_offers::AMBIENT_HOME_SOURCE_BASE.into(),
                 ));
             }
+            if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
+                prerequisites.push(PrerequisiteNode::Base("speech/recognizer".into()));
+            }
             prerequisites.sort();
             prerequisites.dedup();
             let mut targets = if matches!(
@@ -192,6 +199,9 @@ fn package_catalog() -> PackageCatalogContribution {
             } else {
                 vec!["std/*/*".into()]
             };
+            if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
+                targets = recognition_initialization::offer().target_patterns;
+            }
             if matches!(
                 implementation.as_str(),
                 conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
@@ -223,8 +233,12 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
+    implementations.extend(ryan_initialization::operation_metadata());
+    implementations.extend(microphone_initialization::operation_metadata());
+    implementations.extend([ollama_initialization::operation_metadata()]);
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
+            ollama_initialization::catalog_entry(),
             (
                 CPU_IMPLEMENTATION.into(),
                 cpu_initialization::cpu_initialization_contract(),
@@ -281,6 +295,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::IMPLEMENTATION.into(),
                 regional_initialization::contract(),
             ),
+            ryan_initialization::catalog_entry(),
             (
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
                 recognition_initialization::whisper_initialization_contract(),
@@ -403,7 +418,9 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                ryan_initialization::offer(),
                 microphone_initialization::offer(),
+                ollama_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
                 offer("serial/text", "hosted/serial@1", "base-serial"),
@@ -469,7 +486,7 @@ mod tests {
     #[test]
     fn checked_desktop_profiles_select_bounded_ambient_home() {
         use conduit_host_make::{
-            check_host_configuration, parse_host_configuration_conduit, MakeCatalog, MakePackageSet,
+            MakeCatalog, MakePackageSet, check_host_configuration, parse_host_configuration_conduit,
         };
 
         let packages = MakePackageSet::compose(&[&HostedMakePackage]).unwrap();

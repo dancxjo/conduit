@@ -50,7 +50,7 @@ pub(super) fn validate_memory<'a>(
         }
     }
     let memories = field(memory, "memories")?;
-    let mut records = [None; 4];
+    let mut records = SnapshotRecords::default();
     let mut count = 0;
     let mut previous = 0;
     for (index, slot) in records.iter_mut().enumerate() {
@@ -69,7 +69,7 @@ pub(super) fn validate_memory<'a>(
         count += 1;
     }
     if memories
-        .collection_index(4)
+        .collection_index(records.len() as u16)
         .map_err(|_| R::Malformed)?
         .is_some()
     {

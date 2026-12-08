@@ -16,11 +16,17 @@ struct Pending {
     maximum_output_bytes: u32,
     input_bytes: usize,
 }
+#[derive(Default)]
+pub(super) struct PendingGeneration {
+    pending: Option<Pending>,
+}
+
 pub(super) struct InstalledLocalModelHost<'a> {
     adapter: Option<&'a mut (dyn HostedLocalModelAdapter + 'static)>,
-    pending: Option<Pending>,
+    generation: PendingGeneration,
     play: String,
 }
+
 impl<'a> InstalledLocalModelHost<'a> {
     pub(super) fn prepare(
         mut adapter: Option<&'a mut (dyn HostedLocalModelAdapter + 'static)>,
@@ -32,15 +38,73 @@ impl<'a> InstalledLocalModelHost<'a> {
         }
         Ok(Self {
             adapter,
-            pending: None,
+            generation: PendingGeneration::default(),
             play: play.into(),
         })
     }
+
+    pub(super) fn is_pending(&self) -> bool {
+        self.generation.is_pending()
+    }
+
+    pub(super) fn execute(
+        &mut self,
+        request: HostCallRequest,
+        maximum_output_bytes: u32,
+        placement: &PlannedGear,
+        input: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<Option<ModelHostCompletion>, String> {
+        self.generation.execute(
+            self.adapter.as_deref_mut(),
+            &self.play,
+            request,
+            maximum_output_bytes,
+            placement,
+            input,
+            output,
+        )
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        scheduler: &mut InstalledScheduler,
+        placements: &[PlannedGear],
+        output: &mut Vec<u8>,
+        stopped: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        self.generation
+            .poll(
+                self.adapter.as_deref_mut(),
+                &self.play,
+                scheduler,
+                placements,
+                output,
+                stopped,
+            )
+            .map(|_| ())
+    }
+
+    pub(super) fn cancel(&mut self, cancelled: HostCallCancellation) {
+        if self.generation.matches(cancelled) {
+            self.cancel_all();
+        }
+    }
+
+    pub(super) fn cancel_all(&mut self) {
+        self.generation.cancel_all(self.adapter.as_deref_mut());
+    }
+}
+
+impl PendingGeneration {
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
+
     pub(super) fn execute(
         &mut self,
+        adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
+        play: &str,
         request: HostCallRequest,
         maximum_output_bytes: u32,
         placement: &PlannedGear,
@@ -56,25 +120,20 @@ impl<'a> InstalledLocalModelHost<'a> {
                 conduit_ai::LOCAL_MODEL_OPERATION,
                 placement,
                 input,
-                (&self.play, request.request),
-                self.adapter.as_deref_mut(),
+                (play, request.request),
+                adapter,
                 output,
             )
             .map(Some);
         }
         super::local_model_back::validate(placement)?;
-        let Some(adapter) = self.adapter.as_deref_mut() else {
+        let Some(adapter) = adapter else {
             return Ok(Some(ModelHostCompletion::Refused));
         };
         if !adapter
             .offer()
-            .capability_offers()
+            .offers_artifact(placement.kind_id.as_str(), placement.artifact_id.as_str())
             .map_err(|e| format!("generation offer: {e:?}"))?
-            .iter()
-            .any(|offer| {
-                offer.kind_id == placement.kind_id
-                    && offer.implementation.artifact_id == placement.artifact_id
-            })
         {
             return Ok(Some(ModelHostCompletion::Refused));
         }
@@ -82,7 +141,7 @@ impl<'a> InstalledLocalModelHost<'a> {
             Some(terminal) => model_host::finish_terminal(
                 terminal,
                 placement,
-                (&self.play, request.request),
+                (play, request.request),
                 input.len(),
                 output,
             )
@@ -100,28 +159,26 @@ impl<'a> InstalledLocalModelHost<'a> {
     }
     pub(super) fn poll(
         &mut self,
+        adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
+        play: &str,
         scheduler: &mut InstalledScheduler,
         placements: &[PlannedGear],
         output: &mut Vec<u8>,
         stopped: impl Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let Some(pending) = self.pending else {
-            return Ok(());
+            return Ok(false);
         };
         if stopped() {
-            return Ok(());
+            return Ok(false);
         }
         output.clear();
-        let Some(terminal) = self
-            .adapter
-            .as_deref_mut()
-            .and_then(|a| a.poll_generation(output))
-        else {
-            return Ok(());
+        let Some(terminal) = adapter.and_then(|adapter| adapter.poll_generation(output)) else {
+            return Ok(false);
         };
         if stopped() {
             output.clear();
-            return Ok(());
+            return Ok(false);
         }
         let placement = placements
             .get(usize::from(pending.request.node.0))
@@ -129,7 +186,7 @@ impl<'a> InstalledLocalModelHost<'a> {
         let completion = model_host::finish_terminal(
             terminal,
             placement,
-            (&self.play, pending.request.request),
+            (play, pending.request.request),
             pending.input_bytes,
             output,
         )?;
@@ -159,23 +216,28 @@ impl<'a> InstalledLocalModelHost<'a> {
             )
             .map_err(|e| format!("complete pending generation: {e:?}"))?;
         self.pending = None;
-        Ok(())
+        Ok(true)
     }
-    pub(super) fn cancel(&mut self, cancelled: HostCallCancellation) {
-        if self.pending.is_some_and(|pending| {
-            pending.request.node == cancelled.node && pending.request.request == cancelled.request
-        }) {
-            self.cancel_all();
-        }
+    pub(super) fn matches(&self, cancelled: HostCallCancellation) -> bool {
+        self.pending.is_some_and(|pending| {
+            pending.request.node == cancelled.node
+                && pending.request.call == cancelled.call
+                && pending.request.request == cancelled.request
+        })
     }
-    pub(super) fn cancel_all(&mut self) {
+
+    pub(super) fn cancel_all(
+        &mut self,
+        adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
+    ) {
         if self.pending.take().is_some() {
-            if let Some(adapter) = self.adapter.as_deref_mut() {
+            if let Some(adapter) = adapter {
                 adapter.cancel_generation();
             }
         }
     }
 }
+
 impl Drop for InstalledLocalModelHost<'_> {
     fn drop(&mut self) {
         self.cancel_all();

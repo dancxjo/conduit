@@ -22,6 +22,16 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+pub(super) static HISTORY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::EPISODE_HISTORY_RETRIEVAL_PRODUCER_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+fn uses_history(gear: &PlannedGear) -> bool {
+    gear.kind_id.as_str() == conduit_chat::EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND
+}
+
 pub(super) struct EpisodeRetrievalProducerBack {
     producer: Box<PreparedEpisodeRetrievalProducer>,
     staged: bool,
@@ -208,7 +218,11 @@ fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     identity.configuration.clear();
     super::episode_loop_back::exact_pure_gear(
         &identity,
-        &conduit_std_offers::episode_retrieval_producer_offer(),
+        &if uses_history(gear) {
+            conduit_std_offers::episode_history_retrieval_producer_offer()
+        } else {
+            conduit_std_offers::episode_retrieval_producer_offer()
+        },
     )?;
     configuration(gear)?;
     Ok(BackBudget {
@@ -226,7 +240,11 @@ fn prepare(
     budget(gear)?;
     Ok(InstalledBack::EpisodeRetrievalProducer(
         EpisodeRetrievalProducerBack {
-            producer: Box::new(PreparedEpisodeRetrievalProducer::prepare()),
+            producer: Box::new(if uses_history(gear) {
+                PreparedEpisodeRetrievalProducer::prepare_history()
+            } else {
+                PreparedEpisodeRetrievalProducer::prepare()
+            }),
             staged: false,
             current: configuration(gear)?,
             candidate: Vec::with_capacity(4096),

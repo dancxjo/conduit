@@ -21,6 +21,26 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or_else(|| "remote host request has no lowered contract identity".to_string())?;
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        if matches!(
+            operation.contract_id.as_str(),
+            conduit_std_offers::RYAN_STREAM_OPERATION
+                | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
+        ) {
+            super::ryan::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.ryan,
+                cancelled,
+            )?;
+            return Ok(true);
+        }
         let contract = operation.contract_id.as_str();
         let maximum_output_bytes = operation.binding.maximum_output_bytes;
         let input = self
@@ -58,7 +78,8 @@ impl InstalledRemoteFragment {
         } else if contract == conduit_ai::LOCAL_MODEL_OPERATION {
             let placement = self
                 .placements
-                .get(usize::from(request.node.0))
+                .as_deref()
+                .and_then(|placements| placements.get(usize::from(request.node.0)))
                 .ok_or_else(|| "remote model request has no exact placement".to_string())?;
             let completion = if cancelled() {
                 if let Some(adapter) = local_model.as_mut() {
@@ -77,8 +98,10 @@ impl InstalledRemoteFragment {
                     (play.as_str(), request.request),
                     local_model.as_mut().map(|adapter| {
                         &mut **adapter
-                            as &mut (dyn crate::hosted_local_model::HostedLocalModelAdapter
-                                      + 'static)
+                            as &mut (
+                                     dyn crate::hosted_local_model::HostedLocalModelAdapter
+                                         + 'static
+                                 )
                     }),
                     &mut self.model_output_buffer,
                 )?;

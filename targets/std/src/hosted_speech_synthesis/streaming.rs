@@ -8,10 +8,13 @@ pub(crate) struct StreamLimits {
     pub maximum_bytes: u32,
     pub maximum_millis: u32,
     pub maximum_segments: u32,
+    pub maximum_replies: u32,
 }
 impl StreamLimits {
     pub fn from_placement(placement: &PlannedGear) -> Result<Self, EspeakFailure> {
-        if placement.configuration.len() != 4 {
+        let reply_events =
+            placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND;
+        if placement.configuration.len() != 4 + usize::from(reply_events) {
             return Err(EspeakFailure::InvalidLimits);
         }
         let value = |key: &str, maximum: u32| {
@@ -31,6 +34,14 @@ impl StreamLimits {
             }
         };
         Ok(Self {
+            maximum_replies: if reply_events {
+                value(
+                    "maximum-replies",
+                    conduit_tongues::MAXIMUM_SPEECH_REPLIES_PER_PLAY,
+                )?
+            } else {
+                1
+            },
             maximum_bytes: value(
                 "maximum-output-bytes",
                 conduit_tongues::MAXIMUM_STREAM_PCM_BYTES,

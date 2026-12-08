@@ -4,7 +4,9 @@
 use super::{debug, Owner, StartupMemberSelection};
 use conduit_body::{BodyPlotPlan, BodyWorkset, ResidentPlot};
 use conduit_core::{BaseImplementationId, HostId, LineSecurity};
-use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions};
+use conduit_planner::{
+    ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct FragmentPlotSelection<'a> {
@@ -13,10 +15,26 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) placements: &'a PlacementChoices,
     pub(super) bases: &'a [BaseImplementationId],
     pub(super) options: PlanningOptions<'a>,
+    pub(super) connection_limits: &'a BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 }
 
 impl Owner {
+    fn matches_owner_audio_grant(&self, grant: &conduit_core::AuthorityGrant) -> bool {
+        let id = grant.grant_id.as_str();
+        if id.is_empty() || id.len() > 128 {
+            return false;
+        }
+        let selected = if grant.capability_id
+            == conduit_std_offers::standing_microphone_pcm_offer().capability_id
+        {
+            self.host.standing_microphone_authority_grant(id)
+        } else {
+            self.host.playback_authority_grant(id)
+        };
+        selected.is_ok_and(|current| current == *grant)
+    }
+
     pub(super) fn plan_fragment_member_workset(
         &mut self,
         members: &[&StartupMemberSelection],
@@ -24,19 +42,47 @@ impl Owner {
         body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
     ) -> Result<(), String> {
+        self.plan_fragment_workset(members, plots, body_time, now_millis, false)
+    }
+
+    /// Plan exact placements on the original Owner and selected remote members.
+    /// The caller must run and retire the Owner's retained fragment assignment.
+    pub(super) fn plan_owner_and_member_workset(
+        &mut self,
+        members: &[&StartupMemberSelection],
+        plots: &[FragmentPlotSelection<'_>],
+        now_millis: u64,
+    ) -> Result<(), String> {
+        self.plan_fragment_workset(members, plots, None, now_millis, true)
+    }
+
+    fn plan_fragment_workset(
+        &mut self,
+        members: &[&StartupMemberSelection],
+        plots: &[FragmentPlotSelection<'_>],
+        body_time: Option<conduit_core::BodyTimeRequirement>,
+        now_millis: u64,
+        include_owner: bool,
+    ) -> Result<(), String> {
         self.require_workset_recovered()?;
-        if self.host.is_playing() || self.session.realization().is_some() || members.len() < 2 {
+        let host_count = members.len() + usize::from(include_owner);
+        if self.host.is_playing() || self.session.realization().is_some() || host_count < 2 {
             return Err(
                 "multi-host planning requires an idle owner and multiple current members".into(),
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
-        let mut hosts = Vec::with_capacity(members.len());
+        let owner = self.host.advertisement();
+        let mut hosts = Vec::with_capacity(host_count);
+        if include_owner {
+            selected_hosts.insert(owner.host_id.clone());
+            hosts.push(owner.clone());
+        }
         for item in members {
             self.require_current_native_member(&item.member)?;
             let advertisement = &item.member.host_advertisement;
             item.validate(advertisement, now_millis)?;
-            if advertisement.host_id == self.host.advertisement().host_id
+            if advertisement.host_id == owner.host_id
                 || !selected_hosts.insert(advertisement.host_id.clone())
             {
                 return Err(
@@ -55,9 +101,10 @@ impl Owner {
         let mut partitions = Vec::with_capacity(plots.len());
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
-                !members
-                    .iter()
-                    .any(|member| member.authority_grants.contains(grant))
+                !((include_owner && self.matches_owner_audio_grant(grant))
+                    || members
+                        .iter()
+                        .any(|member| member.authority_grants.contains(grant)))
             }) || selected
                 .options
                 .protected_resource_grants
@@ -69,7 +116,8 @@ impl Owner {
                 })
             {
                 return Err(
-                    "multi-host Plan includes a grant outside the selected member scopes".into(),
+                    "multi-host Plan includes a grant outside the selected Owner or member scopes"
+                        .into(),
                 );
             }
             let checked = selected
@@ -78,12 +126,37 @@ impl Owner {
             if checked != *selected.checked {
                 return Err("multi-host Source differs from the retained checked Plot".into());
             }
-            let plan = conduit_planner::plan_expanded_authoring_with_options(
+            if !selected.connection_limits.is_empty() {
+                let endpoints = checked
+                    .expanded
+                    .connections
+                    .iter()
+                    .map(|connection| {
+                        (
+                            &connection.source_gear_id,
+                            &connection.source_port_id,
+                            &connection.sink_gear_id,
+                            &connection.sink_port_id,
+                        )
+                    })
+                    .collect::<BTreeSet<_>>();
+                if selected
+                    .connection_limits
+                    .keys()
+                    .any(|(source, output, sink, input)| {
+                        !endpoints.contains(&(source, output, sink, input))
+                    })
+                {
+                    return Err("startup member queue names no checked Cord".into());
+                }
+            }
+            let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
                 &checked,
                 &hosts,
                 selected.placements,
                 selected.bases,
                 selected.options,
+                selected.connection_limits,
                 selected.fore_limits,
             )
             .map_err(debug)?;
@@ -108,9 +181,8 @@ impl Owner {
             });
         }
         if planned_hosts != selected_hosts {
-            return Err("multi-host Plan does not use the exact selected member set".into());
+            return Err("multi-host Plan does not use the exact selected Host set".into());
         }
-        let owner = self.host.advertisement();
         match body_time {
             Some(requirement) => self.session.propose_with_body_time(
                 partitions,

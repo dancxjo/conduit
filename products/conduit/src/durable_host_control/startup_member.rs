@@ -18,6 +18,8 @@ enum Authentication {
 
 mod authentication;
 mod fragment_run;
+#[cfg(unix)]
+pub(crate) use fragment_run::drive_member_turn;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;
@@ -25,6 +27,8 @@ mod protocol;
 mod selected_clock;
 #[cfg(unix)]
 mod selected_tcp;
+#[cfg(unix)]
+pub(crate) use selected_tcp::{SelectedTcpCords, TcpPreparation};
 mod signature;
 pub(crate) use protocol::{
     Command, FragmentCordRequest, FragmentRunProgress, Progress, Reply, Session,
@@ -43,7 +47,7 @@ pub(super) struct MemberRun {
     cancellation_play: [u8; 64],
     remaining_frames: u32,
     #[cfg(unix)]
-    armed_tcp: Option<selected_tcp::ArmedListener>,
+    selected_tcp_cords: selected_tcp::SelectedTcpCords,
 }
 
 impl MemberRun {

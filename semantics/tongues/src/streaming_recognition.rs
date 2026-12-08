@@ -127,6 +127,24 @@ pub fn decode_recognition_event(
     Ok(event)
 }
 
+pub(super) fn matches_canonical_json(value: &impl serde::Serialize, bytes: &[u8]) -> bool {
+    let mut comparison = CanonicalEventBytes(Some(bytes));
+    serde_json::to_writer(&mut comparison, value).is_ok() && comparison.0 == Some(&[])
+}
+
+struct CanonicalEventBytes<'a>(Option<&'a [u8]>);
+
+impl std::io::Write for CanonicalEventBytes<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.and_then(|remaining| remaining.strip_prefix(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Crosses the Conduit Body boundary only for an immutable recognition commit
 /// selected by Tongues. Partial/revised recognition and generated speech remain
 /// speech-runtime events and never become user messages here.

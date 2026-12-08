@@ -150,8 +150,9 @@ pub use characteristics::{
     plan_selected_realizations_with_characteristics,
     plan_selected_realizations_with_characteristics_and_authority,
     plan_selected_realizations_with_characteristics_and_options,
-    select_realization_with_characteristics, select_realization_with_characteristics_account,
-    SelectedRealizationPlanning, MAXIMUM_PLANNER_POLICY_CLAUSES,
+    plan_selected_realizations_with_connection_limits, select_realization_with_characteristics,
+    select_realization_with_characteristics_account, SelectedRealizationPlanning,
+    MAXIMUM_PLANNER_POLICY_CLAUSES,
 };
 pub use contract::{
     parse_placements, ConnectionEndpoints, ConnectionQueueLimits, PlacementChoice,

@@ -49,6 +49,8 @@ mod host_call_settlement;
 mod queue_index;
 mod quiescence;
 use queue_index::queue_slot;
+#[cfg(feature = "alloc")]
+mod local_fore_sign_retirement;
 mod payload_admission;
 #[cfg(feature = "alloc")]
 pub mod prepared_session;

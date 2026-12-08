@@ -1,6 +1,6 @@
 //! Optional, bounded role separation for ordinary generation inputs.
 use crate::GenerationContext;
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
 const SCHEMA: &str = "conduit.ai/generation-context@1";
@@ -15,6 +15,39 @@ struct Wire {
     data: Box<serde_json::value::RawValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     question: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BorrowedText<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BorrowedWire<'a> {
+    #[serde(rename = "schema", borrow)]
+    _schema: BorrowedText<'a>,
+    #[serde(borrow)]
+    instruction: BorrowedText<'a>,
+    #[serde(borrow)]
+    data: &'a serde_json::value::RawValue,
+    #[serde(default, borrow)]
+    question: Option<BorrowedText<'a>>,
+}
+
+/// Validated context, borrowing the exact evidence lexemes and unescaped roles.
+pub struct GenerationContextView<'a>(BorrowedWire<'a>);
+
+impl GenerationContextView<'_> {
+    pub fn data(&self) -> &str {
+        self.0.data.get()
+    }
+
+    pub fn instruction(&self) -> &str {
+        &self.0.instruction.0
+    }
+
+    pub fn question(&self) -> Option<&str> {
+        self.0.question.as_ref().map(|text| text.0.as_ref())
+    }
 }
 
 /// Encode instructions separately from untrusted JSON evidence. This grants no action authority.
@@ -37,12 +70,29 @@ pub fn encode_generation_context(instruction: &str, data: &str) -> Result<Vec<u8
 
 /// Untagged input remains an ordinary prompt. Recognized envelopes fail closed.
 pub fn decode_generation_context(input: &str) -> Result<Option<GenerationContext>, &'static str> {
+    let Some(GenerationContextView(wire)) = view_generation_context(input)? else {
+        return Ok(None);
+    };
+    GenerationContext::new(
+        wire.data.get().into(),
+        wire.instruction.0.into_owned(),
+        wire.question.map(|text| text.0.into_owned()),
+    )
+    .map(Some)
+    .map_err(|_| "invalid generation context")
+}
+
+/// Borrow a checked context without constructing an owned evidence tree.
+pub fn view_generation_context(
+    input: &str,
+) -> Result<Option<GenerationContextView<'_>>, &'static str> {
     if input.len() > MAXIMUM_BYTES {
         return Err("generation context bound");
     }
     #[derive(Deserialize)]
-    struct Header {
-        schema: Option<String>,
+    struct Header<'a> {
+        #[serde(borrow)]
+        schema: Option<BorrowedText<'a>>,
     }
     let Ok(value) = serde_json::from_str::<Header>(input) else {
         // A plain prompt may discuss this schema without being an envelope.
@@ -55,7 +105,7 @@ pub fn decode_generation_context(input: &str) -> Result<Option<GenerationContext
             Ok(None)
         };
     };
-    let Some(schema) = value.schema.as_deref() else {
+    let Some(schema) = value.schema.as_ref().map(|text| text.0.as_ref()) else {
         return Ok(None);
     };
     if !schema.starts_with("conduit.ai/generation-context") {
@@ -64,13 +114,22 @@ pub fn decode_generation_context(input: &str) -> Result<Option<GenerationContext
     if ![SCHEMA, TURN_SCHEMA].contains(&schema) {
         return Err("unsupported generation context");
     }
-    let wire: Wire = serde_json::from_str(input).map_err(|_| "malformed generation context")?;
+    let wire: BorrowedWire<'_> =
+        serde_json::from_str(input).map_err(|_| "malformed generation context")?;
     if (schema == TURN_SCHEMA) != wire.question.is_some() {
         return Err("generation context question differs from schema");
     }
-    GenerationContext::new(wire.data.get().into(), wire.instruction, wire.question)
-        .map(Some)
-        .map_err(|_| "invalid generation context")
+    // Match GenerationContext's Text refinements. The whole wire cap already
+    // bounds the borrowed JSON data; it is nonempty by RawValue's parser.
+    if !(1..=1024).contains(&wire.instruction.0.len())
+        || wire
+            .question
+            .as_ref()
+            .is_some_and(|text| !(1..=MAXIMUM_BYTES).contains(&text.0.len()))
+    {
+        return Err("invalid generation context");
+    }
+    Ok(Some(GenerationContextView(wire)))
 }
 
 #[cfg(test)]
@@ -87,25 +146,29 @@ mod tests {
             .unwrap();
         assert_eq!(decoded.data(), &data);
         assert_eq!(decoded.instruction(), "Answer from evidence");
-        assert!(decode_generation_context("ordinary prompt")
-            .unwrap()
-            .is_none());
+        assert!(
+            decode_generation_context("ordinary prompt")
+                .unwrap()
+                .is_none()
+        );
         assert!(
             decode_generation_context("Explain conduit.ai/generation-context")
                 .unwrap()
                 .is_none()
         );
-        assert!(decode_generation_context(
-            r#"{"schema":"conduit.ai/generation-context@1","data":"#
-        )
-        .is_err());
+        assert!(
+            decode_generation_context(r#"{"schema":"conduit.ai/generation-context@1","data":"#)
+                .is_err()
+        );
         assert!(
             decode_generation_context(r#"{"schema":"conduit.ai/generation-context@2"}"#).is_err()
         );
-        assert!(decode_generation_context(
-            r#"{"schema":"conduit.ai/generation-context@1","data":"x","instruction":""}"#
-        )
-        .is_err());
+        assert!(
+            decode_generation_context(
+                r#"{"schema":"conduit.ai/generation-context@1","data":"x","instruction":""}"#
+            )
+            .is_err()
+        );
         assert!(encode_generation_context(&"x".repeat(1025), "data").is_err());
     }
     #[test]

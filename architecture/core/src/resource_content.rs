@@ -56,6 +56,21 @@ pub struct ResourceContentOffer {
     pub residence_profile: KindId,
 }
 
+impl ResourceContentOffer {
+    /// Heap bytes requested when cloning the description, excluding the content.
+    pub fn clone_backing_bytes(&self) -> Option<usize> {
+        [
+            self.contract.content_profile.as_str(),
+            self.owner_host.as_str(),
+            self.owner_boot.as_str(),
+            self.base_id.as_str(),
+            self.residence_profile.as_str(),
+        ]
+        .into_iter()
+        .try_fold(0usize, |bytes, field| bytes.checked_add(field.len()))
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ResourceContentRefusal {
     InvalidContract,

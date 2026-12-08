@@ -149,3 +149,6 @@ fn seeded_cadenced_resumable_play_emits_checkpoint_and_bounded_instruction_reque
         })
     );
 }
+
+#[path = "soak.rs"]
+mod soak;

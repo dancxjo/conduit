@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 mod validation;
 use validation::*;
 type View<'a> = ValidatedCanonicalStructuredValue<'a>;
-type SnapshotRecords<'a> = [Option<(u64, View<'a>)>; 4];
+type SnapshotRecords<'a> = [Option<(u64, View<'a>)>; 8];
 pub const MAXIMUM_RETRIEVAL_CONFIGURATION_BYTES: usize = 65536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeRetrievalSnapshotRefusal {
@@ -67,11 +67,24 @@ pub struct PreparedEpisodeRetrievalSnapshot {
     intent_type: Vec<u8>,
     policy_type: Vec<u8>,
     memory_profile: String,
+    maximum_memory_bytes: usize,
 }
 impl PreparedEpisodeRetrievalSnapshot {
     pub fn prepare() -> Self {
-        let memory = crate::episode_memory_state_type();
+        Self::prepare_for(
+            crate::episode_memory_state_type(),
+            crate::MAXIMUM_EPISODE_MEMORY_BYTES,
+        )
+    }
+
+    pub fn prepare_history() -> Self {
+        use crate::episode_history_checkpoint::{checkpoint_type, MAXIMUM_HISTORY_BYTES};
+        Self::prepare_for(checkpoint_type(), MAXIMUM_HISTORY_BYTES)
+    }
+
+    fn prepare_for(memory: conduit_core::StructuredInfoType, maximum_memory_bytes: usize) -> Self {
         Self {
+            maximum_memory_bytes,
             memory_profile: memory
                 .profile()
                 .expect("native memory profile")
@@ -101,7 +114,7 @@ impl PreparedEpisodeRetrievalSnapshot {
         &self,
         input: EpisodeRetrievalSnapshotInput<'a>,
     ) -> Result<BorrowedEpisodeRetrievalSnapshot<'a>, R> {
-        if input.memory.len() > crate::MAXIMUM_EPISODE_MEMORY_BYTES {
+        if input.memory.len() > self.maximum_memory_bytes {
             return Err(R::MemoryBound);
         }
         if input.experience.len() > crate::MAXIMUM_EPISODE_EXPERIENCE_BYTES {

@@ -260,6 +260,7 @@ pub(super) fn build_advertisement(
             conduit_std_offers::address_detect_offer(),
             conduit_std_offers::recognition_to_text_std_offer(),
             conduit_std_offers::committed_turn_to_text_std_offer(),
+            conduit_std_offers::addressed_turn_to_text_std_offer(),
             installed_std::text_offer(),
         ]);
         capabilities.extend(conduit_std_offers::morse_composition_offers());
@@ -405,8 +406,11 @@ pub(super) fn build_advertisement(
     }
     capabilities.push(conduit_std_offers::audio_tone_offer());
     capabilities.push(conduit_std_offers::body_wake_offer());
-    if playback.is_some() {
+    if let Some(playback) = playback {
         capabilities.push(conduit_std_offers::audio_play_alsa_hw_offer());
+        if playback.supports_continuous_playback() {
+            capabilities.push(conduit_std_offers::audio_continuous_play_alsa_offer());
+        }
     }
     if midi_input.is_some() {
         capabilities.push(conduit_std_offers::music_input_midi_offer());

@@ -1,8 +1,10 @@
 //! Supervisor-owned, bounded current body-context feed.
 
-use conduit_body::BodyConversationContext;
+use conduit_body::{BodyConversationContext, BodyId};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
+
+mod host;
 
 #[derive(Clone)]
 pub struct BodyConversationContextSource {
@@ -10,7 +12,8 @@ pub struct BodyConversationContextSource {
 }
 
 struct SourceState {
-    basis: SourceBasis,
+    body_sha256: [u8; 32],
+    basis: Option<SourceBasis>,
     encoded: Box<[u8]>,
     encoded_len: usize,
     staging: Box<[u8]>,
@@ -61,21 +64,34 @@ pub(crate) enum BodyConversationContextPoll<T> {
 
 impl BodyConversationContextSource {
     pub(crate) fn new(context: &BodyConversationContext) -> Result<Self, String> {
-        let mut encoded = vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice();
-        let encoded_len =
-            conduit_chat::encode_body_conversation_context_slice(context, &mut encoded)
-                .map_err(|error| format!("Body conversation context: {error:?}"))?;
-        let fingerprint = Sha256::digest(&encoded[..encoded_len]).into();
-        Ok(Self {
+        let source = Self::pending(&context.basis.body_id);
+        source
+            .replace(context)
+            .map_err(|error| format!("Body conversation context: {error:?}"))?;
+        Ok(source)
+    }
+
+    pub(crate) fn pending(body: &BodyId) -> Self {
+        Self {
             shared: Arc::new(Mutex::new(SourceState {
-                basis: SourceBasis::from_context(context),
-                encoded,
-                encoded_len,
+                body_sha256: Sha256::digest(body.as_str().as_bytes()).into(),
+                basis: None,
+                encoded: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
+                encoded_len: 0,
                 staging: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
-                fingerprint,
+                fingerprint: [0; 32],
                 lost: false,
             })),
-        })
+        }
+    }
+
+    pub(crate) fn retains_body(&self, body: &BodyId) -> bool {
+        let state = self
+            .shared
+            .lock()
+            .expect("Body context source lock poisoned");
+        let body_sha256: [u8; 32] = Sha256::digest(body.as_str().as_bytes()).into();
+        !state.lost && state.body_sha256 == body_sha256
     }
 
     pub fn replace(
@@ -91,31 +107,33 @@ impl BodyConversationContextSource {
         }
         let current = state.basis;
         let candidate = SourceBasis::from_context(context);
-        if candidate.body_sha256 != current.body_sha256 {
+        if candidate.body_sha256 != state.body_sha256 {
             return Err(BodyConversationContextUpdateRefusal::DifferentBody);
         }
-        if candidate.wake_sequence < current.wake_sequence
-            || (candidate.wake_sequence == current.wake_sequence
-                && candidate.revision < current.revision)
-        {
+        if current.is_some_and(|current| {
+            candidate.wake_sequence < current.wake_sequence
+                || (candidate.wake_sequence == current.wake_sequence
+                    && candidate.revision < current.revision)
+        }) {
             return Err(BodyConversationContextUpdateRefusal::StaleBasis);
         }
         let staging_len =
             conduit_chat::encode_body_conversation_context_slice(context, &mut state.staging)
                 .map_err(|_| BodyConversationContextUpdateRefusal::InvalidContext)?;
-        if candidate == current {
+        if Some(candidate) == current {
             return if state.staging[..staging_len] == state.encoded[..state.encoded_len] {
                 Ok(BodyConversationContextReplacement::Coalesced)
             } else {
                 Err(BodyConversationContextUpdateRefusal::ConflictingBasis)
             };
         }
-        if candidate.wake_sequence == current.wake_sequence
-            && candidate.wake_sha256 != current.wake_sha256
-        {
+        if current.is_some_and(|current| {
+            candidate.wake_sequence == current.wake_sequence
+                && candidate.wake_sha256 != current.wake_sha256
+        }) {
             return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
         }
-        state.basis = candidate;
+        state.basis = Some(candidate);
         let SourceState {
             encoded, staging, ..
         } = &mut *state;
@@ -144,7 +162,7 @@ impl BodyConversationContextSource {
         if state.lost {
             return BodyConversationContextPoll::Lost;
         }
-        if delivered == Some(state.fingerprint) {
+        if state.basis.is_none() || delivered == Some(state.fingerprint) {
             return BodyConversationContextPoll::Pending;
         }
         BodyConversationContextPoll::Current {
@@ -208,6 +226,36 @@ mod tests {
             lines: vec![],
             recent_sign_ids: vec![],
         }
+    }
+
+    #[test]
+    fn reserved_context_is_pending_until_the_same_body_publishes() {
+        let current = context(3, true);
+        let source = BodyConversationContextSource::pending(&current.body_id);
+        assert_eq!(
+            source.poll_after(None, |_| panic!("no context committed")),
+            BodyConversationContextPoll::<()>::Pending
+        );
+        let other = Body::born(
+            SourceDocumentId::from("source/other-context"),
+            CheckedPlotId::from("checked/other-context"),
+            1,
+            SignId::from("sign/other-context/born"),
+        )
+        .unwrap();
+        let wrong = BodyConversationContextSource::pending(&other.body_id);
+        assert_eq!(
+            wrong.replace(&current),
+            Err(BodyConversationContextUpdateRefusal::DifferentBody)
+        );
+        assert_eq!(
+            source.replace(&current),
+            Ok(BodyConversationContextReplacement::Published)
+        );
+        assert!(matches!(
+            source.poll_after(None, |bytes| !bytes.is_empty()),
+            BodyConversationContextPoll::Current { value: true, .. }
+        ));
     }
 
     #[test]

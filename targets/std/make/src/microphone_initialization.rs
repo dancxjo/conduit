@@ -51,6 +51,34 @@ pub(super) fn converted_offer() -> ImplementationOffer {
     offer
 }
 
+pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 3] {
+    use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
+    [
+        conduit_std_offers::microphone_clip_offer(),
+        conduit_std_offers::converted_microphone_clip_offer(),
+        conduit_std_offers::standing_microphone_pcm_offer(),
+    ]
+    .map(|capability| {
+        (
+            capability.implementation.implementation_id.as_str().into(),
+            ImplementationMetadata {
+                kind: capability.kind_id.as_str().into(),
+                contract_revision: capability.kind_contract_revision.as_str().into(),
+                targets: offer().target_patterns,
+                prerequisites: vec![
+                    PrerequisiteNode::Base(ALSA_MICROPHONE_BASE_KIND.into()),
+                    PrerequisiteNode::Resource(
+                        conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS.into(),
+                    ),
+                    PrerequisiteNode::HostCall(
+                        capability.host_calls[0].contract_id.as_str().into(),
+                    ),
+                ],
+            },
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

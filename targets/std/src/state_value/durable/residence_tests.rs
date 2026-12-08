@@ -181,9 +181,26 @@ fn application_residence_admits_its_prepared_bound_without_widening_the_default_
             Some(value)
         )
     );
-    selected.maximum_value_bytes = 8193;
+    selected.maximum_value_bytes = 16_384;
     assert!(matches!(
-        FileDurableStateResidence::open_prepared(&root, selected, 8193),
+        FileDurableStateResidence::open(&root, selected.clone()),
+        Err(DurableStateRefusal::InvalidBinding)
+    ));
+    assert!(matches!(
+        FileDurableStateResidence::open_prepared(&root, selected.clone(), 8192),
+        Err(DurableStateRefusal::InvalidBinding)
+    ));
+    let history =
+        FileDurableStateResidence::open_prepared(&root, selected.clone(), 16_384).unwrap();
+    let full = vec![b'y'; 16_384];
+    history.commit(1, &full).unwrap();
+    assert_eq!(
+        history.recover_value().unwrap(),
+        (RecoveryDisposition::Recovered { generation: 1 }, Some(full))
+    );
+    selected.maximum_value_bytes = 16_385;
+    assert!(matches!(
+        FileDurableStateResidence::open_prepared(&root, selected, 16_385),
         Err(DurableStateRefusal::InvalidBinding)
     ));
     std::fs::remove_dir_all(root).unwrap();

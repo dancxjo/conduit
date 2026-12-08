@@ -76,7 +76,28 @@ impl OllamaDiscovery {
     pub fn initialize(
         self,
         admitted_memory_mib: u32,
+        profiles: Vec<LocalModelKindProfile>,
+    ) -> Result<OllamaLocalModelAdapter, String> {
+        self.initialize_selected(admitted_memory_mib, profiles, None)
+    }
+
+    pub(crate) fn initialize_reviewed_generation(
+        self,
+        admitted_memory_mib: u32,
+        expected_offer_sha256: &str,
+    ) -> Result<OllamaLocalModelAdapter, String> {
+        self.initialize_selected(
+            admitted_memory_mib,
+            vec![LocalModelKindProfile::GenerateFlow],
+            Some(expected_offer_sha256),
+        )
+    }
+
+    fn initialize_selected(
+        self,
+        admitted_memory_mib: u32,
         mut profiles: Vec<LocalModelKindProfile>,
+        expected_offer_sha256: Option<&str>,
     ) -> Result<OllamaLocalModelAdapter, String> {
         if profiles.contains(&LocalModelKindProfile::Generate)
             && !profiles.contains(&LocalModelKindProfile::GenerateFlow)
@@ -143,7 +164,23 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let adapter = OllamaLocalModelAdapter {
+        if let Some(expected) = expected_offer_sha256 {
+            use sha2::{Digest, Sha256};
+            let bytes = serde_json::to_vec(&offer).map_err(|error| error.to_string())?;
+            if format!("{:x}", Sha256::digest(bytes)) != expected {
+                return Err("observed Ollama offer differs from checked Source".into());
+            }
+        }
+        let generation_program = if cfg!(unix)
+            && offer
+                .supported_profiles
+                .contains(&LocalModelKindProfile::GenerateFlow)
+        {
+            Some(super::generation_transport::select_program()?)
+        } else {
+            None
+        };
+        let mut adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
             model_name: self.model_name,
@@ -151,6 +188,8 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
+            generation_program,
+            _image_backing: None,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to
@@ -158,7 +197,7 @@ impl OllamaDiscovery {
             // visible text. Keep the probe tiny and finite, but admit enough
             // output for the provider to demonstrate a usable completion.
             let warmup = adapter
-                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false)
+                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false, 4_096)
                 .map_err(|terminal| format!("local model warmup failed: {terminal:?}"))?;
             if warmup.response.is_empty() {
                 return Err("local model warmup produced no output".to_string());

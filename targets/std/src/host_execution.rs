@@ -387,6 +387,21 @@ impl StdHost {
             let play = self.issue_kernel_play(&fragment)?;
             let play_sequence = play.identity.play_sequence;
             if installed_standard {
+                let mut speech_scope = self
+                    .speech_recognition
+                    .as_mut()
+                    .map(crate::hosted_speech_recognition::WhisperSpeechAdapter::scope_run_receipt);
+                let needs_model = fragment.placements.iter().any(|placement| {
+                    placement
+                        .host_calls
+                        .iter()
+                        .any(|call| call.contract_id.as_str() == conduit_ai::LOCAL_MODEL_OPERATION)
+                });
+                let local_model = if needs_model {
+                    self.local_model.as_deref_mut()
+                } else {
+                    None
+                };
                 installed_std::run_fragment_retaining(
                     installed_std::InstalledRunHost {
                         native_source: self
@@ -402,7 +417,7 @@ impl StdHost {
                         midi_input: self.midi_input.as_ref(),
                         midi_output: self.midi_output.as_ref(),
                         keyboard,
-                        local_model: self.local_model.as_deref_mut(),
+                        local_model,
                         vector_search: self.vector_search.as_deref_mut(),
                         model_work: self.model_work.as_deref_mut(),
                         calendar: self.calendar.as_deref_mut(),
@@ -418,7 +433,7 @@ impl StdHost {
                         retained,
                         indicator,
                         attach_live,
-                        speech_recognition: self.speech_recognition.as_mut(),
+                        speech_recognition: speech_scope.as_mut().map(|scope| scope.adapter()),
                         microphone: self.microphone.as_mut(),
                         wav_artifact: self.wav_artifact.as_ref(),
                         speech_synthesis: self.speech_synthesis.as_ref(),

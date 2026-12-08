@@ -55,6 +55,48 @@ pub fn converted_microphone_clip_offer() -> CapabilityOffer {
     offer
 }
 
+pub const MICROPHONE_PCM_IMPLEMENTATION: &str = "std/alsa-plug-microphone-pcm@3";
+pub const MICROPHONE_PCM_OPERATION: &str = "conduit.host/capture-microphone-pcm@3";
+pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 320;
+pub const MICROPHONE_PCM_BLOCK_BYTES: u32 =
+    conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32 + 2 * MICROPHONE_PCM_BLOCK_FRAMES as u32;
+
+pub fn standing_microphone_pcm_offer() -> CapabilityOffer {
+    pcm_offer(
+        conduit_semantic_catalog::microphone_standing_pcm_semantic_contract(),
+        "audio-listen-alsa-plug-microphone-pcm",
+    )
+}
+
+fn pcm_offer(kind: conduit_core::Kind, capability: &str) -> CapabilityOffer {
+    let clip = converted_microphone_clip_offer();
+    let operation = HostCallContractId::from(MICROPHONE_PCM_OPERATION);
+    let pcm = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
+    BackOfferBuilder::new(
+        kind,
+        Back {
+            capability_id: capability.into(),
+            execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono@3".into(),
+            implementation_id: MICROPHONE_PCM_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/alsa-plug-microphone-pcm@3".into(),
+            host_calls: vec![HostCallRequirement {
+                contract_id: operation.clone(),
+                target_kind: Some(pcm.clone()),
+                maximum_in_flight: 1,
+                maximum_input_bytes: 16,
+                maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+            }],
+            resource_requirements: clip.resource_requirements,
+            authority_requirements: vec![AuthorityRequirement {
+                contract_id: AuthorityContractId::from(MICROPHONE_CAPTURE_AUTHORITY),
+                host_call_contract_id: operation,
+                subject_kind: pcm,
+            }],
+        },
+    )
+    .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

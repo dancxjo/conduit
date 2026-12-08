@@ -1,0 +1,251 @@
+//! Bounded utterance windows for clip-only recognizers.
+//!
+//! Uses the pinned Tongues Energy VAD threshold and conversational timings.
+//! The clip limit includes pre-roll, so every emitted window fits PcmClip.
+
+use crate::{EndpointPcmFramer, EndpointPcmRefusal, ENDPOINT_FRAME_BYTES, ENDPOINT_FRAME_SAMPLES};
+
+const PRE_ROLL: usize = 20;
+const START: usize = 3;
+const MINIMUM_SPEECH: usize = 25;
+const END_SILENCE: usize = 80;
+const MAXIMUM_FRAMES: usize =
+    conduit_audio::MAXIMUM_PCM_CLIP_FRAMES as usize / ENDPOINT_FRAME_SAMPLES;
+const ENERGY_THRESHOLD: f32 = 0.02;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnergyEndpointReason {
+    Silence,
+    MaximumDuration,
+}
+
+/// Preparation allocates one window. Push only writes to admitted storage.
+/// Cancellation and discontinuity handling can discard it without a commit.
+pub struct EnergyEndpoint {
+    framer: EndpointPcmFramer,
+    window: Window,
+}
+
+impl Default for EnergyEndpoint {
+    fn default() -> Self {
+        Self {
+            framer: EndpointPcmFramer::default(),
+            window: Window {
+                pcm: vec![0; Self::backing_bytes()].into_boxed_slice(),
+                frames: 0,
+                onset: 0,
+                speech: 0,
+                silence: 0,
+            },
+        }
+    }
+}
+
+impl EnergyEndpoint {
+    pub const fn backing_bytes() -> usize {
+        MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES
+    }
+
+    pub fn allocation_capacity(&self) -> usize {
+        self.window.pcm.len()
+    }
+
+    /// Calls the local consumer for complete utterances only. Starting sample
+    /// positions are in the input clock. A refused carrier has no effects.
+    pub fn push(
+        &mut self,
+        carrier: &[u8],
+        mut consume: impl FnMut(u64, &[u8], EnergyEndpointReason),
+    ) -> Result<(), EndpointPcmRefusal> {
+        self.framer.push(carrier, |start, frame| {
+            self.window.push(start, frame, &mut consume);
+        })
+    }
+
+    /// Discard any open utterance and reset continuity for the next source.
+    pub fn reset(&mut self) {
+        self.framer.reset();
+        self.window.clear();
+    }
+}
+
+struct Window {
+    pcm: Box<[u8]>,
+    frames: usize,
+    onset: usize,
+    speech: usize,
+    silence: usize,
+}
+
+impl Window {
+    fn push(
+        &mut self,
+        start: u64,
+        frame: &[u8; ENDPOINT_FRAME_BYTES],
+        consume: &mut impl FnMut(u64, &[u8], EnergyEndpointReason),
+    ) {
+        let speech = is_speech(frame);
+        let offset = self.frames * ENDPOINT_FRAME_BYTES;
+        self.pcm[offset..offset + ENDPOINT_FRAME_BYTES].copy_from_slice(frame);
+        self.frames += 1;
+        if self.speech == 0 {
+            if speech {
+                self.onset += 1;
+                if self.onset == START {
+                    self.speech = START;
+                }
+            } else {
+                self.onset = 0;
+                self.retain_tail(PRE_ROLL);
+            }
+            return;
+        }
+
+        if speech {
+            self.speech += 1;
+            self.silence = 0;
+        } else {
+            self.silence += 1;
+        }
+        let reason = if self.silence == END_SILENCE {
+            EnergyEndpointReason::Silence
+        } else if self.frames == MAXIMUM_FRAMES {
+            EnergyEndpointReason::MaximumDuration
+        } else {
+            return;
+        };
+        if self.speech >= MINIMUM_SPEECH {
+            let first = start - ((self.frames - 1) * ENDPOINT_FRAME_SAMPLES) as u64;
+            consume(
+                first,
+                &self.pcm[..self.frames * ENDPOINT_FRAME_BYTES],
+                reason,
+            );
+        }
+        let tail = match reason {
+            EnergyEndpointReason::Silence => PRE_ROLL,
+            EnergyEndpointReason::MaximumDuration => 0,
+        };
+        self.retain_tail(tail);
+        self.onset = 0;
+        self.speech = 0;
+        self.silence = 0;
+    }
+
+    fn retain_tail(&mut self, frames: usize) {
+        let retained = self.frames.min(frames);
+        self.pcm.copy_within(
+            (self.frames - retained) * ENDPOINT_FRAME_BYTES..self.frames * ENDPOINT_FRAME_BYTES,
+            0,
+        );
+        self.frames = retained;
+    }
+
+    fn clear(&mut self) {
+        self.frames = 0;
+        self.onset = 0;
+        self.speech = 0;
+        self.silence = 0;
+    }
+}
+
+fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES]) -> bool {
+    let sum: f32 = frame
+        .chunks_exact(2)
+        .map(|pair| {
+            let sample = f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0;
+            sample * sample
+        })
+        .sum();
+    (sum / ENDPOINT_FRAME_SAMPLES as f32).sqrt() >= ENERGY_THRESHOLD
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+
+    #[test]
+    fn sustained_speech_splits_at_the_clip_limit_and_reset_discards_partial_turn() {
+        let mut endpoint = EnergyEndpoint::default();
+        let mut captured = 0;
+        let frame = [16; ENDPOINT_FRAME_BYTES];
+        for index in 0..(MAXIMUM_FRAMES * 2 + MINIMUM_SPEECH) {
+            let start = (index * ENDPOINT_FRAME_SAMPLES) as u64;
+            let carrier = pcm(1, start, &frame);
+            endpoint
+                .push(&carrier, |first, pcm, reason| {
+                    assert_eq!(
+                        first,
+                        (captured * MAXIMUM_FRAMES * ENDPOINT_FRAME_SAMPLES) as u64
+                    );
+                    assert_eq!(pcm.len(), MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES);
+                    assert_eq!(reason, EnergyEndpointReason::MaximumDuration);
+                    captured += 1;
+                })
+                .unwrap();
+        }
+        assert_eq!(captured, 2);
+        endpoint.reset();
+        for index in 0..END_SILENCE {
+            let start = (index * ENDPOINT_FRAME_SAMPLES) as u64;
+            let carrier = pcm(2, start, &[0; ENDPOINT_FRAME_BYTES]);
+            endpoint
+                .push(&carrier, |_, _, _| panic!("discarded speech was committed"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn quiet_input_between_two_turns_keeps_both_capture_positions() {
+        let mut endpoint = EnergyEndpoint::default();
+        let initial_quiet = PRE_ROLL * 2;
+        let interturn_quiet = END_SILENCE + PRE_ROLL;
+        let second_onset = initial_quiet + MINIMUM_SPEECH + interturn_quiet;
+        let speech_ranges = [
+            initial_quiet..initial_quiet + MINIMUM_SPEECH,
+            second_onset..second_onset + MINIMUM_SPEECH,
+        ];
+        let mut windows = Vec::new();
+        for frame in 0..second_onset + MINIMUM_SPEECH + END_SILENCE {
+            let active = speech_ranges.iter().any(|range| range.contains(&frame));
+            let payload = [if active { 16 } else { 0 }; ENDPOINT_FRAME_BYTES];
+            let carrier = pcm(5, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &payload);
+            endpoint
+                .push(&carrier, |start, samples, reason| {
+                    assert_eq!(reason, EnergyEndpointReason::Silence);
+                    windows.push((start, samples.len()));
+                })
+                .unwrap();
+        }
+        let window_bytes = (PRE_ROLL + MINIMUM_SPEECH + END_SILENCE) * ENDPOINT_FRAME_BYTES;
+        assert_eq!(
+            windows,
+            [
+                (
+                    ((initial_quiet - PRE_ROLL) * ENDPOINT_FRAME_SAMPLES) as u64,
+                    window_bytes
+                ),
+                (
+                    ((second_onset - PRE_ROLL) * ENDPOINT_FRAME_SAMPLES) as u64,
+                    window_bytes
+                ),
+            ]
+        );
+    }
+
+    fn pcm(clock: u64, start: u64, frame: &[u8; ENDPOINT_FRAME_BYTES]) -> Vec<u8> {
+        PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            16_000,
+            PcmChannelLayout::Mono,
+            ENDPOINT_FRAME_SAMPLES as u16,
+            clock,
+            start,
+            false,
+        )
+        .unwrap()
+        .encode_frame(frame)
+        .unwrap()
+    }
+}

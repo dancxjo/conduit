@@ -21,12 +21,27 @@ pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod initial_bases;
+#[cfg(target_os = "linux")]
+mod microphone;
+#[cfg(all(target_os = "linux", feature = "linux-display"))]
+pub(crate) use microphone::InitialMicrophone;
 mod playback;
+#[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+mod ollama;
 mod quantity_face;
 mod recognition;
 mod reported_generation_face;
+#[cfg(all(
+    feature = "native-model-backing",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod ryan;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) use recognition::checked_fixture as checked_recognizer_fixture;
 pub(crate) use recognition::InitialWhisper;
 
 const MAXIMUM_IMAGE_BYTES: usize = 64 * 1024;
@@ -89,6 +104,10 @@ impl StdHost {
                 conduit_std_offers::TICK_IMPLEMENTATION
                     | conduit_std_offers::TIME_EVERY_IMPLEMENTATION
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
+                    | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
+                    | conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION
+                    | conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
@@ -277,6 +296,31 @@ impl StdHost {
         {
             candidate_capabilities.push(conduit_std_offers::patchbay_interaction_offer());
         }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::addressed_turn_to_text_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION)
+        {
+            candidate_capabilities
+                .push(conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_endpoint_offer());
+        }
+        if manifest.implementations.iter().any(|id| id == conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION) {
+            candidate_capabilities.push(conduit_std_offers::model_result_flow_to_text_std_offer());
+        }
         initial.project_native(
             &config,
             &mut registry,
@@ -320,7 +364,9 @@ impl StdHost {
                         || has_native
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
-                        || initial.has_body_residence(),
+                        || initial.has_body_residence()
+                        || initial.has_ryan()
+                        || initial.has_microphone(),
                 },
             },
         )

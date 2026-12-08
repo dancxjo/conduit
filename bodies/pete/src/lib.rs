@@ -1,5 +1,11 @@
 //! Ordinary Conduit realizations for Pete's Create hardware.
 
+mod addressed_speech;
+pub use addressed_speech::{
+    pete_addressed_speech_utterance, pete_frame_from_committed_clip,
+    pete_frame_from_recognized_clip, CaptureClockAnchor, CaptureClockRefusal, PeteAddressedSpeech,
+    PeteRecognizedClipRefusal,
+};
 mod cognition;
 mod cognition_homeostasis;
 pub use cognition::*;

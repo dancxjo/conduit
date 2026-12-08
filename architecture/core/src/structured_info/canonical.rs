@@ -455,3 +455,35 @@ pub(super) fn digest(domain: &[u8], encoded: &[u8]) -> Result<[u8; 32], Structur
     hash.update(encoded);
     Ok(hash.finalize().into())
 }
+
+impl StructuredInfoValue {
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, StructuredInfoRefusal> {
+        let bytes = self.canonical_length()?;
+        let mut encoded = Vec::with_capacity(bytes);
+        self.write_canonical(&mut encoded);
+        Ok(encoded)
+    }
+
+    /// Encode into already reserved storage. A capacity refusal leaves the
+    /// caller's previous bytes intact.
+    pub fn canonical_bytes_into(&self, output: &mut Vec<u8>) -> Result<(), StructuredInfoRefusal> {
+        if self.canonical_length()? > output.capacity() {
+            return Err(StructuredInfoRefusal::CanonicalEncodingTooLarge);
+        }
+        self.write_canonical(output);
+        Ok(())
+    }
+
+    pub(super) fn canonical_length(&self) -> Result<usize, StructuredInfoRefusal> {
+        super::canonical_length::encoded_length(&self.value_type)?
+            .checked_add(super::canonical_length::value_node_length(&self.node)?)
+            .filter(|total| *total <= MAXIMUM_STRUCTURED_CANONICAL_BYTES)
+            .ok_or(StructuredInfoRefusal::CanonicalEncodingTooLarge)
+    }
+
+    fn write_canonical(&self, output: &mut Vec<u8>) {
+        output.clear();
+        encode_type(&self.value_type, output);
+        encode_value_node(&self.node, output);
+    }
+}

@@ -8,6 +8,9 @@ use conduit_std_host::hosted_local_model::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "selected_model/ryan.rs"]
+mod ryan;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
@@ -15,6 +18,8 @@ pub(super) struct Selection {
     model_name: String,
     admitted_memory_mib: u32,
     reviewed_offer: LocalModelOffer,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ryan_voice: Option<ryan::Selection>,
 }
 
 pub(super) enum Change {
@@ -36,9 +41,23 @@ impl Selection {
         {
             return Err("installed local-model selection violates its exact bounds".into());
         }
+        if let Some(voice) = &self.ryan_voice {
+            voice.validate()?;
+        }
         self.reviewed_offer
             .validate()
             .map_err(|error| format!("installed local-model offer is invalid: {error:?}"))
+    }
+
+    pub(super) fn has_ryan_voice(&self) -> bool {
+        self.ryan_voice.is_some()
+    }
+
+    pub(super) fn attach_ryan(&self, host: &mut conduit_std_host::StdHost) -> Result<(), String> {
+        match &self.ryan_voice {
+            Some(voice) => voice.attach(host),
+            None => Ok(()),
+        }
     }
 
     /// Reobserve and initialize the selected provider before publishing the
@@ -68,6 +87,11 @@ pub(super) fn change(options: InstalledModelOptions) -> Result<Change, String> {
         return Err("model profiles require an explicit model selection".into());
     }
     let profiles = requested_profiles(&options)?;
+    let ryan_voice = options
+        .model_ryan_voice
+        .as_deref()
+        .map(ryan::Selection::read)
+        .transpose()?;
     if options.without_selected_model {
         return Ok(Change::Remove);
     }
@@ -96,6 +120,7 @@ pub(super) fn change(options: InstalledModelOptions) -> Result<Change, String> {
         model_name: adapter.offer().identity.model_name.clone(),
         admitted_memory_mib,
         reviewed_offer: adapter.offer().clone(),
+        ryan_voice,
     };
     selection.validate()?;
     Ok(Change::Replace(Box::new(selection)))
@@ -140,6 +165,7 @@ pub(super) fn fixture_retained_selection() -> Selection {
         endpoint: "http://127.0.0.1:1".into(),
         model_name: model_name.clone(),
         admitted_memory_mib: 1,
+        ryan_voice: None,
         reviewed_offer: LocalModelOffer {
             identity: LocalModelIdentity {
                 runtime_name: "fixture-runtime".into(),

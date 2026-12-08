@@ -94,6 +94,37 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        if checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| matches!(base.kind.as_str(), "speech/synthesizer" | "compute/ollama"))
+        {
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            {
+                return StdHost::from_selected_model_image(
+                    config,
+                    image,
+                    &conduit_workspace_make::catalog(),
+                    &checked,
+                );
+            }
+            #[cfg(not(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            )))]
+            return Err(
+                "selected speech or Ollama IMAGE requires native model backing on x86_64 GNU/Linux"
+                    .into(),
+            );
+        }
         let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
@@ -136,6 +167,8 @@ impl Selection {
                 && !matches!(
                     base.kind.as_str(),
                     "audio/speaker"
+                        | "audio/microphone"
+                        | "speech/recognizer"
                         | "display/scanout"
                         | "viewer/visual-preferences"
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
@@ -155,6 +188,20 @@ impl Selection {
                 );
             }
         }
+        let speech_input = has_base("audio/microphone") || has_base("speech/recognizer");
+        #[cfg(not(target_os = "linux"))]
+        if speech_input {
+            return Err("selected microphone and recognition equipment require Linux".into());
+        }
+        #[cfg(target_os = "linux")]
+        let recognizer = checked
+            .configuration()
+            .bases
+            .iter()
+            .find(|base| base.kind == "speech/recognizer")
+            .and_then(|base| base.initialization.as_ref())
+            .map(super::recognition::initialize)
+            .transpose()?;
         let selected = self.prepare_playback(&config.boot_id, config.offer_generation)?;
         let quantity_selected = checked.configuration().bases.iter().any(|base| {
             matches!(
@@ -224,17 +271,18 @@ impl Selection {
             return match (selected.as_ref(), native_images) {
                 (Some(speaker), images) => {
                     StdHost::from_selected_timer_native_mask_with_equipment_and_playback_image(
-                        config, image, &catalog, &checked, parameters, output, None, input, images,
-                        speaker,
+                        config, image, &catalog, &checked, parameters, output, recognizer, input,
+                        images, speaker,
                     )
                 }
                 (None, Some(images)) => {
                     StdHost::from_selected_timer_native_mask_with_equipment_and_images_image(
-                        config, image, &catalog, &checked, parameters, output, None, input, images,
+                        config, image, &catalog, &checked, parameters, output, recognizer, input,
+                        images,
                     )
                 }
                 (None, None) => StdHost::from_selected_timer_native_mask_with_equipment_image(
-                    config, image, &catalog, &checked, parameters, output, None, input,
+                    config, image, &catalog, &checked, parameters, output, recognizer, input,
                 ),
             };
         }
@@ -315,6 +363,17 @@ impl Selection {
                     cpu,
                     creche,
                 },
+            );
+        }
+        #[cfg(target_os = "linux")]
+        if speech_input {
+            return StdHost::from_selected_speech_input_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                recognizer,
+                selected.as_ref(),
             );
         }
         if let Some(selected) = selected {
