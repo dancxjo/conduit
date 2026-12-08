@@ -153,7 +153,7 @@ fn native_label_configuration(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
 }
 
 fn strip_tokens<'a>(mut bytes: &'a [u8], tokens: &[&[u8]]) -> Option<&'a [u8]> {
-    for token in tokens {
+    for &token in tokens {
         bytes = skip_space(bytes).strip_prefix(token)?;
     }
     Some(bytes)
