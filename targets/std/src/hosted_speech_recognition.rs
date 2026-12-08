@@ -103,6 +103,8 @@ pub struct WhisperSpeechAdapter {
     discovery: WhisperDiscovery,
     limits: WhisperLimits,
     workspace: PathBuf,
+    #[cfg(target_os = "linux")]
+    process_address_space_bytes: Option<core::num::NonZeroU64>,
     last_receipt: Option<WhisperRecognitionReceipt>,
     proof_pcm_clip: Option<Vec<u8>>,
     evidence_text: Option<WhisperEvidenceText>,
@@ -121,6 +123,24 @@ impl WhisperEvidenceText {
 }
 
 impl WhisperDiscovery {
+    /// Prepare a Linux provider whose child alone receives the given virtual
+    /// address-space ceiling. The caller must fund this from its selected budget.
+    #[cfg(target_os = "linux")]
+    pub fn initialize_with_address_space_limit(
+        self,
+        limits: WhisperLimits,
+        bytes: core::num::NonZeroU64,
+    ) -> Result<WhisperSpeechAdapter, WhisperFailure> {
+        let limit =
+            libc::rlim_t::try_from(bytes.get()).map_err(|_| WhisperFailure::InvalidLimits)?;
+        if bytes.get() <= self.model_bytes || limit == libc::RLIM_INFINITY {
+            return Err(WhisperFailure::InvalidLimits);
+        }
+        let mut adapter = self.initialize(limits)?;
+        adapter.process_address_space_bytes = Some(bytes);
+        Ok(adapter)
+    }
+
     pub fn initialize(self, limits: WhisperLimits) -> Result<WhisperSpeechAdapter, WhisperFailure> {
         let limits = limits.validate()?;
         self.verify()?;
@@ -132,6 +152,8 @@ impl WhisperDiscovery {
             discovery: self,
             limits,
             workspace,
+            #[cfg(target_os = "linux")]
+            process_address_space_bytes: None,
             last_receipt: None,
             proof_pcm_clip: None,
             evidence_text: None,

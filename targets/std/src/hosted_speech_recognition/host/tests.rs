@@ -153,10 +153,19 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
     let executable = path("PETE_REAL_WHISPER_EXECUTABLE");
     let model = path("PETE_REAL_WHISPER_MODEL");
     let clips = path("PETE_REAL_WHISPER_CLIPS");
+    let discovery = discover(&executable, &model);
+    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(20));
+    #[cfg(target_os = "linux")]
+    let adapter = discovery
+        .initialize_with_address_space_limit(
+            limits,
+            core::num::NonZeroU64::new(768 * 1024 * 1024).unwrap(),
+        )
+        .unwrap();
+    #[cfg(not(target_os = "linux"))]
+    let adapter = discovery.initialize(limits).unwrap();
     let turns = committed_clip_play(
-        discover(&executable, &model)
-            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(20)))
-            .unwrap(),
+        adapter,
         [
             (
                 320,

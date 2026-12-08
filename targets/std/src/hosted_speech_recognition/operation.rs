@@ -50,6 +50,8 @@ pub(super) struct LaunchConfiguration<'a> {
     pub(super) discovery: &'a WhisperDiscovery,
     pub(super) workspace: &'a Path,
     pub(super) limits: WhisperLimits,
+    #[cfg(target_os = "linux")]
+    pub(super) process_address_space_bytes: Option<core::num::NonZeroU64>,
 }
 
 impl WhisperSpeechAdapter {
@@ -58,6 +60,8 @@ impl WhisperSpeechAdapter {
             discovery: &self.discovery,
             workspace: &self.workspace,
             limits: self.limits,
+            #[cfg(target_os = "linux")]
+            process_address_space_bytes: self.process_address_space_bytes,
         }
     }
 }
@@ -178,7 +182,11 @@ impl LaunchConfiguration<'_> {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         #[cfg(target_os = "linux")]
-        limit_provider_file_extent(&mut command, self.limits.maximum_text_bytes);
+        limit_provider_resources(
+            &mut command,
+            self.limits.maximum_text_bytes,
+            self.process_address_space_bytes,
+        );
         command.spawn().map_err(|_| WhisperFailure::SpawnFailed)
     }
 }
@@ -302,34 +310,53 @@ impl WhisperSpeechAdapter {
 }
 
 #[cfg(target_os = "linux")]
-fn limit_provider_file_extent(command: &mut Command, text_limit: u16) {
+fn limit_provider_resources(
+    command: &mut Command,
+    text_limit: u16,
+    address_space_bytes: Option<core::num::NonZeroU64>,
+) {
     use std::os::unix::process::CommandExt;
 
     // The WAV already exists and the provider only reads it. Give the child
     // one sentinel byte beyond the allowed transcript so a partial write
     // cannot appear to be a valid transcript at the exact limit.
     let extent = workspace::transcript_extent_with_sentinel(text_limit) as libc::rlim_t;
-    let limit = libc::rlimit {
-        rlim_cur: extent,
-        rlim_max: extent,
-    };
+    let address_space = address_space_bytes.map(|bytes| bytes.get() as libc::rlim_t);
     // SAFETY: this hook only makes Linux resource-limit syscalls using
     // copied scalar data and reports errno. It takes no locks or allocations.
     unsafe {
         command.pre_exec(move || {
-            let mut inherited = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-            if libc::getrlimit(libc::RLIMIT_FSIZE, inherited.as_mut_ptr()) != 0 {
-                return Err(std::io::Error::last_os_error());
+            lower_provider_limit(libc::RLIMIT_FSIZE, extent)?;
+            if let Some(bytes) = address_space {
+                lower_provider_limit(libc::RLIMIT_AS, bytes)?;
             }
-            let inherited = inherited.assume_init();
-            if inherited.rlim_cur < extent || inherited.rlim_max < extent {
-                return Err(std::io::Error::from_raw_os_error(libc::EPERM));
-            }
-            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
+            Ok(())
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+fn lower_provider_limit(
+    #[cfg(target_env = "gnu")] resource: libc::__rlimit_resource_t,
+    #[cfg(not(target_env = "gnu"))] resource: libc::c_int,
+    extent: libc::rlim_t,
+) -> std::io::Result<()> {
+    let mut inherited = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+    // SAFETY: getrlimit writes one rlimit on success to the valid pointer.
+    if unsafe { libc::getrlimit(resource, inherited.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let inherited = unsafe { inherited.assume_init() };
+    if inherited.rlim_cur < extent || inherited.rlim_max < extent {
+        return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+    }
+    let limit = libc::rlimit {
+        rlim_cur: extent,
+        rlim_max: extent,
+    };
+    // SAFETY: limit is fully initialized and remains alive for the syscall.
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }

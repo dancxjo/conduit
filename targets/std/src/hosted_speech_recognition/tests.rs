@@ -400,3 +400,37 @@ printf 'Pete, status%4340s' ' ' > "$out.txt"
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn provider_address_space_limit_reaches_child_without_changing_host() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-file) out=$2; shift 2;;
+    *) shift;;
+  esac
+done
+while read -r a b c soft hard unit; do
+    if [ "$a $b $c" = 'Max address space' ]; then
+        [ "$soft" = 67108864 ] && [ "$hard" = 67108864 ] || exit 17
+        printf 'Pete, status\n' > "$out.txt"
+        exit 0
+    fi
+done < /proc/self/limits
+exit 18
+"#,
+    );
+    let host_before = fs::read("/proc/self/limits").unwrap();
+    let budget = core::num::NonZeroU64::new(64 * 1024 * 1024).unwrap();
+    let mut adapter = discover(&executable, &model)
+        .initialize_with_address_space_limit(limits(Duration::from_secs(5)), budget)
+        .unwrap();
+    let audio = pcm(&[1, -2, 3, -4]);
+    adapter.recognize(&audio, &english(), || false).unwrap();
+    assert_eq!(fs::read("/proc/self/limits").unwrap(), host_before);
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

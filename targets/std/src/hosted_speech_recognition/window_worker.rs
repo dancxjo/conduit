@@ -52,6 +52,8 @@ impl WhisperWindowWorker {
         let discovery = adapter.discovery.clone();
         let workspace = adapter.workspace.clone();
         let limits = adapter.limits;
+        #[cfg(target_os = "linux")]
+        let process_address_space_bytes = adapter.process_address_space_bytes;
         let mailbox = Arc::new(Mailbox {
             slot: Mutex::new(Slot::Idle(Vec::with_capacity(capacity))),
             changed: Condvar::new(),
@@ -63,6 +65,8 @@ impl WhisperWindowWorker {
                 discovery: &discovery,
                 workspace: &workspace,
                 limits,
+                #[cfg(target_os = "linux")]
+                process_address_space_bytes,
             };
             worker_mailbox.serve(&configuration, &language);
         };
