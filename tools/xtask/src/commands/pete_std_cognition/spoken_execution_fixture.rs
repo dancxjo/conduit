@@ -21,9 +21,11 @@ pub(super) fn execute(
     );
     settle(host, &mut play, &mut episodes);
     let mut clock = PreparedClock::prepare().unwrap();
+    let mut prior_frames = 0;
     for (sequence, text) in [
         "The hallway label is COPPER KITE.",
         "What was the hallway label?",
+        "Remind me of the hallway label in two words.",
     ]
     .iter()
     .enumerate()
@@ -53,6 +55,20 @@ pub(super) fn execute(
             RemoteIngressOutcome::Accepted { sequence }
         );
         settle(host, &mut play, &mut episodes);
+        let (_, playback) = play
+            .playback_reports()
+            .next()
+            .expect("one admitted speaker");
+        let frames = playback.metrics.frames_committed;
+        println!("Turn {revision} committed {frames} total playback frames");
+        if revision > 1 {
+            assert!(
+                frames > prior_frames,
+                "reply {revision} supplied no new PCM before close"
+            );
+            assert!(episodes.last().unwrap().response().is_some());
+        }
+        prior_frames = frames;
     }
     for port in ["context", "frames", "reflections"] {
         play.close_external_fore(port, payload).unwrap();
@@ -61,15 +77,17 @@ pub(super) fn execute(
         settle(host, &mut play, &mut episodes),
         SchedulerStatus::Drained
     );
-    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes.len(), 3);
     assert_eq!(*episodes[1].episode(), 2);
     assert_eq!(*episodes[1].recalled().get()[0].episode(), 1);
-    assert!(episodes[1]
-        .response()
-        .unwrap()
-        .content()
-        .to_ascii_lowercase()
-        .contains("copper kite"));
+    assert!(
+        episodes[1]
+            .response()
+            .unwrap()
+            .content()
+            .to_ascii_lowercase()
+            .contains("copper kite")
+    );
     let reports: Vec<_> = play.playback_reports().collect();
     assert_eq!(reports.len(), 1);
     let (_, playback) = &reports[0];
@@ -106,7 +124,10 @@ fn settle(
             assert!(
                 handled,
                 "unhandled fixture Host Call {}",
-                play.host_request_view(request).unwrap().contract_id.as_str()
+                play.host_request_view(request)
+                    .unwrap()
+                    .contract_id
+                    .as_str()
             );
             transferred = true;
         }
