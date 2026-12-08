@@ -3,7 +3,7 @@ use conduit_audio::PcmClipView;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    committed_user_message, decode_speech_recognition_result, CommittedUserMessage,
+    committed_user_message, decode_speech_recognition_result, CommittedClipTurn,
     SpeechRecognitionResult,
 };
 
@@ -12,14 +12,6 @@ pub enum ClipCommitRefusal {
     InvalidClip,
     InvalidRecognition,
     ClipMismatch,
-}
-
-pub struct CommittedClipTurn {
-    pub message: CommittedUserMessage,
-    pub sample_clock: u64,
-    pub first_frame: u64,
-    pub frame_count: u32,
-    pub sample_rate_hz: u32,
 }
 
 /// Keep the audio clock and sample extent in their original domain. A
@@ -54,18 +46,21 @@ pub fn commit_recognized_clip(
         .next()
         .expect("validated nonempty PCM clip")
         .header;
-    Ok(Some(CommittedClipTurn {
+    CommittedClipTurn::new(
+        clip.frame_count(),
+        first.start_frame(),
         message,
-        sample_clock: first.clock_id(),
-        first_frame: first.start_frame(),
-        frame_count: clip.frame_count(),
-        sample_rate_hz: first.sample_rate_hz(),
-    }))
+        first.clock_id(),
+        first.sample_rate_hz(),
+    )
+    .map(Some)
+    .map_err(|_| ClipCommitRefusal::InvalidClip)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use conduit_plot::rust_binding::NativeRustBinding;
     use conduit_audio::{
         encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     };
@@ -99,9 +94,11 @@ mod tests {
         .unwrap();
         let encoded = crate::encode_speech_recognition_result(&result).unwrap();
         let turn = commit_recognized_clip(&pcm, &encoded).unwrap().unwrap();
-        assert_eq!(turn.message.text, "Pete, hello");
-        assert_eq!((turn.sample_clock, turn.first_frame), (7, 320));
-        assert_eq!((turn.frame_count, turn.sample_rate_hz), (160, 16_000));
+        let structured = turn.into_structured().unwrap();
+        let turn = CommittedClipTurn::from_structured(structured).unwrap();
+        assert_eq!(turn.message().text, "Pete, hello");
+        assert_eq!((*turn.sample_clock(), *turn.first_frame()), (7, 320));
+        assert_eq!((*turn.frame_count(), *turn.sample_rate_hz()), (160, 16_000));
         assert!(matches!(
             commit_recognized_clip(&clip(8), &encoded),
             Err(ClipCommitRefusal::ClipMismatch)

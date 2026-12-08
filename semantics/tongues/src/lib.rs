@@ -6,7 +6,7 @@ mod generated {
 }
 
 pub use generated::{
-    CommittedUserMessage, HouseGenerationRequest, LiveConversationSpeechRequirements,
+    CommittedClipTurn, CommittedUserMessage, HouseGenerationRequest, LiveConversationSpeechRequirements,
     RecognitionTextRefusal, RecognizedSpeechText, SpeakableSegment, SpeechCommitReason,
     SpeechCommitRefusal, SpeechDigest, SpeechOutcome, SpeechOutcomePlayed,
     SpeechOutcomeWavArtifact, SpeechOutputCondition, SpeechRecognitionAttempt,

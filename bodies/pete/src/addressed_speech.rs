@@ -65,13 +65,13 @@ pub fn pete_frame_from_recognized_clip(
     };
     let observed_at = anchor
         .observation_start(
-            turn.sample_clock,
-            turn.sample_rate_hz,
-            turn.first_frame,
-            turn.frame_count,
+            *turn.sample_clock(),
+            *turn.sample_rate_hz(),
+            *turn.first_frame(),
+            *turn.frame_count(),
         )
         .map_err(PeteRecognizedClipRefusal::CaptureClock)?;
-    pete_addressed_speech_utterance(&turn.message, observed_at, retain)
+    pete_addressed_speech_utterance(turn.message(), observed_at, retain)
         .map_err(PeteRecognizedClipRefusal::Cognition)?
         .map(|speech| speech.into_cognition_frame(revision, temporal_policy))
         .transpose()

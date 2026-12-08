@@ -26,6 +26,16 @@ type CommittedUserMessage = {
     text: Text <= 256B not in [""]
 }
 
+# The committed message and its source extent cross a Cord together.
+# A PCM clock is independent of Host monotonic time.
+type CommittedClipTurn = {
+    message: CommittedUserMessage
+    sample_clock: U64 in 1..=18446744073709551615
+    first_frame: U64
+    frame_count: U32 in 1..=96000
+    sample_rate_hz: U32 in 8000..=192000
+}
+
 type SpeechRecognitionDisposition =
     recognized
     | no_speech
