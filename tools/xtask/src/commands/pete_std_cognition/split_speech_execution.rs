@@ -97,7 +97,7 @@ pub(super) fn run(
     assert_eq!(voiced_blocks, 241);
     // The quiet tail uses the capture clock's 20 ms cadence. After a slow
     // scheduler turn the feeder delays later blocks instead of catching up in bursts.
-    let quiet_blocks = 6_000;
+    let quiet_blocks = 9_000;
     let period = Duration::from_millis(20);
     let pcm_frames_per_block = u64::from(conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES);
     let quiet_start = voiced_input
@@ -192,7 +192,7 @@ pub(super) fn run(
             replies_during_quiet = sent;
         }
         assert_eq!(
-            sink.admit_external_fore("pcm", track, captured, &frame)
+            sink.admit_rolling_local_pcm_fore("pcm", captured, &frame)
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence: captured },
         );
@@ -239,7 +239,7 @@ pub(super) fn run(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    sink.close_external_fore("pcm", track).unwrap();
+    sink.close_rolling_local_pcm_fore("pcm").unwrap();
     step_speaker(&mut sink);
     assert!(sink.egress_terminal(capture_egress).unwrap());
     close_cord(
@@ -284,6 +284,27 @@ pub(super) fn run(
     );
     verify_remote_signs(&source, egress, capture_ingress, returned, clips, retention);
     verify_remote_signs(&sink, capture_egress, ingress, clips, returned, retention);
+    assert!(captured > u64::from(retention.event_items));
+    let pcm_fore_signs = sink
+        .kernel_signs()
+        .events()
+        .filter(|event| {
+            sink.kernel_signs()
+                .remote_identity(event.sequence)
+                .is_some_and(|identity| {
+                    sink.kernel_identity().fore_endpoints.iter().any(|fore| {
+                        fore.endpoint == identity.endpoint
+                            && fore.cord == identity.cord
+                            && fore.front_port_id.as_str() == "pcm"
+                    })
+                })
+        })
+        .count();
+    assert_eq!(
+        pcm_fore_signs, 1,
+        "only the local PCM close should remain after drain"
+    );
+
     let gap = sink
         .kernel_signs()
         .retention_gap()

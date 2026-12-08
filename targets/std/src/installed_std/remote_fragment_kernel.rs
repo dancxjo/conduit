@@ -23,6 +23,7 @@ mod cord_bridge;
 mod evidence;
 mod external_fore;
 mod failure;
+mod local_pcm_retirement;
 mod pcm_conversion;
 mod playback;
 mod pure_expression;
