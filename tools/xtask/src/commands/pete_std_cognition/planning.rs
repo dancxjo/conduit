@@ -142,7 +142,11 @@ fn authoring_source(
         )?;
     }
     let (source, entry) = match (cadenced, checkpoint.is_some(), history) {
-        (_, _, true) => (
+        (false, _, true) => (
+            include_str!("../../../../../plots/pete-cognition-cadenced/addressed-history.conduit"),
+            "pete-cognition-resumable",
+        ),
+        (true, _, true) => (
             include_str!("../../../../../plots/pete-cognition-cadenced/history.conduit"),
             "pete-cognition",
         ),
@@ -407,13 +411,13 @@ fn checked_spoken_plot(
     let source = [
         include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit"),
         if reply_events {
-            include_str!("../../../../../plots/pete-cognition-cadenced/spoken-reply-events.conduit")
+            include_str!("../../../../../plots/pete-cognition-cadenced/spoken-addressed-replies.conduit")
         } else {
             include_str!("../../../../../plots/pete-cognition-cadenced/spoken-history.conduit")
         },
     ]
     .join("\n");
-    authoring_source(Some(seed), true, true, Some(&source))
+    authoring_source(Some(seed), !reply_events, true, Some(&source))
 }
 
 #[cfg(test)]
@@ -557,18 +561,20 @@ fn exercise_spoken_pete(execute: bool) {
     )
     .unwrap();
     host.attach_ryan_body_voice(ryan).unwrap();
-    prepare_cadenced(&mut host, &plot).unwrap();
+    if !execute {
+        prepare_cadenced(&mut host, &plot).unwrap();
+    }
     let advertisement = host.advertisement();
     let voice = host.selected_ryan_body_grant().unwrap();
     let playback = host
         .continuous_playback_authority_grant("grant/pete-fixture/speaker")
         .unwrap();
-    assert!(plan_with_mode(advertisement, &plot, true, true, &[], Some(&speaker)).is_err());
+    assert!(plan_with_mode(advertisement, &plot, true, !execute, &[], Some(&speaker)).is_err());
     let plan = plan_with_mode(
         advertisement,
         &plot,
         true,
-        true,
+        !execute,
         &[voice, playback],
         Some(&speaker),
     )

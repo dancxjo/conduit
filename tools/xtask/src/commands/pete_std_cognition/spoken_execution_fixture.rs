@@ -60,19 +60,14 @@ pub(super) fn execute(
             RemoteIngressOutcome::Accepted { sequence }
         );
         settle(host, &mut play, &mut episodes);
-        assert_eq!(
-            play.admit_external_fore("reflections", payload, sequence, &revision.to_le_bytes())
-                .unwrap(),
-            RemoteIngressOutcome::Accepted { sequence }
-        );
-        settle(host, &mut play, &mut episodes);
+        assert_eq!(episodes.len(), revision as usize);
         let (_, playback) = play
             .playback_reports()
             .next()
             .expect("one admitted speaker");
         let frames = playback.metrics.frames_committed;
         println!("Turn {revision} committed {frames} total playback frames");
-        if revision > 1 {
+        {
             assert!(
                 frames > prior_frames,
                 "reply {revision} supplied no new PCM before close"
@@ -81,7 +76,7 @@ pub(super) fn execute(
         }
         prior_frames = frames;
     }
-    for port in ["context", "frames", "reflections"] {
+    for port in ["context", "frames"] {
         play.close_external_fore(port, payload).unwrap();
     }
     assert_eq!(
@@ -200,7 +195,7 @@ fn settle(
             );
             transferred = true;
         }
-        for port in ["reactions", "attention", "episodes", "checkpoints"] {
+        for port in ["episodes", "checkpoints"] {
             while let Some(value) = play
                 .take_external_fore(port, ConnectionTrack::Payload)
                 .unwrap()
