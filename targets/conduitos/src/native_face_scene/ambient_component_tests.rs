@@ -683,7 +683,17 @@ mod wallpaper_cover;
 
 #[test]
 fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
-    let before = picture_fixture()
+    let mut face = picture_fixture();
+    let extras = ["a-field", "ambient/test/unmatched"];
+    face.subjects
+        .retain(|subject| !extras.contains(&subject.identity.as_str()));
+    face.relationships
+        .retain(|relation| !extras.contains(&relation.target.as_str()));
+    face.text
+        .retain(|text| !extras.contains(&text.subject.as_str()));
+    face.actions
+        .retain(|action| !extras.contains(&action.target.as_str()));
+    let before = refresh(face)
         .with_composition(vec![
             FaceCompositionRelation::new(
                 "fixture/clock-wallpaper".into(),
@@ -701,6 +711,24 @@ fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
     let mut scene = prepare(before.clone());
     let last = scene.pages() - 1;
     assert_eq!(last, 2);
+    assert!(
+        scene
+            .primary
+            .iter()
+            .any(|row| row.page == 1 && row.text == "Weather")
+    );
+    assert!(
+        scene
+            .primary
+            .iter()
+            .all(|row| !row.text.contains("photographer and license"))
+    );
+    assert!(
+        scene
+            .details
+            .iter()
+            .any(|row| row.text.contains("photographer and license"))
+    );
     assert!(
         scene
             .primary
