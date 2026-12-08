@@ -69,13 +69,25 @@ pub(crate) fn run(
     let mut parallel_observed = false;
     let mut clips = 0;
     let mut blocks = 0;
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(120);
+    let mut next_report = started + Duration::from_secs(5);
+    let mut reported_episodes = 0;
     let mut longest_turn = Duration::ZERO;
     let mut last_turn = Instant::now();
     loop {
         let now = Instant::now();
         longest_turn = longest_turn.max(now - last_turn);
         last_turn = now;
+        if now >= next_report {
+            let (_, report) = robot.playback_reports().next().unwrap();
+            println!(
+                "Standing replay {:?}: {clips} clips, {} episodes, {blocks} reply blocks, {} frames, model pending {:?}, capture completed {:?}",
+                now - started, episodes.len(), report.metrics.frames_committed,
+                pending_call(&source, model_node), last_completion(&robot, capture_node),
+            );
+            next_report = now + Duration::from_secs(5);
+        }
         assert!(now < deadline, "standing replay did not finish");
         step_capture(speaker, &mut robot);
         compute
@@ -150,6 +162,14 @@ pub(crate) fn run(
             },
         ) {
             blocks += 1;
+        }
+        for episode in &episodes[reported_episodes..] {
+            println!(
+                "Gemma episode {} produced response: {}",
+                reported_episodes + 1,
+                episode.response().is_some()
+            );
+            reported_episodes += 1;
         }
         let (_, playback) = robot.playback_reports().next().unwrap();
         if playback.metrics.frames_committed == 57_400 {

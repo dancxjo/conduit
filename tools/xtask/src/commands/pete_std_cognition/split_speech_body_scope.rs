@@ -97,9 +97,21 @@ pub(super) fn verify(plan: &Plan, hosts: &[HostAdvertisement; 2]) {
                 let bound_resources = fragment
                     .placements
                     .iter()
-                    .flat_map(|gear| &gear.resources)
-                    .filter(|r| r.protected.is_some() || r.compute.is_some())
-                    .count();
+                    .flat_map(|gear| gear.resources.iter().map(move |resource| (gear, resource)))
+                    .filter(|(_, resource)| {
+                        resource.protected.is_some() || resource.compute.is_some()
+                    })
+                    .map(|(gear, resource)| {
+                        (
+                            gear.kind_id.as_str(),
+                            resource.class_id.as_str(),
+                            resource.protected.is_some(),
+                            resource.compute.is_some(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                println!("Owned layout resource bindings (Gear, class, protected, compute): {bound_resources:?}");
+                let bound_resources = bound_resources.len();
                 format!(
                     "UnsupportedOwnedLayout (activations {}, activation preparations {}, retained states {}, shared pools {}, fusions {}, regions {}, terminal-transducing placements {transductions}, protected or compute resource bindings {bound_resources}, resource Cords {}, constrained Fores {typed_fore}, Fores on placements with realization properties {realized_fore})",
                     plot.activations.len(), plot.activation_preparations.len(), fragment.states.iter().filter(|state| state.retained.is_some()).count(),
