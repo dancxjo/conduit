@@ -6,6 +6,10 @@ use conduit_core::BoundedResourceRef;
 use conduit_dht11_observation::{recording::recording_reference_scope, ObservationContract};
 use std::io::ErrorKind;
 
+#[path = "residence/selection.rs"]
+mod selection;
+use selection::RecordingSelection;
+
 const MAX_BYTES: u64 = 12 * 1024;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -14,6 +18,8 @@ enum Generation {
     Pending {
         reference: Vec<u8>,
         content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<RecordingSelection>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prior_retirement: Option<Retirement>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,22 +164,62 @@ impl RecordingResidence {
 
     pub(in crate::durable_host) fn retain(
         &self,
+        context: RecordingContext<'_>,
         pending: &PendingRecordingSnapshot,
     ) -> Result<(), String> {
+        let selection = RecordingSelection::new(context, pending)?;
         match self.read()? {
             Some(Generation::Pending {
-                reference, content, ..
+                reference,
+                content,
+                selection: retained,
+                prior_retirement,
+                attempt,
             }) if reference == pending.expected_reference() && content == pending.content() => {
+                if retained.is_none() {
+                    return self.write(&Generation::Pending {
+                        reference,
+                        content,
+                        selection: Some(selection),
+                        prior_retirement,
+                        attempt,
+                    });
+                }
+                if retained.as_ref() != Some(&selection) {
+                    return Err(
+                        "recording selection differs from retained generation custody".into(),
+                    );
+                }
                 self.sync_directory()
             }
             Some(_) => Err("recording residence already owns another generation or receipt".into()),
             None => self.write(&Generation::Pending {
                 reference: pending.expected_reference().to_vec(),
                 content: pending.content().into(),
+                selection: Some(selection),
                 prior_retirement: None,
                 attempt: None,
             }),
         }
+    }
+
+    /// Reopen an unsigned generation only on its original producer Boot.
+    /// A signed attempt has a separate recovery path and cannot be re-signed.
+    pub(in crate::durable_host) fn reopen_unsigned_generation(
+        &self,
+        actual: &HostAdvertisement,
+    ) -> Result<PendingRecordingSnapshot, String> {
+        let Some(Generation::Pending {
+            reference,
+            content,
+            selection: Some(selection),
+            attempt: None,
+            ..
+        }) = self.read()?
+        else {
+            return Err("recording publication requires a retained unsigned generation".into());
+        };
+        selection.reopen(actual, &reference, &content)
     }
 
     /// Retain the exact signed attempt before the producer writes it to the
@@ -191,6 +237,7 @@ impl RecordingResidence {
         let Generation::Pending {
             reference,
             content,
+            selection,
             attempt,
             ..
         } = &mut generation
@@ -201,6 +248,22 @@ impl RecordingResidence {
             || content.as_str() != signed.pending.content()
         {
             return Err("recording attempt differs from the retained generation".into());
+        }
+        if let Some(retained) = selection {
+            let signed_selection = RecordingSelection::new(
+                RecordingContext {
+                    host: &signed.challenge.member.host_id,
+                    boot: &signed.challenge.member.boot_id,
+                    plan: &signed.origin.plan,
+                    play: &signed.origin.play,
+                },
+                signed.pending,
+            )?;
+            if *retained != signed_selection {
+                return Err(
+                    "recording attempt differs from the retained producer selection".into(),
+                );
+            }
         }
         let next = RetainedAttempt {
             challenge: signed.challenge.clone(),
@@ -285,9 +348,11 @@ impl RecordingResidence {
     /// after an uncertain directory sync.
     pub(in crate::durable_host) fn advance(
         &self,
+        context: RecordingContext<'_>,
         previous: &BoundedResourceRef,
         next: &PendingRecordingSnapshot,
     ) -> Result<(), String> {
+        let selection = RecordingSelection::new(RecordingContext { ..context }, next)?;
         let previous_scope = recording_reference_scope(previous)
             .map_err(|e| format!("previous recording reference: {e:?}"))?;
         let next_reference = BoundedResourceRef::decode(next.expected_reference())
@@ -304,6 +369,7 @@ impl RecordingResidence {
                 self.write(&Generation::Pending {
                     reference: next.expected_reference().to_vec(),
                     content: next.content().into(),
+                    selection: Some(selection),
                     prior_retirement: Some(retirement),
                     attempt: None,
                 })
@@ -317,7 +383,7 @@ impl RecordingResidence {
                 && reference == next.expected_reference()
                 && content == next.content() =>
             {
-                self.sync_directory()
+                self.retain(context, next)
             }
             _ => Err("recording advance requires the exact prior retirement".into()),
         }

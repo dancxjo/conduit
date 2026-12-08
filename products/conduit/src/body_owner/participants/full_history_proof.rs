@@ -1,4 +1,4 @@
-//! Optional genuine Owner64 → authenticated loopback → production native C ABI.
+//! Genuine Owner history → authenticated loopback → production native C ABI.
 //! This proves CPU protocol/ABI composition, not Chromium, WASM or physical Show.
 use super::*;
 use conduit_face::{OwnerFaceSnapshotRequest, OWNER_FACE_REQUEST_SCHEMA};
@@ -7,14 +7,14 @@ mod abi;
 mod assertions;
 mod carrier;
 
-pub(crate) struct Browser64Proof {
+pub(crate) struct BrowserHistoryProof {
     runtime: abi::Runtime,
     carrier: carrier::Carrier,
     snapshot: BrowserAdmittedSnapshot,
     window: String,
-    output: PathBuf,
+    output: Option<PathBuf>,
 }
-impl Browser64Proof {
+impl BrowserHistoryProof {
     pub(crate) fn prepare_if_requested(owner: &mut Owner, root: &Path) -> Option<Self> {
         let output = PathBuf::from(std::env::var_os(
             "CONDUIT_ENVIRONMENT_HISTORY64_BROWSER_PROOF_DIR",
@@ -31,6 +31,17 @@ impl Browser64Proof {
             .unwrap()
             .starts_with(&allowed));
         fs::create_dir(&output).expect("proof directory must be fresh");
+        Some(Self::prepare(owner, root, Some(output)))
+    }
+
+    pub(crate) fn prepare_local(owner: &mut Owner, root: &Path, output: Option<PathBuf>) -> Self {
+        if let Some(output) = output.as_ref() {
+            fs::create_dir(output).expect("proof directory must be fresh");
+        }
+        Self::prepare(owner, root, output)
+    }
+
+    fn prepare(owner: &mut Owner, root: &Path, output: Option<PathBuf>) -> Self {
         let (runtime, advertisement, key) = abi::Runtime::initialize();
         let mut carrier = carrier::Carrier::open();
         let binding = carrier.socket.binding().clone();
@@ -75,16 +86,29 @@ impl Browser64Proof {
         });
         assert!(matches!(serde_json::from_slice::<Out>(&admitted).unwrap(),
             Out::Admitted { credential, .. } if credential == snapshot.credential));
-        Some(Self {
+        Self {
             runtime,
             carrier,
             snapshot,
             window: authorization.window_id,
             output,
-        })
+        }
     }
 
-    pub(crate) fn finish(mut self, owner: &mut Owner, root: &Path) {
+    pub(crate) fn finish(self, owner: &mut Owner, root: &Path) {
+        self.verify(owner, root, None);
+    }
+
+    pub(crate) fn verify_same_face(
+        self,
+        owner: &mut Owner,
+        root: &Path,
+        original: &conduit_face::Face,
+    ) {
+        self.verify(owner, root, Some(original));
+    }
+
+    fn verify(mut self, owner: &mut Owner, root: &Path, original: Option<&conduit_face::Face>) {
         let credential = &self.snapshot.credential;
         let request = OwnerFaceSnapshotRequest {
             schema: OWNER_FACE_REQUEST_SCHEMA.into(),
@@ -121,7 +145,13 @@ impl Browser64Proof {
         assert_eq!(face.basis.body_id.as_ref(), Some(&request.body_id));
         assert!(owner.browser_face_response_bytes(&request, &face).is_some());
         let raw = serde_json::to_vec(&face).unwrap();
-        assert!(raw.len() > conduit_face::MAX_OWNER_FACE_RESPONSE_BYTES);
+        let expected_samples = if let Some(original) = original {
+            assert_eq!(&face, original);
+            1
+        } else {
+            assert!(raw.len() > conduit_face::MAX_OWNER_FACE_RESPONSE_BYTES);
+            64
+        };
         let mut foreign = request.clone();
         foreign.boot_id = "boot/foreign".into();
         assert!(owner.browser_face_response_bytes(&foreign, &face).is_none());
@@ -137,10 +167,10 @@ impl Browser64Proof {
         });
         let (basis, prepared) = self.runtime.prepare(&request.body_id, &frame);
         assert_eq!(prepared["show_state"], "prepared");
-        assertions::complete_view(&face, &prepared);
+        assertions::complete_view(&face, &prepared, expected_samples);
         let (available, show) = self.runtime.acknowledge(&prepared);
         assert_eq!(available["show_state"], "available");
-        assertions::complete_view(&face, &available);
+        assertions::complete_view(&face, &available, expected_samples);
         let (canonical, decoded) = self.runtime.canonical();
         assert_eq!(
             canonical, raw,
@@ -163,46 +193,60 @@ impl Browser64Proof {
         owner
             .acknowledge_browser_mask_show(&self.window, &binding, &ack_request, &ack_show)
             .unwrap();
-        self.write(
-            "browser-advertisement.json",
-            &serde_json::to_vec(self.snapshot.browser_advertisement.as_deref().unwrap()).unwrap(),
-        );
-        self.write(
-            "owner-advertisement.json",
-            &serde_json::to_vec(owner.host.advertisement()).unwrap(),
-        );
-        self.write("owner-frame.json", &frame);
-        self.write("host-basis.json", &basis);
-        self.write("canonical-face.json", &canonical);
-        self.write(
-            "available-view.json",
-            &serde_json::to_vec(&available).unwrap(),
-        );
-        self.write("show-receipt.json", &serde_json::to_vec(&show).unwrap());
-        self.write(
-            "result.json",
-            &serde_json::to_vec(&serde_json::json!({
-                "proof_class": "native-cpu-admission-loopback-abi", "body_id": request.body_id,
-                "browser_host": self.runtime.host, "browser_boot": self.runtime.boot,
-                "face_id": face.identity, "face_revision": face.revision.to_string(),
-                "face_bytes": raw.len(), "frame_bytes": frame.len(),
-                "full_readings_per_channel": 64, "channels": 2,
-                "chromium": false, "wasm": false, "physical_show": false,
-            }))
-            .unwrap(),
-        );
+        if let Some(output) = self.output.as_deref() {
+            Self::write(
+                output,
+                "browser-advertisement.json",
+                &serde_json::to_vec(self.snapshot.browser_advertisement.as_deref().unwrap())
+                    .unwrap(),
+            );
+            Self::write(
+                output,
+                "owner-advertisement.json",
+                &serde_json::to_vec(owner.host.advertisement()).unwrap(),
+            );
+            Self::write(output, "owner-frame.json", &frame);
+            Self::write(output, "host-basis.json", &basis);
+            Self::write(output, "canonical-face.json", &canonical);
+            Self::write(
+                output,
+                "available-view.json",
+                &serde_json::to_vec(&available).unwrap(),
+            );
+            Self::write(
+                output,
+                "show-receipt.json",
+                &serde_json::to_vec(&show).unwrap(),
+            );
+            Self::write(
+                output,
+                "result.json",
+                &serde_json::to_vec(&serde_json::json!({
+                    "proof_class": "native-cpu-admission-loopback-abi", "body_id": request.body_id,
+                    "browser_host": self.runtime.host, "browser_boot": self.runtime.boot,
+                    "face_id": face.identity, "face_revision": face.revision.to_string(),
+                    "face_bytes": raw.len(), "frame_bytes": frame.len(),
+                    "full_readings_per_channel": expected_samples, "channels": 2,
+                    "chromium": false, "wasm": false, "physical_show": false,
+                }))
+                .unwrap(),
+            );
+        }
         owner.browser_leave(root, &self.window, credential).unwrap();
         assert!(owner
             .acknowledge_browser_mask_show(&self.window, &binding, &request, &show)
             .is_err());
         assert!(owner.browser_face_response_bytes(&request, &face).is_none());
-        eprintln!(
-            "original64 authenticated native ABI proof={}",
-            self.output.display()
-        );
+        owner.browser_cancel_window(root, &self.window).unwrap();
+        if let Some(output) = self.output {
+            eprintln!(
+                "authenticated recording history native ABI proof={}",
+                output.display()
+            );
+        }
     }
-    fn write(&self, name: &str, bytes: &[u8]) {
-        let path = self.output.join(name);
+    fn write(output: &Path, name: &str, bytes: &[u8]) {
+        let path = output.join(name);
         assert!(!path.exists());
         fs::write(path, bytes).unwrap();
     }

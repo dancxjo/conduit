@@ -10,7 +10,15 @@ use conduit_dht11_observation::{
     ObservationContract,
 };
 use conduit_std_host::StdHostConfig;
-use std::path::Path;
+use std::{path::Path, sync::Mutex};
+
+// Each case qualifies a single Owner and producer under their real protocol
+// deadlines. Schedule these multi-process fixtures separately in the parallel
+// product shard; libtest concurrence is outside the fixture topology.
+static RECORDING_FIXTURE: Mutex<()> = Mutex::new(());
+
+#[path = "publication/history.rs"]
+mod history;
 
 fn sources(
     root: &Path,
@@ -88,27 +96,71 @@ fn sources(
 
 #[test]
 fn authenticated_chunk_reaches_independently_selected_residence_publication() {
-    run(false, false);
+    run(false, None);
 }
 
 #[test]
 fn authenticated_chunk_commits_in_the_same_owner_recording_image() {
-    run(true, false);
+    run(true, None);
 }
 
 #[test]
 fn selected_owner_route_returns_acceptance_only_for_the_retained_source_commit() {
-    run(true, true);
+    run(true, Some(InstalledRoute::Retained));
+}
+
+#[test]
+fn installed_producer_publishes_and_retires_on_pinned_tls() {
+    run(true, Some(InstalledRoute::Publish));
 }
 
 #[path = "publication/recovery.rs"]
 mod recovery;
 
-fn run(recording: bool, installed_route: bool) {
-    let root = std::env::temp_dir().join(crate::durable_host::fresh_identity(
-        "recording-residence",
-        "test",
-    ));
+#[test]
+fn fresh_boot_after_recorder_effect_recovers_and_retires_exact_generation() {
+    run(true, Some(InstalledRoute::Interrupted));
+}
+
+#[test]
+fn fresh_boot_recovers_signed_recording_that_never_reached_owner() {
+    run(true, Some(InstalledRoute::BeforePayload));
+}
+
+#[test]
+fn fresh_boot_recovers_and_retires_from_archived_recorder_acceptance() {
+    run(true, Some(InstalledRoute::Archived));
+}
+
+enum InstalledRoute {
+    Retained,
+    Archived,
+    Interrupted,
+    Publish,
+    BeforePayload,
+}
+
+fn run(recording: bool, installed_route: Option<InstalledRoute>) {
+    let _fixture = RECORDING_FIXTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let live_service = match installed_route {
+        Some(InstalledRoute::Publish) => {
+            std::env::var_os("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR")
+                .map(std::path::PathBuf::from)
+        }
+        _ => None,
+    };
+    let root = if let Some(service) = live_service.as_ref() {
+        assert!(service.is_absolute());
+        std::fs::create_dir(service).expect("browser service directory must be fresh");
+        service.join("state")
+    } else {
+        std::env::temp_dir().join(crate::durable_host::fresh_identity(
+            "recording-residence",
+            "test",
+        ))
+    };
     std::fs::create_dir_all(root.join("snapshots")).unwrap();
     std::fs::create_dir(root.join("body-state")).unwrap();
     crate::durable_host::write_json_atomic(
@@ -132,8 +184,21 @@ fn run(recording: bool, installed_route: bool) {
     let advertisement = producer.receipt.host_advertisement.clone();
     let producer_host = advertisement.host_id.clone();
     let producer_boot = advertisement.boot_id.clone();
-    let plan: PlanId = "plan/fixture-producer".into();
-    let play: ActivePlayId = "play/fixture-producer".into();
+    let sampler = installed_route.as_ref().and_then(|route| {
+        recovery::sampler_generation(
+            &root,
+            &producer_host,
+            &producer_boot,
+            matches!(route, InstalledRoute::Publish),
+        )
+    });
+    let plan = sampler
+        .as_ref()
+        .map_or_else(|| "plan/fixture-producer".into(), |s| s.plan_id.clone());
+    let play = sampler.as_ref().map_or_else(
+        || "play/fixture-producer".into(),
+        |s| s.active_play_id.clone(),
+    );
     let context = || RecordingContext {
         host: &producer_host,
         boot: &producer_boot,
@@ -143,7 +208,9 @@ fn run(recording: bool, installed_route: bool) {
     let contract = ObservationContract::prepare().unwrap();
     let extent = PreparedRecordingSnapshot::content_bytes(context(), &contract, 1).unwrap();
     let reference = BoundedResourceRef {
-        identity: ResourceSemanticIdentity::from_digest([61; 32]),
+        identity: ResourceSemanticIdentity::from_digest(
+            [if sampler.is_some() { 3 } else { 61 }; 32],
+        ),
         content_profile: "text/json-utf8@1".into(),
         access_class: "resource/snapshot@1".into(),
         extent: ResourceExtent {
@@ -151,16 +218,42 @@ fn run(recording: bool, installed_route: bool) {
             items: Some(1),
         },
         lifetime: ResourceLifetime {
-            version: ResourceVersionIdentity::from_digest([62; 32]),
+            version: ResourceVersionIdentity::from_digest(
+                [if sampler.is_some() { 4 } else { 62 }; 32],
+            ),
             expires_at: None,
         },
     };
-    let mut snapshot =
-        PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
-    snapshot
-        .append(1, 10, RecordingDisposition::CaptureTimeout, None)
-        .unwrap();
-    let pending = PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap();
+    let pending = if let Some(sampler) = sampler {
+        if !matches!(installed_route, Some(InstalledRoute::Publish)) {
+            let mut reader = PreparedRecordingReader::prepare(context(), &contract).unwrap();
+            reader.read(&sampler.sealed).unwrap();
+            let sample = reader.sample(0).unwrap();
+            assert_eq!(sample.disposition, RecordingDisposition::CaptureTimeout);
+            assert_eq!(sample.sampled_at_boot_ms, recovery::CAPTURED_AT_BOOT_MS);
+            assert!(sample.observation.is_none());
+        }
+        conduit_dht11_observation::recording::PendingRecordingSnapshot::recover(
+            context(),
+            &contract,
+            1,
+            &reference,
+            &sampler.reference,
+            &sampler.sealed,
+        )
+        .unwrap()
+    } else {
+        let mut snapshot =
+            PreparedRecordingSnapshot::prepare(context(), &contract, 1, &reference).unwrap();
+        if matches!(installed_route, Some(InstalledRoute::Publish)) {
+            recovery::append_decoded_capture(&mut snapshot, &contract);
+        } else {
+            snapshot
+                .append(1, 10, RecordingDisposition::CaptureTimeout, None)
+                .unwrap();
+        }
+        PreparedRecordingSnapshot::take_pending(&mut Some(snapshot)).unwrap()
+    };
     let residence = RecordingResidence::open(&producer.root).unwrap();
     assert!(matches!(
         residence
@@ -168,10 +261,34 @@ fn run(recording: bool, installed_route: bool) {
             .unwrap(),
         RecordingRecovery::Absent
     ));
-    residence.retain(&pending).unwrap();
+    residence.retain(context(), &pending).unwrap();
     assert!(RecordingResidence::open(&producer.root).is_err());
     drop(residence);
     let residence = RecordingResidence::open(&producer.root).unwrap();
+    let unsigned = residence
+        .reopen_unsigned_generation(&advertisement)
+        .unwrap();
+    assert_eq!(unsigned.content(), pending.content());
+    let mut different_boot = advertisement.clone();
+    different_boot.boot_id = "boot/wrong-unsigned-producer".into();
+    assert!(residence
+        .reopen_unsigned_generation(&different_boot)
+        .is_err());
+    if matches!(installed_route, Some(InstalledRoute::Publish)) {
+        let file = producer.root.join("body/recording-generation.json");
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("selection").unwrap();
+        crate::durable_host::write_json_atomic(&file, &legacy).unwrap();
+        assert!(residence
+            .reopen_unsigned_generation(&advertisement)
+            .is_err());
+        residence.retain(context(), &pending).unwrap();
+        let reopened = residence
+            .reopen_unsigned_generation(&advertisement)
+            .unwrap();
+        assert_eq!(reopened.content(), pending.content());
+    }
     let RecordingRecovery::Pending(pending) = residence
         .recover(context(), &contract, 1, &reference)
         .unwrap()
@@ -205,18 +322,44 @@ fn run(recording: bool, installed_route: bool) {
         ).is_err(), "recording Source must not acquire ambient producer selection");
     }
     let (host, selection, source) = if recording {
-        crate::durable_host::selected_host_configuration::body_residence::initialized_recording_test_fixture(
-            config, &host_source, &source_text, selected_producer.clone(),
+        let host_path = root.join("recording.host.conduit");
+        let source_path = root.join("recording.conduit");
+        let producer_path = root.join("recording-producer.json");
+        std::fs::write(&host_path, &host_source).unwrap();
+        std::fs::write(&source_path, &source_text).unwrap();
+        crate::durable_host::write_json_atomic(
+            &producer_path,
+            &serde_json::json!({
+                "schema": "conduit.environment/recording-producer@1",
+                "host_id": producer_host,
+                "boot_id": producer_boot,
+                "plan_id": plan,
+                "active_play_id": play,
+                "samples": 1,
+            }),
         )
+        .unwrap();
+        recovery::configure_recorder(&root, &host_path, &source_path, &producer_path);
+        std::fs::remove_file(producer_path).unwrap();
+        recovery::initialize_retained_recorder(&root, config).map(|(host, selection)| {
+            let source = crate::plot_source::parse(&source_text)
+                .unwrap()
+                .expand_entry_for_authoring()
+                .unwrap();
+            (host, selection, source)
+        })
     } else {
         crate::durable_host::selected_host_configuration::body_residence::initialized_test_fixture(
-            config, &host_source, &source_text,
+            config,
+            &host_source,
+            &source_text,
         )
-    }.unwrap();
+    }
+    .unwrap();
     let mut owner = Owner::open(host, resident(&source), None, "Recording fixture").unwrap();
     owner.attach_residence(selection).unwrap();
     owner.persist(&root).unwrap();
-    if installed_route {
+    if installed_route.is_some() {
         owner
             .prepare_installed_member_carrier_receiver(&root)
             .unwrap();
@@ -258,6 +401,45 @@ fn run(recording: bool, installed_route: bool) {
     });
     crate::durable_host::write_json_atomic(&producer.root.join("body/member-contact.json"), &pin)
         .unwrap();
+    if matches!(installed_route, Some(InstalledRoute::Publish)) {
+        use crate::durable_host::routed_join::{run_on_pinned_tls, PublicationFixture};
+        recovery::verify_decoded_capture(context(), &contract, pending.content());
+        std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
+        drop(residence);
+        run_on_pinned_tls(
+            owner,
+            &root,
+            &producer.root,
+            &credential,
+            &advertisement,
+            Some(PublicationFixture::new(context(), &pending)),
+            false,
+        );
+        let history = state::execution_history(&root).unwrap();
+        let receipts = history["receipts"].as_array().unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(
+            receipts[0]["recording_acceptance"]["accepting_play"],
+            receipts[0]["play"]["active_play_id"]
+        );
+        recovery::verify_after_process_restart(&producer.root, &reference, None);
+        history::prove_retained_face(
+            &root,
+            &credential.body_id,
+            &reference,
+            context(),
+            StdHostConfig {
+                host_id: owner_peer.host_id.clone(),
+                boot_id: "boot/recording-history-reopened".into(),
+                offer_generation: owner_peer.offer_generation,
+            },
+            live_service.as_deref(),
+        );
+        if live_service.is_none() {
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        return;
+    }
     let (carrier, _) = begin(&mut owner, &credential, &advertisement);
     owner
         .complete_current_member_carrier(&carrier, signature(&carrier, &key))
@@ -301,9 +483,12 @@ fn run(recording: bool, installed_route: bool) {
     assert!(owner.session.realization().is_none());
     assert_eq!(pending.content().len(), changed.len());
     let request = crate::durable_host::membership::PendingProducerChallenge::begin().unwrap();
-    let (challenge, owner_signature) = owner
-        .begin_member_recording(&carrier.session_id, request.nonce())
-        .unwrap();
+    let (challenge, owner_signature) = if installed_route.is_some() {
+        owner.begin_installed_member_recording(&root, &carrier.session_id, request.nonce())
+    } else {
+        owner.begin_member_recording(&carrier.session_id, request.nonce())
+    }
+    .unwrap();
     let signed = crate::durable_host::membership::sign_pending_recording(
         &producer.root,
         &credential,
@@ -315,53 +500,90 @@ fn run(recording: bool, installed_route: bool) {
         request,
     )
     .unwrap();
-    if installed_route {
+    if let Some(route) = installed_route {
+        let before_payload = matches!(route, InstalledRoute::BeforePayload);
+        let archived = matches!(route, InstalledRoute::Archived);
         residence.retain_attempt(&signed).unwrap();
         residence.retain_attempt(&signed).unwrap();
+        assert!(residence
+            .reopen_unsigned_generation(&advertisement)
+            .is_err());
         assert!(residence.retain_attempt(&prior_attempt).is_err());
         std::fs::write(root.join("body/source.conduit"), &source_text).unwrap();
-        let (committed_play, acceptance) = owner
-            .publish_member_recording(
-                &root,
-                &carrier.session_id,
-                pending.content().as_bytes(),
-                signed.signature(),
-                5000,
-            )
-            .unwrap();
+        let committed = match route {
+            InstalledRoute::Retained | InstalledRoute::Archived => Some(
+                owner
+                    .publish_member_recording(
+                        &root,
+                        &carrier.session_id,
+                        pending.content().as_bytes(),
+                        signed.signature(),
+                        5000,
+                    )
+                    .unwrap(),
+            ),
+            InstalledRoute::Interrupted => {
+                recovery::interrupt_after_recorder_effect(
+                    &mut owner,
+                    &root,
+                    &reference,
+                    &carrier.session_id,
+                    pending.content().as_bytes(),
+                    signed.signature(),
+                );
+                None
+            }
+            InstalledRoute::BeforePayload => {
+                assert!(root.join("body/recording-challenge.json").is_file());
+                assert!(!root.join("body/recording-attempt.json").exists());
+                assert!(std::fs::read_dir(root.join("snapshots"))
+                    .unwrap()
+                    .next()
+                    .is_none());
+                None
+            }
+            InstalledRoute::Publish => unreachable!("installed publication was already exercised"),
+        };
         assert!(!root.join("body/recording-acceptance.json").exists());
-        let history = super::super::super::state::execution_history(&root).unwrap();
-        let retained =
-            &history["receipts"].as_array().unwrap().last().unwrap()["recording_acceptance"];
-        assert_eq!(
-            retained["accepting_play"],
-            serde_json::json!(committed_play)
-        );
-        assert_eq!(
-            retained["producer_signature"],
-            serde_json::json!(signed.signature().as_slice())
-        );
-        assert_eq!(
-            retained["acceptance_signature"],
-            serde_json::json!(acceptance.to_vec())
-        );
-        let replay = owner
-            .recover_member_recording_acceptance(
-                &root,
-                &carrier.session_id,
-                pending.content().as_bytes(),
-                signed.signature(),
-            )
-            .unwrap();
-        assert_eq!(replay, (committed_play.clone(), acceptance));
-        assert!(owner
-            .recover_member_recording_acceptance(
-                &root,
-                &carrier.session_id,
-                &changed,
-                signed.signature(),
-            )
-            .is_err());
+        if let Some((committed_play, acceptance)) = &committed {
+            assert!(!root.join("body/recording-attempt.json").exists());
+            let history = super::super::super::state::execution_history(&root).unwrap();
+            let retained =
+                &history["receipts"].as_array().unwrap().last().unwrap()["recording_acceptance"];
+            assert_eq!(
+                retained["accepting_play"],
+                serde_json::json!(committed_play)
+            );
+            assert_eq!(
+                retained["producer_signature"],
+                serde_json::json!(signed.signature().as_slice())
+            );
+            assert_eq!(
+                retained["acceptance_signature"],
+                serde_json::json!(acceptance.to_vec())
+            );
+            let replay = owner
+                .recover_member_recording_acceptance(
+                    &root,
+                    &carrier.session_id,
+                    pending.content().as_bytes(),
+                    signed.signature(),
+                )
+                .unwrap();
+            assert_eq!(replay, (committed_play.clone(), *acceptance));
+            assert!(owner
+                .recover_member_recording_acceptance(
+                    &root,
+                    &carrier.session_id,
+                    &changed,
+                    signed.signature(),
+                )
+                .is_err());
+            owner
+                .retire_current_member_carrier(&carrier.session_id)
+                .unwrap();
+            owner.member_leave(&root, &credential).unwrap();
+        }
         drop(residence);
         let residence = RecordingResidence::open(&producer.root).unwrap();
         let (reopened, retained_attempt) = residence.reopen_signed_generation().unwrap();
@@ -370,34 +592,55 @@ fn run(recording: bool, installed_route: bool) {
         assert_eq!(retained_attempt.signature(), signed.signature());
         let mut foreign_boot = advertisement.clone();
         foreign_boot.boot_id = "boot/unadmitted-recording-recovery".into();
-        assert!(retained_attempt
-            .verify_recovered_acceptance(
-                &producer.root,
-                &credential,
-                &foreign_boot,
-                &pending,
-                &committed_play,
-                &acceptance,
-            )
-            .is_err());
-        owner
-            .retire_current_member_carrier(&carrier.session_id)
-            .unwrap();
-        owner.member_leave(&root, &credential).unwrap();
+        if let Some((committed_play, acceptance)) = &committed {
+            assert!(retained_attempt
+                .verify_recovered_acceptance(
+                    &producer.root,
+                    &credential,
+                    &foreign_boot,
+                    &pending,
+                    committed_play,
+                    acceptance,
+                )
+                .is_err());
+        }
+        if archived {
+            // Supply a later custody record so the ordinary offline transfer
+            // can retire the original, genuinely signed Recorder receipt.
+            owner
+                .retain_execution(
+                    &root,
+                    owner.session.clone(),
+                    serde_json::json!({
+                        "body_id": owner.session.evidence().body_id,
+                        "fixture": "later-execution-custody",
+                    }),
+                )
+                .unwrap();
+        }
         drop(owner);
+        if archived {
+            let preview = state::retire_execution_prefix(&root, 1, None).unwrap();
+            let index = preview["index_sha256"].as_str().unwrap();
+            state::retire_execution_prefix(&root, 1, Some(index)).unwrap();
+            let history = state::execution_history(&root).unwrap();
+            let [live] = history["receipts"].as_array().unwrap().as_slice() else {
+                panic!("only the later custody record should remain live");
+            };
+            assert_eq!(live["fixture"], "later-execution-custody");
+            assert!(live.get("recording_acceptance").is_none());
+            assert_eq!(history["retired_archives"].as_array().unwrap().len(), 1);
+        }
         let retained = state::load(&root).unwrap().unwrap();
-        let (fresh_host, selection, _) =
-            crate::durable_host::selected_host_configuration::body_residence::initialized_recording_test_fixture(
-                StdHostConfig {
-                    host_id: owner_peer.host_id.clone(),
-                    boot_id: "boot/recording-owner-reopened".into(),
-                    offer_generation: owner_peer.offer_generation,
-                },
-                &host_source,
-                &source_text,
-                selected_producer,
-            )
-            .unwrap();
+        let (fresh_host, selection) = recovery::initialize_retained_recorder(
+            &root,
+            StdHostConfig {
+                host_id: owner_peer.host_id.clone(),
+                boot_id: "boot/recording-owner-reopened".into(),
+                offer_generation: owner_peer.offer_generation,
+            },
+        )
+        .unwrap();
         let mut owner = Owner::resume(fresh_host, retained).unwrap();
         owner.restore_execution(&root).unwrap();
         owner.attach_residence(selection).unwrap();
@@ -442,8 +685,78 @@ fn run(recording: bool, installed_route: bool) {
             &returned_advertisement,
         )
         .unwrap();
+        let (new_carrier, owner_proof) = begin(&mut owner, &returned, &returned_advertisement);
+        assert_eq!(new_carrier.responder, fresh_peer);
+        let producer_proof = signature(&new_carrier, &key);
+        conduit_body::FederatedReceivingSession::establish(
+            new_carrier.clone(),
+            producer_proof,
+            owner_proof,
+            crate::durable_host::current_time_millis().unwrap(),
+        )
+        .unwrap();
+        owner
+            .complete_current_member_carrier(&new_carrier, producer_proof)
+            .unwrap();
+        if committed.is_none() {
+            assert!(owner
+                .recover_member_recording_acceptance(
+                    &root,
+                    &new_carrier.session_id,
+                    &changed,
+                    retained_attempt.signature(),
+                )
+                .unwrap_err()
+                .starts_with("verify retained recording payload"));
+            assert_eq!(
+                owner
+                    .recover_member_recording_acceptance(
+                        &root,
+                        &new_carrier.session_id,
+                        pending.content().as_bytes(),
+                        prior_attempt.signature(),
+                    )
+                    .unwrap_err(),
+                if before_payload {
+                    "verify retained recording payload: MutualAuthenticationFailed"
+                } else {
+                    "recording recovery differs from the retained attempt"
+                }
+            );
+            let restored = owner.session.evidence();
+            assert_eq!(restored.body.state, conduit_body::BodyState::Lulled);
+            if before_payload {
+                assert!(restored.wakes.is_empty());
+            } else {
+                assert_eq!(
+                    restored.wakes.last().unwrap().lifecycle,
+                    conduit_body::WakeLifecycle::Failed
+                );
+            }
+            let history = state::execution_history(&root).unwrap();
+            assert!(history["receipts"].as_array().unwrap().is_empty());
+            assert!(matches!(
+                residence
+                    .recover(context(), &contract, 1, &reference)
+                    .unwrap(),
+                RecordingRecovery::Pending(_)
+            ));
+        }
+        owner
+            .retire_current_member_carrier(&new_carrier.session_id)
+            .unwrap();
         drop(residence);
         let history_before = state::execution_history(&root).unwrap();
+        if committed.is_some() {
+            owner = crate::durable_host::routed_join::verify_retirement_refusal_on_pinned_tls(
+                owner,
+                &root,
+                &producer.root,
+                &returned,
+                &returned_advertisement,
+            );
+            assert_eq!(state::execution_history(&root).unwrap(), history_before);
+        }
         crate::durable_host::routed_join::recover_on_pinned_tls(
             owner,
             &root,
@@ -451,7 +764,41 @@ fn run(recording: bool, installed_route: bool) {
             &returned,
             &returned_advertisement,
         );
-        assert_eq!(state::execution_history(&root).unwrap(), history_before);
+        let history = state::execution_history(&root).unwrap();
+        let receipts = history["receipts"].as_array().unwrap();
+        assert_eq!(receipts.len(), 1);
+        let archived_receipt = archived.then(|| {
+            let producer_signature = serde_json::json!(signed.signature().as_slice());
+            state::find_execution_receipt(&root, |receipt| {
+                receipt["recording_acceptance"]["producer_signature"] == producer_signature
+            })
+            .unwrap()
+            .unwrap()
+        });
+        let receipt = archived_receipt.as_ref().unwrap_or(&receipts[0]);
+        let acceptance = &receipt["recording_acceptance"];
+        if let Some((committed_play, signature)) = committed {
+            assert_eq!(history, history_before);
+            assert_eq!(
+                acceptance["accepting_play"],
+                serde_json::json!(committed_play)
+            );
+            assert_eq!(
+                acceptance["acceptance_signature"],
+                serde_json::json!(signature.as_slice())
+            );
+        } else {
+            assert_eq!(
+                receipts[0]["boot_id"],
+                serde_json::json!(fresh_peer.boot_id)
+            );
+            assert_eq!(
+                acceptance["accepting_play"],
+                receipts[0]["play"]["active_play_id"]
+            );
+            assert!(!root.join("body/recording-attempt.json").exists());
+            assert!(!root.join("body/recording-challenge.json").exists());
+        }
         let residence = RecordingResidence::open(&producer.root).unwrap();
         assert!(matches!(
             residence
@@ -460,9 +807,37 @@ fn run(recording: bool, installed_route: bool) {
             RecordingRecovery::Retired
         ));
         drop(residence);
-        recovery::verify_after_process_restart(&producer.root, &reference, &advertisement.boot_id);
+        recovery::verify_after_process_restart(
+            &producer.root,
+            &reference,
+            Some(&advertisement.boot_id),
+        );
         std::fs::remove_dir_all(root).unwrap();
         return;
+    }
+    if !recording {
+        let refused = owner
+            .publish_member_recording(
+                &root,
+                &carrier.session_id,
+                pending.content().as_bytes(),
+                signed.signature(),
+                5000,
+            )
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            "member recording publication requires a selected Recorder"
+        );
+        assert!(std::fs::read_dir(root.join("snapshots"))
+            .unwrap()
+            .next()
+            .is_none());
+        assert!(!root.join("body/recording-attempt.json").exists());
+        assert!(state::execution_history(&root).unwrap()["receipts"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
     let attributed = owner
         .authenticate_member_recording(
@@ -498,6 +873,33 @@ fn run(recording: bool, installed_route: bool) {
         attributed.challenge().selected_scope,
         conduit_dht11_observation::recording::recording_reference_scope(&reference).unwrap()
     );
+    if recording {
+        // This admission ran the actual Recorder and published the exact
+        // snapshot, but used the ordinary residence route without an acceptance
+        // transaction. Recovery must require more than the file and a terminal
+        // execution receipt, even for the member who signed these bytes.
+        let history = super::super::super::state::execution_history(&root).unwrap();
+        let receipt = history["receipts"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            receipt["play"],
+            serde_json::json!(result.report.report().play)
+        );
+        assert!(receipt.get("recording_acceptance").is_none());
+        assert!(owner
+            .recover_member_recording_acceptance(
+                &root,
+                &carrier.session_id,
+                &bytes,
+                signed.signature(),
+            )
+            .is_err());
+        assert!(matches!(
+            residence
+                .recover(context(), &contract, 1, &reference)
+                .unwrap(),
+            RecordingRecovery::Pending(_)
+        ));
+    }
     let identity = owner
         .member_carrier_identity
         .as_ref()
@@ -541,8 +943,8 @@ fn run(recording: bool, installed_route: bool) {
         assert!(recovered
             .recover(context(), &contract, 1, &another_reference)
             .is_err());
-        assert!(recovered.retain(&pending).is_err());
-        assert!(recovered.advance(&reference, &pending).is_err());
+        assert!(recovered.retain(context(), &pending).is_err());
+        assert!(recovered.advance(context(), &reference, &pending).is_err());
         let mut next =
             PreparedRecordingSnapshot::prepare(context(), &contract, 1, &another_reference)
                 .unwrap();
@@ -551,9 +953,11 @@ fn run(recording: bool, installed_route: bool) {
         let next = PreparedRecordingSnapshot::take_pending(&mut Some(next)).unwrap();
         let mut wrong_previous = reference.clone();
         wrong_previous.lifetime.version = ResourceVersionIdentity::from_digest([64; 32]);
-        assert!(recovered.advance(&wrong_previous, &next).is_err());
-        recovered.advance(&reference, &next).unwrap();
-        recovered.advance(&reference, &next).unwrap();
+        assert!(recovered
+            .advance(context(), &wrong_previous, &next)
+            .is_err());
+        recovered.advance(context(), &reference, &next).unwrap();
+        recovered.advance(context(), &reference, &next).unwrap();
         let RecordingRecovery::Pending(next_recovered) = recovered
             .recover(context(), &contract, 1, &another_reference)
             .unwrap()

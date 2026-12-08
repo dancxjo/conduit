@@ -10,6 +10,7 @@ use std::{cell::Cell, rc::Rc};
 pub struct Provider {
     pub scenario: usize,
     pub effects: Rc<Cell<usize>>,
+    pub recording_probe: bool,
 }
 impl PulseReadProvider for Provider {
     async fn read(
@@ -18,7 +19,9 @@ impl PulseReadProvider for Provider {
     ) -> Result<PulseReadCapture, PulseReadRefusal> {
         assert_eq!(request.request().octets, 5);
         self.effects.set(self.effects.get() + 1);
-        let mut wire = if self.scenario == 5 {
+        let mut wire = if self.recording_probe {
+            [50, 0, 20, 0, 70]
+        } else if self.scenario == 5 {
             [53, 0, 10, 130, 193]
         } else {
             [56, 0, 19, 8, 83]
@@ -37,8 +40,12 @@ impl PulseReadProvider for Provider {
 }
 pub fn identity() -> PulseNativeIdentity {
     PulseNativeIdentity {
-        host_id: super::plan::PREFIX.into(),
-        boot_id: "fixture/environment/boot".into(),
+        host_id: std::env::var("CONDUIT_SAMPLER_PROOF_HOST")
+            .unwrap_or_else(|_| super::plan::PREFIX.into())
+            .into(),
+        boot_id: std::env::var("CONDUIT_SAMPLER_PROOF_BOOT")
+            .unwrap_or_else(|_| "fixture/environment/boot".into())
+            .into(),
         base_id: "fixture/pulse-base".into(),
         provider_instance_id: "fixture/pulse-provider".into(),
         provider_generation: 1,
@@ -78,6 +85,7 @@ pub fn ready_with_identity(
             Provider {
                 scenario,
                 effects: effects.clone(),
+                recording_probe: std::env::var_os("CONDUIT_SAMPLER_PROOF_OUTPUT").is_some(),
             },
         )
     }

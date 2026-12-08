@@ -10,9 +10,16 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const SERVICE_TEST: &str = "retain_complete_recording_owner_for_live_browser_fixture";
+const SERVICE_TEST: &str = concat!(
+    "durable_host::owner::controller::environment_recording_history_tests::service::",
+    "retain_complete_recording_owner_for_live_browser_fixture"
+);
+const COMMITTED_SERVICE_TEST: &str = concat!(
+    "durable_host::owner::controller::tests::member_carrier::publication::",
+    "installed_producer_publishes_and_retires_on_pinned_tls"
+);
 
-pub(super) fn prove(root: &Path, handbook_package: &Path) -> Result<()> {
+pub(super) fn prove(root: &Path, handbook_package: &Path, committed: bool) -> Result<()> {
     if !cfg!(target_os = "linux") {
         return Err("recording Owner browser qualification requires Linux".into());
     }
@@ -81,26 +88,45 @@ pub(super) fn prove(root: &Path, handbook_package: &Path) -> Result<()> {
         "candidate",
     ]))?;
     let binary = build_product(root, &run)?;
-    let native_abi = super::environment_recording_source::owner64_abi_evidence(root)?;
+    let native_abi = if committed {
+        service.join("native-abi")
+    } else {
+        super::environment_recording_source::owner64_abi_evidence(root)?
+    };
+    let service_test = if committed {
+        COMMITTED_SERVICE_TEST
+    } else {
+        SERVICE_TEST
+    };
     let log_path = run.join("service.log");
     let log = File::create(&log_path)?;
-    let child = Command::new("cargo")
-        .current_dir(root)
-        .args([
-            "test",
-            "--locked",
-            "-p",
-            "conduit",
-            "--bin",
-            "conduit",
-            SERVICE_TEST,
-            "--",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env("CONDUIT_ENVIRONMENT_HISTORY64_SERVICE_DIR", &service)
-        .env("CONDUIT_ENVIRONMENT_HISTORY64_SERVICE_BINARY", binary)
+    let mut command = Command::new("cargo");
+    command.current_dir(root).args([
+        "test",
+        "--locked",
+        "-p",
+        "conduit",
+        "--bin",
+        "conduit",
+        service_test,
+        "--",
+        "--nocapture",
+        "--test-threads=1",
+        "--exact",
+    ]);
+    if committed {
+        let sampler = super::environment_body_residence::build_recording_sampler(root)?;
+        command
+            .env("CONDUIT_RECORDING_SAMPLER_PROBE", sampler)
+            .env("CONDUIT_COMMITTED_RECORDING_SERVICE_DIR", &service)
+            .env("CONDUIT_RECORDING_PROOF_BIN", &binary);
+    } else {
+        command
+            .arg("--ignored")
+            .env("CONDUIT_ENVIRONMENT_HISTORY64_SERVICE_DIR", &service)
+            .env("CONDUIT_ENVIRONMENT_HISTORY64_SERVICE_BINARY", &binary);
+    }
+    let child = command
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
         .spawn()?;
@@ -153,6 +179,7 @@ pub(super) fn prove(root: &Path, handbook_package: &Path) -> Result<()> {
             serde_json::from_slice(&fs::read(browser.join("result.json"))?)?;
         if result["schema"] != "conduit.proof/environment-recording-owner-browser@1"
             || result["accepted"] != true
+            || result["recorder_acknowledgement"] != committed
         {
             return Err("recording browser did not produce its exact accepted result".into());
         }
@@ -168,16 +195,14 @@ pub(super) fn prove(root: &Path, handbook_package: &Path) -> Result<()> {
         );
     }
     let log = fs::read_to_string(&log_path)?;
-    let exact_summary = log
+    // The exact filtered service can invoke proof subprocesses which write
+    // between libtest's test-name prefix and its final "ok".
+    let completed = log
         .lines()
-        .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"));
-    let exact_test = log.lines().any(|line| {
-        line.starts_with("test ") && line.contains(SERVICE_TEST) && line.ends_with(" ... ok")
-    });
-    if !exact_summary || !exact_test {
-        return Err(
-            "recording service did not execute exactly its one required ignored test".into(),
-        );
+        .rfind(|line| line.starts_with("test result:"))
+        .is_some_and(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"));
+    if !completed {
+        return Err("recording service did not pass its exact required test".into());
     }
     println!(
         "recording_browser_accepted={} service_retired={}",

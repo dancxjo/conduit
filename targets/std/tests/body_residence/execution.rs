@@ -73,6 +73,7 @@ pub fn run(
         BodyExecutionResidence {
             state_root: root,
             json_snapshot: selection,
+            recording_recovery_digest: None,
             current_output_capacity: capacity,
         },
         inputs,

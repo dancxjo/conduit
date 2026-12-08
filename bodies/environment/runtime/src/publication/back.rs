@@ -4,6 +4,7 @@ use conduit_core::StructuredInfoRefusal;
 use conduit_kernel::scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome};
 use conduit_typed_retention::PreparedTypedRetention;
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct PublicationSnapshot<'a> {
     pub channel: PublicationChannel,
     pub sequence: u64,

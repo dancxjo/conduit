@@ -8,7 +8,7 @@ use conduit_environment_runtime::appliance::{
     make_material::{ApplianceMakeMaterial, StagedMakeAppliance},
     ApplianceBack,
 };
-use conduit_environment_runtime::publication::PublicationChannel;
+use conduit_environment_runtime::publication::PublicationAcquisition;
 use conduit_kernel::{self as k, scheduler::SchedulerStatus};
 use conduit_pulse_capture::{installation::*, owner::*, *};
 use conduit_rp2040_pulse_capture::PicoPulseCapture;
@@ -163,8 +163,7 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
     let mut pending_timer: Option<(k::NodeId, k::RequestId, Instant)> = None;
     // This finite diagnostic checks that the authored sequential appliance
     // commits exactly one outcome before issuing its next electrical request.
-    let mut pending_capture: Option<(k::RequestId, Option<u64>)> = None;
-    let mut committed = 0;
+    let mut publications = PublicationAcquisition::prepare(pulse_node);
     let mut acquisition = [None; 4];
     let mut calls = 0u64;
     let mut drained = false;
@@ -186,11 +185,15 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
             }
         }
         let mut serviced = false;
-        if let Some(request) = k.kernel.next_host_request() {
+        // Keep the next pulse in its admitted kernel slot until its predecessor
+        // reaches the publication Back. Other Host Calls can still make progress.
+        if let Some(request) = k.kernel.next_host_request_matching(|request| {
+            request.node != pulse_node || !publications.has_pending()
+        }) {
             serviced = true;
             let input = k.kernel.host_value(request.input.value).unwrap();
+            let mut capture = None;
             let bytes = if request.node == pulse_node {
-                assert!(pending_capture.is_none());
                 calls += 1;
                 let mut started = None;
                 let bytes = owner
@@ -207,7 +210,7 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                     )
                     .await
                     .unwrap();
-                pending_capture = Some((request.request, started));
+                capture = Some(started);
                 Some(bytes)
             } else if request.node == tick_node {
                 assert!(pending_timer.is_none());
@@ -240,6 +243,11 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                     },
                 )
                 .unwrap();
+            if let Some(started) = capture {
+                publications
+                    .complete_capture(request.node, request.request, started)
+                    .unwrap();
+            }
         }
         let status = k.kernel.step().unwrap();
         for driver in k.kernel.drivers() {
@@ -249,17 +257,16 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
             let Some(snapshot) = back.snapshot() else {
                 continue;
             };
-            if snapshot.sequence <= committed {
+            if snapshot.sequence <= publications.committed() {
                 continue;
             }
-            let (request, started) = pending_capture.take().expect("one admitted pulse request");
-            assert_eq!(snapshot.sequence, committed + 1);
-            assert_eq!(
-                started.is_none(),
-                snapshot.channel == PublicationChannel::GeometryRefusal
-            );
-            acquisition[snapshot.channel.index()] = Some((snapshot.sequence, request, started));
-            committed = snapshot.sequence;
+            let capture = publications.commit(&snapshot).unwrap();
+            let publication = capture.publication();
+            acquisition[publication.channel.index()] = Some((
+                publication.sequence,
+                capture.request(),
+                capture.sampled_at_boot_ms(),
+            ));
         }
         match status {
             SchedulerStatus::Drained => {
@@ -276,8 +283,8 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
     }
     assert!(
         drained
-            && pending_capture.is_none()
-            && committed == count
+            && !publications.has_pending()
+            && publications.committed() == count
             && calls == count
             && u64::from(owner.inspection().completed_operations) == count
     );
@@ -302,7 +309,6 @@ pub async fn run(electrical: PicoPulseCapture<'static, PIO1, 0>, link: &mut UsbL
                     writeln!(line, r#"{{"schema":"conduit.appliance-pico@1","phase":"retained-acquisition","boot":"{boot}","sequence":{sequence},"pulse_request":{},"acquired_ms":{ticks}}}"#, request.0).unwrap();
                     let _ = link.write_text(&line).await;
                 }
-
             }
         }
     }

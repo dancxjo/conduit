@@ -62,6 +62,14 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     if arguments == ["body-residence"] {
         return environment_body_residence::runtime(&root);
     }
+    if arguments == ["recording-installed"] {
+        return environment_body_residence::installed_recording(&root, None);
+    }
+    if let [profile, flag, binary] = arguments {
+        if profile == "recording-installed" && flag == "--conduit-bin" {
+            return environment_body_residence::installed_recording(&root, Some(Path::new(binary)));
+        }
+    }
     if arguments == ["catalogue-body"] {
         return environment_catalogue_body::prove(&root);
     }
@@ -108,8 +116,15 @@ fn specifications(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         return environment_recording_source::prove(&root, true);
     }
     if let [name, handbook] = arguments {
-        if name == "recording-owner64-browser" {
-            return environment_recording_browser::prove(&root, Path::new(handbook));
+        if matches!(
+            name.as_str(),
+            "recording-owner64-browser" | "recording-committed-browser"
+        ) {
+            return environment_recording_browser::prove(
+                &root,
+                Path::new(handbook),
+                name == "recording-committed-browser",
+            );
         }
     }
     if arguments == ["recording-owner64-abi"] {

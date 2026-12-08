@@ -333,6 +333,25 @@ impl<'a> PreparedJsonSnapshot<'a> {
         conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
         Ok(json)
     }
+    pub(crate) fn reconcile_recording(
+        &mut self,
+        authority: &AuthorityBinding,
+        json: &[u8],
+    ) -> Result<&[u8], JsonSnapshotFileRefusal> {
+        if self.retired {
+            return Err(JsonSnapshotFileRefusal::Unavailable);
+        }
+        if !self.write {
+            return Err(JsonSnapshotFileRefusal::InvalidBinding);
+        }
+        conduit_web::validate_json_text(json).map_err(JsonSnapshotFileRefusal::InvalidJson)?;
+        match self.file.reconcile_publication(authority, json) {
+            Ok(()) => {}
+            Err(FileSnapshotRefusal::Missing) => self.file.publish(authority, json)?,
+            Err(error) => return Err(error.into()),
+        }
+        Ok(&self.reference)
+    }
     pub fn retire(&mut self) {
         self.retired = true;
     }

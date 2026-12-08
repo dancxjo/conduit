@@ -1,5 +1,5 @@
 //! Append one committed publication with the producer's measured acquisition time.
-use super::{PublicationChannel, PublicationSnapshot};
+use super::{CommittedAcquisition, PublicationChannel, PublicationSnapshot};
 use conduit_core::StructuredInfoRefusal;
 use conduit_dht11_observation::recording::{
     ChunkAppend, ObservationRecordingRefusal, PreparedRecordingSnapshot, RecordingDisposition,
@@ -11,6 +11,22 @@ pub enum PublicationRecordingRefusal {
     NoAcquisition,
     Publication(StructuredInfoRefusal),
     Recording(RecordingSnapshotRefusal),
+}
+
+impl CommittedAcquisition<'_> {
+    /// Append the exact committed publication and its paired Boot time.
+    /// Scratch and recording capacity are supplied by the prepared producer.
+    pub fn append_recording(
+        &self,
+        recording: &mut PreparedRecordingSnapshot,
+        scratch: &mut [u8],
+    ) -> Result<ChunkAppend, PublicationRecordingRefusal> {
+        let sampled_at_boot_ms = self
+            .sampled_at_boot_ms()
+            .ok_or(PublicationRecordingRefusal::NoAcquisition)?;
+        self.publication()
+            .append_acquired(sampled_at_boot_ms, recording, scratch)
+    }
 }
 
 impl PublicationSnapshot<'_> {

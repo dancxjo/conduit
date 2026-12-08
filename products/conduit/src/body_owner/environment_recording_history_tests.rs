@@ -276,7 +276,7 @@ fn complete_original_sixty_four_recordings_reach_actual_owner_and_native_pages()
     state::retain_session_with_workset_sources(&root, &mut owner.session, &sources, None, None)
         .unwrap();
     let body = owner.session.evidence().body_id.clone();
-    let browser = super::participants::Browser64Proof::prepare_if_requested(&mut owner, &root);
+    let browser = super::participants::BrowserHistoryProof::prepare_if_requested(&mut owner, &root);
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(15);
     let (face, play) = loop {
