@@ -23,6 +23,7 @@ mod generation_transport;
 mod generation_worker;
 mod generation_exchange;
 mod protocol;
+mod prepared_response;
 mod request;
 mod run_identity;
 mod runtime_state;

@@ -276,6 +276,7 @@ fn prepared_storage_backing(
         .checked_add(adapter_clone_backing(owner)?)
         .and_then(|n| n.checked_add(input))
         .and_then(|n| n.checked_add(output))
+        .and_then(|n| n.checked_add(super::prepared_response::decoding_backing_bytes(output)?))
         .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
         .and_then(|n| n.checked_add(Exchange::backing_bytes()))
         .and_then(|n| n.checked_add(super::model_result::generation_result_metadata_bytes(owner)))
