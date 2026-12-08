@@ -22,7 +22,7 @@ pub(super) fn execute(
     settle(host, &mut play, &mut episodes);
     let mut clock = PreparedClock::prepare().unwrap();
     let mut prior_frames = 0;
-    let transcripts = std::env::var_os("PETE_PROOF_VERIFIED_TRANSCRIPTS").map(PathBuf::from);
+    let turns = std::env::var_os("PETE_PROOF_COMMITTED_TURNS").map(PathBuf::from);
     let mut verified_turns = Vec::with_capacity(2);
     for (sequence, text) in [
         "The hallway label is COPPER KITE.",
@@ -34,8 +34,8 @@ pub(super) fn execute(
     {
         let sequence = sequence as u64;
         let revision = sequence + 1;
-        let frame = if let Some(transcripts) = transcripts.as_ref().filter(|_| sequence > 0) {
-            let frame = verified_transcript_frame(transcripts, sequence, clock.now().unwrap());
+        let frame = if let Some(turns) = turns.as_ref().filter(|_| sequence > 0) {
+            let frame = committed_turn_frame(turns, sequence, clock.now().unwrap());
             verified_turns.push((
                 frame.utterance().content().clone(),
                 frame.utterance().sign().get().clone(),
@@ -101,7 +101,7 @@ pub(super) fn execute(
             assert_eq!(episode.observation().content(), &content);
             assert_eq!(episode.observation().identity(), &sign);
             println!(
-                "Verified transcript reached episode {} with source {}",
+                "Whisper committed turn reached episode {} with source {}",
                 episode.episode(),
                 sign
             );
@@ -127,43 +127,52 @@ pub(super) fn execute(
     host.release_remote_fragment(play).unwrap();
 }
 
-fn verified_transcript_frame(
-    transcripts: &std::path::Path,
+fn committed_turn_frame(
+    turns: &std::path::Path,
     sequence: u64,
     fixture_observed_at: conduit_time::NativeTemporalInstant,
 ) -> conduit_pete::PeteCognitionFrame {
+    use conduit_plot::rust_binding::NativeRustBinding;
     use sha2::{Digest, Sha256};
-    let (file, expected_hash) = match sequence {
+
+    let (file, expected_digest, expected_sign) = match sequence {
         1 => (
-            "c.txt",
-            "0fc3eb2a5c68768b05799c472106ab4e547d34134db78d6309f6b1fd9c0d2d31",
+            "turn-0.bin",
+            "b3fa2de05ba1e815c27f2da07d2d8bd5e775df72aa9f5d8fee93d2279df42f85",
+            "4aa191eaecdff519cb00c719f394ba572f508a0ac0dcf7a24fca107e4ebc5207",
         ),
         2 => (
-            "d.txt",
-            "7e74ada0f1cd64e2ae7572986cb2d46db189211cec9be1cabdb62f942107eca7",
+            "turn-1.bin",
+            "2b014de39bd2644b056e93afd717311c13c6744db290901244679ad8954e7dff",
+            "a342446d1c39fe388b2026411c3f781898f69e523fb737123185316cc4bdabdf",
         ),
-        _ => panic!("unexpected verified transcript sequence"),
+        _ => panic!("unexpected committed clip sequence"),
     };
-    let transcript = std::fs::read_to_string(transcripts.join(file)).unwrap();
-    let text = transcript.trim();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(text.as_bytes())),
-        expected_hash
-    );
-    let message = conduit_tongues::CommittedUserMessage {
-        role: "user".into(),
-        source: "committed-external-speech".into(),
-        turn_identity: format!("fixture/whisper/{expected_hash}"),
-        text: text.into(),
-    };
-    conduit_pete::pete_addressed_speech_utterance(&message, fixture_observed_at, false)
-        .unwrap()
-        .unwrap()
-        .into_cognition_frame(
-            sequence + 1,
-            conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
-        )
-        .unwrap()
+    let bytes = std::fs::read(turns.join(file)).unwrap();
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), expected_digest);
+    let turn = conduit_tongues::CommittedClipTurn::decode(&bytes).unwrap();
+    // Recorded clips provide sample positions. This test supplies the anchor
+    // that a live capture realization must measure.
+    let anchor = conduit_pete::CaptureClockAnchor::new(
+        7,
+        16_000,
+        *turn.first_frame(),
+        turn.first_frame() + u64::from(*turn.frame_count()),
+        fixture_observed_at,
+        0,
+    )
+    .unwrap();
+    let frame = conduit_pete::pete_frame_from_committed_clip(
+        &turn,
+        &anchor,
+        sequence + 1,
+        conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(frame.utterance().sign().get(), expected_sign);
+    frame
 }
 
 fn settle(
