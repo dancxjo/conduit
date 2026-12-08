@@ -1,5 +1,7 @@
 //! Ordinary Conduit realizations for Pete's Create hardware.
 
+mod addressed_speech;
+pub use addressed_speech::{pete_addressed_speech_utterance, PeteAddressedSpeech};
 mod cognition;
 mod cognition_homeostasis;
 pub use cognition::*;

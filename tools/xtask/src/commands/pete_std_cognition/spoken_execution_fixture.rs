@@ -22,6 +22,8 @@ pub(super) fn execute(
     settle(host, &mut play, &mut episodes);
     let mut clock = PreparedClock::prepare().unwrap();
     let mut prior_frames = 0;
+    let transcripts = std::env::var_os("PETE_PROOF_VERIFIED_TRANSCRIPTS").map(PathBuf::from);
+    let mut verified_turns = Vec::with_capacity(2);
     for (sequence, text) in [
         "The hallway label is COPPER KITE.",
         "What was the hallway label?",
@@ -32,15 +34,24 @@ pub(super) fn execute(
     {
         let sequence = sequence as u64;
         let revision = sequence + 1;
-        let frame = frame_with_namespace(
-            None,
-            &mut clock,
-            revision,
-            (*text).into(),
-            sequence == 0,
-            "speech-fixture",
-        )
-        .unwrap()
+        let frame = if let Some(transcripts) = transcripts.as_ref().filter(|_| sequence > 0) {
+            let frame = verified_transcript_frame(transcripts, sequence, clock.now().unwrap());
+            verified_turns.push((
+                frame.utterance().content().clone(),
+                frame.utterance().sign().get().clone(),
+            ));
+            frame
+        } else {
+            frame_with_namespace(
+                None,
+                &mut clock,
+                revision,
+                (*text).into(),
+                sequence == 0,
+                "speech-fixture",
+            )
+            .unwrap()
+        }
         .encode()
         .unwrap();
         assert_eq!(
@@ -79,15 +90,28 @@ pub(super) fn execute(
     );
     assert_eq!(episodes.len(), 3);
     assert_eq!(*episodes[1].episode(), 2);
-    assert_eq!(*episodes[1].recalled().get()[0].episode(), 1);
-    assert!(
-        episodes[1]
-            .response()
-            .unwrap()
-            .content()
-            .to_ascii_lowercase()
-            .contains("copper kite")
-    );
+    if verified_turns.is_empty() {
+        assert_eq!(*episodes[1].recalled().get()[0].episode(), 1);
+        assert!(
+            episodes[1]
+                .response()
+                .unwrap()
+                .content()
+                .to_ascii_lowercase()
+                .contains("copper kite")
+        );
+    } else {
+        assert_eq!(verified_turns.len(), 2);
+        for (episode, (content, sign)) in episodes[1..].iter().zip(verified_turns) {
+            assert_eq!(episode.observation().content(), &content);
+            assert_eq!(episode.observation().identity(), &sign);
+            println!(
+                "Verified transcript reached episode {} with source {}",
+                episode.episode(),
+                sign
+            );
+        }
+    }
     let reports: Vec<_> = play.playback_reports().collect();
     assert_eq!(reports.len(), 1);
     let (_, playback) = &reports[0];
@@ -106,6 +130,51 @@ pub(super) fn execute(
         playback.committed_pcm_sha256,
     );
     host.release_remote_fragment(play).unwrap();
+}
+
+fn verified_transcript_frame(
+    transcripts: &std::path::Path,
+    sequence: u64,
+    fixture_observed_at: conduit_time::NativeTemporalInstant,
+) -> conduit_pete::PeteCognitionFrame {
+    use sha2::{Digest, Sha256};
+    let (file, expected_hash) = match sequence {
+        1 => (
+            "c.txt",
+            "0fc3eb2a5c68768b05799c472106ab4e547d34134db78d6309f6b1fd9c0d2d31",
+        ),
+        2 => (
+            "d.txt",
+            "7e74ada0f1cd64e2ae7572986cb2d46db189211cec9be1cabdb62f942107eca7",
+        ),
+        _ => panic!("unexpected verified transcript sequence"),
+    };
+    let transcript = std::fs::read_to_string(transcripts.join(file)).unwrap();
+    let text = transcript.trim();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(text.as_bytes())),
+        expected_hash
+    );
+    let message = conduit_tongues::CommittedUserMessage {
+        role: "user".into(),
+        source: "committed-external-speech".into(),
+        turn_identity: format!("fixture/whisper/{expected_hash}"),
+        text: text.into(),
+    };
+    let speech =
+        conduit_pete::pete_addressed_speech_utterance(&message, fixture_observed_at.clone(), false)
+            .unwrap()
+            .unwrap();
+    conduit_pete::PeteCognitionFrame::new(
+        conduit_pete::PeteCognitionBatteryInput::Missing,
+        None,
+        speech.turn_identity,
+        fixture_observed_at,
+        sequence + 1,
+        conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+        speech.utterance,
+    )
+    .unwrap()
 }
 
 fn settle(
