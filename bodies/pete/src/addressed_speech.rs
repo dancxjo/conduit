@@ -1,6 +1,10 @@
 //! Project an explicitly addressed speech commit into Pete's sourced cognition input.
 
-use crate::{PeteCognitionRefusal, PeteCognitionSign, PeteCognitionUtterance};
+use crate::{
+    PeteCognitionBatteryInput, PeteCognitionFrame, PeteCognitionRefusal, PeteCognitionSign,
+    PeteCognitionUtterance,
+};
+use conduit_human::ExperienceTemporalPolicy;
 use conduit_text::AddressSet;
 use conduit_time::NativeTemporalInstant;
 use conduit_tongues::{project_committed_turn_text, CommittedUserMessage};
@@ -9,6 +13,28 @@ use sha2::{Digest, Sha256};
 pub struct PeteAddressedSpeech {
     pub utterance: PeteCognitionUtterance,
     pub turn_identity: String,
+}
+
+impl PeteAddressedSpeech {
+    /// Build a speech-only cognition frame using the observation time carried
+    /// by the utterance and the full committed recognition identity.
+    pub fn into_cognition_frame(
+        self,
+        revision: u64,
+        temporal_policy: ExperienceTemporalPolicy,
+    ) -> Result<PeteCognitionFrame, PeteCognitionRefusal> {
+        let observed_at = self.utterance.observed_at().clone();
+        PeteCognitionFrame::new(
+            PeteCognitionBatteryInput::Missing,
+            None,
+            self.turn_identity,
+            observed_at,
+            revision,
+            temporal_policy,
+            self.utterance,
+        )
+        .map_err(|_| PeteCognitionRefusal::InvalidObservation)
+    }
 }
 
 /// Use timing supplied by the selected recognition path. A committed message

@@ -156,20 +156,14 @@ fn verified_transcript_frame(
         turn_identity: format!("fixture/whisper/{expected_hash}"),
         text: text.into(),
     };
-    let speech =
-        conduit_pete::pete_addressed_speech_utterance(&message, fixture_observed_at.clone(), false)
-            .unwrap()
-            .unwrap();
-    conduit_pete::PeteCognitionFrame::new(
-        conduit_pete::PeteCognitionBatteryInput::Missing,
-        None,
-        speech.turn_identity,
-        fixture_observed_at,
-        sequence + 1,
-        conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
-        speech.utterance,
-    )
-    .unwrap()
+    conduit_pete::pete_addressed_speech_utterance(&message, fixture_observed_at, false)
+        .unwrap()
+        .unwrap()
+        .into_cognition_frame(
+            sequence + 1,
+            conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+        )
+        .unwrap()
 }
 
 fn settle(
