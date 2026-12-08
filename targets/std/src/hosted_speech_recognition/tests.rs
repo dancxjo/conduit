@@ -283,7 +283,7 @@ fn whisper_launch_worker_retains_one_slot_and_detects_model_drift() {
         .unwrap();
     let pcm = pcm(&[0; 320]);
     let clip = conduit_audio::encode_pcm_clip(&[&pcm]).unwrap();
-    let mut worker = WhisperWindowWorker::prepare(&adapter, english(), clip.len()).unwrap();
+    let mut worker = WhisperWindowWorker::prepare(&adapter, &english(), clip.len()).unwrap();
     worker.dispatch(&clip).unwrap();
     assert_eq!(worker.dispatch(&clip), Err(WhisperFailure::ProviderLost));
 

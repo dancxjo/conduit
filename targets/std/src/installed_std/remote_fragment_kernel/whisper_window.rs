@@ -108,7 +108,7 @@ impl InstalledRemoteFragment {
         self.whisper_window_worker = Some(
             crate::hosted_speech_recognition::WhisperWindowWorker::prepare(
                 adapter,
-                language.request().clone(),
+                language.request(),
                 conduit_audio::MAXIMUM_PCM_CLIP_BYTES,
             )?,
         );

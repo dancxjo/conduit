@@ -134,6 +134,7 @@ pub(crate) struct Thread {
     panicked: Arc<AtomicBool>,
 }
 impl Thread {
+    pub(crate) const STARTUP_CONTROL_MAX_BYTES: usize = 1024;
     pub(super) fn spawn<F: FnOnce(StackWitness) + Send + 'static>(
         budget: NativeWorkerBudget,
         run: F,
@@ -167,7 +168,7 @@ impl Thread {
             + std::mem::size_of::<Start<F>>()
             + std::mem::size_of::<Self>()
             + 3 * (2 * std::mem::size_of::<usize>() + std::mem::size_of::<AtomicBool>())
-            > 1024
+            > Self::STARTUP_CONTROL_MAX_BYTES
         {
             return Err(WorkerFailure::Profile);
         }
