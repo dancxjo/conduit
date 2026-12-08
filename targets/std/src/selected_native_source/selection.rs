@@ -64,15 +64,40 @@ impl InitializedNativeSource {
         })
     }
 
-    pub(crate) fn budget(&self) -> crate::installed_std::factory::BackBudget {
+    pub(crate) fn budget(
+        &self,
+        fragment: &PlanFragment,
+        gear: &PlannedGear,
+    ) -> Result<crate::installed_std::factory::BackBudget, String> {
         let d = &self.definition;
-        crate::installed_std::factory::BackBudget {
+        let mut budget = crate::installed_std::factory::BackBudget {
             value_items: 2,
-            value_bytes: d.input_bytes.saturating_add(d.output_bytes),
+            value_bytes: d
+                .input_bytes
+                .checked_add(d.output_bytes)
+                .ok_or("native Source value bytes overflow")?,
             host_requests: 1,
             sign_items: 16,
             maximum_value_bytes: d.input_bytes.max(d.output_bytes),
+        };
+        // A consumer may still hold a queued observation while the next Host
+        // Call completes. Charge each selected local Cord's finite occupancy
+        // in addition to the producer's current input and prepared output.
+        for cord in fragment.connections.iter().filter(|cord| {
+            cord.source_placement_id == gear.placement_id && cord.selected_line.is_none()
+        }) {
+            let maximum_queued_bytes = u64::from(cord.item_capacity) * u64::from(d.output_bytes);
+            let queued_bytes = u64::from(cord.byte_capacity).min(maximum_queued_bytes) as u32;
+            budget.value_items = budget
+                .value_items
+                .checked_add(cord.item_capacity)
+                .ok_or("native Source queue item custody overflow")?;
+            budget.value_bytes = budget
+                .value_bytes
+                .checked_add(queued_bytes)
+                .ok_or("native Source queue byte custody overflow")?;
         }
+        Ok(budget)
     }
     pub(crate) fn prepare<'a>(
         &'a mut self,

@@ -91,7 +91,7 @@ fn prepare_one<'a>(
     if selected.next().is_some() {
         return Err("Body native Source requires one exact retained owner".into());
     }
-    let budget = owner.budget();
+    let budget = owner.budget(fragment, gear)?;
     let image_backed = owner.has_image_backing();
     let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment)
         .map_err(|e| format!("Body native lowering: {e:?}"))?;

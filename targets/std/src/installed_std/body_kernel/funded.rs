@@ -203,7 +203,7 @@ impl TickPreparationLayout {
                     None
                 };
                 let budget = match source {
-                    Some(source) => source.budget(),
+                    Some(source) => source.budget(&part.plan.fragments[0], gear)?,
                     None if residence.is_some() && residence::supports_back(gear) => {
                         residence::budget(gear)?
                     }
