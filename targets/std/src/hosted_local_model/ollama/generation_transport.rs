@@ -16,6 +16,7 @@ use super::LocalModelAdapterTerminal;
 use crate::hosted_process::{PreparedProcess, ProcessRequest, ProcessTerminal};
 use std::{
     ffi::OsString,
+    io::{self, Write},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -51,6 +52,7 @@ impl Cancellation {
 
 pub(super) struct Transport {
     process: PreparedProcess,
+    request: RequestBuffer,
     cancellation: Cancellation,
 }
 
@@ -95,6 +97,7 @@ impl Transport {
         .map_err(|error| format!("prepare generation process: {error:?}"))?;
         Ok(Self {
             process,
+            request: RequestBuffer(Vec::with_capacity(MAXIMUM_REQUEST_BYTES)),
             cancellation: Cancellation::new(),
         })
     }
@@ -103,15 +106,54 @@ impl Transport {
         self.cancellation.clone()
     }
 
-    pub(super) fn generate(&mut self, body: &[u8]) -> Result<&[u8], LocalModelAdapterTerminal> {
-        let (terminal, bound_retired) = self
-            .process
-            .capture(body, || self.cancellation.requested())
-            .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?;
-        let output = self.process.stdout();
-        finish(terminal, bound_retired, output.observed_bytes)?;
-        Ok(&output.retained)
+    pub(super) fn generate_json(
+        &mut self,
+        request: &serde_json::Value,
+    ) -> Result<&[u8], LocalModelAdapterTerminal> {
+        self.request.0.clear();
+        serde_json::to_writer(&mut self.request, request).map_err(|error| {
+            if error.io_error_kind() == Some(io::ErrorKind::WriteZero) {
+                LocalModelAdapterTerminal::Refused
+            } else {
+                LocalModelAdapterTerminal::InvalidStructuredResult
+            }
+        })?;
+        capture(&mut self.process, &self.cancellation, &self.request.0)
     }
+
+    #[cfg(test)]
+    fn generate(&mut self, body: &[u8]) -> Result<&[u8], LocalModelAdapterTerminal> {
+        capture(&mut self.process, &self.cancellation, body)
+    }
+}
+
+struct RequestBuffer(Vec<u8>);
+
+impl Write for RequestBuffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.0.capacity() - self.0.len() {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture<'a>(
+    process: &'a mut PreparedProcess,
+    cancellation: &Cancellation,
+    body: &[u8],
+) -> Result<&'a [u8], LocalModelAdapterTerminal> {
+    let (terminal, bound_retired) = process
+        .capture(body, || cancellation.requested())
+        .map_err(|_| LocalModelAdapterTerminal::ProviderLost)?;
+    let output = process.stdout();
+    finish(terminal, bound_retired, output.observed_bytes)?;
+    Ok(&output.retained)
 }
 
 fn finish(
