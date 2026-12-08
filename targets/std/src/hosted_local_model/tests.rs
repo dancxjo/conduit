@@ -425,6 +425,32 @@ fn local_model_pool_observation_binds_current_provider_and_resource_truth() {
 }
 
 #[test]
+fn planned_generation_flow_accounts_for_retained_provider_metadata() {
+    let host = StdHost::new_with_local_model(
+        config(),
+        StdHostComposition::minimal(),
+        Box::new(FakeLocalModel {
+            offer: offer(vec![LocalModelKindProfile::GenerateFlow]),
+            terminal: LocalModelAdapterTerminal::Produced,
+            calls: Vec::new(),
+        }),
+    )
+    .unwrap();
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profiles).unwrap();
+    let source = "plot generation (\n >> request: llm/generation-request@1...|\n result: llm/generated-result@1...| >>\n) {\n model: llm/generate-flow\n request >> model.request\n model.result >> result\n}\n";
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authoring =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "generation", &profiles)
+            .unwrap();
+    let plan = host.plan_expanded_local(&authoring.expanded).unwrap();
+    assert_eq!(plan.fragments.len(), 1);
+    assert_eq!(plan.fragments[0].placements.len(), 1);
+    crate::installed_std::InstalledRemoteFragment::prove_provider_placement_backing(&plan.fragments[0]);
+}
+
+#[test]
 fn ordinary_plot_planning_selects_only_the_exact_local_model_offer() {
     let host = StdHost::new_with_local_model(
         config(),

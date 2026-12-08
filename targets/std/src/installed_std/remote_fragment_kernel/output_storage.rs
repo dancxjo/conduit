@@ -35,7 +35,24 @@ pub(super) fn retain_provider_placements(
     lowered: &LoweredPlanFragment,
     worker_text: bool,
 ) -> Option<std::sync::Arc<Vec<PlannedGear>>> {
-    if worker_text
+    requires_provider_placements(lowered, worker_text)
+        .then(|| std::sync::Arc::new(fragment.placements.clone()))
+}
+
+pub(super) fn provider_placement_backing_bytes(
+    fragment: &PlanFragment,
+    lowered: &LoweredPlanFragment,
+) -> Result<usize, &'static str> {
+    if requires_provider_placements(lowered, requires_worker_text(lowered)) {
+        super::placement_backing::table_clone_bytes(&fragment.placements)
+            .ok_or("remote provider placement backing is outside the measured profile")
+    } else {
+        Ok(0)
+    }
+}
+
+fn requires_provider_placements(lowered: &LoweredPlanFragment, worker_text: bool) -> bool {
+    worker_text
         || lowered.host_calls.iter().any(|call| {
             matches!(
                 call.contract_id.as_str(),
@@ -44,11 +61,6 @@ pub(super) fn retain_provider_placements(
                     | conduit_ai::LOCAL_MODEL_OPERATION
             )
         })
-    {
-        Some(std::sync::Arc::new(fragment.placements.clone()))
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

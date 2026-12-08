@@ -80,6 +80,7 @@ mod microphone;
 mod microphone_pcm;
 mod model_generation;
 mod output_storage;
+mod placement_backing;
 mod runtime_storage;
 mod scheduler_storage;
 mod timer;

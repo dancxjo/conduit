@@ -3,6 +3,29 @@ use super::*;
 
 impl InstalledRemoteFragment {
     #[cfg(test)]
+    pub(crate) fn prove_provider_placement_backing(fragment: &PlanFragment) {
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let layout = output_storage::provider_placement_backing_bytes(fragment, &lowered).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+
+        let probe = crate::allocation_probe::begin();
+        let retained = output_storage::retain_provider_placements(
+            fragment,
+            &lowered,
+            output_storage::requires_worker_text(&lowered),
+        ).unwrap();
+        assert_eq!(probe.finish_bytes(), layout);
+        assert_eq!(retained.as_ref(), &fragment.placements);
+
+        let mut unsupported = fragment.clone();
+        unsupported.placements[0].semantic_contract.laws.push(
+            conduit_core::KindSemanticLaw::ValueContracts(Vec::new()),
+        );
+        assert!(output_storage::provider_placement_backing_bytes(&unsupported, &lowered).is_err());
+    }
+
+    #[cfg(test)]
     pub(crate) fn prove_inline_whisper_driver_backing(fragment: &PlanFragment) {
         assert_eq!(fragment.placements.len(), 1);
         let placement = &fragment.placements[0];
@@ -94,8 +117,9 @@ impl InstalledRemoteFragment {
             )?,
         )?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
-        // The measured profiles do not prepare provider placement copies,
-        // optional output adapters, or a durable Text-generation store.
+        add(output_storage::provider_placement_backing_bytes(fragment, lowered)?)?;
+        // The measured profiles do not prepare optional output adapters or
+        // a durable Text-generation store.
         add("value/text".len())?;
         // bind_active_play returns the digest and three owned identity strings.
         add(64)?;
