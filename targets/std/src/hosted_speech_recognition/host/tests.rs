@@ -276,6 +276,7 @@ fn committed_clip_play(
         fragment.placements[0].implementation_id.as_str(),
         conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
     );
+    crate::InstalledRemoteFragment::prove_inline_whisper_driver_backing(fragment);
     let mut play = owner.prepare_remote_fragment(fragment).unwrap();
     let mut previous = None;
     let mut committed = Vec::with_capacity(inputs.len());

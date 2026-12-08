@@ -1,7 +1,7 @@
 //! Installed operation for initialized hosted Whisper speech recognition.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
-use conduit_core::{PlannedGear, ResourceClassId};
+use conduit_core::PlannedGear;
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, HostCallOutcome,
@@ -196,8 +196,8 @@ fn validate_offer(
         || placement.host_calls != offer.host_calls
         || placement.configuration.len() != 1
         || placement.resources.len() != 1
-        || placement.resources[0].class_id
-            != ResourceClassId::from(conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS)
+        || placement.resources[0].class_id.as_str()
+            != conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS
         || placement.resources[0].units != 1
     {
         return Err("planned Whisper speech recognition does not match its installation".into());
@@ -258,13 +258,13 @@ fn prepare_clip(
 }
 
 fn windows_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    window_budget(placement, &conduit_std_offers::whisper_windows_offer())
+    window_budget(placement, conduit_std_offers::whisper_windows_offer_ref())
 }
 
 fn committed_clips_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     window_budget(
         placement,
-        &conduit_std_offers::whisper_committed_clips_offer(),
+        conduit_std_offers::whisper_committed_clips_offer_ref(),
     )
 }
 
@@ -287,7 +287,7 @@ fn prepare_windows(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    prepare_window(placement, &conduit_std_offers::whisper_windows_offer())
+    prepare_window(placement, conduit_std_offers::whisper_windows_offer_ref())
 }
 
 fn prepare_committed_clips(
@@ -296,7 +296,7 @@ fn prepare_committed_clips(
 ) -> Result<InstalledBack, String> {
     prepare_window(
         placement,
-        &conduit_std_offers::whisper_committed_clips_offer(),
+        conduit_std_offers::whisper_committed_clips_offer_ref(),
     )
 }
 

@@ -2,6 +2,28 @@
 use super::*;
 
 impl InstalledRemoteFragment {
+    #[cfg(test)]
+    pub(crate) fn prove_inline_whisper_driver_backing(fragment: &PlanFragment) {
+        assert_eq!(fragment.placements.len(), 1);
+        let placement = &fragment.placements[0];
+        let mut values = conduit_kernel::HostedValueStore::new(1, 16, 16).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let layout = preparation::ordinary_driver_preparation_bytes(fragment).unwrap();
+        let driver =
+            preparation::prepare_ordinary_operation(fragment, &placement.placement_id, &mut values)
+                .unwrap();
+        let requested = probe.finish_bytes();
+        assert!(matches!(
+            driver,
+            super::super::back::InstalledBack::WhisperSpeech(_)
+        ));
+        assert_eq!(requested, 0);
+        assert_eq!(
+            layout,
+            super::super::MAX_NODES * core::mem::size_of_val(&driver)
+        );
+    }
+
     /// Covers the ordinary drivers, scheduler, session bindings and retained
     /// metadata for the measured Tick profiles. Protected channel and transport
     /// ownership and pre-existing lowering have separate backing.

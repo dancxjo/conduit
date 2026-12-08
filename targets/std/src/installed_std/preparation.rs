@@ -172,7 +172,11 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             }
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
-            | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION => 0,
+            | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
+            // Inline driver state only. Provider, Language and transport
+            // allocations are separate from this ordinary driver layout.
+            | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
