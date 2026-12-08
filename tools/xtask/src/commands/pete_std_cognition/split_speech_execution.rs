@@ -60,7 +60,7 @@ pub(super) fn run(
     );
     let mut episodes = Vec::with_capacity(2);
     let mut returned = 0;
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + Duration::from_secs(210);
     let mut pump = |compute: &mut StdHost,
                     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
                     wire: &mut wire::FixtureLink,
@@ -93,9 +93,10 @@ pub(super) fn run(
     let voiced_input = recorded_pcm_frames();
     let voiced_blocks = voiced_input.len() as u64;
     assert_eq!(voiced_blocks, 241);
-    // Sixty seconds on the fixture capture clock. The feeder intentionally
-    // runs as fast as the admitted scheduler and records actual wall time.
-    let quiet_blocks = 3_000;
+    // The quiet tail uses the capture clock's 20 ms cadence. After a slow
+    // scheduler turn the feeder delays later blocks instead of catching up in bursts.
+    let quiet_blocks = 6_000;
+    let period = Duration::from_millis(20);
     let pcm_frames_per_block = u64::from(conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES);
     let quiet_start = voiced_input
         .last()
@@ -120,14 +121,28 @@ pub(super) fn run(
         .unwrap()
     });
     let mut quiet_wall_start = None;
+    let mut last_quiet_admission = None;
+    let mut longest_gap = Duration::ZERO;
+    let mut replies_during_quiet = 0;
     for frame in voiced_input.into_iter().chain(quiet_input) {
         if captured == voiced_blocks {
             assert_eq!(clips, 2);
             quiet_wall_start = Some(Instant::now());
         }
         assert!(Instant::now() < deadline, "split PCM input timed out");
-        let (status, _, _, _) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
+        let (status, _, _, sent) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
         assert_ne!(status, SchedulerStatus::Drained);
+        if let Some(quiet_start) = quiet_wall_start {
+            let previous = last_quiet_admission.unwrap_or(quiet_start);
+            let due = previous + period;
+            while let Some(remaining) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(remaining);
+            }
+            let admission = Instant::now();
+            longest_gap = longest_gap.max(admission - previous);
+            last_quiet_admission = Some(admission);
+            replies_during_quiet = sent;
+        }
         assert_eq!(
             sink.admit_external_fore("pcm", track, captured, &frame)
                 .unwrap(),
@@ -158,9 +173,14 @@ pub(super) fn run(
     }
     assert_eq!(captured, voiced_blocks + quiet_blocks);
     assert_eq!(clips, 2, "the quiet tail must produce no additional clips");
+    let quiet_wall = quiet_wall_start.unwrap().elapsed();
+    assert!(quiet_wall >= period * quiet_blocks as u32);
+    assert!(
+        replies_during_quiet > 0,
+        "return audio must progress while capture remains open"
+    );
     println!(
-        "Quiet tail processed {quiet_blocks} blocks (60 seconds of capture-clock audio) in {:?} wall time with zero clips",
-        quiet_wall_start.unwrap().elapsed(),
+        "Quiet tail processed {quiet_blocks} blocks (120 seconds of capture-clock audio) in {quiet_wall:?} wall time; longest input interval {longest_gap:?}; zero clips and {replies_during_quiet} reply blocks delivered before capture closed",
     );
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
