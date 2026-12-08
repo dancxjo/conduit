@@ -76,6 +76,9 @@ impl NativeDesktop {
         if !held {
             self.flush(runtime, output)?;
         }
+        if !self.check_current_show(runtime, output)? {
+            return Ok(());
+        }
         let sequence = self
             .input_sequence
             .checked_add(1)
@@ -90,20 +93,6 @@ impl NativeDesktop {
         };
         let model = self.model.as_ref().ok_or("native model absent")?;
         let shown = model.get().shown.as_ref().ok_or("native Show absent")?;
-        let current = self
-            .carrier
-            .as_ref()
-            .ok_or("native carrier absent")?
-            .get()
-            .check_show(shown);
-        if let Err(error) = current {
-            self.release_expired_show(runtime, output)?;
-            return if self.carrier.is_none() {
-                Ok(())
-            } else {
-                Err(error)
-            };
-        }
         let submitted =
             runtime
                 .presentation_host_mut()?

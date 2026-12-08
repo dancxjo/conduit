@@ -231,13 +231,13 @@ impl NativeDesktop {
         }
         Ok(())
     }
-    fn flush(
+    fn check_current_show(
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if !self.available {
-            return Ok(());
+            return Ok(false);
         }
         let carrier = self.carrier.as_ref().ok_or("native carrier absent")?;
         let shown = self
@@ -245,7 +245,29 @@ impl NativeDesktop {
             .as_ref()
             .and_then(|model| model.get().shown.as_ref())
             .ok_or("native acknowledged Show absent")?;
-        carrier.get().check_show(shown)?;
+        if let Err(error) = carrier.get().check_show(shown) {
+            self.release_expired_show(runtime, output)?;
+            if self.carrier.is_none() {
+                return Ok(false);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    fn flush(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        if !self.check_current_show(runtime, output)? {
+            return Ok(());
+        }
+        let shown = self
+            .model
+            .as_ref()
+            .and_then(|model| model.get().shown.as_ref())
+            .ok_or("native acknowledged Show absent")?;
         runtime
             .presentation_host_mut()?
             .with_selected_native_mask(output, |session| {
