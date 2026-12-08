@@ -1,6 +1,7 @@
 //! Exercise the standing microphone Back using a paced replay process.
-use super::super::super::spoken_execution_fixture::settle_background;
+use super::super::super::spoken_execution_fixture::{parallel_plot_fixture, settle_background};
 use super::*;
+use conduit_kernel::{KernelEventKind, NodeId, RequestId};
 
 pub(crate) fn run(
     compute: &mut StdHost,
@@ -31,6 +32,23 @@ pub(crate) fn run(
     let mut replies = connect(&mut source, reply_out, &mut robot, reply_in);
     let mut uplink = connect(&mut robot, clips_out, &mut source, clips_in);
 
+    let node_for = |part: &AdmittedRemoteFragment, host: &StdHost, kind: &str| {
+        let gear = fragment_for(host)
+            .placements
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == kind)
+            .unwrap();
+        part.kernel_identity()
+            .node_for_placement(&gear.placement_id)
+            .unwrap()
+    };
+    let model_node = node_for(&source, compute, conduit_ai::LLM_GENERATE_FLOW_KIND);
+    let capture_node = node_for(
+        &robot,
+        speaker,
+        conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND,
+    );
+
     let track = ConnectionTrack::Payload;
     let conversation =
         conduit_chat::encode_body_conversation_context(&context(authoring).unwrap()).unwrap();
@@ -48,6 +66,7 @@ pub(crate) fn run(
     );
 
     let mut episodes = Vec::with_capacity(2);
+    let mut parallel_observed = false;
     let mut clips = 0;
     let mut blocks = 0;
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -63,6 +82,34 @@ pub(crate) fn run(
             .poll_fixture_committed_clip_call(&mut source)
             .unwrap();
         settle_background(compute, &mut source, &mut episodes);
+        if !parallel_observed {
+            if let Some(request) = pending_call(&source, model_node) {
+                assert!(episodes.is_empty());
+                let capture_before = last_completion(&robot, capture_node);
+                let window = Instant::now() + Duration::from_millis(250);
+                parallel_plot_fixture::run(
+                    compute,
+                    source.identity().active_play_id.as_str(),
+                    "Gemma generation",
+                );
+                while last_completion(&robot, capture_node) == capture_before {
+                    assert!(
+                        Instant::now() < window,
+                        "capture did not advance alongside the pending model call"
+                    );
+                    step_capture(speaker, &mut robot);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(pending_call(&source, model_node), Some(request));
+                assert!(episodes.is_empty());
+                println!(
+                    "Standing microphone Play {} advanced from request {capture_before:?} to {:?} while model node {:?} request {:?} remained pending",
+                    robot.identity().active_play_id.as_str(),
+                    last_completion(&robot, capture_node), model_node, request,
+                );
+                parallel_observed = true;
+            }
+        }
         // Keep one utterance pending on the bounded uplink if the provider
         // is still processing the previous turn.
         if clips == episodes.len() as u64
@@ -117,6 +164,10 @@ pub(crate) fn run(
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(
+        parallel_observed,
+        "independent Plot did not overlap generation"
+    );
+    assert!(
         longest_turn < Duration::from_secs(2),
         "shared fixture turn exceeded the capture deadline: {longest_turn:?}"
     );
@@ -139,6 +190,31 @@ pub(crate) fn run(
     );
     speaker.release_remote_fragment(robot).unwrap();
     compute.release_remote_fragment(source).unwrap();
+}
+
+fn pending_call(play: &AdmittedRemoteFragment, node: NodeId) -> Option<RequestId> {
+    let event = play
+        .kernel_signs()
+        .events()
+        .filter(|event| {
+            event.node == node
+                && matches!(
+                    event.kind,
+                    KernelEventKind::HostCallRequested | KernelEventKind::HostCallCompleted
+                )
+        })
+        .last()?;
+    (event.kind == KernelEventKind::HostCallRequested)
+        .then_some(event.request)
+        .flatten()
+}
+
+fn last_completion(play: &AdmittedRemoteFragment, node: NodeId) -> Option<RequestId> {
+    play.kernel_signs()
+        .events()
+        .filter(|event| event.node == node && event.kind == KernelEventKind::HostCallCompleted)
+        .last()
+        .and_then(|event| event.request)
 }
 
 fn step_capture(host: &mut StdHost, play: &mut AdmittedRemoteFragment) {
