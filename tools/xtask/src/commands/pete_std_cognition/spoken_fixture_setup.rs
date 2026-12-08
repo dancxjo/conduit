@@ -1,7 +1,7 @@
 //! Prepare the exact dependencies of the local recorded speech proof.
 use super::*;
 
-pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool) {
+pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: bool) {
     #[cfg(not(feature = "pete-playback-fixture"))]
     assert!(!execute);
 
@@ -91,7 +91,9 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool) {
     } else {
         speaker
     };
-    host.attach_selected_playback(speaker.clone()).unwrap();
+    if !split {
+        host.attach_selected_playback(speaker.clone()).unwrap();
+    }
     let prepare_ryan = RyanBodyProvider::prepare_local;
     #[cfg(feature = "pete-playback-fixture")]
     let prepare_ryan = if execute {
@@ -121,6 +123,11 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool) {
     }
     let advertisement = host.advertisement();
     let voice = host.selected_ryan_body_grant().unwrap();
+    if split {
+        #[cfg(feature = "pete-playback-fixture")]
+        split_speech_fixture::verify(&plot, advertisement, voice);
+        return;
+    }
     let playback = host
         .continuous_playback_authority_grant("grant/pete-fixture/speaker")
         .unwrap();

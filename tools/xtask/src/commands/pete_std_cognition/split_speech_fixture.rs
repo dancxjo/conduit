@@ -1,0 +1,139 @@
+//! Planning-only split of a checked recorded PCM Play between two fixture Hosts.
+use super::*;
+use conduit_core::{process_owned_line_offer_with_limits, AuthorityGrant, LinkLimits};
+
+pub(super) fn verify(
+    plot: &conduit_plot::ExpandedAuthoringPlot,
+    member: &conduit_core::HostAdvertisement,
+    voice: AuthorityGrant,
+) {
+    let mut robot = StdHost::new_with_composition(
+        StdHostConfig {
+            host_id: "host/pete-robot-speaker-fixture".into(),
+            boot_id: "boot/pete-robot-speaker-fixture".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+    );
+    let ad = robot.advertisement();
+    let selected = conduit_std_host::hosted_audio::HostedPlaybackSelection::deterministic_fixture(
+        ad.boot_id.clone(),
+        ad.offer_generation,
+    );
+    robot.attach_selected_playback(selected.clone()).unwrap();
+    let owner = robot.advertisement();
+    assert_ne!(owner.host_id, member.host_id);
+    let playback = robot
+        .continuous_playback_authority_grant("grant/pete-fixture/robot-speaker")
+        .unwrap();
+    let advertisements = [member.clone(), owner.clone()];
+    let placement = default_expanded_placements(&plot.expanded, &advertisements).unwrap();
+    let gear = |kind| {
+        plot.expanded
+            .gears
+            .iter()
+            .find(|g| g.kind_id.as_str() == kind)
+            .expect("one expected fixture Gear")
+            .gear_id
+            .clone()
+    };
+    let ryan = gear("speech/synthesize-reply-events");
+    let convert = gear("audio/convert-pcm-flow");
+    assert_eq!(placement.by_gear[&ryan].host_id, member.host_id);
+    assert_eq!(placement.by_gear[&convert].host_id, owner.host_id);
+    assert_eq!(
+        placement.by_gear[&gear("audio/continuous-play")].host_id,
+        owner.host_id
+    );
+    assert_eq!(
+        placement.by_gear[&gear("speech/endpoint-windows")].host_id,
+        member.host_id
+    );
+    let audio_bound = conduit_std_offers::RYAN_PCM_BLOCK_BYTES;
+    let base = BaseImplementationId::from("fixture/pete-pcm-return@1");
+    let line = process_owned_line_offer_with_limits(
+        "line/fixture/pete-pcm-return",
+        "binding/fixture/pete-pcm-return",
+        base.clone(),
+        "base-instance/fixture/pete-pcm-return",
+        member,
+        owner,
+        LinkLimits {
+            maximum_in_flight_items: 1,
+            maximum_payload_bytes: audio_bound,
+            maximum_buffered_bytes: audio_bound,
+            maximum_frame_bytes: 8_192,
+        },
+    );
+    let candidates = BTreeMap::from([((ryan, convert), vec![line.line_id.clone()])]);
+    let plan = plan_with_speech_routes(
+        &advertisements,
+        &placement,
+        plot,
+        true,
+        false,
+        &[BaseImplementationId::from("conduit.base/local@1"), base],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &candidates,
+            connection_item_capacity: 1,
+            connection_byte_capacity: 16_384,
+            authority_grants: &[voice, playback],
+            protected_resource_grants: &[],
+            line_offers: std::slice::from_ref(&line),
+        },
+    )
+    .unwrap();
+    let realization = selected
+        .continuous_realization_advertisement(owner.host_id.clone())
+        .unwrap();
+    let observation = selected.resource_observation(
+        owner.host_id.clone(),
+        conduit_core::SignId::from("sign/pete-fixture/robot-speaker"),
+    );
+    let plan = conduit_planner::seal_exact_plan_with_selected_realizations(
+        plan,
+        &advertisements,
+        &[realization],
+        &[observation],
+    )
+    .unwrap();
+    assert_eq!(plan.fragments.len(), 2);
+    let matched: Vec<_> = plan
+        .fragments
+        .iter()
+        .flat_map(|fragment| &fragment.connections)
+        .filter(|cord| cord.selected_line.is_some())
+        .collect();
+    assert!(!matched.is_empty());
+    for cord in &matched {
+        let selected_line = cord.selected_line.as_ref().unwrap();
+        assert_eq!(selected_line.line_id, line.line_id);
+        assert_eq!(selected_line.binding.source.host_id, member.host_id);
+        assert_eq!(selected_line.binding.sink.host_id, owner.host_id);
+        assert_eq!(cord.item_capacity, 1);
+        assert_eq!(cord.byte_capacity, audio_bound);
+        assert_eq!(cord.value_kind.as_str(), conduit_audio::AUDIO_PCM_INFO_ID);
+    }
+    let pcm_input = plan
+        .fragments
+        .iter()
+        .find(|fragment| fragment.host_id == member.host_id)
+        .unwrap()
+        .fore_ports
+        .iter()
+        .find(|fore| fore.front_port_id.as_str() == "pcm")
+        .unwrap();
+    assert_eq!(
+        pcm_input.byte_capacity,
+        conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES
+    );
+    println!(
+        "Fixture Plan {} seals PCM ingress at {} bytes on {}, with a {}-byte return Cord to {}",
+        plan.plan_id.as_str(),
+        pcm_input.byte_capacity,
+        member.host_id.as_str(),
+        audio_bound,
+        owner.host_id.as_str()
+    );
+}

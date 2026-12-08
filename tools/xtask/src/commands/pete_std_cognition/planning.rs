@@ -279,6 +279,57 @@ fn plan_with_mode(
     let hosts = [advertisement.clone()];
     let placements = default_expanded_placements(&authoring.expanded, &hosts)
         .map_err(|error| format!("place Pete Plot: {error:?}"))?;
+    let mut plan = plan_with_speech_routes(
+        &hosts,
+        &placements,
+        authoring,
+        resumable,
+        cadenced,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 16_384,
+            authority_grants,
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+    )?;
+    if let Some(speaker) = speaker {
+        let host_id = &advertisement.host_id;
+        let realization = speaker
+            .continuous_realization_advertisement(host_id.clone())
+            .ok_or("selected speaker does not offer continuous playback")?;
+        let observation = speaker.resource_observation(
+            host_id.clone(),
+            conduit_core::SignId::from("sign/pete-test-speaker-ready"),
+        );
+        plan = conduit_planner::seal_exact_plan_with_selected_realizations(
+            plan,
+            &hosts,
+            &[realization],
+            &[observation],
+        )
+        .map_err(|error| format!("seal Pete speaker realization: {error:?}"))?;
+    }
+    if plan.fragments.len() != 1 {
+        return Err("Pete cognition requires one local fragment".into());
+    }
+    plan.fragments
+        .pop()
+        .ok_or_else(|| "Pete Plan lost its fragment".into())
+}
+
+fn plan_with_speech_routes(
+    hosts: &[conduit_core::HostAdvertisement],
+    placements: &conduit_planner::PlacementChoices,
+    authoring: &conduit_plot::ExpandedAuthoringPlot,
+    resumable: bool,
+    cadenced: bool,
+    bases: &[BaseImplementationId],
+    options: PlanningOptions<'_>,
+) -> Result<conduit_core::Plan, String> {
     let history = authoring
         .expanded
         .gears
@@ -365,21 +416,26 @@ fn plan_with_mode(
                 .iter()
                 .find(|gear| gear.gear_id == cord.source_gear_id)
                 .unwrap();
-            let maximum = if source.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND {
-                conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
-            } else if matches!(
-                source.kind_id.as_str(),
-                conduit_chat::EPISODE_RETRIEVAL_PRODUCER_KIND
-                    | conduit_chat::EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND
-            ) {
-                match cord.source_port_id.as_str() {
-                    "capture" => conduit_chat::MAXIMUM_EPISODE_RETRIEVAL_CAPTURE_BYTES as u32,
-                    "window" => conduit_ai::TEMPORAL_EVIDENCE_FLOW_MAX_BYTES as u32,
-                    _ => 16384,
-                }
-            } else {
-                16384
-            };
+            let crosses_host = placements.by_gear[&cord.source_gear_id].host_id
+                != placements.by_gear[&cord.sink_gear_id].host_id;
+            let maximum =
+                if crosses_host && source.kind_id.as_str() == "speech/synthesize-reply-events" {
+                    conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+                } else if source.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND {
+                    conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
+                } else if matches!(
+                    source.kind_id.as_str(),
+                    conduit_chat::EPISODE_RETRIEVAL_PRODUCER_KIND
+                        | conduit_chat::EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND
+                ) {
+                    match cord.source_port_id.as_str() {
+                        "capture" => conduit_chat::MAXIMUM_EPISODE_RETRIEVAL_CAPTURE_BYTES as u32,
+                        "window" => conduit_ai::TEMPORAL_EVIDENCE_FLOW_MAX_BYTES as u32,
+                        _ => 16384,
+                    }
+                } else {
+                    16384
+                };
             (
                 (
                     cord.source_gear_id.clone(),
@@ -396,47 +452,16 @@ fn plan_with_mode(
             )
         })
         .collect();
-    let mut plan = plan_expanded_authoring_with_connection_limits(
+    plan_expanded_authoring_with_connection_limits(
         authoring,
-        &hosts,
-        &placements,
-        &[BaseImplementationId::from("conduit.base/local@1")],
-        PlanningOptions {
-            connection_bases: &BTreeMap::new(),
-            line_candidates: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: 16_384,
-            authority_grants,
-            protected_resource_grants: &[],
-            line_offers: &[],
-        },
+        hosts,
+        placements,
+        bases,
+        options,
         &connection_limits,
         &boundaries,
     )
-    .map_err(|error| format!("plan Pete Plot: {error:?}"))?;
-    if let Some(speaker) = speaker {
-        let host_id = &advertisement.host_id;
-        let realization = speaker
-            .continuous_realization_advertisement(host_id.clone())
-            .ok_or("selected speaker does not offer continuous playback")?;
-        let observation = speaker.resource_observation(
-            host_id.clone(),
-            conduit_core::SignId::from("sign/pete-test-speaker-ready"),
-        );
-        plan = conduit_planner::seal_exact_plan_with_selected_realizations(
-            plan,
-            &hosts,
-            &[realization],
-            &[observation],
-        )
-        .map_err(|error| format!("seal Pete speaker realization: {error:?}"))?;
-    }
-    if plan.fragments.len() != 1 {
-        return Err("Pete cognition requires one local fragment".into());
-    }
-    plan.fragments
-        .pop()
-        .ok_or_else(|| "Pete Plan lost its fragment".into())
+    .map_err(|error| format!("plan Pete Plot: {error:?}"))
 }
 
 #[cfg(test)]
@@ -496,29 +521,40 @@ fn cadenced_spoken_history_has_one_checked_episode_to_playback_chain() {
 #[test]
 #[ignore = "requires an explicitly supplied reviewed Ryan voice fixture"]
 fn spoken_pete_plan_selects_ryan_and_the_fixture_speaker_without_starting() {
-    spoken_fixture_setup::exercise(false, false, false);
+    spoken_fixture_setup::exercise(false, false, false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires a reviewed Ryan voice and local pinned Gemma on the fixture host"]
 fn spoken_pete_drains_a_real_model_reply_to_the_deterministic_sink() {
-    spoken_fixture_setup::exercise(true, false, false);
+    spoken_fixture_setup::exercise(true, false, false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires reviewed Whisper, Gemma, and Ryan assets on the fixture Host"]
 fn one_play_runs_reviewed_whisper_gemma_and_ryan() {
-    spoken_fixture_setup::exercise(true, true, false);
+    spoken_fixture_setup::exercise(true, true, false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires reviewed recorded PCM, Whisper, Gemma, and Ryan"]
 fn one_play_endpoints_pcm_before_whisper_gemma_and_ryan() {
-    spoken_fixture_setup::exercise(true, true, true);
+    spoken_fixture_setup::exercise(true, true, true, false);
 }
+
+#[cfg(all(test, feature = "pete-playback-fixture"))]
+#[test]
+#[ignore = "requires admitted fixture Whisper, Gemma and Ryan assets"]
+fn two_hosts_plan_pete_pcm_return() {
+    spoken_fixture_setup::exercise(true, true, true, true);
+}
+
+#[cfg(all(test, feature = "pete-playback-fixture"))]
+#[path = "split_speech_fixture.rs"]
+mod split_speech_fixture;
 
 #[cfg(test)]
 #[path = "spoken_fixture_setup.rs"]
