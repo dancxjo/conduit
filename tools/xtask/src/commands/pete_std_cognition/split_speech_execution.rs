@@ -1,6 +1,7 @@
 //! Run both sealed PCM Cords across fixture loopback TCP sessions.
 use super::super::spoken_execution_fixture::{recorded_pcm_frames, settle};
 use super::super::*;
+use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use conduit_core::Plan;
 use conduit_kernel::{
     scheduler::{RemoteIngressOutcome, SchedulerStatus},
@@ -89,7 +90,41 @@ pub(super) fn run(
     };
     let mut clips = 0;
     let mut captured = 0;
-    for frame in recorded_pcm_frames() {
+    let voiced_input = recorded_pcm_frames();
+    let voiced_blocks = voiced_input.len() as u64;
+    assert_eq!(voiced_blocks, 241);
+    // Sixty seconds on the fixture capture clock. The feeder intentionally
+    // runs as fast as the admitted scheduler and records actual wall time.
+    let quiet_blocks = 3_000;
+    let pcm_frames_per_block = u64::from(conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES);
+    let quiet_start = voiced_input
+        .last()
+        .map(|frame| {
+            let (header, _) = PcmFrameHeader::decode_frame(frame).unwrap();
+            header.start_frame() + u64::from(header.frame_count())
+        })
+        .unwrap();
+    let silence = [0; conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES as usize * 2];
+    let quiet_input = (0..quiet_blocks).map(|index| {
+        PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            16_000,
+            PcmChannelLayout::Mono,
+            conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES,
+            7,
+            quiet_start + index * pcm_frames_per_block,
+            false,
+        )
+        .unwrap()
+        .encode_frame(&silence)
+        .unwrap()
+    });
+    let mut quiet_wall_start = None;
+    for frame in voiced_input.into_iter().chain(quiet_input) {
+        if captured == voiced_blocks {
+            assert_eq!(clips, 2);
+            quiet_wall_start = Some(Instant::now());
+        }
         assert!(Instant::now() < deadline, "split PCM input timed out");
         let (status, _, _, _) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
         assert_ne!(status, SchedulerStatus::Drained);
@@ -121,8 +156,12 @@ pub(super) fn run(
         }
         captured += 1;
     }
-    assert_eq!(captured, 241);
-    assert_eq!(clips, 2);
+    assert_eq!(captured, voiced_blocks + quiet_blocks);
+    assert_eq!(clips, 2, "the quiet tail must produce no additional clips");
+    println!(
+        "Quiet tail processed {quiet_blocks} blocks (60 seconds of capture-clock audio) in {:?} wall time with zero clips",
+        quiet_wall_start.unwrap().elapsed(),
+    );
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
         let (_, _, count, sent) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
@@ -184,6 +223,11 @@ pub(super) fn run(
     );
     verify_remote_signs(&source, egress, capture_ingress, returned, clips, retention);
     verify_remote_signs(&sink, capture_egress, ingress, clips, returned, retention);
+    let gap = sink
+        .kernel_signs()
+        .retention_gap()
+        .expect("quiet tail must exceed transient evidence retention");
+    assert!(gap.entries > 0);
     compute.release_remote_fragment(source).unwrap();
     speaker.release_remote_fragment(sink).unwrap();
 }
