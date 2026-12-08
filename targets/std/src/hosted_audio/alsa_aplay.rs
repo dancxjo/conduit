@@ -38,7 +38,9 @@ pub enum PlaybackFailure {
     Underrun,
     ProviderLost,
     WriteFailed,
+    WriteTimedOut,
     DrainFailed,
+    DrainTimedOut,
     CloseFailed,
     InvalidLifecycle,
 }
@@ -157,6 +159,9 @@ impl AlsaAplaySession {
     }
 
     pub fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
+        if self.prepared_start.is_some() && self.lifecycle == PlaybackLifecycle::Failed {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
         let (header, payload) =
             PcmFrameHeader::decode_frame(encoded).map_err(|_| PlaybackFailure::InvalidPcm)?;
         self.validate_header(header)?;
@@ -167,16 +172,24 @@ impl AlsaAplaySession {
             return Err(self.classify_terminal_failure());
         }
         let started = Instant::now();
-        self.stdin
+        let stdin = self
+            .stdin
             .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .write_all(payload)
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
-        self.stdin
-            .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .flush()
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        if self.prepared_start.is_some() {
+            if let Err(failure) =
+                super::bounded_pipe::write_frame(stdin, payload, super::bounded_pipe::WRITE_LIMIT)
+            {
+                self.stdin.take();
+                self.lifecycle = PlaybackLifecycle::Failed;
+                return Err(failure);
+            }
+        } else {
+            stdin
+                .write_all(payload)
+                .and_then(|()| stdin.flush())
+                .map_err(|_| PlaybackFailure::WriteFailed)?;
+        }
         let committed = Instant::now();
         self.committed_pcm.update(payload);
         self.record_commit_timing(started, committed);
@@ -231,12 +244,21 @@ impl AlsaAplaySession {
         }
         self.lifecycle = PlaybackLifecycle::DrainRequested;
         self.stdin.take();
-        let status = self
+        let child = self
             .child
             .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .wait()
-            .map_err(|_| PlaybackFailure::DrainFailed)?;
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        let status = if self.prepared_start.is_some() {
+            match super::bounded_pipe::drain_child(child, super::bounded_pipe::DRAIN_LIMIT) {
+                Ok(status) => status,
+                Err(failure) => {
+                    self.lifecycle = PlaybackLifecycle::Failed;
+                    return Err(failure);
+                }
+            }
+        } else {
+            child.wait().map_err(|_| PlaybackFailure::DrainFailed)?
+        };
         if !status.success() {
             return Err(self.classify_terminal_failure());
         }
@@ -308,6 +330,21 @@ impl AlsaAplaySession {
         self.stdin = child.stdin.take();
         self.stderr = child.stderr.take();
         self.child = Some(child);
+        if self.prepared_start.is_some() {
+            let stdin_ready = self
+                .stdin
+                .as_ref()
+                .is_some_and(|pipe| crate::hosted_process::prepare_pipe(pipe).is_ok());
+            let stderr_ready = self
+                .stderr
+                .as_ref()
+                .is_some_and(|pipe| crate::hosted_process::prepare_pipe(pipe).is_ok());
+            if !stdin_ready || !stderr_ready {
+                let _ = self.stop();
+                self.lifecycle = PlaybackLifecycle::Failed;
+                return Err(PlaybackFailure::OpenFailed);
+            }
+        }
         self.lifecycle = PlaybackLifecycle::OpenedPrepared;
         self.play_started = Some(Instant::now());
         self.lifecycle = PlaybackLifecycle::Started;
@@ -382,113 +419,5 @@ fn micros(duration: std::time::Duration) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use conduit_core::{BootId, OfferGeneration};
-
-    fn selection() -> HostedPlaybackSelection {
-        HostedPlaybackSelection::from_observation(
-            super::super::AlsaPlaybackObservation {
-                card_index: 7,
-                card_id: "TEST".into(),
-                card_name: "Test Card".into(),
-                device: 2,
-                device_name: "Test PCM".into(),
-                base_identity: "pci-test".into(),
-            },
-            BootId::from("boot-test"),
-            OfferGeneration(3),
-        )
-    }
-
-    #[cfg(conduit_prepared_process_layout)]
-    #[test]
-    fn checked_session_prepares_alsa_launch_without_opening_pcm() {
-        let selected = selection().with_executable_sha256("ab".repeat(32)).unwrap();
-        let session = AlsaAplaySession::resolved_checked(selected).unwrap();
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
-        assert!(session.child.is_none());
-        assert!(session.stdin.is_none());
-        assert!(session.prepared_start.as_ref().unwrap().command.is_some());
-    }
-
-    fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
-        PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            SAMPLE_RATE_HZ,
-            PcmChannelLayout::StereoLeftRight,
-            PERIOD_FRAMES,
-            SOURCE_CLOCK_ID,
-            start,
-            discontinuity,
-        )
-        .unwrap()
-        .encode_frame(&[0; PERIOD_FRAMES as usize * super::super::CHANNELS as usize * 2])
-        .unwrap()
-    }
-
-    #[test]
-    fn pipe_commit_spacing_tracks_successive_writes_separately() {
-        use std::time::Duration;
-
-        let mut session = AlsaAplaySession::resolved(selection());
-        let origin = Instant::now();
-        let at = |us| origin + Duration::from_micros(us);
-        session.play_started = Some(origin);
-        session.record_commit_timing(at(38), at(40));
-        assert_eq!(session.metrics().first_commit_micros, Some(40));
-        assert_eq!(session.metrics().maximum_inter_commit_micros, None);
-        session.record_commit_timing(at(46), at(50));
-        session.record_commit_timing(at(53), at(55));
-        assert_eq!(session.metrics().maximum_inter_commit_micros, Some(10));
-        assert_eq!(session.metrics().minimum_write_micros, Some(2));
-        assert_eq!(session.metrics().maximum_write_micros, Some(4));
-        assert_eq!(session.metrics().total_write_micros, 8);
-    }
-
-    #[test]
-    fn exact_pcm_and_continuity_are_validated_before_open() {
-        let mut session = AlsaAplaySession::resolved(selection());
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(0, false)).unwrap().0),
-            Ok(())
-        );
-        session.expected_start_frame = Some(u64::from(PERIOD_FRAMES));
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(999, false)).unwrap().0),
-            Err(PlaybackFailure::DiscontinuousInput)
-        );
-        assert_eq!(
-            session.validate_header(PcmFrameHeader::decode_frame(&frame(999, true)).unwrap().0),
-            Ok(())
-        );
-        assert_eq!(session.metrics.discontinuities, 1);
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
-    }
-
-    #[test]
-    fn changed_checked_executable_refuses_before_metadata_or_pcm_open() {
-        let selected = selection().with_executable_sha256("0".repeat(64)).unwrap();
-        let mut session = AlsaAplaySession::resolved(selected);
-        assert_eq!(
-            session.write_frame(&frame(0, false)),
-            Err(PlaybackFailure::ProviderLost)
-        );
-        assert!(session.child.is_none());
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::ProviderLost);
-        assert_eq!(session.metrics.frames_committed, 0);
-    }
-
-    #[test]
-    fn wrong_profile_refuses_before_open() {
-        let mut encoded = frame(0, false);
-        encoded[1..5].copy_from_slice(&44_100_u32.to_le_bytes());
-        let header = PcmFrameHeader::decode_frame(&encoded).unwrap().0;
-        let mut session = AlsaAplaySession::resolved(selection());
-        assert_eq!(
-            session.validate_header(header),
-            Err(PlaybackFailure::InvalidPcm)
-        );
-        assert!(session.child.is_none());
-    }
-}
+#[path = "alsa_aplay_tests.rs"]
+mod tests;

@@ -6,6 +6,7 @@
 
 mod alsa_aplay;
 mod base_registration;
+mod bounded_pipe;
 mod discovery;
 mod discovery_rows;
 mod executable_identity;

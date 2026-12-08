@@ -347,7 +347,7 @@ fn terminate(child: &mut Child) {
     let _ = child.kill();
 }
 #[cfg(unix)]
-fn prepare_pipe(pipe: &impl std::os::fd::AsRawFd) -> io::Result<()> {
+pub(crate) fn prepare_pipe(pipe: &impl std::os::fd::AsRawFd) -> io::Result<()> {
     let fd = pipe.as_raw_fd();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
@@ -356,7 +356,7 @@ fn prepare_pipe(pipe: &impl std::os::fd::AsRawFd) -> io::Result<()> {
     Ok(())
 }
 #[cfg(not(unix))]
-fn prepare_pipe<T>(_: &T) -> io::Result<()> {
+pub(crate) fn prepare_pipe<T>(_: &T) -> io::Result<()> {
     Ok(())
 }
 #[cfg(unix)]
