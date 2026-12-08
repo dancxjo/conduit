@@ -42,23 +42,39 @@ impl Drop for CallFiles {
     }
 }
 
-pub(super) fn read_transcript(path: &Path, text_limit: u16) -> Result<String, WhisperFailure> {
-    // The text limit applies after trimming provider formatting. Admit a
-    // separate finite formatting allowance, rather than reading an unbounded file.
-    let maximum = u64::from(text_limit) + 4096;
-    let file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
+const TRANSCRIPT_FORMATTING_BYTES: usize = 4096;
+pub(super) const TRANSCRIPT_READ_BYTES: usize =
+    conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES + TRANSCRIPT_FORMATTING_BYTES + 1;
+
+pub(super) fn read_transcript<'a>(
+    path: &Path,
+    text_limit: u16,
+    output: &'a mut [u8; TRANSCRIPT_READ_BYTES],
+) -> Result<&'a str, WhisperFailure> {
+    // Read one extra byte so a provider writing after the metadata check
+    // cannot be mistaken for a complete transcript within the limit.
+    let maximum = usize::from(text_limit) + TRANSCRIPT_FORMATTING_BYTES;
+    let output = output
+        .get_mut(..maximum + 1)
+        .ok_or(WhisperFailure::OutputOverflow)?;
+    let mut file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
     let metadata = file.metadata().map_err(|_| WhisperFailure::ReadFailed)?;
-    if !metadata.is_file() || metadata.len() > maximum {
+    if !metadata.is_file() || metadata.len() > maximum as u64 {
         return Err(WhisperFailure::OutputOverflow);
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(maximum + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| WhisperFailure::ReadFailed)?;
-    if bytes.len() as u64 > maximum {
-        return Err(WhisperFailure::OutputOverflow);
+    let mut length = 0;
+    loop {
+        match file.read(&mut output[length..]) {
+            Ok(0) => break,
+            Ok(read) => length += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(WhisperFailure::ReadFailed),
+        }
+        if length > maximum {
+            return Err(WhisperFailure::OutputOverflow);
+        }
     }
-    String::from_utf8(bytes).map_err(|_| WhisperFailure::ReadFailed)
+    std::str::from_utf8(&output[..length]).map_err(|_| WhisperFailure::ReadFailed)
 }
 
 pub(super) fn write_wav<'a>(
@@ -122,9 +138,29 @@ mod tests {
             .set_len(1024 * 1024)
             .unwrap();
         assert_eq!(
-            read_transcript(&text, 256),
+            read_transcript(&text, 256, &mut [0; TRANSCRIPT_READ_BYTES]),
             Err(WhisperFailure::OutputOverflow)
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn transcript_uses_caller_storage_and_keeps_utf8_and_extent_checks() {
+        let (root, _, _) = crate::hosted_speech_recognition::tests::fixture("#!/bin/sh\nexit 99\n");
+        let text = root.join("result.txt");
+        let mut output = [0; TRANSCRIPT_READ_BYTES];
+        let exact = vec![b' '; 256 + TRANSCRIPT_FORMATTING_BYTES];
+        fs::write(&text, &exact).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let result = read_transcript(&text, 256, &mut output);
+        assert_eq!(probe.finish_bytes(), 0);
+        assert_eq!(result.unwrap().as_bytes(), exact);
+        fs::write(&text, [0xff]).unwrap();
+        assert_eq!(
+            read_transcript(&text, 256, &mut output),
+            Err(WhisperFailure::ReadFailed)
+        );
+        fs::write(&text, b"new turn").unwrap();
+        assert_eq!(read_transcript(&text, 256, &mut output), Ok("new turn"));
         fs::remove_dir_all(root).unwrap();
     }
 }

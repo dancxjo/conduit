@@ -254,9 +254,11 @@ impl WhisperSpeechAdapter {
         if !status.success() {
             return Err(WhisperFailure::ProviderLost);
         }
+        let mut transcript_bytes = [0; workspace::TRANSCRIPT_READ_BYTES];
         let transcript = workspace::read_transcript(
             &running.files.output_base().with_extension("txt"),
             self.limits.maximum_text_bytes,
+            &mut transcript_bytes,
         )?;
         self.record_result(
             transcript.trim(),
