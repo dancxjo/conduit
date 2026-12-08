@@ -16,7 +16,7 @@ pub(super) struct BodyChatPromptBack {
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
-    emit_human: bool,
+    routed_outputs: [bool; 3],
     context_ready: bool,
     calls: [HostCallId; 3],
     closed: [bool; 3],
@@ -30,26 +30,24 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if self.queued_human.is_some() {
-                        if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
-                            return StepOutcome::Await;
+                    let request_output = self.queued_human.is_some();
+                    let primary = if request_output { 0 } else { 2 };
+                    let ready = |port| {
+                        !self.routed_outputs[usize::from(port)] || io.output_ready(PortId(port))
+                    };
+                    if !ready(primary) || (request_output && !ready(1)) {
+                        return StepOutcome::Await;
+                    }
+                    io.consume_host_completion()
+                        .expect("observed Body Chat output completion");
+                    self.emit_routed(io, primary, output.value);
+                    if self.routed_outputs[1] {
+                        if let Some(human) = self.queued_human {
+                            // Keep the completed input reference until the kernel routes it.
+                            self.emit_routed(io, 1, human);
                         }
-                        let human = self.queued_human.expect("queued human message");
-                        io.consume_host_completion()
-                            .expect("observed Body Chat prompt completion");
-                        io.send(PortId(0), output.value)
-                            .expect("ready Body Chat prompt output");
-                        io.send(PortId(1), human)
-                            .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
                     } else {
-                        if !io.output_ready(PortId(2)) {
-                            return StepOutcome::Await;
-                        }
-                        io.consume_host_completion()
-                            .expect("observed Body Chat response completion");
-                        io.send(PortId(2), output.value)
-                            .expect("ready Body Chat response output");
+                        self.queued_human = None;
                     }
                     self.pending = None;
                     return StepOutcome::Progress;
@@ -71,6 +69,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         if self.pending.is_some() {
             return StepOutcome::Await;
         }
+        self.queued_human = None;
         for port in [2, 1, 0] {
             if port != 2 && !self.context_ready {
                 continue;
@@ -122,7 +121,6 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn cancel(&mut self) {
         self.pending = None;
         self.queued_human = None;
-        self.emit_human = false;
     }
 }
 
@@ -130,7 +128,34 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
     StepOutcome::Fail(Failure { code, detail })
 }
 
-impl BodyChatPromptBack {}
+impl BodyChatPromptBack {
+    fn emit_routed<const PORTS: usize>(&self, io: &mut StepIo<PORTS>, port: u16, value: ValueRef) {
+        if self.routed_outputs[usize::from(port)] {
+            io.send(PortId(port), value)
+                .expect("ready Body Chat output");
+            // The kernel releases consumed Host Call values with no output.
+        }
+    }
+
+    pub(super) fn bind_outputs(
+        &mut self,
+        fragment: &conduit_core::PlanFragment,
+        placement: &PlannedGear,
+    ) {
+        self.routed_outputs = ["request", "human-message", "body-message"].map(|port| {
+            fragment.connections.iter().any(|edge| {
+                edge.source_placement_id == placement.placement_id
+                    && edge.source_port_id.as_str() == port
+                    && edge.track == conduit_core::ConnectionTrack::Payload
+            }) || fragment.fore_ports.iter().any(|fore| {
+                fore.placement_id == placement.placement_id
+                    && fore.gear_port_id.as_str() == port
+                    && fore.direction == conduit_core::PortDirection::Output
+                    && fore.track == conduit_core::ConnectionTrack::Payload
+            })
+        });
+    }
+}
 
 pub(super) struct BodyChatPromptHost {
     state: conduit_chat::PreparedBodyChatPrompt,
@@ -259,7 +284,7 @@ fn prepare(
         pending: None,
         next_request: 0,
         queued_human: None,
-        emit_human: false,
+        routed_outputs: [false; 3],
         context_ready: false,
         calls: [message?, response?, context?],
         closed: [false; 3],

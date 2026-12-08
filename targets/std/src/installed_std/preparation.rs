@@ -238,7 +238,11 @@ pub(super) fn prepare_ordinary_operation(
     let factory = factory(&placement.implementation_id).ok_or_else(|| {
         "planned implementation is not installed or lacks sealed State".to_string()
     })?;
-    (factory.prepare)(placement, values)
+    let mut back = (factory.prepare)(placement, values)?;
+    if let InstalledBack::BodyChatPrompt(prompt) = &mut back {
+        prompt.bind_outputs(fragment, placement);
+    }
+    Ok(back)
 }
 
 #[cfg(test)]
