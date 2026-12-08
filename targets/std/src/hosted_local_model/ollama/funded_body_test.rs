@@ -25,16 +25,35 @@ use std::{
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_dispatches_two_funded_generation_calls() {
-    exercise_thinking(false);
+    exercise_thinking(false, false);
 }
 
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_projects_two_generated_replies_to_text() {
-    exercise_thinking(true);
+    exercise_thinking(true, false);
 }
 
-fn exercise_thinking(project_text: bool) {
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[path = "thinking_voice_test.rs"]
+mod thinking_voice;
+
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+#[ignore = "requires reviewed local Ryan assets, native worker and Ollama"]
+fn checked_body_play_renders_generated_replies_as_ryan_pcm() {
+    exercise_thinking(true, true);
+}
+
+fn exercise_thinking(project_text: bool, render_voice: bool) {
     let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
     let adapter = OllamaDiscovery::discover_at(DEFAULT_OLLAMA_ENDPOINT, &name)
         .unwrap()
@@ -50,9 +69,26 @@ fn exercise_thinking(project_text: bool) {
         Box::new(adapter),
     )
     .unwrap();
-    host.kernel_resources
-        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-        .unwrap();
+    if !render_voice {
+        host.kernel_resources
+            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+            .unwrap();
+    }
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    let authority = render_voice
+        .then(|| thinking_voice::attach(&mut host))
+        .into_iter()
+        .collect::<Vec<_>>();
+    #[cfg(not(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
+    let authority = Vec::new();
 
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
@@ -76,15 +112,33 @@ fn exercise_thinking(project_text: bool) {
     } else {
         source
     };
+    let voiced_source;
+    let source = if render_voice {
+        conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
+        voiced_source = source.replace("results: Text...| >>", "results: audio/pcm-frames@1...| >>")
+            .replace("speakable.text >> results", r#"commit: speech/commit-generated-replies
+        voice: speech/synthesize-stream(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=705600, maximum-audio-millis=16000, maximum-segments=8)
+        speakable.text >> commit.generated
+        commit.segments >> voice.text
+        voice.audio >> results"#);
+        voiced_source.as_str()
+    } else {
+        source
+    };
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "thinking", &profiles).unwrap();
     let advertisements = [host.advertisement().clone()];
     let choices = default_expanded_placements(&authored.expanded, &advertisements).unwrap();
     let track = ConnectionTrack::Payload;
+    let output_bytes = if render_voice {
+        conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+    } else {
+        4096
+    };
     let boundaries = BTreeMap::from(
         [
             (PortDirection::Input, "requests", 256),
-            (PortDirection::Output, "results", 4096),
+            (PortDirection::Output, "results", output_bytes),
         ]
         .map(|(direction, port, byte_capacity)| {
             (
@@ -109,8 +163,8 @@ fn exercise_thinking(project_text: bool) {
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: 4096,
-            authority_grants: &[],
+            connection_byte_capacity: if render_voice { 4096 } else { 65536 },
+            authority_grants: &authority,
             protected_resource_grants: &[],
             line_offers: &[],
         },
@@ -134,6 +188,24 @@ fn exercise_thinking(project_text: bool) {
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &body_plan, &body_play, host.advertisement())
             .unwrap();
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    if render_voice {
+        let admitted = host
+            .prepare_fixture_remote_fragment(
+                scope.fragment(),
+                crate::RemoteSignRetention {
+                    event_items: 8192,
+                    remote_items: 8192,
+                },
+            )
+            .unwrap();
+        thinking_voice::render(&mut host, admitted);
+        return;
+    }
     let memory = host.kernel_resources.image_memory_observer();
     let used = || memory.load(Ordering::Acquire);
     let baseline = used();
