@@ -1,7 +1,10 @@
 //! Exact bounded PCM conversion between admitted speech and audio profiles.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
-use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+use conduit_audio::{
+    PcmChannelLayout, PcmFrameHeader, PcmReplyEvent, PcmSampleRepresentation,
+    PCM_REPLY_EVENT_PREFIX_BYTES,
+};
 use conduit_core::{ConfigurationValue, PlannedGear, PortDirection};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
@@ -146,7 +149,48 @@ impl PcmProfileConversionHost {
         }
     }
 
+    pub(super) fn convert_reply_event(
+        &mut self,
+        input: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<(), Failure> {
+        let event = PcmReplyEvent::decode(input).map_err(|_| Failure {
+            code: FailureCode::InvalidInput,
+            detail: 10,
+        })?;
+        let prefix = &input[..PCM_REPLY_EVENT_PREFIX_BYTES];
+        let required = match event {
+            PcmReplyEvent::Frame { .. } => {
+                prefix.len() + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize
+            }
+            PcmReplyEvent::Completed { .. } => prefix.len(),
+        };
+        if output.capacity() < required {
+            return Err(Failure {
+                code: FailureCode::WorkBudgetExhausted,
+                detail: 14,
+            });
+        }
+        match event {
+            PcmReplyEvent::Frame { encoded, .. } => self.convert_frame(encoded, prefix, output),
+            PcmReplyEvent::Completed { .. } => {
+                output.clear();
+                output.extend_from_slice(prefix);
+                Ok(())
+            }
+        }
+    }
+
     pub(super) fn convert(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Failure> {
+        self.convert_frame(input, &[], output)
+    }
+
+    fn convert_frame(
+        &mut self,
+        input: &[u8],
+        prefix: &[u8],
+        output: &mut Vec<u8>,
+    ) -> Result<(), Failure> {
         let (header, payload) = PcmFrameHeader::decode_frame(input).map_err(|_| Failure {
             code: FailureCode::InvalidInput,
             detail: 10,
@@ -205,6 +249,7 @@ impl PcmProfileConversionHost {
             detail: 15,
         })?;
         output.clear();
+        output.extend_from_slice(prefix);
         output.extend_from_slice(&output_header.encode());
         for target_frame in self.target_frames..target_end {
             let source_frame = target_frame * SOURCE_RATE / TARGET_RATE;
@@ -438,6 +483,48 @@ mod tests {
         assert_eq!(host.source_frames, u64::MAX);
         assert_eq!(host.source_clock, None);
         assert_eq!(output, [42]);
+    }
+
+    #[test]
+    fn ordered_reply_boundary_passes_without_resetting_the_pcm_clock() {
+        let mut host = PcmProfileConversionHost::new();
+        let mut output = Vec::with_capacity(
+            PCM_REPLY_EVENT_PREFIX_BYTES
+                + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
+        );
+        let capacity = output.capacity();
+        let mut input = [0; 256];
+        for reply in 0..2 {
+            let block = block(reply * 4, 4, 7);
+            let frame = PcmReplyEvent::Frame {
+                reply,
+                encoded: &block,
+            };
+            let length = frame.encode_into(&mut input).unwrap();
+            let start = host.target_frames;
+            host.convert_reply_event(&input[..length], &mut output)
+                .unwrap();
+            let PcmReplyEvent::Frame {
+                reply: output_reply,
+                encoded,
+            } = PcmReplyEvent::decode(&output).unwrap()
+            else {
+                panic!("expected converted frame");
+            };
+            assert_eq!(output_reply, reply);
+            assert_eq!(
+                PcmFrameHeader::decode_frame(encoded).unwrap().0.start_frame,
+                start
+            );
+            let completed = PcmReplyEvent::Completed { reply };
+            let length = completed.encode_into(&mut input).unwrap();
+            let frames = host.target_frames;
+            host.convert_reply_event(&input[..length], &mut output)
+                .unwrap();
+            assert_eq!(PcmReplyEvent::decode(&output).unwrap(), completed);
+            assert_eq!(host.target_frames, frames);
+            assert_eq!(output.capacity(), capacity);
+        }
     }
 
     #[test]
