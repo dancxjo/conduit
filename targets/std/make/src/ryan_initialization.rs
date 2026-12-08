@@ -79,7 +79,11 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
                 kind: commit.kind_id.as_str().into(),
                 contract_revision: commit.kind_contract_revision.as_str().into(),
                 targets: vec![crate::HOSTED_TARGET_ID.into()],
-                prerequisites: vec![],
+                prerequisites: commit
+                    .host_calls
+                    .iter()
+                    .map(|call| PrerequisiteNode::HostCall(call.contract_id.as_str().into()))
+                    .collect(),
             },
         ),
     ]

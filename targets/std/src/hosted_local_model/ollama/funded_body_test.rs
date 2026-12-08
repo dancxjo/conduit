@@ -78,17 +78,6 @@ fn checked_body_play_funds_two_committed_speech_replies() {
 #[path = "checked_model_image_test.rs"]
 mod checked_model_image;
 
-#[cfg(all(
-    feature = "native-model-backing",
-    target_arch = "x86_64",
-    target_env = "gnu"
-))]
-#[test]
-#[ignore = "requires the reviewed local Ollama model"]
-fn installed_image_runs_reviewed_ollama_generation() {
-    exercise_thinking(ThinkingOutput::CheckedModel);
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ThinkingOutput {
     Result,
@@ -112,6 +101,12 @@ enum ThinkingOutput {
         target_env = "gnu"
     ))]
     FundedVoice,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    CheckedVoice,
 }
 
 fn exercise_thinking(output: ThinkingOutput) {
@@ -120,7 +115,10 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_arch = "x86_64",
         target_env = "gnu"
     ))]
-    let render_voice = matches!(output, ThinkingOutput::Voice | ThinkingOutput::FundedVoice);
+    let render_voice = matches!(
+        output,
+        ThinkingOutput::Voice | ThinkingOutput::FundedVoice | ThinkingOutput::CheckedVoice
+    );
     #[cfg(all(
         feature = "native-model-backing",
         target_arch = "x86_64",
@@ -151,7 +149,10 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_arch = "x86_64",
         target_env = "gnu"
     ))]
-    let checked_image = output == ThinkingOutput::CheckedModel;
+    let checked_image = matches!(
+        output,
+        ThinkingOutput::CheckedModel | ThinkingOutput::CheckedVoice
+    );
     #[cfg(not(all(
         feature = "native-model-backing",
         target_arch = "x86_64",
@@ -170,7 +171,7 @@ fn exercise_thinking(output: ThinkingOutput) {
             target_env = "gnu"
         ))]
         {
-            checked_model_image::host(config, &adapter, &name)
+            checked_model_image::host(config, &adapter, &name, render_voice)
         }
         #[cfg(not(all(
             feature = "native-model-backing",
@@ -203,7 +204,13 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_env = "gnu"
     ))]
     let authority = render_voice
-        .then(|| thinking_voice::attach(&mut host))
+        .then(|| {
+            if checked_image {
+                host.selected_ryan_body_grant().unwrap()
+            } else {
+                thinking_voice::attach(&mut host)
+            }
+        })
         .into_iter()
         .collect::<Vec<_>>();
     #[cfg(not(all(
@@ -344,7 +351,9 @@ fn exercise_thinking(output: ThinkingOutput) {
             event_items: 8192,
             remote_items: 8192,
         };
-        if funded_voice {
+        if checked_image {
+            checked_model_image::render_voice(&mut host, scope);
+        } else if funded_voice {
             let memory = host.kernel_resources.image_memory_observer();
             let baseline = memory.load(Ordering::Acquire);
             assert!(host
