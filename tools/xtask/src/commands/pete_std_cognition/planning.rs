@@ -434,7 +434,7 @@ fn plan_with_speech_routes(
                 != placements.by_gear[&cord.sink_gear_id].host_id;
             let maximum =
                 if crosses_host && source.kind_id.as_str() == "speech/synthesize-reply-events" {
-                    conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+                    conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES
                 } else if source.kind_id.as_str()
                     == conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND
                 {

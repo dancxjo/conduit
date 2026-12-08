@@ -100,7 +100,7 @@ pub(super) fn run(
             egress,
             ingress,
             returned,
-            conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+            conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES,
             |play| {
                 if Instant::now() >= deadline {
                     return false;
@@ -196,7 +196,7 @@ pub(super) fn run(
             assert_eq!(frames, 57_400);
             pre_recovery_frames = Some(frames);
             println!(
-                "Before third utterance: {quiet_blocks} quiet blocks in {quiet_wall:?} wall time, longest interval {longest_gap:?}, zero new clips, {replies_during_quiet} reply blocks, {} evicted trace events",
+                "Before third utterance: {quiet_blocks} quiet blocks in {quiet_wall:?} wall time, longest interval {longest_gap:?}, zero new clips, {replies_during_quiet} reply events, {} evicted trace events",
                 gap.entries,
             );
         }
@@ -302,7 +302,7 @@ pub(super) fn run(
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
     println!(
-        "Split Plan {} source Play {} speaker Play {} endpointed {captured} local PCM blocks and acknowledged consumption of {clips} uplink clips and {returned} reply blocks over loopback TCP and {} playback frames",
+        "Split Plan {} source Play {} speaker Play {} endpointed {captured} local PCM blocks and acknowledged consumption of {clips} uplink clips and {returned} reply events over loopback TCP and {} playback frames",
         plan.plan_id.as_str(),
         source.identity().active_play_id.as_str(),
         sink.identity().active_play_id.as_str(),

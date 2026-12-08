@@ -91,7 +91,7 @@ pub(crate) fn run(
         if now >= next_report {
             let (_, report) = robot.playback_reports().next().unwrap();
             println!(
-                "Standing replay {:?}: {clips} clips, {} episodes, {blocks} reply blocks, {} frames, model pending {:?}, capture completed {:?}",
+                "Standing replay {:?}: {clips} clips, {} episodes, {blocks} reply events, {} frames, model pending {:?}, capture completed {:?}",
                 now - started, episodes.len(), report.metrics.frames_committed,
                 pending_call(&source, model_node), last_completion(&robot, capture_node),
             );
@@ -162,7 +162,7 @@ pub(crate) fn run(
             reply_out,
             reply_in,
             blocks,
-            conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+            conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES,
             |play| {
                 if Instant::now() >= deadline {
                     return false;
@@ -221,7 +221,7 @@ pub(crate) fn run(
     assert_eq!(source.step().unwrap(), SchedulerStatus::Cancelled);
     assert!(!process.exists(), "cancel must reap the replay provider");
     println!(
-        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply blocks, committed {frames} playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
+        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply events, committed {frames} playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
         plan.plan_id.as_str()
     );
     speaker.release_remote_fragment(robot).unwrap();

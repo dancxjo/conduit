@@ -93,7 +93,7 @@ pub(super) fn verify(
     let capture_bound = (conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32)
         .min(endpoint_offer.limits.max_queue_bytes)
         .min(recognition.limits.max_queue_bytes);
-    let audio_bound = conduit_std_offers::RYAN_PCM_BLOCK_BYTES;
+    let audio_bound = conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES;
     let base = BaseImplementationId::from("fixture/pete-pcm-return@1");
     let mut line = process_owned_line_offer_with_limits(
         "line/fixture/pete-pcm-return",
