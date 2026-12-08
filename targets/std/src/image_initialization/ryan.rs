@@ -33,24 +33,7 @@ impl StdHost {
         catalog: &MakeCatalog,
         checked: &conduit_host_make::CheckedHostConfiguration,
     ) -> Result<Self, String> {
-        bounded_image_preflight(&config, image)?;
-        let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
-        let ryan = InitialRyan::stage_if_selected(&config, image, checked, &memory)?;
-        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
-        let ollama = super::ollama::InitialOllama::stage_if_selected(
-            &config, image, catalog, checked, &memory,
-        )?;
-        Self::from_selected_initial_bases(
-            config.clone(),
-            image,
-            catalog,
-            InitialBases {
-                ryan,
-                ollama,
-                memory: Some(memory),
-                ..InitialBases::default()
-            },
-        )
+        Self::from_selected_speech_input_image(config, image, catalog, checked, None, None)
     }
 }
 impl InitialRyan {

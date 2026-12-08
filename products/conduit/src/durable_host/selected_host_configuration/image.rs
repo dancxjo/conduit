@@ -94,32 +94,19 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
-        if checked
+        let model_selected = checked
             .configuration()
             .bases
             .iter()
-            .any(|base| matches!(base.kind.as_str(), "speech/synthesizer" | "compute/ollama"))
+            .any(|base| matches!(base.kind.as_str(), "speech/synthesizer" | "compute/ollama"));
+        if model_selected
+            && !cfg!(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))
         {
-            #[cfg(all(
-                feature = "native-model-backing",
-                target_os = "linux",
-                target_arch = "x86_64",
-                target_env = "gnu"
-            ))]
-            {
-                return StdHost::from_selected_model_image(
-                    config,
-                    image,
-                    &conduit_workspace_make::catalog(),
-                    &checked,
-                );
-            }
-            #[cfg(not(all(
-                feature = "native-model-backing",
-                target_os = "linux",
-                target_arch = "x86_64",
-                target_env = "gnu"
-            )))]
             return Err(
                 "selected speech or Ollama IMAGE requires native model backing on x86_64 GNU/Linux"
                     .into(),
@@ -169,6 +156,8 @@ impl Selection {
                     "audio/speaker"
                         | "audio/microphone"
                         | "speech/recognizer"
+                        | "speech/synthesizer"
+                        | "compute/ollama"
                         | "display/scanout"
                         | "viewer/visual-preferences"
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
@@ -211,6 +200,9 @@ impl Selection {
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
             ) && base.initialization.is_some()
         });
+        if model_selected && (ambient_selected || quantity_selected || self.requires_scanout()?) {
+            return Err("selected model equipment requires a headless speech IMAGE".into());
+        }
         if quantity_selected {
             if selected.is_some() || self.requires_scanout()? || ambient_selected {
                 return Err("selected quantity projection does not support combined display, speaker or Ambient Bases".into());
@@ -366,7 +358,7 @@ impl Selection {
             );
         }
         #[cfg(target_os = "linux")]
-        if speech_input {
+        if speech_input || model_selected {
             return StdHost::from_selected_speech_input_image(
                 config,
                 image,

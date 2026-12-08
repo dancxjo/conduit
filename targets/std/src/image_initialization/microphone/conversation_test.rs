@@ -58,9 +58,45 @@ fn checked_audio_body_recognizes_reviewed_pete_speech() {
     );
 }
 
+#[cfg(all(feature = "native-model-backing", target_env = "gnu"))]
+#[test]
+#[ignore = "requires reviewed Whisper, Ollama and Ryan assets"]
+fn checked_audio_body_recognizes_with_models_on_the_same_image() {
+    use crate::hosted_local_model::{OllamaDiscovery, DEFAULT_OLLAMA_ENDPOINT};
+    use crate::image_initialization::model_proof_configuration::{add_ollama, add_ryan};
+    let path = |key| PathBuf::from(std::env::var_os(key).expect(key));
+    let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
+    let adapter = OllamaDiscovery::discover_at(DEFAULT_OLLAMA_ENDPOINT, &name)
+        .unwrap()
+        .initialize(4096, vec![conduit_ai::LocalModelKindProfile::GenerateFlow])
+        .unwrap();
+    check_turn_with_image(
+        Some(ReviewedWhisper {
+            executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
+            model: path("PETE_REAL_WHISPER_MODEL"),
+            pcm: path("PETE_REAL_WHISPER_CLIPS").join("addressed-d.pcm"),
+        }),
+        "Pete, tell me your name.",
+        |source| {
+            source.limits.heap_arena_bytes = 1536 * 1024 * 1024;
+            source.limits.evidence_items = 32768;
+            add_ollama(source, &adapter, &name);
+            add_ryan(source);
+        },
+    );
+}
+
 fn check_committed_turn(reviewed: Option<ReviewedWhisper>, expected: &str) {
+    check_turn_with_image(reviewed, expected, |_| {});
+}
+
+fn check_turn_with_image(
+    reviewed: Option<ReviewedWhisper>,
+    expected: &str,
+    configure: impl FnOnce(&mut HostConfiguration),
+) {
     let root = tempfile::tempdir().unwrap();
-    let mut host = audio_host(root.path(), reviewed.as_ref());
+    let mut host = audio_host(root.path(), reviewed.as_ref(), configure);
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles).unwrap();
@@ -234,7 +270,11 @@ fn save_executable(path: &Path, script: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-fn audio_host(root: &Path, reviewed: Option<&ReviewedWhisper>) -> StdHost {
+fn audio_host(
+    root: &Path,
+    reviewed: Option<&ReviewedWhisper>,
+    configure: impl FnOnce(&mut HostConfiguration),
+) -> StdHost {
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
     let microphone = root.join("arecord");
     let coverage_file = root.join("coverage.native");
@@ -334,6 +374,7 @@ printf 'Pete, hello\n' > "${out}.txt"
         slots: 1,
         bytes: 32000,
     });
+    configure(&mut source);
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let checked = check_host_configuration(source, &catalog, &packages).unwrap();

@@ -28,6 +28,14 @@ pub(crate) use microphone::InitialMicrophone;
 mod playback;
 #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
 mod ollama;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+pub(crate) mod model_proof_configuration;
 mod quantity_face;
 mod recognition;
 mod reported_generation_face;

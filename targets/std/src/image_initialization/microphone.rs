@@ -51,12 +51,30 @@ impl StdHost {
                 prepare_playback_on(&config, image, catalog, checked, selected, &memory)
             })
             .transpose()?;
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        let ryan = super::ryan::InitialRyan::stage_if_selected(&config, image, checked, &memory)?;
+        #[cfg(feature = "native-model-backing")]
+        let ollama = super::ollama::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
             catalog,
             InitialBases {
                 microphone,
+                #[cfg(all(
+                    feature = "native-model-backing",
+                    target_arch = "x86_64",
+                    target_env = "gnu"
+                ))]
+                ryan,
+                #[cfg(feature = "native-model-backing")]
+                ollama,
                 recognition,
                 playback,
                 memory: Some(memory),
