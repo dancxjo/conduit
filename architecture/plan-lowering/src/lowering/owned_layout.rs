@@ -101,7 +101,13 @@ fn owned_layout(
                     .placements
                     .iter()
                     .find(|p| p.placement_id == f.placement_id)
-                    .is_none_or(|p| !p.realization_properties.is_empty())
+                    .is_none_or(|p| {
+                        // This is the property Fore materialization decodes into owned storage.
+                        p.realization_properties.iter().any(|property| {
+                            property.profile().as_str()
+                                == conduit_core::QuantityWireContract::PROPERTY_KIND
+                        })
+                    })
         })
     {
         return Err(LoweringError::UnsupportedOwnedLayout);
