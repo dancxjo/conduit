@@ -319,6 +319,11 @@ fn check_turn_with_image(
     .unwrap();
     let (body, wake) = body.wake(1, "speech/wake".into()).unwrap();
     let plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+    if spoken {
+        crate::InstalledRemoteFragment::prove_mixed_provider_table_backing(
+            &plan.plots[0].plan.fragments[0],
+        );
+    }
     let identity = BodyPlayIdentity::bind(&plan, 1);
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &plan, &identity, host.advertisement())

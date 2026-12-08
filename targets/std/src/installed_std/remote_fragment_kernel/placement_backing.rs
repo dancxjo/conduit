@@ -1,5 +1,8 @@
 //! Clone backing for the retained provider table on the measured remote profiles.
-use conduit_core::{ConfigurationValue, KindConfigurationRule, PlannedGear};
+use conduit_core::{
+    CharacteristicValue, CharacteristicValueKind, ConfigurationValue, KindConfigurationRule,
+    PlannedGear,
+};
 use std::mem::{size_of, size_of_val};
 use std::sync::atomic::AtomicUsize;
 
@@ -41,7 +44,7 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
         authority,
         pool_references,
     } = placement;
-    if !realization_characteristics.is_empty() || !terminal_transductions.is_empty() {
+    if !terminal_transductions.is_empty() {
         return None;
     }
     let mut bytes = 0usize;
@@ -71,6 +74,23 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
             base.mechanism_family.as_str(),
         ] {
             add(id.len())?;
+        }
+    }
+    add(size_of_val(realization_characteristics.as_slice()))?;
+    for characteristic in realization_characteristics {
+        let definition = &characteristic.definition;
+        add(definition.characteristic_id.as_str().len())?;
+        add(definition.human_name.len())?;
+        add(definition.help.len())?;
+        if let CharacteristicValueKind::Categorical { allowed_labels, .. } = &definition.value_kind
+        {
+            add(size_of_val(allowed_labels.as_slice()))?;
+            for label in allowed_labels {
+                add(label.len())?;
+            }
+        }
+        if let CharacteristicValue::Categorical(value) = &characteristic.value {
+            add(value.len())?;
         }
     }
     add(size_of_val(realization_properties.as_slice()))?;
@@ -108,12 +128,20 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
             | KindConfigurationRule::TextBytes { .. }
             | KindConfigurationRule::DataLabel { .. } => {}
             KindConfigurationRule::Structured { profile } => add(profile.as_str().len())?,
+            KindConfigurationRule::TextOneOf { values } => {
+                add(size_of_val(values.as_slice()))?;
+                for value in values {
+                    add(value.len())?;
+                }
+            }
+
             _ => return None,
         }
     }
     add(size_of_val(semantic_contract.laws.as_slice()))?;
     for law in &semantic_contract.laws {
         match law {
+            conduit_core::KindSemanticLaw::Terminal(_) => {}
             conduit_core::KindSemanticLaw::ValueContracts(contracts) => {
                 add(size_of_val(contracts.as_slice()))?;
                 for value in contracts {

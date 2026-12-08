@@ -37,6 +37,18 @@ impl InstalledRemoteFragment {
     }
 
     #[cfg(test)]
+    pub(crate) fn prove_mixed_provider_table_backing(fragment: &PlanFragment) {
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let layout = output_storage::provider_placement_backing_bytes(fragment, &lowered).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let retained = output_storage::retain_provider_placements(fragment, &lowered, false).unwrap();
+        assert_eq!(probe.finish_bytes(), layout);
+        assert_eq!(retained.as_ref(), &fragment.placements);
+    }
+
+    #[cfg(test)]
     pub(crate) fn prove_provider_placement_backing(fragment: &PlanFragment) {
         let lowered = lower_plan_fragment(fragment).unwrap();
         let probe = crate::allocation_probe::begin();
