@@ -13,6 +13,19 @@ impl NativeCompositor {
         offsets: &[i16],
         render: impl FnMut(usize, &mut PageRaster<'_>) -> Result<(), NativeCompositorError>,
     ) -> Result<&CompositionReceipt, NativeCompositorError> {
+        self.repaint_mask_pages_with_overlay(face, show, display, offsets, None, render)
+    }
+
+    /// Paint optional fixed chrome after the translated pages in one raster update.
+    pub(crate) fn repaint_mask_pages_with_overlay(
+        &mut self,
+        face: &Face,
+        show: &conduit_face::MaskShow,
+        display: &HostBaseId,
+        offsets: &[i16],
+        overlay: Option<&conduit_face::GraphicsScene>,
+        render: impl FnMut(usize, &mut PageRaster<'_>) -> Result<(), NativeCompositorError>,
+    ) -> Result<&CompositionReceipt, NativeCompositorError> {
         page_raster::check_offsets(offsets)?;
         show.validate(face)
             .map_err(|_| NativeCompositorError::ManifestationInvalid)?;
@@ -29,7 +42,7 @@ impl NativeCompositor {
             RasterMode::Repaint,
             |buffer, _, expression, look| {
                 buffer.clear();
-                page_raster::render_pages(buffer, offsets, expression, look, true, render)
+                page_raster::render_pages(buffer, offsets, expression, look, true, overlay, render)
             },
         )
     }

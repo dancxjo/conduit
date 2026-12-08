@@ -21,6 +21,7 @@ mod speech;
 pub use speech::*;
 mod batch;
 pub use batch::*;
+mod graph_voice;
 mod voice;
 use voice::voice_clauses;
 pub use voice::{mechanical_face_clauses, primary_face_clauses};
@@ -28,7 +29,10 @@ mod command_validation;
 mod commands;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
-pub use reader_contract::{ReaderCommand, ReaderResult, SpokenFaceRefusal, SpokenTextReadout};
+pub use reader_contract::{
+    ProjectionSpeech, ReaderCommand, ReaderProjection, ReaderResult, SpokenFaceRefusal,
+    SpokenTextReadout,
+};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -112,10 +116,20 @@ impl SpokenFaceSession {
             return Ok(None);
         };
         let clauses = match reading {
-            Reading::Clauses { current, offset } => {
+            Reading::Clauses {
+                current,
+                offset,
+                speech,
+            } => {
                 let mut clauses = Vec::new();
                 if let Some(index) = current {
-                    clauses.push(self.voiced[index][offset..].to_owned());
+                    // Audio may have used different wording for this same clause.
+                    let text_offset = if speech == ProjectionSpeech::Exact {
+                        offset
+                    } else {
+                        0
+                    };
+                    clauses.push(self.voiced[index][text_offset..].to_owned());
                 }
                 while self
                     .cursor
@@ -144,7 +158,7 @@ impl SpokenFaceSession {
         self.cursor
             .command(&self.face, FaceReadingCommand::Repeat)
             .map_err(reading_refusal)?;
-        self.begin_cursor_clauses();
+        self.begin_cursor_clauses(ProjectionSpeech::Exact);
         Ok(())
     }
 
@@ -207,12 +221,23 @@ impl SpokenFaceSession {
         let Some(reading) = &mut self.reading else {
             return Ok(None);
         };
+        let graph_wording;
         let (text, clause_index, provenance, offset) = match reading {
-            Reading::Clauses { current, offset } => {
+            Reading::Clauses {
+                current,
+                offset,
+                speech,
+            } => {
                 let index = current.expect("clause was obtained from the current Face cursor");
                 let clause = &self.cursor.plan().clauses[index];
+                let wording = if *speech == ProjectionSpeech::Graph {
+                    graph_wording = graph_voice::wording(&self.face, clause, &self.voiced[index]);
+                    &graph_wording
+                } else {
+                    &self.voiced[index]
+                };
                 (
-                    &self.voiced[index],
+                    wording,
                     Some(index),
                     Some(clause.provenance.clone()),
                     offset,
@@ -226,7 +251,9 @@ impl SpokenFaceSession {
         *offset += cut;
         let finished_piece = *offset == text.len();
         match reading {
-            Reading::Clauses { current, offset } if finished_piece => {
+            Reading::Clauses {
+                current, offset, ..
+            } if finished_piece => {
                 *offset = 0;
                 // Look ahead through the admitted reading selection. Excluded
                 // detail may remain in the full Face after its final selected
@@ -363,11 +390,12 @@ impl SpokenFaceSession {
             .iter()
             .find(|action| action.identity == *id)
     }
-    fn begin_cursor_clauses(&mut self) {
+    fn begin_cursor_clauses(&mut self, speech: ProjectionSpeech) {
         self.begin_turn();
         self.reading = Some(Reading::Clauses {
             current: None,
             offset: 0,
+            speech,
         });
     }
     fn begin_message(&mut self, text: String) {

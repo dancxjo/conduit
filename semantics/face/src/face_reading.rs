@@ -4,11 +4,12 @@
 //! graphical viewport or speech device. A Mask decides how to present each
 //! clause and must separately validate its current Show before an action.
 
-use alloc::string::String;
+use alloc::{collections::VecDeque, string::String};
 
 use crate::{
-    plan_face_utterances, Face, FaceDisclosureLevel, FaceRole, FaceUtteranceClause,
-    FaceUtteranceClauseKind, FaceUtterancePlan, FaceUtterancePlanError, FaceUtteranceProvenance,
+    plan_face_utterances, plan_navigation_utterances, Face, FaceCursor, FaceDisclosureLevel,
+    FaceNavigation, FaceProjection, FaceRole, FaceUtteranceClause, FaceUtteranceClauseKind,
+    FaceUtterancePlan, FaceUtterancePlanError, FaceUtteranceProvenance,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub enum FaceReadingRefusal {
     StaleFace,
     UnknownSubject,
     UnknownAction,
+    InvalidProjection,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,7 @@ pub struct FaceReadingRefresh {
 /// The retained plan is the existing provenance-bearing aural projection.
 #[derive(Debug)]
 enum PendingReading {
+    Projected(VecDeque<usize>),
     Range {
         next: usize,
         end: usize,
@@ -229,6 +232,33 @@ impl FaceReadingCursor {
         })
     }
 
+    /// Select the same clauses as the linear navigation renderer while
+    /// retaining the full Face plan for action focus and subsequent reads.
+    pub fn read_projection(
+        &mut self,
+        face: &Face,
+        navigation: &FaceNavigation,
+        projection: &FaceProjection,
+        cursor: &FaceCursor,
+    ) -> Result<(), FaceReadingRefusal> {
+        self.check_current(face)?;
+        let selected = plan_navigation_utterances(face, navigation, projection, cursor)
+            .map_err(|_| FaceReadingRefusal::InvalidProjection)?;
+        let mut source = self.plan.clauses.iter().enumerate();
+        let mut indices = VecDeque::with_capacity(selected.clauses.len());
+        for clause in selected.clauses {
+            let index = source
+                .find_map(|(index, current)| (current == &clause).then_some(index))
+                .ok_or(FaceReadingRefusal::InvalidProjection)?;
+            indices.push_back(index);
+        }
+        if indices.is_empty() {
+            return Err(FaceReadingRefusal::EmptyFace);
+        }
+        self.pending = Some(PendingReading::Projected(indices));
+        Ok(())
+    }
+
     /// Yield one exact clause at a time. The caller can interrupt after any
     /// item; no viewport or prerecorded transcript limits the range.
     pub fn next_read_clause(
@@ -240,6 +270,13 @@ impl FaceReadingCursor {
             return Ok(None);
         };
         let next = match pending {
+            PendingReading::Projected(mut indices) => {
+                let next = indices.pop_front().expect("projected reading is nonempty");
+                if !indices.is_empty() {
+                    self.pending = Some(PendingReading::Projected(indices));
+                }
+                next
+            }
             PendingReading::Range { next, end } => {
                 self.pending = (next + 1 < end).then_some(PendingReading::Range {
                     next: next + 1,

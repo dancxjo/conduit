@@ -461,3 +461,52 @@ fn bounded_local_refusals_repaint_same_show_and_identity_failures_stay_distinct(
     );
     assert!(!owner.repaint_pending());
 }
+
+#[test]
+fn hosted_repaint_draws_views_at_rest_and_opens_the_tray_during_settle() {
+    #[derive(Default)]
+    struct Readout {
+        saw_handle: bool,
+        saw_tray: bool,
+    }
+    impl PreparedNativeMaskImages for Readout {
+        fn with_frame<R>(
+            &mut self,
+            _: &Face,
+            _: &MaskShow,
+            frame: &FaceFrame<'_>,
+            render: impl FnOnce(Option<&dyn ImageResolver>) -> Result<R, NativeCompositorError>,
+        ) -> Result<R, NativeCompositorError> {
+            for command in frame.scene.commands() {
+                self.saw_handle |= command.payload() == "Views";
+                self.saw_tray |= command.payload() == "Reading views";
+            }
+            render(None)
+        }
+    }
+
+    let mut owner = owner();
+    let mut display = Display {
+        writes: 0,
+        commits: 0,
+        fail_commit: false,
+    };
+    present(&mut owner, 1, &mut display).unwrap();
+    owner.scene.as_mut().unwrap().enable_touch_reading_shelf();
+    let show = owner.show().unwrap().clone();
+    let mut readout = Readout::default();
+    owner.dirty = true;
+    owner.flush(&mut readout, &mut display).unwrap();
+    assert!(readout.saw_handle);
+
+    owner.pointer_sample(420, 200, true, true, 1).unwrap();
+    owner.pointer_sample(200, 200, true, false, 2).unwrap();
+    owner.pointer_sample(200, 200, false, false, 3).unwrap();
+    assert!(owner.reading_settle_pending());
+    owner.pointer_sample(376, 450, true, true, 4).unwrap();
+    owner.pointer_sample(380, 406, false, false, 5).unwrap();
+    assert!(!owner.reading_settle_pending());
+    owner.flush(&mut readout, &mut display).unwrap();
+    assert!(readout.saw_tray);
+    assert_eq!(owner.show(), Some(&show));
+}

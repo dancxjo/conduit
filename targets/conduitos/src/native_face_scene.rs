@@ -58,6 +58,8 @@ mod picture;
 mod quantity_series;
 #[path = "native_face_scene/reading_position.rs"]
 mod reading_position;
+#[path = "native_face_scene/reading_shelf.rs"]
+mod reading_shelf;
 pub use reading_position::NativeReadingPosition;
 #[path = "native_face_scene/paging.rs"]
 mod paging;
@@ -160,6 +162,7 @@ pub struct NativeFaceScene {
     graph_reading: Option<graph_reading::GraphReading>,
     interaction_admitted: bool,
     local_input_available: bool,
+    touch_shelf_enabled: bool,
     local_creche_preferences: bool,
     local_notice: Option<String>,
 }

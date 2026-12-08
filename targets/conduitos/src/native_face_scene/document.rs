@@ -2,6 +2,8 @@
 //! The exact Face reader remains available in Details, including relationships,
 //! properties, unavailable actions, input contracts, and provenance.
 use super::*;
+#[path = "document/plot_actions.rs"]
+mod plot_actions;
 #[path = "document/primary.rs"]
 mod primary;
 pub(super) use primary::omit_encounter_heading;
@@ -68,6 +70,7 @@ pub(super) fn prepare_reader(
     let plan = plan_face_utterances(face).map_err(|_| FaceSceneError::DocumentBound)?;
     let covered_subjects = primary::covered_subjects(face, cover_property);
     let mut primary = Vec::new();
+    plot_actions::append(&mut primary, face, interaction_admitted);
     let mut details = Vec::with_capacity(plan.clauses.len());
     for (index, subject) in face.subjects.iter().enumerate().filter(|(_, subject)| {
         matches!(
@@ -334,7 +337,9 @@ pub(super) fn prepare_reader(
                 .enumerate()
                 .find(|(_, action)| action.identity.as_str() == provenance.identity())
                 .ok_or(FaceSceneError::InvalidFace)?;
-            if action.target != subject.identity {
+            if action.target != subject.identity
+                || plot_actions::promoted(action, interaction_admitted)
+            {
                 continue;
             }
             let available = action.availability.is_available();

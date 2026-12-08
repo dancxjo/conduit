@@ -10,6 +10,10 @@ pub struct NativeReadingPosition {
     typography: Typography,
     page: usize,
     details: bool,
+    diagram: bool,
+    graph_subject: Option<usize>,
+    graph_page: usize,
+    shelf_open: bool,
     picture_page: Option<[u8; 32]>,
 }
 
@@ -88,21 +92,31 @@ impl NativeFaceScene {
     /// Bounded preparation work visits the existing finite document without
     /// allocating or retaining any old Face/Show owners. Drafts are not cursors.
     pub fn reading_position(&self) -> Option<NativeReadingPosition> {
-        if self.showing_diagram
-            || self
-                .graph_reading
-                .as_ref()
-                .is_some_and(|reading| reading.active)
-            || self.has_pending_input()
-            || self.local_notice.is_some()
-        {
+        if self.has_pending_input() || self.local_notice.is_some() {
             return None;
         }
+        let graph = self.graph_reading.as_ref().filter(|reading| reading.active);
+        if graph.is_some() && !self.touch_shelf_enabled {
+            return None;
+        }
+        let graph_subject = graph
+            .and_then(|_| self.graph_navigation())
+            .and_then(|(_, cursor)| cursor.focus.as_deref())
+            .and_then(|identity| {
+                self.face
+                    .subjects
+                    .iter()
+                    .position(|subject| subject.identity == identity)
+            });
         Some(NativeReadingPosition {
             document: self.reading_document_key(),
             typography: self.typography,
             page: self.page,
             details: self.showing_details,
+            diagram: self.showing_diagram,
+            graph_subject,
+            graph_page: graph.map_or(0, |reading| reading.diagram_page),
+            shelf_open: self.input.shelf_open,
             picture_page: if self.showing_details {
                 None
             } else {
@@ -133,13 +147,42 @@ impl NativeFaceScene {
         {
             return false;
         }
+        let same_document = self.reading_document_key() == position.document;
+        if position.diagram || position.graph_subject.is_some() {
+            if !same_document || !self.has_diagram() {
+                return false;
+            }
+            if position.diagram {
+                self.show_diagram(true);
+                if !self.showing_diagram {
+                    return false;
+                }
+                self.page = position.page.min(self.pages() - 1);
+            } else if let Some(subject) = position.graph_subject {
+                let Some(subject) = self.face.subjects.get(subject) else {
+                    return false;
+                };
+                let identity = subject.identity.clone();
+                if self
+                    .inspect_subject(&self.face.identity.clone(), self.face.revision, &identity)
+                    .is_err()
+                {
+                    return false;
+                }
+                if let Some(reading) = self.graph_reading.as_mut() {
+                    reading.diagram_page = position.graph_page;
+                }
+            }
+            self.input.shelf_open = position.shelf_open;
+            return true;
+        }
         let rows = if position.details {
             &self.details
         } else {
             &self.primary
         };
         let pages = rows.iter().map(|row| row.page + 1).max().unwrap_or(1);
-        let page = if self.reading_document_key() == position.document {
+        let page = if same_document {
             position.page
         } else if let Some(key) = position.picture_page {
             let mut matches = core::iter::once((0, None))
@@ -166,6 +209,7 @@ impl NativeFaceScene {
         // Device history remains authoritative for physical press edges.
         // Cancel only the pending tap; a held sample cannot acquire a new one.
         self.cancel_pointer_gesture();
+        self.input.shelf_open = same_document && position.shelf_open;
         self.showing_details = position.details;
         self.page = page;
         self.focus = None;

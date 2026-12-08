@@ -1,9 +1,7 @@
 //! Portable checked focus/disclosure for exact Gear, Port and Cord subjects.
 //! All subjects remain reachable even when their geometry is omitted or off-page.
 use super::*;
-use conduit_face::{
-    FaceCursor, FaceDepth, FaceNavigation, FaceRole, NavigationOperation, NavigationState,
-};
+use conduit_face::{FaceCursor, FaceNavigation, FaceRole};
 use conduit_human::{KeyEvent, KeyModifiers, KeyTransition};
 use patchbay_application::PatchbayNavigationProjection;
 
@@ -39,20 +37,9 @@ impl GraphReading {
     }
 
     fn focus(&mut self, face: &Face, identity: &str) -> Result<(), FaceSceneError> {
-        // Each local selection is one checked operation. Do not accumulate a
-        // hidden 64-entry history that would prevent traversing a larger Face.
-        let mut state =
-            NavigationState::new(&self.bundle.navigation, self.bundle.cursor.clone(), 1)
-                .map_err(|_| FaceSceneError::StaleFace)?;
-        state
-            .navigate(
-                face,
-                &self.bundle.navigation,
-                face.revision,
-                NavigationOperation::FocusAndDisclose(identity.into(), FaceDepth::Exact),
-            )
+        self.bundle
+            .disclose_subject(face, identity)
             .map_err(|_| FaceSceneError::UnknownControl)?;
-        self.bundle.cursor = state.cursor().clone();
         self.active = true;
         Ok(())
     }

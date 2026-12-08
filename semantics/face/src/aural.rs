@@ -18,6 +18,9 @@ use crate::{
     FaceUtteranceProvenance,
 };
 
+mod navigation;
+pub use navigation::{plan_navigation_utterances, NavigationUtteranceError};
+
 pub const MAX_FACE_UTTERANCE_CLAUSES: usize = 10_256;
 pub const MAX_FACE_UTTERANCE_CLAUSE_BYTES: usize = 4_096;
 pub const MAX_FACE_UTTERANCE_PLAN_BYTES: usize = 2 * 1024 * 1024;

@@ -111,20 +111,25 @@ pub(super) fn render_pages(
     expression: Option<&AdmittedVisualExpression>,
     look: Option<&LookInfo>,
     images_supported: bool,
+    overlay: Option<&GraphicsScene>,
     mut render: impl FnMut(usize, &mut PageRaster<'_>) -> Result<(), NativeCompositorError>,
 ) -> Result<DisplayReceipt, NativeCompositorError> {
     check_offsets(offsets)?;
     let mut receipt = DisplayReceipt::default();
-    for (index, &offset) in offsets.iter().enumerate() {
+    for index in 0..offsets.len() + usize::from(overlay.is_some()) {
         let mut page = PageRaster {
             target: &mut *target,
-            offset,
+            offset: offsets.get(index).copied().unwrap_or(0),
             expression,
             look,
             images_supported,
             outcome: None,
         };
-        render(index, &mut page)?;
+        if let Some(overlay) = overlay.filter(|_| index == offsets.len()) {
+            page.render(overlay, None)?;
+        } else {
+            render(index, &mut page)?;
+        }
         let rendered = page
             .outcome
             .ok_or(NativeCompositorError::ServiceProtocol)??;
