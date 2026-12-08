@@ -316,9 +316,11 @@ fn check_turn_with_image(
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut audio_frames = 0;
     let mut audible = false;
+    let mut dispatched = BTreeMap::new();
     loop {
         play.step().unwrap();
         if let Some(request) = play.next_host_request() {
+            *dispatched.entry(request.node.0).or_insert(0usize) += 1;
             let consumed = host
                 .complete_remote_microphone_host_call(&mut play, request, || false)
                 .unwrap()
@@ -392,10 +394,35 @@ fn check_turn_with_image(
             );
             break;
         }
-        assert!(
-            Instant::now() < deadline,
-            "checked conversation Play did not emit output"
-        );
+        if Instant::now() >= deadline {
+            for fragment in &plan.plots[0].plan.fragments {
+                for gear in &fragment.placements {
+                    let node = play
+                        .kernel_identity()
+                        .node_for_placement(&gear.placement_id)
+                        .unwrap();
+                    let mut last_call = None;
+                    let mut last_failure = None;
+                    for event in play
+                        .kernel_signs()
+                        .events()
+                        .filter(|event| event.node == node)
+                    {
+                        use conduit_kernel::KernelEventKind::*;
+                        match event.kind {
+                            HostCallRequested | HostCallCompleted => last_call = Some(event),
+                            BackFailed | SemanticAbnormal => last_failure = Some(event),
+                            _ => {}
+                        }
+                    }
+                    eprintln!(
+                        "{} {node:?}: last call {last_call:?}, failure {last_failure:?}",
+                        gear.kind_id.as_str()
+                    );
+                }
+            }
+            panic!("checked conversation Play did not emit output; Host Calls dispatched by node: {dispatched:?}");
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
     host.release_remote_fragment(play).unwrap();
