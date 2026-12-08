@@ -79,6 +79,31 @@ pub fn whisper_windows_offer() -> CapabilityOffer {
     )
 }
 
+pub const WHISPER_COMMITTED_CLIPS_IMPLEMENTATION: &str = "std/whisper-committed-clips@1";
+pub const WHISPER_COMMITTED_CLIPS_OPERATION: &str = "conduit.host/whisper-committed-clip@1";
+
+pub fn whisper_committed_clips_offer() -> CapabilityOffer {
+    let contract = conduit_tongues::speech_recognize_committed_clips_contract();
+    let output = contract.outputs[0].value_kind.clone();
+    offer(
+        contract,
+        Identity {
+            capability: "speech-recognize-committed-clips-whisper-s16le-16000-mono",
+            profile: "std/whisper-committed-clips-hosted@1",
+            implementation: WHISPER_COMMITTED_CLIPS_IMPLEMENTATION,
+            artifact: "conduit-std-host/whisper-committed-clips@1",
+        },
+        HostCallRequirement {
+            contract_id: HostCallContractId::from(WHISPER_COMMITTED_CLIPS_OPERATION),
+            target_kind: Some(output),
+            maximum_in_flight: 1,
+            maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            maximum_output_bytes: conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+        },
+        vec![resource_requirement(WHISPER_PROCESS_RESOURCE_CLASS, 1)],
+    )
+}
+
 pub const RECOGNITION_TO_TEXT_STD_PROFILE: &str = "std/recognition-to-text-hosted@1";
 pub const RECOGNITION_TO_TEXT_STD_IMPLEMENTATION: &str = "std/recognition-to-text@1";
 pub const RECOGNITION_TO_TEXT_STD_ARTIFACT: &str = "conduit-std-host/recognition-to-text@1";
@@ -222,5 +247,28 @@ mod tests {
             offer.host_calls[0].maximum_input_bytes,
             conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
         );
+    }
+
+    #[test]
+    fn committed_clip_whisper_offer_has_a_distinct_operation_and_bounded_payload() {
+        let offer = whisper_committed_clips_offer();
+        let contract = conduit_tongues::speech_recognize_committed_clips_contract();
+        let call = &offer.host_calls[0];
+        assert_eq!(offer.outputs, contract.outputs);
+        assert_eq!(
+            call.target_kind.as_ref(),
+            Some(&offer.outputs[0].value_kind)
+        );
+        assert_eq!(
+            call.maximum_output_bytes,
+            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES
+        );
+        let prior = whisper_windows_offer();
+        assert_ne!(
+            offer.implementation.implementation_id,
+            prior.implementation.implementation_id
+        );
+        assert_ne!(call.contract_id, prior.host_calls[0].contract_id);
+        assert_eq!(offer.resource_requirements, prior.resource_requirements);
     }
 }

@@ -1,5 +1,6 @@
 //! Pair a committed turn with the exact PCM extent used by its recognizer.
 use conduit_audio::PcmClipView;
+use conduit_plot::rust_binding::NativeRustBinding;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -12,6 +13,26 @@ pub enum ClipCommitRefusal {
     InvalidClip,
     InvalidRecognition,
     ClipMismatch,
+    OutputBound,
+}
+
+/// Maximum encoded committed turn returned by the recognizing Host Call.
+pub const MAXIMUM_COMMITTED_CLIP_TURN_BYTES: u32 = 4_096;
+
+/// Complete a recognition window without forwarding its PCM bytes.
+/// Silence completes the operation without emitting a value.
+pub fn encode_recognized_clip_completion(
+    encoded_clip: &[u8],
+    encoded_result: &[u8],
+) -> Result<Option<Vec<u8>>, ClipCommitRefusal> {
+    let Some(turn) = commit_recognized_clip(encoded_clip, encoded_result)? else {
+        return Ok(None);
+    };
+    let encoded = turn.encode().map_err(|_| ClipCommitRefusal::OutputBound)?;
+    if encoded.len() > MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize {
+        return Err(ClipCommitRefusal::OutputBound);
+    }
+    Ok(Some(encoded))
 }
 
 /// Keep the audio clock and sample extent in their original domain. A
@@ -63,7 +84,6 @@ mod tests {
     use conduit_audio::{
         encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     };
-    use conduit_plot::rust_binding::NativeRustBinding;
 
     fn clip(clock: u64) -> Vec<u8> {
         let frame = PcmFrameHeader::new(
@@ -93,19 +113,23 @@ mod tests {
         )
         .unwrap();
         let encoded = crate::encode_speech_recognition_result(&result).unwrap();
-        let turn = commit_recognized_clip(&pcm, &encoded).unwrap().unwrap();
-        let structured = turn.into_structured().unwrap();
-        let turn = CommittedClipTurn::from_structured(structured).unwrap();
+        let output = encode_recognized_clip_completion(&pcm, &encoded)
+            .unwrap()
+            .unwrap();
+        assert!(output.len() <= MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize);
+        let turn = CommittedClipTurn::decode(&output).unwrap();
         assert_eq!(turn.message().text, "Pete, hello");
         assert_eq!((*turn.sample_clock(), *turn.first_frame()), (7, 320));
         assert_eq!((*turn.frame_count(), *turn.sample_rate_hz()), (160, 16_000));
         assert!(matches!(
-            commit_recognized_clip(&clip(8), &encoded),
+            encode_recognized_clip_completion(&clip(8), &encoded),
             Err(ClipCommitRefusal::ClipMismatch)
         ));
         let silence =
             crate::no_speech_result(digest, pcm.len() as u32, "fixture/provider@1".into()).unwrap();
         let encoded = crate::encode_speech_recognition_result(&silence).unwrap();
-        assert!(commit_recognized_clip(&pcm, &encoded).unwrap().is_none());
+        assert!(encode_recognized_clip_completion(&pcm, &encoded)
+            .unwrap()
+            .is_none());
     }
 }
