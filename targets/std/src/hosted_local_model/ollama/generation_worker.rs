@@ -471,3 +471,7 @@ impl Drop for Worker {
         self.retire();
     }
 }
+
+#[cfg(all(test, target_os = "linux", conduit_prepared_process_layout, feature = "playback-fixture"))]
+#[path = "funded_body_test.rs"]
+mod funded_body_test;

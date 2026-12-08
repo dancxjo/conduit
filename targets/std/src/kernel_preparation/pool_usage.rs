@@ -27,6 +27,36 @@ impl PoolUsage {
         self.pool_id.0.len().checked_add(self.class_id.0.len())
     }
 
+    pub(super) fn remote_clone_backing_bytes(&self) -> Option<usize> {
+        let bytes = self.pool_id.0.len().checked_add(self.class_id.0.len())?;
+        let Some(compute) = &self.compute else {
+            return self.groups.is_empty().then_some(bytes);
+        };
+        if compute.architecture_base_kind != conduit_core::ArchitectureBaseKind::HostedOs
+            || compute.service_guarantee != conduit_core::ComputeServiceGuarantee::Shared
+            || compute.protected_preemption.is_some()
+        {
+            return None;
+        }
+        let mut bytes = bytes
+            .checked_add(compute.architecture_base_id.as_str().len())?
+            .checked_add(core::mem::size_of_val(compute.topology_groups.as_slice()))?
+            .checked_add(core::mem::size_of_val(self.groups.as_slice()))?;
+        for group in &compute.topology_groups {
+            bytes = bytes.checked_add(group.group_id.as_str().len())?;
+            for domain in [&group.numa_domain, &group.cache_domain].into_iter().flatten() {
+                bytes = bytes.checked_add(domain.as_str().len())?;
+            }
+            if let Some(class) = &group.performance_class {
+                bytes = bytes.checked_add(class.as_str().len())?;
+            }
+        }
+        for group in &self.groups {
+            bytes = bytes.checked_add(group.group_id.as_str().len())?;
+        }
+        Some(bytes)
+    }
+
     pub(super) fn new(offer: &ResourceOffer) -> Result<Self, String> {
         if offer.pool_id.as_str().is_empty()
             || offer.class_id.as_str().is_empty()

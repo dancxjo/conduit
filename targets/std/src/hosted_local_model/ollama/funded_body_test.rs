@@ -1,0 +1,192 @@
+use super::super::{OllamaDiscovery, DEFAULT_OLLAMA_ENDPOINT};
+use crate::{StdHost, StdHostComposition, StdHostConfig};
+use conduit_ai::{LocalModelKindProfile, ModelDerivedResult};
+use conduit_body::{
+    Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment, ResidentPlot,
+};
+use conduit_core::{
+    port_id, BaseImplementationId, ConnectionTrack, OfferGeneration, PortDirection,
+};
+use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+use conduit_planner::{
+    default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
+    ForeBoundaryKey, PlanningOptions,
+};
+use conduit_plot::{
+    check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+    ProfileCatalog, StartupCatalog,
+};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+#[test]
+#[ignore = "requires an installed local Ollama completion model"]
+fn checked_body_play_dispatches_two_funded_generation_calls() {
+    let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
+    let adapter = OllamaDiscovery::discover_at(DEFAULT_OLLAMA_ENDPOINT, &name)
+        .unwrap()
+        .initialize(4096, vec![LocalModelKindProfile::GenerateFlow])
+        .unwrap();
+    let mut host = StdHost::new_with_local_model(
+        StdHostConfig {
+            host_id: "host/funded-generation".into(),
+            boot_id: "boot/funded-generation".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+        Box::new(adapter),
+    )
+    .unwrap();
+    host.kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
+
+    let mut startup = StartupCatalog::new();
+    let mut profiles = ProfileCatalog::new();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profiles).unwrap();
+    let source = r#"plot thinking (
+        >> requests: llm/generation-request@1...|
+        results: llm/generated-result@1...| >>
+    ) {
+        model: llm/generate-flow(maximum-input-bytes = 256, maximum-output-bytes = 4096, maximum-work-units = 128, maximum-history-items = 0)
+        requests >> model.request
+        model.result >> results
+    }"#;
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored = expand_canonical_plot_for_authoring(&checked, "thinking", &profiles).unwrap();
+    let advertisements = [host.advertisement().clone()];
+    let choices = default_expanded_placements(&authored.expanded, &advertisements).unwrap();
+    let track = ConnectionTrack::Payload;
+    let boundaries = BTreeMap::from(
+        [
+            (PortDirection::Input, "requests", 256),
+            (PortDirection::Output, "results", 4096),
+        ]
+        .map(|(direction, port, byte_capacity)| {
+            (
+                ForeBoundaryKey {
+                    direction,
+                    front_port_id: port_id(port),
+                    track,
+                },
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            )
+        }),
+    );
+    let plan = plan_expanded_authoring_with_options(
+        &authored,
+        &advertisements,
+        &choices,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 4096,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+
+    let plot = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let body = Body::born_with_plots(
+        BodyWorkset::from_plots([plot.clone()]).unwrap(),
+        1,
+        "thinking/born".into(),
+    )
+    .unwrap();
+    let wake = body.wake(1, "thinking/wake".into()).unwrap().1;
+    let body_plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+    let body_play = BodyPlayIdentity::bind(&body_plan, 1);
+    let scope =
+        PreparedBodyFragment::prepare_for_host(&wake, &body_plan, &body_play, host.advertisement())
+            .unwrap();
+    let memory = host.kernel_resources.image_memory_observer();
+    let baseline = memory.load(Ordering::Acquire);
+    let probe = crate::allocation_probe::begin();
+    let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
+    let preparation_bytes = probe.finish_bytes();
+    let leased = memory.load(Ordering::Acquire) - baseline;
+    assert!(leased > 24 * 1024 * 1024);
+    assert!(
+        preparation_bytes <= leased,
+        "preparation requested {preparation_bytes} against {leased} charged bytes"
+    );
+    assert!(admitted.identity().has_canonical_id());
+    println!(
+        "funded thinking Plan={} Play={} leased={leased} preparation_requested={preparation_bytes}",
+        admitted.identity().plan_id.as_str(),
+        admitted.identity().active_play_id.as_str(),
+    );
+
+    let context = conduit_ai::encode_generation_context(
+        "Reply with only the word stated in the evidence.",
+        r#"{"word":"steady"}"#,
+    )
+    .unwrap();
+    let mut previous_run = None;
+    for (sequence, prompt) in [b"Reply with one word: ready.".as_slice(), &context]
+        .into_iter()
+        .enumerate()
+    {
+        let sequence = sequence as u64;
+        assert_eq!(
+            admitted
+                .runtime_mut()
+                .admit_external_fore("requests", track, sequence, prompt)
+                .unwrap(),
+            RemoteIngressOutcome::Accepted { sequence },
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = loop {
+            admitted.step().unwrap();
+            if let Some(call) = admitted.next_host_request() {
+                assert!(host
+                    .begin_fixture_background_generation(&mut admitted, call)
+                    .unwrap());
+            }
+            host.poll_fixture_background_generation(&mut admitted)
+                .unwrap();
+            if let Some(result) = admitted
+                .runtime_mut()
+                .take_external_fore("results", track)
+                .unwrap()
+            {
+                break result;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "funded thinking did not return a result"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let decoded: ModelDerivedResult = serde_json::from_slice(&result.bytes).unwrap();
+        assert!(!decoded.payload.is_empty());
+        assert_ne!(previous_run.as_ref(), Some(&decoded.run_identity));
+        previous_run = Some(decoded.run_identity);
+        println!(
+            "funded thinking sequence={sequence} work={}",
+            decoded.accounting.work_units
+        );
+        assert_eq!(memory.load(Ordering::Acquire), baseline + leased);
+    }
+    admitted
+        .runtime_mut()
+        .close_external_fore("requests", track)
+        .unwrap();
+    assert!((0..16).any(|_| admitted.step().unwrap() == SchedulerStatus::Drained));
+    host.release_remote_fragment(admitted).unwrap();
+    assert_eq!(memory.load(Ordering::Acquire), baseline);
+}

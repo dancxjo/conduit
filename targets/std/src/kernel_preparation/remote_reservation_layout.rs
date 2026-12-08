@@ -59,7 +59,7 @@ impl KernelResourceLedger {
             .ok_or("remote reservation pools overflow")?)?;
         for pool in &self.pools {
             add(pool
-                .tick_clone_backing_bytes()
+                .remote_clone_backing_bytes()
                 .ok_or("remote reservation compute pools unsupported")?)?;
         }
         let instances = self
@@ -85,8 +85,7 @@ impl KernelResourceLedger {
             .iter()
             .flat_map(|placement| &placement.resources)
         {
-            if binding.compute.is_some() || binding.protected.is_some() || binding.content.is_some()
-            {
+            if binding.protected.is_some() || binding.content.is_some() {
                 return Err(
                     "remote reservation needs owned backing for selected resource payload".into(),
                 );
@@ -94,6 +93,20 @@ impl KernelResourceLedger {
             add(size_of::<ResourceBinding>())?;
             add(binding.pool_id.as_str().len())?;
             add(binding.class_id.as_str().len())?;
+            if let Some(compute) = &binding.compute {
+                if compute.architecture_base_kind != conduit_core::ArchitectureBaseKind::HostedOs
+                    || compute.service_guarantee != conduit_core::ComputeServiceGuarantee::Shared
+                {
+                    return Err("remote reservation compute binding unsupported".into());
+                }
+                add(compute.architecture_base_id.as_str().len())?;
+                if let Some(group) = &compute.topology_group_id {
+                    add(group.as_str().len())?;
+                }
+                if let Some(class) = &compute.performance_class {
+                    add(class.as_str().len())?;
+                }
+            }
         }
         Ok(bytes)
     }
