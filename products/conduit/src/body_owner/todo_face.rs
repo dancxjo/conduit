@@ -239,7 +239,11 @@ impl Owner {
             })
             .transpose()?
             .unwrap_or_default();
-        let mut context = FaceContext::Overview;
+        let mut context = if self.runtime_face_library {
+            FaceContext::Library
+        } else {
+            FaceContext::Overview
+        };
         let mut focus = FaceFocus::Body;
         let home = self.current_home_fragment();
         let patchbay = self
@@ -277,6 +281,9 @@ impl Owner {
                 fragment.clone(),
             ));
         }
+        if self.runtime_face_library {
+            contributions.clear();
+        }
         let body = &self.session.evidence().body;
         let realization = self.session.realization();
         let revision = self.projected_face_revision()?;
@@ -284,7 +291,7 @@ impl Owner {
             body_name: Some(&self.session.evidence().friendly_name),
             resident_plots: &plot_names,
         };
-        let face = if routes.len() <= 1 {
+        let face = if routes.is_empty() || (routes.len() == 1 && !self.runtime_face_library) {
             BodyFace::project_with_names(
                 body,
                 realization.map(|current| &current.wake),

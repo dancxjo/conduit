@@ -21,6 +21,20 @@ impl NativeCompositor {
         self.cursor_hover = hovered;
         Ok(())
     }
+    pub(crate) fn hide_cursor(&mut self) -> Result<bool, NativeCompositorError> {
+        let Some((x, y)) = self.cursor else {
+            return Ok(false);
+        };
+        self.damage.add(RawDamageRect::new(
+            i32::try_from(x).map_err(|_| NativeCompositorError::InvalidBounds)?,
+            i32::try_from(y).map_err(|_| NativeCompositorError::InvalidBounds)?,
+            CURSOR_WIDTH,
+            CURSOR_HEIGHT,
+        )?);
+        self.cursor = None;
+        Ok(true)
+    }
+
     pub(super) fn move_cursor(&mut self, x: u32, y: u32) -> Result<(), NativeCompositorError> {
         if self.cursor == Some((x, y)) {
             return Ok(());

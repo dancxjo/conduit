@@ -9,6 +9,10 @@ use conduit_core::{BootId, HostId, OfferGeneration};
 use conduit_std_host::{StdHost, StdHostComposition, StdHostConfig};
 use std::{fs, path::Path};
 
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[path = "runtime_preparation/photo_cache.rs"]
+pub(super) mod photo_cache;
+
 #[cfg(test)]
 pub(super) fn prepare_runtime(
     state_dir: &Path,
@@ -216,6 +220,16 @@ fn prepare_runtime_with_composition(
         .as_ref()
         .is_some_and(|selection| selection.has_residence_source());
     let mut host = trace.run(Phase::HostConstruction, || {
+        #[cfg(all(target_os = "linux", feature = "native-display"))]
+        let native_images = if scanout.is_some() && installation.joined_body_state.is_some() {
+            photo_cache::retained(state_dir, &installation)?
+        } else {
+            None
+        };
+        #[cfg(all(target_os = "linux", feature = "native-display"))]
+        if native_images.is_some() && residence_selected {
+            return Err("joined native Mask cache cannot share a local Source residence".into());
+        }
         #[cfg(target_os = "linux")]
         if residence_selected {
             let selection = installation.selected_host_configuration.as_ref().unwrap();
@@ -230,8 +244,11 @@ fn prepare_runtime_with_composition(
                 .unwrap()
                 .initialize_image(
                     config,
+                    Some((state_dir, &installation)),
                     #[cfg(all(target_os = "linux", feature = "native-display"))]
                     scanout,
+                    #[cfg(all(target_os = "linux", feature = "native-display"))]
+                    native_images,
                 )?
         } else if let Some((initial, maximum_items)) = todo {
             StdHost::new_for_todo_scan(config, initial, maximum_items)?

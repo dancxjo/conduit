@@ -1,3 +1,4 @@
+pub use image_initialization::{ImageCrecheSlot, SelectedCpuWorkspace};
 mod selected_native_source;
 pub mod source_check;
 pub mod source_file;
@@ -8,6 +9,9 @@ use conduit_core::{
 use conduit_planner::{default_placements, parse_placements, plan, PlacementChoices};
 use conduit_plot::CheckedPlot;
 use conduit_signal::{PULSE_KIND, SHOW_KIND};
+pub use selected_native_source::image_immediate::{
+    ImageImmediateSource, ImmediateSourcePreparationBudget,
+};
 pub use selected_native_source::{
     ImmediateNativeSource, NativeReadContext, NativeSourceDefinition, NativeSourceWorkerProvider,
     NativeWorkerBudget, NativeWorkerInspection, RetiredNativeSource, WorkerBackingObservation,
@@ -506,6 +510,8 @@ pub struct StdHost {
     microphone: Option<hosted_microphone::AlsaMicrophoneAdapter>,
     base_registry: conduit_core::BaseRegistry,
     native_source: Option<selected_native_source::InitializedNativeSource>,
+    native_source_compiler: Option<selected_native_source::InitializedNativeSource>,
+    selected_creche: Option<image_initialization::PreparedImageCreche>,
     vector_search: Option<Box<dyn hosted_vector_search::HostedVectorSearchAdapter>>,
     model_work: Option<Box<dyn hosted_model_work::HostedModelWorkAdapter>>,
     calendar: Option<Box<dyn hosted_calendar::HostedCalendarAdapter>>,
@@ -887,6 +893,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -968,6 +976,8 @@ impl StdHost {
             microphone: None,
             base_registry,
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1062,6 +1072,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1118,6 +1130,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: Some(adapter),
             model_work: None,
             calendar: None,
@@ -1174,6 +1188,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: Some(adapter),
             calendar: None,
@@ -1230,6 +1246,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: Some(adapter),
@@ -1271,6 +1289,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1336,6 +1356,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1396,6 +1418,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1445,6 +1469,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,
@@ -1507,6 +1533,8 @@ impl StdHost {
             microphone: None,
             base_registry: empty_base_registry(),
             native_source: None,
+            native_source_compiler: None,
+            selected_creche: None,
             vector_search: None,
             model_work: None,
             calendar: None,

@@ -119,8 +119,9 @@ impl<'a> BodyKernel<'a> {
                 && !face(operation)
                 && !startup::supports(operation)
                 && !native_source
-                    .as_ref()
-                    .is_some_and(|source| source.matches_call(operation.node, operation.call))
+                    .iter()
+                    .flatten()
+                    .any(|source| source.matches_call(operation.node, operation.call))
                 && !(funding.is_some() && face_contributions::is_face_contribution_call(operation))
                 && !(funding.is_some()
                     && live.is_some()
@@ -151,7 +152,7 @@ impl<'a> BodyKernel<'a> {
                     each.partition == partition_index && each.owner == placement.placement_id
                 }) {
                     &each.budget
-                } else if let Some(source) = native_source.as_ref().filter(|source| {
+                } else if let Some(source) = native_source.iter().flatten().find(|source| {
                     lowered.partitions[partition_index]
                         .identity
                         .node_for_placement(&placement.placement_id)
@@ -234,8 +235,9 @@ impl<'a> BodyKernel<'a> {
                     .find(|placement| placement.placement_id == node.placement_id)
                     .ok_or("Body lowered placement is absent")?;
                 drivers[usize::from(node.node.0)] = if let Some(source) = native_source
-                    .as_ref()
-                    .filter(|source| source.node() == node.node)
+                    .iter()
+                    .flatten()
+                    .find(|source| source.node() == node.node)
                 {
                     InstalledBack::SelectedNativeSource(
                         conduit_kernel::scheduler::HostCallBack::new(source.input_bytes()),

@@ -4,6 +4,7 @@
 //! The retained Base, native definition and grant precede planning; possession is
 //! issued only for the current registry entry and the actual installed Play.
 mod definition;
+pub(crate) mod image_immediate;
 pub(crate) mod image_worker;
 mod installation;
 mod selection;
@@ -61,6 +62,20 @@ impl crate::StdHost {
         let grant = &source.definition.grant;
         (grant.host_id == self.advertisement.host_id && grant.boot_id == self.advertisement.boot_id)
             .then_some(grant)
+    }
+
+    pub fn native_source_planning_grants(&self) -> impl Iterator<Item = &AuthorityGrant> {
+        [
+            self.native_source.as_ref(),
+            self.native_source_compiler.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|source| &source.definition.grant)
+        .filter(|grant| {
+            grant.host_id == self.advertisement.host_id
+                && grant.boot_id == self.advertisement.boot_id
+        })
     }
 
     /// Install only while the actual finite resource ledger is idle. Refusal

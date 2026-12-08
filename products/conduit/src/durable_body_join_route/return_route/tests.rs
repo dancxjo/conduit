@@ -40,6 +40,26 @@ fn face_replacement_preserves_deadline_and_consumed_action_budget() {
     assert!(current.replacement(1).is_err());
 }
 
+#[test]
+fn read_only_native_face_keeps_a_bounded_return_grant() {
+    let face: conduit_face::Face = serde_json::from_value(serde_json::json!({
+        "schema": "conduit.face@1", "identity": "face/read-only", "revision": 1,
+        "basis": { "sign_ids": [] },
+        "subjects": [], "relationships": [], "composition": [],
+        "properties": [], "text": [], "disclosures": [], "actions": []
+    }))
+    .unwrap();
+    let mut grant = Grant::issue(&receipt(), MaskSelection::Native).unwrap();
+    grant.select_face_interactions(&face);
+
+    assert!(!grant.interactions_admitted());
+    let replacement = grant.replacement(1).unwrap();
+    assert!(!replacement.interactions_admitted());
+    assert_ne!(replacement.token, grant.token);
+    assert_eq!(replacement.expires_at_millis, grant.expires_at_millis);
+    assert_eq!(replacement.maximum_actions, grant.maximum_actions);
+}
+
 fn receipt() -> MemberPresentationBasis {
     let request = request();
     MemberPresentationBasis {
@@ -187,6 +207,7 @@ fn grant_is_bearer_bound_to_exact_credential_and_current_boot_claim() {
         maximum_actions: MAX_ACTIONS,
         expires_at_millis: 60_000,
         member: receipt(),
+        interactions: true,
         mask: MaskSelection::Native,
         spoken_selection: None,
     };

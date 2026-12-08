@@ -6,6 +6,8 @@
 //! Protocol: <https://github.com/nasa/apod-api/blob/master/README.md>.
 
 pub mod acquisition;
+#[cfg(target_os = "linux")]
+pub mod cache;
 pub mod observation;
 pub mod selection_wire;
 

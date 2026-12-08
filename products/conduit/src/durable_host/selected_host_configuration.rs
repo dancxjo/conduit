@@ -3,6 +3,8 @@ use super::{
     bounded_read, installation_read, owner_lock, read_installation, running_target_id,
     write_json_atomic,
 };
+#[cfg(target_os = "linux")]
+use conduit::creche;
 use conduit_host_make::{
     canonical_host_configuration_conduit, check_host_configuration,
     parse_host_configuration_conduit, CheckedHostConfiguration,
@@ -135,6 +137,20 @@ impl Selection {
                     .into(),
             );
         }
+        if self.host_image.is_none()
+            && checked.configuration().bases.iter().any(|base| {
+                matches!(
+                    base.kind.as_str(),
+                    conduit_workspace_make::CPU_BASE_KIND
+                        | conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND
+                        | conduit_std_offers::SOURCE_CHECK_BASE_KIND
+                )
+            })
+        {
+            return Err(
+                "selected CPU, Crèche or compiler requires its exact canonical --image".into(),
+            );
+        }
         if checked.configuration_id() != self.configuration_id {
             return Err("retained Host configuration identity changed".into());
         }
@@ -181,13 +197,13 @@ impl Selection {
                     host.attach_selected_playback(selected)?;
                 }
                 #[cfg(not(all(target_os = "linux", feature = "native-display")))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     return Err(
                         "selected scanout requires the native-display product feature".into(),
                     )
                 }
                 #[cfg(all(target_os = "linux", feature = "native-display"))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                         &checked,
                     )?;
@@ -251,13 +267,13 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                     playback::validate(initialization)?
                 }
                 #[cfg(not(all(target_os = "linux", feature = "native-display")))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     return Err(
                         "selected scanout requires the native-display product feature".into(),
                     )
                 }
                 #[cfg(all(target_os = "linux", feature = "native-display"))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                         &checked,
                     )?;
@@ -289,6 +305,18 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
+                }
+                Some(conduit_workspace_make::CPU_IMPLEMENTATION) => {
+                    conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)?;
+                }
+                #[cfg(target_os = "linux")]
+                Some(conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION) => {
+                    creche::validate(initialization)?;
+                }
+                Some(conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION) => {
+                    conduit_workspace_make::CheckedSourceCheckInitialization::from_configuration(
+                        &checked,
+                    )?;
                 }
                 _ => return Err("checked Base has no installed initialization adapter".into()),
             }

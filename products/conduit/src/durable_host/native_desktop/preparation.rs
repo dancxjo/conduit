@@ -34,6 +34,9 @@ impl NativeDesktop {
             .as_mut()
             .ok_or("native carrier absent")?
             .with_mut(NativeRoute::refresh)?;
+        // Release the prior Scene and model before funding their replacements.
+        // Keep scanout stable while the new Show is prepared and acknowledged.
+        self.retire_presentation(runtime, output)?;
         self.present(runtime, output)
     }
     fn present(
@@ -49,7 +52,6 @@ impl NativeDesktop {
         let host = runtime.presentation_host_mut()?;
         let actual = host.advertisement();
         // SAFETY: generic preparse fences and census precede owning decode.
-        // Both independent contexts stay live during replacement overlap.
         let model = unsafe {
             host.prepare_native_context(model_bytes, model_bytes, || {
                 carrier.get().decode_snapshot(actual).map(|snapshot| Model {
@@ -63,11 +65,13 @@ impl NativeDesktop {
         let width = u16::try_from(format.width).map_err(|_| "native desktop width")?;
         let height = u16::try_from(format.height).map_err(|_| "native desktop height")?;
         let snapshot = &model.get().snapshot;
+        let picture_frame = host.selected_native_mask_picture_frame();
         let (peak, retained) = NativeDesktopMemory::presentation_bytes(
             &snapshot.face,
             &snapshot.route.planned_mask,
-            width,
-            height,
+            (width, height),
+            picture_frame,
+            self.preferred_temperature.is_some(),
             model.get().shapes.face,
             model.get().shapes.plan,
         )?;
@@ -76,20 +80,35 @@ impl NativeDesktop {
             .checked_add(1)
             .ok_or("native Mask play sequence exhausted")?;
         let reading = self.reading;
-        // SAFETY: the closed default-family policy explicitly covers clones,
-        // Scene/frame/input and old/new overlap. No image read is inferred.
+        // SAFETY: the managed policy covers the closed reader and the fixed
+        // picture-frame variant. Pixel backing has separate admission.
         let preparation = unsafe {
             NativeMaskPreparation::root_authorized(peak, retained, |actual, _| {
                 snapshot
                     .route
                     .validate_mask_host_offer(actual)
                     .map_err(|error| format!("native plan/current Host:{error:?}"))?;
-                let mut scene = conduitos::native_face_scene::NativeFaceScene::prepare_with_input(
-                    snapshot.face.clone(),
-                    width,
-                    height,
-                    snapshot.interactions_admitted,
-                )
+                use conduitos::native_face_scene::NativeFaceScene;
+                let expression = picture_frame
+                    .then(conduit_face::picture_frame_expression)
+                    .transpose()
+                    .map_err(|error| format!("native picture-frame expression:{error:?}"))?;
+                let mut scene = match &expression {
+                    Some(expression) => NativeFaceScene::prepare_picture_frame(
+                        snapshot.face.clone(),
+                        width,
+                        height,
+                        snapshot.interactions_admitted,
+                        expression,
+                        self.preferred_temperature,
+                    ),
+                    None => NativeFaceScene::prepare_with_input(
+                        snapshot.face.clone(),
+                        width,
+                        height,
+                        snapshot.interactions_admitted,
+                    ),
+                }
                 .map_err(|error| format!("native Scene:{error:?}"))?;
                 if let Some(reading) = reading {
                     scene.restore_reading_position(reading);
@@ -99,7 +118,7 @@ impl NativeDesktop {
                     planned: snapshot.route.planned_mask.clone(),
                     face: snapshot.face.clone(),
                     scene,
-                    expression: None,
+                    expression,
                     front_subject: snapshot
                         .face
                         .subjects
@@ -140,7 +159,7 @@ impl NativeDesktop {
         if !self.available {
             return Err("native owner refused stale Face; no input or replay".into());
         }
-        self.reported_failure = false;
+        self.reported_failure = None;
         eprintln!("native desktop current Show acknowledged");
         Ok(())
     }
@@ -167,19 +186,32 @@ impl NativeDesktop {
             .carrier
             .as_ref()
             .map_or(Duration::ZERO, |carrier| carrier.get().remaining());
-        self.retire(runtime, output)?;
+        self.release_show(runtime, output)?;
+        withdraw_pixels(output)?;
         self.next_refresh = Instant::now() + wait + self.reconnect;
         Ok(())
     }
-    pub(super) fn retire(
+    pub(super) fn release_show(
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
     ) -> Result<(), String> {
         self.available = false;
         self.pending_input_feedback = None;
+        let _ = self.capture_reading(runtime, output);
+        self.retire_presentation(runtime, output)?;
+        self.carrier = None;
+        self.input_fence = true;
+        self.fence_reported = false;
+        Ok(())
+    }
+
+    fn retire_presentation(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
         if self.admitted {
-            let _ = self.capture_reading(runtime, output);
             let model = self
                 .model
                 .as_ref()
@@ -194,11 +226,7 @@ impl NativeDesktop {
             }?;
         }
         self.admitted = false;
-        withdraw_pixels(output)?;
         self.model = None;
-        self.carrier = None;
-        self.input_fence = true;
-        self.fence_reported = false;
         Ok(())
     }
 }

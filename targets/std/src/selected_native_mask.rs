@@ -38,6 +38,7 @@ pub struct NativeMaskFixedBackingReceipt {
     pub image_heap_charge: usize,
 }
 pub struct SelectedNativeMaskBase {
+    picture_frame: bool,
     // Stores and image data retire before the matching original memory guards.
     kernel: Option<UnboundNativeMaskStorage>,
     raster: Option<PreparedCompositorBacking>,
@@ -47,14 +48,25 @@ pub struct SelectedNativeMaskBase {
     preparation_heap: Option<ImageMemoryLease>,
     admission_heap: Option<ImageMemoryLease>,
     input: Option<conduit_linux_display::NativeInputHostClaim>,
+    image_read: Option<images::NativeMaskImageRead>,
     images: Option<images::NativeMaskImages>,
-    _provider: NativeSurfaceProvider,
+    provider: NativeSurfaceProvider,
     entry: BaseProviderEntry,
     _backing: BaseBackingReservation,
     receipt: NativeMaskFixedBackingReceipt,
     _heap: ImageMemoryLease,
 }
 impl SelectedNativeMaskBase {
+    fn retire_image_read(&mut self) -> Result<(), String> {
+        if let Some(read) = self.image_read.take() {
+            if let Err(error) = read.retire() {
+                self.failed = true;
+                return Err(format!("native Mask image lease retirement: {error:?}"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn fixed_backing(&self) -> NativeMaskFixedBackingReceipt {
         self.receipt
     }
@@ -78,6 +90,11 @@ impl StdHost {
             .native_mask
             .as_ref()
             .filter(|mask| mask.healthy())
+    }
+    pub fn selected_native_mask_picture_frame(&self) -> bool {
+        self.ready_selected_scanout()
+            .and_then(|scanout| scanout.native_mask.as_ref())
+            .is_some_and(|mask| mask.picture_frame && mask.images.is_some())
     }
     pub fn selected_native_mask_presented(&self) -> bool {
         self.ready_selected_native_mask()

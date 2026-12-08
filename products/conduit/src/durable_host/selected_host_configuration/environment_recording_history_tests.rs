@@ -157,6 +157,9 @@ pub(crate) fn reopen_committed_recording(
     let open = |selected: Selection| {
         selected.initialize_image(
             current.clone(),
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
             #[cfg(all(target_os = "linux", feature = "native-display"))]
             None,
         )
@@ -205,6 +208,9 @@ fn capture_original(
 fn initialize(selected: &Selection) -> Result<StdHost, String> {
     selected.initialize_image(
         config(),
+        None,
+        #[cfg(all(target_os = "linux", feature = "native-display"))]
+        None,
         #[cfg(all(target_os = "linux", feature = "native-display"))]
         None,
     )
@@ -524,6 +530,9 @@ fn host_fixture_json(current: StdHostConfig, json: String) -> StdHost {
     let host = selected
         .initialize_image(
             current.clone(),
+            None,
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
             #[cfg(all(target_os = "linux", feature = "native-display"))]
             None,
         )

@@ -81,3 +81,24 @@ fn unavailable_unknown_and_untyped_weather_leave_the_authored_wording_in_charge(
     });
     assert!(summary(&face, face.subjects.last().unwrap(), Some(Unit::Fahrenheit)).is_none());
 }
+
+#[test]
+fn picture_frame_preparation_reserves_localized_weather_wording() {
+    use crate::native_face_scene::NativeFaceScene;
+
+    let mut face = reading("stale");
+    for action in &mut face.actions {
+        action.arguments.clear();
+    }
+    face.properties.push(FaceProperty {
+        subject: "weather".into(),
+        name: "attribution".into(),
+        value: FacePropertyValue::Text("Open-Meteo modeled current conditions".into()),
+    });
+    let ordinary =
+        NativeFaceScene::picture_frame_preparation_memory(&face, 1024, 600, false).unwrap();
+    let localized =
+        NativeFaceScene::picture_frame_preparation_memory(&face, 1024, 600, true).unwrap();
+    assert!(localized.retained_bytes > ordinary.retained_bytes);
+    assert!(localized.preparation_peak_bytes > ordinary.preparation_peak_bytes);
+}

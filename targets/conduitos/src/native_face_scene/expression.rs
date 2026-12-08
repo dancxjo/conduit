@@ -309,12 +309,27 @@ impl NativeFaceScene {
         metrics: SelectedMetrics,
     ) -> Result<Self, FaceSceneError> {
         let typography = metrics.typography;
+        let scale = expression.expression.text_scale_percent;
         let mut scene = Self::prepare_with_input(face, width, height, interaction_admitted)?;
-        let (mut primary, mut details) =
-            document::prepare_for_viewer(&scene.face, interaction_admitted, metrics.temperature)?;
+        scene.typography = typography;
+        scene.text_scale_percent = scale;
+        let picture_frame = expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID;
+        let cover = if picture_frame {
+            scene.prepare_picture_cover(metrics.temperature)?
+        } else {
+            None
+        };
+        let (mut primary, mut details) = document::prepare_reader(
+            &scene.face,
+            interaction_admitted,
+            metrics.temperature,
+            cover
+                .as_ref()
+                .filter(|_| !scene.face.composition.is_empty())
+                .map(|(_, property)| *property),
+        )?;
         scene.quantity_series =
             quantity_series::prepare(&scene.face, &mut primary, metrics.temperature, &mut details);
-        let scale = expression.expression.text_scale_percent;
         let spacing = metrics.spacing(expression);
         let viewport = layout::Viewport::for_face(
             scene.screen,
@@ -326,13 +341,40 @@ impl NativeFaceScene {
             [&primary, &details],
         )?;
         document::omit_encounter_heading(&mut primary, &scene.face, &viewport.chrome, scale);
+        let mut controls = Vec::new();
+        if picture_frame && !scene.face.composition.is_empty() {
+            (controls, primary) = primary
+                .into_iter()
+                .partition(|item| matches!(item.part, layout::NativePart::Control));
+        }
         scene.primary =
             layout::admit_with_expression_selected(primary, SPACE_XL, 1, spacing, &viewport)?;
+        if !controls.is_empty() {
+            let first_control_page = scene.primary.last().map_or(0, |row| row.page + 1);
+            let controls =
+                layout::admit_with_expression_selected(controls, SPACE_XL, 1, spacing, &viewport)?;
+            if scene.primary.len() + controls.len() > layout::MAX_ROWS
+                || scene
+                    .primary
+                    .iter()
+                    .chain(&controls)
+                    .map(|row| row.text.len())
+                    .sum::<usize>()
+                    > layout::MAX_DOCUMENT_BYTES
+            {
+                return Err(FaceSceneError::DocumentBound);
+            }
+            scene.primary.extend(controls.into_iter().map(|mut row| {
+                row.page += first_control_page;
+                row
+            }));
+        }
         scene.details =
             layout::admit_with_expression_selected(details, SPACE_XL, 1, spacing, &viewport)?;
+        if let Some((cover, _)) = cover {
+            scene.enable_picture_frame(cover);
+        }
         scene.header_top = viewport.chrome.top;
-        scene.text_scale_percent = scale;
-        scene.typography = typography;
         scene.focus_marker_width = metrics.focus_marker_width;
         scene.look_corners = metrics.corners;
         Ok(scene)

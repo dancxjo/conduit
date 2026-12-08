@@ -2,10 +2,8 @@
 use super::*;
 use conduit_face::{AdmittedVisualExpression, Face, PlannedMaskPlot};
 use conduitos::{
-    native_compositor::CompositionReceipt,
-    native_face_mask::NativeFaceMaskError,
-    native_face_scene::NativeFaceScene,
-    product_bases::{NoNativeMaskImages, RetiredNativeMaskEvidence},
+    native_compositor::CompositionReceipt, native_face_mask::NativeFaceMaskError,
+    native_face_scene::NativeFaceScene, product_bases::RetiredNativeMaskEvidence,
 };
 
 /// Values materialized by the trusted owner only inside its funded factory.
@@ -101,21 +99,13 @@ impl StdHost {
             mask.admission_heap = None;
         }
         let prepared = (preparation.factory)(&self.advertisement, &mask.entry)?;
-        let frame = prepared
-            .scene
-            .frame()
-            .map_err(|e| format!("native Mask frame:{e:?}"))?;
-        if frame
-            .scene
-            .commands()
-            .iter()
-            .any(|command| command.image_key().is_some())
-        {
-            return Err(
-                "native-mask-image-read-unsupported: no admitted read lease resolver".into(),
-            );
-        }
-        drop(frame);
+        let prepare_image_read = mask.picture_frame
+            && mask.images.is_some()
+            && prepared.expression.as_ref().is_some_and(|expression| {
+                expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID
+            });
+        // A new preparation always retires the previous exact Mask Play.
+        mask.retire_image_read()?;
         let changed = mask
             .owner
             .as_ref()
@@ -195,6 +185,11 @@ impl StdHost {
         }
 
         let sink = evidence_sink.take();
+        let mut images = images::NativeMaskFrameImages {
+            data: mask.images.as_ref(),
+            read: &mut mask.image_read,
+            prepare: prepare_image_read.then_some(&mask.provider),
+        };
         let result = mask
             .owner
             .as_mut()
@@ -205,7 +200,7 @@ impl StdHost {
                 &prepared.front_subject,
                 |_, _, _| Ok(prepared.scene),
                 prepared.expression.as_ref(),
-                &mut NoNativeMaskImages,
+                &mut images,
                 output,
                 |evidence| match sink {
                     Some(sink) => sink(evidence),
@@ -222,6 +217,7 @@ impl StdHost {
             Err(error) => {
                 mask.failed = true;
                 mask.owner = None;
+                let _ = mask.retire_image_read();
                 if let Some(reservation) = mask.reservation.take() {
                     self.kernel_resources.release(reservation)?;
                 }
@@ -275,6 +271,7 @@ impl StdHost {
         // a failed evidence handoff. Dropping cancels any incomplete Play.
         mask.failed = true;
         mask.owner = None;
+        let image_retirement = mask.retire_image_read();
         mask.kernel = None;
         mask.raster = None;
         if let Some(reservation) = mask.reservation.take() {
@@ -282,6 +279,7 @@ impl StdHost {
         }
         mask.preparation_heap = None;
         mask.admission_heap = None;
-        result.map_err(|error| error.as_str().into())
+        result.map_err(|error| error.as_str().to_string())?;
+        image_retirement
     }
 }

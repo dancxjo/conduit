@@ -98,7 +98,7 @@ impl TickPreparationLayout {
             timer,
             has_output,
             playback,
-            native,
+            [native, None],
             interaction,
             None,
             &[],
@@ -114,7 +114,7 @@ impl TickPreparationLayout {
         timer: &T,
         has_output: bool,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
-        native: Option<&crate::selected_native_source::InitializedNativeSource>,
+        native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
         interaction: Option<&BodyLiveForeQueue>,
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
@@ -173,6 +173,7 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
+                        | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
@@ -192,17 +193,20 @@ impl TickPreparationLayout {
                         | conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
+                        | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
                 ) {
                     Some(
                         native
-                            .filter(|source| source.matches(gear))
-                            .ok_or("IMAGE requires the exact installed ambient source worker")?,
+                            .into_iter()
+                            .flatten()
+                            .find(|source| source.matches(gear))
+                            .ok_or("IMAGE requires the exact initialized native Source")?,
                     )
                 } else {
                     None
                 };
                 let budget = match source {
-                    Some(source) => source.budget(),
+                    Some(source) => source.budget(&part.plan.fragments[0], gear)?,
                     None if residence.is_some() && residence::supports_back(gear) => {
                         residence::budget(gear)?
                     }

@@ -74,6 +74,8 @@ mod runtime_face;
 #[path = "workset_revision.rs"]
 mod workset_revision;
 pub(crate) use direct_spoken_route::DirectSpokenStart;
+#[cfg(target_os = "linux")]
+pub(in crate::durable_host) use workset_revision::ambient_workset_migration::migrate_stopped_ambient_workset;
 #[path = "llm_spoken_route.rs"]
 mod llm_spoken_route;
 pub(crate) use llm_spoken_route::LlmSpokenStart;
@@ -172,6 +174,7 @@ pub(crate) struct Owner {
     /// next Play must restore through its admitted read Host Call.
     runtime_face_updates: u64,
     runtime_face_inspection: bool,
+    runtime_face_library: bool,
     runtime_face: Option<conduit_std_host::body_execution::CommittedFaceContribution>,
     runtime_patchbay: Option<continuing::patchbay_receiver::PreparedPatchbay>,
     patchbay_inspection: bool,
@@ -291,6 +294,7 @@ impl Owner {
             thermostat_live: None,
             runtime_face_updates: 0,
             runtime_face_inspection: false,
+            runtime_face_library: false,
             runtime_face: None,
             runtime_patchbay: None,
             patchbay_inspection: false,
@@ -333,6 +337,7 @@ impl Owner {
             thermostat_live: None,
             runtime_face_updates: 0,
             runtime_face_inspection: false,
+            runtime_face_library: false,
             runtime_face: None,
             runtime_patchbay: None,
             patchbay_inspection: false,

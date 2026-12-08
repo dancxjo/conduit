@@ -59,7 +59,7 @@ impl NativeDesktopMemory {
     /// One decoded Snapshot plus its acknowledged Show, which owns a second
     /// Plan. Route shape includes compressed metadata; expanded Plan is charged
     /// separately. The Plan largest-cell inventory also bounds plain route IDs,
-    /// host bases and admitted Lines. No configured constructors are selected.
+    /// host Bases and admitted Lines. Construction labels are accounted as Text.
     pub(in crate::durable_host) fn model_bytes(
         face: JsonModelShape,
         route: JsonModelShape,
@@ -80,13 +80,23 @@ impl NativeDesktopMemory {
     pub(in crate::durable_host) fn presentation_bytes(
         face: &Face,
         planned: &PlannedMaskPlot,
-        width: u16,
-        height: u16,
+        (width, height): (u16, u16),
+        picture_frame: bool,
+        localized_weather: bool,
         face_shape: JsonModelShape,
         plan_shape: JsonModelShape,
     ) -> Result<(usize, usize), String> {
-        let scene = NativeFaceScene::default_preparation_memory(face, width, height)
-            .map_err(|e| e.code().to_string())?;
+        let scene = if picture_frame {
+            NativeFaceScene::picture_frame_preparation_memory(
+                face,
+                width,
+                height,
+                localized_weather,
+            )
+        } else {
+            NativeFaceScene::default_preparation_memory(face, width, height)
+        }
+        .map_err(|e| e.code().to_string())?;
         let f = face_bytes(face_shape)?;
         let mask = &planned.mask;
         let mut mask_bytes = sum([
@@ -117,7 +127,8 @@ impl NativeDesktopMemory {
             FragmentSetBounds {
                 fragments: 1,
                 nodes: 4,
-                cords: 6,
+                // The borrowed lowering also counts the local Show resource Cord.
+                cords: 7,
                 queue_slots: u16::MAX,
                 value_bytes: u32::MAX,
                 sign_items: 96,

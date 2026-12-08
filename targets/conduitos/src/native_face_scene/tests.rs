@@ -78,6 +78,18 @@ fn press(usage: u8) -> KeyEvent {
 }
 
 #[test]
+fn enter_without_a_focused_control_leaves_the_current_show_unchanged() {
+    let face = face(1);
+    let show = fixture::show(&face);
+    let mut scene = NativeFaceScene::prepare(face, 640, 480).unwrap();
+    assert!(scene.focused().is_none());
+    assert!(matches!(
+        scene.key(press(40), &show, 1).unwrap(),
+        FaceSceneInput::Unchanged
+    ));
+}
+
+#[test]
 fn bounded_local_return_notice_does_not_mutate_owner_face() {
     let owner_face = face(7);
     let mut scene = NativeFaceScene::prepare(owner_face.clone(), 640, 480).unwrap();

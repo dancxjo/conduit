@@ -12,6 +12,8 @@ mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
 use conduit_plot::ActivationSyntax;
+#[cfg(target_os = "linux")]
+pub(super) use controller::migrate_stopped_ambient_workset;
 #[cfg(any(unix, windows))]
 pub(crate) use controller::run_service_window;
 pub(crate) use controller::{
@@ -93,6 +95,27 @@ pub(super) fn require_committed_recording_rotation(
             && acceptance["accepting_play"] == receipt["play"]["active_play_id"]
     })?
     .ok_or("Recorder rotation requires the previous committed Recorder acceptance")?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn verify_ambient_preparation_basis(
+    root: &Path,
+    expected_body: &str,
+    expected_workload_revision: u64,
+    require_lulled: bool,
+) -> Result<(), String> {
+    let evidence =
+        state::load(root)?.ok_or("Ambient preparation requires retained Body evidence")?;
+    if evidence.body_id.as_str() != expected_body
+        || evidence.body.workload_revision != expected_workload_revision
+        || (require_lulled && evidence.body.state != conduit_body::BodyState::Lulled)
+    {
+        return Err(
+            "Ambient preparation requires the exact Body and workload revision while stopped"
+                .into(),
+        );
+    }
     Ok(())
 }
 

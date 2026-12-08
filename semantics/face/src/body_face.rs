@@ -252,6 +252,7 @@ impl BodyFace {
 
         let body_subject = format!("body/{}", body.body_id.as_str());
         let context_subject = format!("{body_subject}/context");
+        let library = matches!(context, FaceContext::Library);
         let mut subjects = vec![
             FaceSubject {
                 identity: body_subject.clone(),
@@ -261,7 +262,11 @@ impl BodyFace {
             FaceSubject {
                 identity: context_subject.clone(),
                 role: FaceRole::Region,
-                name: format!("Current {} context", context_label(&context)),
+                name: if library {
+                    "Plots library".into()
+                } else {
+                    format!("Current {} context", context_label(&context))
+                },
             },
         ];
         let mut relationships = vec![FaceRelationship {
@@ -320,7 +325,11 @@ impl BodyFace {
             },
             FaceDisclosure {
                 subject: context_subject.clone(),
-                level: FaceDisclosureLevel::Context,
+                level: if library {
+                    FaceDisclosureLevel::Primary
+                } else {
+                    FaceDisclosureLevel::Context
+                },
             },
         ];
         let mut temporal_references = Vec::new();
@@ -353,7 +362,11 @@ impl BodyFace {
                     .unwrap_or_else(|| format!("Resident Plot {}", plot.checked_plot_id.as_str())),
             });
             relationships.push(FaceRelationship {
-                source: body_subject.clone(),
+                source: if library {
+                    context_subject.clone()
+                } else {
+                    body_subject.clone()
+                },
                 target: plot_subject.clone(),
                 kind: FaceRelationshipKind::Contains,
             });
@@ -376,7 +389,11 @@ impl BodyFace {
             ]);
             disclosures.push(FaceDisclosure {
                 subject: plot_subject,
-                level: FaceDisclosureLevel::Context,
+                level: if library {
+                    FaceDisclosureLevel::Primary
+                } else {
+                    FaceDisclosureLevel::Context
+                },
             });
         }
 

@@ -4,6 +4,7 @@ use crate::{selected_scanout::SelectedScanoutBase, StdHostConfig};
 use conduit_host_make::{CheckedHostConfiguration, HostImage, MakeCatalog};
 use conduit_linear_framebuffer_make::CheckedNativeMaskInitialization;
 pub(crate) struct InitialNativeMask {
+    pub(super) picture_frame: bool,
     pub(crate) provider: NativeSurfaceProvider,
     pub(crate) entry: BaseProviderEntry,
     pub(crate) width: u32,
@@ -17,6 +18,10 @@ pub(crate) struct InitialNativeMask {
     pub(crate) token_bytes: usize,
 }
 impl InitialNativeMask {
+    pub(crate) fn supports_regional_preferences(&self) -> bool {
+        cfg!(target_env = "gnu") && self.picture_frame && self.input.is_some()
+    }
+
     pub(crate) fn offers(&self, config: &StdHostConfig) -> HostAdvertisement {
         let mut offered = if self.input.is_some() {
             conduit_conduitos_mask_offer::native_host_advertisement(
@@ -448,6 +453,7 @@ impl StdHost {
         }
         scanout.entry = entry.clone();
         let native = InitialNativeMask {
+            picture_frame: parameters.picture_frame(),
             provider,
             entry,
             width,
@@ -466,6 +472,9 @@ impl StdHost {
             catalog,
             crate::image_initialization::InitialBases {
                 body_residence: None,
+                compiler: None,
+                cpu: None,
+                creche: None,
                 quantity_face: None,
                 memory: Some(memory),
                 worker,

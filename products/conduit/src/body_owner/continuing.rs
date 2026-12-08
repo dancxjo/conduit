@@ -415,6 +415,7 @@ impl LocalWorker {
         owner.runtime_patchbay = None;
         owner.patchbay_inspection = false;
         owner.runtime_face_inspection = false;
+        owner.runtime_face_library = false;
         if owner.runtime_face.take().is_some() {
             owner.advance_runtime_face_revision()?;
         }

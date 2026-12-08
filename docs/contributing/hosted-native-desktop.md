@@ -3,7 +3,7 @@
 The selected Linux display service can connect its original initialized touch,
 mouse and keyboard input to the ordinary native Mask of an already joined Body.
 This is the current-source hosted consumer tracked by #7222, following #7207
-and #7212. It does not restore the older installed presentation runtime.
+and #7212. It uses the current owner route and native Mask.
 
 ## Select the entrance
 
@@ -45,11 +45,24 @@ uses the shared eight-phase presentation pump. A new Show fences historical
 input and waits for old held contacts to release. Local paging issues no Body
 action. Unknown action outcomes are never replayed.
 
-The first managed profile is the default flat reader with no-argument actions.
-Configured Looks/picture pages, graph reading, quantity-series plots and argument
-editors do not have a qualified memory policy here and are refused. This
-consumer does not infer image read access from resource metadata. Ordinary
-local input refusals repaint a bounded notice under the same Show.
+The managed profiles are the flat reader and the built-in Picture Frame Look.
+Both support flat Faces and no-argument actions. Graph reading, quantity-series
+plots and argument editors remain outside these memory profiles. Ordinary local
+input refusals repaint a bounded notice under the same Show.
+
+Picture Frame requires the checked `viewer/visual-preferences` selection
+`look: "picture-frame"` and an independently selected local photo cache.
+While the service is stopped, run `conduit host service configure-mask-cache
+POLICY --state-dir MEMBER_STATE`. The policy uses
+`conduit.install/ambient-policy@1` with role `mask`, the installed Host, joined
+Body, configuration and bundle identities, and the absolute manifest path and
+32-byte SHA-256. The cache holds exactly four checksummed opaque RGBA planes.
+Bind the policy again when those installation identities change. Clearing
+the selection with `--clear` returns to the flat reader on the next Boot.
+
+Each new Picture Frame Show acquires one read lease under its planned renderer
+resource Cord. Local paint and stitched redraw borrow that lease and select
+pixels by exact image identity and version. Retiring the Show ends its lease.
 
 The current owner protocol has finite grants. Before renewal, input is retired
 and output withdrawn; the member waits for the old listener window to end

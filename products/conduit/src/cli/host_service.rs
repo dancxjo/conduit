@@ -42,6 +42,17 @@ pub(crate) enum HostServiceCommand {
         #[arg(long)]
         state_dir: PathBuf,
     },
+    /// Select an immutable photo cache for the stopped joined display Host.
+    ConfigureMaskCache {
+        /// Local cache policy bound to the installed Host, Body, release and IMAGE.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        policy: Option<PathBuf>,
+        /// Remove retained photo cache selection.
+        #[arg(long)]
+        clear: bool,
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     /// Verify and install one reviewed release bundle without replacing durable identity.
     Install {
         manifest: PathBuf,
@@ -169,6 +180,22 @@ mod tests {
             })
         ));
     }
+    #[test]
+    fn mask_cache_requires_one_selection_or_clear() {
+        let base = [
+            "conduit",
+            "host",
+            "service",
+            "configure-mask-cache",
+            "--state-dir",
+            "state",
+        ];
+        assert!(Cli::try_parse_from(base).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["policy.json", "--clear"])).is_err());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["policy.json"])).is_ok());
+        assert!(Cli::try_parse_from(base.into_iter().chain(["--clear"])).is_ok());
+    }
+
     #[test]
     fn configuration_requires_explicit_source_or_removal() {
         let base = [

@@ -46,6 +46,8 @@ pub fn generate() {
         let codepoint = u32::from_str_radix(line.split_once(':').unwrap().0, 16).unwrap();
         repertoire.insert(char::from_u32(codepoint).expect("Unicode scalar"));
     }
+    // Civil UTC offsets use the Unicode minus sign.
+    repertoire.insert('−');
     let names = fs::read_to_string(NAMES).expect("shared naming catalog");
     repertoire.extend(
         names

@@ -6,13 +6,14 @@ use conduitos::{
     native_compositor::CompositionReceipt,
     native_face_mask::NativeFaceMaskError as Error,
     native_face_scene::{FaceSceneError, FaceSceneInput, NativeFaceScene},
-    product_bases::NoNativeMaskImages,
 };
 pub struct SelectedNativeMaskSession<'a, 's> {
     owner: &'a mut PreparedNativeMask,
     output: &'a mut conduit_linux_display::Scanout<'s>,
     input: Option<&'a conduit_linux_display::NativeInputHostClaim>,
     failed: &'a mut bool,
+    images: Option<&'a images::NativeMaskImages>,
+    image_read: &'a mut Option<images::NativeMaskImageRead>,
 }
 impl SelectedNativeMaskSession<'_, '_> {
     fn input_ready(&self) -> Result<(), Error> {
@@ -43,6 +44,10 @@ impl SelectedNativeMaskSession<'_, '_> {
         self.input_ready()?;
         self.owner
             .pointer_sample(x, y, pressed, press_edge, sequence)
+    }
+    pub fn hide_pointer(&mut self) -> Result<(), Error> {
+        self.input_ready()?;
+        self.owner.hide_pointer()
     }
     pub fn key(&mut self, event: KeyEvent, sequence: u64) -> Result<FaceSceneInput, Error> {
         self.input_ready()?;
@@ -78,9 +83,17 @@ impl SelectedNativeMaskSession<'_, '_> {
         if *self.failed {
             return Err(Error::InputUnavailable);
         }
-        let result = self.owner.flush(&mut NoNativeMaskImages, self.output);
+        let mut images = images::NativeMaskFrameImages {
+            data: self.images,
+            read: self.image_read,
+            prepare: None,
+        };
+        let result = self.owner.flush(&mut images, self.output);
         if result.is_err() {
             *self.failed = true;
+            if let Some(read) = self.image_read.take() {
+                let _ = read.retire();
+            }
         }
         result
     }
@@ -135,6 +148,8 @@ impl StdHost {
             output,
             input: mask.input.as_ref(),
             failed: &mut mask.failed,
+            images: mask.images.as_ref(),
+            image_read: &mut mask.image_read,
         };
         action(&mut session)
     }

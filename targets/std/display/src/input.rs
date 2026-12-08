@@ -20,6 +20,7 @@ pub enum NativeInput {
     Pending,
     Key(KeyEvent),
     Pointer(conduit_semantic_catalog::NormalizedPointerSample),
+    Touch(conduit_semantic_catalog::NormalizedPointerSample),
     Quit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +158,7 @@ impl Scanout<'_> {
                 let (width, height) = self.initialized.window_size();
                 self.pointer
                     .observe(&event, width, height)
-                    .map(|sample| sample.map(NativeInput::Pointer))
+                    .map(|sample| sample.map(NativeInput::Touch))
                     .map_err(|_| NativeInputRefusal::InvalidPointer)
             }
             event @ (Event::MouseMotion { window_id, .. }
@@ -412,8 +413,11 @@ impl Scanout<'_> {
         let input = self
             .translate_input(queued)?
             .unwrap_or(NativeInput::Pending);
-        let observed_at = matches!(input, NativeInput::Key(_) | NativeInput::Pointer(_))
-            .then_some(NativeInputObservation::Translated(observed_at));
+        let observed_at = matches!(
+            input,
+            NativeInput::Key(_) | NativeInput::Pointer(_) | NativeInput::Touch(_)
+        )
+        .then_some(NativeInputObservation::Translated(observed_at));
         Ok((input, false, observed_at))
     }
 }

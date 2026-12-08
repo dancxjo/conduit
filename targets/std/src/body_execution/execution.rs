@@ -137,7 +137,7 @@ impl StdHost {
                 timer,
                 fore.is_some() || live_accepts_output,
                 self.playback.as_ref(),
-                self.native_source.as_ref(),
+                [self.native_source.as_ref(), self.native_source_compiler.as_ref()],
                 live.as_ref().map(|(queue, _)| *queue),
                 residence,
                 fore.as_ref().map_or(&[][..], |(inputs, _, _)| *inputs),
@@ -217,9 +217,12 @@ impl StdHost {
                 layout,
                 &self.advertisement,
                 self.playback.as_ref(),
-                self.native_source.as_mut().map(|owner| {
+                Some({
                     crate::installed_std::body_kernel::native_source::NativeBodySource {
-                        owner,
+                        owners: [
+                            self.native_source.as_mut(),
+                            self.native_source_compiler.as_mut(),
+                        ],
                         registry: &self.base_registry,
                         host: &self.advertisement,
                         wake: request.wake,

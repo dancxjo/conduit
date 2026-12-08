@@ -308,6 +308,19 @@ pub(crate) struct InstalledTodoCheckpointOptions {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum BodyCommand {
+    /// Replace the reviewed legacy Ambient workset on its stopped, Lulled owner.
+    #[cfg(target_os = "linux")]
+    MigrateAmbientWorkset {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        expected_body: String,
+        #[arg(long)]
+        expected_workload_revision: u64,
+        /// Verify private IMAGE preparation without changing the resident workset.
+        #[arg(long)]
+        prepare_only: bool,
+    },
     /// Archive the oldest execution receipts of a stopped installed Host.
     #[cfg(target_os = "linux")]
     ArchiveExecution {

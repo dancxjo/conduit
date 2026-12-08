@@ -26,7 +26,7 @@ fn sample(
 ) -> conduit_semantic_catalog::NormalizedPointerSample {
     for _ in 0..4 {
         match output.poll_input(events, 64).unwrap() {
-            NativeInput::Pointer(sample) => return sample,
+            NativeInput::Pointer(sample) | NativeInput::Touch(sample) => return sample,
             NativeInput::Idle | NativeInput::Pending => {}
             other => panic!("unexpected queue occurrence {other:?}"),
         }
@@ -169,7 +169,7 @@ fn one_raw_entry_stream_keeps_edges_and_fence_suppresses_historical_contact() {
         }
         assert!(!matches!(
             event,
-            NativeInput::Pointer(_) | NativeInput::Key(_)
+            NativeInput::Pointer(_) | NativeInput::Touch(_) | NativeInput::Key(_)
         ));
         if empty {
             assert_eq!(event, NativeInput::Idle);
@@ -193,7 +193,7 @@ fn one_raw_entry_stream_keeps_edges_and_fence_suppresses_historical_contact() {
     let mut samples = Vec::new();
     for _ in 0..12 {
         let (event, empty, time) = output.poll_input_entry(&mut events, false).unwrap();
-        if let NativeInput::Pointer(sample) = event {
+        if let NativeInput::Pointer(sample) | NativeInput::Touch(sample) = event {
             assert!(!empty, "an event is not the post-event empty witness");
             assert!(matches!(time, Some(NativeInputObservation::Translated(_))));
             assert_eq!(

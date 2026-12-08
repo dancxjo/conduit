@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 
 mod ambient_initialization;
 mod builder;
+mod cpu_initialization;
+mod creche_initialization;
+mod source_check_initialization;
+pub use cpu_initialization::{CheckedCpuInitialization, CPU_BASE_KIND, CPU_IMPLEMENTATION};
+pub use creche_initialization::CRECHE_ENCOUNTER_BASE_KIND;
+pub use source_check_initialization::CheckedSourceCheckInitialization;
 mod directory_initialization;
 mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
@@ -73,7 +79,7 @@ pub const HOSTED_PLATFORM_VARIANTS: [HostedPlatformVariant; 4] = [
 ];
 
 fn package_catalog() -> PackageCatalogContribution {
-    let implementations = conduit_std_offers::supported_nucleus_offers()
+    let mut implementations: BTreeMap<_, _> = conduit_std_offers::supported_nucleus_offers()
         .into_iter()
         .chain([
             conduit_std_offers::environment_recording_history_offer()
@@ -207,8 +213,30 @@ fn package_catalog() -> PackageCatalogContribution {
             )
         })
         .collect();
+    implementations.extend([
+        (
+            conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION.into(),
+            creche_initialization::metadata(),
+        ),
+        (
+            conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION.into(),
+            source_check_initialization::metadata(),
+        ),
+    ]);
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
+            (
+                CPU_IMPLEMENTATION.into(),
+                cpu_initialization::cpu_initialization_contract(),
+            ),
+            (
+                conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION.into(),
+                creche_initialization::creche_encounter_initialization_contract(),
+            ),
+            (
+                conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION.into(),
+                source_check_initialization::source_check_initialization_contract(),
+            ),
             (
                 conduit_std_offers::BODY_STATE_DIRECTORY_DRIVER.into(),
                 directory_initialization::state_contract(),
@@ -272,6 +300,8 @@ fn package_catalog() -> PackageCatalogContribution {
         ]),
         implementations,
         dependencies: BTreeMap::from([
+            creche_initialization::resource_dependency(),
+            source_check_initialization::resource_dependency(),
             (
                 PrerequisiteNode::Resource("conduit.resource/timer-slot@1".into()),
                 vec![PrerequisiteNode::Base("timer/monotonic".into())],
@@ -360,6 +390,9 @@ impl HostMakePackage for HostedMakePackage {
                 ),
             ],
             offers: vec![
+                cpu_initialization::offer(),
+                creche_initialization::offer(),
+                source_check_initialization::offer(),
                 directory_initialization::state_offer(),
                 directory_initialization::json_offer(),
                 environment_recording_history_initialization::offer(),

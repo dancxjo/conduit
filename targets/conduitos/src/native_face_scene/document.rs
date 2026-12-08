@@ -2,6 +2,9 @@
 //! The exact Face reader remains available in Details, including relationships,
 //! properties, unavailable actions, input contracts, and provenance.
 use super::*;
+#[path = "document/primary.rs"]
+mod primary;
+pub(super) use primary::omit_encounter_heading;
 #[path = "document/weather.rs"]
 mod weather;
 use alloc::{format, string::String};
@@ -42,30 +45,6 @@ fn item(text: String, role: GraphicsTextRole) -> Item {
     }
 }
 
-/// A complete admitted encounter heading already names this exact Body.
-/// Keep all source text, values, actions and Details; remove only its second
-/// primary heading. Ambiguous or unfit names have no such header association.
-pub(super) fn omit_encounter_heading(
-    primary: &mut Vec<Item>,
-    face: &Face,
-    chrome: &chrome::Chrome,
-    scale: u16,
-) {
-    let Some(body) = chrome.named_body(face, scale) else {
-        return;
-    };
-    primary.retain(|item| {
-        !(item.part == layout::NativePart::Content
-            && item.role == GraphicsTextRole::Title
-            && item.control.is_none()
-            && item.text == body.name
-            && item
-                .subject_index
-                .and_then(|index| face.subjects.get(index))
-                .is_some_and(|subject| subject.identity == body.identity))
-    });
-}
-
 pub(super) fn prepare(
     face: &Face,
     interaction_admitted: bool,
@@ -77,7 +56,17 @@ pub(super) fn prepare_for_viewer(
     interaction_admitted: bool,
     preferred: Option<conduit_core::Unit>,
 ) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
+    prepare_reader(face, interaction_admitted, preferred, None)
+}
+
+pub(super) fn prepare_reader(
+    face: &Face,
+    interaction_admitted: bool,
+    preferred: Option<conduit_core::Unit>,
+    cover_property: Option<usize>,
+) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
     let plan = plan_face_utterances(face).map_err(|_| FaceSceneError::DocumentBound)?;
+    let covered_subjects = primary::covered_subjects(face, cover_property);
     let mut primary = Vec::new();
     let mut details = Vec::with_capacity(plan.clauses.len());
     for (index, subject) in face.subjects.iter().enumerate().filter(|(_, subject)| {
@@ -182,6 +171,9 @@ pub(super) fn prepare_for_viewer(
             .iter()
             .find(|subject| subject.identity.as_str() == provenance.identity())
             .ok_or(FaceSceneError::InvalidFace)?;
+        if primary::covered_by_picture(face, subject, &covered_subjects) {
+            continue;
+        }
         if face.disclosures.iter().any(|disclosure| {
             disclosure.subject == subject.identity
                 && (matches!(
@@ -307,6 +299,15 @@ pub(super) fn prepare_for_viewer(
                 continue;
             }
             if let FacePropertyValue::TypedValue { contract, bytes } = &property.value {
+                if cover_property.is_some()
+                    && conduit_core::primitive_info_kind(contract.value_kind.as_str()).is_none()
+                    && face
+                        .text
+                        .iter()
+                        .any(|text| text.subject == subject.identity)
+                {
+                    continue;
+                }
                 let value = conduit_face::display_typed_value(contract, bytes);
                 if subject.role == FaceRole::Info {
                     append(item(property.name.clone(), GraphicsTextRole::Label));
