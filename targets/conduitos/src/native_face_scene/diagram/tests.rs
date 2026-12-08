@@ -48,7 +48,7 @@ fn notice_counts_capped_links_and_missing_endpoints_without_changing_face() {
     };
     let retained = face.clone();
     assert!(
-        link_notice(&face, screen, 0)
+        link_notice(&face, screen, 0, false)
             .ends_with("12/15 cords shown · 3 omitted · F2 all facts · F3 return")
     );
     assert_eq!(face, retained);
@@ -103,14 +103,15 @@ fn notice_counts_capped_links_and_missing_endpoints_without_changing_face() {
                 height: 240,
                 ..screen
             },
-            0
+            0,
+            false,
         )
         .ends_with("0/15 cords shown · 15 omitted · F2/F3")
     );
     // Missing semantic endpoint facts never become geometry-invented links.
     face.properties.retain(|p| p.name != "sink-port");
     assert!(
-        link_notice(&face, screen, 0)
+        link_notice(&face, screen, 0, false)
             .ends_with("0/15 cords shown · 15 omitted · F2 all facts · F3 return")
     );
 }

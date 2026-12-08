@@ -105,15 +105,19 @@ impl NativeFaceScene {
         } else {
             GraphicsPaintRole::Muted
         };
-        push(
-            scene,
-            GraphicsCommand::rect(
-                bounds,
-                self.screen,
-                GraphicsPaintRole::Surface,
-                GraphicsShapeStyle::RoundedFill,
-            ),
-        )?;
+        // The ordinary chrome already reserves one command for the label.
+        // The pill background is optional on a densely packed reading page.
+        if scene.commands().len() + 2 <= conduit_face::MAX_GRAPHICS_COMMANDS {
+            push(
+                scene,
+                GraphicsCommand::rect(
+                    bounds,
+                    self.screen,
+                    GraphicsPaintRole::Surface,
+                    GraphicsShapeStyle::RoundedFill,
+                ),
+            )?;
+        }
         let text = LayoutRect {
             x: bounds.x + ((bounds.width - 54) / 2) as i16,
             y: bounds.y + 10,

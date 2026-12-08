@@ -289,20 +289,24 @@ impl NativeFaceScene {
             }
         } else {
             chrome.admit_footer(&footer, self.text_scale_percent)?;
-            push(
-                &mut scene,
-                GraphicsCommand::rect(
-                    LayoutRect {
-                        x: SPACE_XL as i16,
-                        y: (chrome.bottom + 2) as i16,
-                        width: self.screen.width - SPACE_XL * 2,
-                        height: 2,
-                    },
-                    self.screen,
-                    GraphicsPaintRole::Border,
-                    GraphicsShapeStyle::Fill,
-                ),
-            )?;
+            // Touch chrome spends this command on Views. In particular, a
+            // saturated diagram keeps its admitted cards, ports and paths.
+            if !self.touch_shelf_enabled || !self.local_input_available {
+                push(
+                    &mut scene,
+                    GraphicsCommand::rect(
+                        LayoutRect {
+                            x: SPACE_XL as i16,
+                            y: (chrome.bottom + 2) as i16,
+                            width: self.screen.width - SPACE_XL * 2,
+                            height: 2,
+                        },
+                        self.screen,
+                        GraphicsPaintRole::Border,
+                        GraphicsShapeStyle::Fill,
+                    ),
+                )?;
+            }
             let bounds = chrome.footer;
             push(
                 &mut scene,
