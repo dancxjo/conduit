@@ -14,6 +14,7 @@ use conduit_audio::PcmFrameHeader;
 
 use crate::native_model_backing::speech_tokens::TOKEN_LIMIT;
 const REQUEST_BYTES: usize = 2 + TOKEN_LIMIT * 8 + 12;
+const WAVEFORM_BYTES: u32 = (RYAN_MAXIMUM_WAVEFORM_FRAMES * 2) as u32;
 
 pub struct PreparedNativeSpeech {
     worker: Option<WorkerPipes>,
@@ -40,14 +41,7 @@ impl PreparedNativeSpeech {
         clock: u64,
         origin_frame: u64,
     ) -> Result<Self, Refusal> {
-        let pcm = NativeSpeechPcm::prepare_stream(
-            REQUEST_BYTES,
-            22_050,
-            clock,
-            conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK,
-            (RYAN_MAXIMUM_WAVEFORM_FRAMES * 2) as u32,
-            origin_frame,
-        )?;
+        let pcm = Self::prepare_pcm_exchange(clock, origin_frame)?;
         let worker = start_worker(
             executable,
             profile,
@@ -62,6 +56,23 @@ impl PreparedNativeSpeech {
             pcm,
             next: 1,
         })
+    }
+
+    /// Host heap for Ryan's prepared exchange, exclusive of the worker's
+    /// private mappings, the frontend, and the surrounding Play.
+    pub fn pcm_exchange_backing_bytes() -> Result<usize, Refusal> {
+        NativeSpeechPcm::stream_backing_bytes(REQUEST_BYTES, WAVEFORM_BYTES)
+    }
+
+    fn prepare_pcm_exchange(clock: u64, origin_frame: u64) -> Result<NativeSpeechPcm, Refusal> {
+        NativeSpeechPcm::prepare_stream(
+            REQUEST_BYTES,
+            22_050,
+            clock,
+            conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK,
+            WAVEFORM_BYTES,
+            origin_frame,
+        )
     }
 
     pub fn ledger(&self) -> Option<&BackingLedger> {
@@ -170,3 +181,41 @@ impl Drop for PreparedNativeSpeech {
 ))]
 #[path = "ryan_voice_proof.rs"]
 mod ryan_voice_proof;
+
+#[cfg(test)]
+mod pcm_backing_tests {
+    use super::*;
+    use crate::kernel_preparation::ImageMemoryLease;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn ryan_pcm_exchange_matches_original_image_charge() {
+        let mut host = crate::StdHost::new();
+        let ledger = &mut host.kernel_resources;
+        let expected = PreparedNativeSpeech::pcm_exchange_backing_bytes().unwrap();
+        let charge = expected + ImageMemoryLease::owned_backing_bytes();
+        let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
+        let mut baseline_host = crate::StdHost::new();
+        baseline_host.kernel_resources.bind_image_bounds(&bounds).unwrap();
+        let baseline = baseline_host.kernel_resources.image_memory_observer().load(Ordering::Acquire);
+        let mut short = crate::StdHost::new();
+        bounds.heap_arena_bytes = (baseline + charge - 1) as u64;
+        short.kernel_resources.bind_image_bounds(&bounds).unwrap();
+        assert!(short.kernel_resources.fund_tick_preparation(charge).is_err());
+
+        bounds.heap_arena_bytes = (baseline + charge) as u64;
+        ledger.bind_image_bounds(&bounds).unwrap();
+        let observer = ledger.image_memory_observer();
+        assert_eq!(observer.load(Ordering::Acquire), baseline);
+        let lease = ledger.fund_tick_preparation(charge).unwrap();
+        assert!(ledger.fund_tick_preparation(ImageMemoryLease::owned_backing_bytes()).is_err());
+        let probe = crate::allocation_probe::begin();
+        let pcm = PreparedNativeSpeech::prepare_pcm_exchange(1, 0).unwrap();
+        let requested = probe.finish_bytes();
+        assert_eq!(requested, expected);
+        println!("Ryan PCM exchange requested={requested} charge={charge}");
+        drop(pcm);
+        drop(lease);
+        assert_eq!(observer.load(Ordering::Acquire), baseline);
+    }
+}

@@ -31,7 +31,12 @@ pub struct TensorExchange {
 }
 
 impl TensorExchange {
-    pub fn prepare(request_limit: usize, reply_limit: usize) -> Result<Self, Refusal> {
+    pub(super) fn fixed_backing_bytes(request_limit: usize, reply_limit: usize) -> Result<usize, Refusal> {
+        let request_bytes = Self::request_storage_bytes(request_limit, reply_limit)?;
+        request_bytes.checked_add(reply_limit).ok_or(Refusal::Capacity)
+    }
+
+    fn request_storage_bytes(request_limit: usize, reply_limit: usize) -> Result<usize, Refusal> {
         if request_limit == 0
             || reply_limit == 0
             || request_limit > ABSOLUTE_PAYLOAD_LIMIT
@@ -39,10 +44,15 @@ impl TensorExchange {
         {
             return Err(Refusal::Capacity);
         }
+        Ok(HEADER_BYTES + request_limit)
+    }
+
+    pub fn prepare(request_limit: usize, reply_limit: usize) -> Result<Self, Refusal> {
+        let request_bytes = Self::request_storage_bytes(request_limit, reply_limit)?;
         Ok(Self {
             phase: Phase::Idle,
             sequence: 0,
-            request: vec![0; HEADER_BYTES + request_limit].into_boxed_slice(),
+            request: vec![0; request_bytes].into_boxed_slice(),
             request_size: 0,
             reply: vec![0; reply_limit].into_boxed_slice(),
             reply_size: 0,

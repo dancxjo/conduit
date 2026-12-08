@@ -57,6 +57,14 @@ fn reviewed_ryan_workers_handoff_contiguous_pcm() {
             resume_frame,
         )
         .unwrap();
+        let backing = session.ledger().unwrap();
+        println!(
+            "Ryan native backing private={} image_mappings={} other_mappings={} host_pcm_exchange={}",
+            backing.private_bytes,
+            backing.image_mapping_bytes,
+            backing.other_mapping_bytes,
+            PreparedNativeSpeech::pcm_exchange_backing_bytes().unwrap(),
+        );
         let start_frame = frames;
         let count = frontend.encode(text, &mut tokens).unwrap();
         session.begin(&tokens[..count]).unwrap();

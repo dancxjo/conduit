@@ -52,12 +52,30 @@ impl NativeSpeechPcm {
         Self::with_pcm(request_bytes, waveform_bytes, pcm)
     }
 
+    /// Exact heap backing of one waveform plus request and reply slabs.
+    pub(super) fn stream_backing_bytes(
+        request_bytes: usize,
+        waveform_bytes: u32,
+    ) -> Result<usize, Refusal> {
+        let waveform_bytes = waveform_bytes as usize;
+        TensorExchange::fixed_backing_bytes(request_bytes, Self::reply_bytes(waveform_bytes)?)?
+            .checked_add(waveform_bytes)
+            .ok_or(Refusal::Capacity)
+    }
+
+    fn reply_bytes(waveform_bytes: usize) -> Result<usize, Refusal> {
+        waveform_bytes
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(4))
+            .ok_or(Refusal::Capacity)
+    }
+
     fn with_pcm(
         request_bytes: usize,
         pcm_bytes: u32,
         pcm: PreparedWaveformPcm,
     ) -> Result<Self, Refusal> {
-        let exchange = TensorExchange::prepare(request_bytes, 4 + pcm_bytes as usize * 2)?;
+        let exchange = TensorExchange::prepare(request_bytes, Self::reply_bytes(pcm_bytes as usize)?)?;
         Ok(Self {
             exchange,
             pcm,
