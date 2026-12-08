@@ -129,6 +129,22 @@ impl ReplySpeechCommitter {
         })
     }
 
+    /// Commit one complete text value from a checked reply Flow.
+    pub fn accept_complete_text(
+        &mut self,
+        text: &str,
+    ) -> Result<Vec<CommittedReplySpeech>, ReplySpeechRefusal> {
+        if self.next_chunk != 0 || text.len() > crate::MAXIMUM_PENDING_SPEECH_BYTES {
+            return Err(ReplySpeechRefusal::Sequence);
+        }
+        let reply = self.reply;
+        let chunk = conduit_ai::GeneratedTextChunk::new(0, text.into())
+            .map_err(|_| ReplySpeechRefusal::Encoding)?;
+        let mut events = self.accept(GeneratedReplyEvent::Delta { reply, chunk })?;
+        events.extend(self.accept(GeneratedReplyEvent::Completed { reply })?);
+        Ok(events)
+    }
+
     pub fn accept(
         &mut self,
         event: GeneratedReplyEvent,

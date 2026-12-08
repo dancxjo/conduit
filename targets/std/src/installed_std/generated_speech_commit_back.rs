@@ -163,9 +163,12 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 
 impl GeneratedSpeechCommitBack {}
 
+mod reply_events;
+
 pub(super) struct GeneratedSpeechCommitHost {
     committer: conduit_tongues::StreamingSpeechCommitter,
     complete_replies: bool,
+    reply_events: Option<reply_events::ReplyEventsHost>,
     queued: VecDeque<conduit_tongues::SpeakableSegment>,
     output: Vec<u8>,
 }
@@ -176,6 +179,7 @@ impl GeneratedSpeechCommitHost {
             committer: conduit_tongues::StreamingSpeechCommitter::new(identity)
                 .map_err(|error| format!("prepare speech committer: {error:?}"))?,
             complete_replies,
+            reply_events: None,
             queued: VecDeque::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS),
             output: Vec::with_capacity(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize),
         })
@@ -186,6 +190,9 @@ impl GeneratedSpeechCommitHost {
         contract: &str,
         input: &[u8],
     ) -> Result<Option<&[u8]>, String> {
+        if let Some(events) = &mut self.reply_events {
+            return events.execute(contract, input);
+        }
         match contract {
             conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
                 let delta = std::str::from_utf8(input)
@@ -225,6 +232,9 @@ impl GeneratedSpeechCommitHost {
 
     pub(super) fn cancel(&mut self) {
         self.committer.cancel();
+        if let Some(events) = &mut self.reply_events {
+            events.cancel();
+        }
         self.queued.clear();
         self.output.clear();
     }
@@ -245,11 +255,16 @@ pub(super) fn prepare_hosts(
         .iter()
         .map(|placement| {
             if selected(placement) {
-                GeneratedSpeechCommitHost::new(
-                    placement.gear_id.as_str(),
-                    placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
-                )
-                .map(Some)
+                let identity = placement.gear_id.as_str();
+                let kind = placement.kind_id.as_str();
+                let mut host = GeneratedSpeechCommitHost::new(
+                    identity,
+                    kind == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
+                )?;
+                if kind == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+                    host.reply_events = Some(reply_events::ReplyEventsHost::prepare(identity)?);
+                }
+                Ok(Some(host))
             } else {
                 Ok(None)
             }
@@ -269,10 +284,14 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
-        conduit_std_offers::generated_reply_commit_offer()
-    } else {
-        conduit_std_offers::generated_speech_commit_offer()
+    let offer = match placement.kind_id.as_str() {
+        conduit_tongues::SPEECH_REPLY_COMMIT_KIND => {
+            conduit_std_offers::generated_reply_commit_offer()
+        }
+        conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND => {
+            conduit_std_offers::generated_reply_events_commit_offer()
+        }
+        _ => conduit_std_offers::generated_speech_commit_offer(),
     };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
