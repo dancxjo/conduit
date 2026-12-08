@@ -3,6 +3,9 @@ use super::*;
 use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
 use conduit_std_host::AdmittedRemoteFragment;
 
+#[path = "parallel_plot_fixture.rs"]
+mod parallel_plot_fixture;
+
 pub(super) fn execute(
     host: &mut StdHost,
     authoring: &conduit_plot::ExpandedAuthoringPlot,
@@ -268,6 +271,8 @@ pub(super) fn execute_whisper_clips(
         RemoteIngressOutcome::Full { sequence: 2 }
     );
     println!("Clip 1 admitted while clip 0 recognition was pending; clip 2 refused at the one-item boundary");
+    parallel_plot_fixture::run(host, play.identity().active_play_id.as_str());
+    assert!(episodes.is_empty());
 
     let mut prior_frames = 0;
     for (sequence, expected_sign) in [

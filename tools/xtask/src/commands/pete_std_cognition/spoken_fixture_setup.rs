@@ -25,7 +25,12 @@ pub(super) fn exercise(execute: bool, recognize: bool) {
     let seed =
         conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
             .unwrap();
-    let plot = if recognize { checked_whisper_reply_fixture(&seed) } else { checked_spoken_plot(&seed, execute) }.unwrap();
+    let plot = if recognize {
+        checked_whisper_reply_fixture(&seed)
+    } else {
+        checked_spoken_plot(&seed, execute)
+    }
+    .unwrap();
     let model = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:latest").unwrap();
     assert_eq!(
         model.model_content_identity,
@@ -39,22 +44,32 @@ pub(super) fn exercise(execute: bool, recognize: bool) {
         boot_id: "boot/pete-spoken-plan-fixture".into(),
         offer_generation: conduit_core::OfferGeneration(1),
     };
-    let frame = if recognize { whisper_reply_fixture::frame_back() } else { HostedFrameBack::new(
-        conduit_pete::pete_cognition_inputs_offer(),
-        conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32,
-        conduit_chat::MAXIMUM_EPISODE_EXPERIENCE_BYTES as u32,
-        conduit_pete::prepare_pete_experience_input_bytes,
-    )
-    .unwrap() };
+    let frame = if recognize {
+        whisper_reply_fixture::frame_back()
+    } else {
+        HostedFrameBack::new(
+            conduit_pete::pete_cognition_inputs_offer(),
+            conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32,
+            conduit_chat::MAXIMUM_EPISODE_EXPERIENCE_BYTES as u32,
+            conduit_pete::prepare_pete_experience_input_bytes,
+        )
+        .unwrap()
+    };
     let mut host = StdHost::new_with_local_model_frame_and_episode_history(
         config,
-        StdHostComposition::minimal(),
+        if recognize {
+            StdHostComposition::minimal().with_text()
+        } else {
+            StdHostComposition::minimal()
+        },
         Box::new(model),
         frame,
         &seed,
     )
     .unwrap();
-    if recognize { whisper_reply_fixture::attach_recognizer(&mut host); }
+    if recognize {
+        whisper_reply_fixture::attach_recognizer(&mut host);
+    }
     let speaker = HostedPlaybackSelection::from_observation(
         AlsaPlaybackObservation {
             card_index: 0,
