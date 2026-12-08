@@ -10,7 +10,7 @@ use conduit_wire::SessionMessage;
 
 #[path = "split_speech_wire.rs"]
 mod wire;
-use conduit_std_host::AdmittedRemoteFragment;
+use conduit_std_host::{AdmittedRemoteFragment, InstalledRemoteFragment};
 use std::time::{Duration, Instant};
 
 pub(super) fn run(
@@ -150,7 +150,7 @@ pub(super) fn run(
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
     println!(
-        "Split Plan {} source Play {} speaker Play {} delivered {returned} PCM blocks over loopback TCP and {} playback frames",
+        "Split Plan {} source Play {} speaker Play {} acknowledged consumption of {returned} PCM blocks over loopback TCP and {} playback frames",
         plan.plan_id.as_str(),
         source.identity().active_play_id.as_str(),
         sink.identity().active_play_id.as_str(),
@@ -160,7 +160,7 @@ pub(super) fn run(
     speaker.release_remote_fragment(sink).unwrap();
 }
 
-fn step_speaker(play: &mut AdmittedRemoteFragment) -> SchedulerStatus {
+fn step_speaker(play: &mut InstalledRemoteFragment) -> SchedulerStatus {
     for _ in 0..64 {
         if let Some(request) = play.next_host_request() {
             assert!(
@@ -206,6 +206,13 @@ fn return_audio(
                 accepted
             );
             source.accept_egress(&value).unwrap();
+            assert!(
+                sink.observe_fixture_ingress_delivery(ingress, sequence, |play| {
+                    step_speaker(play);
+                })
+                .unwrap(),
+                "speaker must consume this PCM block before delivery acknowledgement"
+            );
             let delivered = SessionMessage::Delivered { sequence };
             assert_eq!(
                 wire.reverse(sink, ingress, source, egress, Some(delivered)),

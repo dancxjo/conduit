@@ -102,3 +102,22 @@ impl InstalledRemoteFragment {
         Ok(false)
     }
 }
+
+#[cfg(feature = "playback-fixture")]
+impl InstalledRemoteFragment {
+    /// Observe the same consumption evidence used by the retained Cord driver
+    /// while the caller advances the fixture sink.
+    pub fn observe_fixture_ingress_delivery(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+        advance: impl FnOnce(&mut Self),
+    ) -> Result<bool, MemberCordRefusal> {
+        let evidence = self.retain_ingress_delivery_evidence(endpoint, sequence)?;
+        if self.ingress_delivery_observed(&evidence)? {
+            return Err(MemberCordRefusal::DeliveryEvidence);
+        }
+        advance(self);
+        self.ingress_delivery_observed(&evidence)
+    }
+}
