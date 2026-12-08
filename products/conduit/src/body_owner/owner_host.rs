@@ -28,11 +28,12 @@ impl OwnerHost {
             .unwrap_or(&self.advertised)
     }
 
-    pub(super) fn native_source_planning_grants(&self) -> &[conduit_core::AuthorityGrant] {
+    pub(super) fn native_source_planning_grants(
+        &self,
+    ) -> impl Iterator<Item = &conduit_core::AuthorityGrant> {
         self.current
-            .as_ref()
-            .and_then(StdHost::native_source_planning_grant)
-            .map_or(&[], core::slice::from_ref)
+            .iter()
+            .flat_map(StdHost::native_source_planning_grants)
     }
 
     pub(crate) fn take_for_play(&mut self) -> Result<StdHost, String> {

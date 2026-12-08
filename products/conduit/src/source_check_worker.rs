@@ -2,16 +2,10 @@
 /// Actual product catalogue construction. Revision labels describe this selected
 /// artifact's context; they are never a catalogue lookup or an execution grant.
 pub fn standard_context() -> Result<conduit_plot::SourceCheckContext, String> {
-    use conduit_plot::{CanonicalBackCatalog, CheckContextRevision, SourceCheckContext};
+    use conduit_plot::{CanonicalBackCatalog, SourceCheckContext};
     let (startup, profiles) = crate::plot_source::standard_catalogs()?;
     SourceCheckContext::new(
-        CheckContextRevision {
-            grammar_edition: "conduitese-v1".into(),
-            catalog: "conduit/product-standard@1".into(),
-            kinds_fores: "conduit/product-standard@1".into(),
-            types_laws: "conduit/product-standard@1".into(),
-            backs: "empty@1".into(),
-        },
+        context_revision(),
         startup,
         profiles,
         CanonicalBackCatalog::new(),
@@ -73,3 +67,24 @@ pub fn from_configuration(
     .and_then(|worker| worker.with_reply_bound(selected.reply_bytes as usize))
     .map_err(|error| format!("selected Source compiler: {error:?}"))
 }
+
+fn context_revision() -> conduit_plot::CheckContextRevision {
+    conduit_plot::CheckContextRevision {
+        grammar_edition: "conduitese-v1".into(),
+        catalog: "conduit/product-standard@1".into(),
+        kinds_fores: "conduit/product-standard@1".into(),
+        types_laws: "conduit/product-standard@1".into(),
+        backs: "empty@1".into(),
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod definition;
+#[cfg(target_os = "linux")]
+mod installation;
+#[cfg(target_os = "linux")]
+mod scope;
+#[cfg(target_os = "linux")]
+pub use installation::prepare_provider;
+#[cfg(target_os = "linux")]
+pub use scope::{prepare_policy_rebind, SelectedSourceCheckScope, SourceCheckPolicyRebind};

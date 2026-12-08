@@ -1,0 +1,90 @@
+//! Privately initialize the checked replacement before changing owner State.
+use super::*;
+use conduit_core::OfferGeneration;
+use conduit_std_host::StdHostConfig;
+
+pub(super) fn migrate(
+    directory: &Path,
+    expected_body: &str,
+    expected_workload_revision: u64,
+    prepare_only: bool,
+) -> Result<(), String> {
+    let root = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let _host = owner_lock::acquire(&root)?;
+    let _body = owner_lock::body(&root)?;
+    owner::recover_retained_state(&root)?;
+    owner::verify_ambient_preparation_basis(
+        &root,
+        expected_body,
+        expected_workload_revision,
+        !prepare_only,
+    )?;
+    let installation = read_installation(&root.join("installation.json"))?;
+    if installation
+        .body_state
+        .as_ref()
+        .is_none_or(|binding| binding.body_id != expected_body)
+        || installation.joined_body_state.is_some()
+        || installation.selected_model.is_some()
+        || installation.selected_speech.is_some()
+        || installation.selected_todo_checkpoint.is_some()
+    {
+        return Err(
+            "Ambient migration requires the exact retained owner and checked IMAGE equipment"
+                .into(),
+        );
+    }
+    let selected = installation
+        .selected_host_configuration
+        .as_ref()
+        .ok_or("Ambient migration requires installed replacement construction")?;
+    if selected.requires_scanout()? || selected.has_residence_source() {
+        return Err("Ambient migration requires the headless owner IMAGE".into());
+    }
+    let config = StdHostConfig {
+        host_id: installation.host_id.as_str().into(),
+        boot_id: fresh_identity("boot/ambient-workset-migration", &installation.host_id)
+            .as_str()
+            .into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let initialized = selected.initialize_image(
+        config,
+        Some((&root, &installation)),
+        #[cfg(feature = "native-display")]
+        None,
+        #[cfg(feature = "native-display")]
+        None,
+    )?;
+    if prepare_only {
+        let advertisement = initialized.advertisement();
+        let image = initialized
+            .image_identity()
+            .ok_or("private Ambient owner has no current IMAGE")?;
+        use serde_json::json;
+        println!(
+            "{}",
+            json!({
+                "body_id": expected_body,
+                "boot_id": advertisement.boot_id,
+                "image_id": image.image_id,
+                "bases": advertisement.bases,
+                "implementations": advertisement.capabilities.iter().map(|offer| &offer.implementation.implementation_id).collect::<Vec<_>>(),
+            })
+        );
+        return Ok(());
+    }
+    let result = owner::migrate_stopped_ambient_workset(
+        &root,
+        initialized,
+        expected_body,
+        expected_workload_revision,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string(&result).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}

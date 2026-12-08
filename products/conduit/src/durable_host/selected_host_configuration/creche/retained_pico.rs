@@ -34,15 +34,20 @@ pub(super) fn verify(
     source: HostConfiguration,
     image: &HostImage,
 ) -> Result<CheckedHostConfiguration, String> {
-    let packages = MakePackageSet::compose(&[&catalogue::HistoricalRp2040Catalogue])
-        .map_err(|error| format!("retained Crèche catalogue: {error:?}"))?;
-    let catalog = MakeCatalog::canonical().with_packages(&packages);
+    let (catalog, packages) = replay_catalogues()?;
     let checked = conduit_host_make::check_host_configuration(source, &catalog, &packages)
         .map_err(|error| format!("retained Crèche destination configuration: {error:?}"))?;
     hardware_initialization::CheckedBoschHt16k33Construction::from_configuration(&checked)?;
     hardware_initialization::check_retained_wifi_construction(&checked)?;
     conduit_host_make::verify_configuration_image(&checked, image, &catalog)?;
     Ok(checked)
+}
+
+pub(super) fn replay_catalogues() -> Result<(MakeCatalog, MakePackageSet), String> {
+    let packages = MakePackageSet::compose(&[&catalogue::HistoricalRp2040Catalogue])
+        .map_err(|error| format!("retained Crèche catalogue: {error:?}"))?;
+    let catalog = MakeCatalog::canonical().with_packages(&packages);
+    Ok((catalog, packages))
 }
 
 #[cfg(test)]

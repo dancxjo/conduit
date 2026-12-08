@@ -21,7 +21,8 @@ impl InitializedNativeSource {
             && gear.artifact_id == offer.implementation.artifact_id
     }
     pub(crate) fn has_image_backing(&self) -> bool {
-        self._image_memory.is_some() && self.backing.is_some()
+        self._image_memory.is_some()
+            && (matches!(self.provider, NativeProvider::Immediate(_)) || self.backing.is_some())
     }
 
     pub(crate) fn body_preparation_backing_bound(

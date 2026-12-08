@@ -35,13 +35,16 @@ pub(super) fn initialize(
     checked: &CheckedHostConfiguration,
     playback: Option<&conduit_std_host::hosted_audio::HostedPlaybackSelection>,
     cache: Option<RetainedSourceCache>,
+    compiler: Option<conduit_std_host::ImageImmediateSource<'_>>,
+    cpu: Option<conduit_std_host::SelectedCpuWorkspace>,
+    creche: Option<conduit_std_host::ImageCrecheSlot<'_>>,
 ) -> Result<StdHost, String> {
     let (grant, prepare_deck) = prepare_provider(&config, checked, cache)?;
     // The locally selected checked configuration explicitly admits the exact
     // worker endpoint and photo source. The Host reserves their bounded backing
     // before invoking the cooperative worker factory.
     unsafe {
-        StdHost::from_selected_ambient_home_and_playback_image(
+        StdHost::from_selected_ambient_owner_image(
             config,
             image,
             &conduit_workspace_make::catalog(),
@@ -49,6 +52,9 @@ pub(super) fn initialize(
             playback,
             grant,
             prepare_deck,
+            compiler,
+            cpu,
+            creche,
         )
     }
 }

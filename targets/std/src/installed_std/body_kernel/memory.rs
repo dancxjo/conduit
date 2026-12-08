@@ -180,7 +180,7 @@ impl BodyKernel<'_> {
                 .tick_backing_bytes()
                 .ok_or("IMAGE memory receipt does not support this Fore/input/live contract")?,
         )?;
-        if let Some(source) = &self.native_source {
+        for source in self.native_source.iter().flatten() {
             add(
                 &mut bytes,
                 source

@@ -164,14 +164,36 @@ impl SourceCheckNativeSchema {
         if maximum_bytes == 0 || maximum_bytes > conduit_core::MAXIMUM_STRUCTURED_CANONICAL_BYTES {
             return Err(SourceCheckNativeRefusal::Bytes);
         }
-        let native = self
-            .document
+        let native = self.native_type(name)?;
+        let bytes = value(&native.value_type)?.canonical_bytes()?;
+        self.admit_bytes(native, &bytes, maximum_bytes)?;
+        Ok(bytes)
+    }
+
+    /// Recheck a bounded worker reply against this exact Native Type and laws
+    /// before any parent-side immutable result can be installed.
+    pub fn admit_reply(&self, bytes: &[u8], maximum_bytes: usize) -> Result<()> {
+        self.admit_bytes(self.native_type("SourceCheckReply")?, bytes, maximum_bytes)
+    }
+
+    fn native_type(&self, name: &str) -> Result<&crate::CheckedNativeType> {
+        self.document
             .native_types
             .iter()
-            .find(|n| n.name == name)
-            .ok_or(SourceCheckNativeRefusal::Schema)?;
-        let bytes = value(&native.value_type)?.canonical_bytes()?;
-        if bytes.len() > maximum_bytes {
+            .find(|native| native.name == name)
+            .ok_or(SourceCheckNativeRefusal::Schema)
+    }
+
+    fn admit_bytes(
+        &self,
+        native: &crate::CheckedNativeType,
+        bytes: &[u8],
+        maximum_bytes: usize,
+    ) -> Result<()> {
+        if maximum_bytes == 0
+            || maximum_bytes > conduit_core::MAXIMUM_STRUCTURED_CANONICAL_BYTES
+            || bytes.len() > maximum_bytes
+        {
             return Err(SourceCheckNativeRefusal::Bytes);
         }
         let mut admission = PreparedNativeAdmission::new(
@@ -186,14 +208,14 @@ impl SourceCheckNativeSchema {
         )
         .map_err(SourceCheckNativeRefusal::Admission)?;
         admission
-            .begin(&bytes)
+            .begin(bytes)
             .map_err(SourceCheckNativeRefusal::Admission)?;
         while admission
             .step()
             .map_err(SourceCheckNativeRefusal::Admission)?
             != PreparedNativeProgress::Admitted
         {}
-        Ok(bytes)
+        Ok(())
     }
 }
 fn leaf(ty: &Type, bytes: &[u8]) -> Result<Value> {

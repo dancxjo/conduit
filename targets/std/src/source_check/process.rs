@@ -119,4 +119,5 @@ fn analyze(
 
 mod executable;
 mod parent;
+mod prepared;
 pub use parent::{SourceCheckProcessFailure, SourceCheckProcessOutput, SourceCheckProcessWorker};

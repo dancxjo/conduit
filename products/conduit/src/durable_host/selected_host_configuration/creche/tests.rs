@@ -94,7 +94,14 @@ fn pinned_uf2_preflight_retains_only_verified_inputs() {
     ] {
         fs::write(root.0.join(name), bytes).unwrap();
     }
-    let prepared = prepare(&init).unwrap();
+    let slot = image_slot(&init).unwrap();
+    assert_eq!(slot.pool.as_str(), "creche/slot");
+    assert!(slot.preparation_bytes > slot.retained_bytes);
+    let prepared = (slot.prepare)()
+        .unwrap()
+        .downcast::<std::sync::Arc<PreparedCreche>>()
+        .ok()
+        .unwrap();
     assert_eq!(prepared.slot_identity, "creche/slot");
     assert_eq!(prepared.release.image_content_digest(), aggregate);
     assert_eq!(
@@ -108,12 +115,14 @@ fn pinned_uf2_preflight_retains_only_verified_inputs() {
     assert_eq!(prepared.limits.maximum_polls, 60000);
     assert!(prepared.package_directory.metadata().unwrap().is_dir());
 
+    super::encounter::verify_package_production(&prepared);
+    assert_eq!((&prepared.payload).stream_position().unwrap(), 0);
+
     // Replacement of the path cannot replace existing prepared custody.
     fs::rename(root.0.join("firmware.uf2"), root.0.join("earlier.uf2")).unwrap();
     fs::write(root.0.join("firmware.uf2"), b"tampered").unwrap();
     let mut bytes = Vec::new();
-    prepared
-        .payload
+    (&prepared.payload)
         .take(PAYLOAD.len() as u64 + 1)
         .read_to_end(&mut bytes)
         .unwrap();

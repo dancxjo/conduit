@@ -26,9 +26,13 @@ pub enum SourceCheckProcessFailure {
 /// Descriptive canonical output only. This is not a Native admission witness,
 /// compiler owner, Source grant or resource-retirement capability.
 pub struct SourceCheckProcessOutput {
+    request: SourceCheckRequest,
     bytes: Vec<u8>,
 }
 impl SourceCheckProcessOutput {
+    pub(super) fn request(&self) -> &SourceCheckRequest {
+        &self.request
+    }
     pub fn canonical_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -170,6 +174,7 @@ impl SourceCheckProcessWorker {
         conduit_core::validate_canonical_structured_value(&report.stdout.retained)
             .map_err(|_| SourceCheckProcessFailure::MalformedOutput)?;
         Ok(SourceCheckProcessOutput {
+            request: input.request.clone(),
             bytes: report.stdout.retained,
         })
     }

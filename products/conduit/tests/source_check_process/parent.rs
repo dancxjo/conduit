@@ -116,3 +116,51 @@ fn a_drifted_compiler_digest_prevents_child_launch() {
     ));
     assert_eq!(children(), before);
 }
+
+#[test]
+fn actual_child_specializes_exact_immutable_provider() {
+    use conduit_std_host::{
+        source_check::{PreparedSourceChecker, SourceCheckPreparationBounds},
+        ImmediateNativeSource,
+    };
+
+    let (input, mut owner) = input(include_str!("../../../../plots/hello/main.conduit"));
+    let schema = SourceCheckNativeSchema::prepare().unwrap();
+    let bounds = SourceCheckPreparationBounds {
+        request_bytes: 16384,
+        report_bytes: 65536,
+        retained_bytes: 1024 * 1024,
+    };
+    let control = RunControl::default();
+    let output = worker(Duration::from_secs(20), 16 * 1024)
+        .prepare(&input, &control)
+        .unwrap();
+    let prepared =
+        PreparedSourceChecker::from_process_outputs(&schema, &[output], bounds, &control).unwrap();
+    let mut provider = prepared.into_provider();
+    let expected = schema
+        .encode_reply(
+            SourceCheckReply::Checked(&owner.project(&input.request).unwrap()),
+            bounds.report_bytes as usize,
+        )
+        .unwrap();
+    let request = schema
+        .encode_request(&input.request, bounds.request_bytes as usize)
+        .unwrap();
+    let mut bytes = vec![0; bounds.report_bytes as usize];
+    let used = provider.read(&request, &mut bytes).unwrap();
+    assert_eq!(&bytes[..used], expected);
+
+    let other_request = SourceCheckRequest {
+        entry: "other".into(),
+        ..input.request
+    };
+    let request = schema
+        .encode_request(&other_request, bounds.request_bytes as usize)
+        .unwrap();
+    let expected = schema
+        .encode_reply(SourceCheckReply::NotPrepared, bounds.report_bytes as usize)
+        .unwrap();
+    let used = provider.read(&request, &mut bytes).unwrap();
+    assert_eq!(&bytes[..used], expected);
+}
