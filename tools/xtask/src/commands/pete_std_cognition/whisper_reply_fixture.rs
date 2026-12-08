@@ -11,13 +11,6 @@ pub(super) fn install(
     conduit_tongues::install_speech_recognition_catalog(startup, profile)?;
     startup.insert_value_kind_alias("PcmClip", kind_id(conduit_audio::AUDIO_PCM_CLIP_INFO_ID))?;
     startup.insert(KindSignature {
-        kind: conduit_tongues::SPEECH_ENDPOINT_KIND.into(),
-        startup_parameters: Vec::new(),
-    })?;
-    profile
-        .insert_kind(conduit_tongues::speech_endpoint_contract())
-        .map_err(|error| error.to_string())?;
-    startup.insert(KindSignature {
         kind: SITUATE_CLIP_KIND.into(),
         startup_parameters: Vec::new(),
     })?;
