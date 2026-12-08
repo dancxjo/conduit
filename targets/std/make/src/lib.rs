@@ -100,6 +100,8 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::speech_endpoint_offer(),
             conduit_std_offers::model_result_flow_to_text_std_offer(),
             conduit_std_offers::body_chat_prompt_std_offer(),
+            conduit_std_offers::audio_convert_pcm_flow_offer(),
+            conduit_std_offers::audio_continuous_play_alsa_offer(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
             conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),
@@ -177,6 +179,9 @@ fn package_catalog() -> PackageCatalogContribution {
             if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
                 prerequisites.push(PrerequisiteNode::Base("speech/recognizer".into()));
             }
+            if implementation == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION {
+                prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
+            }
             prerequisites.sort();
             prerequisites.dedup();
             let mut targets = if matches!(
@@ -200,6 +205,9 @@ fn package_catalog() -> PackageCatalogContribution {
             } else {
                 vec!["std/*/*".into()]
             };
+            if implementation == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION {
+                targets = playback_initialization::offer().target_patterns;
+            }
             if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
                 targets = recognition_initialization::offer().target_patterns;
             }

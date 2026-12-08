@@ -114,6 +114,7 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION
@@ -124,7 +125,12 @@ impl StdHost {
                     .iter()
                     .any(|offer| offer.implementation.implementation_id.as_str() == id)
             }) || initial.supports_native_implementation(id)
-                || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
+                || (has_playback
+                    && matches!(
+                        id,
+                        conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+                    ))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()
@@ -336,6 +342,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::body_chat_prompt_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::audio_convert_pcm_flow_offer());
         }
         initial.project_native(
             &config,

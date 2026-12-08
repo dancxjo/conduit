@@ -81,7 +81,8 @@ mod tests {
             "llm/generate-flow",
             "speech/commit-generated-replies",
             "speech/synthesize-stream",
-            "audio/play",
+            "audio/convert-pcm-flow",
+            "audio/continuous-play",
         ] {
             assert!(
                 checked
