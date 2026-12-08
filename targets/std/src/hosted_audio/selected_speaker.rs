@@ -4,7 +4,7 @@ use crate::hosted_process::{PreparedProcess, ProcessRequest, ProcessTerminal};
 use std::{ffi::OsString, path::Path, time::Duration};
 
 pub(super) struct PreparedSpeakerCheck {
-    metadata: Option<PreparedProcess>,
+    metadata: PreparedProcess,
     identity: SelectedIdentity,
 }
 
@@ -31,17 +31,13 @@ impl PreparedSpeakerCheck {
         )
         .map_err(|_| "selected speaker metadata process preparation refused")?;
         Ok(Self {
-            metadata: Some(metadata),
+            metadata,
             identity: SelectedIdentity::prepare(selection.observation.card_index)?,
         })
     }
 
     pub(super) fn retained_backing_bytes(&self) -> usize {
-        self.identity.retained_backing_bytes()
-            + self
-                .metadata
-                .as_ref()
-                .map_or(0, PreparedProcess::reserved_backing_bytes)
+        self.identity.retained_backing_bytes() + self.metadata.reserved_backing_bytes()
     }
 
     pub(super) fn verify(
@@ -52,22 +48,23 @@ impl PreparedSpeakerCheck {
         selection
             .verify_executable_identity()
             .map_err(|_| SpeakerCheckFailure::ExecutableChanged)?;
-        let metadata = self.metadata.take().ok_or(SpeakerCheckFailure::Stale)?;
-        let report = metadata
-            .run(&[], cancelled)
+        let (terminal, bounded) = self
+            .metadata
+            .capture(&[], cancelled)
             .map_err(|_| SpeakerCheckFailure::Stale)?;
-        if matches!(report.terminal, ProcessTerminal::Cancelled) {
+        if matches!(terminal, ProcessTerminal::Cancelled) {
             return Err(SpeakerCheckFailure::Cancelled);
         }
-        if !matches!(report.terminal, ProcessTerminal::Exited(status) if status.success())
-            || report.stdout.observed_bytes > 64 * 1024
-            || report.stderr.observed_bytes > 4096
+        if bounded
+            || !matches!(terminal, ProcessTerminal::Exited(status) if status.success())
+            || self.metadata.stdout().observed_bytes > 64 * 1024
+            || self.metadata.stderr().observed_bytes > 4096
         {
             return Err(SpeakerCheckFailure::Stale);
         }
-        let listing =
-            std::str::from_utf8(&report.stdout.retained).map_err(|_| SpeakerCheckFailure::Stale)?;
-        if !self.matches_listing(selection, listing)? {
+        let listing = std::str::from_utf8(&self.metadata.stdout().retained)
+            .map_err(|_| SpeakerCheckFailure::Stale)?;
+        if !Self::matches_listing(&mut self.identity, selection, listing)? {
             return Err(SpeakerCheckFailure::Stale);
         }
         selection
@@ -76,7 +73,7 @@ impl PreparedSpeakerCheck {
     }
 
     fn matches_listing(
-        &mut self,
+        identity: &mut SelectedIdentity,
         selection: &HostedPlaybackSelection,
         listing: &str,
     ) -> Result<bool, SpeakerCheckFailure> {
@@ -89,7 +86,7 @@ impl PreparedSpeakerCheck {
                 && row.card_name == expected.card_name
                 && row.device == expected.device
                 && row.device_name == expected.device_name
-                && self.identity.matches(&expected.base_identity)
+                && identity.matches(&expected.base_identity)
             {
                 matches += 1;
             }
@@ -100,7 +97,7 @@ impl PreparedSpeakerCheck {
 
 pub(super) struct PreparedAplayStart {
     pub(super) speaker: PreparedSpeakerCheck,
-    pub(super) command: Option<PreparedProcess>,
+    pub(super) command: PreparedProcess,
 }
 
 impl PreparedAplayStart {
@@ -123,10 +120,7 @@ impl PreparedAplayStart {
             usize::from(super::PERIOD_FRAMES) * 4,
         )
         .map_err(|_| "selected speaker streaming process preparation refused")?;
-        Ok(Self {
-            speaker,
-            command: Some(command),
-        })
+        Ok(Self { speaker, command })
     }
 }
 
@@ -154,9 +148,18 @@ mod tests {
         let duplicate = format!("{ROW}\n{ROW}");
         let moved = ROW.replace("device 2", "device 3");
         let probe = crate::allocation_probe::begin();
-        assert!(check.matches_listing(&selection, ROW).ok() == Some(true));
-        assert!(check.matches_listing(&selection, &duplicate).ok() == Some(false));
-        assert!(check.matches_listing(&selection, &moved).ok() == Some(false));
+        assert!(
+            PreparedSpeakerCheck::matches_listing(&mut check.identity, &selection, ROW).ok()
+                == Some(true)
+        );
+        assert!(
+            PreparedSpeakerCheck::matches_listing(&mut check.identity, &selection, &duplicate).ok()
+                == Some(false)
+        );
+        assert!(
+            PreparedSpeakerCheck::matches_listing(&mut check.identity, &selection, &moved).ok()
+                == Some(false)
+        );
         assert_eq!(probe.finish(), 0);
     }
 }

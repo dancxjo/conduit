@@ -159,3 +159,31 @@ fn malformed_nul_refuses_before_command_allocation_or_a_prepared_child_exists() 
         );
     }
 }
+
+#[cfg(conduit_prepared_process_layout)]
+#[test]
+fn prepared_stdin_only_command_can_launch_again_after_a_drained_child() {
+    let request = ProcessRequest {
+        program: Path::new("/usr/bin/cat"),
+        arguments: &[],
+        environment: &[("LC_ALL".into(), "C".into())],
+        stdin: &[0],
+        maximum_stdout_bytes: 0,
+        maximum_stderr_bytes: 4096,
+        timeout: Duration::from_secs(2),
+        require_process_group: true,
+    };
+    let mut prepared = PreparedProcess::prepare_funded(&request, 1024).unwrap();
+    for _ in 0..2 {
+        let probe = crate::allocation_probe::begin();
+        let mut child = prepared.spawn_stdin_only().unwrap();
+        assert!(probe.finish_bytes() <= prepared.spawn_backing_bytes());
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"bounded reply")
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+}

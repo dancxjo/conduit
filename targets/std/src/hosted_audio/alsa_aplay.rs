@@ -101,6 +101,7 @@ impl PlaybackMetrics {
 pub struct AlsaAplaySession {
     selection: HostedPlaybackSelection,
     prepared_start: Option<Box<PreparedAplayStart>>,
+    retired: bool,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
@@ -117,6 +118,7 @@ impl AlsaAplaySession {
         Self {
             selection,
             prepared_start: None,
+            retired: false,
             child: None,
             stdin: None,
             stderr: None,
@@ -160,7 +162,9 @@ impl AlsaAplaySession {
     }
 
     pub fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
-        if self.prepared_start.is_some() && self.lifecycle == PlaybackLifecycle::Failed {
+        if self.prepared_start.is_some()
+            && (self.retired || self.lifecycle == PlaybackLifecycle::Failed)
+        {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
         let (header, payload) =
@@ -271,6 +275,7 @@ impl AlsaAplaySession {
     }
 
     pub fn stop(&mut self) -> Result<(), PlaybackFailure> {
+        self.retired = true;
         self.stdin.take();
         if let Some(child) = self.child.as_mut() {
             if self.prepared_start.is_some() {
@@ -308,8 +313,6 @@ impl AlsaAplaySession {
             }
             prepared
                 .command
-                .take()
-                .ok_or(PlaybackFailure::InvalidLifecycle)?
                 .spawn_stdin_only()
                 .map_err(|_| PlaybackFailure::OpenFailed)?
         } else {

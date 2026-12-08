@@ -24,7 +24,7 @@ fn checked_session_prepares_alsa_launch_without_opening_pcm() {
     assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
     assert!(session.child.is_none());
     assert!(session.stdin.is_none());
-    assert!(session.prepared_start.as_ref().unwrap().command.is_some());
+    assert!(session.prepared_start.is_some());
 }
 
 #[cfg(all(unix, conduit_prepared_process_layout))]

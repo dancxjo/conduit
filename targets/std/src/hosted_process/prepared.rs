@@ -117,7 +117,7 @@ impl PreparedProcess {
     }
     /// Start a prepared command whose caller owns incremental stdin writes.
     /// Stdout is unused for this shape. The caller owns retirement and stderr.
-    pub(crate) fn spawn_stdin_only(mut self) -> Result<std::process::Child, ProcessError> {
+    pub(crate) fn spawn_stdin_only(&mut self) -> Result<std::process::Child, ProcessError> {
         if self.input_is_empty || self.maximum_stdout_bytes != 0 {
             return Err(ProcessError::InvalidRequest(
                 "prepared stdin-only process shape differs",
@@ -141,6 +141,10 @@ impl PreparedProcess {
     #[cfg(test)]
     pub(crate) fn spawn_backing_bytes(&self) -> usize {
         self.spawn_backing_bytes
+    }
+
+    pub(crate) fn stderr(&self) -> &CapturedOutput {
+        &self.err
     }
 
     pub(crate) fn stdout(&self) -> &CapturedOutput {
