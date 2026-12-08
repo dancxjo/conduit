@@ -6,19 +6,27 @@ use conduit_language::LanguageRequest;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{sync_channel, Receiver, SyncSender, TryRecvError, TrySendError},
-        Arc,
+        Arc, Condvar, Mutex, TryLockError,
     },
     thread::{self, JoinHandle},
 };
 
-type LaunchResult = (Vec<u8>, Result<PendingRecognition, WhisperFailure>);
+enum Slot {
+    Idle(Vec<u8>),
+    Requested(Vec<u8>),
+    Launching,
+    Ready(Vec<u8>, Result<PendingRecognition, WhisperFailure>),
+    Stopped,
+}
+
+struct Mailbox {
+    slot: Mutex<Slot>,
+    changed: Condvar,
+    cancelled: AtomicBool,
+}
 
 pub(crate) struct WhisperWindowWorker {
-    input: Option<Vec<u8>>,
-    send: Option<SyncSender<Vec<u8>>>,
-    receive: Receiver<LaunchResult>,
-    cancelled: Arc<AtomicBool>,
+    mailbox: Arc<Mailbox>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -28,15 +36,16 @@ impl WhisperWindowWorker {
         language: LanguageRequest,
         capacity: usize,
     ) -> Result<Self, String> {
-        // Workspace ownership stays with the selected Host adapter. The
-        // fragment must retire its worker before releasing that reservation.
+        // The adapter owns its workspace until this worker has retired.
         let discovery = adapter.discovery.clone();
         let workspace = adapter.workspace.clone();
         let limits = adapter.limits;
-        let (send, requests) = sync_channel::<Vec<u8>>(1);
-        let (results, receive) = sync_channel(1);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancellation = Arc::clone(&cancelled);
+        let mailbox = Arc::new(Mailbox {
+            slot: Mutex::new(Slot::Idle(Vec::with_capacity(capacity))),
+            changed: Condvar::new(),
+            cancelled: AtomicBool::new(false),
+        });
+        let worker_mailbox = Arc::clone(&mailbox);
         let worker = thread::Builder::new()
             .name("conduit-whisper-window".into())
             .spawn(move || {
@@ -45,66 +54,98 @@ impl WhisperWindowWorker {
                     workspace: &workspace,
                     limits,
                 };
-                while let Ok(input) = requests.recv() {
-                    if cancellation.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let launched = configuration
-                        .begin_clip(&input, &language, || cancellation.load(Ordering::Acquire));
-                    if results.send((input, launched)).is_err() {
-                        break;
-                    }
-                }
+                worker_mailbox.serve(&configuration, &language);
             })
             .map_err(|error| format!("prepare Whisper launch worker: {error}"))?;
         Ok(Self {
-            input: Some(Vec::with_capacity(capacity)),
-            send: Some(send),
-            receive,
-            cancelled,
+            mailbox,
             worker: Some(worker),
         })
     }
 
     pub(crate) fn dispatch(&mut self, clip: &[u8]) -> Result<(), WhisperFailure> {
-        let input = self.input.as_mut().ok_or(WhisperFailure::ProviderLost)?;
-        let send = self.send.as_ref().ok_or(WhisperFailure::ProviderLost)?;
+        // The worker only waits or transfers ownership under this lock.
+        // It holds no lock during hashing, filesystem I/O or provider startup.
+        let mut slot = self
+            .mailbox
+            .slot
+            .lock()
+            .map_err(|_| WhisperFailure::ProviderLost)?;
+        let Slot::Idle(input) = &mut *slot else {
+            return Err(WhisperFailure::ProviderLost);
+        };
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            return Err(WhisperFailure::ProviderLost);
+        }
         if clip.len() > input.capacity() {
             return Err(WhisperFailure::AudioOverflow);
         }
         input.clear();
         input.extend_from_slice(clip);
-        let input = self.input.take().expect("present Whisper launch workspace");
-        match send.try_send(input) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Disconnected(input) | TrySendError::Full(input)) => {
-                self.input = Some(input);
-                Err(WhisperFailure::ProviderLost)
-            }
-        }
+        *slot = Slot::Requested(core::mem::take(input));
+        self.mailbox.changed.notify_one();
+        Ok(())
     }
 
     pub(crate) fn poll(&mut self) -> Result<Option<PendingRecognition>, WhisperFailure> {
-        match self.receive.try_recv() {
-            Ok((input, result)) => {
-                self.input = Some(input);
-                result.map(Some)
+        let mut slot = match self.mailbox.slot.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Poisoned(_)) => return Err(WhisperFailure::ProviderLost),
+        };
+        if matches!(&*slot, Slot::Ready(..)) {
+            let Slot::Ready(input, result) = core::mem::replace(&mut *slot, Slot::Stopped) else {
+                unreachable!("checked reply slot");
+            };
+            *slot = Slot::Idle(input);
+            return result.map(Some);
+        }
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            return Err(WhisperFailure::ProviderLost);
+        }
+        Ok(None)
+    }
+}
+
+impl Mailbox {
+    fn serve(&self, configuration: &LaunchConfiguration<'_>, language: &LanguageRequest) {
+        loop {
+            let mut slot = self.slot.lock().unwrap();
+            while !matches!(&*slot, Slot::Requested(_) | Slot::Stopped) {
+                slot = self.changed.wait(slot).unwrap();
             }
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(WhisperFailure::ProviderLost),
+            let Slot::Requested(input) = core::mem::replace(&mut *slot, Slot::Launching) else {
+                return;
+            };
+            drop(slot);
+            let result = configuration
+                .begin_clip(&input, language, || self.cancelled.load(Ordering::Acquire));
+            let mut slot = self.slot.lock().unwrap();
+            if matches!(&*slot, Slot::Stopped) {
+                return;
+            }
+            *slot = Slot::Ready(input, result);
         }
     }
 }
 
 impl Drop for WhisperWindowWorker {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-        self.send.take();
+        self.mailbox.cancelled.store(true, Ordering::Release);
+        let pending = {
+            let mut slot = self
+                .mailbox
+                .slot
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            core::mem::replace(&mut *slot, Slot::Stopped)
+        };
+        self.mailbox.changed.notify_one();
+        // An unread result can own a provider child and its private turn files.
+        drop(pending);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        // A completed launch may own a child that the fragment never polled.
-        // Dropping the receiving channel retires that child and its files.
     }
 }
 
@@ -129,14 +170,20 @@ mod tests {
             Err(WhisperFailure::AudioOverflow)
         ));
         for _ in 0..2 {
-            worker.dispatch(&clip).unwrap();
+            let probe = crate::allocation_probe::begin();
+            let dispatched = worker.dispatch(&clip);
+            assert_eq!(probe.finish_bytes(), 0);
+            dispatched.unwrap();
             assert!(matches!(
                 worker.dispatch(&clip),
                 Err(WhisperFailure::ProviderLost)
             ));
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut operation = loop {
-                if let Some(operation) = worker.poll().unwrap() {
+                let probe = crate::allocation_probe::begin();
+                let pending = worker.poll();
+                assert_eq!(probe.finish_bytes(), 0);
+                if let Some(operation) = pending.unwrap() {
                     break operation;
                 }
                 assert!(
