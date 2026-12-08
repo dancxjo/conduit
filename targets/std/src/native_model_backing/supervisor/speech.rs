@@ -68,6 +68,14 @@ impl PreparedNativeSpeech {
         self.worker.as_ref().map(|worker| &worker.ledger)
     }
 
+    pub(in crate::native_model_backing) fn begin_reply(
+        &mut self,
+        maximum_reply_bytes: u32,
+    ) -> Result<(), Refusal> {
+        self.worker.as_ref().ok_or(Refusal::ProviderLost)?;
+        self.pcm.begin_reply(maximum_reply_bytes)
+    }
+
     pub fn begin(&mut self, tokens: &[i64]) -> Result<(), Refusal> {
         let worker = self.worker.as_ref().ok_or(Refusal::ProviderLost)?;
         if self.next > worker.maximum {

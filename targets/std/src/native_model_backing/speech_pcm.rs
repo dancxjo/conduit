@@ -65,6 +65,15 @@ impl NativeSpeechPcm {
         })
     }
 
+    pub(super) fn begin_reply(&mut self, maximum_reply_bytes: u32) -> Result<(), Refusal> {
+        if !matches!(self.phase, Phase::Idle) {
+            return Err(Refusal::Protocol);
+        }
+        self.pcm
+            .begin_reply(maximum_reply_bytes)
+            .map_err(pcm_refusal)
+    }
+
     pub fn begin(&mut self, sequence: u32, payload: &[u8]) -> Result<(), Refusal> {
         if !matches!(self.phase, Phase::Idle) {
             return Err(Refusal::Protocol);

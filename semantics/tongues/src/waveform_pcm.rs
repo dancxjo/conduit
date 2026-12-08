@@ -104,6 +104,29 @@ impl PreparedWaveformPcm {
         })
     }
 
+    /// Admit a new reply budget at the exact acknowledged PCM endpoint.
+    /// The caller supplies this only at an explicit reply boundary.
+    pub fn begin_reply(&mut self, maximum_reply_bytes: u32) -> Result<(), WaveformPcmRefusal> {
+        if !self.is_idle() {
+            return Err(WaveformPcmRefusal::Lifecycle);
+        }
+        if maximum_reply_bytes == 0
+            || maximum_reply_bytes > MAXIMUM_STREAM_PCM_BYTES
+            || !maximum_reply_bytes.is_multiple_of(2)
+        {
+            return Err(WaveformPcmRefusal::InvalidProfile);
+        }
+        let origin = self.committed_end_frame();
+        let maximum_frames = u64::from(maximum_reply_bytes / 2);
+        origin
+            .checked_add(maximum_frames)
+            .ok_or(WaveformPcmRefusal::Capacity)?;
+        self.origin_frame = origin;
+        self.next_frame = 0;
+        self.maximum_total_frames = maximum_frames;
+        Ok(())
+    }
+
     /// Stages one bounded sequence of little-endian F32 samples. The reply's
     /// selected tensor profile must already have checked rank and channel shape.
     pub fn stage(&mut self, frames: u32, little_endian: &[u8]) -> Result<(), WaveformPcmRefusal> {
@@ -236,6 +259,24 @@ fn header(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_reply_gets_a_finite_budget_on_the_same_pcm_clock() {
+        let mut pcm = PreparedWaveformPcm::prepare_stream_at(22_050, 7, 2, 4, 4, 10).unwrap();
+        let phrase = samples(&[0.25, -0.25]);
+        let mut block = [0; PCM_FRAME_HEADER_ENCODED_LEN + 4];
+        for expected_end in [12, 14, 16] {
+            pcm.stage(2, &phrase).unwrap();
+            assert_eq!(pcm.begin_reply(4), Err(WaveformPcmRefusal::Lifecycle));
+            pcm.commit().unwrap();
+            let header = pcm.write_next(&mut block).unwrap().unwrap();
+            pcm.acknowledge(header).unwrap();
+            assert_eq!(pcm.committed_end_frame(), expected_end);
+            assert_eq!(pcm.stage(2, &phrase), Err(WaveformPcmRefusal::Capacity));
+            pcm.begin_reply(4).unwrap();
+            assert_eq!(pcm.committed_end_frame(), expected_end);
+        }
+    }
 
     fn samples(values: &[f32]) -> Vec<u8> {
         values

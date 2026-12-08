@@ -36,6 +36,7 @@ pub struct PreparedRyanStream {
     maximum_frames: u64,
     timeout: Duration,
     pending: Option<PcmFrameHeader>,
+    next_reply: u64,
     block: [u8; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
 }
 
@@ -65,6 +66,7 @@ impl PreparedRyanStream {
                 .min(u64::from(limits.maximum_millis) * 22_050 / 1_000),
             timeout,
             pending: None,
+            next_reply: 0,
             block: [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
         })
     }
@@ -86,6 +88,56 @@ impl PreparedRyanStream {
         }
     }
 
+    /// Consume one reply event between acknowledged PCM blocks. Continuation
+    /// calls for a returned block still use the admitted one-byte marker.
+    pub fn next_reply_event(
+        &mut self,
+        event: conduit_tongues::CommittedReplySpeech,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<&[u8]>, RyanStreamFailure> {
+        match self.advance_reply(event, cancelled) {
+            Ok(length) => Ok(length.map(|length| &self.block[..length])),
+            Err(error) => {
+                let _ = self.worker.unload();
+                Err(error)
+            }
+        }
+    }
+
+    fn advance_reply(
+        &mut self,
+        event: conduit_tongues::CommittedReplySpeech,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, RyanStreamFailure> {
+        use conduit_tongues::CommittedReplySpeech;
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
+        if self.pending.is_some() {
+            return Err(RyanStreamFailure::InvalidInput);
+        }
+        match event {
+            CommittedReplySpeech::Segment { reply, segment } if reply == self.next_reply => {
+                self.begin_decoded_segment(&segment, cancelled)?;
+                self.write_prepared_block()
+            }
+            CommittedReplySpeech::Completed { reply } if reply == self.next_reply => {
+                let next = reply
+                    .checked_add(1)
+                    .ok_or(RyanStreamFailure::InvalidInput)?;
+                let maximum_reply_bytes = u32::try_from(self.maximum_frames * 2)
+                    .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+                self.worker.begin_reply(maximum_reply_bytes)?;
+                self.next_reply = next;
+                self.segments = 0;
+                self.frames = 0;
+                self.identity = None;
+                Ok(None)
+            }
+            _ => Err(RyanStreamFailure::InvalidInput),
+        }
+    }
+
     fn advance(
         &mut self,
         input: &[u8],
@@ -102,6 +154,10 @@ impl PreparedRyanStream {
         } else {
             self.begin_segment(input, &cancelled)?;
         }
+        self.write_prepared_block()
+    }
+
+    fn write_prepared_block(&mut self) -> Result<Option<usize>, RyanStreamFailure> {
         self.pending = self.worker.write_next(&mut self.block)?;
         Ok(self
             .pending
@@ -115,6 +171,14 @@ impl PreparedRyanStream {
     ) -> Result<(), RyanStreamFailure> {
         let segment = conduit_tongues::decode_speakable_segment(input)
             .map_err(|_| RyanStreamFailure::InvalidInput)?;
+        self.begin_decoded_segment(&segment, cancelled)
+    }
+
+    fn begin_decoded_segment(
+        &mut self,
+        segment: &conduit_tongues::SpeakableSegment,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), RyanStreamFailure> {
         let identity: [u8; 32] = Sha256::digest(segment.stream_identity.as_bytes()).into();
         if segment.sequence != self.segments
             || self.identity.is_some_and(|expected| expected != identity)

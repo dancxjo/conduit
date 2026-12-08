@@ -48,6 +48,7 @@ mod specimen;
 mod waveform_pcm;
 pub use waveform_pcm::{PreparedWaveformPcm, WaveformPcmRefusal};
 mod speech_commit;
+mod reply_speech;
 mod speech_recognition;
 mod streaming_recognition;
 
@@ -74,5 +75,6 @@ pub use research_report::*;
 #[cfg(feature = "speech")]
 pub use specimen::*;
 pub use speech_commit::*;
+pub use reply_speech::*;
 pub use speech_recognition::*;
 pub use streaming_recognition::*;
