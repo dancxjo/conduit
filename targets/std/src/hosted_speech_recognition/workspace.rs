@@ -44,7 +44,11 @@ impl Drop for CallFiles {
 
 const TRANSCRIPT_FORMATTING_BYTES: usize = 4096;
 pub(super) const TRANSCRIPT_READ_BYTES: usize =
-    conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES + TRANSCRIPT_FORMATTING_BYTES + 1;
+    transcript_extent_with_sentinel(conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u16);
+
+pub(super) const fn transcript_extent_with_sentinel(text_limit: u16) -> usize {
+    text_limit as usize + TRANSCRIPT_FORMATTING_BYTES + 1
+}
 
 pub(super) fn read_transcript<'a>(
     path: &Path,
@@ -53,9 +57,10 @@ pub(super) fn read_transcript<'a>(
 ) -> Result<&'a str, WhisperFailure> {
     // Read one extra byte so a provider writing after the metadata check
     // cannot be mistaken for a complete transcript within the limit.
-    let maximum = usize::from(text_limit) + TRANSCRIPT_FORMATTING_BYTES;
+    let extent = transcript_extent_with_sentinel(text_limit);
+    let maximum = extent - 1;
     let output = output
-        .get_mut(..maximum + 1)
+        .get_mut(..extent)
         .ok_or(WhisperFailure::OutputOverflow)?;
     let mut file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
     let metadata = file.metadata().map_err(|_| WhisperFailure::ReadFailed)?;

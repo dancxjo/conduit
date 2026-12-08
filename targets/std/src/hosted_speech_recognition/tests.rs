@@ -348,3 +348,55 @@ printf 'Pete, status\n' > "$out.txt"
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn provider_transcript_file_is_capped_before_collection() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-file) out=$2; shift 2;;
+    *) shift;;
+  esac
+done
+if [ -e "${0%/*}/overflow" ]; then
+    printf '%65536s' ' ' > "$out.txt"
+    exit 19
+fi
+printf 'Pete, status%4340s' ' ' > "$out.txt"
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(5)))
+        .unwrap();
+    let audio = pcm(&[1, -2, 3, -4]);
+    adapter.recognize(&audio, &english(), || false).unwrap();
+    fs::write(root.join("overflow"), []).unwrap();
+    let clip = conduit_audio::encode_pcm_clip(&[&audio]).unwrap();
+    let mut pending = adapter
+        .launch_configuration()
+        .begin_clip(&clip, &english(), || false)
+        .unwrap();
+    let result = adapter.workspace.join("turn/result.txt");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if fs::metadata(&result).is_ok_and(|metadata| metadata.len() >= 4353) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "provider did not write its capped file"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(fs::metadata(&result).unwrap().len(), 4353);
+    assert_eq!(
+        adapter.wait_for_recognition(&mut pending, || false),
+        Err(WhisperFailure::OutputOverflow),
+    );
+    assert!(!adapter.workspace.join("turn").exists());
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -161,7 +161,8 @@ impl LaunchConfiguration<'_> {
         let private_language =
             crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
                 .map_err(WhisperFailure::Language)?;
-        Command::new(&self.discovery.executable)
+        let mut command = Command::new(&self.discovery.executable);
+        command
             .args(["--language", private_language])
             .args(["--model"])
             .arg(&self.discovery.model)
@@ -175,9 +176,10 @@ impl LaunchConfiguration<'_> {
             .args(["--processors", "1"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| WhisperFailure::SpawnFailed)
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "linux")]
+        limit_provider_file_extent(&mut command, self.limits.maximum_text_bytes);
+        command.spawn().map_err(|_| WhisperFailure::SpawnFailed)
     }
 }
 
@@ -249,6 +251,25 @@ impl WhisperSpeechAdapter {
             .take()
             .expect("polled recognition is owned");
         if !status.success() {
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                if status.signal() == Some(libc::SIGXFSZ)
+                    || running
+                        .files
+                        .output_base()
+                        .with_extension("txt")
+                        .metadata()
+                        .is_ok_and(|metadata| {
+                            metadata.len()
+                                >= workspace::transcript_extent_with_sentinel(
+                                    self.limits.maximum_text_bytes,
+                                ) as u64
+                        })
+                {
+                    return Err(WhisperFailure::OutputOverflow);
+                }
+            }
             return Err(WhisperFailure::ProviderLost);
         }
         let mut transcript_bytes = [0; workspace::TRANSCRIPT_READ_BYTES];
@@ -277,5 +298,38 @@ impl WhisperSpeechAdapter {
             }
             thread::sleep(Duration::from_millis(2));
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn limit_provider_file_extent(command: &mut Command, text_limit: u16) {
+    use std::os::unix::process::CommandExt;
+
+    // The WAV already exists and the provider only reads it. Give the child
+    // one sentinel byte beyond the allowed transcript so a partial write
+    // cannot appear to be a valid transcript at the exact limit.
+    let extent = workspace::transcript_extent_with_sentinel(text_limit) as libc::rlim_t;
+    let limit = libc::rlimit {
+        rlim_cur: extent,
+        rlim_max: extent,
+    };
+    // SAFETY: this hook only makes Linux resource-limit syscalls using
+    // copied scalar data and reports errno. It takes no locks or allocations.
+    unsafe {
+        command.pre_exec(move || {
+            let mut inherited = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+            if libc::getrlimit(libc::RLIMIT_FSIZE, inherited.as_mut_ptr()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let inherited = inherited.assume_init();
+            if inherited.rlim_cur < extent || inherited.rlim_max < extent {
+                return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+            }
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
