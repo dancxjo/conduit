@@ -11,8 +11,8 @@ plot pete-spoken-history (
     reply: committed-reply
     commit: speech/commit-reply-events
     voice: speech/synthesize-reply-events(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 705600, maximum-audio-millis = 16000, maximum-segments = 1, maximum-replies = 3)
-    convert: audio/convert-pcm-flow(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right")
-    speaker: audio/continuous-play
+    convert: audio/convert-pcm-replies(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right")
+    speaker: audio/play-pcm-replies
 
     context >> cognition.context
     frames >> cognition.frames

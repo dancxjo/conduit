@@ -10,7 +10,7 @@ mod builder;
 mod cpu_initialization;
 mod creche_initialization;
 mod source_check_initialization;
-pub use cpu_initialization::{CPU_BASE_KIND, CPU_IMPLEMENTATION, CheckedCpuInitialization};
+pub use cpu_initialization::{CheckedCpuInitialization, CPU_BASE_KIND, CPU_IMPLEMENTATION};
 pub use creche_initialization::CRECHE_ENCOUNTER_BASE_KIND;
 pub use source_check_initialization::CheckedSourceCheckInitialization;
 mod directory_initialization;
@@ -22,14 +22,14 @@ pub mod ollama_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
-pub mod ryan_initialization;
 mod regional_initialization;
 mod reported_generation_initialization;
+pub mod ryan_initialization;
 pub use builder::*;
 #[cfg(target_os = "linux")]
 pub use linux_builder::*;
 pub use microphone_initialization::{
-    ALSA_MICROPHONE_BASE_KIND, alsa_microphone_initialization_contract,
+    alsa_microphone_initialization_contract, ALSA_MICROPHONE_BASE_KIND,
 };
 
 pub struct HostedMakePackage;
@@ -61,7 +61,8 @@ pub const HOSTED_PLATFORM_VARIANTS: [HostedPlatformVariant; 4] = [
         os: "linux",
         architecture: "aarch64",
         support: HostedPlatformSupport::Planned,
-        reason: "cross-built artifacts exist, but the hosted package has no reviewed launch adapter",
+        reason:
+            "cross-built artifacts exist, but the hosted package has no reviewed launch adapter",
     },
     HostedPlatformVariant {
         os: "windows",
@@ -102,6 +103,8 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::body_chat_prompt_std_offer(),
             conduit_std_offers::audio_convert_pcm_flow_offer(),
             conduit_std_offers::audio_continuous_play_alsa_offer(),
+            conduit_std_offers::audio_play_pcm_reply_alsa_offer(),
+            conduit_std_offers::audio_convert_pcm_reply_offer_ref().clone(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
             conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),
@@ -179,7 +182,11 @@ fn package_catalog() -> PackageCatalogContribution {
             if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
                 prerequisites.push(PrerequisiteNode::Base("speech/recognizer".into()));
             }
-            if implementation == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION {
+            if matches!(
+                implementation.as_str(),
+                conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            ) {
                 prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
             }
             prerequisites.sort();
@@ -205,7 +212,11 @@ fn package_catalog() -> PackageCatalogContribution {
             } else {
                 vec!["std/*/*".into()]
             };
-            if implementation == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION {
+            if matches!(
+                implementation.as_str(),
+                conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            ) {
                 targets = playback_initialization::offer().target_patterns;
             }
             if implementation == conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION {
@@ -495,7 +506,7 @@ mod tests {
     #[test]
     fn checked_desktop_profiles_select_bounded_ambient_home() {
         use conduit_host_make::{
-            MakeCatalog, MakePackageSet, check_host_configuration, parse_host_configuration_conduit,
+            check_host_configuration, parse_host_configuration_conduit, MakeCatalog, MakePackageSet,
         };
 
         let packages = MakePackageSet::compose(&[&HostedMakePackage]).unwrap();

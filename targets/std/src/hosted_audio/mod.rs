@@ -241,6 +241,15 @@ impl HostedPlaybackSelection {
         Some(advertisement)
     }
 
+    pub fn reply_realization_advertisement(
+        &self,
+        host_id: HostId,
+    ) -> Option<RealizationAdvertisement> {
+        let mut advertisement = self.continuous_realization_advertisement(host_id)?;
+        advertisement.capability_id = CapabilityId::from("audio-play-pcm-replies");
+        Some(advertisement)
+    }
+
     /// Select the in-process PCM proof sink. It has no device or executable.
     #[cfg(feature = "playback-fixture")]
     pub fn deterministic_fixture(boot_id: BootId, offer_generation: OfferGeneration) -> Self {

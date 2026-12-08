@@ -60,6 +60,9 @@ impl HostedPlaybackSelection {
         ];
         if self.supports_continuous_playback() {
             capabilities.push(conduit_std_offers::audio_continuous_play_alsa_offer());
+            if cfg!(conduit_prepared_process_layout) {
+                capabilities.push(conduit_std_offers::audio_play_pcm_reply_alsa_offer());
+            }
             capabilities.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
         }
         Some(BaseProviderEntry {
