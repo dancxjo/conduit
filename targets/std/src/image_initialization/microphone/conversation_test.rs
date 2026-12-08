@@ -108,7 +108,7 @@ fn check_turn_with_image(
     configure: impl FnOnce(&mut HostConfiguration),
 ) {
     let root = tempfile::tempdir().unwrap();
-    let mut host = audio_host(root.path(), reviewed.as_ref(), configure);
+    let (mut host, speaker) = audio_host(root.path(), reviewed.as_ref(), configure);
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles).unwrap();
@@ -131,7 +131,9 @@ fn check_turn_with_image(
     let source = if spoken {
         conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profiles).unwrap();
         conduit_ai::install_model_text_catalog(&mut startup, &mut profiles).unwrap();
-        conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
+        conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profiles).unwrap();
+        conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profiles).unwrap();
+        conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles).unwrap();
         conduit_chat::install_body_chat_catalog(&mut startup, &mut profiles).unwrap();
         replay_source = include_str!("../../../../../plots/pete-conversation/main.conduit")
             .replace(
@@ -146,7 +148,7 @@ fn check_turn_with_image(
             )
             .lines()
             .filter(|line| {
-                !["convert:", "speaker:", "context:", "convert.converted"]
+                !["context:"]
                     .iter()
                     .any(|prefix| line.trim_start().starts_with(prefix))
             })
@@ -160,7 +162,11 @@ fn check_turn_with_image(
                 "context.context >> prompt.context",
                 "body-context >> prompt.context",
             )
-            .replace("voice.audio >> convert.audio", "voice.audio >> audio")
+            .replace(
+                "voice.audio >> convert.audio",
+                "voice.audio >> convert.audio
+    voice.audio >> audio",
+            )
             .replace(
                 "recognize.turns >> speech-text.message",
                 "recognize.turns >> speech-text.message
@@ -263,6 +269,12 @@ fn check_turn_with_image(
     if spoken {
         grants.push(host.selected_ryan_body_grant().unwrap());
     }
+    if speaker.is_some() {
+        grants.push(
+            host.continuous_playback_authority_grant("grant/replay-speaker")
+                .unwrap(),
+        );
+    }
     let plan = plan_expanded_authoring_with_connection_limits(
         &expanded,
         &hosts,
@@ -281,6 +293,20 @@ fn check_turn_with_image(
         &boundaries,
     )
     .unwrap();
+    let plan = if let Some(speaker) = &speaker {
+        let host_id = &hosts[0].host_id;
+        conduit_planner::seal_exact_plan_with_selected_realizations(
+            plan,
+            &hosts,
+            &[speaker
+                .continuous_realization_advertisement(host_id.clone())
+                .unwrap()],
+            &[speaker.resource_observation(host_id.clone(), "sign/replay-speaker-ready".into())],
+        )
+        .unwrap()
+    } else {
+        plan
+    };
     let plot = ResidentPlot::new(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
@@ -374,6 +400,14 @@ fn check_turn_with_image(
                 || play
                     .runtime_mut()
                     .complete_portable_host_call(request)
+                    .unwrap()
+                || play
+                    .runtime_mut()
+                    .complete_playback_host_call(request)
+                    .unwrap()
+                || play
+                    .runtime_mut()
+                    .complete_pcm_conversion_host_call(request)
                     .unwrap();
             #[cfg(all(feature = "native-model-backing", target_env = "gnu"))]
             let consumed = consumed

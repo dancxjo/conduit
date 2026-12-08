@@ -52,7 +52,19 @@ impl Replies {
             self.observed.voiced |= bytes.iter().any(|&byte| byte != 0);
             self.pcm.extend_from_slice(bytes);
         }
-        if self.observed.voiced && !runtime.has_pending_ryan_pcm() {
+        let expected_speaker_frames = (self.frames * 48000).div_ceil(22050);
+        let actual_speaker_frames = runtime
+            .playback_reports()
+            .next()
+            .unwrap()
+            .1
+            .metrics
+            .frames_committed;
+        assert!(actual_speaker_frames <= expected_speaker_frames);
+        if self.observed.voiced
+            && !runtime.has_pending_ryan_pcm()
+            && actual_speaker_frames == expected_speaker_frames
+        {
             let reply = self
                 .observed
                 .reply
@@ -61,7 +73,7 @@ impl Replies {
             self.observed.completed += 1;
             assert_eq!(self.observed.recognized, self.observed.completed);
             println!(
-                "same Play reply {} {reply:?} emitted {} frames",
+                "same Play reply {} {reply:?} emitted {} Ryan frames; speaker committed {actual_speaker_frames} cumulative frames",
                 self.observed.completed,
                 self.frames - self.observed.starting_frame,
             );

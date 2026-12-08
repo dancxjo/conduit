@@ -12,7 +12,10 @@ pub(super) fn audio_host(
     root: &Path,
     reviewed: Option<&ReviewedWhisper>,
     configure: impl FnOnce(&mut HostConfiguration),
-) -> StdHost {
+) -> (
+    StdHost,
+    Option<crate::hosted_audio::HostedPlaybackSelection>,
+) {
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
     let microphone = root.join("arecord");
     let coverage_file = root.join("coverage.native");
@@ -127,6 +130,14 @@ printf 'Pete, hello\n' > "${out}.txt"
         slots: 1,
         bytes: 32000,
     });
+    let config = StdHostConfig {
+        host_id: "host/speech".into(),
+        boot_id: "boot/speech".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let speaker = reviewed
+        .and_then(|reviewed| reviewed.second_pcm.as_ref())
+        .map(|_| prepare_speaker(&config, &mut source));
     configure(&mut source);
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
@@ -146,17 +157,68 @@ printf 'Pete, hello\n' > "${out}.txt"
         .unwrap()
         .initialize(limits)
         .unwrap();
-    StdHost::from_selected_speech_input_image(
-        StdHostConfig {
-            host_id: "host/speech".into(),
-            boot_id: "boot/speech".into(),
-            offer_generation: OfferGeneration(1),
-        },
+    let host = StdHost::from_selected_speech_input_image(
+        config,
         &image,
         &catalog,
         &checked,
         Some(recognizer),
-        None,
+        speaker.as_ref(),
     )
-    .unwrap()
+    .unwrap();
+    (host, speaker)
+}
+
+fn prepare_speaker(
+    config: &StdHostConfig,
+    source: &mut HostConfiguration,
+) -> crate::hosted_audio::HostedPlaybackSelection {
+    use crate::hosted_audio::{
+        AlsaPlaybackObservation, FakePlaybackBehavior, HostedPlaybackSelection,
+    };
+    let selected = HostedPlaybackSelection::deterministic_fake(
+        AlsaPlaybackObservation {
+            card_index: 65534,
+            card_id: "PeteSpeaker".into(),
+            card_name: "Pete reply digest fixture".into(),
+            device: 0,
+            device_name: "PCM".into(),
+            base_identity: "alsa-card-65534".into(),
+        },
+        config.boot_id.clone(),
+        config.offer_generation,
+        FakePlaybackBehavior::Success,
+    )
+    .with_executable_sha256("ab".repeat(32))
+    .unwrap();
+    source.bases.push(ConfigurationBase {
+        kind: "audio/speaker".into(),
+        implementation: Some(conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.into()),
+        implementations: vec![],
+        initialization: Some(
+            serde_json::from_value(serde_json::json!({
+                "executable_sha256": "ab".repeat(32),
+                "card_id": "PeteSpeaker",
+                "device": 0,
+                "base_identity": "alsa-card-65534",
+            }))
+            .unwrap(),
+        ),
+    });
+    for offer in [
+        conduit_std_offers::audio_convert_pcm_flow_offer(),
+        conduit_std_offers::audio_continuous_play_alsa_offer(),
+    ] {
+        source.capabilities.push(CapabilityIntent {
+            kind: offer.kind_id.as_str().into(),
+            pinned_implementation: Some(offer.implementation.implementation_id.as_str().into()),
+        });
+    }
+    source.resources.push(ResourceBudget {
+        id: selected.pool_id().as_str().into(),
+        class: conduit_std_offers::AUDIO_PLAYBACK_RESOURCE_CLASS.into(),
+        slots: 1,
+        bytes: 1,
+    });
+    selected
 }
