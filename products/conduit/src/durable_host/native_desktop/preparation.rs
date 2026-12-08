@@ -186,11 +186,12 @@ impl NativeDesktop {
             .carrier
             .as_ref()
             .map_or(Duration::ZERO, |carrier| carrier.get().remaining());
-        self.retire(runtime, output)?;
+        self.release_show(runtime, output)?;
+        withdraw_pixels(output)?;
         self.next_refresh = Instant::now() + wait + self.reconnect;
         Ok(())
     }
-    pub(super) fn retire(
+    pub(super) fn release_show(
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
@@ -199,7 +200,6 @@ impl NativeDesktop {
         self.pending_input_feedback = None;
         let _ = self.capture_reading(runtime, output);
         self.retire_presentation(runtime, output)?;
-        withdraw_pixels(output)?;
         self.carrier = None;
         self.input_fence = true;
         self.fence_reported = false;

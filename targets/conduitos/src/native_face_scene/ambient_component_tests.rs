@@ -680,3 +680,54 @@ fn picture_clock_continues_with_stale_or_missing_weather() {
 
 #[path = "ambient_component_tests/wallpaper_cover.rs"]
 mod wallpaper_cover;
+
+#[test]
+fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
+    let before = picture_fixture()
+        .with_composition(vec![
+            FaceCompositionRelation::new(
+                "fixture/clock-wallpaper",
+                FaceCompositionKind::Associate,
+                CLOCK,
+                IMAGE,
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+    let expression = picture_frame_expression().unwrap();
+    let prepare = |face| {
+        NativeFaceScene::prepare_picture_frame(face, 1024, 600, true, &expression, None).unwrap()
+    };
+    let mut scene = prepare(before.clone());
+    let last = scene.pages() - 1;
+    assert!(last >= 2);
+    assert!(
+        scene
+            .primary
+            .iter()
+            .any(|row| row.page == last && row.control.is_some())
+    );
+    assert!(
+        scene
+            .primary
+            .iter()
+            .filter(|row| row.control.is_some())
+            .all(|row| row.page == last)
+    );
+    for _ in 0..last {
+        scene.turn_page(true);
+    }
+    let position = scene.reading_position().unwrap();
+    let composition = before.composition.clone();
+    let mut updated = before;
+    updated.revision += 1;
+    updated
+        .properties
+        .iter_mut()
+        .find(|property| property.name == "local-time")
+        .unwrap()
+        .value = FacePropertyValue::Text("19:46:00".into());
+    let mut replacement = prepare(refresh(updated).with_composition(composition).unwrap());
+    assert!(replacement.restore_reading_position(position));
+    assert_eq!(replacement.page(), replacement.pages() - 1);
+}

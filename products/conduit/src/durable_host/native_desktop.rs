@@ -102,7 +102,9 @@ impl NativeDesktop {
         if let Some(carrier) = self.carrier.as_ref() {
             if carrier.get().check().is_err() || carrier.get().renewal_due() {
                 let wait = carrier.get().remaining();
-                self.retire(runtime, output)?;
+                // The scanout remains during this bounded replacement. Release
+                // the Show and fence input before waiting on the next carrier.
+                self.release_show(runtime, output)?;
                 // The current finite owner return server owns its listener
                 // until this grant ends. Do not overlap a replacement Resume.
                 self.next_refresh = Instant::now() + wait + self.reconnect;

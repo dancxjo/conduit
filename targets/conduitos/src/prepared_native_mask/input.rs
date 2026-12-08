@@ -76,6 +76,10 @@ impl PreparedNativeMask {
         }
         Ok(result)
     }
+    pub fn hide_pointer(&mut self) -> Result<(), Error> {
+        self.cursor_pending |= self.compositor.hide_cursor().map_err(Error::Compositor)?;
+        Ok(())
+    }
     pub fn key(&mut self, event: KeyEvent, sequence: u64) -> Result<FaceSceneInput, Error> {
         if !self.keyboard_ready()? {
             return Err(Error::InputUnavailable);
