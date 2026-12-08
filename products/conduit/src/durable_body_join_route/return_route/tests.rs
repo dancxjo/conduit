@@ -207,6 +207,7 @@ fn grant_is_bearer_bound_to_exact_credential_and_current_boot_claim() {
         maximum_actions: MAX_ACTIONS,
         expires_at_millis: 60_000,
         member: receipt(),
+        interactions: true,
         mask: MaskSelection::Native,
         spoken_selection: None,
     };
