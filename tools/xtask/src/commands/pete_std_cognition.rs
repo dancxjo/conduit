@@ -53,6 +53,9 @@ pub(super) struct StdCognitionArgs {
     /// Resume the same Body and Wake from this checkpoint directory.
     #[arg(long)]
     checkpoint_dir: Option<PathBuf>,
+    /// Resume cadenced Pete using the eight-record durable history profile.
+    #[arg(long, conflicts_with = "checkpoint_dir", requires = "reflection_after")]
+    history_checkpoint_dir: Option<PathBuf>,
     /// Reflect after these 1-based utterance positions, in increasing order.
     #[arg(long)]
     reflection_after: Vec<usize>,

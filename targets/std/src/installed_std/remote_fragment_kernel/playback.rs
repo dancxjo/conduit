@@ -15,6 +15,26 @@ impl InstalledRemoteFragment {
             .map(|(node, session)| (*node, session.report()))
     }
 
+    /// Complete audio work only on a fragment backed by in-process proof sinks.
+    #[cfg(feature = "playback-fixture")]
+    pub fn complete_fixture_audio_host_call(
+        &mut self,
+        request: HostCallRequest,
+    ) -> Result<bool, String> {
+        if self.playback.is_empty()
+            || self
+                .playback
+                .iter()
+                .any(|(_, session)| !matches!(session, PlaybackSession::Fake(_)))
+        {
+            return Err("fixture audio requires an in-process playback session".into());
+        }
+        if self.complete_pcm_conversion_host_call(request)? {
+            return Ok(true);
+        }
+        self.complete_playback_host_call(request)
+    }
+
     pub(crate) fn prepare_playback_sessions(
         &mut self,
         fragment: &PlanFragment,

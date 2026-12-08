@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [features]
+playback-fixture = []
 default = []
 # Typed attestation prototype only; no Return workspace or admission.
 member-return-prototype = ["conduit-body/member-return-images"]

@@ -223,6 +223,16 @@ pub fn episode_retain_semantic_contract() -> Kind {
     )
 }
 
+pub const EPISODE_RETAIN_CLOSING_KIND: &str = "body/episode-retain-closing";
+
+pub fn episode_retain_closing_semantic_contract() -> Kind {
+    let mut contract = episode_retain_semantic_contract();
+    contract.kind_id = kind_id(EPISODE_RETAIN_CLOSING_KIND);
+    contract.kind_contract_revision = "conduit.body/episode-retain-closing@1".into();
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract
+}
+
 /// Initialized memory cell: publishes the empty memory, then one Current for
 /// each completed episode record, retaining only selected episodes.
 pub fn episode_memory_semantic_contract() -> Kind {
@@ -273,6 +283,44 @@ pub fn episode_resumable_memory_contract(initial: &[u8]) -> Result<Kind, crate::
     Ok(contract)
 }
 
+pub const EPISODE_HISTORY_MEMORY_KIND: &str = "body/episode-history-memory-resume";
+
+pub fn episode_history_memory_contract(initial: &[u8]) -> Result<Kind, crate::EpisodeRefusal> {
+    use crate::episode_history_checkpoint::{checkpoint_type, recover, MAXIMUM_HISTORY_BYTES};
+
+    recover(initial)?;
+    let mut contract = episode_memory_semantic_contract();
+    contract.kind_id = kind_id(EPISODE_HISTORY_MEMORY_KIND);
+    contract.kind_contract_revision = "conduit.body/episode-history-memory-resume@1".into();
+    let history = type_kind(checkpoint_type());
+    contract.outputs[0].value_kind = history.clone();
+    for law in &mut contract.semantic_laws {
+        if let KindSemanticLaw::InitializedState(law) = law {
+            law.initial = initial.to_vec();
+            law.current =
+                CheckedValueContract::new(history.clone(), MAXIMUM_HISTORY_BYTES as u32, vec![])
+                    .expect("finite episode history contract");
+        }
+    }
+    Ok(contract)
+}
+
+pub fn install_episode_history_memory_catalog(
+    initial: &[u8],
+    startup: &mut StartupCatalog,
+    profile: &mut ProfileCatalog,
+) -> Result<(), String> {
+    let contract = episode_history_memory_contract(initial)
+        .map_err(|error| alloc::format!("episode history checkpoint: {error:?}"))?;
+    startup.insert(KindSignature {
+        kind: contract.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(contract)
+        .map_err(|error| error.to_string())
+}
+
 pub fn install_episode_resumable_memory_catalog(
     initial: &[u8],
     startup: &mut StartupCatalog,
@@ -315,6 +363,7 @@ pub fn install_episode_loop_catalog(
         episode_model_context_contract(),
         episode_experience_integration_contract(),
         episode_retain_semantic_contract(),
+        episode_retain_closing_semantic_contract(),
         episode_memory_semantic_contract(),
     ] {
         startup.insert(KindSignature {

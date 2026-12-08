@@ -22,6 +22,16 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+pub(super) static HISTORY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::EPISODE_HISTORY_RETRIEVAL_CONTEXT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+fn uses_history(gear: &PlannedGear) -> bool {
+    gear.kind_id.as_str() == conduit_chat::EPISODE_HISTORY_RETRIEVAL_CONTEXT_KIND
+}
+
 pub(super) struct EpisodeRetrievalContextBack {
     packet: Box<PreparedEpisodeRetrievalPacket>,
     context: Box<PreparedEpisodeRetrievalContext>,
@@ -175,7 +185,11 @@ fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
     identity.configuration.clear();
     super::episode_loop_back::exact_pure_gear(
         &identity,
-        &conduit_std_offers::episode_retrieval_context_offer(),
+        &if uses_history(gear) {
+            conduit_std_offers::episode_history_retrieval_context_offer()
+        } else {
+            conduit_std_offers::episode_retrieval_context_offer()
+        },
     )?;
     configuration(gear)?;
     Ok(BackBudget {
@@ -195,10 +209,18 @@ fn prepare(
     let (policy, instruction) = configuration(gear)?;
     Ok(InstalledBack::EpisodeRetrievalContext(
         EpisodeRetrievalContextBack {
-            packet: Box::new(PreparedEpisodeRetrievalPacket::prepare()),
+            packet: Box::new(if uses_history(gear) {
+                PreparedEpisodeRetrievalPacket::prepare_history()
+            } else {
+                PreparedEpisodeRetrievalPacket::prepare()
+            }),
             context: Box::new(
-                PreparedEpisodeRetrievalContext::prepare_with_shared_terms(policy)
-                    .map_err(|error| format!("prepare context selection: {error:?}"))?,
+                if uses_history(gear) {
+                    PreparedEpisodeRetrievalContext::prepare_history_with_shared_terms(policy)
+                } else {
+                    PreparedEpisodeRetrievalContext::prepare_with_shared_terms(policy)
+                }
+                .map_err(|error| format!("prepare context selection: {error:?}"))?,
             ),
             request: Box::new(
                 PreparedEpisodeRetrievalRequest::prepare_fact_view(

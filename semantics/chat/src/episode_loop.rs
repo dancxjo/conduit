@@ -134,10 +134,19 @@ impl EpisodeComposer {
         encoded_memory: &[u8],
     ) -> Result<EpisodeMemoryState, EpisodeRefusal> {
         let memory = decode_memory(encoded_memory)?;
-        if self.begun != 0 && *memory.completed() != self.begun {
+        self.check_memory_identity(*memory.completed(), memory.owner())?;
+        Ok(memory)
+    }
+
+    fn check_memory_identity(
+        &self,
+        completed: u64,
+        owner: &EpisodeMemoryOwner,
+    ) -> Result<(), EpisodeRefusal> {
+        if self.begun != 0 && completed != self.begun {
             return Err(EpisodeRefusal::MemoryOutOfOrder);
         }
-        if let EpisodeMemoryOwner::Bound(owner) = memory.owner() {
+        if let EpisodeMemoryOwner::Bound(owner) = owner {
             let body = self.body.as_ref().ok_or(EpisodeRefusal::ContextMissing)?;
             if owner.body_id() != &body.body_id
                 || owner.wake_id() != &body.wake_id
@@ -146,7 +155,7 @@ impl EpisodeComposer {
                 return Err(EpisodeRefusal::ContextChangedIdentity);
             }
         }
-        Ok(memory)
+        Ok(())
     }
 
     /// Stage the bounded model request and pending episode. They become
@@ -174,11 +183,25 @@ impl EpisodeComposer {
     ) -> Result<(), EpisodeRefusal> {
         self.staged = None;
         let memory = self.check_memory(encoded_memory)?;
+        self.compose_from_records(
+            observation,
+            *memory.completed(),
+            memory.memories().get().as_slice(),
+            selected_experience,
+            selected_experience.is_some(),
+        )
+    }
+
+    fn compose_from_records(
+        &mut self,
+        observation: EpisodeObservation,
+        completed: u64,
+        records: &[EpisodeMemory],
+        selected_experience: Option<&[u8]>,
+        lexical: bool,
+    ) -> Result<(), EpisodeRefusal> {
         let body = self.body.as_ref().ok_or(EpisodeRefusal::ContextMissing)?;
-        let episode = memory
-            .completed()
-            .checked_add(1)
-            .ok_or(EpisodeRefusal::Encoding)?;
+        let episode = completed.checked_add(1).ok_or(EpisodeRefusal::Encoding)?;
         if selected_experience.is_some_and(|evidence| evidence.len() > MAXIMUM_EPISODE_PROMPT_BYTES)
         {
             return Err(EpisodeRefusal::PromptBoundExceeded);
@@ -196,13 +219,9 @@ impl EpisodeComposer {
         let selected_experience = selected_experience
             .as_ref()
             .zip(experience_digest.as_ref().map(|digest| &digest[..]));
-        let mut memories = episode_recall::select(
-            observation.content(),
-            memory.memories().get().as_slice(),
-            selected_experience.is_some(),
-        );
+        let mut memories = episode_recall::select(observation.content(), records, lexical);
         // The pending record names exactly the memories that fit.
-        let mut first = 0;
+        let mut first = memories.len().saturating_sub(MAXIMUM_EPISODE_RECALL);
         let request = loop {
             let prompt = prompt(
                 body,
@@ -366,15 +385,7 @@ impl EpisodeMemoryCell {
                 .map_err(|_| EpisodeRefusal::Encoding)?;
         }
         if *record.retained() {
-            let memory = EpisodeMemory::new(
-                *record.episode(),
-                record.evidence().as_deref().and_then(|evidence| {
-                    episode_recall::compact_evidence(evidence, record.observation().content())
-                }),
-                record.observation().clone(),
-                record.outcome().clone(),
-            )
-            .map_err(|_| EpisodeRefusal::Encoding)?;
+            let memory = retained_memory(&record)?;
             memories
                 .push(memory)
                 .map_err(|_| EpisodeRefusal::Encoding)?;
@@ -400,6 +411,18 @@ impl EpisodeMemoryCell {
     pub fn cancel(&mut self) {
         self.staged = None;
     }
+}
+
+fn retained_memory(record: &EpisodeRecord) -> Result<EpisodeMemory, EpisodeRefusal> {
+    EpisodeMemory::new(
+        *record.episode(),
+        record.evidence().as_deref().and_then(|evidence| {
+            episode_recall::compact_evidence(evidence, record.observation().content())
+        }),
+        record.observation().clone(),
+        record.outcome().clone(),
+    )
+    .map_err(|_| EpisodeRefusal::Encoding)
 }
 
 fn fit_memory(
@@ -465,4 +488,15 @@ pub fn initial_episode_memory() -> Vec<u8> {
     empty_memory()
         .and_then(|state| state.encode().map_err(|_| EpisodeRefusal::Encoding))
         .expect("the empty episode memory is a valid bounded value")
+}
+
+#[path = "episode_history_checkpoint.rs"]
+pub mod episode_history_checkpoint;
+
+#[cfg(test)]
+pub(crate) fn select_history_for_proof(query: &str, memories: &[EpisodeMemory]) -> Vec<u64> {
+    episode_recall::select(query, memories, true)
+        .iter()
+        .map(|candidate| *candidate.memory.episode())
+        .collect()
 }

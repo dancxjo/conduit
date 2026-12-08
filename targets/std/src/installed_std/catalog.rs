@@ -1,7 +1,7 @@
 //! Exact installed implementation factory catalog.
 
 mod support;
-pub(crate) use support::supports;
+pub(crate) use support::{supports, supports_with_frame};
 
 use super::address_detect_back::FACTORY as ADDRESS_DETECT_FACTORY;
 use super::alife_backs::{LENIA_STEP_FACTORY, ORBIUM_SEED_FACTORY, SCALAR_FIELD_FACE_FACTORY};

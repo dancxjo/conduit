@@ -133,6 +133,11 @@ impl crate::StdHost {
                 1,
             ));
         }
+        if playback.supports_continuous_playback() {
+            advertisement
+                .capabilities
+                .push(conduit_std_offers::audio_convert_pcm_flow_offer());
+        }
         advertisement.resources.sort();
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;
         let resources = self.kernel_resources.replacement_for(&advertisement)?;

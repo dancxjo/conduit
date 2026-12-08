@@ -1,9 +1,53 @@
 //! Delivered episodes and committed checkpoints share one acknowledgement.
 use super::*;
+use conduit_std_host::episode_checkpoint::EpisodeHistoryResidence;
+
+pub(super) enum EpisodeJournal {
+    Resident(EpisodeCheckpointResidence),
+    History(EpisodeHistoryResidence),
+}
+
+impl EpisodeJournal {
+    pub(super) fn recover_seed(&self, initial: &[u8]) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Resident(journal) => journal.recover_seed(),
+            Self::History(journal) => Ok(journal.recover()?.unwrap_or_else(|| initial.to_vec())),
+        }
+    }
+
+    pub(super) fn completed(&self, bytes: &[u8]) -> Result<u64, String> {
+        let count = match self {
+            Self::Resident(_) => {
+                conduit_chat::decode_episode_checkpoint(bytes).map(|memory| *memory.completed())
+            }
+            Self::History(_) => conduit_chat::episode_history_checkpoint::recover(bytes)
+                .map(|memory| *memory.completed()),
+        };
+        count.map_err(|error| format!("decode Pete checkpoint: {error:?}"))
+    }
+
+    fn commit(&self, bytes: &[u8], completed: u64) -> Result<(), String> {
+        match self {
+            Self::Resident(journal) => journal.commit(bytes),
+            Self::History(journal) if completed == 0 => {
+                let initial = conduit_chat::episode_history_checkpoint::upgrade(
+                    &conduit_chat::initial_episode_memory(),
+                )
+                .map_err(|error| format!("initialize Pete history: {error:?}"))?;
+                if bytes != initial || journal.recover()?.is_some() {
+                    return Err("empty Pete history cannot replace committed history".into());
+                }
+                Ok(())
+            }
+            Self::History(journal) => journal.commit(bytes),
+        }
+    }
+}
+
 pub(super) struct EpisodeOutput {
     delivered: Option<mpsc::Sender<()>>,
     archive: Option<std::fs::File>,
-    journal: Option<EpisodeCheckpointResidence>,
+    journal: Option<EpisodeJournal>,
     checkpoint_episode: u64,
     delivered_episode: u64,
     acknowledged_episode: u64,
@@ -13,10 +57,9 @@ impl ExternalForeOutputAdapter for EpisodeOutput {
     fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
         if delivery.front_port_id.as_str() == "checkpoints" {
             let journal = self.journal.as_ref().ok_or("unexpected Pete checkpoint")?;
-            let memory = conduit_chat::decode_episode_checkpoint(&delivery.bytes)
-                .map_err(|error| format!("decode Pete checkpoint: {error:?}"))?;
-            journal.commit(&delivery.bytes)?;
-            self.checkpoint_episode = *memory.completed();
+            let completed = journal.completed(&delivery.bytes)?;
+            journal.commit(&delivery.bytes, completed)?;
+            self.checkpoint_episode = completed;
             self.acknowledge();
             return Ok(());
         }
@@ -43,6 +86,20 @@ impl EpisodeOutput {
         delivered: Option<mpsc::Sender<()>>,
         archive: Option<std::fs::File>,
         journal: Option<EpisodeCheckpointResidence>,
+        completed: u64,
+    ) -> Self {
+        Self::with_journal(
+            delivered,
+            archive,
+            journal.map(EpisodeJournal::Resident),
+            completed,
+        )
+    }
+
+    pub(super) fn with_journal(
+        delivered: Option<mpsc::Sender<()>>,
+        archive: Option<std::fs::File>,
+        journal: Option<EpisodeJournal>,
         completed: u64,
     ) -> Self {
         Self {

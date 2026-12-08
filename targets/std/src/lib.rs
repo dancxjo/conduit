@@ -596,10 +596,13 @@ fn add_local_model_offers(
         conduit_std_offers::episode_recall_experience_offer(),
         conduit_std_offers::episode_retrieval_producer_offer(),
         conduit_std_offers::episode_retrieval_context_offer(),
+        conduit_std_offers::episode_history_retrieval_producer_offer(),
+        conduit_std_offers::episode_history_retrieval_context_offer(),
         conduit_std_offers::temporal_evidence_flow_offer(),
         conduit_std_offers::episode_model_context_offer(),
         conduit_std_offers::episode_experience_integration_offer(),
         conduit_std_offers::episode_retain_offer(),
+        conduit_std_offers::episode_retain_closing_offer(),
         conduit_std_offers::episode_memory_offer(),
         conduit_std_offers::model_result_to_text_std_offer(),
         conduit_std_offers::model_result_flow_to_text_std_offer(),
@@ -976,6 +979,26 @@ impl StdHost {
     ) -> Result<Self, String> {
         let memory = conduit_std_offers::episode_resumable_memory_offer(checkpoint)
             .map_err(|error| format!("episode checkpoint: {error:?}"))?;
+        let mut host = Self::new_with_local_model_capabilities(
+            config,
+            composition,
+            adapter,
+            vec![back.offer().clone(), memory],
+        )?;
+        host.hosted_frame = Some(back);
+        Ok(host)
+    }
+
+    /// Initialize a model Host with the exact seed of a resumed history Plot.
+    pub fn new_with_local_model_frame_and_episode_history(
+        config: StdHostConfig,
+        composition: StdHostComposition,
+        adapter: Box<dyn hosted_local_model::HostedLocalModelAdapter>,
+        back: HostedFrameBack,
+        checkpoint: &[u8],
+    ) -> Result<Self, String> {
+        let memory = conduit_std_offers::episode_history_memory_offer(checkpoint)
+            .map_err(|error| format!("episode history checkpoint: {error:?}"))?;
         let mut host = Self::new_with_local_model_capabilities(
             config,
             composition,

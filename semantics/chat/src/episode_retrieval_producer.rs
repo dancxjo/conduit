@@ -9,6 +9,7 @@ pub struct PreparedEpisodeRetrievalProducer {
     capture_type: Vec<u8>,
     clock_type: Vec<u8>,
     memory_type: Vec<u8>,
+    maximum_memory_bytes: usize,
     published: bool,
     capture: Vec<u8>,
     packet: PreparedEpisodeRetrievalPacket,
@@ -23,18 +24,41 @@ impl Default for PreparedEpisodeRetrievalProducer {
 }
 impl PreparedEpisodeRetrievalProducer {
     pub fn prepare() -> Self {
+        Self::prepare_for(
+            episode_retrieval_capture_type(),
+            crate::episode_memory_state_type(),
+            crate::MAXIMUM_EPISODE_MEMORY_BYTES,
+            PreparedEpisodeRetrievalPacket::prepare(),
+        )
+    }
+
+    pub fn prepare_history() -> Self {
+        use crate::episode_history_checkpoint::{checkpoint_type, MAXIMUM_HISTORY_BYTES};
+        Self::prepare_for(
+            episode_history_retrieval_capture_type(),
+            checkpoint_type(),
+            MAXIMUM_HISTORY_BYTES,
+            PreparedEpisodeRetrievalPacket::prepare_history(),
+        )
+    }
+
+    fn prepare_for(
+        capture: conduit_core::StructuredInfoType,
+        memory: conduit_core::StructuredInfoType,
+        maximum_memory_bytes: usize,
+        packet: PreparedEpisodeRetrievalPacket,
+    ) -> Self {
         Self {
             body: None,
-            capture_type: episode_retrieval_capture_type().canonical_bytes().unwrap(),
+            capture_type: capture.canonical_bytes().unwrap(),
             clock_type: episode_retrieval_clock_class_type()
                 .canonical_bytes()
                 .unwrap(),
-            memory_type: crate::episode_memory_state_type()
-                .canonical_bytes()
-                .unwrap(),
+            memory_type: memory.canonical_bytes().unwrap(),
+            maximum_memory_bytes,
             published: false,
             capture: Vec::with_capacity(MAXIMUM_EPISODE_RETRIEVAL_CAPTURE_BYTES),
-            packet: PreparedEpisodeRetrievalPacket::prepare(),
+            packet,
             window: PreparedEpisodeRetrievalWindow::prepare(),
             begun: None,
             staged: None,
@@ -59,7 +83,7 @@ impl PreparedEpisodeRetrievalProducer {
     }
     pub fn check_memory(&self, bytes: &[u8]) -> Result<u64, EpisodeRetrievalPacketRefusal> {
         use EpisodeRetrievalPacketRefusal as R;
-        if bytes.len() > crate::MAXIMUM_EPISODE_MEMORY_BYTES {
+        if bytes.len() > self.maximum_memory_bytes {
             return Err(R::ByteBound);
         }
         let memory = validate_canonical_structured_value(bytes).map_err(|_| R::Malformed)?;

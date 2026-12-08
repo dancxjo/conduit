@@ -289,10 +289,12 @@ impl StdHost {
             }
         };
         let runtime = (|| {
-            let mut runtime = InstalledRemoteFragment::prepare(
+            let mut runtime = InstalledRemoteFragment::prepare_with_frame(
                 &advertisement,
                 fragment,
                 play.identity().play_sequence,
+                Default::default(),
+                self.hosted_frame.as_ref(),
             )?;
             runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;
             runtime.prepare_pcm_conversion(fragment);

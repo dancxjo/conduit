@@ -7,6 +7,8 @@ use conduit_core::*;
 use conduit_plot::rust_binding::NativeRustBinding;
 use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog, StartupParameterSignature};
 pub const EPISODE_RETRIEVAL_PRODUCER_KIND: &str = "body/episode-retrieval-window";
+pub const EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND: &str = "body/episode-history-retrieval-window";
+pub const EPISODE_HISTORY_RETRIEVAL_CONTEXT_KIND: &str = "body/episode-history-retrieval-context";
 pub const EPISODE_RETRIEVAL_CONTEXT_KIND: &str = "body/episode-retrieval-context";
 fn port(
     name: &str,
@@ -151,6 +153,28 @@ pub fn episode_retrieval_producer_contract() -> Kind {
     kind
 }
 
+/// A separate Kind keeps the old memory Cord incompatible with the history Cord.
+pub fn episode_history_retrieval_producer_contract() -> Kind {
+    let mut kind = episode_retrieval_producer_contract();
+    kind.kind_id = kind_id(EPISODE_HISTORY_RETRIEVAL_PRODUCER_KIND);
+    kind.kind_contract_revision = "conduit.body/episode-history-retrieval-window@1".into();
+    let mut memory = port(
+        "memory",
+        crate::episode_history_checkpoint::checkpoint_type(),
+        PortDirection::Input,
+        false,
+    );
+    memory.temporal = PortTemporal::Flow { closes: false };
+    kind.inputs[1] = memory;
+    kind.outputs[1] = port(
+        "capture",
+        crate::episode_history_retrieval_capture_type(),
+        PortDirection::Output,
+        false,
+    );
+    kind
+}
+
 pub fn episode_retrieval_context_contract() -> Kind {
     use PortDirection::*;
     let mut kind = contract(
@@ -232,12 +256,29 @@ pub fn episode_retrieval_context_contract() -> Kind {
     ];
     kind
 }
+pub fn episode_history_retrieval_context_contract() -> Kind {
+    let mut kind = episode_retrieval_context_contract();
+    kind.kind_id = kind_id(EPISODE_HISTORY_RETRIEVAL_CONTEXT_KIND);
+    kind.kind_contract_revision = "conduit.body/episode-history-retrieval-context@1".into();
+    kind.inputs[0] = port(
+        "capture",
+        crate::episode_history_retrieval_capture_type(),
+        PortDirection::Input,
+        false,
+    );
+    kind
+}
+
 pub fn install_episode_retrieval_catalog(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     conduit_ai::install_temporal_evidence_flow_catalog(startup, profile)?;
     for (name, ty) in [
+        (
+            "EpisodeHistoryCheckpointV1",
+            crate::episode_history_checkpoint::checkpoint_type(),
+        ),
         (
             "EpisodeRetrievalCapture",
             crate::episode_retrieval_capture_type(),
@@ -258,10 +299,15 @@ pub fn install_episode_retrieval_catalog(
     for kind in [
         episode_retrieval_producer_contract(),
         episode_retrieval_context_contract(),
+        episode_history_retrieval_producer_contract(),
+        episode_history_retrieval_context_contract(),
     ] {
         startup.insert(KindSignature {
             kind: kind.kind_id.as_str().into(),
-            startup_parameters: if kind.kind_id.as_str() == EPISODE_RETRIEVAL_CONTEXT_KIND {
+            startup_parameters: if matches!(
+                kind.kind_id.as_str(),
+                EPISODE_RETRIEVAL_CONTEXT_KIND | EPISODE_HISTORY_RETRIEVAL_CONTEXT_KIND
+            ) {
                 vec![
                     StartupParameterSignature {
                         name: "relevance_profile".into(),

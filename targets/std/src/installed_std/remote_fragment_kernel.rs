@@ -4,26 +4,28 @@
 //! bytes and reports acceptance/delivery through these bounded methods.
 
 use super::{
-    kernel_preparation::KernelTables, preparation, supports, InstalledScheduler, MAX_CORDS,
-    MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
+    InstalledScheduler, MAX_CORDS, MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
+    kernel_preparation::KernelTables, preparation, supports,
 };
 use crate::remote_cord_sessions::RemoteCordSessions;
-use conduit_core::{bind_active_play, kind_id, HostAdvertisement, PlanFragment};
+use conduit_core::{HostAdvertisement, PlanFragment, bind_active_play, kind_id};
 use conduit_kernel::scheduler::{HostCallRequest, RemoteIngressOutcome};
 use conduit_kernel::{
     BoundedValueRef, CordId, HostCallDisposition, HostCallOutcome, HostedSignLog, HostedValueStore,
     RemoteEndpointId,
 };
 use conduit_plan_lowering::lowering::{
-    lower_plan_fragment, LoweredPlanFragment, RemoteCordDirection,
+    LoweredPlanFragment, RemoteCordDirection, lower_plan_fragment,
 };
 
 mod body_time_step;
 mod cord_bridge;
 mod evidence;
+mod external_fore;
 mod failure;
 mod pcm_conversion;
 mod playback;
+mod pure_expression;
 pub(crate) use evidence::RemoteIngressDeliveryEvidence;
 #[cfg(all(
     feature = "native-model-backing",
@@ -114,6 +116,7 @@ pub struct InstalledRemoteFragment {
         Vec<Option<super::speech_recognition_adapter_back::SpeechResultToEventStreamHost>>,
     generated_speech_commit_hosts:
         Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
+    pure_expression_hosts: Vec<Option<super::pure_expression_back::PureExpressionHost>>,
     body_chat_prompt_hosts: Vec<Option<super::body_chat_prompt_back::BodyChatPromptHost>>,
     vision_tracker: Option<crate::vision_tracker::LocalVisionTracker>,
     provider_play_id: Option<conduit_core::ActivePlayId>,
@@ -147,15 +150,29 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        Self::prepare_with_frame(advertisement, fragment, play_sequence, retention, None)
+    }
+
+    pub(crate) fn prepare_with_frame(
+        advertisement: &HostAdvertisement,
+        fragment: &PlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+        hosted_frame: Option<&crate::HostedFrameBack>,
+    ) -> Result<Self, String> {
         if advertisement.host_id != fragment.host_id || advertisement.boot_id != fragment.boot_id {
             return Err("remote fragment preparation requires its exact host and Boot".into());
         }
-        if !supports(fragment) {
+        let supported = match hosted_frame {
+            Some(frame) => super::catalog::supports_with_frame(fragment, Some(frame)),
+            None => supports(fragment),
+        };
+        if !supported {
             return Err("remote fragment contains an uninstalled std implementation".into());
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
-        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+        Self::prepare_lowered_with_frame(fragment, lowered, play_sequence, retention, hosted_frame)
     }
 
     pub(crate) fn prepare_lowered(
@@ -164,14 +181,28 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        Self::prepare_lowered_with_frame(fragment, lowered, play_sequence, retention, None)
+    }
+
+    fn prepare_lowered_with_frame(
+        fragment: &PlanFragment,
+        lowered: LoweredPlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+        hosted_frame: Option<&crate::HostedFrameBack>,
+    ) -> Result<Self, String> {
         super::microphone_pcm_back::require_live_for_standing_capture(fragment)?;
         validate_profile(&lowered)?;
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
-        let storage =
-            scheduler_storage::RemoteSchedulerStorage::prepare(fragment, &lowered, retention)?;
+        let storage = scheduler_storage::RemoteSchedulerStorage::prepare(
+            fragment,
+            &lowered,
+            retention,
+            hosted_frame,
+        )?;
         let mut values = storage.value_store()?;
         let play = bind_active_play(
             &fragment.plan_id,
@@ -186,8 +217,23 @@ impl InstalledRemoteFragment {
             #[cfg(target_os = "linux")]
             None,
         )?;
-        let drivers =
-            preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)?;
+        let drivers = match hosted_frame {
+            Some(frame) => preparation::prepare_operations_with_native(
+                fragment,
+                &lowered,
+                &mut values,
+                &play,
+                None,
+                None,
+                preparation::NativePreparation {
+                    hosted_frame: Some(frame),
+                    ..Default::default()
+                },
+            ),
+            None => {
+                preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)
+            }
+        }?;
         let mut tables = KernelTables::prepare(&[&lowered])?;
         tables.bind_fusions(fragment, &lowered)?;
         let signs = storage.sign_log()?;
@@ -252,6 +298,7 @@ impl InstalledRemoteFragment {
             speech_window_hosts,
             speech_result_stream_hosts,
             generated_speech_commit_hosts,
+            pure_expression_hosts: super::pure_expression_back::prepare_hosts(fragment)?,
             body_chat_prompt_hosts,
             vision_tracker,
             worker_text_basis,
@@ -298,6 +345,17 @@ impl InstalledRemoteFragment {
             .scheduler
             .host_value(request.input.value)
             .map_err(|error| format!("read remote std text input: {error:?}"))?;
+        if matches!(
+            contract,
+            conduit_std_offers::PURE_EXPRESSION_HOST_CALL
+                | conduit_std_offers::PURE_FILTER_HOST_CALL
+        ) {
+            return self.complete_pure_expression_host_call(
+                request,
+                maximum_output_bytes,
+                contract == conduit_std_offers::PURE_FILTER_HOST_CALL,
+            );
+        }
         if contract == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
             if !input.is_empty() {
                 return Err("remote body context request carries unexpected bytes".into());
@@ -534,7 +592,7 @@ impl InstalledRemoteFragment {
         });
         let outcome = match poll {
             crate::hosted_body_conversation_context::BodyConversationContextPoll::Pending => {
-                return Ok(false)
+                return Ok(false);
             }
             crate::hosted_body_conversation_context::BodyConversationContextPoll::Lost => {
                 HostCallOutcome {
