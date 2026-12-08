@@ -1414,6 +1414,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 | Request::BodyBrowserAbort { .. }
                 | Request::BodyBrowserCancel { .. }
                 | Request::BodyBrowserLeave { .. }
+                | Request::BodyMemberCarrierReceiver { .. }
                 | Request::BodyMemberCarrierBegin { .. }
                 | Request::BodyMemberCarrierComplete { .. }
                 | Request::BodyMemberCarrierRetire { .. }
