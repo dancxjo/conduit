@@ -1,5 +1,5 @@
 //! Construct the finite operation driver set before Play start.
-use super::{back::InstalledBack, catalog::factory, MAX_NODES};
+use super::{MAX_NODES, back::InstalledBack, catalog::factory};
 use conduit_core::PlanFragment;
 use conduit_kernel::HostedValueStore;
 use conduit_plan_lowering::lowering::LoweredPlanFragment;
@@ -166,6 +166,11 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => {
                 core::mem::size_of::<conduit_kernel::ValueRef>()
+            }
+            conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
+                if placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND =>
+            {
+                super::recognition_text_back::addressed_backing_bytes(placement)?
             }
             conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
                 super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()

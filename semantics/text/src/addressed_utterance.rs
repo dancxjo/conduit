@@ -41,19 +41,7 @@ impl AddressSet {
         }
         let mut admitted = Vec::with_capacity(names.len());
         for name in names {
-            if name.is_empty() {
-                return Err(AddressConfigurationError::EmptyName);
-            }
-            if name.len() > MAX_ADDRESS_NAME_BYTES {
-                return Err(AddressConfigurationError::NameTooLarge);
-            }
-            if name.trim() != *name
-                || name
-                    .chars()
-                    .any(|character| character.is_control() || matches!(character, ',' | ':' | ';'))
-            {
-                return Err(AddressConfigurationError::InvalidName);
-            }
+            validate_address_name(name)?;
             if admitted
                 .iter()
                 .any(|prior: &AddressName| prior.get().eq_ignore_ascii_case(name))
@@ -102,19 +90,42 @@ impl AddressSet {
     /// Borrow a message following a leading name and explicit vocative separator.
     /// A leading subject such as "Pete is outside" does not open this gate.
     pub fn explicit_utterance<'a>(&self, recognized: &'a str) -> Option<&'a str> {
-        let candidate = recognized.trim_start();
-        self.names().get().iter().find_map(|name| {
-            let consumed = matching_prefix_bytes(candidate, name.get())?;
-            let payload = candidate[consumed..]
-                .trim_start()
-                .strip_prefix([',', ':', '—'])?
-                .trim();
-            payload
-                .chars()
-                .any(char::is_alphanumeric)
-                .then_some(payload)
-        })
+        self.names()
+            .get()
+            .iter()
+            .find_map(|name| explicit_utterance_for_name(name.get(), recognized))
     }
+}
+
+pub fn validate_address_name(name: &str) -> Result<(), AddressConfigurationError> {
+    if name.is_empty() {
+        return Err(AddressConfigurationError::EmptyName);
+    }
+    if name.len() > MAX_ADDRESS_NAME_BYTES {
+        return Err(AddressConfigurationError::NameTooLarge);
+    }
+    if name.trim() != name
+        || name
+            .chars()
+            .any(|character| character.is_control() || matches!(character, ',' | ':' | ';'))
+    {
+        return Err(AddressConfigurationError::InvalidName);
+    }
+    Ok(())
+}
+
+/// Extract an explicit vocative utterance for one previously validated name.
+pub fn explicit_utterance_for_name<'a>(name: &str, recognized: &'a str) -> Option<&'a str> {
+    let candidate = recognized.trim_start();
+    let consumed = matching_prefix_bytes(candidate, name)?;
+    let payload = candidate[consumed..]
+        .trim_start()
+        .strip_prefix([',', ':', '—'])?
+        .trim();
+    payload
+        .chars()
+        .any(char::is_alphanumeric)
+        .then_some(payload)
 }
 
 pub fn encode_address_set(addresses: &AddressSet) -> Result<Vec<u8>, AddressValueError> {

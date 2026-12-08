@@ -42,11 +42,6 @@ impl StdHost {
         }) {
             return Err("selected IMAGE does not fund the remote Whisper window provider".into());
         }
-        if fragment.placements.iter().any(|placement| {
-            placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND
-        }) {
-            return Err("selected IMAGE does not fund the addressed-turn workspace".into());
-        }
         if fragment
             .placements
             .iter()

@@ -3,8 +3,8 @@
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::PlannedGear;
 use conduit_kernel::{
-    scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
+    scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
 };
 
 pub(super) static FACTORY: BackFactory = BackFactory {
@@ -104,7 +104,7 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognitionTextBack {
 }
 
 struct AddressedProjection {
-    addresses: conduit_text::AddressSet,
+    name: Box<str>,
     output: [u8; conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES],
     length: usize,
 }
@@ -133,7 +133,7 @@ impl AddressedProjection {
             return step_fail(FailureCode::InvalidInput, 1);
         };
         let text = std::str::from_utf8(&self.output[..length]).expect("projected UTF-8 speech");
-        if let Some(utterance) = self.addresses.explicit_utterance(text) {
+        if let Some(utterance) = conduit_text::explicit_utterance_for_name(&self.name, text) {
             let offset = utterance.as_ptr() as usize - text.as_ptr() as usize;
             let length = utterance.len();
             if !io.output_ready_for(port, length as u32) {
@@ -159,31 +159,25 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl RecognitionTextBack {
     pub(super) fn allocation_capacity(&self) -> usize {
         self.address.as_ref().map_or(0, |address| {
-            // AddressSet preparation admits exactly one configured name.
-            core::mem::size_of::<AddressedProjection>()
-                + core::mem::size_of::<conduit_text::AddressName>()
-                + address
-                    .addresses
-                    .names()
-                    .get()
-                    .iter()
-                    .next()
-                    .expect("one admitted address")
-                    .get()
-                    .len()
+            core::mem::size_of::<AddressedProjection>() + address.name.len()
         })
     }
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
+    let owned;
     let offer = match placement.kind_id.as_str() {
         conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND => {
-            conduit_std_offers::committed_turn_to_text_std_offer()
+            owned = conduit_std_offers::committed_turn_to_text_std_offer();
+            &owned
         }
         conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND => {
-            conduit_std_offers::addressed_turn_to_text_std_offer()
+            conduit_std_offers::addressed_turn_to_text_std_offer_ref()
         }
-        _ => conduit_std_offers::recognition_to_text_std_offer(),
+        _ => {
+            owned = conduit_std_offers::recognition_to_text_std_offer();
+            &owned
+        }
     };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
@@ -195,7 +189,7 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
-        || placement.configuration.len() != offer.checked_front().startup_parameters().len()
+        || placement.configuration.len() != offer.startup_parameters.len()
     {
         return Err("planned recognition-to-text identity does not match installation".into());
     }
@@ -220,23 +214,33 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     })
 }
 
+fn addressed_name(placement: &PlannedGear) -> Result<&str, String> {
+    let [field] = placement.configuration.as_slice() else {
+        return Err("addressed speech requires its exact name field".into());
+    };
+    let conduit_core::ConfigurationValue::Text(name) = &field.value else {
+        return Err("addressed speech requires a configured name".into());
+    };
+    if field.key.as_str() != conduit_tongues::TURN_ADDRESS_KEY {
+        return Err("addressed speech requires its exact name field".into());
+    }
+    conduit_text::validate_address_name(name)
+        .map_err(|error| format!("addressed speech name: {error:?}"))?;
+    Ok(name.as_str())
+}
+
+pub(super) fn addressed_backing_bytes(placement: &PlannedGear) -> Result<usize, String> {
+    Ok(core::mem::size_of::<AddressedProjection>() + addressed_name(placement)?.len())
+}
+
 fn prepare(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
     let address = if placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND {
-        let field = &placement.configuration[0];
-        let conduit_core::ConfigurationValue::Text(name) = &field.value else {
-            return Err("addressed speech requires a configured name".into());
-        };
-        if field.key.as_str() != conduit_tongues::TURN_ADDRESS_KEY {
-            return Err("addressed speech requires its exact name field".into());
-        }
-        let addresses = conduit_text::AddressSet::new(&[name.as_str()])
-            .map_err(|error| format!("addressed speech name: {error:?}"))?;
         Some(Box::new(AddressedProjection {
-            addresses,
+            name: addressed_name(placement)?.into(),
             output: [0; conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES],
             length: 0,
         }))
@@ -251,3 +255,6 @@ fn prepare(
         address,
     }))
 }
+
+#[cfg(test)]
+mod funded_test;
