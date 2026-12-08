@@ -536,3 +536,30 @@ fn coverage_check_retains_the_exact_selected_declaration_without_allocating() {
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn exact_silent_clip_reports_no_speech_without_starting_provider() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+printf 'started' > "${0%/*}/started"
+exit 1
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[0; 160])]).unwrap();
+    let result = adapter.recognize_clip(&clip, &english(), || false).unwrap();
+    assert!(matches!(
+        conduit_tongues::decode_speech_recognition_result(&result).unwrap(),
+        conduit_tongues::SpeechRecognitionResult::NoSpeech(_),
+    ));
+    assert!(matches!(
+        conduit_tongues::project_recognized_text(&result),
+        Err(conduit_tongues::RecognitionTextRefusal::NotRecognized)
+    ));
+    assert!(!root.join("started").exists());
+    assert!(adapter.take_receipt().unwrap().text_sha256.is_none());
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
