@@ -1,4 +1,4 @@
-plot pete-spoken-reply-events (
+plot pete-spoken-history (
     >> context: BodyConversationContext...|
     >> frames: PeteCognitionFrame...|
     >> reflections: U64...| <= 8B
