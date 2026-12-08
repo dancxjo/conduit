@@ -35,6 +35,27 @@ impl KernelResourceLedger {
         Ok(reservation)
     }
 
+    #[cfg(test)]
+    pub(crate) fn prove_funded_reservation_backing(
+        &self,
+        advertisement: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &conduit_plan_lowering::lowering::LoweredPlanFragment,
+    ) {
+        let probe = crate::allocation_probe::begin();
+        let expected = self.remote_reservation_backing_bytes(fragment).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let mut staged = self.clone();
+        let reservation = staged
+            .reserve_funded_placement_resources(advertisement, fragment, lowered)
+            .unwrap();
+        assert_eq!(probe.finish_bytes(), expected);
+        println!("Ryan checked resource reservation metadata backing={expected}");
+        staged.release(reservation).unwrap();
+        assert!(staged.is_idle());
+    }
+
     /// Count the staging clone and the exact requested reservation backing.
     /// Preparation still needs separate lowering, driver and Line custody.
     #[allow(dead_code)] // The selected remote IMAGE funding path is being assembled.
@@ -85,7 +106,7 @@ impl KernelResourceLedger {
             .iter()
             .flat_map(|placement| &placement.resources)
         {
-            if binding.protected.is_some() || binding.content.is_some() {
+            if binding.protected.is_some() {
                 return Err(
                     "remote reservation needs owned backing for selected resource payload".into(),
                 );
@@ -93,6 +114,21 @@ impl KernelResourceLedger {
             add(size_of::<ResourceBinding>())?;
             add(binding.pool_id.as_str().len())?;
             add(binding.class_id.as_str().len())?;
+            if let Some(content) = &binding.content {
+                use conduit_core::{ResourceAccessMode, ResourceRetention, ResourceSharing};
+                if content.contract.access != ResourceAccessMode::ReadPublished
+                    || content.contract.sharing != ResourceSharing::ImmutableReadMany
+                    || content.contract.retention != ResourceRetention::Boot
+                {
+                    return Err(
+                        "remote reservation content is outside the immutable Boot reader profile"
+                            .into(),
+                    );
+                }
+                add(content
+                    .clone_backing_bytes()
+                    .ok_or("remote content backing overflow")?)?;
+            }
             if let Some(compute) = &binding.compute {
                 if compute.architecture_base_kind != conduit_core::ArchitectureBaseKind::HostedOs
                     || compute.service_guarantee != conduit_core::ComputeServiceGuarantee::Shared

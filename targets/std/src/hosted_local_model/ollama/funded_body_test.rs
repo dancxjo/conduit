@@ -248,6 +248,7 @@ fn exercise_thinking(output: ThinkingOutput) {
     ))]
     if render_voice {
         crate::InstalledRemoteFragment::prove_reply_committer_host_backing(scope.fragment());
+        crate::InstalledRemoteFragment::prove_ryan_provider_metadata(scope.fragment(), &host);
         let admitted = host
             .prepare_fixture_remote_fragment(
                 scope.fragment(),

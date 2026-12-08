@@ -3,6 +3,26 @@ use super::*;
 
 impl InstalledRemoteFragment {
     #[cfg(test)]
+    pub(crate) fn prove_ryan_provider_metadata(fragment: &PlanFragment, host: &crate::StdHost) {
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let expected =
+            output_storage::provider_placement_backing_bytes(fragment, &lowered).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let probe = crate::allocation_probe::begin();
+        let retained =
+            output_storage::retain_provider_placements(fragment, &lowered, false).unwrap();
+        assert_eq!(probe.finish_bytes(), expected);
+        assert_eq!(retained.as_ref(), &fragment.placements);
+        println!("Ryan checked provider placement table backing={expected}");
+        host.kernel_resources.prove_funded_reservation_backing(
+            host.advertisement(),
+            fragment,
+            &lowered,
+        );
+    }
+
+    #[cfg(test)]
     pub(crate) fn prove_reply_committer_host_backing(fragment: &PlanFragment) {
         use super::super::generated_speech_commit_back;
         let probe = crate::allocation_probe::begin();

@@ -41,11 +41,7 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
         authority,
         pool_references,
     } = placement;
-    if !realization_characteristics.is_empty()
-        || !realization_properties.is_empty()
-        || !terminal_transductions.is_empty()
-        || !authority.is_empty()
-    {
+    if !realization_characteristics.is_empty() || !terminal_transductions.is_empty() {
         return None;
     }
     let mut bytes = 0usize;
@@ -77,6 +73,24 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
             add(id.len())?;
         }
     }
+    add(size_of_val(realization_properties.as_slice()))?;
+    for property in realization_properties {
+        add(property.clone_backing_bytes()?)?;
+    }
+    add(size_of_val(authority.as_slice()))?;
+    for grant in authority {
+        for field in [
+            grant.grant_id.as_str(),
+            grant.contract_id.as_str(),
+            grant.host_call_contract_id.as_str(),
+            grant.subject_kind.as_str(),
+            grant.host_id.as_str(),
+            grant.boot_id.as_str(),
+            grant.capability_id.as_str(),
+        ] {
+            add(field.len())?;
+        }
+    }
     add(size_of_val(configuration.as_slice()))?;
     for entry in configuration {
         add(entry.key.len())?;
@@ -93,26 +107,38 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
             | KindConfigurationRule::DurationMillis { .. }
             | KindConfigurationRule::TextBytes { .. }
             | KindConfigurationRule::DataLabel { .. } => {}
+            KindConfigurationRule::Structured { profile } => add(profile.as_str().len())?,
             _ => return None,
         }
     }
     add(size_of_val(semantic_contract.laws.as_slice()))?;
     for law in &semantic_contract.laws {
-        let conduit_core::KindSemanticLaw::ValueContracts(contracts) = law else {
-            return None;
-        };
-        add(size_of_val(contracts.as_slice()))?;
-        for value in contracts {
-            if !value.contract.constraints.is_empty() {
-                return None;
+        match law {
+            conduit_core::KindSemanticLaw::ValueContracts(contracts) => {
+                add(size_of_val(contracts.as_slice()))?;
+                for value in contracts {
+                    if !value.contract.constraints.is_empty() {
+                        return None;
+                    }
+                    use conduit_core::FrontValueLocation::*;
+                    let name = match &value.location {
+                        Startup(name) => name.as_str(),
+                        Input(port) | Output(port) | InputAbnormal(port) | OutputAbnormal(port) => {
+                            port.as_str()
+                        }
+                    };
+                    add(name.len())?;
+                    add(value.contract.value_kind.as_str().len())?;
+                }
             }
-            use conduit_core::FrontValueLocation::*;
-            let name = match &value.location {
-                Startup(name) => name.as_str(),
-                Input(port) | Output(port) | InputAbnormal(port) | OutputAbnormal(port) => port.as_str(),
-            };
-            add(name.len())?;
-            add(value.contract.value_kind.as_str().len())?;
+            conduit_core::KindSemanticLaw::RealizationRequirement {
+                property_profile,
+                configuration_key,
+            } => {
+                add(property_profile.as_str().len())?;
+                add(configuration_key.len())?;
+            }
+            _ => return None,
         }
     }
     add(size_of_val(inputs.as_slice()))?;
@@ -133,11 +159,14 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
     }
     add(size_of_val(resources.as_slice()))?;
     for resource in resources {
-        if resource.protected.is_some() || resource.content.is_some() {
+        if resource.protected.is_some() {
             return None;
         }
         add(resource.pool_id.as_str().len())?;
         add(resource.class_id.as_str().len())?;
+        if let Some(content) = &resource.content {
+            add(content.clone_backing_bytes()?)?;
+        }
         if let Some(compute) = &resource.compute {
             add(compute.architecture_base_id.as_str().len())?;
             if let Some(group) = &compute.topology_group_id {
@@ -161,6 +190,7 @@ fn configuration_value_bytes(value: &ConfigurationValue) -> Option<usize> {
             Some(0)
         }
         ConfigurationValue::Text(text) => Some(text.len()),
+        ConfigurationValue::Structured(value) => value.clone_backing_bytes(),
         _ => None,
     }
 }

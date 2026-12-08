@@ -203,15 +203,7 @@ fn owned_layout(
             // The content residence is cloned once into the identity map;
             // the lowered kernel resource binding itself is entirely inline.
             if let Some(content) = &resource.content {
-                for text in [
-                    content.contract.content_profile.as_str(),
-                    content.owner_host.as_str(),
-                    content.owner_boot.as_str(),
-                    content.base_id.as_str(),
-                    content.residence_profile.as_str(),
-                ] {
-                    bytes.add(text.len())?;
-                }
+                bytes.add(content.clone_backing_bytes().ok_or(LoweringError::CapacityOverflow)?)?;
             }
         }
     }

@@ -49,6 +49,15 @@ impl StructuredConfigurationValue {
         &self.profile
     }
 
+    /// Heap bytes requested by cloning this configuration, excluding inline storage.
+    pub fn clone_backing_bytes(&self) -> Option<usize> {
+        let value_bytes = match &self.canonical_value {
+            Cow::Borrowed(_) => 0,
+            Cow::Owned(bytes) => bytes.len(),
+        };
+        self.profile.as_str().len().checked_add(value_bytes)
+    }
+
     pub fn canonical_value(&self) -> &[u8] {
         &self.canonical_value
     }
