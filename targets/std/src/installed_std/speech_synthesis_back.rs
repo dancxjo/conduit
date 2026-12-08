@@ -49,6 +49,7 @@ pub(super) struct SpeechSynthesisBack {
     maximum_block_bytes: u32,
     maximum_input_bytes: u32,
     streaming: bool,
+    reply_event_output: bool,
     input_closed: bool,
     started: bool,
     finished: bool,
@@ -71,6 +72,19 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                 {
                     if !io.output_ready(PortId(0)) {
                         return StepOutcome::Await;
+                    }
+                    if self.reply_event_output
+                        && output.value.byte_len
+                            == conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
+                    {
+                        io.consume_host_completion()
+                            .expect("observed reply completion");
+                        io.send(PortId(0), output.value)
+                            .expect("ready reply completion output");
+                        self.emitted_blocks += 1;
+                        self.pending = None;
+                        self.started = false;
+                        return StepOutcome::Progress;
                     }
                     let input = BoundedValueRef::new(self.continuation, 1)
                         .expect("prepared speech continuation marker");
@@ -207,8 +221,15 @@ fn is_ryan(placement: &PlannedGear) -> bool {
     )
 }
 
+fn reply_event_output(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str() == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+}
+
 fn maximum_block_bytes(placement: &PlannedGear) -> u32 {
-    if is_ryan(placement) {
+    if reply_event_output(placement) {
+        conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+            + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
+    } else if is_ryan(placement) {
         conduit_std_offers::RYAN_PCM_BLOCK_BYTES
     } else {
         conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
@@ -217,8 +238,10 @@ fn maximum_block_bytes(placement: &PlannedGear) -> u32 {
 
 fn maximum_blocks(placement: &PlannedGear) -> Result<u16, String> {
     let bytes = maximum_output_bytes(placement)?;
-    let payload_per_block =
-        maximum_block_bytes(placement) - conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
+    let boundary_blocks = u32::from(reply_event_output(placement));
+    let payload_per_block = maximum_block_bytes(placement)
+        - conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+        - boundary_blocks * conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
     let partial_segment_blocks = if is_streaming(placement) {
         crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
             .map_err(|error| error.to_string())?
@@ -234,9 +257,10 @@ fn maximum_blocks(placement: &PlannedGear) -> Result<u16, String> {
     } else {
         1
     };
-    let blocks =
-        u16::try_from((bytes.div_ceil(payload_per_block) + partial_segment_blocks) * replies)
-            .map_err(|_| "speech synthesis block bound does not fit the kernel".to_string())?;
+    let blocks = u16::try_from(
+        (bytes.div_ceil(payload_per_block) + partial_segment_blocks + boundary_blocks) * replies,
+    )
+    .map_err(|_| "speech synthesis block bound does not fit the kernel".to_string())?;
     if !is_streaming(placement) && blocks > conduit_std_offers::SPEECH_MAXIMUM_BLOCKS {
         return Err("speech synthesis block bound exceeds its execution profile".into());
     }

@@ -40,11 +40,22 @@ pub(super) fn complete(
         .iter_mut()
         .find(|(node, _)| *node == request.node)
         .ok_or("Body Ryan request has no selected session")?;
+    let mut encoded = [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize
+        + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES];
     let result = match operation.contract_id.as_str() {
         conduit_std_offers::RYAN_STREAM_OPERATION => session.next(input, cancelled),
-        conduit_std_offers::RYAN_REPLY_STREAM_OPERATION => {
-            session.next_encoded_reply_event(input, cancelled)
-        }
+        conduit_std_offers::RYAN_REPLY_STREAM_OPERATION => session
+            .next_pcm_reply_event(input, cancelled)
+            .and_then(|event| {
+                event
+                    .map(|event| {
+                        let length = event
+                            .encode_into(&mut encoded)
+                            .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+                        Ok(&encoded[..length])
+                    })
+                    .transpose()
+            }),
         _ => return Err("Body Ryan request selected an unknown Host Call".into()),
     };
     let outcome = match result {

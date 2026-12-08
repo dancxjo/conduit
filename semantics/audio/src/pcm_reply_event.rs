@@ -2,6 +2,7 @@
 
 use crate::PcmFrameHeader;
 
+pub const PCM_REPLY_EVENT_VALUE_KIND: &str = "audio/pcm-reply-event@1";
 pub const PCM_REPLY_EVENT_PREFIX_BYTES: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

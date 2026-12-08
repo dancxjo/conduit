@@ -27,8 +27,9 @@ pub fn speech_commit_reply_events_contract() -> conduit_core::Kind {
 pub fn speech_synthesize_reply_events_contract() -> conduit_core::Kind {
     let mut kind = crate::streaming_synthesize_semantic_contract();
     kind.kind_id = conduit_core::kind_id(SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND);
-    kind.kind_contract_revision = "conduit.speech/synthesize-reply-events@1".into();
+    kind.kind_contract_revision = "conduit.speech/synthesize-reply-events@2".into();
     kind.inputs[0].value_kind = conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    kind.outputs[0].value_kind = conduit_core::kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
     kind.startup_parameters
         .push(conduit_core::FrontStartupParameter {
             name: "maximum-replies".into(),

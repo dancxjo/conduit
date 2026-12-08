@@ -11,9 +11,9 @@ pub const RYAN_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-medium-stream@1";
 pub const RYAN_STREAM_PROFILE: &str = "std/ryan-ort-1.23.2-s16le-22050-mono-p100@2";
 pub const RYAN_STREAM_ARTIFACT: &str = "conduit-std-host/ryan-onnx-medium-stream@1";
 pub const RYAN_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-stream-next@2";
-pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-medium-reply-events@1";
-pub const RYAN_REPLY_STREAM_ARTIFACT: &str = "conduit-std-host/ryan-onnx-medium-reply-events@1";
-pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-event-next@1";
+pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-medium-reply-events@2";
+pub const RYAN_REPLY_STREAM_ARTIFACT: &str = "conduit-std-host/ryan-onnx-medium-reply-events@2";
+pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-event-next@2";
 pub const RYAN_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
 pub const RYAN_CONTENT_PROFILE: &str = "std/ryan-onnx-provider-closure@1";
 pub const RYAN_MAXIMUM_SEGMENTS: u32 = 32;
@@ -55,7 +55,12 @@ fn ryan_offer(
     artifact: &str,
     mut call: conduit_core::HostCallRequirement,
 ) -> CapabilityOffer {
-    call.maximum_output_bytes = RYAN_PCM_BLOCK_BYTES;
+    call.maximum_output_bytes = RYAN_PCM_BLOCK_BYTES
+        + if call.contract_id.as_str() == RYAN_REPLY_STREAM_OPERATION {
+            conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
+        } else {
+            0
+        };
     let mut resource = resource_requirement(RYAN_RESOURCE_CLASS, 1);
     resource.content = Some(provider);
     let authority = AuthorityRequirement {

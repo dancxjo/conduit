@@ -79,7 +79,7 @@ impl PreparedRyanStream {
         if timeout.is_zero()
             || !matches!(
                 placement.kind_contract_revision.as_str(),
-                "conduit.speech/synthesize-stream@3" | "conduit.speech/synthesize-reply-events@1"
+                "conduit.speech/synthesize-stream@3" | "conduit.speech/synthesize-reply-events@2"
             )
         {
             return Err(RyanStreamFailure::InvalidLimits);
