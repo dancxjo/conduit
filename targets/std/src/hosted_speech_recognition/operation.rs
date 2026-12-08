@@ -216,6 +216,23 @@ impl WhisperSpeechAdapter {
         operation: &mut PendingRecognition,
         cancelled: bool,
     ) -> Result<Option<Vec<u8>>, WhisperFailure> {
+        let Some(result) = self.poll_recognition_result(operation, cancelled)? else {
+            return Ok(None);
+        };
+        match conduit_tongues::encode_speech_recognition_result(&result) {
+            Ok(encoded) => Ok(Some(encoded)),
+            Err(_) => {
+                self.last_receipt.take();
+                Err(WhisperFailure::OutputOverflow)
+            }
+        }
+    }
+
+    pub(crate) fn poll_recognition_result(
+        &mut self,
+        operation: &mut PendingRecognition,
+        cancelled: bool,
+    ) -> Result<Option<conduit_tongues::SpeechRecognitionResult>, WhisperFailure> {
         if cancelled {
             operation.silent_input.take();
             operation.running.take();

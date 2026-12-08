@@ -31,23 +31,22 @@ impl WindowOutput {
         }
     }
 
-    fn encode(self, clip: &[u8], result: &[u8]) -> Result<Option<Vec<u8>>, WhisperFailure> {
+    fn encode(
+        self,
+        clip: &[u8],
+        result: conduit_tongues::SpeechRecognitionResult,
+    ) -> Result<Option<Vec<u8>>, WhisperFailure> {
         match self {
-            Self::Events => conduit_tongues::recognition_result_to_window_event(result)
+            Self::Events => conduit_tongues::encode_window_event(result)
                 .map_err(|_| WhisperFailure::OutputOverflow),
-            Self::CommittedClips => {
-                conduit_tongues::encode_recognized_clip_completion(clip, result).map_err(|error| {
-                    match error {
-                        conduit_tongues::ClipCommitRefusal::InvalidClip => {
-                            WhisperFailure::InvalidClip
-                        }
-                        conduit_tongues::ClipCommitRefusal::OutputBound => {
-                            WhisperFailure::OutputOverflow
-                        }
-                        _ => WhisperFailure::InvalidProvider,
+            Self::CommittedClips => conduit_tongues::encode_recognized_clip_result(clip, result)
+                .map_err(|error| match error {
+                    conduit_tongues::ClipCommitRefusal::InvalidClip => WhisperFailure::InvalidClip,
+                    conduit_tongues::ClipCommitRefusal::OutputBound => {
+                        WhisperFailure::OutputOverflow
                     }
-                })
-            }
+                    _ => WhisperFailure::InvalidProvider,
+                }),
         }
     }
 }
@@ -166,7 +165,7 @@ impl InstalledRemoteFragment {
             }
         }
         let result = match adapter {
-            Some(adapter) => adapter.poll_recognition(
+            Some(adapter) => adapter.poll_recognition_result(
                 pending.operation.as_mut().expect("Whisper launch finished"),
                 false,
             ),
@@ -174,11 +173,11 @@ impl InstalledRemoteFragment {
         };
         let event = match result {
             Ok(None) => return Ok(false),
-            Ok(Some(encoded)) => {
+            Ok(Some(result)) => {
                 let work = self.host_request_view(request)?;
                 let output = WindowOutput::for_operation(work.contract_id.as_str())
                     .ok_or("Whisper window completion has no exact output operation")?;
-                output.encode(work.input, &encoded)
+                output.encode(work.input, result)
             }
             Err(error) => Err(error),
         };

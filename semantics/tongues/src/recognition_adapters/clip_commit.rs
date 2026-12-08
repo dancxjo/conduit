@@ -25,7 +25,22 @@ pub fn encode_recognized_clip_completion(
     encoded_clip: &[u8],
     encoded_result: &[u8],
 ) -> Result<Option<Vec<u8>>, ClipCommitRefusal> {
-    let Some(turn) = commit_recognized_clip(encoded_clip, encoded_result)? else {
+    encode_committed_turn(commit_recognized_clip(encoded_clip, encoded_result)?)
+}
+
+/// Encode one committed turn directly from the recognizing Host Call.
+pub fn encode_recognized_clip_result(
+    encoded_clip: &[u8],
+    result: SpeechRecognitionResult,
+) -> Result<Option<Vec<u8>>, ClipCommitRefusal> {
+    let clip = PcmClipView::decode(encoded_clip).map_err(|_| ClipCommitRefusal::InvalidClip)?;
+    encode_committed_turn(commit_clip_result(&clip, encoded_clip, result)?)
+}
+
+fn encode_committed_turn(
+    turn: Option<CommittedClipTurn>,
+) -> Result<Option<Vec<u8>>, ClipCommitRefusal> {
+    let Some(turn) = turn else {
         return Ok(None);
     };
     let encoded = turn.encode().map_err(|_| ClipCommitRefusal::OutputBound)?;
@@ -44,6 +59,14 @@ pub fn commit_recognized_clip(
     let clip = PcmClipView::decode(encoded_clip).map_err(|_| ClipCommitRefusal::InvalidClip)?;
     let result = decode_speech_recognition_result(encoded_result)
         .map_err(|_| ClipCommitRefusal::InvalidRecognition)?;
+    commit_clip_result(&clip, encoded_clip, result)
+}
+
+fn commit_clip_result(
+    clip: &PcmClipView<'_>,
+    encoded_clip: &[u8],
+    result: SpeechRecognitionResult,
+) -> Result<Option<CommittedClipTurn>, ClipCommitRefusal> {
     let (audio_digest, audio_bytes) = match &result {
         SpeechRecognitionResult::Recognized(value) => {
             (value.audio_sha256().get(), value.audio_extent_bytes())
@@ -116,6 +139,12 @@ mod tests {
         let output = encode_recognized_clip_completion(&pcm, &encoded)
             .unwrap()
             .unwrap();
+        assert_eq!(
+            encode_recognized_clip_result(&pcm, result)
+                .unwrap()
+                .as_deref(),
+            Some(output.as_slice()),
+        );
         assert!(output.len() <= MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize);
         let turn = CommittedClipTurn::decode(&output).unwrap();
         assert_eq!(turn.message().text, "Pete, hello");

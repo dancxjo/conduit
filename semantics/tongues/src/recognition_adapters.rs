@@ -274,7 +274,16 @@ pub fn recognition_result_to_terminal_event(
 pub fn recognition_result_to_window_event(
     encoded_result: &[u8],
 ) -> Result<Option<Vec<u8>>, RecognitionAdapterRefusal> {
-    let event = recognition_result_event(encoded_result)?;
+    let result = decode_speech_recognition_result(encoded_result)
+        .map_err(|_| RecognitionAdapterRefusal::InvalidResult)?;
+    encode_window_event(result)
+}
+
+/// Encode a window directly from a typed result held by the same Host Call.
+pub fn encode_window_event(
+    result: crate::SpeechRecognitionResult,
+) -> Result<Option<Vec<u8>>, RecognitionAdapterRefusal> {
+    let event = event_from_recognition_result(result);
     if matches!(event, RecognitionEvent::Completed) {
         return Ok(None);
     }

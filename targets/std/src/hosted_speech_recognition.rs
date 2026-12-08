@@ -338,7 +338,7 @@ impl WhisperSpeechAdapter {
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
         diagnostic_bytes: u16,
-    ) -> Result<Vec<u8>, WhisperFailure> {
+    ) -> Result<conduit_tongues::SpeechRecognitionResult, WhisperFailure> {
         if transcript.len() > self.limits.maximum_text_bytes as usize {
             return Err(WhisperFailure::OutputOverflow);
         }
@@ -362,8 +362,6 @@ impl WhisperSpeechAdapter {
             )
         }
         .map_err(|_| WhisperFailure::OutputOverflow)?;
-        let encoded_result = conduit_tongues::encode_speech_recognition_result(&result)
-            .map_err(|_| WhisperFailure::OutputOverflow)?;
         let text_sha256 = (!transcript.is_empty())
             .then(|| format!("{:x}", Sha256::digest(transcript.as_bytes())));
         self.last_receipt = Some(WhisperRecognitionReceipt {
@@ -372,7 +370,7 @@ impl WhisperSpeechAdapter {
             text_bytes: transcript.len() as u16,
             diagnostic_bytes,
         });
-        Ok(encoded_result)
+        Ok(result)
     }
 
     pub fn take_receipt(&mut self) -> Option<WhisperRecognitionReceipt> {
