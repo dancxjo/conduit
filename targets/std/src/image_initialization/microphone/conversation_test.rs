@@ -16,14 +16,51 @@ use conduit_plot::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, sync::atomic::Ordering,
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
     time::Instant,
 };
 
 #[test]
 fn checked_audio_body_delivers_capture_to_committed_whisper_turn() {
+    check_committed_turn(None, "Pete, hello");
+}
+
+struct ReviewedWhisper {
+    executable: PathBuf,
+    model: PathBuf,
+    pcm: PathBuf,
+}
+
+#[test]
+#[ignore = "requires reviewed Whisper and prerecorded speech PCM"]
+fn checked_audio_body_recognizes_reviewed_pete_speech() {
+    let path = |key| PathBuf::from(std::env::var_os(key).expect(key));
+    let clips = path("PETE_REAL_WHISPER_CLIPS");
+    check_committed_turn(
+        Some(ReviewedWhisper {
+            executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
+            model: path("PETE_REAL_WHISPER_MODEL"),
+            pcm: clips.join("addressed-c.pcm"),
+        }),
+        "Pete, what did I just ask you?",
+    );
+    check_committed_turn(
+        Some(ReviewedWhisper {
+            executable: path("PETE_REAL_WHISPER_EXECUTABLE"),
+            model: path("PETE_REAL_WHISPER_MODEL"),
+            pcm: clips.join("addressed-d.pcm"),
+        }),
+        "Pete, tell me your name.",
+    );
+}
+
+fn check_committed_turn(reviewed: Option<ReviewedWhisper>, expected: &str) {
     let root = tempfile::tempdir().unwrap();
-    let mut host = audio_host(root.path());
+    let mut host = audio_host(root.path(), reviewed.as_ref());
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles).unwrap();
@@ -152,7 +189,7 @@ fn checked_audio_body_delivers_capture_to_committed_whisper_turn() {
             .unwrap(),
         RemoteIngressOutcome::Accepted { sequence: 0 }
     );
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let turn = loop {
         play.step().unwrap();
         if let Some(request) = play.next_host_request() {
@@ -182,11 +219,14 @@ fn checked_audio_body_delivers_capture_to_committed_whisper_turn() {
         );
         std::thread::sleep(Duration::from_millis(2));
     };
-    assert_eq!(turn.message().text, "Pete, hello");
+    assert_eq!(turn.message().text, expected);
     host.release_remote_fragment(play).unwrap();
     assert_eq!(meter.load(Ordering::Acquire), baseline);
     assert!(host.kernel_resources.is_idle());
-    println!("ordinary checked capture, endpoint and Whisper produced one committed turn");
+    println!(
+        "ordinary checked capture, endpoint and Whisper committed {:?}",
+        turn.message().text
+    );
 }
 
 fn save_executable(path: &Path, script: &str) {
@@ -194,40 +234,56 @@ fn save_executable(path: &Path, script: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-fn audio_host(root: &Path) -> StdHost {
+fn audio_host(root: &Path, reviewed: Option<&ReviewedWhisper>) -> StdHost {
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
     let microphone = root.join("arecord");
-    let whisper = root.join("whisper");
-    let model = root.join("model.bin");
     let coverage_file = root.join("coverage.native");
-    let speech = "\020\020".repeat(320);
-    let silence = "\000\000".repeat(320);
-    let script = format!(
-        r#"#!/bin/sh
-if [ "$2" = "-l" ]; then
-    printf '%s
-' 'card 65535: PeteFixture [Pete fixture], device 7: Fixture [Fixture]'
-    exit 0
-fi
-i=0
+    let silence = "\\000\\000".repeat(320);
+    let payload = if let Some(reviewed) = reviewed {
+        let mut pcm = fs::read(&reviewed.pcm).unwrap();
+        assert!(!pcm.is_empty() && pcm.len() % 2 == 0);
+        pcm.resize(pcm.len().next_multiple_of(640), 0);
+        let path = root.join("speech.pcm");
+        fs::write(&path, pcm).unwrap();
+        format!("for i in 1 2 3 4 5 6 7 8 9 10; do printf '{silence}'; done\n/bin/cat {path:?}\nwhile :; do printf '{silence}'; done")
+    } else {
+        let speech = "\\020\\020".repeat(320);
+        format!(
+            r#"i=0
 while :; do
     if [ "$i" -ge 20 ] && [ "$i" -lt 35 ]; then printf '{speech}'; else printf '{silence}'; fi
     i=$((i+1))
-done
+done"#
+        )
+    };
+    let script = format!(
+        r#"#!/bin/sh
+set -e
+if [ "$2" = "-l" ]; then
+    printf '%s\n' 'card 65535: PeteFixture [Pete fixture], device 7: Fixture [Fixture]'
+    exit 0
+fi
+{payload}
 "#
     );
     save_executable(&microphone, &script);
-    save_executable(
-        &whisper,
-        r#"#!/bin/sh
+    let (whisper, model) = if let Some(reviewed) = reviewed {
+        (reviewed.executable.clone(), reviewed.model.clone())
+    } else {
+        let whisper = root.join("whisper");
+        let model = root.join("model.bin");
+        save_executable(
+            &whisper,
+            r#"#!/bin/sh
 while [ $# -gt 0 ]; do
     if [ "$1" = --output-file ]; then out=$2; shift 2; else shift; fi
 done
-printf 'Pete, hello
-' > "${out}.txt"
+printf 'Pete, hello\n' > "${out}.txt"
 "#,
-    );
-    fs::write(&model, b"synthetic review model").unwrap();
+        );
+        fs::write(&model, b"synthetic review model").unwrap();
+        (whisper, model)
+    };
     let discovery = WhisperDiscovery::inspect(&whisper, &model).unwrap();
     let coverage = crate::hosted_language::tests::fixture_coverage(
         &discovery.provider_identity(),
@@ -235,14 +291,14 @@ printf 'Pete, hello
         "language/english",
     );
     fs::write(&coverage_file, coverage.clone().encode().unwrap()).unwrap();
-    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(3));
+    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(20));
     let (recognition, _) = super::super::checked_recognizer_fixture::build(
         &whisper,
         &model,
         &coverage_file,
         &discovery,
         limits,
-        256 * 1024 * 1024,
+        768 * 1024 * 1024,
     );
     let mut source = recognition.configuration().clone();
     source.limits.heap_arena_bytes = 1024 * 1024 * 1024;
