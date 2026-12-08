@@ -2,6 +2,8 @@
 use super::*;
 use conduit_core::{process_owned_line_offer_with_limits, AuthorityGrant, LinkLimits};
 
+#[path = "split_speech_body_scope.rs"]
+mod body_scope;
 #[path = "split_speech_execution.rs"]
 mod execution;
 
@@ -209,6 +211,7 @@ pub(super) fn verify(
         assert_eq!(cord.value_kind.as_str(), value_kind);
     }
     if microphone.is_some() {
+        body_scope::verify(&plan, &advertisements);
         let clock = verify_standing_capture(&plan, &owner.host_id, capture_bound, audio_bound);
         if std::env::var_os("PETE_STANDING_CAPTURE_REPLAY").is_some() {
             whisper_reply_fixture::set_standing_clock(clock);
