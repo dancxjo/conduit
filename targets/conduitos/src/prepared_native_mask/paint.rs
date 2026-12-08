@@ -43,14 +43,24 @@ impl PreparedNativeMask {
             } else {
                 1
             };
+            let resting = presentation.base_x == 0 && presentation.adjacent.is_none();
+            let overlay = if resting {
+                None
+            } else {
+                Some(scene.shelf_overlay().map_err(Error::Scene)?)
+            };
+            let overlay = overlay
+                .as_ref()
+                .filter(|overlay| !overlay.commands().is_empty());
             let mut scene_error = None;
             let receipt = self
                 .compositor
-                .repaint_mask_pages(
+                .repaint_mask_pages_with_overlay(
                     scene.face(),
                     &show,
                     &self.display_base,
                     &offsets[..count],
+                    overlay,
                     |index, target| {
                         let page = if index == 0 {
                             presentation.base_page
@@ -60,7 +70,12 @@ impl PreparedNativeMask {
                                 .expect("admitted neighboring page")
                                 .page
                         };
-                        let frame = scene.frame_at_page(page).map_err(|error| {
+                        let frame = if resting {
+                            scene.frame()
+                        } else {
+                            scene.frame_at_page(page)
+                        }
+                        .map_err(|error| {
                             scene_error = Some(error);
                             NativeCompositorError::Display(
                                 crate::display::DisplayError::InvalidExtent,

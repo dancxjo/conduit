@@ -71,6 +71,10 @@ impl NativeFaceScene {
         contains(self.shelf_handle(), x, y).then_some(ShelfControl::Handle)
     }
 
+    pub(crate) fn views_contact(&self, x: i16, y: i16) -> bool {
+        self.shelf_hit(x, y).is_some()
+    }
+
     pub(super) fn activate_shelf(&mut self, x: i16, y: i16) -> FaceSceneInput {
         self.shelf_hit(x, y)
             .map_or(FaceSceneInput::Unchanged, |control| {
