@@ -10,6 +10,8 @@ use std::io::{Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
 use std::time::Instant;
 
+mod reply_playback;
+
 const MAXIMUM_DIAGNOSTIC_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +104,7 @@ pub struct AlsaAplaySession {
     selection: HostedPlaybackSelection,
     prepared_start: Option<Box<PreparedAplayStart>>,
     retired: bool,
+    next_reply: u64,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
@@ -119,6 +122,7 @@ impl AlsaAplaySession {
             selection,
             prepared_start: None,
             retired: false,
+            next_reply: 0,
             child: None,
             stdin: None,
             stderr: None,

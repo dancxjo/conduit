@@ -127,3 +127,35 @@ fn wrong_profile_refuses_before_open() {
     );
     assert!(session.child.is_none());
 }
+
+#[cfg(conduit_prepared_process_layout)]
+#[test]
+fn reply_completion_reaps_child_and_flow_close_retires_session() {
+    use conduit_audio::{PcmReplyEvent, PCM_REPLY_EVENT_PREFIX_BYTES};
+
+    let picked = selection().with_executable_sha256("ab".repeat(32)).unwrap();
+    let mut session = AlsaAplaySession::resolved_checked(picked).unwrap();
+    session.child = Some(Command::new("/bin/true").spawn().unwrap());
+    session.lifecycle = PlaybackLifecycle::FirstFrameCommitted;
+    assert_eq!(
+        session.finish_reply_playback(),
+        Err(PlaybackFailure::InvalidLifecycle)
+    );
+    let mut encoded = [0; PCM_REPLY_EVENT_PREFIX_BYTES];
+    PcmReplyEvent::Completed { reply: 1 }
+        .encode_into(&mut encoded)
+        .unwrap();
+    assert_eq!(
+        session.play_reply_event(&encoded),
+        Err(PlaybackFailure::DiscontinuousInput)
+    );
+    assert!(session.child.is_some());
+    PcmReplyEvent::Completed { reply: 0 }
+        .encode_into(&mut encoded)
+        .unwrap();
+    session.play_reply_event(&encoded).unwrap();
+    assert!(session.child.is_none());
+    assert!(!session.retired);
+    session.finish_reply_playback().unwrap();
+    assert!(session.retired);
+}
