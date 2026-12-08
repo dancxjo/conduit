@@ -6,6 +6,9 @@ use conduit_core::kind_id;
 use conduit_face::{Face, FaceRole, FaceUtteranceProvenance};
 use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
 
+#[path = "graph_input.rs"]
+mod graph_input;
+
 #[cfg(test)]
 #[path = "input_tests.rs"]
 mod tests;
@@ -73,6 +76,9 @@ pub(super) fn parse_command(
     reader: &SpokenFaceSession,
     face: &Face,
 ) -> Result<ReaderCommand, &'static str> {
+    if let Some(command) = graph_input::parse(line, face) {
+        return command;
+    }
     match line {
         "help" => Ok(ReaderCommand::Help),
         "summary" => Ok(ReaderCommand::Summary),
@@ -121,6 +127,15 @@ pub(super) fn parse_command(
                     return Err("focus subject needs an exact subject ID");
                 }
                 return Ok(ReaderCommand::FocusSubject(subject.into()));
+            }
+            if let Some(name) = line.strip_prefix("focus action ") {
+                let identity = graph_input::resolve_name(
+                    name,
+                    face.actions
+                        .iter()
+                        .map(|action| (action.identity.as_str(), action.name.as_str())),
+                )?;
+                return Ok(ReaderCommand::FocusAction(identity.into()));
             }
             if let Some(action) = line.strip_prefix("focus ") {
                 if action.is_empty() {

@@ -28,7 +28,9 @@ mod command_validation;
 mod commands;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
-pub use reader_contract::{ReaderCommand, ReaderResult, SpokenFaceRefusal, SpokenTextReadout};
+pub use reader_contract::{
+    ReaderCommand, ReaderProjection, ReaderResult, SpokenFaceRefusal, SpokenTextReadout,
+};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

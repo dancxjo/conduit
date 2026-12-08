@@ -26,7 +26,16 @@ impl SpokenFaceSession {
                 if self.reading.take().is_some() {
                     interrupted = Some(self.finish_turn(SpokenTurnOutcome::Cancelled));
                 }
-                self.begin_message("Enter one command per line. Type help to repeat this guide. Type summary for the useful overview. Type read remaining for three current items, then more items to continue. Type read current items for the complete primary-item stream. Type read all for the complete view; next, previous, or repeat to move. Type next action to find a control. Type focus followed by an offered action ID when you know it. Type edit followed by the announced argument name and new value, then type activate to apply it. Type stop to interrupt speech, or quit to leave.".into());
+                let mut guide = String::from("Enter one command per line. Type help to repeat this guide. Type summary for the useful overview. Type read remaining for three current items, then more items to continue. Type read current items for the complete primary-item stream. Type read all for the complete view; next, previous, or repeat to move. Type next action to find a control. Type focus followed by an offered action ID when you know it, or focus action followed by its announced name. Type edit followed by the announced argument name and new value, then type activate to apply it. Type stop to interrupt speech, or quit to leave.");
+                if self
+                    .face
+                    .subjects
+                    .iter()
+                    .any(|subject| subject.role == FaceRole::Gear)
+                {
+                    guide.push_str(" Type read graph to hear the structure. Type inspect graph followed by a Gear, Port, or Cord name to hear its details.");
+                }
+                self.begin_message(guide);
             }
             ReaderCommand::Summary => {
                 let wording = primary_face_clauses(&self.face)?.join(" ");
@@ -62,6 +71,20 @@ impl SpokenFaceSession {
                 }
                 self.begin_message(clauses.join(" "));
                 self.item_cursor = Some(cursor);
+            }
+            ReaderCommand::ReadProjection(selection) => {
+                self.cursor
+                    .read_projection(
+                        &self.face,
+                        &selection.navigation,
+                        &selection.projection,
+                        &selection.cursor,
+                    )
+                    .map_err(reading_refusal)?;
+                if self.reading.take().is_some() {
+                    interrupted = Some(self.finish_turn_receipt(SpokenTurnOutcome::Cancelled));
+                }
+                self.begin_cursor_clauses();
             }
             ReaderCommand::ReadAll
             | ReaderCommand::ReadCurrentItems
