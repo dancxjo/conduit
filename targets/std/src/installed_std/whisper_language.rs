@@ -30,6 +30,7 @@ impl WhisperLanguages {
                 conduit_tongues::SPEECH_RECOGNIZE_KIND
                     | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
                     | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
+                    | conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
             ) {
                 continue;
             }
