@@ -17,6 +17,7 @@ const MAXIMUM_BYTES: u64 = 128 * 1024 * 1024;
 /// part of the explicitly trusted installed Host platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EspeakDiscovery {
+    pub(super) ryan: bool,
     pub(super) executable: PathBuf,
     pub(super) data_root: PathBuf,
     pub(super) engine: PathBuf,
@@ -30,7 +31,11 @@ pub struct EspeakDiscovery {
 }
 impl EspeakDiscovery {
     pub fn provider_identity(&self) -> String {
-        format!("espeak/provider/{}", self.provider_sha256)
+        format!(
+            "{}/provider/{}",
+            if self.ryan { "ryan-onnx" } else { "espeak" },
+            self.provider_sha256
+        )
     }
 
     /// Reviewed declaration for this exact voice and installed provider closure.
@@ -178,6 +183,7 @@ impl EspeakDiscovery {
         }
         let digest: [u8; 32] = hash.finalize().into();
         Ok(Self {
+            ryan: false,
             executable,
             data_root,
             engine,
@@ -190,11 +196,98 @@ impl EspeakDiscovery {
             coverage: None,
         })
     }
+    /// Select the installed Piper runtime and the named Ryan model together.
+    pub fn inspect_ryan(python: &Path, runtime: &Path) -> Result<Self, EspeakFailure> {
+        let executable = regular(python)?;
+        let data_root = exact(runtime)?;
+        let model = regular(&data_root.join("en_US-ryan-medium.onnx"))?;
+        let config = regular(&data_root.join("en_US-ryan-medium.onnx.json"))?;
+        let config_file = fs::File::open(config).map_err(|_| EspeakFailure::InvalidProvider)?;
+        let config: serde_json::Value = serde_json::from_reader(config_file.take(65_536))
+            .map_err(|_| EspeakFailure::InvalidProvider)?;
+        if config["audio"]["sample_rate"].as_u64() != Some(22_050) {
+            return Err(EspeakFailure::InvalidProvider);
+        }
+        let mut files = vec![("executable".to_owned(), executable.clone())];
+        let mut remaining = MAXIMUM_FILES;
+        collect(&data_root, &data_root, 0, &mut remaining, &mut files)?;
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut hash = Sha256::new();
+        hash.update(
+            b"conduit.ryan-onnx/provider-closure@1\0raw-22050-mono-noise-0.4-0.4-length-1.08\0",
+        );
+        let mut bytes = 0u64;
+        for (name, path) in &files {
+            let mut file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
+            let size = file
+                .metadata()
+                .map_err(|_| EspeakFailure::InvalidProvider)?
+                .len();
+            bytes = bytes
+                .checked_add(size)
+                .filter(|n| *n <= 512 * 1024 * 1024)
+                .ok_or(EspeakFailure::InvalidProvider)?;
+            field(&mut hash, name.as_bytes());
+            hash.update(size.to_le_bytes());
+            let read = std::io::copy(&mut (&mut file).take(size + 1), &mut hash)
+                .map_err(|_| EspeakFailure::ProviderChanged)?;
+            if read != size {
+                return Err(EspeakFailure::ProviderChanged);
+            }
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        Ok(Self {
+            ryan: true,
+            executable,
+            data_root,
+            engine: model,
+            voice: "en-US-ryan-medium".into(),
+            dependencies: Vec::new(),
+            provider_sha256: digest.iter().map(|b| format!("{b:02x}")).collect(),
+            digest,
+            bytes: bytes as u32,
+            items: files.len() as u32,
+            coverage: None,
+        })
+    }
+    /// The explicitly selected Ryan-medium profile maps to English.
+    pub fn declare_ryan_english(self) -> Result<Self, EspeakFailure> {
+        use conduit_language::{
+            LanguageCoverage, LanguageExternalIdentity, LanguageId, LanguageMappingDeclaration,
+        };
+        use conduit_plot::rust_binding::BoundedSequence;
+        if !self.ryan {
+            return Err(EspeakFailure::InvalidProvider);
+        }
+        let provider = self.provider_identity();
+        let coverage = (|| {
+            let english = LanguageId::new("language/english".into())?;
+            let row = LanguageMappingDeclaration::new(
+                LanguageExternalIdentity::new(provider.clone(), self.voice.clone())?,
+                english.clone(),
+                None,
+            )?;
+            LanguageCoverage::new(
+                provider,
+                BoundedSequence::try_from_iter([english]).expect("one language"),
+                BoundedSequence::try_from_iter([row]).expect("one mapping"),
+                "host-declared@1".into(),
+                BoundedSequence::try_from_iter([]).expect("no varieties"),
+                false,
+            )
+        })()
+        .map_err(|_| EspeakFailure::InvalidProvider)?;
+        self.declare_language_coverage(coverage)
+    }
     pub fn content_requirement(&self) -> ResourceContentRequirement {
         ResourceContentRequirement {
             identity: ResourceSemanticIdentity::from_digest(self.digest),
             version: ResourceVersionIdentity::from_digest(self.digest),
-            content_profile: kind_id(conduit_std_offers::ESPEAK_PROVIDER_CONTENT_PROFILE),
+            content_profile: kind_id(if self.ryan {
+                "std/ryan-onnx-provider-closure@1"
+            } else {
+                conduit_std_offers::ESPEAK_PROVIDER_CONTENT_PROFILE
+            }),
             maximum_bytes: self.bytes,
             maximum_items: self.items,
             retention: ResourceRetention::Boot,
@@ -207,15 +300,23 @@ impl EspeakDiscovery {
         }
     }
     pub(super) fn pool_id(&self) -> String {
-        format!("std/espeak-ng/{}", self.provider_sha256)
+        format!(
+            "std/{}/{}",
+            if self.ryan { "ryan-onnx" } else { "espeak-ng" },
+            self.provider_sha256
+        )
     }
     pub(super) fn verify(&self) -> Result<(), EspeakFailure> {
-        let mut current = Self::inspect(
-            &self.executable,
-            &self.data_root,
-            &self.voice,
-            &self.dependencies,
-        )
+        let mut current = if self.ryan {
+            Self::inspect_ryan(&self.executable, &self.data_root)
+        } else {
+            Self::inspect(
+                &self.executable,
+                &self.data_root,
+                &self.voice,
+                &self.dependencies,
+            )
+        }
         .map_err(|_| EspeakFailure::ProviderChanged)?;
         current.coverage = self.coverage.clone();
         if current != *self {

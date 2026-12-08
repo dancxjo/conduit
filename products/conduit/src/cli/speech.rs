@@ -41,8 +41,14 @@ pub(crate) struct InstalledSpeechOptions {
 #[derive(Debug, Default, Args)]
 pub(crate) struct BirthSpeechOptions {
     /// Speak through one selected, currently discovered ALSA speaker.
-    #[arg(long, requires_all = ["speaker_card", "speaker_device", "speech_executable", "speech_data", "speech_engine", "speech_language_coverage"])]
+    #[arg(long, requires_all = ["speaker_card", "speaker_device", "screen_free_voice"])]
     pub(crate) speak: bool,
+    /// Installed Piper package directory containing the Ryan ONNX model and configuration.
+    #[arg(long, group = "screen_free_voice", requires_all = ["speak", "ryan_python"], conflicts_with_all = ["speech_executable", "speech_data", "speech_engine", "speech_voice", "speech_language_coverage"])]
+    pub(crate) ryan_runtime: Option<PathBuf>,
+    /// Exact Python interpreter for the selected Piper installation.
+    #[arg(long, requires = "ryan_runtime")]
+    pub(crate) ryan_python: Option<PathBuf>,
     /// ALSA card ID from `conduit body speech-options`.
     #[arg(long, requires = "speak")]
     pub(crate) speaker_card: Option<String>,
@@ -50,7 +56,7 @@ pub(crate) struct BirthSpeechOptions {
     #[arg(long, requires = "speak")]
     pub(crate) speaker_device: Option<u16>,
     /// Exact installed eSpeak NG executable.
-    #[arg(long, requires = "speak")]
+    #[arg(long, group = "screen_free_voice", requires_all = ["speak", "speech_data", "speech_engine", "speech_language_coverage"])]
     pub(crate) speech_executable: Option<PathBuf>,
     /// Exact installed espeak-ng-data directory.
     #[arg(long, requires = "speak")]
@@ -75,6 +81,40 @@ mod tests {
         #[command(flatten)]
         speech: InstalledSpeechOptions,
     }
+    #[derive(Parser)]
+    struct ScreenFreeCommand {
+        #[command(flatten)]
+        speech: BirthSpeechOptions,
+    }
+
+    #[test]
+    fn ryan_requires_a_speaker_and_excludes_other_providers() {
+        let arguments = [
+            "screen-free",
+            "--speak",
+            "--speaker-card",
+            "PCH",
+            "--speaker-device",
+            "0",
+            "--ryan-runtime",
+            "/voice",
+            "--ryan-python",
+            "/usr/bin/python3",
+        ];
+        assert!(ScreenFreeCommand::try_parse_from(arguments)
+            .unwrap()
+            .speech
+            .ryan_runtime
+            .is_some());
+        assert!(ScreenFreeCommand::try_parse_from(&arguments[..8]).is_err());
+        assert!(ScreenFreeCommand::try_parse_from(
+            arguments
+                .into_iter()
+                .chain(["--speech-executable", "/usr/bin/espeak-ng"])
+        )
+        .is_err());
+    }
+
     #[test]
     fn artifact_speech_requires_provider_without_inventing_speaker() {
         let provider = [

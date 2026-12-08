@@ -34,9 +34,11 @@ pub(super) fn prepare_hosts<'a>(
             if let Some(proof) = proof {
                 return Ok(Some(SpeechHost::Proof(proof)));
             }
-            if placement.implementation_id.as_str()
-                == conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
-            {
+            if matches!(
+                placement.implementation_id.as_str(),
+                conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
+                    | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            ) {
                 let adapter = adapter.ok_or("planned eSpeak stream provider is not initialized")?;
                 return crate::hosted_speech_synthesis::streaming::StreamingSpeech::prepare(
                     adapter, placement,

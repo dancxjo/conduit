@@ -27,6 +27,20 @@ pub fn espeak_speech_offer(provider: ResourceContentRequirement) -> CapabilityOf
 pub fn espeak_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     speech_offer(provider, true)
 }
+pub const RYAN_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-stream@1";
+pub const RYAN_PROVIDER_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
+pub const RYAN_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-stream-next@1";
+pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
+    let mut offer = espeak_streaming_offer(provider);
+    offer.capability_id = RYAN_STREAM_IMPLEMENTATION.into();
+    offer.implementation.implementation_id = RYAN_STREAM_IMPLEMENTATION.into();
+    offer.implementation.execution_profile_id = "std/ryan-onnx-s16le-22050-mono@1".into();
+    offer.implementation.artifact_id = "conduit-std-host/ryan-onnx-stream@1".into();
+    offer.host_calls[0].contract_id = RYAN_STREAM_OPERATION.into();
+    offer.resource_requirements[0].class_id = RYAN_PROVIDER_RESOURCE_CLASS.into();
+    offer.authority_requirements[0].host_call_contract_id = RYAN_STREAM_OPERATION.into();
+    offer
+}
 fn speech_offer(provider: ResourceContentRequirement, streaming: bool) -> CapabilityOffer {
     let contract = if streaming {
         conduit_tongues::streaming_synthesize_semantic_contract()
