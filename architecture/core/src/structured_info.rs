@@ -29,8 +29,8 @@ mod typed_pair;
 pub(crate) mod validation;
 mod value_bound;
 use canonical::{
-    check_encoding_size, decode_type, decode_value, digest, encode_type, encode_value_node,
-    type_extent, validate_value, value_extent,
+    check_encoding_size, decode_type, decode_value, digest, encode_type, type_extent,
+    validate_value, value_extent,
 };
 pub use inspection::*;
 pub use prepared_composition::*;
@@ -734,17 +734,6 @@ impl StructuredInfoValue {
         &self.value_type
     }
 
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>, StructuredInfoRefusal> {
-        let bytes = canonical_length::encoded_length(&self.value_type)?
-            .checked_add(canonical_length::value_node_length(&self.node)?)
-            .filter(|total| *total <= MAXIMUM_STRUCTURED_CANONICAL_BYTES)
-            .ok_or(StructuredInfoRefusal::CanonicalEncodingTooLarge)?;
-        let mut encoded = Vec::with_capacity(bytes);
-        encode_type(&self.value_type, &mut encoded);
-        encode_value_node(&self.node, &mut encoded);
-        check_encoding_size(encoded)
-    }
-
     pub fn semantic_digest(&self) -> Result<[u8; 32], StructuredInfoRefusal> {
         digest(VALUE_DIGEST_DOMAIN, &self.canonical_bytes()?)
     }
@@ -758,7 +747,7 @@ impl StructuredInfoValue {
         if nodes > MAXIMUM_STRUCTURED_INFO_NODES {
             return Err(StructuredInfoRefusal::TooManyNodes);
         }
-        value.canonical_bytes()?;
+        value.canonical_length()?;
         Ok(value)
     }
 }
