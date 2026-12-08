@@ -8,6 +8,7 @@ pub(super) fn migrate(
     expected_body: &str,
     expected_workload_revision: u64,
     prepare_only: bool,
+    add_patchbay: bool,
 ) -> Result<(), String> {
     let root = directory
         .canonicalize()
@@ -81,6 +82,7 @@ pub(super) fn migrate(
         initialized,
         expected_body,
         expected_workload_revision,
+        add_patchbay,
     )?;
     println!(
         "{}",

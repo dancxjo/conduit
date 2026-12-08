@@ -44,12 +44,14 @@ pub(crate) fn migrate_ambient_workset(
     expected_body: &str,
     expected_workload_revision: u64,
     prepare_only: bool,
+    add_patchbay: bool,
 ) -> Result<(), String> {
     ambient_owner_upgrade::migrate(
         state_dir,
         expected_body,
         expected_workload_revision,
         prepare_only,
+        add_patchbay,
     )
 }
 

@@ -44,8 +44,13 @@ impl Grammar {
             Self::GenericPlan | Self::NativePlan => (PLAN_EMPTY, PLAN_NULL),
         };
         let value = skip_space(remaining);
-        if matches!(self, Self::NativeFace) && key == b"composition" {
-            return native_face_composition(value);
+        if matches!(self, Self::NativeFace) {
+            match key {
+                b"composition" => return native_face_composition(value),
+                b"arguments" => return native_face_arguments(value),
+                b"constraints" => return native_face_constraints(value),
+                _ => {}
+            }
         }
         // A selected Line names its Base with a string newtype. A placement's
         // BaseProviderBinding is an owning record, which this model excludes.
@@ -177,7 +182,7 @@ fn native_laws(mut bytes: &[u8]) -> Result<(), JsonModelRefusal> {
         if !bytes.starts_with(b"[") {
             return Err(refused);
         }
-        bytes = after_array(bytes).ok_or(refused)?;
+        bytes = after_delimited(bytes, b'[', b']').ok_or(refused)?;
         bytes = skip_space(bytes).strip_prefix(b"}").ok_or(refused)?;
         bytes = skip_space(bytes);
         if bytes.starts_with(b"]") {
@@ -186,7 +191,10 @@ fn native_laws(mut bytes: &[u8]) -> Result<(), JsonModelRefusal> {
         bytes = bytes.strip_prefix(b",").ok_or(refused)?;
     }
 }
-fn after_array(bytes: &[u8]) -> Option<&[u8]> {
+fn after_delimited(bytes: &[u8], open: u8, close: u8) -> Option<&[u8]> {
+    if !bytes.starts_with(&[open]) {
+        return None;
+    }
     let mut depth = 0usize;
     let mut quoted = false;
     let mut escaped = false;
@@ -202,8 +210,8 @@ fn after_array(bytes: &[u8]) -> Option<&[u8]> {
         } else {
             match byte {
                 b'"' => quoted = true,
-                b'[' => depth += 1,
-                b']' => {
+                byte if byte == open => depth += 1,
+                byte if byte == close => {
                     depth = depth.checked_sub(1)?;
                     if depth == 0 {
                         return Some(&bytes[at + 1..]);
@@ -214,6 +222,48 @@ fn after_array(bytes: &[u8]) -> Option<&[u8]> {
         }
     }
     None
+}
+
+// One native text argument is realizable. The regular scanner charges all
+// nested cells and the Face/Scene check validates the actual argument contract.
+fn native_face_arguments(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    let bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    strip_tokens(after_delimited(bytes, b'{', b'}').ok_or(refused)?, &[b"]"])
+        .map(|_| ())
+        .ok_or(refused)
+}
+
+// Restrict the wire model to constraint variants with closed Scene wording.
+// The shape census charges membership byte vectors and their outer table.
+fn native_face_constraints(mut bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    for _ in 0..conduit_core::MAX_VALUE_CONSTRAINTS {
+        let variant = skip_space(bytes.strip_prefix(b"{").ok_or(refused)?);
+        let value = [
+            br#""ByteLength""#.as_slice(),
+            br#""CanonicalMembership""#,
+            br#""UnsignedRange""#,
+            br#""SignedRange""#,
+        ]
+        .into_iter()
+        .find_map(|tag| strip_tokens(variant, &[tag, b":"]))
+        .ok_or(refused)?;
+        let end = after_delimited(skip_space(value), b'{', b'}').ok_or(refused)?;
+        bytes = skip_space(skip_space(end).strip_prefix(b"}").ok_or(refused)?);
+        if bytes.starts_with(b"]") {
+            return Ok(());
+        }
+        bytes = skip_space(bytes.strip_prefix(b",").ok_or(refused)?);
+    }
+    Err(refused)
 }
 
 // Canonical native owner serialization orders the four relation fields. Only

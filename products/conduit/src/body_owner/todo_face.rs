@@ -227,7 +227,7 @@ impl Owner {
                 checked_plot_id: &resident.checked_plot_id,
                 name,
             });
-        let plot_names: Vec<_> = plot_name.into_iter().collect();
+        let mut plot_names: Vec<_> = plot_name.into_iter().collect();
         let mut contributions = todo
             .map(|(state, actions_admitted)| {
                 let fragment = todo_fragment(state, self.todo_basis()?, actions_admitted)
@@ -258,6 +258,26 @@ impl Owner {
             })
             .transpose()?
             .flatten();
+        if let Some(resident) = patchbay.as_ref().and_then(|fragment| {
+            self.session
+                .evidence()
+                .body
+                .workset
+                .plots()
+                .iter()
+                .find(|plot| plot.checked_plot_id == fragment.basis.checked_plot_id)
+        }) {
+            if !plot_names
+                .iter()
+                .any(|name| name.checked_plot_id == &resident.checked_plot_id)
+            {
+                plot_names.push(FaceResidentPlotName {
+                    source_document_id: &resident.source_document_id,
+                    checked_plot_id: &resident.checked_plot_id,
+                    name: "Patchbay",
+                });
+            }
+        }
         let routes = home
             .into_iter()
             .chain(patchbay.as_ref())

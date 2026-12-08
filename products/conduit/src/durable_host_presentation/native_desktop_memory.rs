@@ -43,12 +43,16 @@ fn json_bytes(s: JsonModelShape) -> Result<usize, String> {
         times(s.numeric_array_elements, 22)?,
     ])
 }
-// MaskShow contains23 string owners before Signs (including two PlotIdentity
-// triples). Three Signs each contain ten. Every source-derived string is at
-// most the aggregate source string spelling. Generated IDs use a digest plus
-// a fixed prefix or a20-digit sequence;128 bytes covers those named formats.
+// MaskShow owns 23 strings before Signs (including two PlotIdentity triples).
+// Each Sign owns ten. Native metadata clones individual Face and expanded
+// Mask Plan strings. Locally generated identities are fixed digests or
+// bounded target/Sign names, so no field needs the whole string inventory.
 fn show_metadata(face: JsonModelShape, plan: JsonModelShape) -> Result<usize, String> {
-    let longest = sum([face.string_source_bytes, plan.string_source_bytes, 128])?;
+    let longest = face
+        .largest_string_source_bytes
+        .max(plan.largest_string_source_bytes)
+        .max(conduit_face::MAX_FACE_ID_BYTES)
+        .max(conduit_face::MAX_MANIFESTATION_TARGET_BYTES);
     sum([
         size_of::<MaskShow>(),
         times(longest, 23 + 3 * 10)?,
