@@ -1,5 +1,5 @@
 //! Commands that select an exact Patchbay projection for text or speech.
-use conduit_face::{Face, FaceDepth, FaceRole};
+use conduit_face::{Face, FaceDepth, FacePropertyValue, FaceRole};
 use conduit_std_host::spoken_face_mask::{ReaderCommand, ReaderProjection};
 use patchbay_application::PatchbayNavigationProjection;
 
@@ -16,15 +16,37 @@ fn read_graph(face: &Face, subject: Option<&str>) -> Result<ReaderCommand, &'sta
     let mut bundle =
         PatchbayNavigationProjection::for_graph(face).map_err(|_| "no graph on this Face")?;
     if let Some(name) = subject {
+        let subjects = face
+            .subjects
+            .iter()
+            .filter(|item| matches!(item.role, FaceRole::Gear | FaceRole::Port | FaceRole::Cord));
         let identity = resolve_name(
             name,
-            face.subjects
-                .iter()
-                .filter(|item| {
-                    matches!(item.role, FaceRole::Gear | FaceRole::Port | FaceRole::Cord)
-                })
+            subjects
+                .clone()
                 .map(|item| (item.identity.as_str(), item.name.as_str())),
-        )?;
+        )
+        .or_else(|error| {
+            if error == AMBIGUOUS_NAME {
+                return Err(error);
+            }
+            resolve_name(
+                name,
+                subjects.filter_map(|item| {
+                    let semantic = face.properties.iter().find_map(|property| {
+                        if property.subject != item.identity || property.name != "semantic-id" {
+                            return None;
+                        }
+                        match &property.value {
+                            FacePropertyValue::Identity(identity) => Some(identity.as_str()),
+                            _ => None,
+                        }
+                    })?;
+                    let short_name = semantic.rsplit('/').next()?;
+                    Some((item.identity.as_str(), short_name))
+                }),
+            )
+        })?;
         bundle
             .disclose_subject(face, identity)
             .map_err(|_| "cannot inspect this graph subject")?;
@@ -70,6 +92,8 @@ pub(super) fn focus_action(face: &Face, query: &str) -> Result<ReaderCommand, &'
 }
 
 /// Prefer an exact identity and accept a name only when it is unambiguous.
+const AMBIGUOUS_NAME: &str = "name is ambiguous, use the exact identity";
+
 fn resolve_name<'a>(
     query: &str,
     candidates: impl Iterator<Item = (&'a str, &'a str)>,
@@ -85,7 +109,7 @@ fn resolve_name<'a>(
         }
     }
     if ambiguous {
-        return Err("name is ambiguous, use the exact identity");
+        return Err(AMBIGUOUS_NAME);
     }
     matched.ok_or("no matching identity or name on this Face")
 }

@@ -228,9 +228,35 @@ fn review_command_reads_current_birth_choices_from_the_face() {
 
 #[test]
 fn inspect_graph_reads_one_gears_facts_in_text_and_spoken_batches() {
-    let face: Face = serde_json::from_str(include_str!(
+    // Retain two graph subjects and their facts so the test uses the same
+    // bounded terminal Show entrance as an installed screen-free encounter.
+    let source: Face = serde_json::from_str(include_str!(
         "../../../../proof/conformance/face-waist/domain-derived/patchbay-face.json"
     ))
+    .unwrap();
+    let subjects: Vec<_> = source
+        .subjects
+        .into_iter()
+        .filter(|subject| subject.role == FaceRole::Gear)
+        .take(2)
+        .collect();
+    let properties = source
+        .properties
+        .into_iter()
+        .filter(|property| {
+            subjects
+                .iter()
+                .any(|subject| subject.identity == property.subject)
+        })
+        .collect();
+    let face = Face::new(
+        source.revision,
+        source.basis,
+        subjects,
+        vec![],
+        properties,
+        vec![],
+    )
     .unwrap();
     let gears: Vec<_> = face
         .subjects
