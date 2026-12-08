@@ -152,7 +152,7 @@ impl Owner {
         resident: &ResidentPlot,
         chime: Option<&AuthorityGrant>,
     ) -> Result<BodyPlotPlan, String> {
-        let mut grants = self.host.native_source_planning_grants().to_vec();
+        let mut grants: Vec<_> = self.host.native_source_planning_grants().cloned().collect();
         if let Some(grant) = chime.filter(|_| {
             plot.expanded
                 .gears

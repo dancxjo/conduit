@@ -5,7 +5,11 @@ use crate::kernel_preparation::{ImageMemoryLease, StagedImageMemory};
 pub(crate) struct InitialBases<'a> {
     #[cfg(target_os = "linux")]
     pub(crate) body_residence: Option<std::sync::Arc<super::InitialBodyResidence>>,
+    pub(crate) creche: Option<PreparedImageCreche>,
+    pub(crate) cpu: Option<BaseProviderEntry>,
     pub(crate) quantity_face: Option<BaseProviderEntry>,
+    pub(crate) compiler:
+        Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
@@ -19,6 +23,19 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) native_mask: Option<crate::selected_native_mask::InitialNativeMask>,
 }
 impl InitialBases<'_> {
+    fn initial_entries(&self) -> impl Iterator<Item = &BaseProviderEntry> {
+        [
+            self.cpu.as_ref(),
+            self.creche.as_ref().map(|selected| &selected.entry),
+            self.worker.as_ref().map(|worker| &worker.definition().base),
+            self.compiler
+                .as_ref()
+                .map(|compiler| &compiler.definition.base),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     pub(super) fn has_body_residence(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
@@ -50,8 +67,7 @@ impl InitialBases<'_> {
         }) {
             return true;
         }
-        if self.worker.as_ref().is_some_and(|worker| {
-            let entry = &worker.definition().base;
+        if self.initial_entries().any(|entry| {
             entry
                 .capabilities
                 .iter()
@@ -95,8 +111,7 @@ impl InitialBases<'_> {
         }) {
             return true;
         }
-        if self.worker.as_ref().is_some_and(|worker| {
-            let entry = &worker.definition().base;
+        if self.initial_entries().any(|entry| {
             entry.base_id.as_str() == _id
                 && entry.mechanism_family.as_str() == _kind
                 && entry.implementation_id.as_str() == _driver
@@ -136,6 +151,13 @@ impl InitialBases<'_> {
         }
     }
     pub(super) fn owns_native_pool(&self, _id: &str) -> bool {
+        if self
+            .compiler
+            .as_ref()
+            .is_some_and(|source| source.preparation_pool.as_str() == _id)
+        {
+            return true;
+        }
         #[cfg(target_os = "linux")]
         if self.body_residence.as_ref().is_some_and(|owner| {
             owner
@@ -146,8 +168,7 @@ impl InitialBases<'_> {
         }) {
             return true;
         }
-        if self.worker.as_ref().is_some_and(|worker| {
-            let entry = &worker.definition().base;
+        if self.initial_entries().any(|entry| {
             entry
                 .resources
                 .iter()
@@ -209,11 +230,10 @@ impl InitialBases<'_> {
                 _drivers.insert(entry.implementation_id.as_str().to_owned());
             }
         }
-        if let Some(worker) = &self.worker {
-            let entry = &worker.definition().base;
+        for entry in self.initial_entries() {
             _registry
                 .register(entry.clone())
-                .map_err(|error| format!("selected worker registry: {error:?}"))?;
+                .map_err(|error| format!("selected Base registry: {error:?}"))?;
             _bases.push(entry.clone());
             _classes.extend(
                 entry
@@ -269,6 +289,10 @@ impl InitialBases<'_> {
         #[cfg(target_os = "linux")]
         if let Some(owner) = self.body_residence.take() {
             _host.body_residence = Some(owner);
+        }
+        _host.selected_creche = self.creche.take();
+        if let Some(compiler) = self.compiler.take() {
+            compiler.finish(_host)?;
         }
         if let Some(worker) = self.worker.take() {
             worker.finish(_host)?;

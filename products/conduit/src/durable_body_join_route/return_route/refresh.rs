@@ -75,9 +75,7 @@ pub(super) fn serve(
             schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
             code: "face-unavailable".into(),
         });
-    let mut next = if matches!(&face, OwnerFaceSnapshotResponse::Snapshot { face, .. }
-        if old.mask == MaskSelection::Terminal || crate::durable_host_control::has_native_return_route_intent(face))
-    {
+    let mut next = if let OwnerFaceSnapshotResponse::Snapshot { face, .. } = &face {
         let mut grant = old.replacement(next_sequence)?;
         if let Some(mask) = request.mask {
             grant.mask = mask;
@@ -86,6 +84,7 @@ pub(super) fn serve(
         if let Some(selection) = request.spoken_selection {
             grant.spoken_selection = Some(selection);
         }
+        grant.select_face_interactions(face);
         Some(grant)
     } else {
         None
@@ -119,10 +118,8 @@ pub(super) fn serve(
         ..
     } = &mut face
     {
-        *interactions_admitted = selected
-            && next
-                .as_ref()
-                .is_some_and(|grant| grant.spoken_selection.is_none());
+        *interactions_admitted =
+            selected && next.as_ref().is_some_and(Grant::interactions_admitted);
     }
     if !selected {
         next = None;

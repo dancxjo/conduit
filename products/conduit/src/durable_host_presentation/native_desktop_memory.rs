@@ -59,7 +59,7 @@ impl NativeDesktopMemory {
     /// One decoded Snapshot plus its acknowledged Show, which owns a second
     /// Plan. Route shape includes compressed metadata; expanded Plan is charged
     /// separately. The Plan largest-cell inventory also bounds plain route IDs,
-    /// host bases and admitted Lines. No configured constructors are selected.
+    /// host Bases and admitted Lines. Construction labels are accounted as Text.
     pub(in crate::durable_host) fn model_bytes(
         face: JsonModelShape,
         route: JsonModelShape,
@@ -127,7 +127,8 @@ impl NativeDesktopMemory {
             FragmentSetBounds {
                 fragments: 1,
                 nodes: 4,
-                cords: 6,
+                // The borrowed lowering also counts the local Show resource Cord.
+                cords: 7,
                 queue_slots: u16::MAX,
                 value_bytes: u32::MAX,
                 sign_items: 96,

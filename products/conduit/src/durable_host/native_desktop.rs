@@ -13,6 +13,7 @@ use conduit_linux_display::{
 };
 use conduit_std_host::selected_native_mask::FundedNativeContext;
 use conduitos::native_face_scene::{FaceSceneInput, NativeReadingPosition};
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -50,7 +51,7 @@ pub(super) struct NativeDesktop {
     reconnect: Duration,
     reading: Option<NativeReadingPosition>,
     preferred_temperature: Option<conduit_core::Unit>,
-    reported_failure: bool,
+    reported_failure: Option<[u8; 32]>,
 }
 impl NativeDesktop {
     pub(super) fn new(state: &Path) -> Result<Self, String> {
@@ -83,7 +84,7 @@ impl NativeDesktop {
             reconnect: Duration::from_millis(contact.reconnect_after_millis),
             reading: None,
             preferred_temperature,
-            reported_failure: false,
+            reported_failure: None,
         })
     }
     pub(super) fn progress(
@@ -110,9 +111,10 @@ impl NativeDesktop {
         if !self.admitted && Instant::now() >= self.next_refresh {
             if let Err(error) = self.connect(runtime, output) {
                 self.retire_for_reconnect(runtime, output)?;
-                if !self.reported_failure {
+                let failure = Sha256::digest(error.as_bytes()).into();
+                if self.reported_failure != Some(failure) {
                     eprintln!("native desktop unavailable:{error:.160}");
-                    self.reported_failure = true;
+                    self.reported_failure = Some(failure);
                 }
             }
         }

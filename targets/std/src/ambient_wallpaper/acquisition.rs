@@ -58,13 +58,28 @@ pub enum PreparationError {
     IncompleteDeck { prepared: usize, attempts: usize },
 }
 
-pub struct PreparedPhoto {
-    candidate: ApodImageCandidate,
-    rgba: Box<[u8]>,
+pub(crate) fn version_sha256(
+    original: &[u8; 32],
     width: u32,
     height: u32,
-    original_sha256: [u8; 32],
-    version_sha256: [u8; 32],
+    rgba: &[u8],
+) -> [u8; 32] {
+    let mut version = Sha256::new();
+    version.update(b"conduit-ambient-rgba-v1\0");
+    version.update(original);
+    version.update(width.to_le_bytes());
+    version.update(height.to_le_bytes());
+    version.update(rgba);
+    version.finalize().into()
+}
+
+pub struct PreparedPhoto {
+    pub(super) candidate: ApodImageCandidate,
+    pub(super) rgba: Box<[u8]>,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) original_sha256: [u8; 32],
+    pub(super) version_sha256: [u8; 32],
 }
 impl PreparedPhoto {
     pub fn candidate(&self) -> &ApodImageCandidate {
@@ -105,7 +120,7 @@ impl PreparedPhoto {
 }
 
 pub struct PreparedDeck {
-    photos: [PreparedPhoto; DECK_LEN],
+    pub(super) photos: [PreparedPhoto; DECK_LEN],
 }
 impl PreparedDeck {
     pub fn photos(&self) -> &[PreparedPhoto; DECK_LEN] {
@@ -228,19 +243,14 @@ pub(super) fn prepare_photo(
     let (width, height) = scaled.dimensions();
     let rgba = scaled.into_raw().into_boxed_slice();
     let original_sha256: [u8; 32] = Sha256::digest(bytes).into();
-    let mut version = Sha256::new();
-    version.update(b"conduit-ambient-rgba-v1\0");
-    version.update(original_sha256);
-    version.update(width.to_le_bytes());
-    version.update(height.to_le_bytes());
-    version.update(&rgba);
+    let version_sha256 = version_sha256(&original_sha256, width, height, &rgba);
     let photo = PreparedPhoto {
         candidate,
         rgba,
         width,
         height,
         original_sha256,
-        version_sha256: version.finalize().into(),
+        version_sha256,
     };
     if photo.retained_bytes() > photo.rgba.len() + 4608 {
         return Err(PreparationError::InsufficientAdmission);

@@ -2,7 +2,9 @@
 //! Face ownership, Mask Plan/Show ownership, serializers, lowering, fixed kernel
 //! and raster stores are separate. This is not allocator metadata or RSS.
 use super::*;
-use conduit_face::{FacePropertyValue, FaceRole, FaceUtteranceClause};
+use conduit_face::{
+    FaceCompositionKind, FaceCompositionRelation, FacePropertyValue, FaceRole, FaceUtteranceClause,
+};
 use core::mem::size_of;
 #[path = "memory/provenance.rs"]
 mod provenance;
@@ -64,7 +66,8 @@ impl NativeFaceScene {
         height: u16,
         localized_weather: bool,
     ) -> Result<NativeSceneMemory> {
-        let mut scene = Self::flat_preparation_memory(face, width, height, localized_weather)?;
+        let mut scene =
+            Self::flat_preparation_memory(face, width, height, localized_weather, true)?;
         // Date, time and weather Strings plus the immutable image key. Overlay
         // text uses the graphics text ceiling, including the weather fallback.
         let overlay = sum([
@@ -92,7 +95,7 @@ impl NativeFaceScene {
         width: u16,
         height: u16,
     ) -> Result<NativeSceneMemory> {
-        Self::flat_preparation_memory(face, width, height, false)
+        Self::flat_preparation_memory(face, width, height, false, false)
     }
 
     fn flat_preparation_memory(
@@ -100,11 +103,26 @@ impl NativeFaceScene {
         width: u16,
         height: u16,
         localized_weather: bool,
+        picture_frame: bool,
     ) -> Result<NativeSceneMemory> {
         if width < 320 || height < 240 || width > 16_384 || height > 16_384 {
             return Err(NativeSceneMemoryRefusal::Extent);
         }
-        if !cfg!(target_has_atomic="ptr") || !face.composition.is_empty()
+        // The standard Ambient Home contributes at most two rhetorical
+        // relations. They affect reading order and Details only. The fixed
+        // Picture Frame never realizes a configured component layout.
+        if (!picture_frame && !face.composition.is_empty())
+            || face.composition.len() > 2
+            || face.composition.iter().any(|relation| {
+                !matches!(
+                    relation.kind,
+                    FaceCompositionKind::Subordinate | FaceCompositionKind::Associate
+                )
+            })
+        {
+            return Err(NativeSceneMemoryRefusal::Unsupported);
+        }
+        if !cfg!(target_has_atomic="ptr")
             || face.actions.iter().any(|a| !a.arguments.is_empty())
             || face.subjects.iter().any(|s| matches!(s.role,FaceRole::Gear|FaceRole::Port|FaceRole::Cord)
                 || matches!(&s.role, FaceRole::Semantic(k) if k.as_str()==conduit_face::QUANTITY_SERIES_ROLE))
@@ -154,10 +172,19 @@ impl NativeFaceScene {
             vector_retained::<FaceUtteranceClause>(clauses)?,
             3 * 4 * size_of::<FaceUtteranceClause>(),
             mul(2 * clauses, size_of::<(usize, usize)>())?,
+            // Retained sorter references plus a same-size stable-sort scratch.
+            mul(
+                2 * face.composition.len(),
+                size_of::<&FaceCompositionRelation>(),
+            )?,
             mul(3 * face.subjects.len(), size_of::<String>())?,
         ])?;
         let provenance_ids = mul(
-            add(face.subjects.len(), face.actions.len())?,
+            sum([
+                face.subjects.len(),
+                face.actions.len(),
+                face.composition.len(),
+            ])?,
             conduit_face::MAX_FACE_ID_BYTES,
         )?;
         let utterance_strings = sum([
@@ -192,6 +219,74 @@ impl NativeFaceScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_frame_covers_the_home_composition_without_changing_the_face() {
+        let mut original = super::super::tests::face(7);
+        for action in &mut original.actions {
+            action.arguments.clear();
+        }
+        let original = original.with_composition(vec![]).unwrap();
+        let without =
+            NativeFaceScene::picture_frame_preparation_memory(&original, 1024, 600, true).unwrap();
+        let first = FaceCompositionRelation {
+            identity: "home/composition/0".into(),
+            source: "a-field".into(),
+            target: "z-first".into(),
+            kind: FaceCompositionKind::Subordinate,
+        };
+        let second = FaceCompositionRelation {
+            identity: "home/composition/1".into(),
+            kind: FaceCompositionKind::Associate,
+            ..first.clone()
+        };
+        let face = original
+            .with_composition(vec![first.clone(), second.clone()])
+            .unwrap();
+        assert_eq!(
+            NativeFaceScene::default_preparation_memory(&face, 1024, 600),
+            Err(NativeSceneMemoryRefusal::Unsupported)
+        );
+        let with =
+            NativeFaceScene::picture_frame_preparation_memory(&face, 1024, 600, true).unwrap();
+        assert!(with.retained_bytes > without.retained_bytes);
+        assert!(with.preparation_peak_bytes > without.preparation_peak_bytes);
+        let look = conduit_face::picture_frame_expression().unwrap();
+        let scene =
+            NativeFaceScene::prepare_picture_frame(face.clone(), 1024, 600, true, &look, None)
+                .unwrap();
+        assert_eq!(scene.face(), &face);
+        for wording in [
+            "Friendly name supports A readable encounter.",
+            "Consider Friendly name in connection with A readable encounter.",
+        ] {
+            assert!(scene.details.iter().any(|row| row.text == wording));
+        }
+        let unsupported_kind = face
+            .clone()
+            .with_composition(vec![FaceCompositionRelation {
+                kind: FaceCompositionKind::RevealAfter,
+                ..first.clone()
+            }])
+            .unwrap();
+        let too_many = face
+            .with_composition(vec![
+                first.clone(),
+                second,
+                FaceCompositionRelation {
+                    identity: "home/composition/2".into(),
+                    ..first
+                },
+            ])
+            .unwrap();
+        for unsupported in [unsupported_kind, too_many] {
+            assert_eq!(
+                NativeFaceScene::picture_frame_preparation_memory(&unsupported, 1024, 600, true),
+                Err(NativeSceneMemoryRefusal::Unsupported)
+            );
+        }
+    }
+
     #[test]
     fn default_flat_policy_is_finite_and_does_not_admit_argument_or_graph_families() {
         let mut face = super::super::tests::face(7);

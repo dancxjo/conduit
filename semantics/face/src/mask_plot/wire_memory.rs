@@ -33,6 +33,8 @@ pub(super) fn model_preparation_bytes(shape: JsonModelShape) -> Option<usize> {
     let largest = [
         size_of::<PlanFragment>(),
         size_of::<KindSemanticLaw>(),
+        size_of::<KindConfigurationField>(),
+        size_of::<ConfigurationEntry>(),
         size_of::<ResourcePortContract>(),
         size_of::<PlannedResourceConnection>(),
         size_of::<BaseProviderBinding>(),
@@ -111,6 +113,20 @@ mod tests {
             br#"{"resource":{"source_binding":{"content":{}}}}"#,
             br#"{"value_contract":{}}"#,
             br#"{"realization_properties":[{}]}"#,
+        ] {
+            assert!(native_preparation_bytes(bytes).is_err());
+        }
+    }
+    #[test]
+    fn native_configuration_accepts_only_the_checked_label() {
+        let label = br#"{"configuration":[{"key":"label","value":{"Text":"Resource view"}}]}"#;
+        assert!(native_preparation_bytes(label).is_ok());
+        assert!(generic_preparation_bytes(label).is_err());
+        for bytes in [
+            br#"{"configuration":[{"key":"other","value":{"Text":"Resource view"}}]}"#.as_slice(),
+            br#"{"configuration":[{"key":"label","value":{"Structured":{}}}]}"#,
+            br#"{"configuration":[{"key":"label","value":{"Text":" "}}]}"#,
+            br#"{"configuration":[{"key":"label","default_value":{"Text":""},"rule":{"DataLabel":{"maximum":129}}}]}"#,
         ] {
             assert!(native_preparation_bytes(bytes).is_err());
         }

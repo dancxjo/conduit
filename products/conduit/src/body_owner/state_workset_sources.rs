@@ -21,6 +21,17 @@ struct SourceEntry {
     entry: String,
 }
 impl WorksetSources {
+    /// Match the one captured Source before compiling or selecting any entry.
+    #[cfg(target_os = "linux")]
+    pub(in super::super) fn matches_single_source(
+        &self,
+        source_id: &conduit_core::SourceDocumentId,
+        entry_name: &str,
+    ) -> bool {
+        matches!(self.entries.as_slice(), [entry]
+            if entry.entry == entry_name && &canonical_source_document_id(&entry.source) == source_id)
+    }
+
     /// Root supplies captured immutable text and explicit entry names, never paths.
     #[allow(dead_code)] // The authorized replacement action is not installed yet.
     pub(in super::super) fn checked(
