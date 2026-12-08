@@ -45,7 +45,43 @@ pub fn encode_recognized_clip_result_into(
     result: SpeechRecognitionResult,
     output: &mut Vec<u8>,
 ) -> Result<bool, ClipCommitRefusal> {
-    borrowed_turn::encode(encoded_clip, result, output)
+    match &result {
+        SpeechRecognitionResult::Recognized(value) => encode_recognized_clip_transcript_into(
+            encoded_clip,
+            value.audio_sha256().get(),
+            *value.audio_extent_bytes(),
+            value.provider_identity().get(),
+            value.text().get(),
+            output,
+        ),
+        SpeechRecognitionResult::NoSpeech(value) => encode_recognized_clip_transcript_into(
+            encoded_clip,
+            value.audio_sha256().get(),
+            *value.audio_extent_bytes(),
+            value.provider_identity().get(),
+            "",
+            output,
+        ),
+    }
+}
+
+/// Compose the provider's borrowed transcript and exact captured clip.
+pub fn encode_recognized_clip_transcript_into(
+    encoded_clip: &[u8],
+    audio_sha256: &[u8; 32],
+    audio_extent_bytes: u32,
+    provider_identity: &str,
+    transcript: &str,
+    output: &mut Vec<u8>,
+) -> Result<bool, ClipCommitRefusal> {
+    borrowed_turn::encode(
+        encoded_clip,
+        audio_sha256,
+        audio_extent_bytes,
+        provider_identity,
+        transcript,
+        output,
+    )
 }
 
 fn encode_committed_turn(
@@ -113,8 +149,16 @@ fn validate_clip_identity(
             (value.audio_sha256().get(), value.audio_extent_bytes())
         }
     };
+    validate_clip_extent(encoded_clip, audio_digest, *audio_bytes)
+}
+
+fn validate_clip_extent(
+    encoded_clip: &[u8],
+    audio_digest: &[u8; 32],
+    audio_bytes: u32,
+) -> Result<(), ClipCommitRefusal> {
     let digest: [u8; 32] = Sha256::digest(encoded_clip).into();
-    if digest != *audio_digest || encoded_clip.len() != *audio_bytes as usize {
+    if digest != *audio_digest || encoded_clip.len() != audio_bytes as usize {
         return Err(ClipCommitRefusal::ClipMismatch);
     }
     Ok(())

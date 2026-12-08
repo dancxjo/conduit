@@ -216,7 +216,9 @@ impl WhisperSpeechAdapter {
         operation: &mut PendingRecognition,
         cancelled: bool,
     ) -> Result<Option<Vec<u8>>, WhisperFailure> {
-        let Some(result) = self.poll_recognition_result(operation, cancelled)? else {
+        let Some(result) = self
+            .poll_recognition_with(operation, cancelled, |transcript| transcript.into_result())?
+        else {
             return Ok(None);
         };
         match conduit_tongues::encode_speech_recognition_result(&result) {
@@ -228,18 +230,21 @@ impl WhisperSpeechAdapter {
         }
     }
 
-    pub(crate) fn poll_recognition_result(
+    pub(crate) fn poll_recognition_with<T>(
         &mut self,
         operation: &mut PendingRecognition,
         cancelled: bool,
-    ) -> Result<Option<conduit_tongues::SpeechRecognitionResult>, WhisperFailure> {
+        complete: impl FnOnce(super::WhisperTranscript<'_>) -> Result<T, WhisperFailure>,
+    ) -> Result<Option<T>, WhisperFailure> {
         if cancelled {
             operation.silent_input.take();
             operation.running.take();
             return Err(WhisperFailure::Cancelled);
         }
         if let Some((digest, extent)) = operation.silent_input.take() {
-            return self.record_result("", digest, extent, 0).map(Some);
+            return self
+                .complete_transcript("", digest, extent, 0, complete)
+                .map(Some);
         }
         let running = operation
             .running
@@ -303,11 +308,12 @@ impl WhisperSpeechAdapter {
             self.limits.maximum_text_bytes,
             &mut transcript_bytes,
         )?;
-        self.record_result(
+        self.complete_transcript(
             transcript.trim(),
             running.audio_sha256,
             running.audio_extent_bytes,
             diagnostic_bytes as u16,
+            complete,
         )
         .map(Some)
     }

@@ -111,12 +111,12 @@ impl crate::StdHost {
 /// Preserve any preexisting adapter receipt for its original caller.
 pub(crate) struct WhisperRunReceiptScope<'a> {
     adapter: &'a mut super::WhisperSpeechAdapter,
-    prior: Option<super::WhisperRecognitionReceipt>,
+    prior: Option<super::RecognitionReceiptData>,
 }
 
 impl super::WhisperSpeechAdapter {
     pub(crate) fn scope_run_receipt(&mut self) -> WhisperRunReceiptScope<'_> {
-        let prior = self.take_receipt();
+        let prior = self.last_receipt.take();
         WhisperRunReceiptScope {
             adapter: self,
             prior,

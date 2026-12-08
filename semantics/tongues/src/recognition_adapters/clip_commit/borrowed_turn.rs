@@ -1,5 +1,5 @@
 //! Borrow the clip and result fields when composing one committed speech turn.
-use super::{validate_clip_identity, ClipCommitRefusal, SpeechRecognitionResult};
+use super::{validate_clip_extent, ClipCommitRefusal};
 use crate::generated::COMMITTEDCLIPTURN_SEMANTIC_TYPE;
 use conduit_audio::{PcmClipView, MAXIMUM_PCM_CLIP_FRAMES};
 use conduit_core::{BorrowedStructuredValue as Value, PreparedLinkedStructuredComposer};
@@ -10,17 +10,19 @@ const SEGMENT_PREFIX: &str = super::super::RECOGNITION_SEGMENT_PREFIX;
 
 pub(super) fn encode(
     encoded_clip: &[u8],
-    result: SpeechRecognitionResult,
+    audio_sha256: &[u8; 32],
+    audio_extent_bytes: u32,
+    provider_identity: &str,
+    text: &str,
     output: &mut Vec<u8>,
 ) -> Result<bool, ClipCommitRefusal> {
     let clip = PcmClipView::decode(encoded_clip).map_err(|_| ClipCommitRefusal::InvalidClip)?;
-    validate_clip_identity(encoded_clip, &result)?;
-    let SpeechRecognitionResult::Recognized(result) = result else {
+    validate_clip_extent(encoded_clip, audio_sha256, audio_extent_bytes)?;
+    if text.is_empty() {
         output.clear();
         return Ok(false);
-    };
-    let text = result.text().get();
-    if text.is_empty() || text.len() > crate::MAXIMUM_RECOGNIZED_TEXT_BYTES {
+    }
+    if text.len() > crate::MAXIMUM_RECOGNIZED_TEXT_BYTES {
         return Err(ClipCommitRefusal::InvalidRecognition);
     }
     let first = clip
@@ -42,10 +44,7 @@ pub(super) fn encode(
     write!(
         writer,
         "{TURN_PREFIX}{SEGMENT_PREFIX}{:x}{TURN_SUFFIX}",
-        super::super::recognition_segment_digest(
-            result.audio_sha256().get(),
-            result.provider_identity().get(),
-        ),
+        super::super::recognition_segment_digest(audio_sha256, provider_identity),
     )
     .map_err(|_| ClipCommitRefusal::OutputBound)?;
 

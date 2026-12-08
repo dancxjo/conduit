@@ -456,3 +456,43 @@ fn committed_window_compares_and_encodes_borrowed_fields_without_heap_growth() {
     let turn = conduit_tongues::CommittedClipTurn::decode(&output).unwrap();
     assert_eq!(turn.message().text, "Pete, status");
 }
+
+#[test]
+fn committed_transcript_and_receipt_complete_without_owned_semantic_result() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 99\n");
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[1, -2, 3, -4])]).unwrap();
+    let digest = Sha256::digest(&clip).into();
+    let mut output =
+        Vec::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize);
+    let probe = crate::allocation_probe::begin();
+    let completed = adapter.complete_transcript(
+        "Pete, status",
+        digest,
+        clip.len() as u32,
+        17,
+        |transcript| {
+            conduit_tongues::encode_recognized_clip_transcript_into(
+                &clip,
+                &transcript.audio_sha256,
+                transcript.audio_extent_bytes,
+                transcript.provider,
+                transcript.text,
+                &mut output,
+            )
+            .map_err(|_| WhisperFailure::InvalidProvider)
+        },
+    );
+    assert_eq!(probe.finish_bytes(), 0);
+    assert_eq!(completed, Ok(true));
+    let receipt = adapter.take_receipt().unwrap();
+    assert_eq!(receipt.diagnostic_bytes, 17);
+    assert_eq!(
+        receipt.text_sha256,
+        Some(format!("{:x}", Sha256::digest(b"Pete, status"))),
+    );
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

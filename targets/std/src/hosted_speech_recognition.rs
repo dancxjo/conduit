@@ -99,13 +99,50 @@ pub struct WhisperRecognitionReceipt {
     pub diagnostic_bytes: u16,
 }
 
+struct RecognitionReceiptData {
+    audio_sha256: [u8; 32],
+    text_sha256: Option<[u8; 32]>,
+    text_bytes: u16,
+    diagnostic_bytes: u16,
+}
+
+pub(crate) struct WhisperTranscript<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) provider: &'a str,
+    pub(crate) audio_sha256: [u8; 32],
+    pub(crate) audio_extent_bytes: u32,
+}
+
+impl WhisperTranscript<'_> {
+    pub(crate) fn into_result(
+        self,
+    ) -> Result<conduit_tongues::SpeechRecognitionResult, WhisperFailure> {
+        if self.text.is_empty() {
+            conduit_tongues::no_speech_result(
+                self.audio_sha256,
+                self.audio_extent_bytes,
+                self.provider.into(),
+            )
+        } else {
+            conduit_tongues::recognized_result(
+                self.audio_sha256,
+                self.audio_extent_bytes,
+                self.provider.into(),
+                self.text.into(),
+            )
+        }
+        .map_err(|_| WhisperFailure::OutputOverflow)
+    }
+}
+
 pub struct WhisperSpeechAdapter {
     discovery: WhisperDiscovery,
     limits: WhisperLimits,
     workspace: PathBuf,
     #[cfg(target_os = "linux")]
     process_address_space_bytes: Option<core::num::NonZeroU64>,
-    last_receipt: Option<WhisperRecognitionReceipt>,
+    last_receipt: Option<RecognitionReceiptData>,
+    provider_identity: String,
     proof_pcm_clip: Option<Vec<u8>>,
     evidence_text: Option<WhisperEvidenceText>,
 }
@@ -143,6 +180,7 @@ impl WhisperDiscovery {
         let workspace =
             std::env::temp_dir().join(format!("conduit-whisper-{}-{sequence}", std::process::id()));
         workspace::private_directory(&workspace)?;
+        let provider_identity = self.provider_identity();
         Ok(WhisperSpeechAdapter {
             discovery: self,
             limits,
@@ -150,6 +188,7 @@ impl WhisperDiscovery {
             #[cfg(target_os = "linux")]
             process_address_space_bytes: None,
             last_receipt: None,
+            provider_identity,
             proof_pcm_clip: None,
             evidence_text: None,
         })
@@ -225,7 +264,7 @@ impl WhisperSpeechAdapter {
     }
 
     pub fn provider_identity(&self) -> String {
-        self.discovery.provider_identity()
+        self.provider_identity.clone()
     }
 
     pub fn offer(&self) -> conduit_core::CapabilityOffer {
@@ -332,13 +371,14 @@ impl WhisperSpeechAdapter {
         self.wait_for_recognition(&mut operation, cancelled)
     }
 
-    fn record_result(
+    fn complete_transcript<T>(
         &mut self,
         transcript: &str,
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
         diagnostic_bytes: u16,
-    ) -> Result<conduit_tongues::SpeechRecognitionResult, WhisperFailure> {
+        complete: impl FnOnce(WhisperTranscript<'_>) -> Result<T, WhisperFailure>,
+    ) -> Result<T, WhisperFailure> {
         if transcript.len() > self.limits.maximum_text_bytes as usize {
             return Err(WhisperFailure::OutputOverflow);
         }
@@ -347,34 +387,32 @@ impl WhisperSpeechAdapter {
             bytes.clear();
             bytes.extend_from_slice(transcript.as_bytes());
         }
-        let result = if transcript.is_empty() {
-            conduit_tongues::no_speech_result(
-                audio_sha256,
-                audio_extent_bytes,
-                self.provider_identity(),
-            )
-        } else {
-            conduit_tongues::recognized_result(
-                audio_sha256,
-                audio_extent_bytes,
-                self.provider_identity(),
-                transcript.to_owned(),
-            )
-        }
-        .map_err(|_| WhisperFailure::OutputOverflow)?;
-        let text_sha256 = (!transcript.is_empty())
-            .then(|| format!("{:x}", Sha256::digest(transcript.as_bytes())));
-        self.last_receipt = Some(WhisperRecognitionReceipt {
+        let value = complete(WhisperTranscript {
+            text: transcript,
+            provider: &self.provider_identity,
             audio_sha256,
-            text_sha256,
+            audio_extent_bytes,
+        })?;
+        self.last_receipt = Some(RecognitionReceiptData {
+            audio_sha256,
+            text_sha256: (!transcript.is_empty())
+                .then(|| Sha256::digest(transcript.as_bytes()).into()),
             text_bytes: transcript.len() as u16,
             diagnostic_bytes,
         });
-        Ok(result)
+        Ok(value)
     }
 
     pub fn take_receipt(&mut self) -> Option<WhisperRecognitionReceipt> {
-        self.last_receipt.take()
+        let receipt = self.last_receipt.take()?;
+        Some(WhisperRecognitionReceipt {
+            audio_sha256: receipt.audio_sha256,
+            text_sha256: receipt
+                .text_sha256
+                .map(|digest| format!("{:x}", sha2::digest::Output::<Sha256>::from(digest))),
+            text_bytes: receipt.text_bytes,
+            diagnostic_bytes: receipt.diagnostic_bytes,
+        })
     }
 }
 

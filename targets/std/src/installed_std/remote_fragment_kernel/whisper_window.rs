@@ -1,12 +1,15 @@
 //! One dispatched Whisper window owned by its installed remote fragment.
 use super::super::whisper_speech_back;
 use super::*;
-use crate::hosted_speech_recognition::{PendingRecognition, WhisperFailure, WhisperSpeechAdapter};
+use crate::hosted_speech_recognition::{
+    PendingRecognition, WhisperFailure, WhisperSpeechAdapter, WhisperTranscript,
+};
 use conduit_kernel::scheduler::HostCallCancellation;
 
 pub(super) struct PendingWhisperWindow {
     request: HostCallRequest,
     operation: Option<PendingRecognition>,
+    output: WindowOutput,
 }
 
 #[derive(Clone, Copy)]
@@ -34,12 +37,12 @@ impl WindowOutput {
     fn encode(
         self,
         clip: &[u8],
-        result: conduit_tongues::SpeechRecognitionResult,
+        result: WhisperTranscript<'_>,
         output: &mut Vec<u8>,
     ) -> Result<bool, WhisperFailure> {
         match self {
             Self::Events => {
-                let event = conduit_tongues::encode_window_event(result)
+                let event = conduit_tongues::encode_window_event(result.into_result()?)
                     .map_err(|_| WhisperFailure::OutputOverflow)?;
                 output.clear();
                 let Some(event) = event else {
@@ -51,8 +54,13 @@ impl WindowOutput {
                 output.extend_from_slice(&event);
                 Ok(true)
             }
-            Self::CommittedClips => conduit_tongues::encode_recognized_clip_result_into(
-                clip, result, output,
+            Self::CommittedClips => conduit_tongues::encode_recognized_clip_transcript_into(
+                clip,
+                &result.audio_sha256,
+                result.audio_extent_bytes,
+                result.provider,
+                result.text,
+                output,
             )
             .map_err(|error| match error {
                 conduit_tongues::ClipCommitRefusal::InvalidClip => WhisperFailure::InvalidClip,
@@ -150,6 +158,7 @@ impl InstalledRemoteFragment {
                 self.pending_whisper_window = Some(PendingWhisperWindow {
                     request,
                     operation: None,
+                    output,
                 })
             }
             Err(error) => self.finish_whisper_window(request, Err(error))?,
@@ -181,25 +190,22 @@ impl InstalledRemoteFragment {
                 }
             }
         }
-        let result = match adapter {
-            Some(adapter) => adapter.poll_recognition_result(
+        let output = pending.output;
+        let input = self
+            .scheduler
+            .host_value(request.input.value)
+            .map_err(|error| format!("read Whisper window input: {error:?}"))?;
+        let event = match adapter {
+            Some(adapter) => adapter.poll_recognition_with(
                 pending.operation.as_mut().expect("Whisper launch finished"),
                 false,
+                |result| output.encode(input, result, &mut self.whisper_output),
             ),
             None => Err(WhisperFailure::MissingProvider),
         };
-        let event = match result {
+        let event = match event {
             Ok(None) => return Ok(false),
-            Ok(Some(result)) => {
-                let work = self.host_request_view(request)?;
-                let output = WindowOutput::for_operation(work.contract_id.as_str())
-                    .ok_or("Whisper window completion has no exact output operation")?;
-                let input = self
-                    .scheduler
-                    .host_value(request.input.value)
-                    .map_err(|error| format!("read Whisper window input: {error:?}"))?;
-                output.encode(input, result, &mut self.whisper_output)
-            }
+            Ok(Some(event)) => Ok(event),
             Err(error) => Err(error),
         };
         self.pending_whisper_window.take();
