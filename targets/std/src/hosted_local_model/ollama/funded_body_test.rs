@@ -194,6 +194,7 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
         target_env = "gnu"
     ))]
     if render_voice {
+        crate::InstalledRemoteFragment::prove_reply_committer_host_backing(scope.fragment());
         let admitted = host
             .prepare_fixture_remote_fragment(
                 scope.fragment(),

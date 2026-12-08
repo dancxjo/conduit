@@ -197,18 +197,12 @@ impl GeneratedSpeechCommitHost {
             conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
                 let delta = std::str::from_utf8(input)
                     .map_err(|_| "generated speech delta is not UTF-8")?;
-                self.queued.extend(
-                    self.committer
-                        .push(delta)
-                        .map_err(|error| format!("commit generated speech: {error:?}"))?,
-                );
-                if self.complete_replies {
-                    self.queued.extend(
-                        self.committer
-                            .finish_turn()
-                            .map_err(|error| format!("finish generated reply: {error:?}"))?,
-                    );
-                }
+                let segments = if self.complete_replies {
+                    self.committer.commit_reply(delta)
+                } else {
+                    self.committer.push(delta)
+                }.map_err(|error| format!("commit generated speech: {error:?}"))?;
+                self.queued.extend(segments);
             }
             conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION => {}
             conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION => {
@@ -240,36 +234,59 @@ impl GeneratedSpeechCommitHost {
     }
 }
 
+fn is_generated_commit(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+}
+
+/// Initial retained host table, queue headers and output buffers. Tongues'
+/// segmentation scratch and the queued strings have separate runtime backing.
+pub(super) fn retained_reply_backing_bytes(
+    fragment: &conduit_core::PlanFragment,
+) -> Result<usize, &'static str> {
+    let mut selected = fragment.placements.iter().filter(|placement| is_generated_commit(placement));
+    if selected.clone().next().is_none() {
+        return Ok(0);
+    }
+    let slots = fragment.placements.len()
+        .checked_mul(core::mem::size_of::<Option<GeneratedSpeechCommitHost>>())
+        .ok_or("speech committer host table overflow")?;
+    selected.try_fold(slots, |bytes, placement| {
+        if placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
+            return Err("speech committer profile needs separate retained backing");
+        }
+        bytes.checked_add(placement.gear_id.as_str().len())
+            .and_then(|bytes| bytes.checked_add(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize))
+            .and_then(|bytes| bytes.checked_add(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
+                * core::mem::size_of::<conduit_tongues::SpeakableSegment>()))
+            .ok_or("speech committer host backing overflow")
+    })
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<GeneratedSpeechCommitHost>>, String> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(is_generated_commit) {
         return Ok(Vec::new());
     }
-    fragment
-        .placements
-        .iter()
-        .map(|placement| {
-            if selected(placement) {
-                let identity = placement.gear_id.as_str();
-                let kind = placement.kind_id.as_str();
-                let mut host = GeneratedSpeechCommitHost::new(
-                    identity,
-                    kind == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
-                )?;
-                if kind == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
-                    host.reply_events = Some(reply_events::ReplyEventsHost::prepare(identity)?);
-                }
-                Ok(Some(host))
-            } else {
-                Ok(None)
-            }
-        })
-        .collect()
+    let mut hosts = Vec::with_capacity(fragment.placements.len());
+    for placement in &fragment.placements {
+        if !is_generated_commit(placement) {
+            hosts.push(None);
+            continue;
+        }
+        let identity = placement.gear_id.as_str();
+        let kind = placement.kind_id.as_str();
+        let mut host = GeneratedSpeechCommitHost::new(
+            identity,
+            kind == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
+        )?;
+        if kind == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+            host.reply_events = Some(reply_events::ReplyEventsHost::prepare(identity)?);
+        }
+        hosts.push(Some(host));
+    }
+    Ok(hosts)
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {

@@ -3,6 +3,20 @@ use super::*;
 
 impl InstalledRemoteFragment {
     #[cfg(test)]
+    pub(crate) fn prove_reply_committer_host_backing(fragment: &PlanFragment) {
+        use super::super::generated_speech_commit_back;
+        let probe = crate::allocation_probe::begin();
+        let expected = generated_speech_commit_back::retained_reply_backing_bytes(fragment).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        assert!(expected > 0);
+        let probe = crate::allocation_probe::begin();
+        let hosts = generated_speech_commit_back::prepare_hosts(fragment).unwrap();
+        assert_eq!(probe.finish_bytes(), expected);
+        assert_eq!(hosts.iter().flatten().count(), 1);
+        println!("Reply committer initial host backing={expected}");
+    }
+
+    #[cfg(test)]
     pub(crate) fn prove_provider_placement_backing(fragment: &PlanFragment) {
         let lowered = lower_plan_fragment(fragment).unwrap();
         let probe = crate::allocation_probe::begin();
@@ -137,6 +151,7 @@ impl InstalledRemoteFragment {
         )?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         add(output_storage::provider_placement_backing_bytes(fragment, lowered)?)?;
+        add(super::super::generated_speech_commit_back::retained_reply_backing_bytes(fragment)?)?;
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);
         add(text_output_bytes)?;
         add(model_output_bytes)?;
