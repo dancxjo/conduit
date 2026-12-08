@@ -280,6 +280,26 @@ impl StdHost {
         self.prepare_remote_fragment_with_retention(fragment, Default::default())
     }
 
+    /// Install one bounded pure Flow Back on an idle reference fixture Host.
+    #[cfg(feature = "playback-fixture")]
+    pub fn install_fixture_frame_back(
+        &mut self,
+        back: crate::HostedFrameBack,
+    ) -> Result<(), String> {
+        self.kernel_resources.require_reference_reconfiguration()?;
+        if self.hosted_frame.is_some() {
+            return Err("reference fixture already has a hosted frame Back".into());
+        }
+        let mut advertisement = self.advertisement.clone();
+        advertisement.capabilities.push(back.offer().clone());
+        crate::normalize_capability_offers(&mut advertisement.capabilities)?;
+        let resources = self.kernel_resources.replacement_for(&advertisement)?;
+        self.advertisement = advertisement;
+        self.kernel_resources = resources;
+        self.hosted_frame = Some(back);
+        Ok(())
+    }
+
     #[cfg(feature = "playback-fixture")]
     pub fn prepare_fixture_remote_fragment(
         &mut self,

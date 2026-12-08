@@ -26,7 +26,7 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: 
         conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
             .unwrap();
     let plot = if recognize {
-        checked_whisper_fixture(&seed, stream_pcm)
+        checked_whisper_fixture(&seed, stream_pcm, split)
     } else {
         checked_spoken_plot(&seed, execute)
     }

@@ -2,6 +2,7 @@
 use conduit_core::{kind_id, port_id, Kind};
 use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog};
 
+pub(super) const CAPTURE_KIND: &str = "fixture/pete-recorded-pcm";
 const SITUATE_CLIP_KIND: &str = "fixture/pete-situate-committed-clip";
 
 pub(super) fn install(
@@ -14,9 +15,44 @@ pub(super) fn install(
         kind: SITUATE_CLIP_KIND.into(),
         startup_parameters: Vec::new(),
     })?;
+    startup.insert(KindSignature {
+        kind: CAPTURE_KIND.into(),
+        startup_parameters: Vec::new(),
+    })?;
+    profile
+        .insert_kind(capture_contract())
+        .map_err(|error| error.to_string())?;
     profile
         .insert_kind(contract())
         .map_err(|error| error.to_string())
+}
+
+fn capture_contract() -> Kind {
+    let mut kind = conduit_tongues::speech_endpoint_contract();
+    kind.kind_id = kind_id(CAPTURE_KIND);
+    kind.kind_contract_revision = "conduit.fixture/pete-recorded-pcm@1".into();
+    kind.outputs[0].port_id = port_id("captured");
+    kind.outputs[0].value_kind = kind.inputs[0].value_kind.clone();
+    kind
+}
+
+#[cfg(feature = "pete-playback-fixture")]
+pub(super) fn capture_back() -> conduit_std_host::HostedFrameBack {
+    let offer = conduit_core::BackOfferBuilder::new(
+        capture_contract(),
+        conduit_core::Back {
+            capability_id: CAPTURE_KIND.into(),
+            execution_profile_id: "fixture/pete-recorded-pcm@1".into(),
+            implementation_id: "fixture/pete-recorded-pcm@1".into(),
+            artifact_id: "fixture/pete-recorded-pcm@1".into(),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build();
+    let bound = conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES;
+    conduit_std_host::HostedFrameBack::new(offer, bound, bound, |frame| Ok(frame.to_vec())).unwrap()
 }
 
 fn contract() -> Kind {

@@ -421,6 +421,8 @@ fn plan_with_speech_routes(
             let maximum =
                 if crosses_host && source.kind_id.as_str() == "speech/synthesize-reply-events" {
                     conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+                } else if source.kind_id.as_str() == "fixture/pete-recorded-pcm" {
+                    conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES
                 } else if source.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND {
                     conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
                 } else if matches!(
@@ -568,13 +570,14 @@ mod spoken_execution_fixture;
 fn checked_whisper_reply_fixture(
     seed: &[u8],
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
-    checked_whisper_fixture(seed, false)
+    checked_whisper_fixture(seed, false, false)
 }
 
 #[cfg(test)]
 fn checked_whisper_fixture(
     seed: &[u8],
     stream_pcm: bool,
+    split: bool,
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
     let speech = include_str!(
         "../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit"
@@ -588,7 +591,12 @@ fn checked_whisper_fixture(
             ),
         ]
         .join("\n");
-        (source.as_str(), "pete-whisper-pcm-fixture")
+        let entry = if split {
+            "pete-two-way-pcm-fixture"
+        } else {
+            "pete-whisper-pcm-fixture"
+        };
+        (source.as_str(), entry)
     } else {
         (speech, "pete-whisper-addressed-fixture")
     };

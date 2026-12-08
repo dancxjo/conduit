@@ -19,6 +19,9 @@ pub(super) fn verify(
         },
         StdHostComposition::minimal(),
     );
+    robot
+        .install_fixture_frame_back(whisper_reply_fixture::capture_back())
+        .unwrap();
     let ad = robot.advertisement();
     let selected = conduit_std_host::hosted_audio::HostedPlaybackSelection::deterministic_fixture(
         ad.boot_id.clone(),
@@ -53,6 +56,10 @@ pub(super) fn verify(
         placement.by_gear[&gear("speech/endpoint-windows")].host_id,
         member.host_id
     );
+    let capture = gear(whisper_reply_fixture::CAPTURE_KIND);
+    let endpoint = gear("speech/endpoint-windows");
+    assert_eq!(placement.by_gear[&capture].host_id, owner.host_id);
+    let capture_bound = conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES;
     let audio_bound = conduit_std_offers::RYAN_PCM_BLOCK_BYTES;
     let base = BaseImplementationId::from("fixture/pete-pcm-return@1");
     let mut line = process_owned_line_offer_with_limits(
@@ -70,14 +77,38 @@ pub(super) fn verify(
         },
     );
     line.contract.scope = conduit_core::LineScope::PointToPoint;
-    let candidates = BTreeMap::from([((ryan, convert), vec![line.line_id.clone()])]);
+    let capture_base = BaseImplementationId::from("fixture/pete-pcm-uplink@1");
+    let mut uplink = process_owned_line_offer_with_limits(
+        "line/fixture/pete-pcm-uplink",
+        "binding/fixture/pete-pcm-uplink",
+        capture_base.clone(),
+        "base-instance/fixture/pete-pcm-uplink",
+        owner,
+        member,
+        LinkLimits {
+            maximum_in_flight_items: 1,
+            maximum_payload_bytes: capture_bound,
+            maximum_buffered_bytes: capture_bound,
+            maximum_frame_bytes: 8_192,
+        },
+    );
+    uplink.contract.scope = conduit_core::LineScope::PointToPoint;
+    let candidates = BTreeMap::from([
+        ((ryan, convert), vec![line.line_id.clone()]),
+        ((capture, endpoint), vec![uplink.line_id.clone()]),
+    ]);
+    let line_ids = [line.line_id.clone(), uplink.line_id.clone()];
     let plan = plan_with_speech_routes(
         &advertisements,
         &placement,
         plot,
         true,
         false,
-        &[BaseImplementationId::from("conduit.base/local@1"), base],
+        &[
+            BaseImplementationId::from("conduit.base/local@1"),
+            base,
+            capture_base,
+        ],
         PlanningOptions {
             connection_bases: &BTreeMap::new(),
             line_candidates: &candidates,
@@ -85,7 +116,7 @@ pub(super) fn verify(
             connection_byte_capacity: 16_384,
             authority_grants: &[voice, playback],
             protected_resource_grants: &[],
-            line_offers: std::slice::from_ref(&line),
+            line_offers: &[line, uplink],
         },
     )
     .unwrap();
@@ -110,20 +141,25 @@ pub(super) fn verify(
         .flat_map(|fragment| &fragment.connections)
         .filter(|cord| cord.selected_line.is_some())
         .collect();
-    assert!(!matched.is_empty());
+    assert_eq!(matched.len(), 4);
     for cord in &matched {
         let selected_line = cord.selected_line.as_ref().unwrap();
-        assert_eq!(selected_line.line_id, line.line_id);
-        assert_eq!(selected_line.binding.source.host_id, member.host_id);
-        assert_eq!(selected_line.binding.sink.host_id, owner.host_id);
+        let (source, sink, bound) = if selected_line.line_id == line_ids[0] {
+            (&member.host_id, &owner.host_id, audio_bound)
+        } else {
+            assert_eq!(selected_line.line_id, line_ids[1]);
+            (&owner.host_id, &member.host_id, capture_bound)
+        };
+        assert_eq!(&selected_line.binding.source.host_id, source);
+        assert_eq!(&selected_line.binding.sink.host_id, sink);
         assert_eq!(cord.item_capacity, 1);
-        assert_eq!(cord.byte_capacity, audio_bound);
+        assert_eq!(cord.byte_capacity, bound);
         assert_eq!(cord.value_kind.as_str(), conduit_audio::AUDIO_PCM_INFO_ID);
     }
     let pcm_input = plan
         .fragments
         .iter()
-        .find(|fragment| fragment.host_id == member.host_id)
+        .find(|fragment| fragment.host_id == owner.host_id)
         .unwrap()
         .fore_ports
         .iter()
@@ -137,7 +173,7 @@ pub(super) fn verify(
         "Fixture Plan {} seals PCM ingress at {} bytes on {}, with a {}-byte return Cord to {}",
         plan.plan_id.as_str(),
         pcm_input.byte_capacity,
-        member.host_id.as_str(),
+        owner.host_id.as_str(),
         audio_bound,
         owner.host_id.as_str()
     );

@@ -14,3 +14,20 @@ plot pete-whisper-pcm-fixture (
     conversation.episodes >> episodes
     conversation.checkpoints >> checkpoints
 }
+
+# Recorded input enters the same Host fragment that receives the reply.
+plot pete-two-way-pcm-fixture (
+    >> context: BodyConversationContext...|
+    >> pcm: PcmFrames...|
+    episodes: EpisodeRecord...| >>
+    checkpoints: EpisodeHistoryCheckpointV1... >>
+) {
+    capture: fixture/pete-recorded-pcm
+    conversation: pete-whisper-pcm-fixture
+
+    pcm >> capture.frames
+    capture.captured >> conversation.pcm
+    context >> conversation.context
+    conversation.episodes >> episodes
+    conversation.checkpoints >> checkpoints
+}
