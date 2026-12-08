@@ -148,3 +148,47 @@ fn invalid_issuer_and_descriptor_are_refused_without_effects() {
     }
     assert_eq!((output.writes, output.commits), (0, 0));
 }
+
+#[test]
+fn picture_backing_uses_the_planned_renderer_possession_until_retirement() {
+    use crate::mask_control::{Adapter, prepare_stage};
+    use crate::native_surface_possession::ActiveNativeSurfacePossession;
+
+    let mut output = CpuDriver::initialized();
+    let provider =
+        NativeSurfaceProvider::from_initialized_output(entry(), [9; 32], &mut output).unwrap();
+    let stage = prepare_stage(
+        Adapter::Native,
+        &"fixture/host".into(),
+        &"fixture/boot".into(),
+        1,
+        Some(&provider.entry),
+    )
+    .unwrap();
+    let plan = &stage.planned_mask.plan;
+    let renderer = stage.planned_mask.show_placement();
+    let play = conduit_core::ActivePlayId::from("fixture/picture-play");
+    let mut possession =
+        ActiveNativeSurfacePossession::begin(&provider, plan, play.clone(), &renderer.placement_id)
+            .expect("planned native renderer has the current provider's Show Cord");
+    assert!(possession.authorized_claim().is_none());
+    possession.authorize().unwrap();
+    let claim = possession.authorized_claim().unwrap();
+    assert_eq!(claim.plan_id, plan.plan_id);
+    assert_eq!(claim.active_play_id, play);
+    assert_eq!(claim.host_id, renderer.host_id);
+    assert_eq!(claim.boot_id, renderer.boot_id);
+    assert_eq!(
+        possession.complete_and_retire().unwrap().lifecycle,
+        "revoked-at-play-end"
+    );
+    assert!(
+        ActiveNativeSurfacePossession::begin(
+            &provider,
+            plan,
+            play,
+            &"fixture/unselected-renderer".into(),
+        )
+        .is_err()
+    );
+}

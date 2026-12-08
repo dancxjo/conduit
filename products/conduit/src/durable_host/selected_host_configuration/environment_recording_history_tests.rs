@@ -180,6 +180,8 @@ fn initialize(selected: &Selection) -> Result<StdHost, String> {
         config(),
         #[cfg(all(target_os = "linux", feature = "native-display"))]
         None,
+        #[cfg(all(target_os = "linux", feature = "native-display"))]
+        None,
     )
 }
 
@@ -494,6 +496,8 @@ fn host_fixture_json(current: StdHostConfig, json: String) -> StdHost {
     let host = selected
         .initialize_image(
             current.clone(),
+            #[cfg(all(target_os = "linux", feature = "native-display"))]
+            None,
             #[cfg(all(target_os = "linux", feature = "native-display"))]
             None,
         )

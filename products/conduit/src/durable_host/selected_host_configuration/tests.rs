@@ -13,6 +13,24 @@ fn retained_source_requires_exact_checked_identity_and_actual_target() {
     changed.source = "x".repeat(MAXIMUM_SOURCE_BYTES as usize + 1);
     assert!(changed.validate().is_err());
 }
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+#[test]
+fn installed_picture_frame_uses_checked_native_display_initialization() {
+    let profile =
+        include_str!("../../../../../targets/std/profiles/linux-direct-display.host.conduit");
+    let source = profile.replace(
+        "\n}",
+        "\n  base = {kind: \"viewer/visual-preferences\", implementation: \"hosted/native-visual-preferences@1\", initialization: {look: \"picture-frame\"}}\n}",
+    );
+    let selection = Selection::from_source(&source, "std/x86_64/computer").unwrap();
+    let checked = selection.checked().unwrap();
+    assert!(
+        conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(&checked)
+            .unwrap()
+            .picture_frame()
+    );
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn configure_reinstall_and_clear_preserve_durable_host_identity() {

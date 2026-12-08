@@ -179,13 +179,13 @@ impl Selection {
                     host.attach_selected_playback(selected)?;
                 }
                 #[cfg(not(all(target_os = "linux", feature = "native-display")))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     return Err(
                         "selected scanout requires the native-display product feature".into(),
                     )
                 }
                 #[cfg(all(target_os = "linux", feature = "native-display"))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                         &checked,
                     )?;
@@ -249,13 +249,13 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                     playback::validate(initialization)?
                 }
                 #[cfg(not(all(target_os = "linux", feature = "native-display")))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     return Err(
                         "selected scanout requires the native-display product feature".into(),
                     )
                 }
                 #[cfg(all(target_os = "linux", feature = "native-display"))]
-                Some("display/linear-framebuffer@1") => {
+                Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     conduit_workspace_make::CheckedNativeMaskInitialization::from_configuration(
                         &checked,
                     )?;

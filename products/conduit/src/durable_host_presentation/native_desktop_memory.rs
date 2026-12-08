@@ -80,13 +80,23 @@ impl NativeDesktopMemory {
     pub(in crate::durable_host) fn presentation_bytes(
         face: &Face,
         planned: &PlannedMaskPlot,
-        width: u16,
-        height: u16,
+        (width, height): (u16, u16),
+        picture_frame: bool,
+        localized_weather: bool,
         face_shape: JsonModelShape,
         plan_shape: JsonModelShape,
     ) -> Result<(usize, usize), String> {
-        let scene = NativeFaceScene::default_preparation_memory(face, width, height)
-            .map_err(|e| e.code().to_string())?;
+        let scene = if picture_frame {
+            NativeFaceScene::picture_frame_preparation_memory(
+                face,
+                width,
+                height,
+                localized_weather,
+            )
+        } else {
+            NativeFaceScene::default_preparation_memory(face, width, height)
+        }
+        .map_err(|e| e.code().to_string())?;
         let f = face_bytes(face_shape)?;
         let mask = &planned.mask;
         let mut mask_bytes = sum([

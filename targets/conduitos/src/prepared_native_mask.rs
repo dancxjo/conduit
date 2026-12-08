@@ -29,10 +29,13 @@ mod paint;
 /// The preparation owner supplies independently authorized borrowed image views
 /// for each generated frame. This hook grants no image read authority; every
 /// image command still passes the rasterizer's resolver/lease validation.
+/// The Show identifies the exact prepared Mask Play on first paint and the
+/// retained acknowledged Mask Play on subsequent repaints.
 pub trait PreparedNativeMaskImages {
     fn with_frame<R>(
         &mut self,
         face: &Face,
+        show: &MaskShow,
         frame: &FaceFrame<'_>,
         render: impl FnOnce(Option<&dyn ImageResolver>) -> Result<R, NativeCompositorError>,
     ) -> Result<R, NativeCompositorError>;
@@ -42,6 +45,7 @@ impl PreparedNativeMaskImages for NoNativeMaskImages {
     fn with_frame<R>(
         &mut self,
         _: &Face,
+        _: &MaskShow,
         _: &FaceFrame<'_>,
         render: impl FnOnce(Option<&dyn ImageResolver>) -> Result<R, NativeCompositorError>,
     ) -> Result<R, NativeCompositorError> {
@@ -195,7 +199,7 @@ impl PreparedNativeMask {
         let request = pending.renderer_request();
         let frame = scene.frame().map_err(Error::Scene)?;
         let receipt = images
-            .with_frame(&face, &frame, |resolver| {
+            .with_frame(&face, request.prepared_show(), &frame, |resolver| {
                 self.compositor
                     .update_pending_visual_mask_surface(
                         request.face(),

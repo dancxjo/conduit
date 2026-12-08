@@ -16,7 +16,7 @@ fn name(face: &Face, id: &str) -> Result<usize> {
         .map(|s| s.name.len())
         .ok_or(NativeSceneMemoryRefusal::Unsupported)
 }
-pub(super) fn census(face: &Face) -> Result<Census> {
+pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
     let clauses = sum([
         face.subjects.len(),
         face.relationships.len(),
@@ -157,7 +157,37 @@ pub(super) fn census(face: &Face) -> Result<Census> {
             ])?,
         )?;
     }
+    let mut weather_items = 0;
+    if localized_weather {
+        for subject in &face.subjects {
+            if !matches!(&subject.role, FaceRole::Semantic(kind) if kind.as_str() == "weather/conditions")
+            {
+                continue;
+            }
+            let wording_bytes = face
+                .properties
+                .iter()
+                .filter(|property| {
+                    property.subject == subject.identity
+                        && matches!(
+                            property.name.as_str(),
+                            "location" | "conditions" | "attribution"
+                        )
+                })
+                .try_fold(0, |bytes, property| match &property.value {
+                    FacePropertyValue::Text(text) => add(bytes, text.len()),
+                    _ => Ok(bytes),
+                })?;
+            // One converted coordinate (at most 39 i128 digits), stale wording
+            // and the provider label. Existing source rows remain charged.
+            let framing =
+                39 + "Last reported for : -0. °F, . Weather is out of date.Weather source: .".len();
+            primary = add(primary, add(wording_bytes, framing)?)?;
+            weather_items = add(weather_items, 2)?;
+        }
+    }
     let primary_items = sum([
+        weather_items,
         face.subjects.len(),
         face.text.len(),
         mul(typed, 2)?,

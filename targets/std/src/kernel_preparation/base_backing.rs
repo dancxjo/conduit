@@ -20,6 +20,17 @@ pub(crate) struct BaseBackingReservation {
 }
 impl BaseBackingReservation {
     #[cfg(all(target_os = "linux", feature = "linux-display"))]
+    pub(crate) fn matches_operation_provider(
+        &self,
+        claim: &conduit_core::BaseOperationClaim,
+    ) -> bool {
+        self.identity.0 == claim.host_id
+            && self.identity.1 == claim.boot_id
+            && self.base == claim.base_instance_id
+            && self.generation == claim.base_provider_generation
+    }
+
+    #[cfg(all(target_os = "linux", feature = "linux-display"))]
     pub(crate) fn owned_identity_bytes(&self) -> Option<usize> {
         self.identity
             .0
