@@ -3,6 +3,8 @@ use conduit_audio::PcmClipView;
 use conduit_plot::rust_binding::NativeRustBinding;
 use sha2::{Digest, Sha256};
 
+mod borrowed_turn;
+
 use crate::{
     committed_user_message, decode_speech_recognition_result, CommittedClipTurn,
     SpeechRecognitionResult,
@@ -43,23 +45,7 @@ pub fn encode_recognized_clip_result_into(
     result: SpeechRecognitionResult,
     output: &mut Vec<u8>,
 ) -> Result<bool, ClipCommitRefusal> {
-    let clip = PcmClipView::decode(encoded_clip).map_err(|_| ClipCommitRefusal::InvalidClip)?;
-    let Some(turn) = commit_clip_result(&clip, encoded_clip, result)? else {
-        output.clear();
-        return Ok(false);
-    };
-    turn.into_structured()
-        .and_then(|value| {
-            value
-                .canonical_bytes_into(output)
-                .map_err(conduit_plot::rust_binding::NativeBindingRefusal::InvalidValue)
-        })
-        .map_err(|_| ClipCommitRefusal::OutputBound)?;
-    if output.len() > MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize {
-        output.clear();
-        return Err(ClipCommitRefusal::OutputBound);
-    }
-    Ok(true)
+    borrowed_turn::encode(encoded_clip, result, output)
 }
 
 fn encode_committed_turn(
@@ -92,18 +78,7 @@ fn commit_clip_result(
     encoded_clip: &[u8],
     result: SpeechRecognitionResult,
 ) -> Result<Option<CommittedClipTurn>, ClipCommitRefusal> {
-    let (audio_digest, audio_bytes) = match &result {
-        SpeechRecognitionResult::Recognized(value) => {
-            (value.audio_sha256().get(), value.audio_extent_bytes())
-        }
-        SpeechRecognitionResult::NoSpeech(value) => {
-            (value.audio_sha256().get(), value.audio_extent_bytes())
-        }
-    };
-    let digest: [u8; 32] = Sha256::digest(encoded_clip).into();
-    if digest != *audio_digest || encoded_clip.len() != *audio_bytes as usize {
-        return Err(ClipCommitRefusal::ClipMismatch);
-    }
+    validate_clip_identity(encoded_clip, &result)?;
     let event = super::event_from_recognition_result(result);
     let Some(message) =
         committed_user_message(&event).map_err(|_| ClipCommitRefusal::InvalidRecognition)?
@@ -124,6 +99,25 @@ fn commit_clip_result(
     )
     .map(Some)
     .map_err(|_| ClipCommitRefusal::InvalidClip)
+}
+
+fn validate_clip_identity(
+    encoded_clip: &[u8],
+    result: &SpeechRecognitionResult,
+) -> Result<(), ClipCommitRefusal> {
+    let (audio_digest, audio_bytes) = match result {
+        SpeechRecognitionResult::Recognized(value) => {
+            (value.audio_sha256().get(), value.audio_extent_bytes())
+        }
+        SpeechRecognitionResult::NoSpeech(value) => {
+            (value.audio_sha256().get(), value.audio_extent_bytes())
+        }
+    };
+    let digest: [u8; 32] = Sha256::digest(encoded_clip).into();
+    if digest != *audio_digest || encoded_clip.len() != *audio_bytes as usize {
+        return Err(ClipCommitRefusal::ClipMismatch);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -434,3 +434,25 @@ exit 18
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn committed_window_compares_and_encodes_borrowed_fields_without_heap_growth() {
+    let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[1, -2, 3, -4])]).unwrap();
+    let input_digest = Sha256::digest(&clip).into();
+    let result = conduit_tongues::recognized_result(
+        input_digest,
+        clip.len() as u32,
+        "fixture/provider@1".into(),
+        "Pete, status".into(),
+    )
+    .unwrap();
+    let mut output =
+        Vec::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES as usize);
+    let probe = crate::allocation_probe::begin();
+    let encoded = conduit_tongues::encode_recognized_clip_result_into(&clip, result, &mut output);
+    assert_eq!(probe.finish_bytes(), 0);
+    assert_eq!(encoded, Ok(true));
+    use conduit_plot::rust_binding::NativeRustBinding;
+    let turn = conduit_tongues::CommittedClipTurn::decode(&output).unwrap();
+    assert_eq!(turn.message().text, "Pete, status");
+}

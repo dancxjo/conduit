@@ -304,13 +304,13 @@ fn event_from_recognition_result(result: crate::SpeechRecognitionResult) -> Reco
     match result {
         crate::SpeechRecognitionResult::Recognized(result) => {
             let text = result.text().get().clone();
-            let mut identity = Sha256::new();
-            identity.update(b"conduit-single-shot-recognition-segment-v1\0");
-            identity.update(result.audio_sha256().get());
-            identity.update(result.provider_identity().get().as_bytes());
+            let identity = recognition_segment_digest(
+                result.audio_sha256().get(),
+                result.provider_identity().get(),
+            );
             RecognitionEvent::CommittedSegment {
                 role: TextRole::Recognition,
-                segment_id: SegmentId(format!("recognition/single-shot/{:x}", identity.finalize())),
+                segment_id: SegmentId(format!("{RECOGNITION_SEGMENT_PREFIX}{identity:x}")),
                 text,
                 words: Vec::new(),
                 language: None,
@@ -320,6 +320,16 @@ fn event_from_recognition_result(result: crate::SpeechRecognitionResult) -> Reco
         }
         crate::SpeechRecognitionResult::NoSpeech(_) => RecognitionEvent::Completed,
     }
+}
+
+const RECOGNITION_SEGMENT_PREFIX: &str = "recognition/single-shot/";
+
+fn recognition_segment_digest(audio: &[u8; 32], provider: &str) -> sha2::digest::Output<Sha256> {
+    let mut identity = Sha256::new();
+    identity.update(b"conduit-single-shot-recognition-segment-v1\0");
+    identity.update(audio);
+    identity.update(provider.as_bytes());
+    identity.finalize()
 }
 
 fn port(
