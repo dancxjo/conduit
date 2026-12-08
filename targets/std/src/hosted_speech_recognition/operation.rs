@@ -3,14 +3,15 @@ use super::{workspace, WhisperDiscovery, WhisperFailure, WhisperLimits, WhisperS
 use conduit_audio::{PcmChannelLayout, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
     path::Path,
     process::{Child, Command, Stdio},
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
-const MAXIMUM_DIAGNOSTIC_BYTES: usize = 8 * 1024;
+#[path = "operation/diagnostics.rs"]
+mod diagnostics;
+use diagnostics::Diagnostics;
 
 pub(crate) struct PendingRecognition {
     silent_input: Option<([u8; 32], u32)>,
@@ -19,7 +20,7 @@ pub(crate) struct PendingRecognition {
 
 struct RunningRecognition {
     child: Child,
-    diagnostics: Option<JoinHandle<Result<usize, WhisperFailure>>>,
+    diagnostics: Option<Diagnostics>,
     files: workspace::CallFiles,
     started: Instant,
     audio_sha256: [u8; 32],
@@ -41,9 +42,7 @@ impl Drop for RunningRecognition {
         // private files until the process and diagnostic reader have retired.
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(diagnostics) = self.diagnostics.take() {
-            let _ = diagnostics.join();
-        }
+        self.diagnostics.take();
     }
 }
 
@@ -97,10 +96,7 @@ impl LaunchConfiguration<'_> {
             .stderr
             .take()
             .ok_or(WhisperFailure::ReadFailed)?;
-        let diagnostics = thread::Builder::new()
-            .spawn(move || read_diagnostic_extent(stderr))
-            .map_err(|_| WhisperFailure::ReadFailed)?;
-        running.diagnostics = Some(diagnostics);
+        running.diagnostics = Some(Diagnostics::prepare(stderr)?);
         Ok(PendingRecognition {
             silent_input: None,
             running: Some(running),
@@ -226,6 +222,17 @@ impl WhisperSpeechAdapter {
             operation.running.take();
             return Err(WhisperFailure::Timeout);
         }
+        let diagnostics = running
+            .diagnostics
+            .as_mut()
+            .ok_or(WhisperFailure::ReadFailed)?;
+        let diagnostic_bytes = match diagnostics.poll() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                operation.running.take();
+                return Err(error);
+            }
+        };
         let status = match running.child.try_wait() {
             Ok(Some(status)) => status,
             Ok(None) => return Ok(None),
@@ -234,23 +241,13 @@ impl WhisperSpeechAdapter {
                 return Err(WhisperFailure::ProviderLost);
             }
         };
-        if running
-            .diagnostics
-            .as_ref()
-            .is_some_and(|reader| !reader.is_finished())
-        {
+        let Some(diagnostic_bytes) = diagnostic_bytes else {
             return Ok(None);
-        }
-        let mut running = operation
+        };
+        let running = operation
             .running
             .take()
             .expect("polled recognition is owned");
-        let diagnostic_bytes = running
-            .diagnostics
-            .take()
-            .ok_or(WhisperFailure::ReadFailed)?
-            .join()
-            .map_err(|_| WhisperFailure::ReadFailed)??;
         if !status.success() {
             return Err(WhisperFailure::ProviderLost);
         }
@@ -281,16 +278,4 @@ impl WhisperSpeechAdapter {
             thread::sleep(Duration::from_millis(2));
         }
     }
-}
-
-fn read_diagnostic_extent(reader: impl Read) -> Result<usize, WhisperFailure> {
-    let bytes = std::io::copy(
-        &mut reader.take((MAXIMUM_DIAGNOSTIC_BYTES + 1) as u64),
-        &mut std::io::sink(),
-    )
-    .map_err(|_| WhisperFailure::ReadFailed)? as usize;
-    if bytes > MAXIMUM_DIAGNOSTIC_BYTES {
-        return Err(WhisperFailure::OutputOverflow);
-    }
-    Ok(bytes)
 }

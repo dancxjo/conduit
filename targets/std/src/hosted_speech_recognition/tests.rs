@@ -309,3 +309,42 @@ fn whisper_launch_worker_retains_one_slot_and_detects_model_drift() {
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn diagnostic_limit_accepts_exact_extent_and_retires_overflowing_provider() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-file) out=$2; shift 2;;
+    *) shift;;
+  esac
+done
+if [ -e "${0%/*}/overflow" ]; then
+    printf '%8193s' ' ' >&2
+    exec sleep 30
+fi
+printf '%8192s' ' ' >&2
+printf 'Pete, status\n' > "$out.txt"
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(5)))
+        .unwrap();
+    let audio = pcm(&[1, -2, 3, -4]);
+    adapter.recognize(&audio, &english(), || false).unwrap();
+    assert_eq!(adapter.take_receipt().unwrap().diagnostic_bytes, 8192);
+    fs::write(root.join("overflow"), []).unwrap();
+    assert_eq!(
+        adapter.recognize(&audio, &english(), || false),
+        Err(WhisperFailure::OutputOverflow),
+    );
+    assert!(!adapter.workspace.join("turn").exists());
+    fs::remove_file(root.join("overflow")).unwrap();
+    adapter.recognize(&audio, &english(), || false).unwrap();
+    assert_eq!(adapter.take_receipt().unwrap().diagnostic_bytes, 8192);
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
