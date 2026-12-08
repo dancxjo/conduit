@@ -131,6 +131,51 @@ fn recognition_attachment_refuses_active_reservations_and_duplicates_without_mut
 
 #[test]
 fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
+    let (root, executable, model) = fixture(
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output-file ]; then out=$2; shift 2; else shift; fi\ndone\nprintf 'Pete, hello\\n' > \"${out}.txt\"\n",
+    );
+    committed_clip_play(
+        discover(&executable, &model)
+            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+            .unwrap(),
+        [
+            (320, vec![1; 320], "Pete, hello"),
+            (640, vec![1; 320], "Pete, hello"),
+        ],
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires reviewed Whisper executable, model, and synthetic PCM clips"]
+fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
+    let path = |key| std::path::PathBuf::from(std::env::var_os(key).unwrap());
+    let executable = path("PETE_REAL_WHISPER_EXECUTABLE");
+    let model = path("PETE_REAL_WHISPER_MODEL");
+    let clips = path("PETE_REAL_WHISPER_CLIPS");
+    committed_clip_play(
+        discover(&executable, &model)
+            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(20)))
+            .unwrap(),
+        [
+            (
+                320,
+                fs::read(clips.join("addressed-c.pcm")).unwrap(),
+                "Pete, what did I just ask you?",
+            ),
+            (
+                32_000,
+                fs::read(clips.join("addressed-d.pcm")).unwrap(),
+                "Pete, tell me your name.",
+            ),
+        ],
+    );
+}
+
+fn committed_clip_play(
+    adapter: crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    inputs: [(u64, Vec<u8>, &str); 2],
+) {
     use conduit_audio::{
         encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     };
@@ -140,17 +185,8 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
     use conduit_plot::rust_binding::NativeRustBinding;
     use std::collections::BTreeMap;
 
-    let (root, executable, model) = fixture(
-        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output-file ]; then out=$2; shift 2; else shift; fi\ndone\nprintf 'Pete, hello\\n' > \"${out}.txt\"\n",
-    );
     let mut owner = crate::StdHost::new();
-    owner
-        .attach_whisper_clip_recognizer(
-            discover(&executable, &model)
-                .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
-                .unwrap(),
-        )
-        .unwrap();
+    owner.attach_whisper_clip_recognizer(adapter).unwrap();
 
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut catalog = conduit_plot::ProfileCatalog::new();
@@ -227,27 +263,34 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
     let mut play = owner.prepare_remote_fragment(fragment).unwrap();
     let mut previous = None;
     let track = ConnectionTrack::Payload;
-    for (sequence, first_frame) in [320, 640].into_iter().enumerate() {
-        let frame = PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            16_000,
-            PcmChannelLayout::Mono,
-            160,
-            7,
-            first_frame,
-            false,
-        )
-        .unwrap()
-        .encode_frame(&[1; 320])
-        .unwrap();
-        let clip = encode_pcm_clip(&[&frame]).unwrap();
+    for (sequence, (first_frame, pcm, expected)) in inputs.into_iter().enumerate() {
+        assert!(!pcm.is_empty() && pcm.len().is_multiple_of(2));
+        let block_frames = usize::from(conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK);
+        let mut frames = Vec::new();
+        for (index, samples) in pcm.chunks(block_frames * 2).enumerate() {
+            let frame = PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                (samples.len() / 2).try_into().unwrap(),
+                7,
+                first_frame + (index * block_frames) as u64,
+                false,
+            )
+            .unwrap()
+            .encode_frame(samples)
+            .unwrap();
+            frames.push(frame);
+        }
+        let frame_slices: Vec<_> = frames.iter().map(Vec::as_slice).collect();
+        let clip = encode_pcm_clip(&frame_slices).unwrap();
         let sequence = sequence as u64;
         assert_eq!(
             play.admit_external_fore("clips", track, sequence, &clip)
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence }
         );
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Duration::from_secs(22);
         let turn = loop {
             assert!(
                 std::time::Instant::now() < deadline,
@@ -266,7 +309,7 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
             }
             std::thread::sleep(Duration::from_millis(1));
         };
-        assert_eq!(turn.message().text, "Pete, hello");
+        assert_eq!(turn.message().text, expected);
         assert_ne!(previous.as_ref(), Some(&turn.message().turn_identity));
         previous = Some(turn.message().turn_identity.clone());
         assert_eq!(
@@ -275,7 +318,14 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
                 *turn.first_frame(),
                 *turn.frame_count()
             ),
-            (7, first_frame, 160)
+            (7, first_frame, (pcm.len() / 2) as u32)
+        );
+        println!(
+            "Turn {} committed {} frames from frame {} with identity {}",
+            sequence,
+            turn.frame_count(),
+            turn.first_frame(),
+            turn.message().turn_identity
         );
     }
     play.close_external_fore("clips", track).unwrap();
@@ -283,6 +333,10 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
         (0..32).any(|_| play.step().unwrap() == SchedulerStatus::Drained),
         "closed recognition Play did not drain"
     );
+    println!(
+        "Whisper fixture Plan {} Play {} drained",
+        fragment.plan_id.as_str(),
+        play.identity().active_play_id.as_str()
+    );
     owner.release_remote_fragment(play).unwrap();
-    fs::remove_dir_all(root).unwrap();
 }
