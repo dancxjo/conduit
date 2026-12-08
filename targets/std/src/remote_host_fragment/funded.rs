@@ -15,6 +15,53 @@ impl StdHost {
         scope: PreparedBodyFragment<'_>,
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str() == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the Ryan provider session".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote audio playback session".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote PCM conversion workspace".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund a standing microphone provider".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote speech endpoint workspace".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+        }) {
+            return Err("selected IMAGE does not fund the remote Whisper window provider".into());
+        }
+        if fragment.placements.iter().any(|placement| {
+            placement.kind_id.as_str() == conduit_tongues::ADDRESSED_TURN_TO_TEXT_KIND
+        }) {
+            return Err("selected IMAGE does not fund the addressed-turn workspace".into());
+        }
+        if fragment
+            .placements
+            .iter()
+            .any(|placement| placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
+        {
+            return Err("selected IMAGE does not fund a background generation worker".into());
+        }
         if fragment.connections.iter().any(|cord| {
             cord.admitted_lines.iter().any(|line| {
                 line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted

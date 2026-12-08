@@ -97,6 +97,7 @@ fn full_retries_same_value_and_sequence_then_closes_once() {
         input_flows: vec![0; inputs.len()],
         next: 0,
         closed: false,
+        deferred_at_invocation: None,
         stream: None,
     };
     let mut ingress = PressuredIngress::default();
@@ -197,6 +198,7 @@ fn ready_kernel_work_defers_payload_admission_and_final_close() {
         input_flows: vec![0],
         next: 0,
         closed: false,
+        deferred_at_invocation: None,
         stream: None,
     };
     let mut ingress = PressuredIngress {

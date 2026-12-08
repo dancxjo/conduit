@@ -3,10 +3,18 @@ use conduit_core::*;
 use std::sync::Arc;
 
 pub fn resource(signature: ModelSignature, model: Vec<u8>) -> AdmittedModelResource {
+    resource_with_format(signature, model, ONNX_FORMAT_PROFILE)
+}
+
+pub fn resource_with_format(
+    signature: ModelSignature,
+    model: Vec<u8>,
+    format: &str,
+) -> AdmittedModelResource {
     let bytes: Arc<[u8]> = Arc::from(model);
     let reference = BoundedResourceRef {
         identity: ResourceSemanticIdentity::from_digest(model_content_digest(&bytes)),
-        content_profile: KindId::from(ONNX_FORMAT_PROFILE),
+        content_profile: KindId::from(format),
         access_class: ResourceClassId::from("test/immutable-model"),
         extent: ResourceExtent {
             bytes: bytes.len() as u64,
@@ -31,7 +39,7 @@ pub fn resource(signature: ModelSignature, model: Vec<u8>) -> AdmittedModelResou
     };
     let artifact = ModelArtifact {
         architecture_profile: "test/tiny-opaque@1".into(),
-        format_profile: ONNX_FORMAT_PROFILE.into(),
+        format_profile: format.into(),
         precision_profile: "test/i64-f32@1".into(),
         state_schema_version: 1,
         signature_identity: signature.semantic_digest().unwrap(),

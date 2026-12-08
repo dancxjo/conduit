@@ -125,6 +125,19 @@ fn model_text_contract(kind: &str, revision: &str, temporal: PortTemporal) -> Mo
 }
 
 pub fn project_generated_text(encoded: &[u8]) -> Result<Vec<u8>, ModelTextRefusal> {
+    produced_text(decode_validated_generation(encoded)?)
+}
+
+/// A canonical provider-loss result carries no speech and leaves the Flow open.
+pub fn project_generated_flow_text(encoded: &[u8]) -> Result<Option<Vec<u8>>, ModelTextRefusal> {
+    let result = decode_validated_generation(encoded)?;
+    if result.disposition == ModelResultDisposition::ProviderLost {
+        return Ok(None);
+    }
+    produced_text(result).map(Some)
+}
+
+fn decode_validated_generation(encoded: &[u8]) -> Result<ModelDerivedResult, ModelTextRefusal> {
     if encoded.len() > MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES as usize {
         return Err(ModelTextRefusal::EnvelopeBoundExceeded);
     }
@@ -138,6 +151,10 @@ pub fn project_generated_text(encoded: &[u8]) -> Result<Vec<u8>, ModelTextRefusa
     result
         .validate(&contract)
         .map_err(|_| ModelTextRefusal::InvalidGenerationResult)?;
+    Ok(result)
+}
+
+fn produced_text(result: ModelDerivedResult) -> Result<Vec<u8>, ModelTextRefusal> {
     if result.disposition != ModelResultDisposition::Produced {
         return Err(ModelTextRefusal::NotProduced);
     }
@@ -237,6 +254,26 @@ mod tests {
         assert_eq!(
             project_generated_text(&encoded(&vec![b'x'; 257], ModelResultDisposition::Produced),),
             Err(ModelTextRefusal::TextBoundExceeded)
+        );
+    }
+
+    #[test]
+    fn recoverable_provider_loss_is_silent_only_for_the_ordered_result_flow() {
+        let unavailable = encoded(b"", ModelResultDisposition::ProviderLost);
+        assert_eq!(project_generated_flow_text(&unavailable), Ok(None));
+        assert_eq!(
+            project_generated_text(&unavailable),
+            Err(ModelTextRefusal::NotProduced)
+        );
+        let truncated = encoded(b"unfinished", ModelResultDisposition::Truncated);
+        assert_eq!(
+            project_generated_flow_text(&truncated),
+            Err(ModelTextRefusal::NotProduced)
+        );
+        let recovered = encoded(b"ready again", ModelResultDisposition::Produced);
+        assert_eq!(
+            project_generated_flow_text(&recovered),
+            Ok(Some(b"ready again".to_vec()))
         );
     }
 

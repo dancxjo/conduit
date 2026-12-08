@@ -4,12 +4,15 @@ use super::{
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
-use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer};
-use conduit_planner::{PlacementChoice, PlacementChoices, PlanningOptions};
+use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer, PortId};
+use conduit_planner::{
+    ConnectionEndpoints, ConnectionQueueLimits, PlacementChoice, PlacementChoices, PlanningOptions,
+};
 use conduit_std_host::{RunControl, RunControlRequestId};
 use std::collections::BTreeSet;
 
-const MAXIMUM_SELECTION_BYTES: u64 = 512 * 1024;
+const MAXIMUM_SELECTION_BYTES: u64 =
+    conduit_std_host::body_execution::STARTUP_MEMBER_HOST_OBSERVATION_BYTES as u64;
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -23,6 +26,10 @@ pub(crate) enum StartupSelection {
 pub(crate) struct CohortSelection {
     schema: String,
     members: Vec<StartupMemberSelection>,
+    #[serde(default)]
+    include_owner: bool,
+    #[serde(default)]
+    owner_audio_grants: Vec<conduit_core::AuthorityGrant>,
     plots: Vec<PlotSelection>,
     #[serde(default)]
     body_time: Option<conduit_core::BodyTimeRequirement>,
@@ -36,6 +43,19 @@ struct PlotSelection {
     lines: Vec<SelectedLine>,
     queue_items: u16,
     queue_bytes: u32,
+    #[serde(default)]
+    connection_queues: Vec<SelectedConnectionQueue>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedConnectionQueue {
+    source: GearId,
+    source_port: PortId,
+    sink: GearId,
+    sink_port: PortId,
+    items: u16,
+    bytes: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,7 +106,11 @@ fn read_selection(path: &Path) -> Result<Vec<u8>, String> {
 impl CohortSelection {
     fn validate(&self) -> Result<(), String> {
         if self.schema != "conduit.body/startup-member-cohort@1"
-            || !(2..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
+            || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
+            || self.members.len() + usize::from(self.include_owner) < 2
+            || (self.include_owner && self.body_time.is_some())
+            || (!self.include_owner && !self.owner_audio_grants.is_empty())
+            || self.owner_audio_grants.len() > 2
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
         {
             return Err("invalid bounded startup member cohort".into());
@@ -96,6 +120,14 @@ impl CohortSelection {
             .iter()
             .map(|plot| &plot.checked_plot_id)
             .collect::<BTreeSet<_>>();
+        let audio_kinds = self
+            .owner_audio_grants
+            .iter()
+            .map(|grant| &grant.capability_id)
+            .collect::<BTreeSet<_>>();
+        if audio_kinds.len() != self.owner_audio_grants.len() {
+            return Err("startup member cohort repeats an Owner audio capability".into());
+        }
         if unique.len() != self.plots.len() {
             return Err("startup member cohort repeats a checked Plot".into());
         }
@@ -107,6 +139,7 @@ struct PlotChoices {
     placements: PlacementChoices,
     line_candidates: BTreeMap<(GearId, GearId), Vec<LineId>>,
     line_offers: Vec<LineOffer>,
+    connection_limits: BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
 }
 
 impl PlotSelection {
@@ -145,12 +178,34 @@ impl PlotSelection {
         if self.queue_items == 0 || self.queue_bytes == 0 {
             return Err("startup member Plot requires finite nonzero queue bounds".into());
         }
+        let mut connection_limits = BTreeMap::new();
+        for queue in &self.connection_queues {
+            let ends = (
+                queue.source.clone(),
+                queue.source_port.clone(),
+                queue.sink.clone(),
+                queue.sink_port.clone(),
+            );
+            let limits = ConnectionQueueLimits {
+                item_capacity: queue.items,
+                byte_capacity: queue.bytes,
+            };
+            if queue.items == 0
+                || queue.bytes == 0
+                || connection_limits.insert(ends, limits).is_some()
+            {
+                return Err(
+                    "startup member Plot requires nonzero bounds once per selected Cord".into(),
+                );
+            }
+        }
         Ok(PlotChoices {
             placements: PlacementChoices {
                 by_gear: placements,
             },
             line_candidates,
             line_offers: line_offers.into_values().collect(),
+            connection_limits,
         })
     }
 }
@@ -197,7 +252,9 @@ impl Owner {
         ];
         let authority: Vec<_> = members
             .iter()
-            .flat_map(|item| item.authority_grants.iter().cloned())
+            .flat_map(|item| item.authority_grants.iter())
+            .chain(selection.owner_audio_grants.iter())
+            .cloned()
             .collect();
         let protected: Vec<_> = members
             .iter()
@@ -220,6 +277,7 @@ impl Owner {
                     placements: &plan.placements,
                     bases: &base,
                     fore_limits: &fore_limits,
+                    connection_limits: &plan.connection_limits,
                     options: PlanningOptions {
                         connection_bases: &connection_bases,
                         line_candidates: &plan.line_candidates,
@@ -232,14 +290,15 @@ impl Owner {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.plan_fragment_member_workset(
-            &members,
-            &choices,
-            selection.body_time,
-            crate::durable_host::current_time_millis()?,
-        )?;
+        let now = crate::durable_host::current_time_millis()?;
+        if selection.include_owner {
+            self.plan_owner_and_member_workset(&members, &choices, now)?;
+        } else {
+            self.plan_fragment_member_workset(&members, &choices, selection.body_time, now)?;
+        }
         self.persist(root)?;
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        let cohort =
+            self.prepare_fragment_member_cohort(&members, maximum_millis, selection.include_owner)?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),
@@ -291,6 +350,85 @@ impl CohortWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_remote_member_requires_explicit_owner_participation() {
+        let (root, mut owner) = super::super::super::service_workset_tests::fixture();
+        let member = super::super::tests::selected(&mut owner, &root);
+        let document = serde_json::json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [member],
+            "plots": [{"checked_plot_id":"plot/checked", "placements":[], "lines":[],
+                "queue_items":1, "queue_bytes":8}],
+        });
+        let mut cohort: CohortSelection = serde_json::from_value(document).unwrap();
+        assert!(cohort.validate().is_err());
+        cohort.include_owner = true;
+        cohort.validate().unwrap();
+        cohort.members.clear();
+        assert!(cohort.validate().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn owner_audio_scope_is_explicit_and_rejects_repeated_capabilities() {
+        let (root, mut owner) = super::super::super::service_workset_tests::fixture();
+        let member = super::super::tests::selected(&mut owner, &root);
+        let document = serde_json::json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [member, member],
+            "include_owner": true,
+            "plots": [{"checked_plot_id":"plot/checked", "placements":[], "lines":[],
+                "queue_items":1, "queue_bytes":8}],
+        });
+        let mut cohort: CohortSelection = serde_json::from_value(document).unwrap();
+        let current = owner.host.advertisement();
+        let microphone = conduit_std_offers::standing_microphone_pcm_offer();
+        let grant = conduit_core::authority_grant(
+            "grant/fixture",
+            &microphone.authority_requirements[0],
+            current.host_id.clone(),
+            current.boot_id.clone(),
+            microphone.capability_id,
+        );
+        cohort.owner_audio_grants.push(grant.clone());
+        cohort.validate().unwrap();
+        cohort.include_owner = false;
+        assert!(cohort.validate().is_err());
+        cohort.include_owner = true;
+        cohort.owner_audio_grants.push(grant);
+        assert!(cohort.validate().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cohort_selection_preserves_exact_per_cord_queue_bounds() {
+        let queue = serde_json::json!({
+            "source":"capture", "source_port":"pcm", "sink":"endpoint", "sink_port":"frames",
+            "items": 1, "bytes": 4096
+        });
+        let mut plot: PlotSelection = serde_json::from_value(serde_json::json!({
+            "checked_plot_id":"plot/checked", "placements":[], "lines":[],
+            "queue_items":1, "queue_bytes":16, "connection_queues":[queue],
+        }))
+        .unwrap();
+        let choices = plot.prepare().unwrap();
+        assert_eq!(
+            choices.connection_limits.get(&(
+                "capture".into(),
+                "pcm".into(),
+                "endpoint".into(),
+                "frames".into()
+            )),
+            Some(&ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: 4096
+            }),
+        );
+        plot.connection_queues
+            .push(serde_json::from_value(queue).unwrap());
+        assert!(plot.prepare().is_err());
+    }
 
     #[test]
     fn cohort_selection_preserves_exact_gear_host_and_back_choices() {

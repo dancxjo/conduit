@@ -13,6 +13,11 @@ pub(super) static ESPEAK_STREAM_FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+pub(super) static RYAN_STREAM_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::RYAN_STREAM_IMPLEMENTATION,
+    budget,
+    prepare,
+};
 pub(super) static ESPEAK_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION,
     budget,
@@ -36,6 +41,7 @@ pub(super) struct SpeechSynthesisBack {
     next_request: u32,
     emitted_blocks: u16,
     maximum_blocks: u16,
+    maximum_block_bytes: u32,
     streaming: bool,
     input_closed: bool,
     started: bool,
@@ -54,8 +60,8 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None)
                     if self.emitted_blocks < self.maximum_blocks
-                        && output.admitted_bytes == conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
-                        && output.value.byte_len <= conduit_std_offers::SPEECH_PCM_BLOCK_BYTES =>
+                        && output.admitted_bytes == self.maximum_block_bytes
+                        && output.value.byte_len <= self.maximum_block_bytes =>
                 {
                     if !io.output_ready(PortId(0)) {
                         return StepOutcome::Await;
@@ -184,9 +190,18 @@ pub(super) fn maximum_output_bytes(placement: &PlannedGear) -> Result<u32, Strin
     Ok(value)
 }
 
+fn maximum_block_bytes(placement: &PlannedGear) -> u32 {
+    if placement.implementation_id.as_str() == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION {
+        conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+    } else {
+        conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
+    }
+}
+
 fn maximum_blocks(placement: &PlannedGear) -> Result<u16, String> {
     let bytes = maximum_output_bytes(placement)?;
-    let payload_per_block = u32::from(conduit_std_offers::SPEECH_FRAMES_PER_BLOCK) * 2;
+    let payload_per_block =
+        maximum_block_bytes(placement) - conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
     let partial_segment_blocks =
         if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
             crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
@@ -206,7 +221,7 @@ fn maximum_blocks(placement: &PlannedGear) -> Result<u16, String> {
     Ok(blocks)
 }
 
-pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
+pub(crate) fn validate(placement: &PlannedGear) -> Result<(), String> {
     crate::hosted_language::admit(placement)
         .map_err(|error| format!("synthesis Language preparation: {error:?}"))?;
     let offer = match placement.implementation_id.as_str() {
@@ -233,6 +248,16 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
                 conduit_std_offers::espeak_speech_offer(content.contract.clone())
             }
         }
+        conduit_std_offers::RYAN_STREAM_IMPLEMENTATION => {
+            let [resource] = placement.resources.as_slice() else {
+                return Err("planned Ryan provider resource is missing".into());
+            };
+            let content = resource
+                .content
+                .as_ref()
+                .ok_or("planned Ryan provider content is missing")?;
+            conduit_std_offers::ryan_streaming_offer(content.contract.clone())
+        }
         _ => return Err("planned speech implementation is not installed".into()),
     };
     if matches!(
@@ -257,7 +282,9 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
     {
         return Err("planned speech identity does not match its installation".into());
     }
-    if matches!(
+    if placement.implementation_id.as_str() == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION {
+        validate_ryan_placement(placement, &offer)?;
+    } else if matches!(
         placement.implementation_id.as_str(),
         conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
@@ -280,6 +307,47 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_ryan_placement(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<(), String> {
+    let [resource] = placement.resources.as_slice() else {
+        return Err("planned Ryan voice resource is missing".into());
+    };
+    let [authority] = placement.authority.as_slice() else {
+        return Err("planned Ryan process authority is missing".into());
+    };
+    let required = &offer.authority_requirements[0];
+    if placement.capability_id != offer.capability_id
+        || placement.semantic_contract != offer.semantic_contract
+        || placement.limits != offer.limits
+        || placement.realization_properties != offer.realization_properties
+        || resource.class_id.as_str() != conduit_std_offers::RYAN_RESOURCE_CLASS
+        || resource.units != 1
+        || resource.protected.is_some()
+        || resource.compute.is_some()
+        || !resource.content.as_ref().is_some_and(|content| {
+            content.contract.content_profile.as_str() == conduit_std_offers::RYAN_CONTENT_PROFILE
+                && content.owner_host == placement.host_id
+                && content.owner_boot == placement.boot_id
+        })
+        || authority.contract_id != required.contract_id
+        || authority.host_call_contract_id != required.host_call_contract_id
+        || authority.subject_kind != required.subject_kind
+        || authority.host_id != placement.host_id
+        || authority.boot_id != placement.boot_id
+        || authority.capability_id != placement.capability_id
+    {
+        return Err("planned Ryan provider differs from the selected realization".into());
+    }
+    let limits = crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
+        .map_err(|error| error.to_string())?;
+    if limits.maximum_segments > conduit_std_offers::RYAN_MAXIMUM_SEGMENTS {
+        return Err("planned Ryan speech exceeds its prepared worker limits".into());
+    }
+    Ok(())
+}
+
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     let maximum_blocks = maximum_blocks(placement)?;
@@ -293,7 +361,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         // that completion stores one output block. The continuation marker is
         // retained for all later pulls.
         value_items: 3,
-        value_bytes: 1 + maximum_input + conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
+        value_bytes: 1 + maximum_input + maximum_block_bytes(placement),
         host_requests: usize::from(maximum_blocks)
             + if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
                 crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
@@ -303,7 +371,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
                 1
             },
         sign_items: 64,
-        maximum_value_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES.max(maximum_input),
+        maximum_value_bytes: maximum_block_bytes(placement).max(maximum_input),
     })
 }
 
@@ -322,6 +390,7 @@ fn prepare(
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: maximum_blocks(placement)?,
+        maximum_block_bytes: maximum_block_bytes(placement),
         streaming,
         input_closed: false,
         started: false,

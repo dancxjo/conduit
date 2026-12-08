@@ -36,7 +36,7 @@ impl crate::StdHost {
                 mechanism_family: "std.base/whisper-process@1".into(),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![adapter.clip_offer()],
+                capabilities: vec![adapter.clip_offer(), adapter.windows_offer()],
                 resources: vec![conduit_core::resource_offer(
                     "std/whisper-process",
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
@@ -47,6 +47,10 @@ impl crate::StdHost {
         registry
             .project_base_ready_into(&base_id, &mut advertisement)
             .map_err(|e| format!("recognition Base advertisement: {e:?}"))?;
+        advertisement.capabilities.extend([
+            conduit_std_offers::speech_endpoint_offer(),
+            conduit_std_offers::recognized_turn_commit_offer(),
+        ]);
         advertisement.offer_generation = conduit_core::OfferGeneration(next);
         advertisement.resources.sort();
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;

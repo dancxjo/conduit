@@ -209,6 +209,27 @@ impl HostedPlaybackSelection {
         }
     }
 
+    pub(crate) fn supports_continuous_playback(&self) -> bool {
+        self.delivery_mode == PlaybackDeliveryMode::Direct
+    }
+
+    pub fn continuous_realization_advertisement(
+        &self,
+        host_id: HostId,
+    ) -> Option<RealizationAdvertisement> {
+        if !self.supports_continuous_playback() {
+            return None;
+        }
+        let mut advertisement = self.realization_advertisement(host_id);
+        advertisement.capability_id =
+            CapabilityId::from(conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_CAPABILITY);
+        advertisement.characteristics.retain(|entry| {
+            entry.definition.characteristic_id.as_str()
+                != conduit_semantic_catalog::AUDIO_MAXIMUM_BLOCKS_CHARACTERISTIC
+        });
+        Some(advertisement)
+    }
+
     #[cfg(test)]
     pub(crate) fn deterministic_fake(
         observation: AlsaPlaybackObservation,

@@ -20,6 +20,19 @@ impl TimerAdapter for NoTimer {
 
 #[test]
 fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
+    checked_wav_fixture(None);
+}
+
+#[test]
+#[ignore = "requires verified Ryan PCM and a fresh destination"]
+fn real_ryan_pcm_drains_through_checked_playback_artifact() {
+    checked_wav_fixture(Some((
+        PathBuf::from(std::env::var_os("CONDUIT_RYAN_PROOF_INPUT").unwrap()),
+        PathBuf::from(std::env::var_os("CONDUIT_RYAN_ARTIFACT_OUTPUT").unwrap()),
+    )));
+}
+
+fn checked_wav_fixture(external: Option<(PathBuf, PathBuf)>) {
     let files =
         Fixture(std::env::temp_dir().join(format!("conduit-wav-budget-{}", std::process::id())));
     fs::create_dir(&files.0).unwrap();
@@ -49,14 +62,21 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
     for _ in 0..frames {
         wav.extend_from_slice(&1234i16.to_le_bytes());
     }
-    let escaped: String = wav.iter().map(|byte| format!("\\{byte:03o}")).collect();
+    let (wav, frames) = if let Some((source, _)) = &external {
+        let waveform = fs::read(source).unwrap();
+        assert_eq!(&waveform[..4], b"RIFF");
+        assert_eq!(&waveform[20..24], &[1, 0, 1, 0]);
+        assert_eq!(&waveform[24..28], &22_050u32.to_le_bytes());
+        assert_eq!(waveform.len(), 44 + 35_328 * 2);
+        (waveform, 35_328u32)
+    } else {
+        (wav, frames)
+    };
+    fs::write(files.0.join("input.wav"), wav).unwrap();
     let executable = files.0.join("fixture-espeak");
-    // Read the exact request before returning its fixture audio. A provider
-    // that ignores stdin can exit between the Host's status check and write,
-    // making the pipe fail instead of exercising retained-input budgeting.
     fs::write(
         &executable,
-        format!("#!/bin/sh\nIFS= read -r text\n[ \"$text\" = 'Hello.' ] || exit 21\nprintf '{escaped}'\n"),
+        "#!/bin/sh\nIFS= read -r text\n[ \"$text\" = 'Hello.' ] || exit 21\nexec cat \"${0%/*}/input.wav\"\n",
     )
     .unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -87,7 +107,10 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
             Duration::from_secs(5),
         )
         .unwrap();
-    let destination = files.0.join("output.wav");
+    let destination = external
+        .map(|(_, destination)| destination)
+        .unwrap_or_else(|| files.0.join("output.wav"));
+    assert!(!destination.exists());
     let artifact = crate::hosted_wav_artifact::WavArtifactSelection::new(
         &destination,
         config.boot_id.clone(),
@@ -129,7 +152,31 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
         host.speech_synthesis_authority_grant().unwrap(),
         host.wav_artifact_authority_grant("grant/wav").unwrap(),
     ];
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let limits = authoring
+        .expanded
+        .connections
+        .iter()
+        .map(|connection| {
+            let bytes = match connection.source_port_id.as_str() {
+                "converted" => conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+                "audio" => 79,
+                _ => 249,
+            };
+            (
+                (
+                    connection.source_gear_id.clone(),
+                    connection.source_port_id.clone(),
+                    connection.sink_gear_id.clone(),
+                    connection.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authoring,
         &hosts,
         &placements,
@@ -143,6 +190,7 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &limits,
         &BTreeMap::new(),
     )
     .unwrap();
@@ -164,7 +212,11 @@ fn sparse_speech_pipeline_retains_host_inputs_for_entire_long_stream() {
         panic!("exactly one retained WAV")
     };
     assert!(artifact.completed);
-    assert_eq!(artifact.blocks, 200);
+    assert_eq!(u32::from(artifact.blocks), frames.div_ceil(25));
+    println!(
+        "completed: {} blocks, {} frames",
+        artifact.blocks, artifact.frames
+    );
     assert_eq!(artifact.frames, (frames * 48_000).div_ceil(22_050));
     let retained = fs::read(destination).unwrap();
     assert_eq!(retained.len(), artifact.pcm_bytes as usize + 44);

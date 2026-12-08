@@ -478,3 +478,21 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+fn pcm_stream_fixture(script: &str, suffix: &str) -> (PathBuf, AlsaMicrophoneAdapter) {
+    let (root, discovery) = parsed_fixture(script, suffix);
+    let selected = discovery.observations[0].clone();
+    let adapter = discovery
+        .initialize(
+            &selected,
+            MicrophoneLimits {
+                capture_milliseconds: 1,
+                timeout: Duration::from_secs(3),
+            },
+        )
+        .unwrap();
+    (root, adapter)
+}
+
+#[path = "hosted_microphone_tests/standing.rs"]
+mod standing;

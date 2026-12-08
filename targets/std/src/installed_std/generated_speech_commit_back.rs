@@ -165,15 +165,17 @@ impl GeneratedSpeechCommitBack {}
 
 pub(super) struct GeneratedSpeechCommitHost {
     committer: conduit_tongues::StreamingSpeechCommitter,
+    complete_replies: bool,
     queued: VecDeque<conduit_tongues::SpeakableSegment>,
     output: Vec<u8>,
 }
 
 impl GeneratedSpeechCommitHost {
-    fn new(identity: &str) -> Result<Self, String> {
+    fn new(identity: &str, complete_replies: bool) -> Result<Self, String> {
         Ok(Self {
             committer: conduit_tongues::StreamingSpeechCommitter::new(identity)
                 .map_err(|error| format!("prepare speech committer: {error:?}"))?,
+            complete_replies,
             queued: VecDeque::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS),
             output: Vec::with_capacity(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize),
         })
@@ -193,6 +195,13 @@ impl GeneratedSpeechCommitHost {
                         .push(delta)
                         .map_err(|error| format!("commit generated speech: {error:?}"))?,
                 );
+                if self.complete_replies {
+                    self.queued.extend(
+                        self.committer
+                            .finish_turn()
+                            .map_err(|error| format!("finish generated reply: {error:?}"))?,
+                    );
+                }
             }
             conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION => {}
             conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION => {
@@ -236,7 +245,11 @@ pub(super) fn prepare_hosts(
         .iter()
         .map(|placement| {
             if selected(placement) {
-                GeneratedSpeechCommitHost::new(placement.gear_id.as_str()).map(Some)
+                GeneratedSpeechCommitHost::new(
+                    placement.gear_id.as_str(),
+                    placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
+                )
+                .map(Some)
             } else {
                 Ok(None)
             }
@@ -256,7 +269,11 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::generated_speech_commit_offer();
+    let offer = if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
+        conduit_std_offers::generated_reply_commit_offer()
+    } else {
+        conduit_std_offers::generated_speech_commit_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.inputs != offer.inputs
@@ -321,6 +338,32 @@ mod tests {
     }
 
     #[test]
+    fn complete_replies_flush_their_tails_without_closing_playback() {
+        let mut host = GeneratedSpeechCommitHost::new("answer/replies", true).unwrap();
+        for (index, text) in [b"First reply".as_slice(), b"Second reply"]
+            .into_iter()
+            .enumerate()
+        {
+            let bytes = host
+                .execute(conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION, text)
+                .unwrap()
+                .expect("each reply should be speakable before the next reply");
+            let segment = conduit_tongues::decode_speakable_segment(bytes).unwrap();
+            assert_eq!(segment.text.as_bytes(), text);
+            assert_eq!(segment.sequence, index as u32);
+            assert_eq!(segment.stream_identity, "answer/replies");
+            assert!(host
+                .execute(conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION, text)
+                .unwrap()
+                .is_none());
+        }
+        assert!(host
+            .execute(conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION, b"")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn closing_completion_retains_input_until_its_explicit_discard_commits() {
         let value = ValueRef {
             slot: 1,
@@ -365,7 +408,7 @@ mod tests {
 
     #[test]
     fn stable_boundaries_flow_in_order_and_close_flushes_the_tail() {
-        let mut host = GeneratedSpeechCommitHost::new("answer/test").expect("host");
+        let mut host = GeneratedSpeechCommitHost::new("answer/test", false).expect("host");
         let first = host
             .execute(
                 conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
@@ -391,7 +434,7 @@ mod tests {
 
     #[test]
     fn cancellation_discards_pending_unsaid_text() {
-        let mut host = GeneratedSpeechCommitHost::new("answer/cancel").expect("host");
+        let mut host = GeneratedSpeechCommitHost::new("answer/cancel", false).expect("host");
         assert!(host
             .execute(
                 conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,

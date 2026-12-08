@@ -6,6 +6,7 @@ pub(super) fn install(
     startup: &mut StartupCatalog,
     profiles: &mut ProfileCatalog,
 ) -> Result<(), String> {
+    conduit_semantic_catalog::install_microphone_clip_catalogs(startup, profiles)?;
     conduit_tongues::install_speech_recognition_catalog(startup, profiles)?;
     // The sound catalog owns audio/play; do not install it a second time.
     conduit_tongues::install_speech_synthesis_catalog(startup, profiles)?;
@@ -62,6 +63,137 @@ mod tests {
             .gears
             .iter()
             .any(|gear| gear.kind_id.as_str() == "face/text"));
+    }
+
+    #[test]
+    fn pete_checks_as_one_ordinary_conversation_plot() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/pete-conversation/main.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let checked = source.expand_entry_for_authoring().unwrap();
+        for kind in [
+            "media/listen-microphone-pcm",
+            "speech/endpoint-windows",
+            "speech/recognize-windows",
+            "speech/addressed-turn-to-text",
+            "llm/generate-flow",
+            "speech/commit-generated-replies",
+            "speech/synthesize-stream",
+            "audio/play",
+        ] {
+            assert!(
+                checked
+                    .expanded
+                    .gears
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == kind),
+                "missing {kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn pete_two_host_layout_has_four_bounded_cross_host_values() {
+        use std::collections::BTreeMap;
+        let source = super::super::parse(include_str!(
+            "../../../../plots/pete-conversation/main.conduit"
+        ))
+        .unwrap();
+        let checked = source.expand_entry_for_authoring().unwrap();
+        let gear_name =
+            |id: &conduit_core::GearId| id.as_str().rsplit('/').next().unwrap().to_owned();
+        let owners = ["capture", "context", "prompt", "convert", "speaker"];
+        let by_name: BTreeMap<_, _> = checked
+            .expanded
+            .gears
+            .iter()
+            .map(|gear| (gear_name(&gear.gear_id), &gear.gear_id))
+            .collect();
+        assert_eq!(by_name.len(), checked.expanded.gears.len());
+        let members = [
+            "endpoint",
+            "recognize",
+            "recognized",
+            "speech-text",
+            "model",
+            "reply-text",
+            "commit",
+            "voice",
+        ];
+        let owner_gears: Vec<_> = owners.iter().map(|name| by_name[*name]).collect();
+        let member_gears: Vec<_> = members.iter().map(|name| by_name[*name]).collect();
+        let candidate = [
+            (
+                "capture",
+                "pcm",
+                "endpoint",
+                "frames",
+                conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES,
+            ),
+            (
+                "speech-text",
+                "text",
+                "prompt",
+                "message",
+                conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
+            ),
+            (
+                "prompt",
+                "request",
+                "model",
+                "request",
+                conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
+            ),
+            (
+                "voice",
+                "audio",
+                "convert",
+                "audio",
+                conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+            ),
+        ];
+        let mut queues = Vec::new();
+        let mut observed = BTreeMap::new();
+        for cord in &checked.expanded.connections {
+            let from = gear_name(&cord.source_gear_id);
+            let to = gear_name(&cord.sink_gear_id);
+            let matched = candidate.iter().find(|(source, output, sink, input, _)| {
+                from == *source
+                    && to == *sink
+                    && cord.source_port_id.as_str() == *output
+                    && cord.sink_port_id.as_str() == *input
+            });
+            if let Some((source, _, sink, _, bytes)) = matched {
+                assert_ne!(owners.contains(source), owners.contains(sink));
+                assert!(observed.insert((*source, *sink), *bytes).is_none());
+                queues.push(serde_json::json!({
+                    "source": cord.source_gear_id,
+                    "source_port": cord.source_port_id,
+                    "sink": cord.sink_gear_id,
+                    "sink_port": cord.sink_port_id,
+                    "items": 1,
+                    "bytes": bytes,
+                }));
+            } else if owners.contains(&from.as_str()) != owners.contains(&to.as_str()) {
+                // The capture trigger is an authored literal assigned beside its consumer.
+                assert_eq!(
+                    (to.as_str(), cord.sink_port_id.as_str()),
+                    ("capture", "request")
+                );
+            }
+        }
+        assert_eq!(observed.len(), candidate.len());
+        println!(
+            "{}",
+            serde_json::json!({
+                "checked_plot": checked.expanded.checked_plot_id,
+                "owner_gears": owner_gears,
+                "member_gears": member_gears,
+                "cross_host_queues": queues,
+            })
+        );
     }
 
     #[test]

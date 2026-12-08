@@ -190,6 +190,18 @@ fn prepare_runtime_with_composition(
             "scoped Todo checkpoint Host cannot initialize additional checked equipment".into(),
         );
     }
+    if installation
+        .selected_model
+        .as_ref()
+        .is_some_and(|selection| selection.has_ryan_voice())
+        && (installation.selected_speech.is_some()
+            || installation.selected_todo_checkpoint.is_some())
+    {
+        return Err(
+            "selected Ryan voice cannot share this installed speech or checkpoint configuration"
+                .into(),
+        );
+    }
     let config = trace.run(Phase::BootIdentity, || {
         let boot_id = fresh_identity("boot/installed", &installation.host_id);
         Ok(StdHostConfig {
@@ -280,6 +292,9 @@ fn prepare_runtime_with_composition(
             if let Some(selection) = &installation.selected_host_configuration {
                 selection.attach_to_fresh_host(&mut host)?;
             }
+        }
+        if let Some(selection) = &installation.selected_model {
+            selection.attach_ryan(&mut host)?;
         }
         Ok(if let Some(selection) = &installation.selected_speech {
             let artifact_dir = state_dir.join("spoken-artifacts");

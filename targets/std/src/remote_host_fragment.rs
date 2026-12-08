@@ -288,11 +288,26 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
-            &advertisement,
-            fragment,
-            play.identity().play_sequence,
-        ) {
+        let runtime = (|| {
+            let mut runtime = InstalledRemoteFragment::prepare(
+                &advertisement,
+                fragment,
+                play.identity().play_sequence,
+            )?;
+            runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;
+            runtime.prepare_pcm_conversion(fragment);
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            runtime.prepare_ryan_sessions(fragment, self.ryan_body_voice.as_ref())?;
+            runtime.prepare_whisper_window_worker(fragment, self.speech_recognition.as_ref())?;
+            runtime.prepare_background_generation(self.local_model.as_deref_mut())?;
+            Ok(runtime)
+        })();
+        let runtime = match runtime {
             Ok(runtime) => runtime,
             Err(error) => {
                 self.kernel_resources.release(reservation)?;
@@ -348,6 +363,11 @@ impl StdHost {
             .reservation
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
+        fragment
+            .runtime
+            .release_background_generation(self.local_model.as_deref_mut())?;
+        fragment.runtime.retire_whisper_window_worker();
+        fragment.runtime.stop_playback_sessions()?;
         self.kernel_resources.release_borrowed(reservation)?;
         fragment.reservation.take();
         Ok(())

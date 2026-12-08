@@ -9,6 +9,11 @@ impl InstalledRemoteFragment {
         microphone: Option<&mut crate::hosted_microphone::AlsaMicrophoneAdapter>,
         cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        if self.host_request_view(request)?.contract_id.as_str()
+            == conduit_std_offers::MICROPHONE_PCM_OPERATION
+        {
+            return self.begin_microphone_pcm(request, microphone, cancelled);
+        }
         let work = self.host_request_view(request)?;
         if work.contract_id.as_str() != conduit_std_offers::MICROPHONE_CLIP_OPERATION {
             return Ok(false);

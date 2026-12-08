@@ -30,7 +30,12 @@ impl crate::StdHost {
             conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS,
             1,
         );
-        let capability = adapter.offer();
+        let mut capabilities = vec![adapter.offer()];
+        if adapter.implementation_id()
+            == conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+        {
+            capabilities.push(conduit_std_offers::standing_microphone_pcm_offer());
+        }
         let observation = adapter.observation();
         let base_id = conduit_core::HostBaseId::from(observation.base_identity.clone());
         let mut registry = self.base_registry.clone();
@@ -52,7 +57,7 @@ impl crate::StdHost {
                 mechanism_family: conduit_core::HostBaseKindId::from("std.base/alsa-microphone@1"),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![capability],
+                capabilities,
                 resources: vec![resource],
             })
             .map_err(|error| format!("std microphone Base registration: {error:?}"))?;
@@ -73,6 +78,27 @@ impl crate::StdHost {
         self.base_registry = registry;
         self.kernel_resources = kernel_resources;
         Ok(())
+    }
+
+    /// Disclose only the standing capture capability of the initialized provider.
+    pub fn standing_microphone_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        let expected = conduit_std_offers::standing_microphone_pcm_offer();
+        let [requirement] = expected.authority_requirements.as_slice() else {
+            return Err("standing microphone capability has no exact authority contract".into());
+        };
+        if !self.advertisement.capabilities.contains(&expected) {
+            return Err("std Host has no selected standing microphone resource".into());
+        }
+        Ok(conduit_core::authority_grant(
+            grant_id,
+            requirement,
+            self.advertisement.host_id.clone(),
+            self.advertisement.boot_id.clone(),
+            expected.capability_id,
+        ))
     }
 
     pub fn microphone_authority_grant(

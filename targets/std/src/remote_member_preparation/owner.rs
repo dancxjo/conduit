@@ -1,11 +1,45 @@
 //! Owner lifecycle admission after complete authenticated member preparation.
-use super::MemberFragmentPreparationReceipt;
-use crate::StdHost;
-use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
+use super::{MemberFragmentPreparationReceipt, PreparedMemberFragments};
+use crate::{StdHost, TimerAdapter};
+use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{bind_sign, FragmentId, HostAdvertisement, HostId};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl StdHost {
+    /// Prepare the coordinating Host's untimed fragment assignment before
+    /// authenticating remote participants. Fragment admission spends one
+    /// local Play sequence per fragment. The returned receipt names the
+    /// Body Play at the next sequence, which remains available for the
+    /// ordinary exact-coverage acknowledgment.
+    ///
+    /// The caller must keep exclusive Host custody through acknowledgment
+    /// and release the preparation if coordination fails.
+    pub fn prepare_owner_fragments(
+        &mut self,
+        wake: &Wake,
+        plan: &BodyPlan,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<PreparedMemberFragments, String> {
+        let provisional = self.prospective_body_play(wake, plan)?;
+        let scope =
+            PreparedBodyFragment::prepare_for_host(wake, plan, &provisional, self.advertisement())
+                .map_err(|_| "Body Plan has no exact assignment to the coordinating Host")?;
+        let count = u64::try_from(scope.local_fragments().count())
+            .map_err(|_| "coordinating Host fragment count exceeds Play sequence range")?;
+        let sequence = provisional
+            .play_sequence
+            .checked_add(count)
+            .filter(|sequence| sequence.checked_add(1).is_some())
+            .ok_or("coordinating Host Play sequence exhausted")?;
+        let play = BodyPlayIdentity::bind(plan, sequence);
+        let mut ticket = self.prepare_member_fragments(wake, plan, &play, None, timer)?;
+        if self.next_kernel_play_sequence != sequence {
+            self.release_member_fragment_preparation(&mut ticket)?;
+            return Err("coordinating Host preparation spent unexpected Play sequences".into());
+        }
+        Ok(ticket)
+    }
+
     /// The caller verifies current membership and that each receipt came from
     /// actual preparation over the authenticated member carrier. The caller
     /// durably retains the resulting Started before issuing member Commit.

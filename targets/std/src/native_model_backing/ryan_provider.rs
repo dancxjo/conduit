@@ -1,0 +1,270 @@
+//! Explicit Ryan provider attachment for the resident hosted Body.
+
+use super::{
+    file_identity::file_digest, profile::RYAN_IMAGE, speech_frontend::RyanSpeechFrontend,
+    speech_stream::PreparedRyanStream, NativeBackingGrant, NativeCpuProfile, PreparedNativeSpeech,
+};
+use conduit_ai::imported_onnx::ImportedOnnxResource;
+use conduit_core::*;
+use conduit_std_offers::*;
+use sha2::{Digest, Sha256};
+use std::{path::PathBuf, time::Duration};
+
+pub struct RyanBodyProvider {
+    worker: PathBuf,
+    pronunciation_library: PathBuf,
+    config: Vec<u8>,
+    resource: ImportedOnnxResource,
+    profile: NativeCpuProfile,
+    backing: NativeBackingGrant,
+    worker_digest: [u8; 32],
+    pronunciation_digest: [u8; 32],
+    pool: ResourceOffer,
+    grant: AuthorityGrant,
+    generation: OfferGeneration,
+}
+
+impl RyanBodyProvider {
+    /// Prepare the pinned local Ryan voice and its native ONNX worker.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_local(
+        host: &HostAdvertisement,
+        worker: PathBuf,
+        pronunciation_library: PathBuf,
+        config: Vec<u8>,
+        checkpoint: &std::path::Path,
+        runtime_library: String,
+        grant_id: &str,
+        reviewed_identity: Option<[u8; 32]>,
+        maximum_calls: u16,
+    ) -> Result<Self, String> {
+        let resource = super::ryan_local::load_checkpoint(checkpoint)?;
+        Self::prepare(
+            host,
+            worker,
+            pronunciation_library,
+            config,
+            resource,
+            NativeCpuProfile {
+                runtime_library,
+                runtime_sha256: super::profile::RUNTIME_SHA256,
+                maximum_calls,
+            },
+            NativeBackingGrant {
+                maximum_private_bytes: 256 * 1024 * 1024,
+                maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
+            },
+            grant_id,
+            reviewed_identity,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare(
+        host: &HostAdvertisement,
+        worker: PathBuf,
+        pronunciation_library: PathBuf,
+        config: Vec<u8>,
+        resource: ImportedOnnxResource,
+        profile: NativeCpuProfile,
+        backing: NativeBackingGrant,
+        grant_id: &str,
+        reviewed_identity: Option<[u8; 32]>,
+    ) -> Result<Self, String> {
+        profile.validate().map_err(refusal)?;
+        backing.validate().map_err(refusal)?;
+        if u32::from(profile.maximum_calls) > RYAN_MAXIMUM_SEGMENTS {
+            return Err("Ryan worker exceeds its qualified call limit".into());
+        }
+        RYAN_IMAGE
+            .verify(resource.resource().bytes())
+            .map_err(refusal)?;
+        let worker_digest = file_digest(&worker).map_err(refusal)?;
+        let pronunciation_digest = file_digest(&pronunciation_library).map_err(refusal)?;
+        if file_digest(std::path::Path::new(&profile.runtime_library)).map_err(refusal)?
+            != profile.runtime_sha256
+        {
+            return Err("Ryan runtime identity changed".into());
+        }
+        let mut identity = Sha256::new();
+        for digest in [
+            worker_digest,
+            pronunciation_digest,
+            profile.runtime_sha256,
+            RYAN_IMAGE.sha256,
+            Sha256::digest(&config).into(),
+        ] {
+            identity.update(digest);
+        }
+        identity.update(profile.maximum_calls.to_le_bytes());
+        let identity: [u8; 32] = identity.finalize().into();
+        if reviewed_identity.is_some_and(|reviewed| reviewed != identity) {
+            return Err("prepared Ryan provider differs from the reviewed content identity".into());
+        }
+        RyanSpeechFrontend::prepare(&pronunciation_library, &config).map_err(refusal)?;
+        let content = ResourceContentRequirement {
+            identity: ResourceSemanticIdentity::from_digest(identity),
+            version: ResourceVersionIdentity::from_digest(identity),
+            content_profile: kind_id(RYAN_CONTENT_PROFILE),
+            maximum_bytes: 128 * 1024 * 1024,
+            maximum_items: 5,
+            retention: ResourceRetention::Boot,
+            sharing: ResourceSharing::ImmutableReadMany,
+            access: ResourceAccessMode::ReadPublished,
+            generation_slots: 1,
+            reader_leases: 1,
+            publication_slots: 0,
+            sensitive: false,
+        };
+        let offer = ryan_streaming_offer(content.clone());
+        let mut pool = resource_offer("pool/ryan-native-voice", RYAN_RESOURCE_CLASS, 1);
+        pool.content = Some(ResourceContentOffer {
+            contract: content,
+            owner_host: host.host_id.clone(),
+            owner_boot: host.boot_id.clone(),
+            base_id: "base/ryan-native-voice".into(),
+            residence_profile: kind_id("std/ryan-native-files@1"),
+        });
+        let grant = authority_grant(
+            grant_id,
+            &offer.authority_requirements[0],
+            host.host_id.clone(),
+            host.boot_id.clone(),
+            offer.capability_id,
+        );
+        Ok(Self {
+            worker,
+            pronunciation_library,
+            config,
+            resource,
+            profile,
+            backing,
+            worker_digest,
+            pronunciation_digest,
+            pool,
+            grant,
+            generation: host.offer_generation,
+        })
+    }
+
+    pub fn authority_grant(&self) -> &AuthorityGrant {
+        &self.grant
+    }
+
+    pub(crate) fn matches_host_offer(&self, host: &HostAdvertisement) -> bool {
+        self.grant.host_id == host.host_id
+            && self.grant.boot_id == host.boot_id
+            && self.generation == host.offer_generation
+    }
+
+    pub(crate) fn retain_for_offer_generation(&mut self, next: OfferGeneration) {
+        self.generation = next;
+    }
+
+    pub(crate) fn start(
+        &self,
+        placement: &PlannedGear,
+        clock: u64,
+    ) -> Result<PreparedRyanStream, String> {
+        self.start_at(placement, clock, 0)
+    }
+
+    pub(crate) fn start_at(
+        &self,
+        placement: &PlannedGear,
+        clock: u64,
+        origin_frame: u64,
+    ) -> Result<PreparedRyanStream, String> {
+        crate::installed_std::speech_synthesis_back::validate(placement)?;
+        let limits =
+            crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
+                .map_err(|error| error.to_string())?;
+        if limits.maximum_segments > u32::from(self.profile.maximum_calls) {
+            return Err("Ryan plan exceeds the attached worker call reservation".into());
+        }
+        let [resource] = placement.resources.as_slice() else {
+            return Err("missing Ryan voice resource".into());
+        };
+        let [authority] = placement.authority.as_slice() else {
+            return Err("missing Ryan authority".into());
+        };
+        if placement.host_id != self.grant.host_id
+            || placement.boot_id != self.grant.boot_id
+            || placement.offer_generation != self.generation
+            || authority.grant_id != self.grant.grant_id
+            || resource.pool_id != self.pool.pool_id
+            || resource.content != self.pool.content
+            || file_digest(&self.worker).map_err(refusal)? != self.worker_digest
+            || file_digest(&self.pronunciation_library).map_err(refusal)?
+                != self.pronunciation_digest
+        {
+            return Err("Ryan provider differs from the selected worker or voice custody".into());
+        }
+        let frontend = RyanSpeechFrontend::prepare(&self.pronunciation_library, &self.config)
+            .map_err(refusal)?;
+        let worker = PreparedNativeSpeech::prepare_at(
+            &self.worker,
+            self.profile.clone(),
+            self.backing,
+            &self.resource,
+            clock,
+            origin_frame,
+        )
+        .map_err(refusal)?;
+        PreparedRyanStream::prepare(frontend, worker, placement, Duration::from_secs(15))
+            .map_err(|error| format!("prepare Ryan stream: {error:?}"))
+    }
+}
+
+fn refusal(error: super::NativeBackingRefusal) -> String {
+    format!("Ryan provider admission: {error:?}")
+}
+
+impl crate::StdHost {
+    pub fn attach_ryan_body_voice(&mut self, provider: RyanBodyProvider) -> Result<(), String> {
+        self.kernel_resources.require_reference_reconfiguration()?;
+        if !self.kernel_resources.is_idle()
+            || self.ryan_body_voice.is_some()
+            || !provider.matches_host_offer(&self.advertisement)
+        {
+            return Err("Ryan provider cannot attach to this Host Boot".into());
+        }
+        let mut advertisement = self.advertisement.clone();
+        let content = &provider
+            .pool
+            .content
+            .as_ref()
+            .expect("prepared voice content")
+            .contract;
+        advertisement.resources.push(provider.pool.clone());
+        let offer = ryan_streaming_offer(content.clone());
+        advertisement
+            .capabilities
+            .retain(|current| current.kind_id != offer.kind_id);
+        advertisement
+            .capabilities
+            .extend([offer, conduit_std_offers::generated_reply_commit_offer()]);
+        advertisement.resources.sort();
+        crate::normalize_capability_offers(&mut advertisement.capabilities)?;
+        let ledger = self.kernel_resources.replacement_for(&advertisement)?;
+        self.advertisement = advertisement;
+        self.kernel_resources = ledger;
+        self.ryan_body_voice = Some(provider);
+        Ok(())
+    }
+}
+impl crate::StdHost {
+    /// Disclose the already initialized provider's exact current authority.
+    pub fn selected_ryan_body_grant(&self) -> Result<conduit_core::AuthorityGrant, String> {
+        let grant = self
+            .ryan_body_voice
+            .as_ref()
+            .ok_or("selected Ryan voice is unavailable")?
+            .authority_grant();
+        let current = self.advertisement();
+        if grant.host_id != current.host_id || grant.boot_id != current.boot_id {
+            return Err("selected Ryan voice grant is stale".into());
+        }
+        Ok(grant.clone())
+    }
+}

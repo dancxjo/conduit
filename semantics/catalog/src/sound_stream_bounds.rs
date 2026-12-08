@@ -77,6 +77,18 @@ pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
     }
 }
 
+pub fn audio_convert_pcm_flow_contract() -> StandardKindContract {
+    let mut contract = audio_convert_pcm_profile_contract();
+    contract.kind_id = kind_id(AUDIO_CONVERT_PCM_FLOW_KIND);
+    contract.plain_name = "Convert PCM flow".to_string();
+    contract.summary = "Convert a closing PCM flow with bounded work per block.".to_string();
+    contract.configuration.truncate(2);
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.example = "convert: audio/convert-pcm-flow".to_string();
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

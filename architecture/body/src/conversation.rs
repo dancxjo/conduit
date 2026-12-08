@@ -2,12 +2,14 @@
 
 use alloc::{string::String, vec::Vec};
 use conduit_core::{
-    ActivePlayId, HostId, LineAvailability, LineAvailabilitySign, Plan, PlanId, SignId,
+    ActivePlayId, HostId, LineAvailability, LineAvailabilitySign, Plan, PlanFragment, PlanId,
+    SignId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, BodyId, BodyState, HostPresenceState, HostPresenceTable, Wake, WakeId, WakePlanState,
+    Body, BodyId, BodyPlan, BodyPlayIdentity, BodyState, HostPresenceState, HostPresenceTable,
+    Wake, WakeId, WakePlanState,
 };
 
 pub const BODY_CONVERSATION_CONTEXT_VALUE_KIND: &str = "body/conversation-context@2";
@@ -99,6 +101,72 @@ impl BodyConversationContext {
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
+        Self::project(
+            display_name,
+            body,
+            wake,
+            Some(presence),
+            (
+                plan.map(|plan| &plan.plan_id),
+                plan.into_iter().flat_map(|plan| &plan.fragments),
+            ),
+            line_availability,
+            revision,
+        )
+    }
+
+    /// Project the exact playing Body workset, including its selected Plot and Mask Lines.
+    pub fn from_active_workset(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: Option<&HostPresenceTable>,
+        execution: (&BodyPlan, &BodyPlayIdentity),
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        let (plan, play) = execution;
+        plan.validate_for_borrowed(wake)
+            .map_err(|_| BodyConversationContextRefusal::WrongPlan)?;
+        if !play.validate_for_borrowed(plan)
+            || !wake.plans.iter().any(|current| {
+                current.state == WakePlanState::Playing
+                    && current.plan_id == plan.plan_id
+                    && current.active_play_id.as_ref() == Some(&play.active_play_id)
+            })
+        {
+            return Err(BodyConversationContextRefusal::WrongPlan);
+        }
+        let fragments = plan
+            .plots
+            .iter()
+            .flat_map(|part| &part.plan.fragments)
+            .chain(
+                plan.mask_topologies
+                    .iter()
+                    .flat_map(|mask| &mask.chains)
+                    .flat_map(|chain| &chain.plan.fragments),
+            );
+        Self::project(
+            display_name,
+            body,
+            wake,
+            presence,
+            (Some(&plan.plan_id), fragments),
+            line_availability,
+            revision,
+        )
+    }
+
+    fn project<'a>(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: Option<&HostPresenceTable>,
+        plan: (Option<&PlanId>, impl Iterator<Item = &'a PlanFragment>),
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
         if display_name.is_empty() || display_name.len() > MAXIMUM_BODY_DISPLAY_NAME_BYTES {
             return Err(BodyConversationContextRefusal::InvalidDisplayName);
         }
@@ -112,10 +180,10 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
+        if presence.is_some_and(|presence| presence.body_id != body.body_id) {
             return Err(BodyConversationContextRefusal::WrongPresenceBody);
         }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+        if presence.is_some_and(|presence| presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS) {
             return Err(BodyConversationContextRefusal::HostCapacityExceeded);
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
@@ -125,18 +193,17 @@ impl BodyConversationContext {
             .plans
             .iter()
             .find(|candidate| candidate.state == WakePlanState::Playing);
-        let (current_plan_id, active_play_id) = match (playing, plan) {
-            (Some(current), Some(plan)) if current.plan_id == plan.plan_id => {
-                (Some(plan.plan_id.clone()), current.active_play_id.clone())
+        let (plan_id, fragments) = plan;
+        let (current_plan_id, active_play_id) = match (playing, plan_id) {
+            (Some(current), Some(plan_id)) if &current.plan_id == plan_id => {
+                (Some(plan_id.clone()), current.active_play_id.clone())
             }
             (None, None) => (None, None),
             _ => return Err(BodyConversationContextRefusal::WrongPlan),
         };
         let mut lines = Vec::new();
-        if let Some(plan) = plan {
-            for admitted in plan
-                .fragments
-                .iter()
+        if plan_id.is_some() {
+            for admitted in fragments
                 .flat_map(|fragment| fragment.connections.iter())
                 .flat_map(|connection| connection.admitted_lines.iter())
             {
@@ -185,8 +252,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|presence| &presence.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,
@@ -253,6 +320,60 @@ mod tests {
         .unwrap();
         assert_eq!(context.wake_sequence, 4);
         assert_eq!(context.active_plots, vec!["source/roseau"]);
+    }
+
+    #[test]
+    fn workset_projection_binds_the_active_body_plan_and_refuses_a_different_play() {
+        let (body, wake, presence) = awake("pete");
+        let plot = wake.workset.plots()[0].clone();
+        let partition = crate::BodyPlotPlan {
+            plan: conduit_core::seal_plan(
+                conduit_core::PlotIdentity {
+                    source_document_id: plot.source_document_id.clone(),
+                    checked_plot_id: plot.checked_plot_id.clone(),
+                    expanded_plot_id: "expanded/pete".into(),
+                },
+                vec![],
+            ),
+            plot,
+        };
+        let plan = BodyPlan::seal(&wake, vec![partition]).unwrap();
+        let play = BodyPlayIdentity::bind(&plan, 1);
+        let ready = wake.body_plan_ready(&plan, "sign/ready".into()).unwrap();
+        let playing = ready
+            .body_play_started(&plan, &play, "sign/playing".into())
+            .unwrap();
+        let projected = BodyConversationContext::from_active_workset(
+            "Pete",
+            &body,
+            &playing,
+            Some(&presence),
+            (&plan, &play),
+            &[],
+            7,
+        )
+        .unwrap();
+        assert_eq!(projected.current_plan_id.as_ref(), Some(&plan.plan_id));
+        assert_eq!(
+            projected.active_play_id.as_ref(),
+            Some(&play.active_play_id)
+        );
+        assert_eq!(projected.basis.revision, 7);
+        let stale_play = BodyPlayIdentity::bind(&plan, 2);
+        for (wake, execution) in [(&playing, &stale_play), (&ready, &play)] {
+            assert_eq!(
+                BodyConversationContext::from_active_workset(
+                    "Pete",
+                    &body,
+                    wake,
+                    Some(&presence),
+                    (&plan, execution),
+                    &[],
+                    7,
+                ),
+                Err(BodyConversationContextRefusal::WrongPlan)
+            );
+        }
     }
 
     #[test]

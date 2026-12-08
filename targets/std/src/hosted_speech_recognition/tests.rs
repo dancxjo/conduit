@@ -206,3 +206,106 @@ fn another_artifact_cannot_lend_coverage_and_source_drift_is_distinct() {
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn clip_blocks_reach_whisper_as_one_wav_and_cancel_before_spawn() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --file) wav=$2; shift ;;
+    --output-file) out=$2; shift ;;
+  esac
+  shift
+done
+cp "$wav" "$0.received.wav" || exit 1
+printf 'Synthetic turn\n' > "${out}.txt"
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let first = pcm(&[1, -2]);
+    let second = PcmFrameHeader::new(
+        PcmSampleRepresentation::Signed16LittleEndian,
+        16_000,
+        PcmChannelLayout::Mono,
+        1,
+        1,
+        2,
+        false,
+    )
+    .unwrap()
+    .encode_frame(&3_i16.to_le_bytes())
+    .unwrap();
+    let clip = conduit_audio::encode_pcm_clip(&[&first, &second]).unwrap();
+
+    let mut checks = 0;
+    let cancelled = adapter.recognize_clip(&clip, &english(), || {
+        checks += 1;
+        checks == 2
+    });
+    let received = root.join("whisper-cli.received.wav");
+    assert!(matches!(cancelled, Err(WhisperFailure::Cancelled)));
+    assert!(!received.exists());
+    assert!(adapter.take_receipt().is_none());
+
+    let silence = conduit_audio::encode_pcm_clip(&[&pcm(&[0, 0])]).unwrap();
+    let result = adapter
+        .recognize_clip(&silence, &english(), || false)
+        .unwrap();
+    assert!(matches!(
+        conduit_tongues::decode_speech_recognition_result(&result).unwrap(),
+        conduit_tongues::SpeechRecognitionResult::NoSpeech(_)
+    ));
+    assert!(!received.exists());
+    assert_eq!(adapter.take_receipt().unwrap().text_bytes, 0);
+
+    adapter.recognize_clip(&clip, &english(), || false).unwrap();
+    let wav = fs::read(received).unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()), 42);
+    assert_eq!(&wav[36..44], b"data\x06\0\0\0");
+    assert_eq!(&wav[44..], &[1, 0, 254, 255, 3, 0]);
+    assert_eq!(
+        adapter.take_receipt().unwrap().audio_sha256,
+        <[u8; 32]>::from(Sha256::digest(&clip))
+    );
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn whisper_launch_worker_retains_one_slot_and_detects_model_drift() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 1\n");
+    let adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let pcm = pcm(&[0; 320]);
+    let clip = conduit_audio::encode_pcm_clip(&[&pcm]).unwrap();
+    let mut worker = WhisperWindowWorker::prepare(&adapter, english(), clip.len()).unwrap();
+    worker.dispatch(&clip).unwrap();
+    assert_eq!(worker.dispatch(&clip), Err(WhisperFailure::ProviderLost));
+
+    fn collect(worker: &mut WhisperWindowWorker) -> Result<PendingRecognition, WhisperFailure> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(operation) = worker.poll()? {
+                return Ok(operation);
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    assert!(collect(&mut worker).is_ok());
+    fs::write(&model, b"changed model").unwrap();
+    worker.dispatch(&clip).unwrap();
+    assert!(matches!(
+        collect(&mut worker),
+        Err(WhisperFailure::ProviderChanged)
+    ));
+    drop(worker);
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

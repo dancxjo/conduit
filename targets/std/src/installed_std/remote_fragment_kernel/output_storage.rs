@@ -39,7 +39,9 @@ pub(super) fn retain_provider_placements(
         || lowered.host_calls.iter().any(|call| {
             matches!(
                 call.contract_id.as_str(),
-                conduit_std_offers::MICROPHONE_CLIP_OPERATION | conduit_ai::LOCAL_MODEL_OPERATION
+                conduit_std_offers::MICROPHONE_CLIP_OPERATION
+                    | conduit_std_offers::MICROPHONE_PCM_OPERATION
+                    | conduit_ai::LOCAL_MODEL_OPERATION
             )
         })
     {

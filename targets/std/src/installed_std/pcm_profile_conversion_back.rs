@@ -18,8 +18,19 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static FLOW_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+fn flow(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
+}
+
 pub(super) struct PcmProfileConversionBack {
-    work: super::audio_stream_budget::AudioStreamBudget,
+    work: Option<super::audio_stream_budget::AudioStreamBudget>,
     pending: Option<RequestId>,
     next_request: u32,
     emitted: bool,
@@ -67,18 +78,25 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             if self.pending.is_some() || self.closed {
                 return step_failure(FailureCode::InvalidLifecycle, 3);
             }
-            let Ok(input) = BoundedValueRef::new(value, conduit_std_offers::SPEECH_PCM_BLOCK_BYTES)
-            else {
+            let Ok(input) = BoundedValueRef::new(
+                value,
+                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES,
+            ) else {
                 return step_failure(FailureCode::InvalidInput, 1);
             };
-            if self.next_request >= self.work.blocks {
+            if self
+                .work
+                .is_some_and(|work| self.next_request >= work.blocks)
+            {
                 return step_failure(FailureCode::WorkBudgetExhausted, 15);
             }
             let Some(encoded) = input_bytes.input(PortId(0)) else {
                 return step_failure(FailureCode::InvalidInput, 15);
             };
-            if let Err(failure) = self.work.frame(encoded) {
-                return StepOutcome::Fail(failure);
+            if let Some(work) = &mut self.work {
+                if let Err(failure) = work.frame(encoded) {
+                    return StepOutcome::Fail(failure);
+                }
             }
             let request = RequestId(self.next_request);
             let Some(next) = self.next_request.checked_add(1) else {
@@ -136,7 +154,7 @@ impl PcmProfileConversionHost {
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SOURCE_RATE as u32
             || header.layout != PcmChannelLayout::Mono
-            || header.frame_count > conduit_std_offers::SPEECH_FRAMES_PER_BLOCK
+            || header.frame_count > conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK
             || header.discontinuity
             || header.start_frame != self.source_frames
             || self
@@ -148,8 +166,13 @@ impl PcmProfileConversionHost {
                 detail: 11,
             });
         }
-        self.source_clock.get_or_insert(header.clock_id);
-        let source_end = self.source_frames + u64::from(header.frame_count);
+        let source_end = self
+            .source_frames
+            .checked_add(u64::from(header.frame_count))
+            .ok_or(Failure {
+                code: FailureCode::WorkBudgetExhausted,
+                detail: 12,
+            })?;
         let target_end = source_end
             .checked_mul(TARGET_RATE)
             .and_then(|value| value.checked_add(SOURCE_RATE - 1))
@@ -198,6 +221,7 @@ impl PcmProfileConversionHost {
             output.extend_from_slice(sample);
             output.extend_from_slice(sample);
         }
+        self.source_clock.get_or_insert(header.clock_id);
         self.source_frames = source_end;
         self.target_frames = target_end;
         Ok(())
@@ -211,8 +235,9 @@ pub(super) fn prepare_hosts(
         .placements
         .iter()
         .map(|placement| {
-            (placement.implementation_id.as_str()
-                == conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION)
+            (flow(placement)
+                || placement.implementation_id.as_str()
+                    == conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION)
                 .then(PcmProfileConversionHost::new)
         })
         .collect()
@@ -222,10 +247,14 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
+        value_bytes: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES
             + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
-        host_requests: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?
-            .blocks as usize,
+        host_requests: if flow(placement) {
+            1
+        } else {
+            super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?.blocks
+                as usize
+        },
         sign_items: 64,
         maximum_value_bytes: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
     })
@@ -238,7 +267,11 @@ fn prepare(
     validate(placement)?;
     Ok(InstalledBack::PcmProfileConversion(
         PcmProfileConversionBack {
-            work: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?,
+            work: if flow(placement) {
+                None
+            } else {
+                Some(super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?)
+            },
             pending: None,
             next_request: 0,
             emitted: false,
@@ -248,7 +281,11 @@ fn prepare(
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::audio_convert_pcm_profile_offer();
+    let offer = if flow(placement) {
+        conduit_std_offers::audio_convert_pcm_flow_offer()
+    } else {
+        conduit_std_offers::audio_convert_pcm_profile_offer()
+    };
     let exact_configuration = placement.configuration.iter().any(|entry| {
         entry.key.as_str() == conduit_semantic_catalog::AUDIO_CONVERT_OUTPUT_RATE_KEY
             && entry.value == ConfigurationValue::U64(TARGET_RATE)
@@ -268,7 +305,7 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || placement.outputs.len() != 1
         || placement.inputs[0].direction != PortDirection::Input
         || placement.outputs[0].direction != PortDirection::Output
-        || placement.configuration.len() != 4
+        || placement.configuration.len() != if flow(placement) { 2 } else { 4 }
         || !exact_configuration
     {
         return Err("planned PCM conversion does not match the exact installed profile".into());
@@ -325,6 +362,37 @@ mod tests {
     }
 
     #[test]
+    fn larger_ryan_blocks_keep_converted_samples_and_fit_selected_playback() {
+        fn convert(block_frames: u16) -> Vec<u8> {
+            let mut host = PcmProfileConversionHost::new();
+            let mut output = Vec::with_capacity(
+                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
+            );
+            let mut samples = Vec::new();
+            let mut cursor = 0;
+            const CLIP_FRAMES: u64 = 503;
+            while cursor < CLIP_FRAMES {
+                let frames = (CLIP_FRAMES - cursor).min(u64::from(block_frames)) as u16;
+                host.convert(&block(cursor, frames, 7), &mut output)
+                    .unwrap();
+                let (header, payload) = PcmFrameHeader::decode_frame(&output).unwrap();
+                assert_eq!(header.start_frame(), (samples.len() / 4) as u64);
+                assert!(
+                    output.len()
+                        <= conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES as usize
+                );
+                samples.extend_from_slice(payload);
+                cursor += u64::from(frames);
+            }
+            samples
+        }
+        assert_eq!(
+            convert(conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK),
+            convert(25)
+        );
+    }
+
+    #[test]
     fn malformed_wrong_profile_and_discontinuity_fail_before_state_moves() {
         let mut host = PcmProfileConversionHost::new();
         let mut output = Vec::new();
@@ -346,5 +414,58 @@ mod tests {
             11
         );
         assert_eq!(host.source_frames, 4);
+    }
+    #[test]
+    fn long_running_source_extent_overflow_refuses_before_mutation() {
+        let mut host = PcmProfileConversionHost::new();
+        host.source_frames = u64::MAX;
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            22_050,
+            PcmChannelLayout::Mono,
+            1,
+            7,
+            u64::MAX,
+            false,
+        )
+        .unwrap();
+        let encoded = header.encode_frame(&[0, 0]).unwrap();
+        let mut output = vec![42];
+        assert_eq!(
+            host.convert(&encoded, &mut output).unwrap_err().code,
+            FailureCode::WorkBudgetExhausted
+        );
+        assert_eq!(host.source_frames, u64::MAX);
+        assert_eq!(host.source_clock, None);
+        assert_eq!(output, [42]);
+    }
+
+    #[test]
+    fn standing_conversion_keeps_the_sample_clock_past_finite_lifetime() {
+        let mut host = PcmProfileConversionHost::new();
+        let mut output =
+            Vec::with_capacity(conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize);
+        let initial_capacity = output.capacity();
+        let samples = [0; 200];
+        let mut converted = 0;
+        for n in 0..40_000u64 {
+            let header = PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                22_050,
+                PcmChannelLayout::Mono,
+                100,
+                7,
+                n * 100,
+                false,
+            )
+            .unwrap();
+            host.convert(&header.encode_frame(&samples).unwrap(), &mut output)
+                .unwrap();
+            let (block, _) = PcmFrameHeader::decode_frame(&output).unwrap();
+            assert_eq!(block.start_frame, converted);
+            converted += u64::from(block.frame_count);
+        }
+        assert_eq!(output.capacity(), initial_capacity);
+        assert_eq!(converted, (4_000_000 * TARGET_RATE).div_ceil(SOURCE_RATE));
     }
 }

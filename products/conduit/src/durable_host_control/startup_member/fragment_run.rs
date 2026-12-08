@@ -69,19 +69,13 @@ impl MemberRun {
 }
 
 #[cfg(unix)]
-fn drive_member_turn(
+pub(crate) fn drive_member_turn(
     active: &mut conduit_std_host::CommittedMemberFragments,
     host: &mut StdHost,
     receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
     control: &conduit_std_host::RunControl,
     expiry: u64,
 ) -> Result<FragmentRunProgress, String> {
-    use conduit_kernel::scheduler::SchedulerStatus;
-    use conduit_std_host::{
-        remote_cord_sessions::{MemberCordEvent, MemberTcpDataTurn},
-        MemberKernelTurn, ThreadTimer,
-    };
-
     if active.len() != receipt.fragments.len()
         || active
             .iter()
@@ -96,6 +90,57 @@ fn drive_member_turn(
     {
         return Err("member execution requires the original started Cords and fragments".into());
     }
+    let paced_audio = active
+        .iter()
+        .any(|part| part.runtime().has_paced_audio_calls());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(8);
+    drive_sweeps(
+        paced_audio,
+        || std::time::Instant::now() < deadline,
+        || drive_member_sweep(active, host, receipt, control, expiry),
+    )
+}
+
+#[cfg(unix)]
+fn drive_sweeps(
+    paced_audio: bool,
+    within_budget: impl Fn() -> bool,
+    mut sweep: impl FnMut() -> Result<FragmentRunProgress, String>,
+) -> Result<FragmentRunProgress, String> {
+    const MAX_AUDIO_SWEEPS: usize = 16;
+    let mut progress = sweep()?;
+    if !paced_audio {
+        return Ok(progress);
+    }
+    let mut made_progress = progress.progressed;
+    for _ in 1..MAX_AUDIO_SWEEPS {
+        if !progress.progressed
+            || (progress.kernels_drained && progress.cords_terminal)
+            || !within_budget()
+        {
+            break;
+        }
+        progress = sweep()?;
+        made_progress |= progress.progressed;
+    }
+    progress.progressed = made_progress;
+    Ok(progress)
+}
+
+#[cfg(unix)]
+fn drive_member_sweep(
+    active: &mut conduit_std_host::CommittedMemberFragments,
+    host: &mut StdHost,
+    receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    control: &conduit_std_host::RunControl,
+    expiry: u64,
+) -> Result<FragmentRunProgress, String> {
+    use conduit_kernel::scheduler::SchedulerStatus;
+    use conduit_std_host::{
+        remote_cord_sessions::{MemberCordEvent, MemberTcpDataTurn},
+        MemberKernelTurn, ThreadTimer,
+    };
+
     let mut progress = FragmentRunProgress {
         progressed: false,
         kernels_drained: true,
@@ -157,4 +202,56 @@ fn remaining(expiry: u64) -> Result<u32, String> {
         return Err("committed member execution authorization expired".into());
     }
     u32::try_from(millis).map_err(|_| "committed member execution deadline invalid".into())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_audio_drive_stops_at_quiescence_and_preserves_progress() {
+        let mut steps = 0;
+        let progress = drive_sweeps(
+            true,
+            || true,
+            || {
+                steps += 1;
+                Ok(FragmentRunProgress {
+                    progressed: steps == 1,
+                    kernels_drained: false,
+                    cords_terminal: false,
+                    pressured: steps == 2,
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(steps, 2);
+        assert!(progress.progressed);
+        assert!(!progress.kernels_drained);
+        assert!(progress.pressured);
+    }
+
+    #[test]
+    fn audio_drive_never_exceeds_sixteen_sweeps() {
+        for (paced_audio, within_budget, max_steps) in
+            [(false, true, 1), (true, false, 1), (true, true, 16)]
+        {
+            let mut steps = 0;
+            drive_sweeps(
+                paced_audio,
+                || within_budget,
+                || {
+                    steps += 1;
+                    Ok(FragmentRunProgress {
+                        progressed: true,
+                        kernels_drained: false,
+                        cords_terminal: false,
+                        pressured: false,
+                    })
+                },
+            )
+            .unwrap();
+            assert_eq!(steps, max_steps);
+        }
+    }
 }

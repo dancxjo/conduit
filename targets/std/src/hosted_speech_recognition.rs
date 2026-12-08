@@ -2,23 +2,23 @@
 
 mod discovery;
 mod host;
+mod operation;
+pub(crate) use operation::PendingRecognition;
+mod window_worker;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
 };
 pub use discovery::WhisperDiscovery;
+pub(crate) use window_worker::WhisperWindowWorker;
 
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const MAXIMUM_DIAGNOSTIC_BYTES: usize = 8 * 1024;
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +206,13 @@ impl WhisperSpeechAdapter {
         offer
     }
 
+    pub(crate) fn windows_offer(&self) -> conduit_core::CapabilityOffer {
+        let mut offer = conduit_std_offers::whisper_windows_offer();
+        offer.realization_properties =
+            crate::hosted_language::properties(self.discovery.coverage.as_ref());
+        offer
+    }
+
     pub fn recognize(
         &mut self,
         encoded: &[u8],
@@ -227,7 +234,8 @@ impl WhisperSpeechAdapter {
         }
         let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
         self.recognize_payload(
-            payload,
+            std::iter::once(payload),
+            payload.len() as u32,
             audio_sha256,
             encoded.len() as u32,
             language,
@@ -239,42 +247,24 @@ impl WhisperSpeechAdapter {
         &mut self,
         encoded: &[u8],
         language: &conduit_language::LanguageRequest,
-        cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, WhisperFailure> {
-        self.begin_operation()?;
-        if encoded.len() > self.limits.maximum_audio_bytes as usize {
-            return Err(WhisperFailure::AudioOverflow);
-        }
-        let clip =
-            conduit_audio::decode_pcm_clip(encoded).map_err(|_| WhisperFailure::InvalidClip)?;
-        if *clip.profile.representation() != PcmSampleRepresentation::Signed16LittleEndian
-            || *clip.profile.layout() != PcmChannelLayout::Mono
-            || *clip.profile.sample_rate_hz() != 16_000
-        {
-            return Err(WhisperFailure::UnsupportedPcmProfile);
-        }
-        let payload_bytes = clip
-            .blocks
-            .iter()
-            .try_fold(0_usize, |total, block| {
-                total.checked_add(block.payload.len())
-            })
-            .ok_or(WhisperFailure::AudioOverflow)?;
-        let mut payload = Vec::with_capacity(payload_bytes);
-        for block in clip.blocks {
-            payload.extend_from_slice(block.payload);
-        }
-        let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
-        self.recognize_payload(
-            &payload,
-            audio_sha256,
-            encoded.len() as u32,
-            language,
-            cancelled,
-        )
+        let mut operation = self.begin_clip(encoded, language, &mut cancelled)?;
+        self.wait_for_recognition(&mut operation, cancelled)
     }
 
-    fn begin_operation(&mut self) -> Result<(), WhisperFailure> {
+    pub(crate) fn begin_clip(
+        &mut self,
+        encoded: &[u8],
+        language: &conduit_language::LanguageRequest,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<PendingRecognition, WhisperFailure> {
+        self.begin_operation()?;
+        self.launch_configuration()
+            .begin_clip(encoded, language, cancelled)
+    }
+
+    pub(crate) fn begin_operation(&mut self) -> Result<(), WhisperFailure> {
         self.last_receipt = None;
         if let Some(capture) = &self.evidence_text {
             capture
@@ -286,60 +276,33 @@ impl WhisperSpeechAdapter {
         Ok(())
     }
 
-    fn recognize_payload(
+    fn recognize_payload<'a>(
         &mut self,
-        payload: &[u8],
+        payload: impl IntoIterator<Item = &'a [u8]>,
+        payload_len: u32,
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
         language: &conduit_language::LanguageRequest,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, WhisperFailure> {
-        if cancelled() {
-            return Err(WhisperFailure::Cancelled);
-        }
-        // This trusted installed-provider profile verifies finite source bytes;
-        // it does not claim hostile-code confinement of the operating system.
-        self.discovery.verify()?;
-        let files = workspace::CallFiles::create(&self.workspace)?;
-        let wav = files.input();
-        let output_base = files.output_base();
-        write_wav(&wav, payload)?;
-        let mut child = self.spawn(&wav, &output_base, language)?;
-        let stderr = child.stderr.take();
-        let diagnostics =
-            std::thread::spawn(move || bounded_read(stderr, MAXIMUM_DIAGNOSTIC_BYTES));
-        let started = Instant::now();
-        let status = loop {
-            if cancelled() {
-                stop(&mut child);
-                let _ = diagnostics.join();
-                return Err(WhisperFailure::Cancelled);
-            }
-            if started.elapsed() >= self.limits.timeout {
-                stop(&mut child);
-                let _ = diagnostics.join();
-                return Err(WhisperFailure::Timeout);
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => std::thread::sleep(Duration::from_millis(2)),
-                Err(_) => {
-                    stop(&mut child);
-                    let _ = diagnostics.join();
-                    return Err(WhisperFailure::ProviderLost);
-                }
-            }
-        };
-        let diagnostics = diagnostics
-            .join()
-            .map_err(|_| WhisperFailure::ReadFailed)??;
-        if !status.success() {
-            return Err(WhisperFailure::ProviderLost);
-        }
-        let transcript_path = output_base.with_extension("txt");
-        let transcript =
-            workspace::read_transcript(&transcript_path, self.limits.maximum_text_bytes)?;
-        let transcript = transcript.trim();
+        let mut operation = self.begin_payload(
+            payload,
+            payload_len,
+            audio_sha256,
+            audio_extent_bytes,
+            language,
+            &mut cancelled,
+        )?;
+        self.wait_for_recognition(&mut operation, cancelled)
+    }
+
+    fn record_result(
+        &mut self,
+        transcript: &str,
+        audio_sha256: [u8; 32],
+        audio_extent_bytes: u32,
+        diagnostic_bytes: u16,
+    ) -> Result<Vec<u8>, WhisperFailure> {
         if transcript.len() > self.limits.maximum_text_bytes as usize {
             return Err(WhisperFailure::OutputOverflow);
         }
@@ -371,7 +334,7 @@ impl WhisperSpeechAdapter {
             audio_sha256,
             text_sha256,
             text_bytes: transcript.len() as u16,
-            diagnostic_bytes: diagnostics.len() as u16,
+            diagnostic_bytes,
         });
         Ok(encoded_result)
     }
@@ -379,88 +342,12 @@ impl WhisperSpeechAdapter {
     pub fn take_receipt(&mut self) -> Option<WhisperRecognitionReceipt> {
         self.last_receipt.take()
     }
-
-    fn spawn(
-        &self,
-        wav: &Path,
-        output_base: &Path,
-        language: &conduit_language::LanguageRequest,
-    ) -> Result<Child, WhisperFailure> {
-        let private_language =
-            crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
-                .map_err(WhisperFailure::Language)?;
-        Command::new(&self.discovery.executable)
-            .args(["--language", private_language])
-            .args(["--model"])
-            .arg(&self.discovery.model)
-            .args(["--file"])
-            .arg(wav)
-            .args(["--output-txt", "--output-file"])
-            .arg(output_base)
-            .args(["--no-timestamps", "--no-prints"])
-            .args(["--threads"])
-            .arg(self.limits.threads.to_string())
-            .args(["--processors", "1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| WhisperFailure::SpawnFailed)
-    }
 }
 
 impl Drop for WhisperSpeechAdapter {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.workspace);
     }
-}
-
-fn write_wav(path: &Path, payload: &[u8]) -> Result<(), WhisperFailure> {
-    let payload_len = u32::try_from(payload.len()).map_err(|_| WhisperFailure::AudioOverflow)?;
-    let riff_len = payload_len
-        .checked_add(36)
-        .ok_or(WhisperFailure::AudioOverflow)?;
-    let mut file = File::create(path).map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"RIFF")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&riff_len.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&16_000_u32.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&32_000_u32.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&2_u16.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&16_u16.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(b"data")
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(&payload_len.to_le_bytes())
-        .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(payload)
-        .map_err(|_| WhisperFailure::InvalidProvider)
-}
-
-fn bounded_read(reader: Option<impl Read>, maximum: usize) -> Result<Vec<u8>, WhisperFailure> {
-    let Some(reader) = reader else {
-        return Ok(Vec::new());
-    };
-    let mut bytes = Vec::with_capacity(maximum + 1);
-    reader
-        .take((maximum + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| WhisperFailure::ReadFailed)?;
-    if bytes.len() > maximum {
-        return Err(WhisperFailure::OutputOverflow);
-    }
-    Ok(bytes)
-}
-
-fn stop(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]

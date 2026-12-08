@@ -1,31 +1,31 @@
 //! Dedicated finite native execution domain; no Conduit scheduler or Gear adapter.
-mod linux;
 mod ort_api;
+mod speech;
+use super::process_snapshot::{self, Snapshot};
 use super::{
     protocol::{self, Bootstrap, Prepared},
     BackingRole, BackingSpan, NativeBackingRefusal,
 };
-pub(super) use linux::Snapshot;
-pub(super) use ort_api::file_digest;
-use sha2::{Digest, Sha256};
+
 use std::io::{Read, Write};
 pub fn worker_main() -> Result<(), NativeBackingRefusal> {
-    if std::env::args().nth(1).as_deref() == Some("--prove") {
-        return super::proof::prove_from_environment();
-    }
+    let speech = match std::env::args().nth(1).as_deref() {
+        Some("--prove") => return super::proof::prove_from_environment(),
+        Some("--ryan-medium") => true,
+        None => false,
+        _ => return Err(NativeBackingRefusal::UnsupportedProfile),
+    };
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 1);
         libc::mallopt(libc::M_MMAP_MAX, 0);
         libc::mallopt(libc::M_TRIM_THRESHOLD, -1);
     }
-    let bootstrap: Bootstrap = protocol::receive(&mut std::io::stdin())?;
-    bootstrap.profile.validate()?;
-    bootstrap.grant.validate()?;
-    if bootstrap.graph.len() != 77
-        || Sha256::digest(&bootstrap.graph).as_slice() != super::profile::MODEL_SHA256
-    {
-        return Err(NativeBackingRefusal::IdentityMismatch);
-    }
+    let image = if speech {
+        super::profile::RYAN_IMAGE
+    } else {
+        super::profile::SCALAR_IMAGE
+    };
+    let bootstrap = protocol::receive_bootstrap(&mut std::io::stdin(), image)?;
     let original = 0u8;
     let snapshot = Snapshot::capture(std::process::id())?;
     let (start, end) = snapshot.stack_at((&original as *const u8) as u64)?;
@@ -65,6 +65,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
     unsafe { std::ptr::write_bytes(stack, 0, stack_bytes) };
     let context = Box::new(WorkerContext {
         bootstrap,
+        speech,
         stack: BackingSpan {
             start: stack as u64,
             end: stack as u64 + stack_bytes as u64,
@@ -92,6 +93,7 @@ pub fn worker_main() -> Result<(), NativeBackingRefusal> {
 }
 struct WorkerContext {
     bootstrap: Bootstrap,
+    speech: bool,
     stack: BackingSpan,
 }
 static mut FROZEN: bool = false;
@@ -135,6 +137,9 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         end: io as u64 + 4096,
         role: BackingRole::FixedIo,
     };
+    if context.speech {
+        return speech::execute(context, io_span);
+    }
     let mut native = unsafe {
         ort_api::NativeSession::prepare(
             &context.bootstrap.profile,
@@ -150,41 +155,10 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
         .map_err(|_| NativeBackingRefusal::BackingPreparation)?;
     seed.resize(super::profile::HEAP_SEED_BYTES, 0u8);
     drop(seed);
-    if std::fs::read_dir("/proc/self/task")
-        .map_err(|_| NativeBackingRefusal::Io)?
-        .count()
-        != 1
-    {
-        return Err(NativeBackingRefusal::UnsupportedProfile);
-    }
-    let snapshot = Snapshot::capture(std::process::id())?;
-    let ledger = snapshot.ledger(io_span, context.stack)?;
-    ledger.validate(context.bootstrap.grant)?;
-    unsafe { snapshot.prefault() };
-    // Prepare serialization before freeze; fixed execution buffers are stack-owned.
-    let ready = serde_json::to_vec(&Prepared::Ready(Box::new(ledger)))
-        .map_err(|_| NativeBackingRefusal::Protocol)?;
-    if ready.len() > protocol::MAX_FRAME {
-        return Err(NativeBackingRefusal::Protocol);
-    }
-    linux::freeze()?;
-    unsafe {
-        FROZEN = true;
-    }
-    let mut output = std::io::stdout();
-    output
-        .write_all(&(ready.len() as u32).to_le_bytes())
-        .and_then(|()| output.write_all(&ready))
-        .and_then(|()| output.flush())
-        .map_err(|_| NativeBackingRefusal::Io)?;
+    let snapshot = prepare_execution(context, io_span, super::profile::PROFILE)?;
     let mut input = std::io::stdin();
+    let mut output = std::io::stdout();
     let mut ack = [0u8; 1];
-    input
-        .read_exact(&mut ack)
-        .map_err(|_| NativeBackingRefusal::Io)?;
-    if ack != *b"G" {
-        unsafe { libc::_exit(2) }
-    }
     for sequence in 1..=context.bootstrap.profile.maximum_calls {
         let mut request = [0u8; 9];
         input
@@ -232,4 +206,48 @@ fn prepare_and_run(context: &WorkerContext) -> Result<(), NativeBackingRefusal> 
 
 fn ledger_private_capacity(snapshot: &Snapshot) -> Result<u64, NativeBackingRefusal> {
     snapshot.private_capacity()
+}
+
+fn prepare_execution(
+    context: &WorkerContext,
+    io_span: BackingSpan,
+    profile: &'static str,
+) -> Result<Snapshot, NativeBackingRefusal> {
+    if std::fs::read_dir("/proc/self/task")
+        .map_err(|_| NativeBackingRefusal::Io)?
+        .count()
+        != 1
+    {
+        return Err(NativeBackingRefusal::UnsupportedProfile);
+    }
+    let snapshot = Snapshot::capture(std::process::id())?;
+    let mut ledger = snapshot.ledger(io_span, context.stack)?;
+    ledger.profile = profile.into();
+    ledger.validate_for(context.bootstrap.grant, profile)?;
+    unsafe { snapshot.prefault() };
+    // Prepare serialization before freeze; fixed execution buffers are stack-owned.
+    let ready = serde_json::to_vec(&Prepared::Ready(Box::new(ledger)))
+        .map_err(|_| NativeBackingRefusal::Protocol)?;
+    if ready.len() > protocol::MAX_FRAME {
+        return Err(NativeBackingRefusal::Protocol);
+    }
+    process_snapshot::freeze()?;
+    unsafe {
+        FROZEN = true;
+    }
+    let mut output = std::io::stdout();
+    output
+        .write_all(&(ready.len() as u32).to_le_bytes())
+        .and_then(|()| output.write_all(&ready))
+        .and_then(|()| output.flush())
+        .map_err(|_| NativeBackingRefusal::Io)?;
+    let mut input = std::io::stdin();
+    let mut ack = [0u8; 1];
+    input
+        .read_exact(&mut ack)
+        .map_err(|_| NativeBackingRefusal::Io)?;
+    if ack != *b"G" {
+        unsafe { libc::_exit(2) }
+    }
+    Ok(snapshot)
 }

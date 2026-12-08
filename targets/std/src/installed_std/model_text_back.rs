@@ -18,6 +18,7 @@ pub(super) struct ModelTextBack {
     next_request: u32,
     emitted: bool,
     flow: bool,
+    recoverable_result_flow: bool,
     maximum_input_bytes: u32,
 }
 
@@ -41,6 +42,12 @@ impl<const PORTS: usize> StepBack<PORTS> for ModelTextBack {
                         .expect("ready model-text output");
                     self.pending = None;
                     self.emitted = true;
+                    StepOutcome::Progress
+                }
+                (HostCallDisposition::Completed, None, None) if self.recoverable_result_flow => {
+                    io.consume_host_completion()
+                        .expect("observed provider-loss projection");
+                    self.pending = None;
                     StepOutcome::Progress
                 }
                 (HostCallDisposition::Denied, _, _) => step_fail(FailureCode::HostCallDenied, 2),
@@ -158,6 +165,8 @@ fn prepare(
             placement.kind_id.as_str(),
             conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND | conduit_ai::GENERATED_CHUNK_TO_TEXT_KIND
         ),
+        recoverable_result_flow: placement.kind_id.as_str()
+            == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND,
         maximum_input_bytes: offer.host_calls[0].maximum_input_bytes,
     }))
 }

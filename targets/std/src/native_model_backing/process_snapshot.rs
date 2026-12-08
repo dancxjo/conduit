@@ -1,5 +1,5 @@
 //! Linux address ownership and an allocation-growth-denying execution boundary.
-use super::super::{BackingLedger, BackingRole, BackingSpan, NativeBackingRefusal, SharedPoolUse};
+use super::{BackingLedger, BackingRole, BackingSpan, NativeBackingRefusal, SharedPoolUse};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 const MAX_MAPS: usize = 512;
@@ -89,6 +89,7 @@ impl Snapshot {
         }
         Ok(Self { pid, regions })
     }
+    #[cfg(feature = "native-model-backing")]
     pub fn private_capacity(&self) -> Result<u64, NativeBackingRefusal> {
         self.regions
             .iter()
@@ -98,6 +99,7 @@ impl Snapshot {
                     .ok_or(NativeBackingRefusal::InvalidLedger)
             })
     }
+    #[cfg(feature = "native-model-backing")]
     pub fn stack_at(&self, address: u64) -> Result<(u64, u64), NativeBackingRefusal> {
         self.regions
             .iter()
@@ -193,7 +195,7 @@ impl Snapshot {
             ));
         }
         let mapping: [u8; 32] = private_hash.finalize().into();
-        let (_, io_bytes, stack_bytes) = super::super::ledger::charge_private_spans(&[io, stack])?;
+        let (_, io_bytes, stack_bytes) = super::ledger::charge_private_spans(&[io, stack])?;
         let pool = private
             .checked_sub(io_bytes)
             .and_then(|v| v.checked_sub(stack_bytes))
@@ -208,7 +210,7 @@ impl Snapshot {
             pool_hash.update(p.end.to_le_bytes());
         }
         Ok(BackingLedger {
-            profile: super::super::profile::PROFILE.into(),
+            profile: super::profile::PROFILE.into(),
             private_bytes: private,
             immutable_file_bytes: immutable,
             image_mapping_bytes: image,
@@ -229,6 +231,7 @@ impl Snapshot {
         })
     }
     /// Preparation-only write faults establish actual private backing, without residency claims.
+    #[cfg(feature = "native-model-backing")]
     pub unsafe fn prefault(&self) {
         for r in &self.regions {
             if r.private_rw {
@@ -244,6 +247,7 @@ impl Snapshot {
 fn hex(s: &str) -> Result<u64, NativeBackingRefusal> {
     u64::from_str_radix(s, 16).map_err(|_| NativeBackingRefusal::InvalidLedger)
 }
+#[cfg(feature = "native-model-backing")]
 pub fn freeze() -> Result<(), NativeBackingRefusal> {
     fn statement(code: u16, k: u32) -> libc::sock_filter {
         libc::sock_filter {
@@ -311,7 +315,7 @@ mod tests {
         };
         let stack = BackingSpan {
             start: 0x4000,
-            end: 0x4000 + super::super::super::profile::STACK_BYTES as u64,
+            end: 0x4000 + super::super::profile::STACK_BYTES as u64,
             role: BackingRole::ExecutionStack,
         };
         let private = |start, end| Region {
@@ -358,13 +362,13 @@ mod tests {
                 .shared_pool
                 .pool_identity
         );
-        let grant = super::super::super::NativeBackingGrant {
+        let grant = super::super::NativeBackingGrant {
             maximum_private_bytes: ledger.private_bytes,
             maximum_fixed_mapping_bytes: ledger.image_mapping_bytes + ledger.other_mapping_bytes,
         };
         assert_eq!(ledger.validate(grant), Ok(()));
         assert!(matches!(
-            ledger.validate(super::super::super::NativeBackingGrant {
+            ledger.validate(super::super::NativeBackingGrant {
                 maximum_private_bytes: ledger.private_bytes - 1,
                 ..grant
             }),
@@ -373,7 +377,7 @@ mod tests {
         // Source aliases share file extents but each image reservation is charged,
         // including possible relocated private copies.
         assert!(matches!(
-            ledger.validate(super::super::super::NativeBackingGrant {
+            ledger.validate(super::super::NativeBackingGrant {
                 maximum_fixed_mapping_bytes: ledger.immutable_file_bytes,
                 ..grant
             }),

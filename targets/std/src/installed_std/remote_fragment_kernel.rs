@@ -17,14 +17,24 @@ use conduit_kernel::{
 use conduit_plan_lowering::lowering::{
     lower_plan_fragment, LoweredPlanFragment, RemoteCordDirection,
 };
-use conduit_wire::SessionMessage;
 
 mod body_time_step;
 mod cord_bridge;
 mod evidence;
+mod failure;
+mod pcm_conversion;
+mod playback;
 pub(crate) use evidence::RemoteIngressDeliveryEvidence;
+#[cfg(all(
+    feature = "native-model-backing",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod ryan;
 mod vision;
 mod voice;
+mod whisper_window;
 
 fn semantic_data_refusal(detail: u16) -> HostCallOutcome {
     HostCallOutcome {
@@ -64,6 +74,8 @@ pub struct RemoteValueTransfer {
 
 mod host_work;
 mod microphone;
+mod microphone_pcm;
+mod model_generation;
 mod output_storage;
 mod runtime_storage;
 mod scheduler_storage;
@@ -78,9 +90,22 @@ pub struct InstalledRemoteFragment {
     lowered: LoweredPlanFragment,
     placements: Vec<conduit_core::PlannedGear>,
     whisper_languages: super::whisper_language::WhisperLanguages,
+    pending_whisper_window: Option<whisper_window::PendingWhisperWindow>,
+    whisper_window_worker: Option<crate::hosted_speech_recognition::WhisperWindowWorker>,
     sessions: RemoteCordSessions,
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
+    model_generation: super::local_model_pending::PendingGeneration,
+    playback: playback::Sessions,
+    microphone_pcm_capture: Option<super::microphone_host::pcm::PcmCapture>,
+    pcm_conversion: Option<pcm_conversion::PreparedConversion>,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    ryan: ryan::Sessions,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -139,6 +164,7 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        super::microphone_pcm_back::require_live_for_standing_capture(fragment)?;
         validate_profile(&lowered)?;
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
@@ -206,9 +232,22 @@ impl InstalledRemoteFragment {
             lowered,
             placements,
             whisper_languages,
+            pending_whisper_window: None,
+            whisper_window_worker: None,
             sessions,
             text_output_buffer: Vec::with_capacity(text_output_bytes),
             model_output_buffer: Vec::with_capacity(model_output_bytes),
+            model_generation: Default::default(),
+            playback: Vec::new(),
+            microphone_pcm_capture: None,
+            pcm_conversion: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan: Vec::new(),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
@@ -222,6 +261,18 @@ impl InstalledRemoteFragment {
             pending_body_context: None,
             delivered_body_context: None,
             data_text_hosts,
+        })
+    }
+
+    /// Whether this exact Plan selected frame-by-frame audio work.
+    pub fn has_paced_audio_calls(&self) -> bool {
+        self.lowered.host_calls.iter().any(|call| {
+            matches!(
+                call.contract_id.as_str(),
+                conduit_std_offers::MICROPHONE_PCM_OPERATION
+                    | conduit_std_offers::RYAN_STREAM_OPERATION
+                    | conduit_std_offers::AUDIO_PLAY_ALSA_HW_OPERATION
+            )
         })
     }
 
@@ -424,12 +475,19 @@ impl InstalledRemoteFragment {
                 | conduit_std_offers::GENERATED_CHUNK_TO_TEXT_OPERATION
         ) {
             let projected = if contract == conduit_std_offers::GENERATED_CHUNK_TO_TEXT_OPERATION {
-                conduit_ai::project_encoded_generated_chunk_text(input)
+                conduit_ai::project_encoded_generated_chunk_text(input).map(Some)
+            } else if operation
+                .target_kind
+                .as_ref()
+                .is_some_and(|kind| kind.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND)
+            {
+                conduit_ai::project_generated_flow_text(input)
             } else {
-                conduit_ai::project_generated_text(input)
+                conduit_ai::project_generated_text(input).map(Some)
             };
             match projected {
-                Ok(text) => {
+                Ok(None) => (HostCallDisposition::Completed, None),
+                Ok(Some(text)) => {
                     self.text_output_buffer.clear();
                     self.text_output_buffer.extend_from_slice(&text);
                     (
@@ -635,44 +693,6 @@ impl InstalledRemoteFragment {
         self.scheduler
             .close_remote_input_abnormal(endpoint, cord, terminal)
             .map_err(|error| format!("close remote std input abnormally: {error:?}"))
-    }
-    pub fn cancel(&mut self) -> Result<(), String> {
-        self.pending_body_context = None;
-        for host in self.speech_window_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        for host in self.speech_result_stream_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        for host in self.generated_speech_commit_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
-        self.model_output_buffer.clear();
-        self.text_output_buffer.clear();
-        self.scheduler
-            .cancel()
-            .map_err(|error| format!("cancel remote std fragment: {error:?}"))?;
-        self.deadlines.clear();
-        Ok(())
-    }
-
-    /// Records an exact admitted Line failure before cancelling kernel work.
-    /// A malformed zero code leaves both the session and kernel unchanged.
-    pub fn fail_remote_line(
-        &mut self,
-        endpoint: RemoteEndpointId,
-        code: u16,
-    ) -> Result<(), String> {
-        let session = self
-            .sessions
-            .get_mut(endpoint)
-            .ok_or_else(|| "remote Line failure names no admitted endpoint".to_string())?;
-        let binding = session.binding().clone();
-        session
-            .machine_mut()
-            .admit_outbound(binding.frame(SessionMessage::Failed { code }))
-            .map_err(|error| format!("record remote Line failure: {error:?}"))?;
-        self.cancel()
     }
     fn endpoint_cord(
         &self,

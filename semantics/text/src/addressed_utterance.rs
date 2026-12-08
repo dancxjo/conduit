@@ -98,6 +98,23 @@ impl AddressSet {
         }
         Ok(AddressDetection::NotAddressed)
     }
+
+    /// Borrow a message following a leading name and explicit vocative separator.
+    /// A leading subject such as "Pete is outside" does not open this gate.
+    pub fn explicit_utterance<'a>(&self, recognized: &'a str) -> Option<&'a str> {
+        let candidate = recognized.trim_start();
+        self.names().get().iter().find_map(|name| {
+            let consumed = matching_prefix_bytes(candidate, name.get())?;
+            let payload = candidate[consumed..]
+                .trim_start()
+                .strip_prefix([',', ':', '—'])?
+                .trim();
+            payload
+                .chars()
+                .any(char::is_alphanumeric)
+                .then_some(payload)
+        })
+    }
 }
 
 pub fn encode_address_set(addresses: &AddressSet) -> Result<Vec<u8>, AddressValueError> {

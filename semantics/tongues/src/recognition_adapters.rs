@@ -224,6 +224,7 @@ pub fn install_speech_recognition_adapters(
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     for kind in [
+        crate::speech_endpoint_contract(),
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
     ] {
@@ -262,9 +263,29 @@ pub fn install_single_shot_streaming_recognition_back(
 pub fn recognition_result_to_terminal_event(
     encoded_result: &[u8],
 ) -> Result<Vec<u8>, RecognitionAdapterRefusal> {
+    let event = recognition_result_event(encoded_result)?;
+    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+}
+
+/// A silent window has no recognition event in an ongoing Flow.
+pub fn recognition_result_to_window_event(
+    encoded_result: &[u8],
+) -> Result<Option<Vec<u8>>, RecognitionAdapterRefusal> {
+    let event = recognition_result_event(encoded_result)?;
+    if matches!(event, RecognitionEvent::Completed) {
+        return Ok(None);
+    }
+    encode_recognition_event(&event)
+        .map(Some)
+        .map_err(|_| RecognitionAdapterRefusal::Encoding)
+}
+
+fn recognition_result_event(
+    encoded_result: &[u8],
+) -> Result<RecognitionEvent, RecognitionAdapterRefusal> {
     let result = decode_speech_recognition_result(encoded_result)
         .map_err(|_| RecognitionAdapterRefusal::InvalidResult)?;
-    let event = match result {
+    Ok(match result {
         crate::SpeechRecognitionResult::Recognized(result) => {
             let text = result.text().get().clone();
             let mut identity = Sha256::new();
@@ -282,8 +303,7 @@ pub fn recognition_result_to_terminal_event(
             }
         }
         crate::SpeechRecognitionResult::NoSpeech(_) => RecognitionEvent::Completed,
-    };
-    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+    })
 }
 
 fn port(

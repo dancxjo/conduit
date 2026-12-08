@@ -13,6 +13,7 @@ use std::{string::String, vec, vec::Vec};
 use crate::{SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechRecognitionContract};
 
 pub const SPEECH_COMMIT_KIND: &str = "speech/commit-generated-text";
+pub const SPEECH_REPLY_COMMIT_KIND: &str = "speech/commit-generated-replies";
 pub const SPEECH_COMMIT_REVISION: &str = "conduit.speech/commit-generated-text@2";
 pub const SPEAKABLE_TEXT_VALUE_KIND: &str = "speech/speakable-text@1";
 pub const MAXIMUM_PENDING_SPEECH_BYTES: usize = 1_024;
@@ -140,11 +141,19 @@ impl StreamingSpeechCommitter {
     }
 
     pub fn close(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        let committed = self.finish_turn();
+        self.closed = true;
+        committed
+    }
+
+    /// Flush a complete reply while retaining the shared playback sequence,
+    /// digest, and segment budget for subsequent replies.
+    pub fn finish_turn(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
         if self.closed {
             return Err(SpeechCommitRefusal::AlreadyClosed);
         }
         let segments = self.segmenter.finish();
-        self.closed = true;
+        self.segmenter = speaking::StreamingSegmenter::default();
         self.wrap(segments, SpeechCommitReason::FinalFlush)
     }
 
@@ -242,6 +251,15 @@ pub fn speech_commit_semantic_contract() -> conduit_core::Kind {
                 .expect("finite speech commitment text"),
             },
         ]));
+    kind
+}
+
+/// Each input value is one complete model reply, so its last phrase can be
+/// committed without waiting for the conversation Flow to close.
+pub fn speech_reply_commit_semantic_contract() -> conduit_core::Kind {
+    let mut kind = speech_commit_semantic_contract();
+    kind.kind_id = kind_id(SPEECH_REPLY_COMMIT_KIND);
+    kind.kind_contract_revision = KindIdentity::from("conduit.speech/commit-generated-replies@1");
     kind
 }
 

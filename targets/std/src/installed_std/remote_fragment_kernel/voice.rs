@@ -21,6 +21,22 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or_else(|| "remote host request has no lowered contract identity".to_string())?;
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        if operation.contract_id.as_str() == conduit_std_offers::RYAN_STREAM_OPERATION {
+            super::ryan::complete(
+                operation,
+                request,
+                &mut self.scheduler,
+                &mut self.ryan,
+                cancelled,
+            )?;
+            return Ok(true);
+        }
         let contract = operation.contract_id.as_str();
         let maximum_output_bytes = operation.binding.maximum_output_bytes;
         let input = self
