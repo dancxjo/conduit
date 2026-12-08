@@ -48,6 +48,37 @@ pub(super) fn contract() -> BaseInitializationContract {
     }
     BaseInitializationContract { fields }
 }
+pub(super) fn pair_contract() -> BaseInitializationContract {
+    let mut selected = contract();
+    // Keep the common admission fields and use fixed-shape reported metadata
+    // per original within Make's existing primitive field and byte ceilings.
+    selected.fields.truncate(3);
+    for prefix in ["first_", "second_"] {
+        for (name, maximum) in [
+            ("directory", 1024),
+            ("reference", 1024),
+            ("producer", 1040),
+            ("channels", 2080),
+        ] {
+            selected.fields.push(KindConfigurationField {
+                key: format!("{prefix}{name}"),
+                default_value: ConfigurationValue::Text(String::new()),
+                rule: KindConfigurationRule::TextBytes { maximum },
+            });
+        }
+    }
+    selected
+}
+
+pub(super) fn pair_offer() -> ImplementationOffer {
+    ImplementationOffer {
+        base_kind: conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE.into(),
+        implementation_id: conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
+            .into(),
+        ..offer()
+    }
+}
+
 pub(super) fn offer() -> ImplementationOffer {
     ImplementationOffer {
         base_kind: conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_BASE.into(),

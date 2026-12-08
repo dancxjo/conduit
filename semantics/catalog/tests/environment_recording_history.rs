@@ -89,3 +89,62 @@ fn original_recording_history_plot_is_closed_and_uses_ordinary_quantity_face() {
         .unwrap();
     assert!(recording.configuration.is_empty());
 }
+
+#[test]
+fn paired_history_plot_requires_an_exact_two_recording_cord() {
+    use conduit_semantic_catalog::{
+        environment_recording_pair_history_kind, reported_generation_face_kind,
+        reported_generation_pair_face_kind, ENVIRONMENT_RECORDING_PAIR_HISTORY_KIND,
+        REPORTED_GENERATION_PAIR_FACE_KIND,
+    };
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
+    install_environment_recording_history_kind(&mut startup, &mut profile).unwrap();
+    install_reported_generation_face_kind(&mut startup, &mut profile).unwrap();
+    let source = include_str!("../../../plots/environment-recording-pair-history/main.conduit");
+    let entry = "environment-recording-pair-history";
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let expanded = expand_canonical_plot_for_authoring(&checked, entry, &profile).unwrap();
+    assert!(expanded.input_bindings.is_empty() && expanded.output_bindings.is_empty());
+    assert_eq!(expanded.expanded.gears.len(), 3);
+    assert_eq!(expanded.expanded.connections.len(), 2);
+
+    let producer = environment_recording_pair_history_kind().unwrap();
+    let consumer = reported_generation_pair_face_kind().unwrap();
+    let maximum =
+        conduit_dht11_observation::reported_generation::pair::maximum_canonical_bytes().unwrap();
+    assert_eq!(
+        producer.outputs[0].value_kind,
+        consumer.inputs[0].value_kind
+    );
+    assert_ne!(
+        producer.outputs[0].value_kind,
+        reported_generation_face_kind().unwrap().inputs[0].value_kind,
+    );
+    for kind in [producer, consumer] {
+        assert_eq!(kind.limits.max_queue_items, 1);
+        assert_eq!(kind.limits.max_queue_bytes, maximum);
+        assert!(expanded
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id == kind.kind_id));
+    }
+
+    for (from, to) in [
+        (
+            ENVIRONMENT_RECORDING_PAIR_HISTORY_KIND,
+            ENVIRONMENT_RECORDING_HISTORY_KIND,
+        ),
+        (
+            REPORTED_GENERATION_PAIR_FACE_KIND,
+            "face/reported-generation-series",
+        ),
+    ] {
+        let crossed = source.replace(from, to);
+        if let Ok(checked) = check_syntax_document(&parse_syntax_document(&crossed), &startup) {
+            assert!(expand_canonical_plot_for_authoring(&checked, entry, &profile).is_err());
+        }
+    }
+}

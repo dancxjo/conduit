@@ -279,6 +279,39 @@ pub fn project_reported_quantity_channels(
     if !(1..=2).contains(&channels.len()) {
         return Err(R::Fragment);
     }
+    project_admitted_channels(basis, channels, label)
+}
+
+/// Compose two independent producer histories in one contribution. Each
+/// producer supplies two channels that share its exact Host, Boot, Plan and
+/// Play. The installed caller separately admits capture and storage authority.
+pub fn project_independent_reported_quantity_histories(
+    basis: FaceContributionBasis,
+    producers: [[(
+        ReportedQuantityChannel<'_>,
+        &[ReportedQuantityObservation<'_>],
+    ); 2]; 2],
+    label: &str,
+) -> Result<FaceFragment, QuantityObservationFaceRefusal> {
+    let [first, second] = producers;
+    if first[0].0.producer != first[1].0.producer
+        || second[0].0.producer != second[1].0.producer
+        || first[0].0.producer[0] == second[0].0.producer[0]
+    {
+        return Err(QuantityObservationFaceRefusal::Fragment);
+    }
+    project_admitted_channels(basis, &[first[0], first[1], second[0], second[1]], label)
+}
+
+fn project_admitted_channels(
+    basis: FaceContributionBasis,
+    channels: &[(
+        ReportedQuantityChannel<'_>,
+        &[ReportedQuantityObservation<'_>],
+    )],
+    label: &str,
+) -> Result<FaceFragment, QuantityObservationFaceRefusal> {
+    use QuantityObservationFaceRefusal as R;
     if channels
         .iter()
         .any(|(_, samples)| samples.len() > MAX_REPORTED_QUANTITY_OBSERVATIONS)

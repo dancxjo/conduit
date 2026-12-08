@@ -127,6 +127,8 @@ impl Selection {
                         conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_BASE
                             | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                             | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
+                            | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
+                            | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE
                     )
             })
         {
@@ -283,7 +285,10 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 ) => {
                     conduit_std_host::ambient_home_observation::CheckedAmbientHomeSource::from_configuration(&checked)?;
                 }
-                Some(conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION) => {
+                Some(
+                    conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
+                    | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION,
+                ) => {
                     #[cfg(target_os = "linux")]
                     environment_recording_history::validate(&checked)?;
                     #[cfg(not(target_os = "linux"))]
@@ -293,7 +298,8 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 }
                 Some(
                     conduit_std_offers::QUANTITY_OBSERVATION_FACE_DRIVER
-                    | conduit_std_offers::REPORTED_GENERATION_FACE_DRIVER,
+                    | conduit_std_offers::REPORTED_GENERATION_FACE_DRIVER
+                    | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_DRIVER,
                 ) => {
                     // The checked IMAGE initializer validates exact named pools.
                 }
@@ -437,7 +443,11 @@ pub(super) fn configure_with_residence(
             installation.selected_host_configuration.as_ref(),
             next,
         )? {
-            println!("retained reviewed readonly residence workset for the next Boot");
+            if next.recording_producer.is_some() {
+                println!("retained reviewed Recorder rotation for the next Boot");
+            } else {
+                println!("retained reviewed readonly residence workset for the next Boot");
+            }
             return Ok(());
         }
         if next.residence_source.is_some() {
@@ -465,7 +475,9 @@ mod tests;
 mod environment_recording_history_tests;
 
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use environment_recording_history_tests::reopen_committed_recording;
+pub(crate) use environment_recording_history_tests::{
+    reopen_committed_recording, reopen_committed_recording_pair,
+};
 
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use environment_recording_history_tests::host_fixture as environment_recording_history_host_fixture;

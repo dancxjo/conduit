@@ -67,18 +67,21 @@ pub(super) fn full_json(contract: &ObservationContract) -> String {
     )
 }
 fn recording(contract: &ObservationContract, events: &[(u64, u64, D)]) -> String {
-    let (host, boot, plan, play) = (
-        "host/reported".into(),
-        "boot/reported".into(),
-        "plan/reported".into(),
-        "play/reported".into(),
-    );
+    recording_for(contract, parameters().producer, events)
+}
+
+pub(super) fn recording_for(
+    contract: &ObservationContract,
+    producer: [&str; 4],
+    events: &[(u64, u64, D)],
+) -> String {
+    let [host, boot, plan, play] = producer;
     let mut chunk = PreparedRecordingChunk::prepare(
         RecordingContext {
-            host: &host,
-            boot: &boot,
-            plan: &plan,
-            play: &play,
+            host: &host.into(),
+            boot: &boot.into(),
+            plan: &plan.into(),
+            play: &play.into(),
         },
         contract,
     )
@@ -348,4 +351,107 @@ fn frozen_worker_refuses_invalid_tick_capacity_cancellation_and_expired_deadline
         provider.read(&tick, &mut output, &live),
         Err(crate::WorkerFailure::Cancelled)
     ));
+}
+
+pub(super) fn publish_original(directory: &SnapshotDirectory, seed: u8, original: &str) -> Facts {
+    let write = Facts::new(seed, true, original.len());
+    PreparedFileSnapshot::prepare_selected(
+        directory,
+        write.selected(),
+        &write.reference,
+        &write.original,
+        &write.local,
+    )
+    .unwrap()
+    .publish(&write.authority, original.as_bytes())
+    .unwrap();
+    let mut read = Facts::new(seed, false, original.len());
+    read.binding.content.as_mut().unwrap().contract.retention = ResourceRetention::Boot;
+    read
+}
+#[test]
+fn paired_capture_binds_both_originals_and_freezes_the_full_contribution() {
+    let contract = ObservationContract::prepare().unwrap();
+    let root = Directory::new();
+    let directory = root.open();
+    let first = parameters();
+    let second = CheckedEnvironmentRecordingHistory {
+        producer: ["host/second", "boot/second", "plan/second", "play/second"],
+        channels: [
+            [
+                "source/t/second",
+                "Temperature",
+                "channel/t/second",
+                "Temperature",
+            ],
+            [
+                "source/h/second",
+                "Humidity",
+                "channel/h/second",
+                "Humidity",
+            ],
+        ],
+        ..parameters()
+    };
+    let first_json = full_json(&contract);
+    let second_json = recording_for(
+        &contract,
+        second.producer,
+        &[(1, 8000, D::Available), (4, 9000, D::CaptureTimeout)],
+    );
+    let a = publish_original(&directory, 1, &first_json);
+    let b = publish_original(&directory, 2, &second_json);
+    let unauthorized = Facts::new_on(2, false, second_json.len(), &b.host, &"boot/other".into());
+    assert!(prepare_pair_capture(
+        &contract,
+        [&first, &second],
+        [a.capture(&directory), unauthorized.capture(&directory)],
+    )
+    .is_err());
+    assert!(prepare_pair_capture(
+        &contract,
+        [&first, &second],
+        [a.capture(&directory), a.capture(&directory)],
+    )
+    .is_err());
+    assert!(prepare_pair_capture(
+        &contract,
+        [&first, &second],
+        [b.capture(&directory), a.capture(&directory)],
+    )
+    .is_err());
+    let mut frozen = prepare_pair_capture(
+        &contract,
+        [&first, &second],
+        [a.capture(&directory), b.capture(&directory)],
+    )
+    .unwrap();
+    assert!(pair_provider_preparation_bytes(&contract).unwrap() > frozen.prepared_heap_bytes());
+    drop(directory);
+    fs::remove_dir_all(&root.0).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let context = NativeReadContext::for_test(&cancelled, Instant::now() + Duration::from_secs(2));
+    let mut output = [0; 16 * 1024];
+    let tick = conduit_time::encode_tick(1);
+    let probe = crate::allocation_probe::begin();
+    let length = frozen.read(&tick, &mut output, &context).unwrap();
+    assert_eq!(probe.finish_bytes(), 0);
+    let face = crate::PreparedIndependentRecordingHistoryFace::prepare()
+        .unwrap()
+        .project(
+            conduit_face::FaceContributionBasis {
+                checked_plot_id: "plot/paired-history".into(),
+                plan_id: "plan/paired-history".into(),
+                active_play_id: "play/paired-history".into(),
+                required_interaction_context: None,
+            },
+            &output[..length],
+            "Recording history",
+        )
+        .unwrap();
+    assert_eq!(face.subjects.len(), (64 + 2) * 2 + 8);
+    let decoded = conduit_dht11_observation::reported_generation::pair::PreparedReportedRecordingPairInput::prepare().unwrap();
+    let [left, right] = decoded.decode(&output[..length], &contract).unwrap();
+    assert_eq!(left.original_json(), first_json);
+    assert_eq!(right.original_json(), second_json);
 }

@@ -19,13 +19,16 @@ fn config() -> StdHostConfig {
     }
 }
 fn original_json() -> String {
+    original_json_for([
+        "host/reported",
+        "boot/reported",
+        "plan/reported",
+        "play/reported",
+    ])
+}
+fn original_json_for([host, boot, plan, play]: [&str; 4]) -> String {
     let contract = ObservationContract::prepare().unwrap();
-    let (host, boot, plan, play) = (
-        "host/reported".into(),
-        "boot/reported".into(),
-        "plan/reported".into(),
-        "play/reported".into(),
-    );
+    let (host, boot, plan, play) = (host.into(), boot.into(), plan.into(), play.into());
     let mut chunk = PreparedRecordingChunk::prepare(
         RecordingContext {
             host: &host,
@@ -103,10 +106,13 @@ fn equipment_for(
  limits = {{static_memory_bytes: 16777216, heap_arena_bytes: 268435456, queue_items: 4096, buffered_bytes: 16777216, active_instances: 512, operation_slots: 256, timer_slots: 128, line_sessions: 64, evidence_items: 4096}}
 }}"#
     );
+    checked_image(&source)
+}
+fn checked_image(source: &str) -> (CheckedHostConfiguration, HostImage) {
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let checked = check_host_configuration(
-        parse_host_configuration_conduit(&source).unwrap(),
+        parse_host_configuration_conduit(source).unwrap(),
         &catalog,
         &packages,
     )
@@ -138,7 +144,8 @@ pub(crate) fn reopen_committed_recording(
     reference: &BoundedResourceRef,
     context: RecordingContext<'_>,
     current: StdHostConfig,
-) -> StdHost {
+) -> (StdHost, Vec<u8>) {
+    let captured = capture_original(directory, reference, &current);
     let original = records(directory);
     let producer = [
         context.host.as_str(),
@@ -175,7 +182,27 @@ pub(crate) fn reopen_committed_recording(
     );
     assert!(open(selection(&checked, &image)).is_err());
     assert_eq!(records(directory), original);
-    host
+    (host, captured)
+}
+
+fn capture_original(
+    directory: &Path,
+    reference: &BoundedResourceRef,
+    current: &StdHostConfig,
+) -> Vec<u8> {
+    let held = conduit_linux_snapshot_store::SnapshotDirectory::open_selected(directory).unwrap();
+    let read =
+        super::snapshot_read::ReadBinding::authorize(current, &held, reference.clone()).unwrap();
+    let capture = read.capture();
+    let mut file = PreparedFileSnapshot::prepare_selected(
+        capture.directory,
+        capture.selected,
+        capture.reference,
+        capture.original_grant,
+        capture.local_reference,
+    )
+    .unwrap();
+    file.read(capture.selected.authority).unwrap().to_vec()
 }
 
 fn initialize(selected: &Selection) -> Result<StdHost, String> {
@@ -326,6 +353,9 @@ impl WriteFacts {
         Self::for_host(bytes, config())
     }
     fn for_host(bytes: usize, config: StdHostConfig) -> Self {
+        Self::for_host_seed(bytes, config, 1)
+    }
+    fn for_host_seed(bytes: usize, config: StdHostConfig, seed: u8) -> Self {
         use conduit_core::*;
         let host = config.host_id;
         let boot = config.boot_id;
@@ -350,7 +380,7 @@ impl WriteFacts {
             capability_id: capability.clone(),
         };
         let reference = BoundedResourceRef {
-            identity: ResourceSemanticIdentity::from_digest([1; 32]),
+            identity: ResourceSemanticIdentity::from_digest([seed; 32]),
             content_profile: "text/json-utf8@1".into(),
             access_class: "resource/snapshot@1".into(),
             extent: ResourceExtent {
@@ -513,3 +543,7 @@ fn host_fixture_json(current: StdHostConfig, json: String) -> StdHost {
     drop(root);
     host
 }
+
+#[path = "environment_recording_history_tests/paired.rs"]
+mod paired;
+pub(crate) use paired::reopen_committed_recording_pair;

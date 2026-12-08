@@ -8,7 +8,10 @@ use conduit_data::{
 mod builder;
 mod model;
 pub(super) use builder::aggregate_fragments;
-pub use builder::{project_reported_quantity_channel, project_reported_quantity_channels};
+pub use builder::{
+    project_independent_reported_quantity_histories, project_reported_quantity_channel,
+    project_reported_quantity_channels,
+};
 pub use model::{
     reported_quantity_fragment_backing_bound, reported_quantity_projection_workspace_bytes,
     ReportedQuantityChannel, ReportedQuantityObservation, ReportedQuantityOutcome,
