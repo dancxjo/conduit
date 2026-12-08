@@ -52,6 +52,7 @@ fn native_ryan_renews_one_segment_per_reply_without_resetting_pcm() {
         timeout: Duration::from_secs(15),
         pending: None,
         next_reply: 0,
+        maximum_replies: 3,
         block: [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
     };
     let mut commit = ReplySpeechCommitter::prepare("pete/voice-proof".into()).unwrap();

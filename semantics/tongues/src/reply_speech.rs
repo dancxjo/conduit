@@ -7,6 +7,7 @@ use crate::{
 use conduit_ai::GeneratedReplyEvent;
 
 pub const SPEECH_COMMIT_REPLY_EVENTS_KIND: &str = "speech/commit-reply-events";
+pub const MAXIMUM_SPEECH_REPLIES_PER_PLAY: u32 = 32;
 pub const SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND: &str = "speech/synthesize-reply-events";
 
 pub fn speech_commit_reply_events_contract() -> conduit_core::Kind {
@@ -29,6 +30,21 @@ pub fn speech_synthesize_reply_events_contract() -> conduit_core::Kind {
     kind.kind_id = conduit_core::kind_id(SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND);
     kind.kind_contract_revision = "conduit.speech/synthesize-reply-events@1".into();
     kind.inputs[0].value_kind = conduit_core::kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    kind.startup_parameters
+        .push(conduit_core::FrontStartupParameter {
+            name: "maximum-replies".into(),
+            value_type: conduit_core::kind_id("value/count"),
+            has_default: true,
+        });
+    kind.configuration
+        .push(conduit_core::KindConfigurationField {
+            key: "maximum-replies".into(),
+            default_value: conduit_core::ConfigurationValue::U64(4),
+            rule: conduit_core::KindConfigurationRule::U64Range {
+                minimum: 1,
+                maximum: u64::from(MAXIMUM_SPEECH_REPLIES_PER_PLAY),
+            },
+        });
     kind.semantic_laws.push(reply_value_contract(
         conduit_core::FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
     ));

@@ -16,7 +16,11 @@ impl StdHost {
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
         if fragment.placements.iter().any(|placement| {
-            placement.implementation_id.as_str() == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            matches!(
+                placement.implementation_id.as_str(),
+                conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                    | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+            )
         }) {
             return Err("selected IMAGE does not fund the Ryan provider session".into());
         }

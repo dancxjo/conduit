@@ -37,6 +37,7 @@ pub struct PreparedRyanStream {
     timeout: Duration,
     pending: Option<PcmFrameHeader>,
     next_reply: u64,
+    maximum_replies: u64,
     block: [u8; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
 }
 
@@ -48,7 +49,10 @@ impl PreparedRyanStream {
         timeout: Duration,
     ) -> Result<Self, RyanStreamFailure> {
         if timeout.is_zero()
-            || placement.kind_contract_revision.as_str() != "conduit.speech/synthesize-stream@3"
+            || !matches!(
+                placement.kind_contract_revision.as_str(),
+                "conduit.speech/synthesize-stream@3" | "conduit.speech/synthesize-reply-events@1"
+            )
         {
             return Err(RyanStreamFailure::InvalidLimits);
         }
@@ -67,6 +71,7 @@ impl PreparedRyanStream {
             timeout,
             pending: None,
             next_reply: 0,
+            maximum_replies: u64::from(limits.maximum_replies),
             block: [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
         })
     }
@@ -133,6 +138,9 @@ impl PreparedRyanStream {
         }
         if self.pending.is_some() {
             return Err(RyanStreamFailure::InvalidInput);
+        }
+        if self.next_reply >= self.maximum_replies {
+            return Err(RyanStreamFailure::SegmentLimit);
         }
         match event {
             CommittedReplySpeech::Segment { reply, segment } if reply == self.next_reply => {
