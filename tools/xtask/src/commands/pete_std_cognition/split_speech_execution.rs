@@ -1,4 +1,4 @@
-//! Run the sealed speech return Cord without a network or installed Body.
+//! Run the sealed speech return Cord over a fixture loopback TCP connection.
 use super::super::spoken_execution_fixture::{recorded_pcm_frames, settle};
 use super::super::*;
 use conduit_core::Plan;
@@ -6,7 +6,10 @@ use conduit_kernel::{
     scheduler::{RemoteIngressOutcome, SchedulerStatus},
     RemoteEndpointId,
 };
-use conduit_std_host::remote_cord_sessions::activate_in_process;
+use conduit_wire::SessionMessage;
+
+#[path = "split_speech_wire.rs"]
+mod wire;
 use conduit_std_host::AdmittedRemoteFragment;
 use std::time::{Duration, Instant};
 
@@ -39,11 +42,11 @@ pub(super) fn run(
     assert_eq!(sink.sessions().len(), 1);
     let egress = source.sessions().iter().next().unwrap().endpoint;
     let ingress = sink.sessions().iter().next().unwrap().endpoint;
-    activate_in_process(
-        source.sessions_mut().get_mut(egress).unwrap(),
-        sink.sessions_mut().get_mut(ingress).unwrap(),
-    )
-    .unwrap();
+    let mut wire = wire::FixtureLink::connect_loopback();
+    wire.forward(&mut source, egress, &mut sink, ingress, None);
+    wire.reverse(&mut sink, ingress, &mut source, egress, None);
+    wire.forward(&mut source, egress, &mut sink, ingress, Some(SessionMessage::Ready));
+    wire.reverse(&mut sink, ingress, &mut source, egress, Some(SessionMessage::Ready));
 
     let track = ConnectionTrack::Payload;
     let context = context(authoring).unwrap();
@@ -56,10 +59,10 @@ pub(super) fn run(
     );
     let mut episodes = Vec::with_capacity(2);
     let mut returned = 0;
-    let mut pump = |source: &mut AdmittedRemoteFragment, sink: &mut AdmittedRemoteFragment| {
+    let mut pump = |wire: &mut wire::FixtureLink, source: &mut AdmittedRemoteFragment, sink: &mut AdmittedRemoteFragment| {
         compute.poll_fixture_committed_clip_call(source).unwrap();
         let status = settle(compute, source, &mut episodes);
-        if return_audio(source, sink, egress, ingress, returned) {
+        if return_audio(wire, source, sink, egress, ingress, returned) {
             returned += 1;
         }
         (status, step_speaker(sink), episodes.len(), returned)
@@ -69,7 +72,7 @@ pub(super) fn run(
         let sequence = index as u64;
         loop {
             assert!(Instant::now() < deadline, "split PCM input timed out");
-            let (status, _, _, _) = pump(&mut source, &mut sink);
+            let (status, _, _, _) = pump(&mut wire, &mut source, &mut sink);
             assert_ne!(status, SchedulerStatus::Drained);
             match source
                 .admit_external_fore("pcm", track, sequence, &frame)
@@ -85,7 +88,7 @@ pub(super) fn run(
     }
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
-        let (_, _, count, sent) = pump(&mut source, &mut sink);
+        let (_, _, count, sent) = pump(&mut wire, &mut source, &mut sink);
         if count == 2
             && sent > 0
             && sink
@@ -107,8 +110,10 @@ pub(super) fn run(
     let mut closed = false;
     loop {
         assert!(Instant::now() < deadline, "split speech Play did not drain");
-        let (source_status, sink_status, _, _) = pump(&mut source, &mut sink);
+        let (source_status, sink_status, _, sequence) = pump(&mut wire, &mut source, &mut sink);
         if !closed && source.egress_terminal(egress).unwrap() {
+            let terminal = SessionMessage::InputClosed { final_sequence: sequence };
+            assert_eq!(wire.forward(&mut source, egress, &mut sink, ingress, Some(terminal)), terminal);
             sink.close_ingress(ingress).unwrap();
             closed = true;
         }
@@ -126,7 +131,7 @@ pub(super) fn run(
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
     println!(
-        "Split Plan {} source Play {} speaker Play {} delivered {returned} PCM blocks and {} playback frames",
+        "Split Plan {} source Play {} speaker Play {} delivered {returned} PCM blocks over loopback TCP and {} playback frames",
         plan.plan_id.as_str(),
         source.identity().active_play_id.as_str(),
         sink.identity().active_play_id.as_str(),
@@ -153,6 +158,7 @@ fn step_speaker(play: &mut AdmittedRemoteFragment) -> SchedulerStatus {
 }
 
 fn return_audio(
+    wire: &mut wire::FixtureLink,
     source: &mut AdmittedRemoteFragment,
     sink: &mut AdmittedRemoteFragment,
     egress: RemoteEndpointId,
@@ -164,16 +170,27 @@ fn return_audio(
     };
     assert_eq!(value.sequence, expected_sequence);
     assert!(value.bytes.len() <= conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize);
-    match sink
-        .admit_ingress(ingress, value.sequence, &value.bytes)
-        .unwrap()
-    {
+    let offered = SessionMessage::Offered { sequence: value.sequence, payload: &value.bytes };
+    let SessionMessage::Offered { sequence, payload } =
+        wire.forward(source, egress, sink, ingress, Some(offered))
+    else {
+        panic!("expected encoded PCM offer");
+    };
+    match sink.admit_ingress(ingress, sequence, payload).unwrap() {
         RemoteIngressOutcome::Accepted { sequence } if sequence == value.sequence => {
+            let accepted = SessionMessage::Accepted { sequence };
+            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(accepted)), accepted);
             source.accept_egress(&value).unwrap();
+            let delivered = SessionMessage::Delivered { sequence };
+            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(delivered)), delivered);
             source.deliver_egress(&value).unwrap();
             true
         }
-        RemoteIngressOutcome::Full { sequence } if sequence == value.sequence => false,
+        RemoteIngressOutcome::Full { sequence } if sequence == value.sequence => {
+            let pressure = SessionMessage::Pressure { sequence };
+            assert_eq!(wire.reverse(sink, ingress, source, egress, Some(pressure)), pressure);
+            false
+        }
         other => panic!("unexpected PCM return admission {other:?}"),
     }
 }
