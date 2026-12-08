@@ -2,7 +2,7 @@
 use super::{InstalledRemoteFragment, MAX_CORDS};
 use crate::ExternalForeDelivery;
 use conduit_core::{ConnectionTrack, PortDirection, PortTemporal};
-use conduit_kernel::{scheduler::RemoteIngressOutcome, CordId, RemoteEndpointId};
+use conduit_kernel::{scheduler::RemoteIngressOutcome, CordEndpoint, CordId, RemoteEndpointId};
 
 impl InstalledRemoteFragment {
     pub fn admit_external_fore(
@@ -82,6 +82,18 @@ impl InstalledRemoteFragment {
                 binding.value_kind.clone(),
             )
         };
+        let is_standing_capture = kind.as_str() == conduit_audio::AUDIO_PCM_INFO_ID
+            && matches!(
+                super::exact_cord(&self.lowered, cord)?.source,
+                CordEndpoint::Local { node, .. } if self.lowered.host_calls.iter().any(|call| {
+                    call.node == node && call.contract_id.as_str() == conduit_std_offers::MICROPHONE_PCM_OPERATION
+                })
+            );
+        if is_standing_capture {
+            self.scheduler
+                .retire_settled_local_egress(endpoint, cord)
+                .map_err(|error| format!("retire delivered local PCM: {error:?}"))?;
+        }
         let Some(offer) = self
             .scheduler
             .remote_egress_offer(endpoint, cord)

@@ -1296,4 +1296,4 @@ impl SignQuery for HostedSignLog {
 mod tests;
 
 #[cfg(feature = "alloc")]
-mod ingress_sign_storage;
+mod local_fore_sign_storage;

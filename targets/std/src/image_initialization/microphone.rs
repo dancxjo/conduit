@@ -342,7 +342,7 @@ fi
             Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
             ResidentPlot,
         };
-        use conduit_kernel::scheduler::RemoteIngressOutcome;
+        use conduit_kernel::{scheduler::RemoteIngressOutcome, SignQuery};
         use conduit_planner::{
             default_expanded_placements, plan_expanded_authoring_with_options,
             ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
@@ -447,10 +447,11 @@ fi
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence: 0 }
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let mut frames = 0;
         let mut blocks = 0;
-        while blocks < 2 {
+        let initial_capacity = admitted.runtime().kernel_signs().allocation_capacity();
+        while blocks < 512 {
             admitted.step().unwrap();
             if let Some(request) = admitted.next_host_request() {
                 assert!(host
@@ -473,6 +474,16 @@ fi
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
+        let signs = admitted.runtime().kernel_signs();
+        assert_eq!(signs.allocation_capacity(), initial_capacity);
+        let gap = signs
+            .retention_gap()
+            .expect("long PCM Play reports retired evidence");
+        assert!(gap.entries >= 3 * (blocks - 2));
+        println!(
+            "settled PCM evidence retired with gap of {} Signs",
+            gap.entries
+        );
         host.release_remote_fragment(admitted).unwrap();
         assert_eq!(memory.load(Ordering::Acquire), baseline);
         assert!(host.kernel_resources.is_idle());

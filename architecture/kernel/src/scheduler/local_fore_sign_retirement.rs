@@ -44,12 +44,34 @@ where
         {
             return Ok(0);
         }
-        crate::ingress_sign_storage::retire_ingress(
+        crate::local_fore_sign_storage::retire_ingress(
             &mut self.signs,
             endpoint,
             cord,
             state.next_remote_sequence,
         )
         .map_err(SchedulerError::Sign)
+    }
+    /// Retain the latest delivered local Fore value and retire older settled
+    /// lifecycles. The Host checks that the exact Fore has no selected Line.
+    pub fn retire_settled_local_egress(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+    ) -> Result<u16, SchedulerError> {
+        let index = usize::from(cord.0);
+        let spec = self
+            .cord_specs
+            .get(index)
+            .filter(|_| index < self.active_cords)
+            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
+        if spec.sink != CordEndpoint::Remote(endpoint)
+            || !matches!(spec.source, CordEndpoint::Local { .. })
+        {
+            return Err(SchedulerError::InvalidRemoteCordAccess);
+        }
+        let keep_latest = self.cords[index].next_remote_sequence.saturating_sub(1);
+        crate::local_fore_sign_storage::retire_egress(&mut self.signs, endpoint, cord, keep_latest)
+            .map_err(SchedulerError::Sign)
     }
 }

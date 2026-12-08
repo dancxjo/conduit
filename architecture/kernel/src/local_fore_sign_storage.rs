@@ -8,6 +8,55 @@ pub(crate) fn retire_ingress(
     cord: CordId,
     settled_before: u64,
 ) -> Result<u16, SignError> {
+    retire_lifecycle(
+        log,
+        endpoint,
+        cord,
+        RemoteCordDirection::Ingress,
+        settled_before,
+    )
+}
+
+pub(crate) fn retire_egress(
+    log: &mut HostedSignLog,
+    endpoint: RemoteEndpointId,
+    cord: CordId,
+    settled_before: u64,
+) -> Result<u16, SignError> {
+    retire_lifecycle(
+        log,
+        endpoint,
+        cord,
+        RemoteCordDirection::Egress,
+        settled_before,
+    )
+}
+
+fn retire_lifecycle(
+    log: &mut HostedSignLog,
+    endpoint: RemoteEndpointId,
+    cord: CordId,
+    direction: RemoteCordDirection,
+    settled_before: u64,
+) -> Result<u16, SignError> {
+    let eligible_lifecycle = |event: KernelEvent, identity: RemoteLifecycleIdentity| {
+        identity.direction == direction
+            && identity.endpoint == endpoint
+            && identity.cord == cord
+            && identity.sequence < settled_before
+            && matches!(
+                (direction, event.kind),
+                (
+                    RemoteCordDirection::Ingress,
+                    KernelEventKind::RemoteInputAdmitted
+                ) | (
+                    RemoteCordDirection::Egress,
+                    KernelEventKind::RemoteValueOffered
+                        | KernelEventKind::RemoteValueAccepted
+                        | KernelEventKind::RemoteValueDelivered
+                )
+            )
+    };
     let mut gap = log.retention_gap;
     let mut remote_cursor = 0;
     let mut count = 0;
@@ -19,11 +68,7 @@ pub(crate) fn retire_ingress(
             return false;
         }
         remote_cursor += 1;
-        event.kind == KernelEventKind::RemoteInputAdmitted
-            && entry.identity.direction == RemoteCordDirection::Ingress
-            && entry.identity.endpoint == endpoint
-            && entry.identity.cord == cord
-            && entry.identity.sequence < settled_before
+        eligible_lifecycle(event, entry.identity)
     };
     for event in log.events() {
         if eligible(event) {
@@ -47,13 +92,7 @@ pub(crate) fn retire_ingress(
             .copied()
             .flatten()
             .filter(|remote| remote.event_sequence == event.sequence);
-        let retired = remote.is_some_and(|remote| {
-            event.kind == KernelEventKind::RemoteInputAdmitted
-                && remote.identity.direction == RemoteCordDirection::Ingress
-                && remote.identity.endpoint == endpoint
-                && remote.identity.cord == cord
-                && remote.identity.sequence < settled_before
-        });
+        let retired = remote.is_some_and(|remote| eligible_lifecycle(event, remote.identity));
         if let Some(remote) = remote {
             read_remote += 1;
             if !retired {
@@ -148,5 +187,66 @@ fn settled_ingress_reuses_storage_and_preserves_pending_and_terminal_evidence() 
             entries: 100
         })
     );
+    assert_eq!(log.allocation_capacity(), capacity);
+}
+
+#[cfg(test)]
+#[test]
+fn settled_local_egress_preserves_latest_pending_foreign_and_terminal_signs() {
+    let mut log = HostedSignLog::new_with_remote_storage(
+        12,
+        12 * size_of::<KernelEvent>() as u32,
+        12,
+        remote_sign_storage_bytes(12).unwrap(),
+    )
+    .unwrap();
+    let identity = RemoteLifecycleIdentity {
+        endpoint: RemoteEndpointId(1),
+        cord: CordId(1),
+        direction: RemoteCordDirection::Egress,
+        sequence: 0,
+    };
+    let mut record = |kind, identity| {
+        log.record_remote(NodeId(0), PortId(0), kind, identity)
+            .unwrap()
+    };
+    for kind in [
+        KernelEventKind::RemoteValueOffered,
+        KernelEventKind::RemoteValueAccepted,
+        KernelEventKind::RemoteValueDelivered,
+    ] {
+        record(kind, identity);
+    }
+    let latest = record(
+        KernelEventKind::RemoteValueDelivered,
+        RemoteLifecycleIdentity {
+            sequence: 1,
+            ..identity
+        },
+    );
+    let pending = record(
+        KernelEventKind::RemoteValueOffered,
+        RemoteLifecycleIdentity {
+            sequence: 2,
+            ..identity
+        },
+    );
+    let foreign = record(
+        KernelEventKind::RemoteValueDelivered,
+        RemoteLifecycleIdentity {
+            cord: CordId(2),
+            ..identity
+        },
+    );
+    let terminal = record(KernelEventKind::RemoteOutputClosed, identity);
+    let capacity = log.allocation_capacity();
+    assert_eq!(
+        retire_egress(&mut log, identity.endpoint, identity.cord, 1).unwrap(),
+        3
+    );
+    assert_eq!(log.retention_gap().unwrap().entries, 3);
+    for event in [latest, pending, foreign, terminal] {
+        assert!(log.remote_identity(event.sequence).is_some());
+    }
     assert_eq!(log.allocation_capacity(), capacity);
 }
