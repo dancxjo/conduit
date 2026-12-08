@@ -1,4 +1,4 @@
-//! Requested heap for the closed default/flat/no-argument Scene family.
+//! Requested heap for the admitted flat and Picture Frame Structure readers.
 //! Face ownership, Mask Plan/Show ownership, serializers, lowering, fixed kernel
 //! and raster stores are separate. This is not allocator metadata or RSS.
 use super::*;
@@ -6,6 +6,10 @@ use conduit_face::{
     FaceCompositionKind, FaceCompositionRelation, FacePropertyValue, FaceRole, FaceUtteranceClause,
 };
 use core::mem::size_of;
+#[path = "memory/contracts.rs"]
+mod contracts;
+#[path = "memory/graph.rs"]
+mod graph;
 #[path = "memory/provenance.rs"]
 mod provenance;
 #[path = "memory/text.rs"]
@@ -67,7 +71,7 @@ impl NativeFaceScene {
         localized_weather: bool,
     ) -> Result<NativeSceneMemory> {
         let mut scene =
-            Self::flat_preparation_memory(face, width, height, localized_weather, true)?;
+            Self::reader_preparation_memory(face, width, height, localized_weather, true)?;
         // Date, time and weather Strings plus the immutable image key. Overlay
         // text uses the graphics text ceiling, including the weather fallback.
         let overlay = sum([
@@ -75,10 +79,12 @@ impl NativeFaceScene {
             2 * conduit_face::MAX_FACE_ID_BYTES,
         ])?;
         scene.retained_bytes = add(scene.retained_bytes, overlay)?;
-        // The second pass rebuilds the document while the original rows live.
-        // The built-in Look uses a bounded typed decoder and fixed token table.
+        // The selected reader prepares its document directly. Picture Frame
+        // compositions can partition controls into a second primary layout
+        // and extend existing rows, so keep the extra allowance for that case.
+        let layouts = if face.composition.is_empty() { 1 } else { 2 };
         scene.preparation_peak_bytes = sum([
-            mul(scene.preparation_peak_bytes, 2)?,
+            mul(scene.preparation_peak_bytes, layouts)?,
             mul(conduit_face::MAX_LOOK_BYTES, 8)?,
             overlay,
         ])?;
@@ -95,10 +101,10 @@ impl NativeFaceScene {
         width: u16,
         height: u16,
     ) -> Result<NativeSceneMemory> {
-        Self::flat_preparation_memory(face, width, height, false, false)
+        Self::reader_preparation_memory(face, width, height, false, false)
     }
 
-    fn flat_preparation_memory(
+    fn reader_preparation_memory(
         face: &Face,
         width: u16,
         height: u16,
@@ -122,12 +128,13 @@ impl NativeFaceScene {
         {
             return Err(NativeSceneMemoryRefusal::Unsupported);
         }
-        if !cfg!(target_has_atomic="ptr")
-            || face.actions.iter().any(|a| !a.arguments.is_empty())
-            || face.subjects.iter().any(|s| matches!(s.role,FaceRole::Gear|FaceRole::Port|FaceRole::Cord)
-                || matches!(&s.role, FaceRole::Semantic(k) if k.as_str()==conduit_face::QUANTITY_SERIES_ROLE))
+        let structure = picture_frame && graph::has_subjects(face);
+        if !cfg!(target_has_atomic = "ptr")
+            || (!structure && graph::has_subjects(face))
+            || face.subjects.iter().any(|s|
+                matches!(&s.role, FaceRole::Semantic(k) if k.as_str()==conduit_face::QUANTITY_SERIES_ROLE))
             || face.properties.iter().any(|p| match &p.value {
-                FacePropertyValue::ValueContract(_) => true,
+                FacePropertyValue::ValueContract(_) => !structure,
                 FacePropertyValue::TypedValue{contract,..} => !contract.constraints.is_empty()
                     || matches!(conduit_core::primitive_info_kind(contract.value_kind.as_str()),
                         Some(conduit_core::PrimitiveInfoKind::MathematicalValue|conduit_core::PrimitiveInfoKind::MathematicalAngle)),
@@ -135,10 +142,15 @@ impl NativeFaceScene {
             }) {
             return Err(NativeSceneMemoryRefusal::Unsupported);
         }
-        let counts = text::census(face, localized_weather)?;
+        let counts = text::census(face, localized_weather, structure)?;
+        let graph = graph::census(face)?;
+        let detail_bytes = add(counts.detail_bytes, graph.detail_bytes)?;
+        if detail_bytes > layout::MAX_DOCUMENT_BYTES {
+            return Err(NativeSceneMemoryRefusal::Unsupported);
+        }
         let primary_rows = counts.primary_bytes.min(layout::MAX_ROWS);
-        let detail_rows = counts.detail_bytes.min(layout::MAX_ROWS);
-        let row_text = add(counts.primary_bytes, counts.detail_bytes)?;
+        let detail_rows = detail_bytes.min(layout::MAX_ROWS);
+        let row_text = add(counts.primary_bytes, detail_bytes)?;
         let rows = sum([
             vector_retained::<layout::Row>(primary_rows)?,
             vector_retained::<layout::Row>(detail_rows)?,
@@ -151,8 +163,8 @@ impl NativeFaceScene {
             string_capacity(2 * 20 + " / ".len(), 1)?,
             string_capacity(conduit_face::MAX_GRAPHICS_TEXT_BYTES, 1)?,
         ])?;
-        let frame_scratch_bytes = mul(one_frame, 2)?;
-        // No-arg input has no draft Vec payload. A submitted interaction owns
+        let frame_scratch_bytes = mul(add(one_frame, graph.frame)?, 2)?;
+        // A submitted interaction owns
         // five identity strings, one named next-focus identity, its box and one
         // fixed8192-byte encoded occurrence. Notice storage is at most96 bytes.
         let input = sum([
@@ -160,8 +172,9 @@ impl NativeFaceScene {
             size_of::<FaceInteraction>(),
             6 * conduit_face::MAX_FACE_ID_BYTES,
             conduit_face::MAX_FACE_INTERACTION_BYTES,
+            counts.input,
         ])?;
-        let retained_bytes = sum([rows, input, frame_scratch_bytes])?;
+        let retained_bytes = sum([rows, input, frame_scratch_bytes, graph.retained])?;
         // The utterance planner's stable sorting and subject ordering tables,
         // its three context partitions, and final clause extension are separate
         // owners. Charge all phase backings, even where their lifetimes do not overlap.
@@ -183,6 +196,7 @@ impl NativeFaceScene {
             sum([
                 face.subjects.len(),
                 face.actions.len(),
+                mul(counts.arguments, 2)?,
                 face.composition.len(),
             ])?,
             conduit_face::MAX_FACE_ID_BYTES,
@@ -195,9 +209,9 @@ impl NativeFaceScene {
         ])?;
         let documents = sum([
             vector_peak::<document::Item>(counts.primary_items)?,
-            mul(clauses, size_of::<document::Item>())?,
+            vector_peak::<document::Item>(add(clauses, graph.detail_items)?)?,
             string_capacity(counts.primary_bytes, counts.primary_items)?,
-            counts.detail_bytes,
+            string_capacity(detail_bytes, add(clauses, graph.detail_items)?)?,
         ])?;
         let row_growth = mul(primary_rows.max(detail_rows), size_of::<layout::Row>())?;
         let preparation_peak_bytes = sum([
@@ -208,6 +222,7 @@ impl NativeFaceScene {
             row_growth,
             provenance::workspace()?,
             counts.format_scratch,
+            graph.preparation,
         ])?;
         Ok(NativeSceneMemory {
             retained_bytes,

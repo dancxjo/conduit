@@ -8,6 +8,8 @@ pub(super) struct Census {
     pub primary_items: usize,
     pub primary_bytes: usize,
     pub format_scratch: usize,
+    pub arguments: usize,
+    pub input: usize,
 }
 fn name(face: &Face, id: &str) -> Result<usize> {
     face.subjects
@@ -16,7 +18,13 @@ fn name(face: &Face, id: &str) -> Result<usize> {
         .map(|s| s.name.len())
         .ok_or(NativeSceneMemoryRefusal::Unsupported)
 }
-pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
+pub(super) fn census(face: &Face, localized_weather: bool, structure: bool) -> Result<Census> {
+    let arguments = face.actions.iter().try_fold(0, |count, action| {
+        if action.arguments.len() > usize::from(structure) {
+            return Err(NativeSceneMemoryRefusal::Unsupported);
+        }
+        add(count, action.arguments.len())
+    })?;
     let clauses = sum([
         face.subjects.len(),
         face.relationships.len(),
@@ -24,6 +32,7 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
         face.properties.len(),
         face.text.len(),
         face.actions.len(),
+        arguments,
         face.disclosures.len(),
         face.temporal_references.len(),
         face.temporal_facts.len(),
@@ -35,6 +44,8 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
     let mut primary = 0;
     let mut largest_value = 0;
     let mut largest_role = 0;
+    let mut contract_scratch = 0;
+    let mut input = 0;
     for s in &face.subjects {
         let role = match &s.role {
             FaceRole::Semantic(k) => add("Role ".len(), k.as_str().len())?,
@@ -101,8 +112,15 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
                 primary = add(primary, sum([p.name.len(), value, ": ".len()])?)?;
                 value
             }
-            FacePropertyValue::ValueContract(_) => {
-                return Err(NativeSceneMemoryRefusal::Unsupported);
+            FacePropertyValue::ValueContract(contract) => {
+                let wording = contracts::wording(contract)?;
+                contract_scratch = contract_scratch.max(wording.scratch);
+                sum([
+                    wording.bytes,
+                    contract.value_kind.as_str().len(),
+                    10,
+                    "a value contract of kind  permitting at most  bytes: ".len(),
+                ])?
             }
         };
         largest_value = largest_value.max(value);
@@ -155,6 +173,28 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
                 " · View only on this host · Unavailable:  ()".len(),
             ])?,
         )?;
+        if let [argument] = a.arguments.as_slice() {
+            let wording = contracts::wording(&argument.contract)?;
+            input = input.max(contracts::argument_input(argument)?);
+            contract_scratch = contract_scratch.max(wording.scratch);
+            detail = add(
+                detail,
+                sum([
+                    a.name.len(),
+                    argument.value_name.len(),
+                    argument.contract.value_kind.as_str().len(),
+                    wording.bytes,
+                    10,
+                    "For action , the argument  has kind  and permits at most  bytes: .".len(),
+                ])?,
+            )?;
+            // The editor hint can join the same finite set, or display
+            // a shorter input prompt. Its field preview is frame workspace.
+            primary = add(
+                primary,
+                sum([argument.value_name.len(), wording.bytes, 64])?,
+            )?;
+        }
     }
     for reference in &face.temporal_references {
         detail=add(detail,sum([reference.identity.len(),reference.instant.clock_basis.as_str().len(),
@@ -208,6 +248,7 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
         face.text.len(),
         mul(typed, 2)?,
         face.actions.len(),
+        arguments,
     ])?;
     // At Info subjects the typed value and its label are two separate items.
     // Their sum is no larger than the combined label/value bound above.
@@ -215,6 +256,7 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
         return Err(NativeSceneMemoryRefusal::Unsupported);
     }
     let format_scratch = sum([
+        contract_scratch,
         string_capacity(largest_role, 1)?,
         string_capacity(largest_value, 1)?,
         // Quantity's digits, optional zero run, expanded decimal and Unit string.
@@ -234,5 +276,7 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
         primary_items,
         primary_bytes: primary,
         format_scratch,
+        arguments,
+        input,
     })
 }
