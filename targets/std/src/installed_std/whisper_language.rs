@@ -1,8 +1,9 @@
 //! Language requests retained per exact prepared recognition gear, before play.
-use conduit_core::PlanFragment;
+use conduit_core::{PlanFragment, PlannedGear};
+use conduit_kernel::NodeId;
 use conduit_language::LanguageRequest;
 
-pub(super) struct WhisperLanguages(Vec<Option<PreparedWhisperLanguage>>);
+pub(super) struct WhisperLanguages(Vec<(NodeId, PreparedWhisperLanguage)>);
 
 pub(super) struct PreparedWhisperLanguage {
     request: LanguageRequest,
@@ -10,6 +11,14 @@ pub(super) struct PreparedWhisperLanguage {
 }
 
 impl WhisperLanguages {
+    /// Backing for the retained table slots, separate from decoding requests.
+    pub(super) fn table_backing_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+        recognition_placements(fragment)
+            .count()
+            .checked_mul(core::mem::size_of::<(NodeId, PreparedWhisperLanguage)>())
+            .ok_or_else(|| "recognition Language table backing overflow".into())
+    }
+
     pub(super) fn prepare(
         fragment: &PlanFragment,
         identity: &conduit_plan_lowering::lowering::KernelIdentityMap,
@@ -21,49 +30,47 @@ impl WhisperLanguages {
                 "recognition Language preparation exceeds the admitted node profile".into(),
             );
         }
-        let mut recognition = fragment
-            .placements
-            .iter()
-            .filter(|placement| {
-                matches!(
-                    placement.kind_id.as_str(),
-                    conduit_tongues::SPEECH_RECOGNIZE_KIND
-                        | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
-                        | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
-                        | conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
-                )
-            })
-            .peekable();
-        if recognition.peek().is_none() {
-            return Ok(Self(Vec::new()));
-        }
-        let mut prepared = (0..identity.placements.len())
-            .map(|_| None)
-            .collect::<Vec<_>>();
+        let recognition = recognition_placements(fragment);
+        let mut prepared = Vec::with_capacity(recognition.clone().count());
         for placement in recognition {
             let node = identity
                 .node_for_placement(&placement.placement_id)
                 .ok_or("recognition placement has no exact lowered node")?;
-            let slot = prepared
-                .get_mut(usize::from(node.0))
-                .ok_or("recognition node exceeds the prepared Language table")?;
-            if slot.is_some() {
+            if usize::from(node.0) >= identity.placements.len() {
+                return Err("recognition node exceeds the prepared Language table".into());
+            }
+            if prepared.iter().any(|(existing, _)| *existing == node) {
                 return Err("recognition Language node is duplicated".into());
             }
-            *slot = Some(PreparedWhisperLanguage::prepare(placement)?);
+            prepared.push((node, PreparedWhisperLanguage::prepare(placement)?));
         }
+        prepared.sort_unstable_by_key(|(node, _)| node.0);
         Ok(Self(prepared))
     }
 
-    pub(super) fn get(
-        &self,
-        node: conduit_kernel::NodeId,
-    ) -> Result<&PreparedWhisperLanguage, String> {
-        self.0
-            .get(usize::from(node.0))
-            .and_then(Option::as_ref)
-            .ok_or_else(|| "recognition request has no exact prepared Language".into())
+    #[cfg(test)]
+    pub(super) fn entry_capacity(&self) -> usize {
+        self.0.capacity()
     }
+
+    pub(super) fn get(&self, node: NodeId) -> Result<&PreparedWhisperLanguage, String> {
+        self.0
+            .binary_search_by_key(&node.0, |(existing, _)| existing.0)
+            .map(|index| &self.0[index].1)
+            .map_err(|_| "recognition request has no exact prepared Language".into())
+    }
+}
+
+fn recognition_placements(fragment: &PlanFragment) -> impl Iterator<Item = &PlannedGear> + Clone {
+    fragment.placements.iter().filter(|placement| {
+        matches!(
+            placement.kind_id.as_str(),
+            conduit_tongues::SPEECH_RECOGNIZE_KIND
+                | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+                | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
+                | conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
+        )
+    })
 }
 
 impl PreparedWhisperLanguage {

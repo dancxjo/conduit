@@ -24,6 +24,44 @@ impl InstalledRemoteFragment {
         );
     }
 
+    #[cfg(test)]
+    pub(crate) fn prove_sparse_whisper_language_storage(fragment: &PlanFragment) {
+        use super::super::whisper_language::WhisperLanguages;
+        use conduit_kernel::NodeId;
+
+        // Isolate only the table preparation, using the authored recognizer
+        // and a lowered identity with unrelated placements around it.
+        let mut mixed = fragment.clone();
+        let mut identity = lower_plan_fragment(fragment).unwrap().identity;
+        identity.placements[0].0 = NodeId(3);
+        for index in [0, 1, 2] {
+            let mut unrelated = fragment.placements[0].clone();
+            unrelated.kind_id = conduit_core::kind_id("fixture/unrelated");
+            unrelated.placement_id = format!("fixture/unrelated/{index}").into();
+            identity
+                .placements
+                .push((NodeId(index), unrelated.placement_id.clone()));
+            mixed.placements.push(unrelated);
+        }
+        let languages = WhisperLanguages::prepare(&mixed, &identity).unwrap();
+        assert_eq!(languages.entry_capacity(), 1);
+        assert_eq!(
+            WhisperLanguages::table_backing_bytes(&mixed).unwrap(),
+            WhisperLanguages::table_backing_bytes(fragment).unwrap(),
+        );
+        assert!(languages.get(NodeId(3)).is_ok());
+        assert!(languages.get(NodeId(0)).is_err());
+
+        let mut duplicate = mixed;
+        duplicate.placements[1] = fragment.placements[0].clone();
+        assert_eq!(
+            WhisperLanguages::prepare(&duplicate, &identity)
+                .err()
+                .as_deref(),
+            Some("recognition Language node is duplicated"),
+        );
+    }
+
     /// Covers the ordinary drivers, scheduler, session bindings and retained
     /// metadata for the measured Tick profiles. Protected channel and transport
     /// ownership and pre-existing lowering have separate backing.
@@ -48,6 +86,7 @@ impl InstalledRemoteFragment {
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
         add(Self::pcm_conversion_preparation_bytes(fragment, lowered)?)?;
+        add(super::super::whisper_language::WhisperLanguages::table_backing_bytes(fragment)?)?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         // The measured profiles do not prepare provider placement copies,
         // optional output adapters, or a durable Text-generation store.
