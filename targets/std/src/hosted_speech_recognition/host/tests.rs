@@ -153,7 +153,7 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
     let executable = path("PETE_REAL_WHISPER_EXECUTABLE");
     let model = path("PETE_REAL_WHISPER_MODEL");
     let clips = path("PETE_REAL_WHISPER_CLIPS");
-    committed_clip_play(
+    let turns = committed_clip_play(
         discover(&executable, &model)
             .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(20)))
             .unwrap(),
@@ -170,12 +170,19 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
             ),
         ],
     );
+    if let Some(output) = std::env::var_os("PETE_REAL_WHISPER_TURN_OUTPUT") {
+        let output = std::path::PathBuf::from(output);
+        fs::create_dir(&output).unwrap();
+        for (index, bytes) in turns.into_iter().enumerate() {
+            fs::write(output.join(format!("turn-{index}.bin")), bytes).unwrap();
+        }
+    }
 }
 
 fn committed_clip_play(
     adapter: crate::hosted_speech_recognition::WhisperSpeechAdapter,
     inputs: [(u64, Vec<u8>, &str); 2],
-) {
+) -> Vec<Vec<u8>> {
     use conduit_audio::{
         encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     };
@@ -262,6 +269,7 @@ fn committed_clip_play(
     );
     let mut play = owner.prepare_remote_fragment(fragment).unwrap();
     let mut previous = None;
+    let mut committed = Vec::with_capacity(inputs.len());
     let track = ConnectionTrack::Payload;
     for (sequence, (first_frame, pcm, expected)) in inputs.into_iter().enumerate() {
         assert!(!pcm.is_empty() && pcm.len().is_multiple_of(2));
@@ -305,7 +313,9 @@ fn committed_clip_play(
             play.poll_whisper_window(owner.speech_recognition.as_mut())
                 .unwrap();
             if let Some(value) = play.take_external_fore("turns", track).unwrap() {
-                break conduit_tongues::CommittedClipTurn::decode(&value.bytes).unwrap();
+                let turn = conduit_tongues::CommittedClipTurn::decode(&value.bytes).unwrap();
+                committed.push(value.bytes.to_vec());
+                break turn;
             }
             std::thread::sleep(Duration::from_millis(1));
         };
@@ -339,4 +349,5 @@ fn committed_clip_play(
         play.identity().active_play_id.as_str()
     );
     owner.release_remote_fragment(play).unwrap();
+    committed
 }
