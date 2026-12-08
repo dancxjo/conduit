@@ -9,7 +9,7 @@ plot pete-conversation {
     speech-text: speech/addressed-clip-to-text("Pete")
     context: body/conversation-context
     prompt: body/chat-prompt
-    model: llm/generate-flow(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 768, maximum-work-units = 4096, maximum-history-items = 0, provider-loss-as-result = 1)
+    model: llm/generate-flow(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 4096, maximum-work-units = 4096, maximum-history-items = 0, provider-loss-as-result = 1)
     "capture" >> capture.request
     capture.pcm >> endpoint.frames
     endpoint.clip >> recognize.clip

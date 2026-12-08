@@ -318,7 +318,21 @@ fn check_turn_with_image(
     let mut audible = false;
     let mut dispatched = BTreeMap::new();
     loop {
-        play.step().unwrap();
+        if let Err(error) = play.step() {
+            let calls: Vec<_> = play
+                .kernel_signs()
+                .events()
+                .filter(|event| {
+                    use conduit_kernel::KernelEventKind::*;
+                    event.node.0 != 0
+                        && matches!(
+                            event.kind,
+                            HostCallCompleted | BackFailed | SemanticAbnormal
+                        )
+                })
+                .collect();
+            panic!("step failed: {error}; Host Calls dispatched by node: {dispatched:?}; non-capture completions: {calls:?}");
+        }
         if let Some(request) = play.next_host_request() {
             *dispatched.entry(request.node.0).or_insert(0usize) += 1;
             let consumed = host
