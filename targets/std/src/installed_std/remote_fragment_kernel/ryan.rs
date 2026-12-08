@@ -44,18 +44,16 @@ pub(super) fn complete(
         + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES];
     let result = match operation.contract_id.as_str() {
         conduit_std_offers::RYAN_STREAM_OPERATION => session.next(input, cancelled),
-        conduit_std_offers::RYAN_REPLY_STREAM_OPERATION => session
-            .next_pcm_reply_event(input, cancelled)
-            .and_then(|event| {
-                event
-                    .map(|event| {
-                        let length = event
-                            .encode_into(&mut encoded)
-                            .map_err(|_| RyanStreamFailure::InvalidLimits)?;
-                        Ok(&encoded[..length])
-                    })
-                    .transpose()
-            }),
+        conduit_std_offers::RYAN_REPLY_STREAM_OPERATION => {
+            match session.next_pcm_reply_event(input, cancelled) {
+                Ok(Some(event)) => event
+                    .encode_into(&mut encoded)
+                    .map(|length| Some(&encoded[..length]))
+                    .map_err(|_| RyanStreamFailure::InvalidLimits),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
         _ => return Err("Body Ryan request selected an unknown Host Call".into()),
     };
     let outcome = match result {

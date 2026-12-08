@@ -232,6 +232,20 @@ mod tests {
             chime.capability_id,
             continuous.capability_id,
         ];
+        if cfg!(conduit_prepared_process_layout) {
+            let reply = conduit_std_offers::audio_play_pcm_reply_alsa_offer();
+            assert!(ad.capabilities.contains(&reply));
+            let grant = host
+                .reply_playback_authority_grant("grant/reply-fixture")
+                .unwrap();
+            let realization = selected
+                .reply_realization_advertisement(ad.host_id.clone())
+                .unwrap();
+            assert_eq!(realization.capability_id, grant.capability_id);
+            assert_eq!(realization.boot_id, grant.boot_id);
+            assert_eq!(grant.capability_id, reply.capability_id);
+            expected.push(reply.capability_id);
+        }
         expected.sort();
         assert_eq!(base.capability_ids, expected);
         let mut startup = conduit_plot::StartupCatalog::new();
