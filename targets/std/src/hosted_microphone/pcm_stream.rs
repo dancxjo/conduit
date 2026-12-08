@@ -1,0 +1,222 @@
+//! Pull-driven PCM from one selected, deadline-bounded capture process.
+use super::*;
+use conduit_audio::{
+    PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, MAXIMUM_PCM_FRAMES_PER_BLOCK,
+    PCM_FRAME_HEADER_ENCODED_LEN,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneStreamStatus {
+    Waiting,
+    Ready(PcmFrameHeader),
+    Complete,
+}
+
+pub struct MicrophonePcmStream {
+    capture: Option<PendingCapture>,
+    failure: Option<MicrophoneFailure>,
+    clock: u64,
+    block_frames: u16,
+    consumed: u64,
+    staged: Option<PcmFrameHeader>,
+    eof: bool,
+    starts_after_gap: bool,
+}
+
+impl AlsaMicrophoneAdapter {
+    /// Begin one capture on the explicitly selected device and clock. The
+    /// caller must hold the capture reservation for this stream's lifetime.
+    pub fn begin_pcm_stream(
+        &mut self,
+        clock: u64,
+        block_frames: u16,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
+        self.begin_pcm_stream_for(
+            clock,
+            block_frames,
+            self.limits.capture_milliseconds,
+            cancelled,
+        )
+    }
+
+    pub(crate) fn begin_pcm_stream_for(
+        &mut self,
+        clock: u64,
+        block_frames: u16,
+        duration: u32,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
+        if !(1..=MAXIMUM_CAPTURE_MILLISECONDS).contains(&duration) {
+            return Err(MicrophoneFailure::InvalidLimits);
+        }
+        self.open_pcm_stream(clock, block_frames, Some(duration), cancelled)
+    }
+
+    /// Open PCM until cancellation, provider loss, or the progress deadline.
+    /// The caller must retain the selected microphone reservation and poll
+    /// until it retires the stream. Each acknowledged block renews the deadline.
+    pub fn begin_standing_pcm_stream(
+        &mut self,
+        clock: u64,
+        block_frames: u16,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
+        self.open_pcm_stream(clock, block_frames, None, cancelled)
+    }
+
+    fn open_pcm_stream(
+        &mut self,
+        clock: u64,
+        block_frames: u16,
+        duration: Option<u32>,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
+        if clock == 0 || !(1..=MAXIMUM_PCM_FRAMES_PER_BLOCK).contains(&block_frames) {
+            return Err(MicrophoneFailure::InvalidLimits);
+        }
+        let block_bytes = usize::from(block_frames) * usize::from(BYTES_PER_SAMPLE);
+        // Read only when less than one block is buffered. One read can then
+        // add at most PIPE_READ_BYTES before we stop for downstream admission.
+        let capacity = block_bytes + provider_io::PIPE_READ_BYTES;
+        let capture = self.begin_capture_with_buffer(duration, capacity, cancelled)?;
+        Ok(MicrophonePcmStream {
+            capture: Some(capture),
+            failure: None,
+            clock,
+            block_frames,
+            consumed: 0,
+            staged: None,
+            eof: false,
+            starts_after_gap: false,
+        })
+    }
+}
+
+impl MicrophonePcmStream {
+    pub(crate) fn mark_initial_gap(&mut self) {
+        self.starts_after_gap = true;
+    }
+
+    /// At most one read from each process pipe. A staged block remains
+    /// repeatable until its exact downstream admission is acknowledged.
+    pub fn poll(&mut self, cancelled: bool) -> Result<MicrophoneStreamStatus, MicrophoneFailure> {
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if cancelled {
+            self.retire(MicrophoneFailure::Cancelled);
+            return Err(MicrophoneFailure::Cancelled);
+        }
+        let result = self.advance();
+        if let Err(error) = result {
+            self.retire(error);
+        }
+        result
+    }
+
+    fn advance(&mut self) -> Result<MicrophoneStreamStatus, MicrophoneFailure> {
+        let Some(capture) = self.capture.as_mut() else {
+            return Ok(MicrophoneStreamStatus::Complete);
+        };
+        let block_bytes = usize::from(self.block_frames) * usize::from(BYTES_PER_SAMPLE);
+        if !self.eof {
+            let read_audio = self.staged.is_none() && capture.pipes.audio().len() < block_bytes;
+            let status = capture
+                .pipes
+                .poll_capture_progress(&mut capture.child, read_audio)?;
+            provider_io::validate_capture_diagnostics(capture.pipes.diagnostics())?;
+            if let Some(maximum) = capture.maximum_audio_bytes {
+                let total_bytes = self.consumed + capture.pipes.audio().len() as u64;
+                if total_bytes > maximum as u64 {
+                    return Err(MicrophoneFailure::OutputOverflow);
+                }
+                if let Some(status) = status {
+                    if !status.success() {
+                        return Err(MicrophoneFailure::ProviderLost);
+                    }
+                    if total_bytes != maximum as u64 {
+                        return Err(MicrophoneFailure::ShortCapture);
+                    }
+                    self.eof = true;
+                }
+            } else if status.is_some() {
+                return Err(MicrophoneFailure::ProviderLost);
+            }
+        }
+        if let Some(header) = self.staged {
+            return Ok(MicrophoneStreamStatus::Ready(header));
+        }
+        let remaining = capture.pipes.audio().len();
+        if self.eof && remaining == 0 {
+            self.capture.take();
+            return Ok(MicrophoneStreamStatus::Complete);
+        }
+        if !self.eof && remaining < block_bytes {
+            return Ok(MicrophoneStreamStatus::Waiting);
+        }
+        let frame_count = (remaining.min(block_bytes) / usize::from(BYTES_PER_SAMPLE)) as u16;
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            SAMPLE_RATE_HZ,
+            PcmChannelLayout::Mono,
+            frame_count,
+            self.clock,
+            self.consumed / u64::from(BYTES_PER_SAMPLE),
+            self.starts_after_gap && self.consumed == 0,
+        )
+        .map_err(|_| MicrophoneFailure::InexactFormat)?;
+        self.staged = Some(header);
+        Ok(MicrophoneStreamStatus::Ready(header))
+    }
+
+    pub fn write_next(&self, output: &mut [u8]) -> Result<Option<usize>, MicrophoneFailure> {
+        let Some(header) = self.staged else {
+            return Ok(None);
+        };
+        let payload_bytes = header.payload_bytes() as usize;
+        let length = PCM_FRAME_HEADER_ENCODED_LEN + payload_bytes;
+        let frame = output
+            .get_mut(..length)
+            .ok_or(MicrophoneFailure::OutputOverflow)?;
+        let (prefix, payload) = frame.split_at_mut(PCM_FRAME_HEADER_ENCODED_LEN);
+        let raw = self
+            .capture
+            .as_ref()
+            .expect("staged microphone capture")
+            .pipes
+            .audio();
+        prefix.copy_from_slice(&header.encode());
+        payload.copy_from_slice(&raw[..payload_bytes]);
+        Ok(Some(length))
+    }
+
+    pub fn acknowledge(&mut self, header: PcmFrameHeader) -> bool {
+        if self.staged != Some(header) {
+            return false;
+        }
+        let length = header.payload_bytes() as usize;
+        let Some(consumed) = self.consumed.checked_add(length as u64) else {
+            self.retire(MicrophoneFailure::OutputOverflow);
+            return false;
+        };
+        let capture = self.capture.as_mut().expect("staged microphone capture");
+        if capture.maximum_audio_bytes.is_none() && capture.pipes.timed_out() {
+            self.retire(MicrophoneFailure::Timeout);
+            return false;
+        }
+        capture.pipes.consume_audio(length);
+        if capture.maximum_audio_bytes.is_none() {
+            capture.pipes.renew_progress_deadline();
+        }
+        self.consumed = consumed;
+        self.staged = None;
+        true
+    }
+
+    fn retire(&mut self, error: MicrophoneFailure) {
+        self.staged = None;
+        self.capture.take();
+        self.failure = Some(error);
+    }
+}

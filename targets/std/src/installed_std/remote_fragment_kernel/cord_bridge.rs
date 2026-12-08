@@ -1,6 +1,7 @@
 //! Bridge authenticated wire transitions to the original remote kernel.
 use super::*;
 use crate::remote_cord_sessions::{MemberCordEvent, RemoteCordSession};
+use conduit_wire::SessionMessage;
 
 pub(crate) struct BorrowedCordOffer<'a> {
     pub(crate) session: &'a mut RemoteCordSession,

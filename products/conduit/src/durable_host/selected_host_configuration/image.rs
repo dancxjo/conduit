@@ -94,6 +94,36 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        if checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == "speech/synthesizer")
+        {
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            {
+                return StdHost::from_selected_timer_and_ryan_image(
+                    config,
+                    image,
+                    &conduit_workspace_make::catalog(),
+                    &checked,
+                );
+            }
+            #[cfg(not(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            )))]
+            return Err(
+                "selected Ryan IMAGE requires native model backing on x86_64 GNU/Linux".into(),
+            );
+        }
         let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed

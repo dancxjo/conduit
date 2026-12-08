@@ -43,7 +43,7 @@ impl Write for Partial {
         Ok(())
     }
 }
-fn future() -> Deadline {
+fn future() -> Deadline<'static> {
     Deadline::new(Instant::now() + Duration::from_secs(1))
 }
 #[test]
@@ -130,7 +130,10 @@ fn expired_preparation_guard_kills_and_reaps_its_owned_child() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    let mut guard = super::super::AdmissionChild { child };
+    let mut guard = super::super::AdmissionChild {
+        child,
+        backing: None,
+    };
     let pid = guard.child.id() as libc::pid_t;
     let mut input = guard.child.stdin.take().unwrap();
     super::super::nonblocking(&input).unwrap();
@@ -147,4 +150,23 @@ fn expired_preparation_guard_kills_and_reaps_its_owned_child() {
         io::Error::last_os_error().raw_os_error(),
         Some(libc::ECHILD)
     );
+}
+
+#[test]
+fn cancelled_stalled_read_checks_the_request_before_the_deadline() {
+    let (mut fd, _peer) = UnixStream::pair().unwrap();
+    super::super::nonblocking(&fd).unwrap();
+    let checks = Cell::new(0);
+    let cancelled = || {
+        checks.set(checks.get() + 1);
+        checks.get() == 3
+    };
+    let deadline = future().with_cancellation(&cancelled);
+    let mut output = [23];
+    assert!(deadline.io(&mut fd).read_exact(&mut output).is_err());
+    assert_eq!(
+        deadline.classify(NativeBackingRefusal::Io),
+        NativeBackingRefusal::Cancelled
+    );
+    assert_eq!(output, [23]);
 }

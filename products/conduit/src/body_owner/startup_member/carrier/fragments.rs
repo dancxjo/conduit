@@ -187,18 +187,33 @@ impl Carrier {
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
     ) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
+        self.send_fragment_drive(receipt)?;
+        checked_drive_reply(self.receive()?, receipt)
+    }
+
+    pub(in super::super) fn send_fragment_drive(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
         self.send_command(&FragmentCommand::Drive {
             session_id: self.session_id,
             receipt,
-        })?;
-        match self.receive()? {
-            Reply::FragmentRunProgress {
-                receipt: actual,
-                progress,
-            } if actual.as_ref() == receipt => Ok(progress),
-            _ => {
-                Err("startup execution progress differs from the committed fragment receipt".into())
-            }
+        })
+    }
+
+    pub(in super::super) fn poll_fragment_drive(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<Option<crate::durable_host_control::startup_member::FragmentRunProgress>, String>
+    {
+        // The existing carrier keeps partial frames across timeouts.
+        self.line
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .map_err(|_| "startup Drive poll timeout unavailable")?;
+        match self.receive_reply() {
+            Ok(reply) => checked_drive_reply(reply, receipt).map(Some),
+            Err(ReceiveError::Waiting) => Ok(None),
+            Err(_) => Err("startup Drive outcome unknown".into()),
         }
     }
 
@@ -254,3 +269,20 @@ impl Carrier {
         }
     }
 }
+
+fn checked_drive_reply(
+    reply: Reply,
+    receipt: &MemberFragmentPreparationReceipt,
+) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
+    match reply {
+        Reply::FragmentRunProgress {
+            receipt: actual,
+            progress,
+        } if actual.as_ref() == receipt => Ok(progress),
+        _ => Err("startup execution progress differs from the committed fragment receipt".into()),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "drive_tests.rs"]
+mod drive_tests;

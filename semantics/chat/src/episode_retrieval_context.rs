@@ -17,8 +17,9 @@ mod custody;
 use custody::*;
 pub const EPISODE_CONTEXT_BYTE_CHARGE_PROFILE: &str = "context/utf8-json-byte-charge@1";
 pub const EPISODE_SHARED_TERM_PROFILE: &str = "retrieval/shared-ascii-terms-best-item@1";
-const EPISODES: usize = 4;
-const ITEMS: usize = 32;
+const RESIDENT_EPISODES: usize = 4;
+const EPISODES: usize = 8;
+const ITEMS: usize = crate::MAXIMUM_EPISODE_TEMPORAL_CANDIDATES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeRetrievalContextRefusal {
     UnsupportedAccounting,
@@ -53,6 +54,7 @@ pub struct PreparedEpisodeRetrievalContext {
     chunk_identities: [[u8; 32]; EPISODES],
     omissions: [Option<BorrowedContextOmission>; EPISODES],
     group_count: usize,
+    maximum_episodes: usize,
     result: Option<BorrowedContextSelection>,
     temporal: Option<EpisodeRetrievalResolution>,
     selected_snapshot: Option<[u8; 32]>,
@@ -67,6 +69,10 @@ impl PreparedEpisodeRetrievalContext {
     /// model-tokenizer measurement. The caller separately bounds the full model
     /// request, including current evidence and instruction/envelope overhead.
     pub fn prepare(policy: ContextSelectionPolicy) -> Result<Self, R> {
+        Self::prepare_for(policy, RESIDENT_EPISODES)
+    }
+
+    fn prepare_for(policy: ContextSelectionPolicy, maximum_episodes: usize) -> Result<Self, R> {
         if policy.token_accounting_profile() != EPISODE_CONTEXT_BYTE_CHARGE_PROFILE {
             return Err(R::UnsupportedAccounting);
         }
@@ -76,9 +82,13 @@ impl PreparedEpisodeRetrievalContext {
             policy_bytes,
             window: PreparedEpisodeRetrievalWindow::prepare(),
             projector: PreparedEpisodeRetrievalProjection::prepare(),
-            selector: PreparedContextSelector::prepare(EPISODES).map_err(R::Context)?,
-            fragments: core::array::from_fn(|_| {
-                Vec::with_capacity(crate::MAXIMUM_EPISODE_RETRIEVAL_PROJECTION_BYTES)
+            selector: PreparedContextSelector::prepare(maximum_episodes).map_err(R::Context)?,
+            fragments: core::array::from_fn(|index| {
+                if index < maximum_episodes {
+                    Vec::with_capacity(crate::MAXIMUM_EPISODE_RETRIEVAL_PROJECTION_BYTES)
+                } else {
+                    Vec::new()
+                }
             }),
             identities: [[0; 64]; ITEMS],
             id_lengths: [0; ITEMS],
@@ -87,6 +97,7 @@ impl PreparedEpisodeRetrievalContext {
             chunk_identities: [[0; 32]; EPISODES],
             omissions: [None; EPISODES],
             group_count: 0,
+            maximum_episodes,
             result: None,
             temporal: None,
             selected_snapshot: None,
@@ -104,6 +115,12 @@ impl PreparedEpisodeRetrievalContext {
         prepared.shared_terms = true;
         Ok(prepared)
     }
+    pub fn prepare_history_with_shared_terms(policy: ContextSelectionPolicy) -> Result<Self, R> {
+        let mut prepared = Self::prepare_for(policy, EPISODES)?;
+        prepared.shared_terms = true;
+        Ok(prepared)
+    }
+
     pub fn relevance_profile(&self) -> Option<&'static str> {
         self.shared_terms.then_some(EPISODE_SHARED_TERM_PROFILE)
     }
@@ -210,7 +227,7 @@ impl PreparedEpisodeRetrievalContext {
             {
                 i
             } else {
-                if self.group_count == EPISODES {
+                if self.group_count == self.maximum_episodes {
                     return Err(R::ItemBound);
                 }
                 let i = self.group_count;

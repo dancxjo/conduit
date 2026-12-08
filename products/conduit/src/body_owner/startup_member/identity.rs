@@ -29,6 +29,7 @@ impl Owner {
             return Err("original owner identity setup requires an idle owner".into());
         }
         if self.member_carrier_identity.is_none() {
+            self.reserve_owner_cohort_conversation_context(root)?;
             let key = crate::durable_host::membership::load_or_create_owner_key(
                 root,
                 &self.session.evidence().body_id,

@@ -156,6 +156,10 @@ mod espeak_speech;
 #[cfg(feature = "speech")]
 pub use espeak_speech::*;
 #[cfg(feature = "speech")]
+mod ryan_speech;
+#[cfg(feature = "speech")]
+pub use ryan_speech::*;
+#[cfg(feature = "speech")]
 mod speech_synthesis;
 #[cfg(feature = "speech")]
 pub use speech_synthesis::*;

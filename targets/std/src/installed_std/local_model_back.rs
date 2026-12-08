@@ -151,27 +151,27 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl LocalModelBack {}
 
 pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let contract = conduit_ai::llm_contract(placement.kind_id.as_str())
-        .ok_or_else(|| "planned local-model Kind is not an L0 semantic contract".to_string())?;
-    if !matches!(
-        placement.kind_id.as_str(),
-        conduit_ai::LLM_GENERATE_KIND
-            | conduit_ai::LLM_GENERATE_FLOW_KIND
-            | conduit_ai::LLM_CLASSIFY_KIND
-            | conduit_ai::LLM_EXTRACT_KIND
-            | conduit_ai::LLM_EMBED_KIND
-            | conduit_ai::LLM_INTERPRET_KIND
-            | conduit_ai::LLM_PRESENT_KIND
-            | conduit_ai::LLM_STREAM_GENERATE_KIND
-    ) || placement.kind_contract_revision != contract.kind_contract_revision
+    let kind = placement.kind_id.as_str();
+    let fore_matches = if kind == conduit_ai::LLM_GENERATE_FLOW_KIND {
+        conduit_ai::generation_flow_fore_matches(
+            &placement.kind_contract_revision,
+            &placement.inputs,
+            &placement.outputs,
+        )
+    } else {
+        let contract = conduit_ai::llm_contract(kind)
+            .ok_or_else(|| "planned local-model Kind is not an L0 semantic contract".to_string())?;
+        placement.kind_contract_revision == contract.kind_contract_revision
+            && placement.inputs == contract.inputs
+            && placement.outputs == contract.outputs
+    };
+    if !fore_matches
         || placement.execution_profile_id.as_str() != conduit_ai::LOCAL_MODEL_EXECUTION_PROFILE
         || placement.implementation_id.as_str() != conduit_ai::LOCAL_MODEL_IMPLEMENTATION
         || !placement
             .artifact_id
             .as_str()
             .starts_with(conduit_ai::LOCAL_MODEL_ARTIFACT)
-        || placement.inputs != contract.inputs
-        || placement.outputs != contract.outputs
         || placement.host_calls.len() != 1
         || placement.host_calls[0].contract_id.as_str() != conduit_ai::LOCAL_MODEL_OPERATION
     {

@@ -1,9 +1,9 @@
 //! Exact hosted projection from a recognition result to bounded text.
 
 use conduit_core::{
-    kind_id, resource_requirement, ArtifactId, Back, BackOfferBuilder, CapabilityId,
-    CapabilityOffer, ExecutionProfileId, HostCallContractId, HostCallRequirement, ImplementationId,
-    ResourceRequirement,
+    ArtifactId, Back, BackOfferBuilder, CapabilityId, CapabilityOffer, ExecutionProfileId,
+    HostCallContractId, HostCallRequirement, ImplementationId, ResourceRequirement, kind_id,
+    resource_requirement,
 };
 
 pub const WHISPER_SPEECH_PROFILE: &str = "std/whisper-s16le-16000-mono@1";
@@ -56,6 +56,68 @@ pub fn whisper_clip_speech_offer() -> CapabilityOffer {
     )
 }
 
+pub const WHISPER_WINDOWS_IMPLEMENTATION: &str = "std/whisper-recognition-windows@1";
+pub const WHISPER_WINDOWS_OPERATION: &str = "conduit.host/whisper-recognition-window@1";
+
+pub fn whisper_windows_offer() -> CapabilityOffer {
+    whisper_windows_offer_ref().clone()
+}
+
+pub fn whisper_windows_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        offer(
+            conduit_tongues::speech_window_flow_recognition_contract(),
+            Identity {
+                capability: "speech-recognize-windows-whisper-s16le-16000-mono",
+                profile: "std/whisper-recognition-windows-hosted@1",
+                implementation: WHISPER_WINDOWS_IMPLEMENTATION,
+                artifact: "conduit-std-host/whisper-recognition-windows@1",
+            },
+            HostCallRequirement {
+                contract_id: HostCallContractId::from(WHISPER_WINDOWS_OPERATION),
+                target_kind: Some(kind_id(conduit_tongues::RECOGNITION_EVENT_VALUE_KIND)),
+                maximum_in_flight: 1,
+                maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+                maximum_output_bytes: conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
+            },
+            vec![resource_requirement(WHISPER_PROCESS_RESOURCE_CLASS, 1)],
+        )
+    })
+}
+
+pub const WHISPER_COMMITTED_CLIPS_IMPLEMENTATION: &str = "std/whisper-committed-clips@1";
+pub const WHISPER_COMMITTED_CLIPS_OPERATION: &str = "conduit.host/whisper-committed-clip@1";
+
+pub fn whisper_committed_clips_offer() -> CapabilityOffer {
+    whisper_committed_clips_offer_ref().clone()
+}
+
+pub fn whisper_committed_clips_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        let contract = conduit_tongues::speech_recognize_committed_clips_contract();
+        let output = contract.outputs[0].value_kind.clone();
+        offer(
+            contract,
+            Identity {
+                capability: "speech-recognize-committed-clips-whisper-s16le-16000-mono",
+                profile: "std/whisper-committed-clips-hosted@1",
+                implementation: WHISPER_COMMITTED_CLIPS_IMPLEMENTATION,
+                artifact: "conduit-std-host/whisper-committed-clips@1",
+            },
+            HostCallRequirement {
+                contract_id: HostCallContractId::from(WHISPER_COMMITTED_CLIPS_OPERATION),
+                target_kind: Some(output),
+                maximum_in_flight: 1,
+                maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+                maximum_output_bytes: conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+            },
+            vec![resource_requirement(WHISPER_PROCESS_RESOURCE_CLASS, 1)],
+        )
+    })
+}
+
 pub const RECOGNITION_TO_TEXT_STD_PROFILE: &str = "std/recognition-to-text-hosted@1";
 pub const RECOGNITION_TO_TEXT_STD_IMPLEMENTATION: &str = "std/recognition-to-text@1";
 pub const RECOGNITION_TO_TEXT_STD_ARTIFACT: &str = "conduit-std-host/recognition-to-text@1";
@@ -100,6 +162,56 @@ pub fn committed_turn_to_text_std_offer() -> CapabilityOffer {
         },
         Vec::new(),
     )
+}
+
+pub const ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION: &str = "std/addressed-turn-to-text@1";
+pub const ADDRESSED_TURN_TO_TEXT_ARTIFACT: &str = "conduit-std-host/addressed-turn-to-text@1";
+
+pub fn addressed_turn_to_text_std_offer() -> CapabilityOffer {
+    addressed_turn_to_text_std_offer_ref().clone()
+}
+
+pub fn addressed_turn_to_text_std_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        use conduit_core::{Back, BackOfferBuilder};
+        BackOfferBuilder::new(
+            conduit_tongues::addressed_turn_to_text_semantic_contract(),
+            Back {
+                capability_id: "std-addressed-turn-to-text-v1".into(),
+                execution_profile_id: RECOGNITION_TO_TEXT_STD_PROFILE.into(),
+                implementation_id: ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION.into(),
+                artifact_id: ADDRESSED_TURN_TO_TEXT_ARTIFACT.into(),
+                host_calls: Vec::new(),
+                resource_requirements: Vec::new(),
+                authority_requirements: Vec::new(),
+            },
+        )
+        .build()
+    })
+}
+
+pub const ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION: &str = "std/addressed-clip-to-text@1";
+pub const ADDRESSED_CLIP_TO_TEXT_ARTIFACT: &str = "conduit-std-host/addressed-clip-to-text@1";
+
+pub fn addressed_clip_to_text_std_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        use conduit_core::{Back, BackOfferBuilder};
+        BackOfferBuilder::new(
+            conduit_tongues::addressed_clip_to_text_semantic_contract(),
+            Back {
+                capability_id: "std-addressed-clip-to-text-v1".into(),
+                execution_profile_id: RECOGNITION_TO_TEXT_STD_PROFILE.into(),
+                implementation_id: ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION.into(),
+                artifact_id: ADDRESSED_CLIP_TO_TEXT_ARTIFACT.into(),
+                host_calls: Vec::new(),
+                resource_requirements: Vec::new(),
+                authority_requirements: Vec::new(),
+            },
+        )
+        .build()
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -182,5 +294,28 @@ mod tests {
             offer.host_calls[0].maximum_input_bytes,
             conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
         );
+    }
+
+    #[test]
+    fn committed_clip_whisper_offer_has_a_distinct_operation_and_bounded_payload() {
+        let offer = whisper_committed_clips_offer();
+        let contract = conduit_tongues::speech_recognize_committed_clips_contract();
+        let call = &offer.host_calls[0];
+        assert_eq!(offer.outputs, contract.outputs);
+        assert_eq!(
+            call.target_kind.as_ref(),
+            Some(&offer.outputs[0].value_kind)
+        );
+        assert_eq!(
+            call.maximum_output_bytes,
+            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES
+        );
+        let prior = whisper_windows_offer();
+        assert_ne!(
+            offer.implementation.implementation_id,
+            prior.implementation.implementation_id
+        );
+        assert_ne!(call.contract_id, prior.host_calls[0].contract_id);
+        assert_eq!(offer.resource_requirements, prior.resource_requirements);
     }
 }

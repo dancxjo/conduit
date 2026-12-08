@@ -79,6 +79,7 @@ impl Carrier {
             .host
             .prepare_startup_member_control_workspace()?
             .into_shared();
+        let mut observation = owner.host.prepare_startup_member_host_observation()?;
         let candidate = selection
             .rendezvous
             .candidates
@@ -92,7 +93,7 @@ impl Carrier {
             &candidate.authentication.server_identity,
             candidate.authentication.transport_binding_sha256,
             Duration::from_millis(u64::from(candidate.attempt_timeout_millis)),
-            conduit_std_host::body_execution::STARTUP_MEMBER_CONTROL_FRAME_BYTES as u32,
+            conduit_std_host::body_execution::STARTUP_MEMBER_HOST_OBSERVATION_BYTES as u32,
         )
         .map_err(|_| "startup member authenticated connection failed")?;
         let mut session_id = [0; 32];
@@ -114,7 +115,14 @@ impl Carrier {
         carrier.offer_digest = carrier.hello(
             &mut selection.rendezvous.copy_session_secret_for_attempt(),
             &selection.member.host_advertisement,
+            observation.buffer(),
         )?;
+        carrier
+            .line
+            .restrict_message_bound(
+                conduit_std_host::body_execution::STARTUP_MEMBER_CONTROL_FRAME_BYTES,
+            )
+            .map_err(|_| "cannot restrict authenticated startup control frames")?;
         Ok(carrier)
     }
 

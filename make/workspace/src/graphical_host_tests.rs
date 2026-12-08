@@ -283,3 +283,50 @@ fn pi5_display_and_pinned_whisper_capability_share_the_checked_catalog() {
     )
     .is_err());
 }
+
+#[test]
+#[ignore = "requires a local derived Pi 5 display and Whisper Host source"]
+fn checked_pi5_standing_whisper_image_composes_with_native_display() {
+    use conduit_host_make::{BuildInputs, build_default_host_image};
+    let path = std::env::var_os("PETE_PI5_CHECKED_HOST_SOURCE").unwrap();
+    let source = std::fs::read_to_string(path).unwrap();
+    let checked = check_initialized(&source);
+    assert_eq!(
+        checked.profile().target.key(),
+        "std/aarch64/raspberry-pi-5-model-b-rev-1.1-8gb"
+    );
+    assert!(super::CheckedNativeMaskInitialization::from_configuration(&checked).is_ok());
+    let catalog = super::catalog();
+    let packages = super::package_set();
+    let (image, _) = build_default_host_image(
+        checked.profile().clone(),
+        &catalog,
+        &packages,
+        &BuildInputs {
+            source_identity: "offline/pete-standing-whisper-pi5".into(),
+            toolchain_available: true,
+        },
+    )
+    .unwrap();
+    assert!(
+        image
+            .manifest
+            .implementations
+            .iter()
+            .any(|implementation| { implementation == "std/whisper-committed-clips@1" })
+    );
+    let budget = image
+        .manifest
+        .resource_budgets
+        .iter()
+        .find(|budget| budget.class == "conduit.resource/whisper-process-slot@1")
+        .unwrap();
+    assert_eq!(budget.slots, 1);
+    assert_eq!(budget.bytes, 768 * 1024 * 1024);
+    println!(
+        "checked configuration={} IMAGE={} process_bytes={}",
+        checked.configuration_id(),
+        image.manifest.image_id,
+        budget.bytes
+    );
+}

@@ -30,6 +30,7 @@ impl Carrier {
         &mut self,
         secret: &mut [u8; 32],
         expected: &HostAdvertisement,
+        observation: &mut [u8],
     ) -> Result<[u8; 32], String> {
         let result = self.send_value(&Hello {
             kind: "hello",
@@ -38,23 +39,19 @@ impl Carrier {
         });
         secret.fill(0);
         result?;
-        let workspace = Arc::get_mut(&mut self.workspace)
-            .ok_or("startup workspace is still borrowed")?
-            .get_mut()
-            .map_err(|_| "startup workspace unavailable")?;
         let count = self
             .line
-            .receive_binary(workspace.read_buffer())
+            .receive_binary(observation)
             .map_err(|_| "startup member initial observation failed")?;
-        let observed = initial_host::observe(&workspace.read_buffer()[..count], expected)?;
+        let observed = initial_host::observe(&observation[..count], expected)?;
         let expected_length = {
-            let mut cursor = Cursor::new(workspace.write_buffer());
+            let mut cursor = Cursor::new(&mut *observation);
             serde_json::to_writer(&mut cursor, expected)
-                .map_err(|_| "startup selected offer exceeds joined frame")?;
+                .map_err(|_| "startup selected offer exceeds Host observation bound")?;
             cursor.position() as usize
         };
         let expected_digest: [u8; 32] =
-            sha2::Sha256::digest(&workspace.write_buffer()[..expected_length]).into();
+            sha2::Sha256::digest(&observation[..expected_length]).into();
         if observed
             .is_some_and(|(digest, length)| digest != expected_digest || length != expected_length)
         {

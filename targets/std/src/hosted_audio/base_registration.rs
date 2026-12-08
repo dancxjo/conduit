@@ -54,6 +54,14 @@ impl HostedPlaybackSelection {
     }
     pub(crate) fn checked_base_entry(&self) -> Option<BaseProviderEntry> {
         let binding = self.checked_provider_binding()?;
+        let mut capabilities = vec![
+            conduit_std_offers::audio_play_alsa_hw_offer(),
+            conduit_std_offers::startup_chime_offer(),
+        ];
+        if self.supports_continuous_playback() {
+            capabilities.push(conduit_std_offers::audio_continuous_play_alsa_offer());
+            capabilities.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+        }
         Some(BaseProviderEntry {
             base_id: binding.base_id,
             provider_instance_id: binding.provider_instance_id,
@@ -62,10 +70,7 @@ impl HostedPlaybackSelection {
             mechanism_family: binding.mechanism_family,
             enforcement_class: binding.enforcement_class,
             lifecycle: BaseLifecycle::Ready,
-            capabilities: vec![
-                conduit_std_offers::audio_play_alsa_hw_offer(),
-                conduit_std_offers::startup_chime_offer(),
-            ],
+            capabilities,
             resources: vec![conduit_core::resource_offer(
                 self.pool_id().as_str(),
                 conduit_std_offers::AUDIO_PLAYBACK_RESOURCE_CLASS,
@@ -200,9 +205,52 @@ mod tests {
         assert_eq!(offers[0].authority_requirements.len(), 1);
         let chime = conduit_std_offers::startup_chime_offer();
         assert!(ad.capabilities.contains(&chime));
-        let mut expected = vec![offers[0].capability_id.clone(), chime.capability_id];
+        let continuous = conduit_std_offers::audio_continuous_play_alsa_offer();
+        assert!(ad.capabilities.contains(&continuous));
+        let grant = host
+            .continuous_playback_authority_grant("grant/standing-fixture")
+            .unwrap();
+        let finite = host
+            .playback_authority_grant("grant/finite-fixture")
+            .unwrap();
+        assert_eq!(grant.capability_id, continuous.capability_id);
+        assert_ne!(grant.capability_id, finite.capability_id);
+        let realization = selected
+            .continuous_realization_advertisement(ad.host_id.clone())
+            .unwrap();
+        assert_eq!(realization.capability_id, grant.capability_id);
+        assert_eq!(realization.boot_id, grant.boot_id);
+        assert!(realization.characteristics.iter().all(|entry| {
+            entry.definition.characteristic_id.as_str()
+                != conduit_semantic_catalog::AUDIO_MAXIMUM_BLOCKS_CHARACTERISTIC
+        }));
+        let mut expected = vec![
+            offers[0].capability_id.clone(),
+            chime.capability_id,
+            continuous.capability_id,
+        ];
         expected.sort();
         assert_eq!(base.capability_ids, expected);
+        let mut startup = conduit_plot::StartupCatalog::new();
+        let mut profiles = conduit_plot::ProfileCatalog::new();
+        conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles).unwrap();
+        let plot = conduit_plot::parse_syntax_document(
+            "plot standing (\n >> pcm: PcmFrames...|\n) {\n speaker: audio/continuous-play\n pcm >> speaker.audio\n}\n",
+        );
+        let checked = conduit_plot::check_syntax_document(&plot, &startup).unwrap();
+        let expanded =
+            conduit_plot::expand_canonical_plot_for_authoring(&checked, "standing", &profiles)
+                .unwrap();
+        let choices = conduit_planner::default_expanded_placements(
+            &expanded.expanded,
+            std::slice::from_ref(ad),
+        )
+        .unwrap();
+        assert_eq!(choices.by_gear.len(), 1);
+        assert_eq!(
+            choices.by_gear.values().next().unwrap().capability_id,
+            grant.capability_id,
+        );
         let before = host.advertisement().clone();
         assert!(host.attach_selected_playback(selected).is_err());
         assert_eq!(host.advertisement(), &before);

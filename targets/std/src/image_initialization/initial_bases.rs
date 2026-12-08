@@ -12,6 +12,13 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    pub(crate) ryan: Option<super::ryan::InitialRyan>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -34,6 +41,32 @@ impl InitialBases<'_> {
         ]
         .into_iter()
         .flatten()
+        .chain(self.ryan_entry())
+    }
+
+    fn ryan_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.ryan.as_ref().map(|ryan| &ryan.entry)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn has_ryan(&self) -> bool {
+        self.ryan_entry().is_some()
     }
 
     pub(super) fn has_body_residence(&self) -> bool {
@@ -289,6 +322,15 @@ impl InitialBases<'_> {
         #[cfg(target_os = "linux")]
         if let Some(owner) = self.body_residence.take() {
             _host.body_residence = Some(owner);
+        }
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        if let Some(ryan) = self.ryan.take() {
+            _host.ryan_body_voice = Some(ryan.provider);
         }
         _host.selected_creche = self.creche.take();
         if let Some(compiler) = self.compiler.take() {

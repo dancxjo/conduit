@@ -1,4 +1,6 @@
 //! Shared exact microphone invocation for local and remote admitted Host Calls.
+pub(super) mod pcm;
+
 use crate::hosted_microphone::{AlsaMicrophoneAdapter, MicrophoneFailure};
 use conduit_kernel::{Failure, FailureCode, HostCallDisposition, HostCallOutcome};
 

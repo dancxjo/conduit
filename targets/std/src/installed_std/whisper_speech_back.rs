@@ -1,7 +1,7 @@
 //! Installed operation for initialized hosted Whisper speech recognition.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
-use conduit_core::{PlannedGear, ResourceClassId};
+use conduit_core::PlannedGear;
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, HostCallOutcome,
@@ -19,8 +19,23 @@ pub(super) static CLIP_FACTORY: BackFactory = BackFactory {
     prepare: prepare_clip,
 };
 
+pub(super) static WINDOWS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION,
+    budget: windows_budget,
+    prepare: prepare_windows,
+};
+
+pub(super) static COMMITTED_CLIPS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION,
+    budget: committed_clips_budget,
+    prepare: prepare_committed_clips,
+};
+
 pub(super) struct WhisperSpeechBack {
-    pending: bool,
+    pending: Option<RequestId>,
+    next_request: u16,
+    maximum_requests: u16,
+    closing_flow: bool,
     emitted: bool,
     maximum_input_bytes: u32,
 }
@@ -31,20 +46,26 @@ impl<const PORTS: usize> StepBack<PORTS> for WhisperSpeechBack {
             return StepOutcome::Complete;
         }
         if let Some((request, outcome)) = io.host_completion() {
-            if !self.pending || request != RequestId(0) {
+            if self.pending != Some(request) {
                 return step_fail(FailureCode::InvalidLifecycle, 5);
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
                         .expect("observed Whisper completion");
                     io.send(PortId(0), output.value)
                         .expect("ready Whisper output");
-                    self.pending = false;
-                    self.emitted = true;
+                    self.pending = None;
+                    self.emitted = !self.closing_flow;
+                    StepOutcome::Progress
+                }
+                (HostCallDisposition::Completed, None, None) if self.closing_flow => {
+                    io.consume_host_completion()
+                        .expect("observed silent recognition window");
+                    self.pending = None;
                     StepOutcome::Progress
                 }
                 (HostCallDisposition::Denied, _, _) => step_fail(FailureCode::HostCallDenied, 2),
@@ -53,23 +74,36 @@ impl<const PORTS: usize> StepBack<PORTS> for WhisperSpeechBack {
                 _ => step_fail(FailureCode::HostCallFailed, 4),
             }
         } else if let Some(value) = io.input(PortId(0)) {
-            if self.pending {
-                return step_fail(FailureCode::InvalidLifecycle, 5);
+            if self.pending.is_some() {
+                return if self.closing_flow {
+                    StepOutcome::Await
+                } else {
+                    step_fail(FailureCode::InvalidLifecycle, 5)
+                };
             }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return step_fail(FailureCode::InvalidInput, 1);
             };
+            if self.next_request == self.maximum_requests {
+                return step_fail(FailureCode::WorkBudgetExhausted, 1);
+            }
+            let request = RequestId(u32::from(self.next_request));
             io.consume(PortId(0)).expect("present Whisper input");
-            io.request_host_call(RequestId(0), HostCallId(0), input)
+            io.request_host_call(request, HostCallId(0), input)
                 .expect("Whisper Host Call");
-            self.pending = true;
+            self.next_request += 1;
+            self.pending = Some(request);
             StepOutcome::Progress
+        } else if self.closing_flow && self.pending.is_none() && io.input_closed(PortId(0)) {
+            io.consume_closed(PortId(0))
+                .expect("observed window Flow close");
+            StepOutcome::Complete
         } else {
             StepOutcome::Await
         }
     }
     fn cancel(&mut self) {
-        self.pending = false;
+        self.pending = None;
     }
 }
 
@@ -135,7 +169,17 @@ pub(super) fn failure_outcome(
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
     let offer = conduit_std_offers::whisper_speech_offer();
-    validate_offer(placement, &offer)
+    validate_finite_offer(placement, &offer)
+}
+
+fn validate_finite_offer(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<(), String> {
+    validate_offer(placement, offer)?;
+    crate::hosted_language::admit(placement)
+        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
+    Ok(())
 }
 
 fn validate_offer(
@@ -152,14 +196,12 @@ fn validate_offer(
         || placement.host_calls != offer.host_calls
         || placement.configuration.len() != 1
         || placement.resources.len() != 1
-        || placement.resources[0].class_id
-            != ResourceClassId::from(conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS)
+        || placement.resources[0].class_id.as_str()
+            != conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS
         || placement.resources[0].units != 1
     {
         return Err("planned Whisper speech recognition does not match its installation".into());
     }
-    crate::hosted_language::admit(placement)
-        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
     Ok(())
 }
 
@@ -175,7 +217,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn clip_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
+    validate_finite_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
     Ok(BackBudget {
         value_items: 1,
         value_bytes: conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES as u32,
@@ -191,7 +233,10 @@ fn prepare(
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
     Ok(InstalledBack::WhisperSpeech(WhisperSpeechBack {
-        pending: false,
+        pending: None,
+        next_request: 0,
+        maximum_requests: 1,
+        closing_flow: false,
         emitted: false,
         maximum_input_bytes: conduit_tongues::MAXIMUM_RECOGNITION_AUDIO_BYTES as u32,
     }))
@@ -201,9 +246,70 @@ fn prepare_clip(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
+    validate_finite_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
     Ok(InstalledBack::WhisperSpeech(WhisperSpeechBack {
-        pending: false,
+        pending: None,
+        next_request: 0,
+        maximum_requests: 1,
+        closing_flow: false,
+        emitted: false,
+        maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+    }))
+}
+
+fn windows_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    window_budget(placement, conduit_std_offers::whisper_windows_offer_ref())
+}
+
+fn committed_clips_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    window_budget(
+        placement,
+        conduit_std_offers::whisper_committed_clips_offer_ref(),
+    )
+}
+
+fn window_budget(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<BackBudget, String> {
+    validate_offer(placement, offer)?;
+    let maximum = conduit_tongues::MAXIMUM_RECOGNITION_WINDOWS;
+    Ok(BackBudget {
+        value_items: 1,
+        value_bytes: offer.host_calls[0].maximum_output_bytes,
+        host_requests: usize::from(maximum),
+        sign_items: maximum * 8,
+        maximum_value_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+    })
+}
+
+fn prepare_windows(
+    placement: &PlannedGear,
+    _values: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    prepare_window(placement, conduit_std_offers::whisper_windows_offer_ref())
+}
+
+fn prepare_committed_clips(
+    placement: &PlannedGear,
+    _values: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    prepare_window(
+        placement,
+        conduit_std_offers::whisper_committed_clips_offer_ref(),
+    )
+}
+
+fn prepare_window(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<InstalledBack, String> {
+    validate_offer(placement, offer)?;
+    Ok(InstalledBack::WhisperSpeech(WhisperSpeechBack {
+        pending: None,
+        next_request: 0,
+        maximum_requests: conduit_tongues::MAXIMUM_RECOGNITION_WINDOWS,
+        closing_flow: true,
         emitted: false,
         maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
     }))

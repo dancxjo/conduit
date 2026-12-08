@@ -143,7 +143,14 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let adapter = OllamaLocalModelAdapter {
+        let generation_program = if cfg!(unix)
+            && offer.supported_profiles.contains(&LocalModelKindProfile::GenerateFlow)
+        {
+            Some(super::generation_transport::select_program()?)
+        } else {
+            None
+        };
+        let mut adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
             model_name: self.model_name,
@@ -151,6 +158,7 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
+            generation_program,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to
@@ -158,7 +166,7 @@ impl OllamaDiscovery {
             // visible text. Keep the probe tiny and finite, but admit enough
             // output for the provider to demonstrate a usable completion.
             let warmup = adapter
-                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false)
+                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false, 4_096)
                 .map_err(|terminal| format!("local model warmup failed: {terminal:?}"))?;
             if warmup.response.is_empty() {
                 return Err("local model warmup produced no output".to_string());

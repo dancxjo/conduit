@@ -13,6 +13,9 @@ pub(crate) struct InstalledModelOptions {
     pub(crate) model_endpoint: Option<String>,
     #[arg(long, requires = "selected_model")]
     pub(crate) model_memory_mib: Option<u32>,
+    /// Retain one reviewed Ryan ONNX voice alongside this selected model.
+    #[arg(long, requires = "selected_model")]
+    pub(crate) model_ryan_voice: Option<std::path::PathBuf>,
     /// Also offer bounded text generation through this explicitly selected model.
     #[arg(long, requires = "selected_model")]
     pub(crate) model_generation: bool,

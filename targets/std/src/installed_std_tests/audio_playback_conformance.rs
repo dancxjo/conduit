@@ -147,19 +147,41 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
         host.advertisement().host_id.clone(),
         conduit_core::SignId::from("sign/converted-speech-playback-ready"),
     );
-    let plan = conduit_planner::plan_selected_realizations_with_characteristics_and_authority(
-        &plot,
-        conduit_planner::SelectedRealizationPlanning {
-            hosts: &advertisements,
-            bases: &[BaseImplementationId::from("conduit.base/local@1")],
-            requirements: &BTreeMap::new(),
-            advertisements: &[realization],
-            observations: &[observation],
-            policies: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
-            authority_grants: &[grant],
+    let playback_cord = plot
+        .connections
+        .iter()
+        .find(|cord| cord.source_port_id.as_str() == "converted")
+        .unwrap();
+    let connection_limits = BTreeMap::from([(
+        (
+            playback_cord.source_gear_id.clone(),
+            playback_cord.source_port_id.clone(),
+            playback_cord.sink_gear_id.clone(),
+            playback_cord.sink_port_id.clone(),
+        ),
+        conduit_planner::ConnectionQueueLimits {
+            item_capacity: 1,
+            byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
         },
+    )]);
+    let plan = conduit_planner::plan_selected_realizations_with_connection_limits(
+        &plot,
+        &advertisements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        &BTreeMap::new(),
+        &[realization],
+        &[observation],
+        &BTreeMap::new(),
+        conduit_planner::PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES,
+            authority_grants: &[grant],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &connection_limits,
     )
     .unwrap();
 
@@ -306,4 +328,60 @@ fn stale_selection_and_wrong_grant_fail_before_play() {
         error,
         conduit_planner::PlannerError::AuthorityGrantMissing(_)
     ));
+}
+
+#[test]
+fn remote_fragment_drains_its_exact_selected_playback_session() {
+    use conduit_kernel::scheduler::SchedulerStatus;
+    let mut host = host(FakePlaybackBehavior::Success);
+    let fragment = fragment(&host, true).unwrap();
+    let mut admitted = host.prepare_remote_fragment(&fragment).unwrap();
+    let mut calls = 0;
+    let mut drained = false;
+    for _ in 0..512 {
+        if let Some(request) = admitted.runtime_mut().next_host_request() {
+            if admitted
+                .runtime_mut()
+                .complete_playback_host_call(request)
+                .unwrap()
+            {
+                calls += 1;
+            } else {
+                let fixture_yield = admitted.runtime().host_request_view(request).unwrap();
+                assert_eq!(
+                    fixture_yield.contract_id.as_str(),
+                    "conduit-proof/audio-source-yield@1"
+                );
+                assert_eq!(fixture_yield.input, [0]);
+                admitted
+                    .runtime_mut()
+                    .complete_host_call(
+                        request,
+                        conduit_kernel::HostCallOutcome {
+                            disposition: conduit_kernel::HostCallDisposition::Completed,
+                            output: None,
+                            failure: None,
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+        if admitted.step().unwrap() == SchedulerStatus::Drained {
+            drained = true;
+            break;
+        }
+    }
+    assert!(drained);
+    assert_eq!(calls, 97, "96 PCM blocks and one exact drain");
+    let reports: Vec<_> = admitted.runtime().playback_reports().collect();
+    let [(_, playback)] = reports.as_slice() else {
+        panic!("expected one selected playback report");
+    };
+    assert_eq!(playback.lifecycle, PlaybackLifecycle::StoppedClosed);
+    assert_eq!(playback.metrics.blocks_committed, 96);
+    assert_eq!(playback.metrics.frames_committed, 24_576);
+    assert_eq!(playback.metrics.discontinuities, 0);
+    assert_eq!(playback.metrics.underruns, 0);
+    assert_eq!(playback.committed_pcm_sha256.len(), 64);
+    host.release_remote_fragment(admitted).unwrap();
 }

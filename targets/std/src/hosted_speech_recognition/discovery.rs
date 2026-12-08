@@ -42,8 +42,20 @@ impl WhisperDiscovery {
     }
 
     pub(super) fn verify(&self) -> Result<(), WhisperFailure> {
-        let current = Self::inspect(&self.executable, &self.model)
-            .map_err(|_| WhisperFailure::ProviderChanged)?;
+        self.verify_until(|| false)
+    }
+
+    pub(super) fn verify_until(
+        &self,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<(), WhisperFailure> {
+        let current =
+            Self::inspect_until(&self.executable, &self.model, cancelled).map_err(|failure| {
+                match failure {
+                    WhisperFailure::Cancelled => WhisperFailure::Cancelled,
+                    _ => WhisperFailure::ProviderChanged,
+                }
+            })?;
         if current.executable_sha256 != self.executable_sha256
             || current.model_sha256 != self.model_sha256
             || current.model_bytes != self.model_bytes
@@ -57,8 +69,16 @@ impl WhisperDiscovery {
         executable: impl AsRef<Path>,
         model: impl AsRef<Path>,
     ) -> Result<Self, WhisperFailure> {
-        let executable = exact_file(executable.as_ref(), MAXIMUM_EXECUTABLE_BYTES)?;
-        let model = exact_file(model.as_ref(), MAXIMUM_MODEL_BYTES)?;
+        Self::inspect_until(executable.as_ref(), model.as_ref(), || false)
+    }
+
+    fn inspect_until(
+        executable: &Path,
+        model: &Path,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, WhisperFailure> {
+        let executable = exact_file(executable, MAXIMUM_EXECUTABLE_BYTES)?;
+        let model = exact_file(model, MAXIMUM_MODEL_BYTES)?;
         if !is_executable(&executable)? {
             return Err(WhisperFailure::InvalidProvider);
         }
@@ -67,8 +87,8 @@ impl WhisperDiscovery {
             .map_err(|_| WhisperFailure::InvalidProvider)?
             .len();
         Ok(Self {
-            executable_sha256: digest_file(&executable, MAXIMUM_EXECUTABLE_BYTES)?,
-            model_sha256: digest_file(&model, MAXIMUM_MODEL_BYTES)?,
+            executable_sha256: digest_file(&executable, MAXIMUM_EXECUTABLE_BYTES, &mut cancelled)?,
+            model_sha256: digest_file(&model, MAXIMUM_MODEL_BYTES, cancelled)?,
             model_bytes,
             executable,
             model,
@@ -107,7 +127,11 @@ fn is_executable(_path: &Path) -> Result<bool, WhisperFailure> {
     Ok(false)
 }
 
-fn digest_file(path: &Path, maximum: u64) -> Result<String, WhisperFailure> {
+fn digest_file(
+    path: &Path,
+    maximum: u64,
+    cancelled: impl FnMut() -> bool,
+) -> Result<String, WhisperFailure> {
     let file = File::open(path).map_err(|_| WhisperFailure::InvalidProvider)?;
     let expected = file
         .metadata()
@@ -116,14 +140,22 @@ fn digest_file(path: &Path, maximum: u64) -> Result<String, WhisperFailure> {
     if expected == 0 || expected > maximum {
         return Err(WhisperFailure::InvalidProvider);
     }
-    digest_reader(file, expected, maximum)
+    digest_reader(file, expected, maximum, cancelled)
 }
-fn digest_reader(file: impl Read, expected: u64, maximum: u64) -> Result<String, WhisperFailure> {
+fn digest_reader(
+    file: impl Read,
+    expected: u64,
+    maximum: u64,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<String, WhisperFailure> {
     let mut file = file.take(maximum + 1);
     let mut total = 0u64;
     let mut digest = Sha256::new();
     let mut bytes = [0_u8; 64 * 1024];
     loop {
+        if cancelled() {
+            return Err(WhisperFailure::Cancelled);
+        }
         let read = file
             .read(&mut bytes)
             .map_err(|_| WhisperFailure::InvalidProvider)?;
@@ -146,15 +178,26 @@ fn digest_reader(file: impl Read, expected: u64, maximum: u64) -> Result<String,
 mod tests {
     use super::*;
     #[test]
+    fn cancellation_stops_bounded_hashing_between_reads() {
+        let mut calls = 0;
+        let hash = digest_reader(std::io::repeat(0), 128 * 1024, 128 * 1024, || {
+            calls += 1;
+            calls == 2
+        });
+        assert_eq!(hash, Err(WhisperFailure::Cancelled));
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
     fn changing_or_unending_provider_reads_refuse_within_the_byte_budget() {
         assert_eq!(
-            digest_reader(std::io::repeat(0), 4, 8),
+            digest_reader(std::io::repeat(0), 4, 8, || false),
             Err(WhisperFailure::InvalidProvider)
         );
         assert_eq!(
-            digest_reader(&b"short"[..], 8, 8),
+            digest_reader(&b"short"[..], 8, 8, || false),
             Err(WhisperFailure::ProviderChanged)
         );
-        assert!(digest_reader(&b"exact"[..], 5, 8).is_ok());
+        assert!(digest_reader(&b"exact"[..], 5, 8, || false).is_ok());
     }
 }

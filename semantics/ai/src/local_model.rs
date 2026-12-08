@@ -190,6 +190,25 @@ impl LocalModelOffer {
             .collect())
     }
 
+    /// Check the advertised Kind and exact artifact without building an offer catalog.
+    pub fn offers_artifact(
+        &self,
+        kind: &str,
+        artifact: &str,
+    ) -> Result<bool, LocalModelOfferInvalidity> {
+        self.validate()?;
+        let content = artifact
+            .strip_prefix(LOCAL_MODEL_ARTIFACT)
+            .and_then(|suffix| suffix.strip_prefix('/'));
+        Ok(
+            content == Some(self.identity.model_content_identity.as_str())
+                && self
+                    .supported_profiles
+                    .iter()
+                    .any(|profile| profile.kind() == kind),
+        )
+    }
+
     fn capability_offer(&self, profile: LocalModelKindProfile) -> CapabilityOffer {
         let contract = llm_contract(profile.kind()).expect("local profiles name catalogued kinds");
         let operation = HostCallRequirement {

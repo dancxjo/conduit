@@ -44,6 +44,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: Some(midi_input),
             midi_output: None,
             local_model: None,
@@ -110,6 +117,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: Some(midi_input),
             midi_output: Some(midi_output),
             local_model: None,
@@ -179,6 +193,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: Some(midi_input),
             midi_output: Some(midi_output),
             local_model: None,
@@ -242,6 +263,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: Some(midi_input),
             midi_output: None,
             local_model: None,
@@ -353,6 +381,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: None,
             midi_output: Some(midi_output),
             local_model: None,

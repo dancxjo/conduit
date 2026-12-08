@@ -1,5 +1,7 @@
 //! Finite operator-selected event/trigger ingress; ordinary Gears own cognition.
+use super::output::EpisodeJournal;
 use super::*;
+use conduit_std_host::episode_checkpoint::EpisodeHistoryResidence;
 
 pub(super) fn validate_positions(positions: &[usize], events: usize) -> Result<(), String> {
     if positions.is_empty()
@@ -35,29 +37,47 @@ pub(super) fn run(
         conduit_chat::MAXIMUM_EPISODE_EXPERIENCE_BYTES as u32,
         conduit_pete::prepare_pete_experience_input_bytes,
     )?;
-    let initial = args
-        .checkpoint_dir
-        .as_ref()
-        .map(|_| conduit_chat::initial_episode_memory());
-    let initial_authoring = planning::authoring_cadenced(initial.as_deref())?;
-    let (context, journal, _lock) = match args.checkpoint_dir {
+    let history = args.history_checkpoint_dir.is_some();
+    let root = args.history_checkpoint_dir.or(args.checkpoint_dir);
+    let initial = if root.is_some() {
+        let resident = conduit_chat::initial_episode_memory();
+        Some(if history {
+            conduit_chat::episode_history_checkpoint::upgrade(&resident)
+                .map_err(|error| format!("initialize Pete history: {error:?}"))?
+        } else {
+            resident
+        })
+    } else {
+        None
+    };
+    let author = |checkpoint: Option<&[u8]>| {
+        if history {
+            planning::authoring_cadenced_history(checkpoint.ok_or("missing Pete history seed")?)
+        } else {
+            planning::authoring_cadenced(checkpoint)
+        }
+    };
+    let initial_authoring = author(initial.as_deref())?;
+    let (context, journal, _lock) = match root {
         Some(root) => {
             let (context, lock) = checkpoint_context(&root, &initial_authoring)?;
-            let journal = EpisodeCheckpointResidence::open(&root, &context)?;
+            let journal = if history {
+                EpisodeJournal::History(EpisodeHistoryResidence::open(&root, &context)?)
+            } else {
+                EpisodeJournal::Resident(EpisodeCheckpointResidence::open(&root, &context)?)
+            };
             (context, Some(journal), Some(lock))
         }
         None => (context(&initial_authoring)?, None, None),
     };
-    let checkpoint = journal
-        .as_ref()
-        .map(EpisodeCheckpointResidence::recover_seed)
-        .transpose()?;
-    let completed = checkpoint
-        .as_deref()
-        .map(conduit_chat::decode_episode_checkpoint)
-        .transpose()
-        .map_err(|error| format!("read Pete episode count: {error:?}"))?
-        .map_or(0, |memory| *memory.completed());
+    let (checkpoint, completed) = match (&journal, &initial) {
+        (Some(journal), Some(initial)) => {
+            let checkpoint = journal.recover_seed(initial)?;
+            let completed = journal.completed(&checkpoint)?;
+            (Some(checkpoint), completed)
+        }
+        _ => (None, 0),
+    };
     let expected = completed
         .checked_add(args.reflection_after.len() as u64)
         .ok_or("Pete episode count exhausted")?;
@@ -72,8 +92,13 @@ pub(super) fn run(
         boot_id: format!("boot/pete-cognition/{}-{namespace}", std::process::id()).into(),
         offer_generation: conduit_core::OfferGeneration(1),
     };
+    let prepare_host = if history {
+        StdHost::new_with_local_model_frame_and_episode_history
+    } else {
+        StdHost::new_with_local_model_frame_and_episode_checkpoint
+    };
     let mut host = match checkpoint.as_deref() {
-        Some(checkpoint) => StdHost::new_with_local_model_frame_and_episode_checkpoint(
+        Some(checkpoint) => prepare_host(
             config,
             StdHostComposition::minimal(),
             Box::new(model),
@@ -88,7 +113,7 @@ pub(super) fn run(
         ),
     }?;
     let authoring = match checkpoint.as_deref() {
-        Some(checkpoint) => planning::authoring_cadenced(Some(checkpoint))?,
+        Some(checkpoint) => author(Some(checkpoint))?,
         None => initial_authoring,
     };
     let fragment = planning::plan_cadenced(&mut host, &authoring, checkpoint.is_some())?;
@@ -138,7 +163,7 @@ pub(super) fn run(
         })
         .transpose()?;
     let mut output = CadencedOutput {
-        episodes: EpisodeOutput::new(None, archive, journal, completed),
+        episodes: EpisodeOutput::with_journal(None, archive, journal, completed),
         reactions: 0,
         attention: 0,
     };

@@ -1,13 +1,16 @@
 //! Owns one prepared native reservation; replies become visible only after checks.
 use super::{
-    protocol::{self, Bootstrap, Prepared},
-    worker::{file_digest, Snapshot},
+    file_identity::file_digest,
+    process_snapshot::Snapshot,
+    protocol::{self, Prepared},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
+use crate::kernel_preparation::ImageMemoryLease;
 use conduit_ai::imported_onnx::ImportedOnnxResource;
-use sha2::{Digest, Sha256};
+#[cfg(feature = "native-model-backing")]
+use std::io::Read;
 use std::{
-    io::{Read, Write},
+    io::Write,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
@@ -15,7 +18,10 @@ use std::{
         Arc,
     },
 };
+pub(super) mod phonemizer;
 mod preparation_io;
+mod speech;
+pub use speech::PreparedNativeSpeech;
 mod transport;
 use transport::Exchange;
 static NEXT_TRANSPORT: AtomicU64 = AtomicU64::new(1);
@@ -48,89 +54,28 @@ impl PreparedNativeModel {
         grant: NativeBackingGrant,
         resource: Arc<ImportedOnnxResource>,
     ) -> Result<Self, NativeBackingRefusal> {
-        profile.validate()?;
-        grant.validate()?;
-        if resource.resource().bytes().len() != 77
-            || Sha256::digest(resource.resource().bytes()).as_slice()
-                != super::profile::MODEL_SHA256
-        {
-            return Err(NativeBackingRefusal::IdentityMismatch);
-        }
-        if file_digest(Path::new(&profile.runtime_library))? != profile.runtime_sha256 {
-            return Err(NativeBackingRefusal::IdentityMismatch);
-        }
-        let mut command = Command::new(executable);
-        command
-            .env_clear()
-            .current_dir("/")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        use std::os::unix::process::CommandExt;
-        unsafe {
-            command.pre_exec(|| {
-                let limit = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = command.spawn().map_err(|_| NativeBackingRefusal::Io)?;
-        let maximum = u32::from(profile.maximum_calls);
-        let mut guard = AdmissionChild { child };
-        let mut input = guard
-            .child
-            .stdin
-            .take()
-            .ok_or(NativeBackingRefusal::Protocol)?;
-        let mut output = guard
-            .child
-            .stdout
-            .take()
-            .ok_or(NativeBackingRefusal::Protocol)?;
-        nonblocking(&input)?;
-        nonblocking(&output)?;
-        let deadline = preparation_io::Deadline::new(
-            std::time::Instant::now() + super::profile::PREPARATION_IO_TIMEOUT,
-        );
-        protocol::send(
-            &mut deadline.io(&mut input),
-            &Bootstrap {
-                profile,
-                grant,
-                graph: resource.resource().bytes().to_vec(),
-            },
-        )
-        .map_err(|error| deadline.classify(error))?;
-        let ready: Prepared = protocol::receive(&mut deadline.io(&mut output))
-            .map_err(|error| deadline.classify(classify(&mut guard.child, error)))?;
-        let ledger = match ready {
-            Prepared::Ready(v) => *v,
-            Prepared::Refused(e) => return Err(e),
-        };
-        ledger.validate(grant)?;
-        // The kernel's stopped-at-ready process map, not a declared byte count,
-        // verifies the exact backing and domain spans before this object exists.
-        let observed = Snapshot::capture(guard.child.id())?
-            .ledger(ledger.fixed_io_span, ledger.execution_stack_span)?;
-        if observed != ledger {
-            return Err(NativeBackingRefusal::InvalidLedger);
-        }
-        let mut prepared_input = deadline.io(&mut input);
-        prepared_input
-            .write_all(b"G")
-            .and_then(|()| prepared_input.flush())
-            .map_err(|_| deadline.classify(NativeBackingRefusal::Io))?;
+        let WorkerPipes {
+            child,
+            input,
+            output,
+            ledger,
+            maximum,
+            backing: _,
+        } = start_worker(
+            executable,
+            profile,
+            grant,
+            resource.resource().bytes(),
+            super::profile::SCALAR_IMAGE,
+            super::profile::PROFILE,
+            None,
+            None,
+        )?;
         let transport = NEXT_TRANSPORT
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 value.checked_add(1)
             })
             .map_err(|_| NativeBackingRefusal::Capacity)?;
-        let child = guard.into_child();
         Ok(Self {
             child,
             input: Some(input),
@@ -164,6 +109,7 @@ impl PreparedNativeModel {
     pub fn resource(&self) -> &ImportedOnnxResource {
         &self.resource
     }
+    #[cfg(feature = "native-model-backing")]
     pub(crate) fn probe_capacity(&mut self) -> Result<(), NativeBackingRefusal> {
         if self.failed {
             return Err(NativeBackingRefusal::ProviderLost);
@@ -340,20 +286,37 @@ impl Drop for PreparedNativeModel {
 }
 struct AdmissionChild {
     child: Child,
+    backing: Option<ImageMemoryLease>,
 }
 impl AdmissionChild {
-    fn into_child(self) -> Child {
+    fn into_running(mut self) -> (Child, Option<ImageMemoryLease>) {
+        let backing = self.backing.take();
         let this = std::mem::ManuallyDrop::new(self);
-        // Move ownership without dropping the armed preparation guard.
-        unsafe { std::ptr::read(&this.child) }
+        // Transfer the live child to the prepared owner without retiring it.
+        (unsafe { std::ptr::read(&this.child) }, backing)
     }
 }
 impl Drop for AdmissionChild {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = terminate_worker(&mut self.child, self.backing.take());
     }
 }
+
+fn terminate_worker(
+    child: &mut Child,
+    backing: Option<ImageMemoryLease>,
+) -> Result<(), NativeBackingRefusal> {
+    let _ = child.kill();
+    if child.wait().is_err() {
+        // The worker may still own its mappings; preserve the original charge.
+        if let Some(backing) = backing {
+            core::mem::forget(backing);
+        }
+        return Err(NativeBackingRefusal::Io);
+    }
+    Ok(())
+}
+
 fn classify(child: &mut Child, fallback: NativeBackingRefusal) -> NativeBackingRefusal {
     if !matches!(fallback, NativeBackingRefusal::Io) {
         return fallback;
@@ -376,4 +339,101 @@ fn nonblocking(fd: &impl std::os::fd::AsRawFd) -> Result<(), NativeBackingRefusa
     } else {
         Ok(())
     }
+}
+
+struct WorkerPipes {
+    child: Child,
+    input: ChildStdin,
+    output: ChildStdout,
+    ledger: BackingLedger,
+    maximum: u32,
+    backing: Option<ImageMemoryLease>,
+}
+
+fn start_worker(
+    executable: &Path,
+    profile: NativeCpuProfile,
+    grant: NativeBackingGrant,
+    graph: &[u8],
+    image: protocol::ModelImage,
+    name: &'static str,
+    mode: Option<&str>,
+    backing: Option<ImageMemoryLease>,
+) -> Result<WorkerPipes, NativeBackingRefusal> {
+    profile.validate()?;
+    grant.validate()?;
+    image.verify(graph)?;
+    if file_digest(Path::new(&profile.runtime_library))? != profile.runtime_sha256 {
+        return Err(NativeBackingRefusal::IdentityMismatch);
+    }
+    let mut command = Command::new(executable);
+    command.args(mode);
+    command
+        .env_clear()
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        command.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_CORE, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn().map_err(|_| NativeBackingRefusal::Io)?;
+    let maximum = u32::from(profile.maximum_calls);
+    let mut guard = AdmissionChild { child, backing };
+    let mut input = guard
+        .child
+        .stdin
+        .take()
+        .ok_or(NativeBackingRefusal::Protocol)?;
+    let mut output = guard
+        .child
+        .stdout
+        .take()
+        .ok_or(NativeBackingRefusal::Protocol)?;
+    nonblocking(&input)?;
+    nonblocking(&output)?;
+    let deadline = preparation_io::Deadline::new(
+        std::time::Instant::now() + super::profile::PREPARATION_IO_TIMEOUT,
+    );
+    protocol::send_bootstrap(&mut deadline.io(&mut input), profile, grant, image, graph)
+        .map_err(|error| deadline.classify(error))?;
+    let ready: Prepared = protocol::receive(&mut deadline.io(&mut output))
+        .map_err(|error| deadline.classify(classify(&mut guard.child, error)))?;
+    let ledger = match ready {
+        Prepared::Ready(v) => *v,
+        Prepared::Refused(e) => return Err(e),
+    };
+    ledger.validate_for(grant, name)?;
+    // The kernel's stopped-at-ready process map, not a declared byte count,
+    // verifies the exact backing and domain spans before this object exists.
+    let mut observed = Snapshot::capture(guard.child.id())?
+        .ledger(ledger.fixed_io_span, ledger.execution_stack_span)?;
+    observed.profile = name.into();
+    if observed != ledger {
+        return Err(NativeBackingRefusal::InvalidLedger);
+    }
+    let mut prepared_input = deadline.io(&mut input);
+    prepared_input
+        .write_all(b"G")
+        .and_then(|()| prepared_input.flush())
+        .map_err(|_| deadline.classify(NativeBackingRefusal::Io))?;
+    let (child, backing) = guard.into_running();
+    Ok(WorkerPipes {
+        child,
+        input,
+        output,
+        ledger,
+        maximum,
+        backing,
+    })
 }

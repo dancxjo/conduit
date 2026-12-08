@@ -7,7 +7,7 @@ use conduit_protected_line::{ProtectedSessionPolicy, SessionLimits};
 use conduit_std_host::{
     body_clock_line::ProtectedTcpFrameCarrier,
     remote_cord_sessions::{member::PreparedMemberCord, MEMBER_PROTECTED_TCP_BASE},
-    SelectedMemberTcpConnection,
+    PreparedMemberFragments, SelectedMemberTcpConnection,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -41,10 +41,25 @@ impl Drop for Selection {
     }
 }
 
-pub(super) struct ArmedListener {
+struct ArmedListener {
     listener: TcpListener,
     scope: [u8; 32],
     deadline: Instant,
+}
+
+/// Socket custody for one prepared participant, used only after the caller
+/// has established the exact participant and current authorization.
+#[derive(Default)]
+pub(crate) struct SelectedTcpCords {
+    armed: Option<ArmedListener>,
+}
+
+pub(crate) struct TcpPreparation<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) wake: &'a Wake,
+    pub(crate) plan: &'a BodyPlan,
+    pub(crate) play: &'a BodyPlayIdentity,
+    pub(crate) expires_at_millis: u64,
 }
 
 impl MemberRun {
@@ -67,6 +82,49 @@ impl MemberRun {
             .fragments
             .as_mut()
             .ok_or("startup fragment preparation is absent")?;
+        self.selected_tcp_cords.prepare(
+            host,
+            ticket,
+            TcpPreparation {
+                root,
+                wake,
+                plan,
+                play,
+                expires_at_millis: authenticated.federation.expires_at_millis,
+            },
+            request,
+            arm_only,
+        )
+    }
+}
+
+impl SelectedTcpCords {
+    pub(crate) fn prepare(
+        &mut self,
+        host: &StdHost,
+        ticket: &mut PreparedMemberFragments,
+        scope: TcpPreparation<'_>,
+        request: &FragmentCordRequest,
+        arm_only: bool,
+    ) -> Result<(), String> {
+        let TcpPreparation {
+            root,
+            wake,
+            plan,
+            play,
+            expires_at_millis,
+        } = scope;
+        let receipt = ticket.receipt();
+        let current = host.advertisement();
+        if &receipt.global_play != play
+            || receipt.host_id != current.host_id
+            || receipt.boot_id != current.boot_id
+            || receipt.offer_generation != current.offer_generation
+        {
+            return Err(
+                "selected TCP preparation differs from the current Host or Body Play".into(),
+            );
+        }
         let source_is_local = ticket.receipt().fragments.contains(&request.source);
         let sink_is_local = ticket.receipt().fragments.contains(&request.sink);
         let (local_receipt, direction) = match (source_is_local, sink_is_local) {
@@ -106,10 +164,8 @@ impl MemberRun {
             selection.transport_binding(),
         )
         .map_err(|error| format!("prepare exact member TCP scope: {error:?}"))?;
-        let remaining = authenticated
-            .federation
-            .expires_at_millis
-            .saturating_sub(crate::durable_host::current_time_millis()?);
+        let remaining =
+            expires_at_millis.saturating_sub(crate::durable_host::current_time_millis()?);
         let timeout_millis = u32::try_from(remaining.min(u64::from(selection.timeout_millis)))
             .map_err(|_| "member TCP deadline is invalid")?;
         if timeout_millis == 0 {
@@ -123,11 +179,11 @@ impl MemberRun {
             .ok_or("member TCP preparation deadline overflow")?;
         let scope = selection.arming_scope(request)?;
         if arm_only {
-            if direction != RemoteCordDirection::Ingress || self.armed_tcp.is_some() {
+            if direction != RemoteCordDirection::Ingress || self.armed.is_some() {
                 return Err("member TCP arming requires one original unarmed sink".into());
             }
             let listener = bind_selected(selection.sink)?;
-            self.armed_tcp = Some(ArmedListener {
+            self.armed = Some(ArmedListener {
                 listener,
                 scope,
                 deadline,
@@ -137,17 +193,10 @@ impl MemberRun {
         let (listener, deadline) = match direction {
             RemoteCordDirection::Egress => (None, deadline),
             RemoteCordDirection::Ingress => {
-                if self
-                    .armed_tcp
-                    .as_ref()
-                    .is_none_or(|armed| armed.scope != scope)
-                {
+                if self.armed.as_ref().is_none_or(|armed| armed.scope != scope) {
                     return Err("member TCP sink was not armed against this exact scope".into());
                 }
-                let armed = self
-                    .armed_tcp
-                    .take()
-                    .expect("validated member TCP listener");
+                let armed = self.armed.take().expect("validated member TCP listener");
                 (Some(armed.listener), deadline.min(armed.deadline))
             }
         };

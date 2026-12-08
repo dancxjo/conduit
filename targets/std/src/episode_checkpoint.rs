@@ -153,3 +153,77 @@ impl EpisodeCheckpointResidence {
         Ok(*state.completed())
     }
 }
+
+/// Durable custody for the separately typed eight-record history checkpoint.
+pub struct EpisodeHistoryResidence {
+    journal: FileDurableStateResidence,
+    wake: String,
+    wake_sequence: u64,
+}
+
+impl EpisodeHistoryResidence {
+    pub fn open(root: &Path, context: &BodyConversationContext) -> Result<Self, String> {
+        use conduit_chat::episode_history_checkpoint::{checkpoint_type, MAXIMUM_HISTORY_BYTES};
+        let wake = context.wake_id.as_str().to_owned();
+        let journal = FileDurableStateResidence::open_prepared(
+            root,
+            DurableStateBinding {
+                body: context.body_id.as_str().into(),
+                state: format!("body/episode-history/{wake}").into(),
+                value_kind: checkpoint_type()
+                    .profile()
+                    .map_err(|error| format!("episode history profile: {error:?}"))?
+                    .value_kind()
+                    .clone(),
+                maximum_value_bytes: MAXIMUM_HISTORY_BYTES as u32,
+            },
+            MAXIMUM_HISTORY_BYTES as u32,
+        )
+        .map_err(|error| format!("open episode history residence: {error:?}"))?;
+        Ok(Self {
+            journal,
+            wake,
+            wake_sequence: context.wake_sequence,
+        })
+    }
+
+    pub fn recover(&self) -> Result<Option<Vec<u8>>, String> {
+        match self
+            .journal
+            .recover_value()
+            .map_err(|error| format!("recover episode history: {error:?}"))?
+        {
+            (RecoveryDisposition::Absent, None) => Ok(None),
+            (RecoveryDisposition::Recovered { generation }, Some(bytes)) => {
+                if self.generation(&bytes)? != generation {
+                    return Err("history generation differs from episode count".into());
+                }
+                Ok(Some(bytes))
+            }
+            _ => Err("inconsistent episode history recovery".into()),
+        }
+    }
+
+    pub fn commit(&self, checkpoint: &[u8]) -> Result<(), String> {
+        let generation = self.generation(checkpoint)?;
+        self.journal
+            .commit(generation, checkpoint)
+            .map(|_| ())
+            .map_err(|error| format!("commit episode history: {error:?}"))
+    }
+
+    fn generation(&self, bytes: &[u8]) -> Result<u64, String> {
+        let state = conduit_chat::episode_history_checkpoint::recover(bytes)
+            .map_err(|error| format!("invalid episode history: {error:?}"))?;
+        let EpisodeMemoryOwner::Bound(owner) = state.owner() else {
+            return Err("episode history must have a committed owner".into());
+        };
+        if owner.body_id() != &self.journal.binding().body
+            || owner.wake_id() != &self.wake
+            || *owner.wake_sequence() != self.wake_sequence
+        {
+            return Err("episode history belongs to a different Body or Wake".into());
+        }
+        Ok(*state.completed())
+    }
+}

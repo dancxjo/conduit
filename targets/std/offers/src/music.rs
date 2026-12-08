@@ -26,6 +26,9 @@ pub const MUSIC_SYNTH_HOST_CALL: &str = "conduit.host/music-synth-render-fixed-q
 pub const AUDIO_PLAY_ALSA_HW_PROFILE: &str = "std/alsa-hw-s16le-48000-stereo-p256-b1024@1";
 pub const AUDIO_PLAY_ALSA_HW_IMPLEMENTATION: &str = "std/kernel-audio-play-alsa-hw@1";
 pub const AUDIO_PLAY_ALSA_HW_ARTIFACT: &str = "conduit-std-host/alsa-aplay-hw@1";
+pub const AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION: &str =
+    "std/kernel-audio-continuous-play-alsa-hw@1";
+pub const AUDIO_CONTINUOUS_PLAY_ALSA_CAPABILITY: &str = "audio-continuous-play-alsa-hw";
 pub const AUDIO_PLAY_ALSA_HW_OPERATION: &str = "conduit.host/audio-play-alsa-hw@1";
 pub const AUDIO_PLAYBACK_RESOURCE_CLASS: &str = "conduit.resource/audio-playback-alsa-hw@1";
 pub const AUDIO_PLAYBACK_AUTHORITY_CONTRACT: &str = "conduit.authority/audio-playback@1";
@@ -39,16 +42,22 @@ pub const AUDIO_WAV_ARTIFACT_OPERATION: &str = "conduit.host/audio-wav-write@1";
 pub const AUDIO_WAV_ARTIFACT_RESOURCE_CLASS: &str = "conduit.resource/storage/artifact@1";
 pub const AUDIO_WAV_ARTIFACT_AUTHORITY_CONTRACT: &str = "conduit.authority/artifact-write@1";
 pub const AUDIO_CONVERT_PCM_PROFILE: &str = "std/pcm-s16le-mono-22050-to-stereo-48000@1";
+pub const AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION: &str =
+    "std/kernel-pcm-flow-nearest-s16le-mono-22050-to-stereo-48000@1";
 pub const AUDIO_CONVERT_PCM_IMPLEMENTATION: &str =
     "std/kernel-pcm-nearest-s16le-mono-22050-to-stereo-48000@1";
 pub const AUDIO_CONVERT_PCM_ARTIFACT: &str = "conduit-std-host/pcm-profile-conversion@1";
 pub const AUDIO_CONVERT_PCM_OPERATION: &str = "conduit.host/pcm-profile-convert@1";
 pub const AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES: u32 = 131_072;
-pub const AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK: u16 = 25;
+pub const AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK: u16 = 100;
 pub const AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
     as u32
     + AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32 * 2;
-pub const AUDIO_CONVERT_PCM_OUTPUT_FRAMES: u16 = 55;
+pub const AUDIO_CONVERT_PCM_OUTPUT_FRAMES: u16 =
+    ((AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32 * 48_000).div_ceil(22_050)) as u16;
+const _: () = assert!(
+    AUDIO_CONVERT_PCM_OUTPUT_FRAMES <= conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES
+);
 pub const AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BLOCKS: u16 = (AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES / 2)
     .div_ceil(AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK as u32)
     as u16;
@@ -141,14 +150,36 @@ pub fn music_synth_reference_offer() -> CapabilityOffer {
 }
 
 pub fn audio_play_alsa_hw_offer() -> CapabilityOffer {
-    let contract = conduit_semantic_catalog::audio_play_contract();
+    playback_offer(false)
+}
+
+pub fn audio_continuous_play_alsa_offer() -> CapabilityOffer {
+    playback_offer(true)
+}
+
+fn playback_offer(continuous: bool) -> CapabilityOffer {
+    let (contract, revision, capability, implementation) = if continuous {
+        (
+            conduit_semantic_catalog::audio_continuous_play_contract(),
+            conduit_semantic_catalog::AUDIO_CONTINUOUS_PLAY_REVISION,
+            AUDIO_CONTINUOUS_PLAY_ALSA_CAPABILITY,
+            AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
+        )
+    } else {
+        (
+            conduit_semantic_catalog::audio_play_contract(),
+            conduit_semantic_catalog::AUDIO_PLAY_REVISION,
+            "audio-play-alsa-hw",
+            AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+        )
+    };
     conduit_semantic_catalog::realization_offer(
         contract,
-        conduit_semantic_catalog::AUDIO_PLAY_REVISION,
+        revision,
         identity(
-            "audio-play-alsa-hw",
+            capability,
             AUDIO_PLAY_ALSA_HW_PROFILE,
-            AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+            implementation,
             AUDIO_PLAY_ALSA_HW_ARTIFACT,
         ),
         vec![HostCallRequirement {
@@ -212,14 +243,46 @@ pub fn audio_write_wav_artifact_offer() -> CapabilityOffer {
 }
 
 pub fn audio_convert_pcm_profile_offer() -> CapabilityOffer {
-    let contract = conduit_semantic_catalog::audio_convert_pcm_profile_contract();
+    audio_convert_pcm_profile_offer_ref().clone()
+}
+
+pub fn audio_convert_pcm_profile_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| conversion_offer(false))
+}
+
+pub fn audio_convert_pcm_flow_offer() -> CapabilityOffer {
+    audio_convert_pcm_flow_offer_ref().clone()
+}
+
+pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| conversion_offer(true))
+}
+
+fn conversion_offer(flow: bool) -> CapabilityOffer {
+    let (contract, revision, capability, implementation) = if flow {
+        (
+            conduit_semantic_catalog::audio_convert_pcm_flow_contract(),
+            conduit_semantic_catalog::AUDIO_CONVERT_PCM_FLOW_REVISION,
+            "audio-convert-pcm-flow",
+            AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION,
+        )
+    } else {
+        (
+            conduit_semantic_catalog::audio_convert_pcm_profile_contract(),
+            conduit_semantic_catalog::AUDIO_CONVERT_PCM_PROFILE_REVISION,
+            "audio-convert-pcm-profile",
+            AUDIO_CONVERT_PCM_IMPLEMENTATION,
+        )
+    };
     conduit_semantic_catalog::realization_offer(
         contract,
-        conduit_semantic_catalog::AUDIO_CONVERT_PCM_PROFILE_REVISION,
+        revision,
         identity(
-            "audio-convert-pcm-profile",
+            capability,
             AUDIO_CONVERT_PCM_PROFILE,
-            AUDIO_CONVERT_PCM_IMPLEMENTATION,
+            implementation,
             AUDIO_CONVERT_PCM_ARTIFACT,
         ),
         vec![HostCallRequirement {

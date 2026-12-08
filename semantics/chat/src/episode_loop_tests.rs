@@ -441,3 +441,110 @@ fn episode_checkpoint_keeps_its_wake_and_byte_bound() {
         7
     );
 }
+
+#[test]
+fn longer_checkpoint_recovers_evidence_beyond_the_resident_window() {
+    use crate::generated::{EpisodeHistoryCheckpointV1, EpisodeHistoryRecordsV1};
+    use conduit_plot::rust_binding::BoundedSequence;
+
+    let mut composer = EpisodeComposer::new();
+    composer.admit_context(&context(2, "Pete")).unwrap();
+    let mut resident = EpisodeMemoryCell::new().unwrap();
+    let mut history = BoundedSequence::new();
+    for index in 1..=8 {
+        let text = if index == 1 {
+            "cobalt heron".into()
+        } else {
+            alloc::format!("observed entry {index}")
+        };
+        episode(&mut composer, &mut resident, &text, true, "Yes.");
+        let current = EpisodeMemoryState::decode(resident.current()).unwrap();
+        history
+            .push(current.memories().get().as_slice().last().unwrap().clone())
+            .unwrap();
+    }
+    let current = EpisodeMemoryState::decode(resident.current()).unwrap();
+    assert_eq!(*current.memories().get().as_slice()[0].episode(), 5);
+    assert!(history.push(history.as_slice()[0].clone()).is_err());
+
+    let upgraded =
+        crate::episode_loop::episode_history_checkpoint::upgrade(resident.current()).unwrap();
+    let migrated = EpisodeHistoryCheckpointV1::decode(&upgraded).unwrap();
+    assert_eq!(migrated.owner(), current.owner());
+    assert_eq!(migrated.completed(), current.completed());
+    assert_eq!(
+        migrated.memories().get().as_slice(),
+        current.memories().get().as_slice()
+    );
+
+    let checkpoint = EpisodeHistoryCheckpointV1::new(
+        8,
+        EpisodeHistoryRecordsV1::new(history).unwrap(),
+        current.owner().clone(),
+    )
+    .unwrap();
+    let encoded = checkpoint.clone().encode().unwrap();
+    assert!(encoded.len() <= 16_384);
+    let restored = crate::episode_loop::episode_history_checkpoint::recover(&encoded).unwrap();
+    let first = restored.memories().get().as_slice()[0].clone();
+    let invalid = EpisodeHistoryCheckpointV1::new(
+        8,
+        EpisodeHistoryRecordsV1::new(
+            BoundedSequence::try_from_iter([first.clone(), first]).unwrap(),
+        )
+        .unwrap(),
+        restored.owner().clone(),
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    assert_eq!(
+        crate::episode_loop::episode_history_checkpoint::recover(&invalid),
+        Err(EpisodeRefusal::MemoryOutOfOrder)
+    );
+    assert_eq!(
+        crate::episode_loop::episode_history_checkpoint::recover(&vec![0; 8_193]),
+        Err(EpisodeRefusal::MemoryMalformed)
+    );
+    assert_eq!(restored, checkpoint);
+    assert_eq!(restored.owner(), current.owner());
+    assert_eq!(*restored.memories().get().as_slice()[0].episode(), 1);
+    assert_eq!(
+        crate::episode_loop::select_history_for_proof(
+            "cobalt heron",
+            restored.memories().get().as_slice()
+        ),
+        [1]
+    );
+    assert!(crate::episode_loop::select_history_for_proof(
+        "cobalt heron",
+        current.memories().get().as_slice()
+    )
+    .is_empty());
+    let query = EpisodeObservation::decode(&observation(
+        "question",
+        "What was the cobalt heron?",
+        false,
+    ))
+    .unwrap();
+    let mut restarted = EpisodeComposer::new();
+    restarted.admit_context(&context(2, "Pete")).unwrap();
+    restarted
+        .compose_from_history(query.clone(), &encoded)
+        .unwrap();
+    assert!(restarted.request().len() <= MAXIMUM_EPISODE_PROMPT_BYTES);
+    let prompt: serde_json::Value = serde_json::from_slice(restarted.request()).unwrap();
+    let recalled = prompt["recalled"].as_array().unwrap();
+    assert_eq!(recalled.len(), 1);
+    assert_eq!(recalled[0]["observation"]["content"], "cobalt heron");
+    let pending = crate::EpisodePending::decode(restarted.pending()).unwrap();
+    assert_eq!(*pending.episode(), 9);
+    assert_eq!(*pending.recalled().get().as_slice()[0].episode(), 1);
+    let mut wrong_wake = EpisodeComposer::new();
+    wrong_wake.admit_context(&context(3, "Pete")).unwrap();
+    assert_eq!(
+        wrong_wake.compose_from_history(query, &encoded),
+        Err(EpisodeRefusal::ContextChangedIdentity)
+    );
+    assert!(EpisodeMemoryCell::from_checkpoint(&encoded).is_err());
+}

@@ -29,6 +29,12 @@ pub fn language_coverage_profile() -> KindId {
         .clone()
 }
 
+/// Inspect the exact generated coverage type without constructing an owned Type.
+pub fn has_canonical_language_coverage_type(bytes: &[u8]) -> bool {
+    conduit_core::validate_canonical_structured_value(bytes)
+        .is_ok_and(|value| value.type_bytes() == crate::generated::LANGUAGECOVERAGE_SEMANTIC_TYPE)
+}
+
 pub fn language_request_profile() -> KindId {
     LanguageRequest::semantic_type()
         .expect("checked request Type")

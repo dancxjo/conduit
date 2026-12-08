@@ -1,0 +1,28 @@
+plot pete-conversation {
+    commit: speech/commit-generated-replies
+    voice: speech/synthesize-stream(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=705600, maximum-audio-millis=16000, maximum-segments=8)
+    convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right", maximum-blocks = 15000, maximum-audio-millis = 16000)
+    speaker: audio/play(maximum-blocks = 15000, maximum-audio-millis = 16000)
+    capture: media/listen-microphone-pcm
+    endpoint: speech/endpoint-windows
+    recognize: speech/recognize-windows(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
+    recognized: speech/commit-recognized-turn
+    speech-text: speech/addressed-turn-to-text("Pete")
+    context: body/conversation-context
+    prompt: body/chat-prompt
+    model: llm/generate-flow(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 768, maximum-work-units = 4096, maximum-history-items = 0, provider-loss-as-result = 1)
+    "capture" >> capture.request
+    capture.pcm >> endpoint.frames
+    endpoint.clip >> recognize.clip
+    recognize.events >> recognized.events
+    recognized.message >> speech-text.message
+    speech-text.text >> prompt.message
+    context.context >> prompt.context
+    prompt.request >> model.request
+    reply-text: llm/result-flow-to-text
+    model.result >> reply-text.result
+    reply-text.text >> commit.generated
+    commit.segments >> voice.text
+    voice.audio >> convert.audio
+    convert.converted >> speaker.audio
+}

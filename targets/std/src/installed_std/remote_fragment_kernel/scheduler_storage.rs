@@ -15,13 +15,17 @@ impl RemoteSchedulerStorage {
         fragment: &PlanFragment,
         lowered: &LoweredPlanFragment,
         retention: RemoteSignRetention,
+        hosted_frame: Option<&crate::HostedFrameBack>,
     ) -> Result<Self, String> {
         let mut value_items = 0_u16;
         let mut value_bytes = 0_u32;
         let mut maximum_value_bytes = super::super::TICK_ENCODED_LEN;
         let mut sign_items = 32_u16;
         for placement in &fragment.placements {
-            let budget = preparation::back_budget(placement)?;
+            let budget = match hosted_frame.filter(|frame| frame.matches(placement)) {
+                Some(frame) => frame.budget(),
+                None => preparation::back_budget(placement)?,
+            };
             value_items = value_items
                 .checked_add(budget.value_items)
                 .ok_or("remote fragment value item budget overflow")?;
@@ -45,12 +49,38 @@ impl RemoteSchedulerStorage {
                 maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
             }
         }
+        for port in &lowered.fore_ports {
+            if port.direction == conduit_core::PortDirection::Input {
+                let cord = exact_cord(lowered, port.cord)?;
+                value_items = value_items
+                    .checked_add(cord.item_capacity)
+                    .ok_or("external Fore ingress value item budget overflow")?;
+                value_bytes = value_bytes
+                    .checked_add(cord.byte_capacity)
+                    .ok_or("external Fore ingress value byte budget overflow")?;
+                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
+            }
+        }
+        let sign_items = sign_items.max(retention.event_items);
+        // Local Fore correlation retains one kernel Sign per admitted transfer.
+        // Reserve the same lifetime correlation bound as the ordinary Fore runner.
+        let fore_sign_items = if lowered
+            .fore_ports
+            .iter()
+            .any(|port| port.selected_line.is_none())
+        {
+            sign_items
+        } else {
+            0
+        };
         Ok(Self {
             value_items: value_items.max(1),
             value_bytes: value_bytes.max(1),
             maximum_value_bytes,
-            sign_items: sign_items.max(retention.event_items),
-            remote_sign_items: remote_sign_capacity(lowered)?.max(retention.remote_items),
+            sign_items,
+            remote_sign_items: remote_sign_capacity(lowered)?
+                .max(retention.remote_items)
+                .max(fore_sign_items),
         })
     }
 
@@ -97,6 +127,15 @@ impl RemoteSchedulerStorage {
 }
 
 impl InstalledRemoteFragment {
+    pub(crate) fn prepared_remote_sign_items(
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        retention: RemoteSignRetention,
+    ) -> Result<u16, String> {
+        let storage = RemoteSchedulerStorage::prepare(fragment, lowered, retention, None)?;
+        Ok(storage.sign_items.max(storage.remote_sign_items))
+    }
+
     /// Requested storage for unfused scheduler preparation. This includes the
     /// transient tables while the scheduler is installed. It leaves lowering,
     /// drivers, Backs and carrier ownership to their respective admissions.
@@ -108,7 +147,8 @@ impl InstalledRemoteFragment {
         if !lowered.fusions.is_empty() {
             return Err("remote scheduler backing needs a separate fused Back layout".into());
         }
-        RemoteSchedulerStorage::prepare(fragment, lowered, retention)?.unfused_requested_bytes()
+        RemoteSchedulerStorage::prepare(fragment, lowered, retention, None)?
+            .unfused_requested_bytes()
     }
 }
 

@@ -9,7 +9,7 @@ mod base_registration;
 mod discovery;
 mod discovery_rows;
 mod executable_identity;
-#[cfg(test)]
+#[cfg(any(test, feature = "playback-fixture"))]
 mod fake;
 mod playback_identity;
 mod proof;
@@ -86,7 +86,7 @@ pub struct HostedPlaybackSelection {
     delivery_mode: PlaybackDeliveryMode,
     executable_sha256: Option<[u8; 32]>,
     source_base_id: Option<String>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "playback-fixture"))]
     fake_behavior: Option<fake::FakePlaybackBehavior>,
 }
 
@@ -111,7 +111,7 @@ impl HostedPlaybackSelection {
             delivery_mode: PlaybackDeliveryMode::Direct,
             executable_sha256: None,
             source_base_id: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             fake_behavior: None,
         }
     }
@@ -209,7 +209,46 @@ impl HostedPlaybackSelection {
         }
     }
 
-    #[cfg(test)]
+    pub(crate) fn supports_continuous_playback(&self) -> bool {
+        self.delivery_mode == PlaybackDeliveryMode::Direct
+    }
+
+    pub fn continuous_realization_advertisement(
+        &self,
+        host_id: HostId,
+    ) -> Option<RealizationAdvertisement> {
+        if !self.supports_continuous_playback() {
+            return None;
+        }
+        let mut advertisement = self.realization_advertisement(host_id);
+        advertisement.capability_id =
+            CapabilityId::from(conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_CAPABILITY);
+        advertisement.characteristics.retain(|entry| {
+            entry.definition.characteristic_id.as_str()
+                != conduit_semantic_catalog::AUDIO_MAXIMUM_BLOCKS_CHARACTERISTIC
+        });
+        Some(advertisement)
+    }
+
+    /// Select the in-process PCM proof sink. It has no device or executable.
+    #[cfg(feature = "playback-fixture")]
+    pub fn deterministic_fixture(boot_id: BootId, offer_generation: OfferGeneration) -> Self {
+        Self::deterministic_fake(
+            AlsaPlaybackObservation {
+                card_index: 0,
+                card_id: "FIXTURE".into(),
+                card_name: "In-process PCM fixture".into(),
+                device: 0,
+                device_name: "Digest sink".into(),
+                base_identity: "fixture-base".into(),
+            },
+            boot_id,
+            offer_generation,
+            fake::FakePlaybackBehavior::Success,
+        )
+    }
+
+    #[cfg(any(test, feature = "playback-fixture"))]
     pub(crate) fn deterministic_fake(
         observation: AlsaPlaybackObservation,
         boot_id: BootId,
@@ -252,7 +291,7 @@ fn label(id: &str, value: &str) -> RealizationCharacteristic {
 
 pub(crate) enum PlaybackSession {
     Alsa(AlsaAplaySession),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "playback-fixture"))]
     Fake(fake::FakePlaybackSession),
     Staged(staged::StagedPlaybackSession),
 }
@@ -266,7 +305,7 @@ impl PlaybackSession {
     }
 
     fn resolved_direct(selection: HostedPlaybackSelection) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "playback-fixture"))]
         if let Some(behavior) = selection.fake_behavior {
             return Self::Fake(fake::FakePlaybackSession::new(selection, behavior));
         }
@@ -276,7 +315,7 @@ impl PlaybackSession {
     pub(crate) fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
         match self {
             Self::Alsa(session) => session.write_frame(encoded),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             Self::Fake(session) => session.write_frame(encoded),
             Self::Staged(session) => session.write_frame(encoded),
         }
@@ -285,7 +324,7 @@ impl PlaybackSession {
     pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {
         match self {
             Self::Alsa(session) => session.drain(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             Self::Fake(session) => session.drain(),
             Self::Staged(session) => session.drain(),
         }
@@ -294,7 +333,7 @@ impl PlaybackSession {
     pub(crate) fn stop(&mut self) -> Result<(), PlaybackFailure> {
         match self {
             Self::Alsa(session) => session.stop(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             Self::Fake(session) => session.stop(),
             Self::Staged(session) => session.stop(),
         }
@@ -303,7 +342,7 @@ impl PlaybackSession {
     pub(crate) fn lifecycle(&self) -> PlaybackLifecycle {
         match self {
             Self::Alsa(session) => session.lifecycle(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             Self::Fake(session) => session.lifecycle(),
             Self::Staged(session) => session.lifecycle(),
         }
@@ -312,7 +351,7 @@ impl PlaybackSession {
     pub(crate) fn report(&self) -> PlaybackReport {
         match self {
             Self::Alsa(session) => session.report(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             Self::Fake(session) => session.report(),
             Self::Staged(session) => session.report(),
         }

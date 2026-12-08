@@ -1,0 +1,29 @@
+plot pete-spoken-history (
+    >> context: BodyConversationContext...|
+    >> frames: PeteCognitionFrame...|
+    >> reflections: U64...| <= 8B
+    reactions: EpisodeExperienceInput...| >>
+    attention: $EpisodeExperience <= 128KiB >>
+    episodes: EpisodeRecord...| >>
+    checkpoints: EpisodeHistoryCheckpointV1... >>
+) {
+    cognition: pete-cognition
+    reply: committed-reply
+    commit: speech/commit-generated-replies
+    voice: speech/synthesize-stream(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 705600, maximum-audio-millis = 16000, maximum-segments = 8)
+    convert: audio/convert-pcm-flow(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right")
+    speaker: audio/continuous-play
+
+    context >> cognition.context
+    frames >> cognition.frames
+    reflections >> cognition.reflections
+    cognition.reactions >> reactions
+    cognition.attention >> attention
+    cognition.episodes >> episodes
+    cognition.checkpoints >> checkpoints
+    cognition.episodes >> reply.episodes
+    reply.text >> commit.generated
+    commit.segments >> voice.text
+    voice.audio >> convert.audio
+    convert.converted >> speaker.audio
+}

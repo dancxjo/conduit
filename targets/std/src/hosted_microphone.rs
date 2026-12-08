@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod pcm_stream;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+pub use pcm_stream::{MicrophonePcmStream, MicrophoneStreamStatus};
 use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
@@ -70,6 +72,7 @@ pub enum MicrophoneFailure {
     Timeout = 14,
     Cancelled = 15,
     InexactFormat = 16,
+    CaptureDiscontinuity = 17,
 }
 
 impl core::fmt::Display for MicrophoneFailure {
@@ -125,6 +128,51 @@ pub struct AlsaMicrophoneAdapter {
     last_receipt: Option<MicrophoneCaptureReceipt>,
 }
 
+/// One owned, bounded capture whose pipes can advance without waiting for EOF.
+pub(crate) struct PendingCapture {
+    child: Child,
+    pipes: provider_io::CapturePipes,
+    maximum_audio_bytes: Option<usize>,
+}
+
+impl Drop for PendingCapture {
+    fn drop(&mut self) {
+        stop(&mut self.child);
+    }
+}
+
+fn encode_capture_clip(raw: &[u8], clock_id: u64) -> Result<Vec<u8>, MicrophoneFailure> {
+    let bytes_per_frame = CHANNELS as usize * BYTES_PER_SAMPLE as usize;
+    let block_bytes =
+        usize::from(conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK) * bytes_per_frame;
+    let mut encoded_frames = Vec::with_capacity(raw.len().div_ceil(block_bytes));
+    let mut start_frame = 0_u64;
+    for payload in raw.chunks(block_bytes) {
+        let frame_count = u16::try_from(payload.len() / bytes_per_frame)
+            .map_err(|_| MicrophoneFailure::OutputOverflow)?;
+        let header = conduit_audio::PcmFrameHeader::new(
+            conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
+            SAMPLE_RATE_HZ,
+            conduit_audio::PcmChannelLayout::Mono,
+            frame_count,
+            clock_id,
+            start_frame,
+            false,
+        )
+        .map_err(|_| MicrophoneFailure::ReadFailed)?;
+        encoded_frames.push(
+            header
+                .encode_frame(payload)
+                .map_err(|_| MicrophoneFailure::ReadFailed)?,
+        );
+        start_frame = start_frame
+            .checked_add(u64::from(frame_count))
+            .ok_or(MicrophoneFailure::OutputOverflow)?;
+    }
+    let frames = encoded_frames.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    conduit_audio::encode_pcm_clip(&frames).map_err(|_| MicrophoneFailure::OutputOverflow)
+}
+
 impl AlsaMicrophoneAdapter {
     pub fn implementation_id(&self) -> &'static str {
         self.format.implementation_id()
@@ -159,6 +207,32 @@ impl AlsaMicrophoneAdapter {
         &mut self,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
+        let mut pending = self.begin_capture(&mut cancelled)?;
+        loop {
+            if cancelled() {
+                return Err(MicrophoneFailure::Cancelled);
+            }
+            if let Some(raw) = self.poll_capture(&mut pending, &mut cancelled)? {
+                return Ok(raw);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    pub(crate) fn begin_capture(
+        &mut self,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<PendingCapture, MicrophoneFailure> {
+        let duration = self.limits.capture_milliseconds;
+        self.begin_capture_with_buffer(Some(duration), raw_bytes_for_duration(duration), cancelled)
+    }
+
+    fn begin_capture_with_buffer(
+        &mut self,
+        duration: Option<u32>,
+        audio_capacity: usize,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<PendingCapture, MicrophoneFailure> {
         self.last_receipt = None;
         if cancelled() {
             return Err(MicrophoneFailure::Cancelled);
@@ -176,17 +250,60 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        let mut child = self.spawn()?;
-        let maximum_audio_bytes = raw_bytes_for_duration(self.limits.capture_milliseconds);
-        let (status, audio, diagnostics) = provider_io::collect(
+        let mut child = self.spawn(duration)?;
+        let maximum_audio_bytes = duration.map(raw_bytes_for_duration);
+        let pipes = match provider_io::CapturePipes::attach(
             &mut child,
-            maximum_audio_bytes,
+            audio_capacity,
             MAXIMUM_DIAGNOSTIC_BYTES,
             started,
             self.limits.timeout,
-            cancelled,
-        )?;
-        self.finish_capture(status.success(), audio, diagnostics, maximum_audio_bytes)
+        ) {
+            Ok(pipes) => pipes,
+            Err(error) => {
+                stop(&mut child);
+                return Err(error);
+            }
+        };
+        Ok(PendingCapture {
+            child,
+            pipes,
+            maximum_audio_bytes,
+        })
+    }
+
+    fn poll_capture(
+        &mut self,
+        pending: &mut PendingCapture,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Vec<u8>>, MicrophoneFailure> {
+        let Some((status, audio, diagnostics)) = pending.pipes.poll(&mut pending.child)? else {
+            return Ok(None);
+        };
+        if cancelled() {
+            return Err(MicrophoneFailure::Cancelled);
+        }
+        self.finish_capture(
+            status.success(),
+            audio,
+            diagnostics,
+            pending
+                .maximum_audio_bytes
+                .ok_or(MicrophoneFailure::InvalidLimits)?,
+        )
+        .map(Some)
+    }
+
+    pub(crate) fn poll_capture_clip(
+        &mut self,
+        pending: &mut PendingCapture,
+        clock_id: u64,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Option<Vec<u8>>, MicrophoneFailure> {
+        let Some(raw) = self.poll_capture(pending, cancelled)? else {
+            return Ok(None);
+        };
+        self.encode_capture(&raw, clock_id).map(Some)
     }
 
     fn finish_capture(
@@ -196,18 +313,12 @@ impl AlsaMicrophoneAdapter {
         diagnostics: BoundedRead,
         maximum_audio_bytes: usize,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
-        if !provider_succeeded {
-            return Err(MicrophoneFailure::ProviderLost);
-        }
         if diagnostics.overflowed {
             return Err(MicrophoneFailure::OutputOverflow);
         }
-        if diagnostics
-            .bytes
-            .windows(b"rate is not accurate".len())
-            .any(|v| v == b"rate is not accurate")
-        {
-            return Err(MicrophoneFailure::InexactFormat);
+        provider_io::validate_capture_diagnostics(&diagnostics.bytes)?;
+        if !provider_succeeded {
+            return Err(MicrophoneFailure::ProviderLost);
         }
         if audio.overflowed {
             return Err(MicrophoneFailure::OutputOverflow);
@@ -241,65 +352,55 @@ impl AlsaMicrophoneAdapter {
         &mut self,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
+        self.capture_clip_on_clock(1, cancelled)
+    }
+
+    pub(crate) fn capture_clip_on_clock(
+        &mut self,
+        clock_id: u64,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Vec<u8>, MicrophoneFailure> {
         let raw = self.capture(cancelled)?;
-        let bytes_per_frame = CHANNELS as usize * BYTES_PER_SAMPLE as usize;
-        let block_bytes =
-            usize::from(conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK) * bytes_per_frame;
-        let mut encoded_frames = Vec::with_capacity(raw.len().div_ceil(block_bytes));
-        let mut start_frame = 0_u64;
-        for payload in raw.chunks(block_bytes) {
-            let frame_count = u16::try_from(payload.len() / bytes_per_frame)
-                .map_err(|_| MicrophoneFailure::OutputOverflow)?;
-            let header = conduit_audio::PcmFrameHeader::new(
-                conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
-                SAMPLE_RATE_HZ,
-                conduit_audio::PcmChannelLayout::Mono,
-                frame_count,
-                1,
-                start_frame,
-                false,
-            )
-            .map_err(|_| MicrophoneFailure::ReadFailed)?;
-            encoded_frames.push(
-                header
-                    .encode_frame(payload)
-                    .map_err(|_| MicrophoneFailure::ReadFailed)?,
-            );
-            start_frame = start_frame
-                .checked_add(u64::from(frame_count))
-                .ok_or(MicrophoneFailure::OutputOverflow)?;
+        self.encode_capture(&raw, clock_id)
+    }
+
+    fn encode_capture(&mut self, raw: &[u8], clock_id: u64) -> Result<Vec<u8>, MicrophoneFailure> {
+        let clip = encode_capture_clip(raw, clock_id);
+        if clip.is_err() {
+            self.last_receipt = None;
         }
-        let frames = encoded_frames.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        conduit_audio::encode_pcm_clip(&frames).map_err(|_| MicrophoneFailure::OutputOverflow)
+        clip
     }
 
     pub fn take_receipt(&mut self) -> Option<MicrophoneCaptureReceipt> {
         self.last_receipt.take()
     }
 
-    fn spawn(&self) -> Result<Child, MicrophoneFailure> {
+    fn spawn(&self, duration: Option<u32>) -> Result<Child, MicrophoneFailure> {
         let device = format!(
             "{}:CARD={},DEV={}",
             self.format.device_prefix(),
             self.selection.card_id,
             self.selection.device
         );
-        let samples = capture_frames(self.limits.capture_milliseconds).to_string();
-        capture_command(&self.discovery.executable)
-            .args([
-                "--device",
-                &device,
-                "--format",
-                "S16_LE",
-                "--rate",
-                "16000",
-                "--channels",
-                "1",
-                "--samples",
-                &samples,
-                "--file-type",
-                "raw",
-            ])
+        let mut command = capture_command(&self.discovery.executable);
+        command.args([
+            "--device",
+            &device,
+            "--format",
+            "S16_LE",
+            "--rate",
+            "16000",
+            "--channels",
+            "1",
+            "--fatal-errors",
+            "--file-type",
+            "raw",
+        ]);
+        if let Some(duration) = duration {
+            command.args(["--samples", &capture_frames(duration).to_string()]);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

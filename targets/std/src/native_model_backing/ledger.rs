@@ -43,6 +43,14 @@ pub struct BackingLedger {
 }
 impl BackingLedger {
     pub fn validate(&self, grant: NativeBackingGrant) -> Result<(), NativeBackingRefusal> {
+        self.validate_for(grant, super::profile::PROFILE)
+    }
+
+    pub(super) fn validate_for(
+        &self,
+        grant: NativeBackingGrant,
+        profile: &'static str,
+    ) -> Result<(), NativeBackingRefusal> {
         grant.validate()?;
         let (_, io_bytes, stack_bytes) =
             charge_private_spans(&[self.fixed_io_span, self.execution_stack_span])?;
@@ -56,7 +64,7 @@ impl BackingLedger {
             return Err(NativeBackingRefusal::InvalidLedger);
         }
 
-        if self.profile != super::profile::PROFILE
+        if self.profile != profile
             || self.private_bytes == 0
             || self.shared_pool.capacity_bytes == 0
             || !self.shared_pool.persistent_session_and_metadata

@@ -22,12 +22,18 @@ impl Owner {
             .ok_or("member cohort has no authenticated terminal round")?;
         self.ensure_execution_retained(root)?;
         super::super::super::state::require_execution_capacity_for(root, 2)?;
+        if let Some(local) = &mut cohort.local {
+            local.snapshot_terminal_playback();
+        }
         self.retain_execution(
             root,
             self.session.clone(),
             terminal_receipt(cohort, terminal),
         )?;
 
+        if let Some(local) = &mut cohort.local {
+            local.release_completed(&mut self.host);
+        }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.release_completed_fragments(&member.receipt) {
                 Ok(()) => ReleaseOutcome::Released,
@@ -36,9 +42,13 @@ impl Owner {
         }
         let receipt = terminal_receipt(cohort, terminal);
         if cohort
-            .prepared
-            .iter()
-            .any(|member| member.release != ReleaseOutcome::Released)
+            .local
+            .as_ref()
+            .is_some_and(|local| local.release != ReleaseOutcome::Released)
+            || cohort
+                .prepared
+                .iter()
+                .any(|member| member.release != ReleaseOutcome::Released)
         {
             self.retain_execution(root, self.session.clone(), receipt)?;
             return Ok(false);
@@ -69,7 +79,7 @@ fn terminal_receipt(
     cohort: &FragmentMemberCohort,
     terminal: FragmentRunProgress,
 ) -> serde_json::Value {
-    let members: Vec<_> = cohort
+    let mut members: Vec<_> = cohort
         .prepared
         .iter()
         .map(|member| {
@@ -79,6 +89,14 @@ fn terminal_receipt(
             })
         })
         .collect();
+    if let Some(local) = &cohort.local {
+        let mut owner =
+            serde_json::json!({"preparation": local.receipt(), "release": local.release});
+        if !local.terminal_playback().is_empty() {
+            owner["playback"] = serde_json::json!(local.terminal_playback());
+        }
+        members.push(owner);
+    }
     serde_json::json!({
         "schema": "conduit.body/member-cohort-execution@1",
         "disposition": "terminal",

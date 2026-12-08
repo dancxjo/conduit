@@ -62,6 +62,11 @@ pub(crate) fn scalar(out: &mut Vec<u8>, b: &[u8]) -> Result<(), R> {
 pub fn episode_retrieval_capture_type() -> StructuredInfoType {
     crate::EpisodeRetrievalCapture::semantic_type().expect("native retrieval capture")
 }
+pub fn episode_history_retrieval_capture_type() -> StructuredInfoType {
+    crate::generated::EpisodeHistoryRetrievalCapture::semantic_type()
+        .expect("native history retrieval capture")
+}
+
 pub fn episode_retrieval_clock_class_type() -> StructuredInfoType {
     crate::EpisodeRetrievalClockClass::semantic_type().expect("native retrieval clock class")
 }
@@ -69,6 +74,7 @@ pub fn episode_retrieval_clock_class_type() -> StructuredInfoType {
 /// Prepared decode state; it holds no memory Current or historical store.
 pub struct PreparedEpisodeRetrievalPacket {
     capture_type: Vec<u8>,
+    source_domain: &'static [u8],
     snapshot: PreparedEpisodeRetrievalSnapshot,
     source: BoundedResourceRef,
 }
@@ -79,16 +85,36 @@ impl Default for PreparedEpisodeRetrievalPacket {
 }
 impl PreparedEpisodeRetrievalPacket {
     pub fn prepare() -> Self {
+        Self::prepare_for(
+            episode_retrieval_capture_type(),
+            crate::episode_memory_state_type(),
+            PreparedEpisodeRetrievalSnapshot::prepare(),
+            b"conduit/episode-resident-memory@1",
+        )
+    }
+
+    pub fn prepare_history() -> Self {
+        Self::prepare_for(
+            episode_history_retrieval_capture_type(),
+            crate::episode_history_checkpoint::checkpoint_type(),
+            PreparedEpisodeRetrievalSnapshot::prepare_history(),
+            b"conduit/episode-history-memory@1",
+        )
+    }
+
+    fn prepare_for(
+        capture: StructuredInfoType,
+        memory: StructuredInfoType,
+        snapshot: PreparedEpisodeRetrievalSnapshot,
+        source_domain: &'static [u8],
+    ) -> Self {
         Self {
-            capture_type: episode_retrieval_capture_type().canonical_bytes().unwrap(),
-            snapshot: PreparedEpisodeRetrievalSnapshot::prepare(),
+            capture_type: capture.canonical_bytes().unwrap(),
+            snapshot,
+            source_domain,
             source: BoundedResourceRef {
                 identity: ResourceSemanticIdentity::from_digest([0; 32]),
-                content_profile: crate::episode_memory_state_type()
-                    .profile()
-                    .unwrap()
-                    .value_kind()
-                    .clone(),
+                content_profile: memory.profile().unwrap().value_kind().clone(),
                 access_class: ResourceClassId::from("resource/episode-memory-snapshot"),
                 extent: ResourceExtent {
                     bytes: 0,
@@ -143,7 +169,7 @@ impl PreparedEpisodeRetrievalPacket {
             return Err(R::Malformed);
         };
         let mut identity = Sha256::new();
-        identity.update(b"conduit/episode-resident-memory@1");
+        identity.update(self.source_domain);
         for part in [
             expected.body_id.as_bytes(),
             expected.wake_id.as_bytes(),

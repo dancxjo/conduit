@@ -13,6 +13,7 @@ use std::{string::String, vec, vec::Vec};
 use crate::{SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechRecognitionContract};
 
 pub const SPEECH_COMMIT_KIND: &str = "speech/commit-generated-text";
+pub const SPEECH_REPLY_COMMIT_KIND: &str = "speech/commit-generated-replies";
 pub const SPEECH_COMMIT_REVISION: &str = "conduit.speech/commit-generated-text@2";
 pub const SPEAKABLE_TEXT_VALUE_KIND: &str = "speech/speakable-text@1";
 pub const MAXIMUM_PENDING_SPEECH_BYTES: usize = 1_024;
@@ -139,12 +140,64 @@ impl StreamingSpeechCommitter {
         self.wrap(segments, SpeechCommitReason::TonguesBoundary)
     }
 
+    /// Conservative sum of allocation requests for one complete reply on the
+    /// pinned Tongues segmenter. It includes the text that stays queued.
+    pub fn complete_reply_backing_bytes(identity_bytes: usize) -> Option<usize> {
+        let width = MAXIMUM_PENDING_SPEECH_BYTES;
+        let segments = MAXIMUM_COMMITTED_SEGMENTS;
+        // Each boundary consumes at least one input byte. With n bytes
+        // pending, lowercase prefix copies total at most 1 + ... + n.
+        let prefix_bytes = (1..=width).map(|n| n * (n + 1) / 2).sum::<usize>();
+        // Tongues collects char_indices into one doubling Vec per boundary,
+        // and split_off allocates at most the pending byte count.
+        let scan_bytes =
+            (1..=width).sum::<usize>() * (4 * core::mem::size_of::<(usize, char)>() + 1);
+        // The segmenter may temporarily stage a segment per input byte before
+        // the committer checks its smaller output limit.
+        let text_headers = (4 * width + 1) * core::mem::size_of::<String>();
+        let envelopes = segments
+            .checked_mul(core::mem::size_of::<SpeakableSegment>().checked_add(identity_bytes)?)?;
+        (prefix_bytes + scan_bytes + text_headers + width).checked_add(envelopes)
+    }
+
+    /// Commit one complete reply atomically across the boundary and final flush.
+    pub fn commit_reply(
+        &mut self,
+        reply: &str,
+    ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        if self.closed {
+            return Err(SpeechCommitRefusal::AlreadyClosed);
+        }
+        if reply.is_empty() {
+            return Err(SpeechCommitRefusal::EmptyDelta);
+        }
+        if reply.len() > MAXIMUM_PENDING_SPEECH_BYTES || !self.segmenter.pending_text().is_empty() {
+            return Err(SpeechCommitRefusal::PendingBoundExceeded);
+        }
+        let mut segmenter = speaking::StreamingSegmenter::default();
+        let boundary = segmenter.push(reply);
+        let tail = segmenter.finish();
+        self.validate_segments(boundary.iter().chain(&tail))?;
+        let mut output = Vec::with_capacity(boundary.len() + tail.len());
+        self.append_segments(boundary, SpeechCommitReason::TonguesBoundary, &mut output);
+        self.append_segments(tail, SpeechCommitReason::FinalFlush, &mut output);
+        Ok(output)
+    }
+
     pub fn close(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        let committed = self.finish_turn();
+        self.closed = true;
+        committed
+    }
+
+    /// Flush a complete reply while retaining the shared playback sequence,
+    /// digest, and segment budget for subsequent replies.
+    pub fn finish_turn(&mut self) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
         if self.closed {
             return Err(SpeechCommitRefusal::AlreadyClosed);
         }
         let segments = self.segmenter.finish();
-        self.closed = true;
+        self.segmenter = speaking::StreamingSegmenter::default();
         self.wrap(segments, SpeechCommitReason::FinalFlush)
     }
 
@@ -181,14 +234,35 @@ impl StreamingSpeechCommitter {
         segments: Vec<String>,
         reason: SpeechCommitReason,
     ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        self.validate_segments(segments.iter())?;
         let mut output = Vec::with_capacity(segments.len());
+        self.append_segments(segments, reason, &mut output);
+        Ok(output)
+    }
+
+    fn validate_segments<'a>(
+        &self,
+        segments: impl Iterator<Item = &'a String>,
+    ) -> Result<(), SpeechCommitRefusal> {
+        let mut remaining = MAXIMUM_COMMITTED_SEGMENTS - self.committed_segments;
         for text in segments {
             if text.is_empty() || text.len() > MAXIMUM_SPEAKABLE_SEGMENT_BYTES {
                 return Err(SpeechCommitRefusal::SegmentBoundExceeded);
             }
-            if self.committed_segments == MAXIMUM_COMMITTED_SEGMENTS {
-                return Err(SpeechCommitRefusal::SegmentQueueFull);
-            }
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or(SpeechCommitRefusal::SegmentQueueFull)?;
+        }
+        Ok(())
+    }
+
+    fn append_segments(
+        &mut self,
+        segments: Vec<String>,
+        reason: SpeechCommitReason,
+        output: &mut Vec<SpeakableSegment>,
+    ) {
+        for text in segments {
             self.committed_hasher.update(text.as_bytes());
             self.committed_text_bytes += text.len();
             output.push(SpeakableSegment {
@@ -200,7 +274,6 @@ impl StreamingSpeechCommitter {
             self.sequence = self.sequence.saturating_add(1);
             self.committed_segments += 1;
         }
-        Ok(output)
     }
 }
 
@@ -245,6 +318,15 @@ pub fn speech_commit_semantic_contract() -> conduit_core::Kind {
     kind
 }
 
+/// Each input value is one complete model reply, so its last phrase can be
+/// committed without waiting for the conversation Flow to close.
+pub fn speech_reply_commit_semantic_contract() -> conduit_core::Kind {
+    let mut kind = speech_commit_semantic_contract();
+    kind.kind_id = kind_id(SPEECH_REPLY_COMMIT_KIND);
+    kind.kind_contract_revision = KindIdentity::from("conduit.speech/commit-generated-replies@1");
+    kind
+}
+
 fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDescriptor {
     PortDescriptor {
         port_id: port_id(name),
@@ -258,6 +340,23 @@ fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDesc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_reply_over_segment_budget_leaves_evidence_and_sequence_unchanged() {
+        let mut committer = StreamingSpeechCommitter::new("reply/proof").unwrap();
+        for _ in 0..MAXIMUM_COMMITTED_SEGMENTS - 1 {
+            assert_eq!(committer.commit_reply("Ready.").unwrap().len(), 1);
+        }
+        let before = committer.evidence(None, None, 0);
+        assert_eq!(
+            committer.commit_reply("Ready. Final words"),
+            Err(SpeechCommitRefusal::SegmentQueueFull),
+        );
+        assert_eq!(committer.evidence(None, None, 0), before);
+        let last = committer.commit_reply("Final words").unwrap();
+        assert_eq!(last[0].sequence, (MAXIMUM_COMMITTED_SEGMENTS - 1) as u32);
+        assert_eq!(last[0].reason, SpeechCommitReason::FinalFlush);
+    }
 
     #[test]
     fn conduit_envelopes_exact_tongues_boundaries_without_resegmenting() {

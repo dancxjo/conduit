@@ -6,7 +6,7 @@
 //! by local execution.
 
 use crate::{
-    kernel_preparation::KernelResourceReservation, InstalledRemoteFragment, StdHost, TimerAdapter,
+    InstalledRemoteFragment, StdHost, TimerAdapter, kernel_preparation::KernelResourceReservation,
 };
 use conduit_body::{BodyHostTimeAdmission, BodyPlan, BodyPlanTimeAdmission};
 use conduit_core::{
@@ -40,6 +40,31 @@ pub enum RemoteBodyTimeStepRefusal {
 }
 
 impl AdmittedRemoteFragment {
+    /// Advance a bounded recorded-input fixture while checking its real delivery cursor.
+    #[cfg(feature = "playback-fixture")]
+    pub fn drive_fixture_ingress_delivery(
+        &mut self,
+        endpoint: conduit_kernel::RemoteEndpointId,
+        sequence: u64,
+        mut advance: impl FnMut(&mut Self) -> bool,
+    ) -> Result<bool, crate::remote_cord_sessions::member::MemberCordRefusal> {
+        let evidence = self
+            .runtime
+            .retain_ingress_delivery_evidence(endpoint, sequence)?;
+        while advance(self) {
+            if self.runtime.ingress_delivery_observed(&evidence)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Poll the selected capture in the recorded PCM fixture.
+    #[cfg(feature = "playback-fixture")]
+    pub fn poll_fixture_microphone_pcm(&mut self) -> Result<bool, String> {
+        self.runtime.poll_microphone_pcm(false)
+    }
+
     pub fn runtime(&self) -> &InstalledRemoteFragment {
         &self.runtime
     }
@@ -243,6 +268,34 @@ impl StdHost {
         )
     }
 
+    /// Dispatch the existing asynchronous generation work in a reference fixture.
+    #[cfg(feature = "playback-fixture")]
+    pub fn begin_fixture_background_generation(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+        request: HostCallRequest,
+    ) -> Result<bool, String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("background generation fixture differs from the selected Host".into());
+        }
+        fragment
+            .runtime
+            .begin_background_generation(request, self.local_model.as_deref_mut())
+    }
+
+    #[cfg(feature = "playback-fixture")]
+    pub fn poll_fixture_background_generation(
+        &mut self,
+        fragment: &mut AdmittedRemoteFragment,
+    ) -> Result<bool, String> {
+        if !fragment.matches_current_host(self.advertisement()) {
+            return Err("background generation fixture differs from the selected Host".into());
+        }
+        fragment
+            .runtime
+            .poll_background_generation(self.local_model.as_deref_mut(), || false)
+    }
+
     pub fn complete_remote_voice_host_call<F>(
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
@@ -277,6 +330,39 @@ impl StdHost {
         &mut self,
         fragment: &PlanFragment,
     ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_remote_fragment_with_retention(fragment, Default::default())
+    }
+
+    /// Register the resident endpoint Back on a reference-only speech fixture Host.
+    #[cfg(feature = "playback-fixture")]
+    pub fn install_fixture_speech_endpoint(&mut self) -> Result<(), String> {
+        self.kernel_resources.require_reference_reconfiguration()?;
+        let mut advertisement = self.advertisement.clone();
+        advertisement
+            .capabilities
+            .push(conduit_std_offers::speech_endpoint_offer());
+        crate::normalize_capability_offers(&mut advertisement.capabilities)?;
+        let resources = self.kernel_resources.replacement_for(&advertisement)?;
+        self.advertisement = advertisement;
+        self.kernel_resources = resources;
+        Ok(())
+    }
+
+    #[cfg(feature = "playback-fixture")]
+    pub fn prepare_fixture_remote_fragment(
+        &mut self,
+        fragment: &PlanFragment,
+        retention: crate::RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        self.kernel_resources.require_reference_reconfiguration()?;
+        self.prepare_remote_fragment_with_retention(fragment, retention)
+    }
+
+    fn prepare_remote_fragment_with_retention(
+        &mut self,
+        fragment: &PlanFragment,
+        retention: crate::RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
         let advertisement = self.advertisement().clone();
         let reservation = self
             .kernel_resources
@@ -288,11 +374,32 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
-            &advertisement,
-            fragment,
-            play.identity().play_sequence,
-        ) {
+        let runtime = (|| {
+            let mut runtime = InstalledRemoteFragment::prepare_with_frame(
+                &advertisement,
+                fragment,
+                play.identity().play_sequence,
+                retention,
+                self.hosted_frame.as_ref(),
+            )?;
+            runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;
+            runtime.prepare_pcm_conversion(fragment);
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            runtime.prepare_ryan_sessions(fragment, self.ryan_body_voice.as_ref())?;
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                None,
+            )?;
+            runtime.prepare_background_generation(self.local_model.as_deref_mut())?;
+            Ok(runtime)
+        })();
+        let runtime = match runtime {
             Ok(runtime) => runtime,
             Err(error) => {
                 self.kernel_resources.release(reservation)?;
@@ -348,6 +455,13 @@ impl StdHost {
             .reservation
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
+        fragment
+            .runtime
+            .release_background_generation(self.local_model.as_deref_mut())?;
+        #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        fragment.runtime.retire_ryan_sessions()?;
+        fragment.runtime.retire_whisper_window_worker();
+        fragment.runtime.stop_playback_sessions()?;
         self.kernel_resources.release_borrowed(reservation)?;
         fragment.reservation.take();
         Ok(())

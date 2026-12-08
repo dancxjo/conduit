@@ -12,7 +12,7 @@ mod ollama_stream;
 mod ollama_vision;
 pub use conduit_ai::{LocalModelKindProfile, MAXIMUM_LOCAL_MODEL_IDENTITY_BYTES};
 pub use ollama::{
-    sample_ollama_runtime, OllamaDiscovery, OllamaLocalModelAdapter, DEFAULT_OLLAMA_ENDPOINT,
+    DEFAULT_OLLAMA_ENDPOINT, OllamaDiscovery, OllamaLocalModelAdapter, sample_ollama_runtime,
 };
 pub use ollama_present::finite_face_wording_presenter_policy;
 pub use ollama_vision::{HostedVisualModelAdapter, OllamaVisualModelAdapter, VisualModelOutput};
@@ -51,6 +51,31 @@ pub trait HostedLocalModelAdapter: Send {
     /// Prepare bounded effect storage before Play. This never advances a Gear.
     fn prepare_background_generation(&mut self, _placements: &[PlannedGear]) -> Result<(), String> {
         Ok(())
+    }
+
+    /// The retained member can transfer shared custody of the exact placement
+    /// table. Existing adapters can prepare from a borrowed slice as before.
+    fn prepare_shared_background_generation(
+        &mut self,
+        placements: &std::sync::Arc<Vec<PlannedGear>>,
+    ) -> Result<(), String> {
+        self.prepare_background_generation(placements)
+    }
+
+    #[doc(hidden)]
+    fn selected_ollama(&mut self) -> Option<&mut OllamaLocalModelAdapter> {
+        None
+    }
+
+    fn release_shared_background_generation(
+        &mut self,
+        _placements: &std::sync::Arc<Vec<PlannedGear>>,
+        pending: bool,
+    ) -> Result<(), String> {
+        if pending {
+            self.cancel_generation();
+        }
+        self.prepare_background_generation(&[])
     }
 
     /// None leaves the exact kernel Host Call pending; it creates no new request.

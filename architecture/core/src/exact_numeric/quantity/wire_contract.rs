@@ -1,8 +1,9 @@
 //! Finite representation eligibility per port, distinct from physical meaning.
 use super::QuantityValueProfile;
 use crate::{
-    kind_id, PortId, StructuredConfigurationValue, StructuredFieldType, StructuredFieldValue,
+    PortId, StructuredConfigurationValue, StructuredFieldType, StructuredFieldValue,
     StructuredInfoRefusal, StructuredInfoType, StructuredInfoValue, StructuredInfoValueShape,
+    kind_id,
 };
 use alloc::vec::Vec;
 
@@ -22,6 +23,9 @@ pub enum QuantityWireContractRefusal {
     InvalidProperty,
 }
 impl QuantityWireContract {
+    /// Canonical profile for the fixed wire contract schema.
+    pub const PROPERTY_KIND: &str = "structured-info/profile-61a86937a02102fda617f3b55c18454fe892d05742f57db80ce5bc02384ab8d2@1";
+
     pub fn new(
         mut inputs: Vec<(PortId, QuantityValueProfile)>,
         mut outputs: Vec<(PortId, QuantityValueProfile)>,
@@ -58,12 +62,7 @@ impl QuantityWireContract {
         &self.outputs
     }
     pub fn property_kind() -> crate::KindId {
-        value_type()
-            .expect("fixed finite wire contract Type")
-            .profile()
-            .expect("fixed finite wire contract profile")
-            .value_kind()
-            .clone()
+        kind_id(Self::PROPERTY_KIND)
     }
     pub fn to_property(&self) -> Result<StructuredConfigurationValue, QuantityWireContractRefusal> {
         let encode = || -> Result<_, StructuredInfoRefusal> {
@@ -212,4 +211,14 @@ fn decode_entries(
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn fixed_property_kind_matches_the_schema() {
+    let profile = value_type().unwrap().profile().unwrap();
+    assert_eq!(
+        QuantityWireContract::PROPERTY_KIND,
+        profile.value_kind().as_str()
+    );
 }

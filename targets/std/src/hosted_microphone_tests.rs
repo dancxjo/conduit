@@ -256,8 +256,10 @@ fn cancellation_kills_and_reaps_the_provider() {
 #[test]
 fn authorized_microphone_clip_runs_through_whisper_in_one_plan_play() {
     let _process = microphone_process();
+    // This fixture exercises the provider and text Face. A nonzero signed
+    // sample distinguishes its synthetic input from the exact-silence path.
     let microphone_script = format!(
-        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\ndd if=/dev/zero bs=320 count=1 2>/dev/null\n",
+        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\nprintf '\\001\\000'\ndd if=/dev/zero bs=318 count=1 2>/dev/null\n",
         listing().replace('\n', "\\n")
     );
     let (microphone_root, microphone_executable) = fixture(&microphone_script, "plan-microphone");
@@ -432,7 +434,11 @@ fn authorized_microphone_clip_runs_through_whisper_in_one_plan_play() {
     assert_eq!(report.microphone.len(), 1);
     assert_eq!(report.microphone[0].raw_pcm_bytes, 320);
     assert_eq!(report.speech_recognition.len(), 1);
-    assert!(report.speech_recognition[0].text_sha256.is_some());
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        report.speech_recognition[0].text_sha256,
+        Some(format!("{:x}", Sha256::digest(b"Rosehip House, hello"))),
+    );
     fs::remove_dir_all(microphone_root).unwrap();
     fs::remove_dir_all(whisper_root).unwrap();
 }
@@ -478,3 +484,21 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+fn pcm_stream_fixture(script: &str, suffix: &str) -> (PathBuf, AlsaMicrophoneAdapter) {
+    let (root, discovery) = parsed_fixture(script, suffix);
+    let selected = discovery.observations[0].clone();
+    let adapter = discovery
+        .initialize(
+            &selected,
+            MicrophoneLimits {
+                capture_milliseconds: 1,
+                timeout: Duration::from_secs(3),
+            },
+        )
+        .unwrap();
+    (root, adapter)
+}
+
+#[path = "hosted_microphone_tests/standing.rs"]
+mod standing;

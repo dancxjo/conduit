@@ -175,7 +175,7 @@ pub fn prove_from_environment() -> Result<(), NativeBackingRefusal> {
     }
     println!(
         "{}",
-        serde_json::json!({"proof":"native-model-backing","profile":super::profile::PROFILE,"exact_cpu_outputs":1000 + bit_controls.len(),"repeated_cpu_outputs":1000,"ieee754_bit_controls":bit_controls,"insufficient_grant_before_ready":true,"insufficient_fixed_mapping_grant_before_ready":true,"maps_unchanged_after_1000":true,"canonical_model_descriptor":descriptor,"canonical_model_bytes":77,"pressure_without_output":true,"ledger":ledger,"worker_sha256":super::worker::file_digest(&executable)?,"runtime_sha256":profile.runtime_sha256,"model_sha256":super::profile::MODEL_SHA256,"not_established":["ordinary Source/Plan/Play adapter","full session retirement/cancellation","physical residency"]})
+        serde_json::json!({"proof":"native-model-backing","profile":super::profile::PROFILE,"exact_cpu_outputs":1000 + bit_controls.len(),"repeated_cpu_outputs":1000,"ieee754_bit_controls":bit_controls,"insufficient_grant_before_ready":true,"insufficient_fixed_mapping_grant_before_ready":true,"maps_unchanged_after_1000":true,"canonical_model_descriptor":descriptor,"canonical_model_bytes":77,"pressure_without_output":true,"ledger":ledger,"worker_sha256":super::file_identity::file_digest(&executable)?,"runtime_sha256":profile.runtime_sha256,"model_sha256":super::profile::MODEL_SHA256,"not_established":["ordinary Source/Plan/Play adapter","full session retirement/cancellation","physical residency"]})
     );
     Ok(())
 }

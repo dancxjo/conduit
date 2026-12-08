@@ -21,6 +21,8 @@ mod cohort_entry;
 pub(crate) use cohort_entry::{CohortWorker, StartupSelection};
 #[path = "startup_member/fragment_planning.rs"]
 mod fragment_planning;
+#[path = "startup_member/conversation_context.rs"]
+mod conversation_context;
 #[path = "startup_member/identity.rs"]
 mod identity;
 #[path = "startup_member/terminal_retention.rs"]

@@ -15,9 +15,11 @@ pub const DETERMINISTIC_SPEECH_ARTIFACT: &str = "conduit-std-host/proof-determin
 pub const DETERMINISTIC_SPEECH_OPERATION: &str = "conduit.host/proof-speech-next@1";
 const _: () =
     assert!(conduit_tongues::MAXIMUM_PCM_BYTES == crate::AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES);
-pub const SPEECH_FRAMES_PER_BLOCK: u16 = crate::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK;
-pub const SPEECH_PCM_BLOCK_BYTES: u32 = crate::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES;
-pub const SPEECH_MAXIMUM_BLOCKS: u16 = crate::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BLOCKS;
+pub const SPEECH_FRAMES_PER_BLOCK: u16 = 25;
+pub const SPEECH_PCM_BLOCK_BYTES: u32 =
+    conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32 + SPEECH_FRAMES_PER_BLOCK as u32 * 2;
+pub const SPEECH_MAXIMUM_BLOCKS: u16 = (crate::AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES / 2)
+    .div_ceil(SPEECH_FRAMES_PER_BLOCK as u32) as u16;
 
 pub fn deterministic_speech_offer() -> CapabilityOffer {
     speech_offer(

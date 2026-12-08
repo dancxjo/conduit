@@ -17,6 +17,8 @@ pub(super) struct BodyChatPromptBack {
     next_request: u32,
     queued_human: Option<ValueRef>,
     emit_human: bool,
+    context_ready: bool,
+    calls: [HostCallId; 3],
     closed: [bool; 3],
 }
 
@@ -56,6 +58,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
+                    self.context_ready = true;
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Denied, _, _) => {
@@ -65,7 +68,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
+        for port in [2, 1, 0] {
+            if port != 2 && !self.context_ready {
+                continue;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
@@ -88,7 +97,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            io.request_host_call(request, self.calls[usize::from(port)], input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -235,11 +244,27 @@ fn prepare(
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
+    let calls = [
+        conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION,
+        conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION,
+        conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION,
+    ]
+    .map(|contract| {
+        placement
+            .host_calls
+            .iter()
+            .position(|call| call.contract_id.as_str() == contract)
+            .map(|index| HostCallId(index as u16))
+            .ok_or("Body Chat port has no admitted Host Call")
+    });
+    let [message, response, context] = calls;
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
         pending: None,
         next_request: 0,
         queued_human: None,
         emit_human: false,
+        context_ready: false,
+        calls: [message?, response?, context?],
         closed: [false; 3],
     }))
 }

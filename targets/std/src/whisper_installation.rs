@@ -43,6 +43,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: None,
             midi_output: None,
             local_model: None,
@@ -92,7 +99,10 @@ impl StdHost {
             conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
             1,
         ));
-        advertisement.capabilities.push(adapter.clip_offer());
+        advertisement.capabilities.extend([
+            adapter.clip_offer(),
+            conduit_std_offers::speech_endpoint_offer(),
+        ]);
         #[cfg(all(test, feature = "local-model-proof"))]
         advertisement.capabilities.extend([
             installed_std::test_local_model_io::house_source_offers()[1].clone(),
@@ -114,6 +124,13 @@ impl StdHost {
             selected_scanout: None,
             wav_artifact: None,
             speech_synthesis: None,
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            ryan_body_voice: None,
             midi_input: None,
             midi_output: None,
             local_model: None,

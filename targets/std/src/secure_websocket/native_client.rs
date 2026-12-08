@@ -367,6 +367,23 @@ impl SecureWebSocketClientLine {
     pub fn receive_binary(&mut self, output: &mut [u8]) -> Result<usize, SecureWebSocketError> {
         receive_binary(&mut self.socket, self.maximum_message_bytes, output)
     }
+    /// Restrict future application messages without replacing the pinned socket.
+    pub fn restrict_message_bound(&mut self, maximum: usize) -> Result<(), SecureWebSocketError> {
+        if maximum == 0 || maximum > self.maximum_message_bytes {
+            return Err(SecureWebSocketError::InvalidConfiguration);
+        }
+        let write_bound = maximum
+            .checked_add(32)
+            .ok_or(SecureWebSocketError::InvalidConfiguration)?;
+        self.socket.set_config(|config| {
+            config.max_message_size = Some(maximum);
+            config.max_frame_size = Some(maximum);
+            config.max_write_buffer_size = write_bound;
+        });
+        self.maximum_message_bytes = maximum;
+        Ok(())
+    }
+
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<(), SecureWebSocketError> {
         self.socket
             .get_ref()

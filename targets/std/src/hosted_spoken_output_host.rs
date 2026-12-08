@@ -122,11 +122,21 @@ impl crate::StdHost {
         } else {
             // Preserve existing unchecked/legacy selections without inventing provenance.
             advertisement.capabilities.push(offer);
+            if playback.supports_continuous_playback() {
+                advertisement
+                    .capabilities
+                    .push(conduit_std_offers::audio_continuous_play_alsa_offer());
+            }
             advertisement.resources.push(conduit_core::resource_offer(
                 pool.as_str(),
                 conduit_std_offers::AUDIO_PLAYBACK_RESOURCE_CLASS,
                 1,
             ));
+        }
+        if playback.supports_continuous_playback() {
+            advertisement
+                .capabilities
+                .push(conduit_std_offers::audio_convert_pcm_flow_offer());
         }
         advertisement.resources.sort();
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;
@@ -256,6 +266,7 @@ impl crate::StdHost {
         advertisement.capabilities.extend([
             speech,
             conduit_std_offers::audio_convert_pcm_profile_offer(),
+            conduit_std_offers::audio_convert_pcm_flow_offer(),
         ]);
         advertisement
             .capabilities

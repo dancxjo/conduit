@@ -31,6 +31,7 @@ while [ "$#" -gt 0 ]; do
     --channels) [ "$2" = 1 ] || exit 44 ;;
     --samples) [ "$2" = 16 ] || exit 45 ;;
     --file-type) [ "$2" = raw ] || exit 46 ;;
+    --fatal-errors) shift; continue ;;
     *) exit 47 ;;
   esac
   shift 2

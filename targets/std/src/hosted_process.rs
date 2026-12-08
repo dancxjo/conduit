@@ -88,6 +88,7 @@ pub(crate) fn run_process_with_input_bound(
 
 /// A selected provider may separately admit a larger finite wire response.
 /// Ordinary/funded entrances keep their existing 131116-byte capture ceiling.
+#[cfg(test)]
 pub(crate) fn run_process_with_input_and_output_bounds(
     request: &ProcessRequest<'_>,
     maximum_input_bytes: usize,
@@ -121,31 +122,51 @@ impl PreparedProcess {
         self.run_at(payload, cancelled, Instant::now(), false)
     }
     fn run_at(
-        self,
+        mut self,
         payload: &[u8],
         cancelled: impl Fn() -> bool,
         started: Instant,
         stop_at_stdout_bound: bool,
     ) -> Result<ProcessReport, ProcessError> {
+        let (terminal, launched, stdout_bound_retired) =
+            self.capture_at(payload, cancelled, started, stop_at_stdout_bound)?;
+        let mut result = report(terminal, self.out, self.err, started, launched);
+        result.stdout_bound_retired = stdout_bound_retired;
+        Ok(result)
+    }
+
+    pub(crate) fn capture(
+        &mut self,
+        payload: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(ProcessTerminal, bool), ProcessError> {
+        let (terminal, _, bounded) = self.capture_at(payload, cancelled, Instant::now(), true)?;
+        Ok((terminal, bounded))
+    }
+
+    fn capture_at(
+        &mut self,
+        payload: &[u8],
+        cancelled: impl Fn() -> bool,
+        started: Instant,
+        stop_at_stdout_bound: bool,
+    ) -> Result<(ProcessTerminal, bool, bool), ProcessError> {
+        for capture in [&mut self.out, &mut self.err] {
+            capture.retained.clear();
+            capture.observed_bytes = 0;
+        }
         if payload.len() > self.maximum_input_bytes || payload.is_empty() != self.input_is_empty {
             return Err(ProcessError::InvalidRequest(
                 "invalid bounded process input",
             ));
         }
         if cancelled() {
-            return Ok(report(
-                ProcessTerminal::Cancelled,
-                self.out,
-                self.err,
-                started,
-                false,
-            ));
+            return Ok((ProcessTerminal::Cancelled, false, false));
         }
-        let mut diagnostic = self.diagnostic;
-        let mut out = self.out;
-        let mut err = self.err;
-        let mut command = self.command;
-        let child = command.spawn().map_err(ProcessError::Launch)?;
+        let diagnostic = &mut self.diagnostic;
+        let out = &mut self.out;
+        let err = &mut self.err;
+        let child = self.command.spawn().map_err(ProcessError::Launch)?;
         let mut guard = ChildGuard(child, false);
         let child = &mut guard.0;
         let mut stdout = child.stdout.take().expect("piped stdout");
@@ -167,15 +188,13 @@ impl PreparedProcess {
             terminate(child);
             let _ = child.wait();
             guard.1 = true;
-            return Ok(report(
+            return Ok((
                 ProcessTerminal::ProviderLost(prepared::provider_error(
-                    &mut diagnostic,
+                    diagnostic,
                     format_args!("{error}"),
                 )),
-                out,
-                err,
-                started,
                 true,
+                false,
             ));
         }
         let mut terminal = None;
@@ -193,7 +212,7 @@ impl PreparedProcess {
                         Ok(None) => {}
                         Err(error) => {
                             terminal = Some(ProcessTerminal::ProviderLost(
-                                prepared::provider_error(&mut diagnostic, format_args!("{error}")),
+                                prepared::provider_error(diagnostic, format_args!("{error}")),
                             ))
                         }
                     }
@@ -210,7 +229,7 @@ impl PreparedProcess {
                 match input.write(&payload[sent..]) {
                     Ok(0) => {
                         terminal = Some(ProcessTerminal::ProviderLost(prepared::provider_error(
-                            &mut diagnostic,
+                            diagnostic,
                             format_args!("process stdin closed before delivery"),
                         )))
                     }
@@ -227,28 +246,18 @@ impl PreparedProcess {
                         ) => {}
                     Err(error) => {
                         terminal = Some(ProcessTerminal::ProviderLost(prepared::provider_error(
-                            &mut diagnostic,
+                            diagnostic,
                             format_args!("process stdin: {error}"),
                         )))
                     }
                 }
             }
             for result in [
-                drain(
-                    &mut stdout,
-                    &mut out,
-                    self.maximum_stdout_bytes,
-                    &mut out_eof,
-                ),
-                drain(
-                    &mut stderr,
-                    &mut err,
-                    self.maximum_stderr_bytes,
-                    &mut err_eof,
-                ),
+                drain(&mut stdout, out, self.maximum_stdout_bytes, &mut out_eof),
+                drain(&mut stderr, err, self.maximum_stderr_bytes, &mut err_eof),
             ] {
                 if let Err(error) = result {
-                    record_pipe_failure(&mut terminal, error, &mut diagnostic);
+                    record_pipe_failure(&mut terminal, error, diagnostic);
                 }
             }
             if stop_at_stdout_bound
@@ -257,7 +266,7 @@ impl PreparedProcess {
             {
                 stdout_bound_retired = true;
                 terminal = Some(ProcessTerminal::ProviderLost(prepared::provider_error(
-                    &mut diagnostic,
+                    diagnostic,
                     format_args!("process stdout exceeded its admitted ceiling"),
                 )));
             }
@@ -268,7 +277,7 @@ impl PreparedProcess {
                 if retired.elapsed() >= RETIREMENT {
                     if matches!(terminal, Some(ProcessTerminal::Exited(_))) {
                         terminal = Some(ProcessTerminal::ProviderLost(prepared::provider_error(
-                            &mut diagnostic,
+                            diagnostic,
                             format_args!("descendant pipe did not retire within bound"),
                         )));
                     }
@@ -281,9 +290,11 @@ impl PreparedProcess {
         // captured pipe handles also retires descriptors held by escaped descendants.
         let _ = child.wait();
         guard.1 = true;
-        let mut completed = report(terminal.expect("terminal process"), out, err, started, true);
-        completed.stdout_bound_retired = stdout_bound_retired;
-        Ok(completed)
+        Ok((
+            terminal.expect("terminal process"),
+            true,
+            stdout_bound_retired,
+        ))
     }
 }
 // Retirement can discover a broken pipe after cancellation or the deadline.

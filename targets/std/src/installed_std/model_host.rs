@@ -95,13 +95,8 @@ pub(super) fn execute(
     };
     if !adapter
         .offer()
-        .capability_offers()
+        .offers_artifact(placement.kind_id.as_str(), placement.artifact_id.as_str())
         .map_err(|error| format!("active local-model offer: {error:?}"))?
-        .iter()
-        .any(|offer| {
-            offer.kind_id == placement.kind_id
-                && offer.implementation.artifact_id == placement.artifact_id
-        })
     {
         return Ok(ModelHostCompletion::Refused);
     }

@@ -1,0 +1,304 @@
+//! Committed speech segments and continuation calls over a prepared Ryan session.
+
+use super::{
+    speech_frontend::RyanSpeechFrontend, speech_tokens::TOKEN_LIMIT, NativeBackingRefusal,
+    PreparedNativeSpeech,
+};
+use conduit_audio::{PcmFrameHeader, PCM_FRAME_HEADER_ENCODED_LEN};
+use conduit_core::PlannedGear;
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RyanStreamFailure {
+    InvalidInput,
+    InvalidLimits,
+    Cancelled,
+    TimedOut,
+    SegmentLimit,
+    FrameLimit,
+    Provider(NativeBackingRefusal),
+}
+
+impl From<NativeBackingRefusal> for RyanStreamFailure {
+    fn from(error: NativeBackingRefusal) -> Self {
+        Self::Provider(error)
+    }
+}
+
+pub struct PreparedRyanStream {
+    frontend: SpeechFrontend,
+    worker: PreparedNativeSpeech,
+    identity: Option<[u8; 32]>,
+    segments: u32,
+    frames: u64,
+    maximum_segments: u32,
+    maximum_frames: u64,
+    timeout: Duration,
+    pending: Option<PcmFrameHeader>,
+    next_reply: u64,
+    maximum_replies: u64,
+    block: [u8; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
+}
+
+enum SpeechFrontend {
+    Reference(RyanSpeechFrontend),
+    Funded(super::supervisor::phonemizer::PreparedPhonemizer),
+}
+
+impl PreparedRyanStream {
+    pub fn prepare(
+        frontend: RyanSpeechFrontend,
+        worker: PreparedNativeSpeech,
+        placement: &PlannedGear,
+        timeout: Duration,
+    ) -> Result<Self, RyanStreamFailure> {
+        Self::prepare_with_frontend(
+            SpeechFrontend::Reference(frontend),
+            worker,
+            placement,
+            timeout,
+        )
+    }
+
+    pub(super) fn prepare_with_phonemizer(
+        frontend: super::supervisor::phonemizer::PreparedPhonemizer,
+        worker: PreparedNativeSpeech,
+        placement: &PlannedGear,
+        timeout: Duration,
+    ) -> Result<Self, RyanStreamFailure> {
+        Self::prepare_with_frontend(SpeechFrontend::Funded(frontend), worker, placement, timeout)
+    }
+
+    fn prepare_with_frontend(
+        frontend: SpeechFrontend,
+        worker: PreparedNativeSpeech,
+        placement: &PlannedGear,
+        timeout: Duration,
+    ) -> Result<Self, RyanStreamFailure> {
+        if timeout.is_zero()
+            || !matches!(
+                placement.kind_contract_revision.as_str(),
+                "conduit.speech/synthesize-stream@3" | "conduit.speech/synthesize-reply-events@1"
+            )
+        {
+            return Err(RyanStreamFailure::InvalidLimits);
+        }
+        let limits =
+            crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
+                .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+        Ok(Self {
+            frontend,
+            worker,
+            identity: None,
+            segments: 0,
+            frames: 0,
+            maximum_segments: limits.maximum_segments,
+            maximum_frames: (u64::from(limits.maximum_bytes) / 2)
+                .min(u64::from(limits.maximum_millis) * 22_050 / 1_000),
+            timeout,
+            pending: None,
+            next_reply: 0,
+            maximum_replies: u64::from(limits.maximum_replies),
+            block: [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
+        })
+    }
+
+    pub(crate) fn retire(&mut self) -> Result<(), String> {
+        let speech = self.worker.unload();
+        let phonemes = match &mut self.frontend {
+            SpeechFrontend::Reference(_) => Ok(()),
+            SpeechFrontend::Funded(worker) => worker.retire(),
+        };
+        speech
+            .and(phonemes)
+            .map_err(|error| format!("retire Ryan stream: {error:?}"))
+    }
+
+    /// A continuation is issued by the speech Back after the previous PCM
+    /// block is accepted on its output cord.
+    pub fn next(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<&[u8]>, RyanStreamFailure> {
+        let result = self.advance(input, cancelled);
+        match result {
+            Ok(length) => Ok(length.map(|length| &self.block[..length])),
+            Err(error) => {
+                let _ = self.retire();
+                Err(error)
+            }
+        }
+    }
+
+    /// Consume one reply event between acknowledged PCM blocks. Continuation
+    /// calls for a returned block still use the admitted one-byte marker.
+    pub fn next_reply_event(
+        &mut self,
+        event: conduit_tongues::CommittedReplySpeech,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<&[u8]>, RyanStreamFailure> {
+        match self.advance_reply(event, cancelled) {
+            Ok(length) => Ok(length.map(|length| &self.block[..length])),
+            Err(error) => {
+                let _ = self.retire();
+                Err(error)
+            }
+        }
+    }
+
+    /// Accept a bounded reply event or an acknowledgement continuation.
+    pub fn next_encoded_reply_event(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<&[u8]>, RyanStreamFailure> {
+        if input == [0] && self.pending.is_some() {
+            return self.next(input, cancelled);
+        }
+        match conduit_tongues::CommittedReplySpeech::decode(input) {
+            Ok(event) => self.next_reply_event(event, cancelled),
+            Err(_) => {
+                let _ = self.retire();
+                Err(RyanStreamFailure::InvalidInput)
+            }
+        }
+    }
+
+    fn advance_reply(
+        &mut self,
+        event: conduit_tongues::CommittedReplySpeech,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, RyanStreamFailure> {
+        use conduit_tongues::CommittedReplySpeech;
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
+        if self.pending.is_some() {
+            return Err(RyanStreamFailure::InvalidInput);
+        }
+        if self.next_reply >= self.maximum_replies {
+            return Err(RyanStreamFailure::SegmentLimit);
+        }
+        match event {
+            CommittedReplySpeech::Segment { reply, segment } if reply == self.next_reply => {
+                self.begin_decoded_segment(&segment, cancelled)?;
+                self.write_prepared_block()
+            }
+            CommittedReplySpeech::Completed { reply } if reply == self.next_reply => {
+                let next = reply
+                    .checked_add(1)
+                    .ok_or(RyanStreamFailure::InvalidInput)?;
+                let maximum_reply_bytes = u32::try_from(self.maximum_frames * 2)
+                    .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+                self.worker.begin_reply(maximum_reply_bytes)?;
+                self.next_reply = next;
+                self.segments = 0;
+                self.frames = 0;
+                self.identity = None;
+                Ok(None)
+            }
+            _ => Err(RyanStreamFailure::InvalidInput),
+        }
+    }
+
+    fn advance(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, RyanStreamFailure> {
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
+        if let Some(block) = self.pending.take() {
+            if input != [0] {
+                return Err(RyanStreamFailure::InvalidInput);
+            }
+            self.worker.acknowledge_block(block)?;
+        } else {
+            self.begin_segment(input, &cancelled)?;
+        }
+        self.write_prepared_block()
+    }
+
+    fn write_prepared_block(&mut self) -> Result<Option<usize>, RyanStreamFailure> {
+        self.pending = self.worker.write_next(&mut self.block)?;
+        Ok(self
+            .pending
+            .map(|block| PCM_FRAME_HEADER_ENCODED_LEN + block.payload_bytes() as usize))
+    }
+
+    fn begin_segment(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), RyanStreamFailure> {
+        let segment = conduit_tongues::decode_speakable_segment(input)
+            .map_err(|_| RyanStreamFailure::InvalidInput)?;
+        self.begin_decoded_segment(&segment, cancelled)
+    }
+
+    fn begin_decoded_segment(
+        &mut self,
+        segment: &conduit_tongues::SpeakableSegment,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), RyanStreamFailure> {
+        let identity: [u8; 32] = Sha256::digest(segment.stream_identity.as_bytes()).into();
+        if segment.sequence != self.segments
+            || self.identity.is_some_and(|expected| expected != identity)
+        {
+            return Err(RyanStreamFailure::InvalidInput);
+        }
+        if self.segments >= self.maximum_segments {
+            return Err(RyanStreamFailure::SegmentLimit);
+        }
+        let start = Instant::now();
+        let mut tokens = [0; TOKEN_LIMIT];
+        let length = match &mut self.frontend {
+            SpeechFrontend::Funded(worker) => {
+                match worker.encode(&segment.text, &mut tokens, start + self.timeout, &cancelled) {
+                    Err(NativeBackingRefusal::Cancelled) => {
+                        return Err(RyanStreamFailure::Cancelled)
+                    }
+                    Err(NativeBackingRefusal::PreparationTimedOut) => {
+                        return Err(RyanStreamFailure::TimedOut)
+                    }
+                    result => result?,
+                }
+            }
+            SpeechFrontend::Reference(frontend) => frontend.encode(&segment.text, &mut tokens)?,
+        };
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
+        self.worker.begin(&tokens[..length])?;
+        loop {
+            if cancelled() {
+                return Err(RyanStreamFailure::Cancelled);
+            }
+            if start.elapsed() >= self.timeout {
+                return Err(RyanStreamFailure::TimedOut);
+            }
+            match self
+                .worker
+                .poll_with_frame_limit(self.maximum_frames - self.frames)
+            {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(NativeBackingRefusal::SpeechFrameLimit) => {
+                    return Err(RyanStreamFailure::FrameLimit);
+                }
+                Err(error) => return Err(error.into()),
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        self.frames += self.worker.pending_frames() as u64;
+        self.segments += 1;
+        self.identity = Some(identity);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reply_proof;

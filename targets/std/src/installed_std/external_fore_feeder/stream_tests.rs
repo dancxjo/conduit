@@ -32,6 +32,7 @@ fn inputs(count: usize) -> Vec<ExternalForeInput> {
 struct Queue {
     busy: bool,
     occupied: usize,
+    invocation: u64,
     accepted: Vec<(u64, u8, usize)>,
     closed: usize,
 }
@@ -39,6 +40,10 @@ impl ForeIngress for Queue {
     fn has_ready_work(&self) -> bool {
         self.busy
     }
+    fn invocation_cursor(&self) -> Option<u64> {
+        Some(self.invocation)
+    }
+
     fn admit(
         &mut self,
         targets: &[(RemoteEndpointId, CordId)],
@@ -77,6 +82,7 @@ fn overlapping_pressure_retries_exact_input_and_drains_before_close_without_grow
         let mut queue = Queue {
             busy: true,
             occupied: 0,
+            invocation: 0,
             accepted: Vec::with_capacity(1024),
             closed: 0,
         };
@@ -85,6 +91,7 @@ fn overlapping_pressure_retries_exact_input_and_drains_before_close_without_grow
             feeder.feed_next(&mut queue).unwrap();
             if turn % 3 == 0 {
                 queue.occupied = queue.occupied.saturating_sub(1);
+                queue.invocation += 1;
             }
             if feeder.stream.unwrap().accepted == 1024 {
                 break;
@@ -144,6 +151,7 @@ fn causal_sequence_still_waits_for_ready_work_to_drain() {
     let mut queue = Queue {
         busy: true,
         occupied: 0,
+        invocation: 0,
         accepted: Vec::with_capacity(2),
         closed: 0,
     };
@@ -153,4 +161,39 @@ fn causal_sequence_still_waits_for_ready_work_to_drain() {
     feeder.feed_next(&mut queue).unwrap();
     assert_eq!(queue.accepted.len(), 1);
     assert!(feeder.stream.is_none());
+}
+
+#[test]
+fn stream_holds_a_pressured_sequence_while_the_kernel_is_waiting() {
+    let port = port();
+    let values = inputs(3);
+    let mut feeder =
+        SequentialForeFeeder::prepare_stream(&[&port], &values, Config { admission_batch: 4 })
+            .unwrap();
+    let mut queue = Queue {
+        busy: true,
+        occupied: 0,
+        invocation: 0,
+        accepted: Vec::with_capacity(3),
+        closed: 0,
+    };
+    feeder.feed_next(&mut queue).unwrap();
+    for _ in 0..1000 {
+        feeder.feed_next(&mut queue).unwrap();
+    }
+    let stats = feeder.stream.unwrap();
+    assert_eq!(stats.attempts, 3);
+    assert_eq!(stats.accepted, 2);
+    assert_eq!(stats.full, 1);
+    assert_eq!(stats.deferred_without_invocation, 1000);
+    assert_eq!(queue.closed, 0);
+
+    queue.occupied -= 1;
+    queue.invocation += 1;
+    feeder.feed_next(&mut queue).unwrap();
+    assert_eq!(queue.accepted, [(0, 0, 1), (1, 1, 1), (2, 2, 1)]);
+    queue.occupied = 0;
+    queue.busy = false;
+    feeder.feed_next(&mut queue).unwrap();
+    assert_eq!(queue.closed, 1);
 }

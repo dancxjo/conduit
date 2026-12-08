@@ -26,6 +26,8 @@ pub struct ExternalForeStreamStats {
     pub attempts: u32,
     pub accepted: u16,
     pub full: u32,
+    /// Turns that retained a pressured input until a local Gear ran.
+    pub deferred_without_invocation: u32,
 }
 
 impl StdHost {

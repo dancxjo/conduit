@@ -1,0 +1,16 @@
+# Recorded PCM frames use the same endpoint Flow shape as standing capture.
+plot pete-whisper-pcm-fixture (
+    >> context: BodyConversationContext...|
+    >> pcm: PcmFrames...|
+    episodes: EpisodeRecord...| >>
+    checkpoints: EpisodeHistoryCheckpointV1... >>
+) {
+    endpoint: speech/endpoint-windows
+    conversation: pete-whisper-addressed-fixture
+
+    context >> conversation.context
+    pcm >> endpoint.frames
+    endpoint.clip >> conversation.clips
+    conversation.episodes >> episodes
+    conversation.checkpoints >> checkpoints
+}

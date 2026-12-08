@@ -84,13 +84,18 @@ impl FiniteWorkBudget {
 }
 impl OllamaLocalModelAdapter {
     pub(super) fn generate_with_budget(
-        &self,
+        &mut self,
         input: &str,
         tokens: u64,
         structured: bool,
         budget: &FiniteWorkBudget,
     ) -> Result<(GenerateResponse, u64), LocalModelAdapterTerminal> {
-        let response = self.generate(input, budget.decoder_tokens(tokens), structured)?;
+        let response = self.generate(
+            input,
+            budget.decoder_tokens(tokens),
+            structured,
+            budget.output_bytes() as usize,
+        )?;
         let work = budget.generation_work(response.prompt_eval_count, response.eval_count)?;
         Ok((response, work))
     }

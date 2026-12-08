@@ -1,0 +1,16 @@
+# Speak only a completed episode's produced response. A provider-loss
+# episode still reaches the checkpoint and evidence Cords in the caller.
+plot reply-content (
+    >> episode: EpisodeRecord...|
+    text: Text...| >>
+) = (.outcome is produced ? .outcome.produced.response.content : "")
+
+plot committed-reply (
+    >> episodes: EpisodeRecord...|
+    text: Text...| >>
+) {
+    content: reply-content
+
+    episodes >> content.episode
+    content.text >> when(. != "") >> text
+}

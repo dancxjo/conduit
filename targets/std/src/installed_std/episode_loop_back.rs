@@ -33,6 +33,12 @@ pub(super) static RECALL_EXPERIENCE_FACTORY: BackFactory = BackFactory {
     budget: recall_experience_budget,
     prepare: prepare_recall_experience,
 };
+pub(super) static RETAIN_CLOSING_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::EPISODE_RETAIN_CLOSING_IMPLEMENTATION,
+    budget: retain_budget,
+    prepare: prepare_retain,
+};
+
 pub(super) static RETAIN_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::EPISODE_RETAIN_IMPLEMENTATION,
     budget: retain_budget,
@@ -383,7 +389,12 @@ fn compose_storage(input_bytes: usize, maximum_value_bytes: usize) -> BackBudget
 }
 
 fn retain_budget(gear: &PlannedGear) -> Result<BackBudget, String> {
-    exact_pure_gear(gear, &conduit_std_offers::episode_retain_offer())?;
+    let offer = if gear.kind_id.as_str() == conduit_chat::EPISODE_RETAIN_CLOSING_KIND {
+        conduit_std_offers::episode_retain_closing_offer()
+    } else {
+        conduit_std_offers::episode_retain_offer()
+    };
+    exact_pure_gear(gear, &offer)?;
     Ok(BackBudget {
         value_items: 1,
         value_bytes: MAXIMUM_EPISODE_RECORD_BYTES as u32,

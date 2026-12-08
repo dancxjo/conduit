@@ -46,6 +46,16 @@ pub fn episode_retain_offer() -> CapabilityOffer {
     )
 }
 
+pub const EPISODE_RETAIN_CLOSING_IMPLEMENTATION: &str = "std/body-episode-retain-closing@1";
+
+pub fn episode_retain_closing_offer() -> CapabilityOffer {
+    pure_offer(
+        conduit_chat::episode_retain_closing_semantic_contract(),
+        "body-episode-retain-closing",
+        EPISODE_RETAIN_CLOSING_IMPLEMENTATION,
+    )
+}
+
 pub fn episode_memory_offer() -> CapabilityOffer {
     pure_offer(
         conduit_chat::episode_memory_semantic_contract(),
@@ -109,4 +119,37 @@ pub fn episode_retrieval_context_offer() -> CapabilityOffer {
         "body-episode-retrieval-context",
         EPISODE_RETRIEVAL_CONTEXT_IMPLEMENTATION,
     )
+}
+
+pub const EPISODE_HISTORY_RETRIEVAL_PRODUCER_IMPLEMENTATION: &str =
+    "std/body-episode-history-retrieval-window@1";
+pub const EPISODE_HISTORY_RETRIEVAL_CONTEXT_IMPLEMENTATION: &str =
+    "std/body-episode-history-retrieval-context@1";
+
+pub fn episode_history_retrieval_producer_offer() -> CapabilityOffer {
+    pure_offer(
+        conduit_chat::episode_history_retrieval_producer_contract(),
+        "body-episode-history-retrieval-window",
+        EPISODE_HISTORY_RETRIEVAL_PRODUCER_IMPLEMENTATION,
+    )
+}
+
+pub fn episode_history_retrieval_context_offer() -> CapabilityOffer {
+    pure_offer(
+        conduit_chat::episode_history_retrieval_context_contract(),
+        "body-episode-history-retrieval-context",
+        EPISODE_HISTORY_RETRIEVAL_CONTEXT_IMPLEMENTATION,
+    )
+}
+
+pub const EPISODE_HISTORY_MEMORY_IMPLEMENTATION: &str = "std/body-episode-history-memory-resume@1";
+
+pub fn episode_history_memory_offer(
+    initial: &[u8],
+) -> Result<CapabilityOffer, conduit_chat::EpisodeRefusal> {
+    Ok(pure_offer(
+        conduit_chat::episode_history_memory_contract(initial)?,
+        "body-episode-history-memory-resume",
+        EPISODE_HISTORY_MEMORY_IMPLEMENTATION,
+    ))
 }

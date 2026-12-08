@@ -113,3 +113,22 @@ fn canonical_address_detector_is_a_reusable_checked_plot() {
         ADDRESS_DETECTION_VALUE_KIND
     );
 }
+#[test]
+fn explicit_address_requires_a_leading_vocative_and_nonempty_message() {
+    let addresses = AddressSet::new(&["Pete"]).unwrap();
+    for (recognized, expected) in [
+        ("Pete is going to the store.", None),
+        ("Did someone say Pete, come here?", None),
+        ("Peter, come here.", None),
+        ("Pete, ...", None),
+        ("  PETE,  what can you do? ", Some("what can you do?")),
+        ("Pete: tell me your name.", Some("tell me your name.")),
+        ("Pete — hello!", Some("hello!")),
+    ] {
+        assert_eq!(
+            addresses.explicit_utterance(recognized),
+            expected,
+            "{recognized:?}"
+        );
+    }
+}

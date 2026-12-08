@@ -111,3 +111,44 @@ fn explicit_scalar_shape_differs_from_missing_shape_and_zero_dimension() {
         Err(OnnxMetadataRefusal::InvalidDimension)
     );
 }
+
+#[test]
+fn inline_profile_admits_only_inspected_attribute_payloads() {
+    use conduit_ai::onnx_metadata::inspect_inline_onnx;
+
+    let attribute = |kind, payload: &[u8]| {
+        let attribute = [bytes(1, b"value"), number(20, kind), payload.to_vec()].concat();
+        let node = [bytes(4, b"Constant"), bytes(5, &attribute)].concat();
+        model_with_versions(8, 18, &bytes(1, &node))
+    };
+    let embedded = attribute(4, &bytes(5, &bytes(9, &[0, 0, 0, 0])));
+    let inspect_inline = |graph: &[u8]| inspect_inline_onnx(graph, Sha256::digest(graph).into());
+    assert!(inspect_inline(&embedded).is_ok());
+    assert_eq!(inspect(&embedded), Err(OnnxMetadataRefusal::Unsupported));
+    assert!(inspect_inline(&attribute(7, &bytes(8, &[1, 0x80, 1]))).is_ok());
+
+    for (graph, refusal) in [
+        (
+            attribute(4, &bytes(5, &bytes(13, &bytes(1, b"location")))),
+            OnnxMetadataRefusal::ExternalData,
+        ),
+        (
+            attribute(4, &bytes(5, &number(14, 1))),
+            OnnxMetadataRefusal::ExternalData,
+        ),
+        (
+            attribute(5, &bytes(6, &[])),
+            OnnxMetadataRefusal::Unsupported,
+        ),
+        (
+            attribute(4, &number(3, 1)),
+            OnnxMetadataRefusal::Unsupported,
+        ),
+        (
+            attribute(7, &bytes(8, &[0x80])),
+            OnnxMetadataRefusal::Malformed,
+        ),
+    ] {
+        assert_eq!(inspect_inline(&graph), Err(refusal));
+    }
+}

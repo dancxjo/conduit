@@ -6,8 +6,7 @@ use conduit_ai::{
     FiniteClassification, FiniteEmbedding, InterpretationDisposition, InterpretationProvenance,
     InterpretationRequest, LlmDeterminismProfile, LlmWorkBounds, LocalModelCachePolicy,
     LocalModelIdentity, LocalModelKindProfile, LocalModelLifecycleState, LocalModelLimits,
-    LocalModelOffer, ModelDerivedResult, ModelInterpretation, ModelResultDisposition,
-    ModelResultProvenance, ModelWorkAccounting, ProfileReportedConfidence, ValidatedExtraction,
+    LocalModelOffer, ModelInterpretation, ProfileReportedConfidence, ValidatedExtraction,
 };
 use conduit_core::PlannedGear;
 use serde_json::json;
@@ -19,12 +18,16 @@ const REQUEST_TIMEOUT_SECONDS: &str = "120";
 const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 
 mod discovery;
+mod model_result;
 mod generation_transport;
 mod generation_worker;
+mod generation_exchange;
 mod protocol;
+mod prepared_response;
 mod request;
 mod run_identity;
 mod runtime_state;
+mod wire_buffer;
 mod work_budget;
 pub use discovery::OllamaDiscovery;
 pub(super) use protocol::curl_json;
@@ -41,6 +44,7 @@ pub struct OllamaLocalModelAdapter {
     active_stream: Option<super::ollama_stream::Session>,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
+    generation_program: Option<std::path::PathBuf>,
 }
 
 impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
@@ -81,17 +85,29 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn prepare_background_generation(&mut self, placements: &[PlannedGear]) -> Result<(), String> {
-        if let Some(mut previous) = self.generation_worker.take() {
-            self.next_request_sequence = self.next_request_sequence.max(previous.retire());
-        }
-        if placements
-            .iter()
-            .any(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
-        {
-            self.generation_worker = Some(generation_worker::Worker::prepare(self, placements)?);
-        }
+        self.prepare_reference_generation_worker(placements)
+    }
+    fn prepare_shared_background_generation(
+        &mut self,
+        placements: &std::sync::Arc<Vec<PlannedGear>>,
+    ) -> Result<(), String> {
+        self.retire_reference_generation_worker()?;
+        self.generation_worker = Some(generation_worker::Worker::prepare_shared(self, placements)?);
         Ok(())
     }
+
+    fn selected_ollama(&mut self) -> Option<&mut Self> {
+        Some(self)
+    }
+
+    fn release_shared_background_generation(
+        &mut self,
+        placements: &std::sync::Arc<Vec<PlannedGear>>,
+        _pending: bool,
+    ) -> Result<(), String> {
+        self.release_shared_worker(placements)
+    }
+
     fn begin_generation(
         &mut self,
         placement: &PlannedGear,
@@ -359,52 +375,9 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 LocalModelAdapterTerminal::Produced
             };
         }
-        let sequence = self.next_request_sequence;
-        self.next_request_sequence = self.next_request_sequence.saturating_add(1);
-        let contract = match conduit_ai::llm_contract(placement.kind_id.as_str()) {
-            Some(contract) => contract,
-            None => return LocalModelAdapterTerminal::Refused,
-        };
-        let result = ModelDerivedResult {
-            provenance: ModelResultProvenance::ModelDerived,
-            payload_kind: contract.result_payload_kind.as_str().into(),
-            accounting: ModelWorkAccounting {
-                input_bytes: input.len() as u64,
-                context_items: 1,
-                output_bytes: payload.len() as u64,
-                work_units,
-                history_items: 0,
-            },
-            payload,
-            implementation_identity: format!(
-                "{}/{}",
-                conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
-                self.offer.identity.model_content_identity
-            ),
-            request_identity: run_identity::identity("request", placement, sequence),
-            run_identity: run_identity::identity("run", placement, sequence),
-            confidence: None,
-            disposition: if truncated {
-                ModelResultDisposition::Truncated
-            } else {
-                ModelResultDisposition::Produced
-            },
-            determinism: self.offer.determinism,
-        };
-        if result.validate(&contract).is_err() {
-            return LocalModelAdapterTerminal::Failed;
-        }
-        match serde_json::to_vec(&result) {
-            Ok(encoded) if encoded.len() as u64 <= maximum_output_bytes => {
-                output.extend_from_slice(&encoded);
-                if truncated {
-                    LocalModelAdapterTerminal::Truncated
-                } else {
-                    LocalModelAdapterTerminal::Produced
-                }
-            }
-            _ => LocalModelAdapterTerminal::Failed,
-        }
+        self.finish_model_result(
+            placement, input.len(), payload, truncated, work_units, maximum_output_bytes, output,
+        )
     }
 
     fn execute_stream(

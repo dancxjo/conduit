@@ -15,8 +15,27 @@ pub(super) static AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static CONTINUOUS_AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+pub(super) fn supports(placement: &PlannedGear) -> bool {
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+    )
+}
+
+fn continuous(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+}
+
 pub(super) struct AudioPlayBack {
-    work: super::audio_stream_budget::AudioStreamBudget,
+    work: Option<super::audio_stream_budget::AudioStreamBudget>,
     pending: Option<RequestId>,
     next_request: u32,
     drain_marker: ValueRef,
@@ -51,7 +70,12 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
         }
 
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed || self.next_request >= self.work.blocks {
+            if self.pending.is_some()
+                || self.closed
+                || self
+                    .work
+                    .is_some_and(|work| self.next_request >= work.blocks)
+            {
                 return step_fail(60);
             }
             let Ok(input) = BoundedValueRef::new(
@@ -66,13 +90,20 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
                     detail: 185,
                 });
             };
-            if let Err(failure) = self.work.frame(encoded) {
-                return StepOutcome::Fail(failure);
-            }
             let request = RequestId(self.next_request);
             let Some(next) = self.next_request.checked_add(1) else {
-                return step_fail(62);
+                return StepOutcome::Fail(Failure {
+                    code: FailureCode::WorkBudgetExhausted,
+                    detail: 62,
+                });
             };
+            if let Some(work) = &mut self.work {
+                if let Err(failure) = work.frame(encoded) {
+                    return StepOutcome::Fail(failure);
+                }
+            } else if let Err(failure) = validate_standing_frame(encoded) {
+                return StepOutcome::Fail(failure);
+            }
             io.consume(PortId(0)).expect("present audio playback block");
             io.request_host_call(request, HostCallId(0), input)
                 .expect("audio playback Host Call");
@@ -109,6 +140,24 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
     }
 }
 
+fn validate_standing_frame(input: &[u8]) -> Result<(), Failure> {
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+
+    let invalid = Failure {
+        code: FailureCode::InvalidInput,
+        detail: 185,
+    };
+    let (header, _) = PcmFrameHeader::decode_frame(input).map_err(|_| invalid)?;
+    if header.sample_rate_hz != 48_000
+        || header.representation != PcmSampleRepresentation::Signed16LittleEndian
+        || header.layout != PcmChannelLayout::StereoLeftRight
+        || header.frame_count > conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES
+    {
+        return Err(invalid);
+    }
+    Ok(())
+}
+
 const fn step_fail(detail: u16) -> StepOutcome {
     StepOutcome::Fail(Failure {
         code: FailureCode::InvalidLifecycle,
@@ -123,9 +172,13 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     Ok(BackBudget {
         value_items: 1,
         value_bytes: DRAIN_MARKER.len() as u32,
-        host_requests: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?
-            .blocks as usize
-            + 1,
+        host_requests: if continuous(placement) {
+            1
+        } else {
+            super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?.blocks
+                as usize
+                + 1
+        },
         sign_items: 64,
         maximum_value_bytes: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
     })
@@ -140,7 +193,11 @@ fn prepare(
         .store(&DRAIN_MARKER)
         .map_err(|error| format!("store audio/play drain marker: {error:?}"))?;
     Ok(InstalledBack::AudioPlay(AudioPlayBack {
-        work: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?,
+        work: if continuous(placement) {
+            None
+        } else {
+            Some(super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?)
+        },
         pending: None,
         next_request: 0,
         drain_marker,
@@ -150,7 +207,11 @@ fn prepare(
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = offer();
+    let offer = if continuous(placement) {
+        conduit_std_offers::audio_continuous_play_alsa_offer()
+    } else {
+        offer()
+    };
     let resource = placement.resources.first();
     let authority = placement.authority.first();
     if placement.kind_id != offer.kind_id
@@ -181,14 +242,16 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
                 || binding.boot_id != placement.boot_id
                 || binding.capability_id != placement.capability_id
         })
-        || placement.configuration.len() != 2
+        || placement.configuration.len() != if continuous(placement) { 0 } else { 2 }
     {
         return Err(
             "planned audio/play identity/resource/authority does not match installation"
                 .to_string(),
         );
     }
-    super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?;
+    if !continuous(placement) {
+        super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?;
+    }
     Ok(())
 }
 
@@ -204,13 +267,17 @@ pub(super) fn prepare_session(
     let selected = selected.ok_or_else(|| {
         "planned audio/play has no exact selected hosted playback resource".to_string()
     })?;
+    let realization = if continuous(placement) {
+        selected
+            .continuous_realization_advertisement(placement.host_id.clone())
+            .ok_or("continuous playback requires the direct selected speaker route")?
+    } else {
+        selected.realization_advertisement(placement.host_id.clone())
+    };
     if selected.boot_id != placement.boot_id
         || selected.offer_generation != placement.offer_generation
         || placement.resources[0].pool_id != selected.pool_id()
-        || placement.realization_characteristics
-            != selected
-                .realization_advertisement(placement.host_id.clone())
-                .characteristics
+        || placement.realization_characteristics != realization.characteristics
     {
         return Err("planned audio/play resource is stale or differs from selection".to_string());
     }
@@ -313,7 +380,7 @@ mod tests {
     #[test]
     fn input_is_serialized_and_close_requests_exact_drain() {
         let mut operation = AudioPlayBack {
-            work: super::super::audio_stream_budget::AudioStreamBudget::playback_for_test(),
+            work: Some(super::super::audio_stream_budget::AudioStreamBudget::playback_for_test()),
             pending: None,
             next_request: 0,
             drain_marker: ValueRef {
@@ -382,5 +449,88 @@ mod tests {
             Some((RequestId(1), operation.drain_marker))
         );
         assert!(io.test_consumed_closed(PortId(0)));
+    }
+
+    #[test]
+    fn continuous_playback_steps_past_finite_limits_and_drains() {
+        let mut back = AudioPlayBack {
+            work: None,
+            pending: None,
+            next_request: 0,
+            drain_marker: ValueRef {
+                slot: 9,
+                generation: 1,
+                byte_len: 1,
+            },
+            draining: false,
+            closed: false,
+        };
+        let complete = HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: None,
+            failure: None,
+        };
+        for sequence in 0..40_000 {
+            let pcm = [0; 240 * 4];
+            let header = conduit_audio::PcmFrameHeader::new(
+                conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
+                48_000,
+                conduit_audio::PcmChannelLayout::StereoLeftRight,
+                240,
+                1,
+                u64::from(sequence) * 240,
+                false,
+            )
+            .unwrap();
+            let encoded = header.encode_frame(&pcm).unwrap();
+            let value = ValueRef {
+                slot: 2,
+                generation: sequence + 1,
+                byte_len: encoded.len() as u32,
+            };
+            let mut input = StepIo::test_frame([Some(value)], [false], [None], None, 8);
+            assert_eq!(
+                back.step(
+                    &mut input,
+                    &StepInputBytes::test_frame([Some(&encoded)], None)
+                ),
+                StepOutcome::Progress
+            );
+            assert_eq!(
+                input.test_host_request().map(|request| request.0),
+                Some(RequestId(u32::from(sequence)))
+            );
+            let mut completion = StepIo::test_frame(
+                [None],
+                [false],
+                [None],
+                Some((RequestId(u32::from(sequence)), complete)),
+                8,
+            );
+            assert_eq!(
+                back.step(&mut completion, &StepInputBytes::test_frame([None], None)),
+                StepOutcome::Progress
+            );
+        }
+        let mut closed = StepIo::test_frame([None], [true], [None], None, 8);
+        assert_eq!(
+            back.step(&mut closed, &StepInputBytes::test_frame([None], None)),
+            StepOutcome::Progress
+        );
+        assert_eq!(
+            closed.test_host_request().map(|request| request.0),
+            Some(RequestId(40_000))
+        );
+        let mut drained = StepIo::test_frame(
+            [None],
+            [false],
+            [None],
+            Some((RequestId(40_000), complete)),
+            8,
+        );
+        assert_eq!(
+            back.step(&mut drained, &StepInputBytes::test_frame([None], None)),
+            StepOutcome::Complete
+        );
     }
 }

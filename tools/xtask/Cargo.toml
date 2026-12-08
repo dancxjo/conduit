@@ -8,6 +8,9 @@ publish = false
 name = "xtask"
 path = "src/main.rs"
 
+[features]
+pete-playback-fixture = ["conduit-std-host/playback-fixture"]
+
 [dependencies]
 conduit-host-raspberry-pi = { path = "../../targets/raspberry-pi/make" }
 conduit-audio = { path = "../../semantics/audio" }

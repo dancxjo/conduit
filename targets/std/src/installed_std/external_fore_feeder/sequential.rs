@@ -13,6 +13,7 @@ pub(in crate::installed_std) struct SequentialForeFeeder<'a> {
     input_flows: Vec<usize>,
     next: usize,
     closed: bool,
+    deferred_at_invocation: Option<u64>,
     pub(super) stream: Option<crate::ExternalForeStreamStats>,
 }
 impl<'a> SequentialForeFeeder<'a> {
@@ -97,6 +98,7 @@ impl<'a> SequentialForeFeeder<'a> {
             input_flows,
             next: 0,
             closed: false,
+            deferred_at_invocation: None,
             stream,
         })
     }
@@ -128,7 +130,16 @@ impl<'a> SequentialForeFeeder<'a> {
             self.closed = true;
             return Ok(());
         }
+        let invocation = ingress.invocation_cursor();
         let batch = if let Some(stats) = &mut self.stream {
+            // A local Gear has to consume queued input before the pressured
+            // exact fan-out may become admissible. Host polling alone cannot.
+            if self.deferred_at_invocation.is_some() && self.deferred_at_invocation == invocation {
+                stats.deferred_without_invocation =
+                    stats.deferred_without_invocation.saturating_add(1);
+                return Ok(());
+            }
+            self.deferred_at_invocation = None;
             stats.batches += 1;
             stats.admission_batch
         } else {
@@ -154,6 +165,7 @@ impl<'a> SequentialForeFeeder<'a> {
                 RemoteIngressOutcome::Full { sequence } if sequence == flow.sequence => {
                     if let Some(stats) = &mut self.stream {
                         stats.full += 1;
+                        self.deferred_at_invocation = invocation;
                     }
                     break;
                 }
