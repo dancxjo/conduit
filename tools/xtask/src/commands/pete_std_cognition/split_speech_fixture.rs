@@ -32,7 +32,7 @@ pub(super) fn verify(
                 &observation,
                 MicrophoneLimits {
                     capture_milliseconds: 1,
-                    timeout: std::time::Duration::from_secs(2),
+                    timeout: std::time::Duration::from_secs(30),
                 },
                 AlsaMicrophoneFormat::AlsaPlug,
             )
@@ -209,7 +209,11 @@ pub(super) fn verify(
         assert_eq!(cord.value_kind.as_str(), value_kind);
     }
     if microphone.is_some() {
-        verify_standing_capture(&plan, &owner.host_id, capture_bound, audio_bound);
+        let clock = verify_standing_capture(&plan, &owner.host_id, capture_bound, audio_bound);
+        if std::env::var_os("PETE_STANDING_CAPTURE_REPLAY").is_some() {
+            whisper_reply_fixture::set_standing_clock(clock);
+            execution::standing::run(compute, &mut robot, plot, &plan);
+        }
         return;
     }
     let pcm_input = plan
@@ -241,7 +245,7 @@ fn verify_standing_capture(
     host: &conduit_core::HostId,
     clip_bound: u32,
     reply_bound: u32,
-) {
+) -> u64 {
     use conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND;
     let fragment = plan
         .fragments
@@ -299,4 +303,5 @@ fn verify_standing_capture(
         "Standing capture Plan {} lowers exact {} on {} with a one-block {}-byte local PCM Cord, {clip_bound}-byte clip uplink and {reply_bound}-byte reply Cord",
         plan.plan_id.as_str(), call.contract_id.as_str(), host.as_str(), cord.byte_capacity,
     );
+    u64::from(capture_node.0) + 1
 }

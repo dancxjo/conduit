@@ -1,0 +1,160 @@
+//! Exercise the standing microphone Back using a paced replay process.
+use super::*;
+
+pub(crate) fn run(
+    compute: &mut StdHost,
+    speaker: &mut StdHost,
+    authoring: &conduit_plot::ExpandedAuthoringPlot,
+    plan: &Plan,
+) {
+    let fragment_for = |host: &StdHost| {
+        plan.fragments
+            .iter()
+            .find(|part| part.host_id == host.advertisement().host_id)
+            .unwrap()
+    };
+    let retention = conduit_std_host::RemoteSignRetention {
+        event_items: 8_192,
+        remote_items: 4_096,
+    };
+    let mut source = compute
+        .prepare_fixture_remote_fragment(fragment_for(compute), retention)
+        .unwrap();
+    let mut robot = speaker
+        .prepare_fixture_remote_fragment(fragment_for(speaker), retention)
+        .unwrap();
+    let reply_out = endpoint(&source, RemoteCordDirection::Egress);
+    let reply_in = endpoint(&robot, RemoteCordDirection::Ingress);
+    let clips_out = endpoint(&robot, RemoteCordDirection::Egress);
+    let clips_in = endpoint(&source, RemoteCordDirection::Ingress);
+    let mut replies = connect(&mut source, reply_out, &mut robot, reply_in);
+    let mut uplink = connect(&mut robot, clips_out, &mut source, clips_in);
+
+    let track = ConnectionTrack::Payload;
+    let conversation =
+        conduit_chat::encode_body_conversation_context(&context(authoring).unwrap()).unwrap();
+    assert_eq!(
+        source
+            .admit_external_fore("context", track, 0, &conversation)
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    assert_eq!(
+        robot
+            .admit_external_fore("request", track, 0, b"capture")
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+
+    let mut episodes = Vec::with_capacity(2);
+    let mut clips = 0;
+    let mut blocks = 0;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut longest_turn = Duration::ZERO;
+    let mut last_turn = Instant::now();
+    loop {
+        let now = Instant::now();
+        longest_turn = longest_turn.max(now - last_turn);
+        last_turn = now;
+        assert!(now < deadline, "standing replay did not finish");
+        step_capture(speaker, &mut robot);
+        compute
+            .poll_fixture_committed_clip_call(&mut source)
+            .unwrap();
+        settle(compute, &mut source, &mut episodes);
+        if transfer_pcm(
+            &mut uplink,
+            &mut robot,
+            &mut source,
+            clips_out,
+            clips_in,
+            clips,
+            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            |play| {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                compute.poll_fixture_committed_clip_call(play).unwrap();
+                settle(compute, play, &mut episodes);
+                true
+            },
+        ) {
+            clips += 1;
+        }
+        if transfer_pcm(
+            &mut replies,
+            &mut source,
+            &mut robot,
+            reply_out,
+            reply_in,
+            blocks,
+            conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+            |play| {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                step_capture(speaker, play);
+                true
+            },
+        ) {
+            blocks += 1;
+        }
+        let (_, playback) = robot.playback_reports().next().unwrap();
+        if playback.metrics.frames_committed == 57_400 {
+            assert_eq!(episodes.len(), 2);
+            assert!(episodes.iter().all(|episode| episode.response().is_some()));
+            assert_eq!(clips, 2);
+            assert_eq!(blocks, 265);
+            assert_eq!(playback.metrics.underruns, 0);
+            assert_eq!(playback.metrics.discontinuities, 0);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let pid_path = PathBuf::from(std::env::var_os("PETE_REPLAY_PROCESS_ID_PATH").unwrap());
+    let pid: u32 = std::fs::read_to_string(pid_path)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    assert!(process.exists(), "standing replay should still be running");
+    robot.cancel().unwrap();
+    source.cancel().unwrap();
+    assert_eq!(robot.step().unwrap(), SchedulerStatus::Cancelled);
+    assert_eq!(source.step().unwrap(), SchedulerStatus::Cancelled);
+    assert!(!process.exists(), "cancel must reap the replay provider");
+    println!(
+        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply blocks, committed 57400 playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
+        plan.plan_id.as_str()
+    );
+    speaker.release_remote_fragment(robot).unwrap();
+    compute.release_remote_fragment(source).unwrap();
+}
+
+fn step_capture(host: &mut StdHost, play: &mut AdmittedRemoteFragment) {
+    for _ in 0..64 {
+        let progressed = play.poll_fixture_microphone_pcm().unwrap();
+        let worked = if let Some(request) = play.next_host_request() {
+            assert!(
+                play.complete_portable_host_call(request).unwrap()
+                    || play.complete_fixture_audio_host_call(request).unwrap()
+                    || host
+                        .complete_remote_microphone_host_call(play, request, || false)
+                        .unwrap()
+            );
+            true
+        } else {
+            false
+        };
+        let status = play.step().unwrap();
+        assert!(!matches!(
+            status,
+            SchedulerStatus::Cancelled | SchedulerStatus::Drained
+        ));
+        if !progressed && !worked && !matches!(status, SchedulerStatus::Progress { .. }) {
+            return;
+        }
+    }
+    // A backlog can keep the capture ready. Yield after this bounded turn.
+}

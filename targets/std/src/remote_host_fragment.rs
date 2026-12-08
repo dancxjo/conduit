@@ -59,6 +59,12 @@ impl AdmittedRemoteFragment {
         Ok(false)
     }
 
+    /// Poll the selected capture in the recorded PCM fixture.
+    #[cfg(feature = "playback-fixture")]
+    pub fn poll_fixture_microphone_pcm(&mut self) -> Result<bool, String> {
+        self.runtime.poll_microphone_pcm(false)
+    }
+
     pub fn runtime(&self) -> &InstalledRemoteFragment {
         &self.runtime
     }

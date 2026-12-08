@@ -13,6 +13,8 @@ use conduit_wire::SessionMessage;
 #[path = "split_speech_wire.rs"]
 mod wire;
 use conduit_std_host::{AdmittedRemoteFragment, InstalledRemoteFragment};
+#[path = "standing_speech_replay.rs"]
+pub(super) mod standing;
 use std::time::{Duration, Instant};
 
 pub(super) fn run(

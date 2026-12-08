@@ -107,6 +107,13 @@ pub(super) fn frame_back() -> conduit_std_host::HostedFrameBack {
     .unwrap()
 }
 
+static STANDING_CLOCK: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+#[cfg(feature = "pete-playback-fixture")]
+pub(super) fn set_standing_clock(clock: u64) {
+    STANDING_CLOCK.set(clock).unwrap();
+}
+
 fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
     use conduit_plot::rust_binding::NativeRustBinding;
     use conduit_time::{NativeTemporalInstant, NativeTemporalScale};
@@ -121,8 +128,15 @@ fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
     .map_err(|_| 2u16)?;
     // The recorded fixture also admits a two-minute quiet interval followed
     // by another reviewed clip on the same sample clock.
-    let anchor =
-        conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 2_240_000, at, 0).map_err(|_| 2u16)?;
+    let anchor = conduit_pete::CaptureClockAnchor::new(
+        STANDING_CLOCK.get().copied().unwrap_or(7),
+        16_000,
+        0,
+        2_240_000,
+        at,
+        0,
+    )
+    .map_err(|_| 2u16)?;
     let frame = conduit_pete::pete_frame_from_committed_clip(
         &turn,
         &anchor,
