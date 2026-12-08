@@ -4,7 +4,7 @@
 use crate::{StdHost, StdHostConfig};
 use conduit_core::*;
 use conduit_host_make::{
-    bind_runtime_offer, HostImage, MakeCatalog, RuntimeFacts, RuntimeOfferInputs,
+    HostImage, MakeCatalog, RuntimeFacts, RuntimeOfferInputs, bind_runtime_offer,
 };
 use std::{collections::BTreeSet, io::Write};
 
@@ -28,6 +28,8 @@ mod reported_generation_face;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;
 pub(crate) use recognition::InitialWhisper;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) use recognition::checked_fixture as checked_recognizer_fixture;
 
 const MAXIMUM_IMAGE_BYTES: usize = 64 * 1024;
 const MAXIMUM_TIMER_POOLS: usize = 16;

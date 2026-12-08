@@ -134,10 +134,16 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
     let (root, executable, model) = fixture(
         "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output-file ]; then out=$2; shift 2; else shift; fi\ndone\nprintf 'Pete, hello\\n' > \"${out}.txt\"\n",
     );
+    let mut owner = crate::StdHost::new();
+    owner
+        .attach_whisper_clip_recognizer(
+            discover(&executable, &model)
+                .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+                .unwrap(),
+        )
+        .unwrap();
     committed_clip_play(
-        discover(&executable, &model)
-            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
-            .unwrap(),
+        owner,
         [
             (320, vec![1; 320], "Pete, hello"),
             (640, vec![1; 320], "Pete, hello"),
@@ -147,6 +153,7 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 #[ignore = "requires reviewed Whisper executable, model, and synthetic PCM clips"]
 fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
@@ -154,19 +161,10 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
     let executable = path("PETE_REAL_WHISPER_EXECUTABLE");
     let model = path("PETE_REAL_WHISPER_MODEL");
     let clips = path("PETE_REAL_WHISPER_CLIPS");
-    let discovery = discover(&executable, &model);
     let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(20));
-    #[cfg(target_os = "linux")]
-    let adapter = discovery
-        .initialize_with_address_space_limit(
-            limits,
-            core::num::NonZeroU64::new(768 * 1024 * 1024).unwrap(),
-        )
-        .unwrap();
-    #[cfg(not(target_os = "linux"))]
-    let adapter = discovery.initialize(limits).unwrap();
+    let owner = checked_replay_owner(&executable, &model, limits);
     let turns = committed_clip_play(
-        adapter,
+        owner,
         [
             (
                 320,
@@ -179,7 +177,7 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
                 "Pete, tell me your name.",
             ),
         ],
-        cfg!(target_os = "linux"),
+        true,
     );
     if let Some(output) = std::env::var_os("PETE_REAL_WHISPER_TURN_OUTPUT") {
         let output = std::path::PathBuf::from(output);
@@ -190,8 +188,58 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn checked_replay_owner(
+    executable: &std::path::Path,
+    model: &std::path::Path,
+    limits: WhisperLimits,
+) -> crate::StdHost {
+    use crate::image_initialization::{InitialBases, InitialWhisper, checked_recognizer_fixture};
+    use conduit_plot::rust_binding::NativeRustBinding;
+    let (root, _, _) = fixture("#!/bin/sh\nexit 99\n");
+    let coverage_file = root.join("coverage.native");
+    let discovery = discover(executable, model);
+    fs::write(
+        &coverage_file,
+        discovery.coverage.clone().unwrap().encode().unwrap(),
+    )
+    .unwrap();
+    let (checked, image) = checked_recognizer_fixture::build(
+        executable,
+        model,
+        &coverage_file,
+        &discovery,
+        limits,
+        768 * 1024 * 1024,
+    );
+    let config = crate::StdHostConfig {
+        host_id: "host/recognizer".into(),
+        boot_id: "boot/recognizer".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    };
+    let adapter = discovery.initialize(limits).unwrap();
+    let recognition = InitialWhisper::prepare(&config, &image, &checked, adapter).unwrap();
+    let owner = crate::StdHost::from_selected_initial_bases(
+        config,
+        &image,
+        &conduit_workspace_make::catalog(),
+        InitialBases {
+            recognition: Some(recognition),
+            ..InitialBases::default()
+        },
+    )
+    .unwrap();
+    println!(
+        "checked configuration={} IMAGE={}",
+        checked.configuration_id(),
+        image.manifest.image_id
+    );
+    fs::remove_dir_all(root).unwrap();
+    owner
+}
+
 fn committed_clip_play(
-    adapter: crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    mut owner: crate::StdHost,
     inputs: [(u64, Vec<u8>, &str); 2],
     funded: bool,
 ) -> Vec<Vec<u8>> {
@@ -203,9 +251,6 @@ fn committed_clip_play(
     use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
     use conduit_plot::rust_binding::NativeRustBinding;
     use std::collections::BTreeMap;
-
-    let mut owner = crate::StdHost::new();
-    owner.attach_whisper_clip_recognizer(adapter).unwrap();
 
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut catalog = conduit_plot::ProfileCatalog::new();
@@ -281,12 +326,6 @@ fn committed_clip_play(
     );
     crate::InstalledRemoteFragment::prove_inline_whisper_driver_backing(fragment);
     crate::InstalledRemoteFragment::prove_sparse_whisper_language_storage(fragment);
-    if funded {
-        owner
-            .kernel_resources
-            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-            .unwrap();
-    }
     let memory = funded.then(|| owner.kernel_resources.image_memory_observer());
     use std::sync::atomic::Ordering;
     let baseline = memory.as_ref().map(|meter| meter.load(Ordering::Acquire));

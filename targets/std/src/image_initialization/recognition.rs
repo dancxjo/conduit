@@ -129,7 +129,6 @@ impl InitialWhisper {
 mod tests {
     use super::*;
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
-    use conduit_host_make::*;
     use conduit_plot::rust_binding::NativeRustBinding;
     use std::{
         fs,
@@ -181,61 +180,16 @@ exit 18
         );
         let encoded = coverage.clone().encode().unwrap();
         fs::write(root.join("coverage.native"), &encoded).unwrap();
-        use sha2::{Digest, Sha256};
-        let coverage_sha = format!("{:x}", Sha256::digest(&encoded));
         let discovery = discovery.declare_language_coverage(coverage).unwrap();
-        let mut configuration = parse_host_configuration_conduit(
-            &include_str!("../../profiles/linux-computer.host.conduit")
-                .replace("clock/monotonic", "timer/monotonic"),
-        )
-        .unwrap();
-        configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
-        for (kind, implementation) in [
-            ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
-            (
-                "speech/recognize-clip",
-                conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
-            ),
-        ] {
-            configuration.capabilities.push(CapabilityIntent {
-                kind: kind.into(),
-                pinned_implementation: Some(implementation.into()),
-            });
-        }
-        configuration.resources.extend([
-            ResourceBudget {
-                id: "timer/main".into(),
-                class: TIMER_RESOURCE_CLASS.into(),
-                slots: 1,
-                bytes: 512,
-            },
-            ResourceBudget {
-                id: "speech/whisper".into(),
-                class: conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS.into(),
-                slots: 1,
-                bytes: 64 * 1024 * 1024,
-            },
-        ]);
+        let (checked, image) = super::checked_fixture::build(
+            &executable,
+            &model,
+            &root.join("coverage.native"),
+            &discovery,
+            WhisperLimits::clip_recognition(1, Duration::from_secs(2)),
+            64 * 1024 * 1024,
+        );
         let catalog = conduit_workspace_make::catalog();
-        let packages = conduit_workspace_make::package_set();
-        configuration.capabilities.push(CapabilityIntent {
-            kind: conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND.into(),
-            pinned_implementation: Some(
-                conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION.into(),
-            ),
-        });
-        let checked = check_host_configuration(configuration, &catalog, &packages).unwrap();
-        let image = build_default_host_image(
-            checked.profile().clone(),
-            &catalog,
-            &packages,
-            &BuildInputs {
-                source_identity: "fixture/initial-recognizer".into(),
-                toolchain_available: true,
-            },
-        )
-        .unwrap()
-        .0;
         let config = StdHostConfig {
             host_id: "host/recognizer".into(),
             boot_id: "boot/recognizer".into(),
@@ -333,3 +287,6 @@ exit 18
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod checked_fixture;
