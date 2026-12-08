@@ -126,13 +126,16 @@ fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
         0,
     )
     .map_err(|_| 2u16)?;
-    // The recorded fixture also admits a two-minute quiet interval followed
-    // by another reviewed clip on the same sample clock.
+    // The recorded fixture includes three minutes of quiet plus at most
+    // thirty seconds of voiced input and endpoint padding on this clock.
+    const FIXTURE_CAPTURE_RATE: u32 = 16_000;
+    const FIXTURE_CAPTURE_SECONDS: u64 = 210;
+    const FIXTURE_CAPTURE_FRAMES: u64 = FIXTURE_CAPTURE_RATE as u64 * FIXTURE_CAPTURE_SECONDS;
     let anchor = conduit_pete::CaptureClockAnchor::new(
         STANDING_CLOCK.get().copied().unwrap_or(7),
-        16_000,
+        FIXTURE_CAPTURE_RATE,
         0,
-        2_240_000,
+        FIXTURE_CAPTURE_FRAMES,
         at,
         0,
     )
