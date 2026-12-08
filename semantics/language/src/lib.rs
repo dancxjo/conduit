@@ -5,6 +5,9 @@ extern crate alloc;
 #[allow(dead_code)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/semantic_types.rs"));
+    pub(super) mod request_decode {
+        include!("request_decode.rs");
+    }
 }
 
 pub use generated::{
@@ -74,8 +77,7 @@ pub use mapping_projection::*;
 mod coverage;
 pub use coverage::*;
 
-mod request_decode;
-pub use request_decode::decode_language_request;
+pub use generated::request_decode::{decode_language_request, language_request_backing_bytes};
 
 mod request_contract;
 pub use request_contract::*;

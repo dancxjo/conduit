@@ -2,8 +2,8 @@
 use conduit_core::{ConfigurationValue, PlannedGear, StructuredConfigurationValue};
 use conduit_language::{
     admit_language_coverage, language_coverage_profile, language_coverage_property,
-    language_request_profile, validate_language_coverage, LanguageCoverage,
-    LanguageCoverageRefusal, LanguageCoverageUse, LanguageRequest,
+    validate_language_coverage, LanguageCoverage, LanguageCoverageRefusal, LanguageCoverageUse,
+    LanguageRequest,
 };
 use conduit_plot::rust_binding::NativeRustBinding;
 
@@ -46,6 +46,18 @@ impl HostedLanguageRefusal {
 }
 
 pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, HostedLanguageRefusal> {
+    conduit_language::decode_language_request(request_bytes(placement)?)
+        .map_err(|_| HostedLanguageRefusal::Configuration)
+}
+
+pub(crate) fn request_backing_bytes(
+    placement: &PlannedGear,
+) -> Result<usize, HostedLanguageRefusal> {
+    conduit_language::language_request_backing_bytes(request_bytes(placement)?)
+        .map_err(|_| HostedLanguageRefusal::Configuration)
+}
+
+fn request_bytes(placement: &PlannedGear) -> Result<&[u8], HostedLanguageRefusal> {
     let entry = placement
         .configuration
         .iter()
@@ -54,11 +66,9 @@ pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, Hosted
     let ConfigurationValue::Structured(value) = &entry.value else {
         return Err(HostedLanguageRefusal::Configuration);
     };
-    if value.profile() != &language_request_profile() {
-        return Err(HostedLanguageRefusal::Configuration);
-    }
-    conduit_language::decode_language_request(value.canonical_value())
-        .map_err(|_| HostedLanguageRefusal::Configuration)
+    // StructuredConfigurationValue ties its profile to these canonical bytes;
+    // the decoder compares the entire generated LanguageRequest schema.
+    Ok(value.canonical_value())
 }
 
 pub(crate) fn properties(coverage: Option<&LanguageCoverage>) -> Vec<StructuredConfigurationValue> {
@@ -112,10 +122,11 @@ fn exact_coverage_bytes(placement: &PlannedGear) -> Result<&[u8], HostedLanguage
     let [value] = placement.realization_properties.as_slice() else {
         return Err(HostedLanguageRefusal::Configuration);
     };
-    if value.profile() != &language_coverage_profile() {
+    let bytes = value.canonical_value();
+    if !conduit_language::has_canonical_language_coverage_type(bytes) {
         return Err(HostedLanguageRefusal::Configuration);
     }
-    Ok(value.canonical_value())
+    Ok(bytes)
 }
 
 fn digest_coverage(bytes: &[u8]) -> [u8; 32] {

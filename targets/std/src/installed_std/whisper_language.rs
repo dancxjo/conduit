@@ -19,6 +19,18 @@ impl WhisperLanguages {
             .ok_or_else(|| "recognition Language table backing overflow".into())
     }
 
+    pub(super) fn standing_request_backing_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+        recognition_placements(fragment)
+            .filter(|placement| is_standing(placement))
+            .try_fold(0usize, |total, placement| {
+                let bytes = crate::hosted_language::request_backing_bytes(placement)
+                    .map_err(|error| format!("recognition Language request backing: {error:?}"))?;
+                total
+                    .checked_add(bytes)
+                    .ok_or_else(|| "recognition Language request backing overflow".into())
+            })
+    }
+
     pub(super) fn prepare(
         fragment: &PlanFragment,
         identity: &conduit_plan_lowering::lowering::KernelIdentityMap,
@@ -73,14 +85,17 @@ fn recognition_placements(fragment: &PlanFragment) -> impl Iterator<Item = &Plan
     })
 }
 
+fn is_standing(placement: &PlannedGear) -> bool {
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+    )
+}
+
 impl PreparedWhisperLanguage {
     pub(super) fn prepare(placement: &conduit_core::PlannedGear) -> Result<Self, String> {
-        let standing = matches!(
-            placement.implementation_id.as_str(),
-            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
-                | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
-        );
-        let (request, coverage_digest) = if standing {
+        let (request, coverage_digest) = if is_standing(placement) {
             crate::hosted_language::standing_request_with_coverage_digest(placement)
         } else {
             crate::hosted_language::admit_with_coverage_digest(placement)

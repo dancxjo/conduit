@@ -87,6 +87,11 @@ impl InstalledRemoteFragment {
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
         add(Self::pcm_conversion_preparation_bytes(fragment, lowered)?)?;
         add(super::super::whisper_language::WhisperLanguages::table_backing_bytes(fragment)?)?;
+        add(
+            super::super::whisper_language::WhisperLanguages::standing_request_backing_bytes(
+                fragment,
+            )?,
+        )?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         // The measured profiles do not prepare provider placement copies,
         // optional output adapters, or a durable Text-generation store.
