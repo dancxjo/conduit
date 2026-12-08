@@ -110,6 +110,24 @@ pub(super) fn prepare_reader(
             })
             .map(|subject| subject.identity.as_str())
     });
+    let cover_group =
+        cover_parent.and_then(|parent| {
+            face.composition
+                .iter()
+                .find(|relation| {
+                    relation.source == parent
+                        && relation.kind == conduit_face::FaceCompositionKind::Subordinate
+                })
+                .map(|relation| relation.target.as_str())
+                .filter(|group| {
+                    face.subjects.iter().any(|subject| {
+                        subject.identity == *group && subject.role == FaceRole::Document
+                    }) && face.composition.iter().any(|relation| {
+                        relation.target == *group
+                            && relation.kind == conduit_face::FaceCompositionKind::Associate
+                    }) && !face.text.iter().any(|text| text.subject == *group)
+                })
+        });
     let mut primary = Vec::new();
     let mut details = Vec::with_capacity(plan.clauses.len());
     for (index, subject) in face.subjects.iter().enumerate().filter(|(_, subject)| {
@@ -214,7 +232,7 @@ pub(super) fn prepare_reader(
             .iter()
             .find(|subject| subject.identity.as_str() == provenance.identity())
             .ok_or(FaceSceneError::InvalidFace)?;
-        if [cover_subject, cover_parent].contains(&Some(subject.identity.as_str()))
+        if [cover_subject, cover_parent, cover_group].contains(&Some(subject.identity.as_str()))
             && !face
                 .actions
                 .iter()

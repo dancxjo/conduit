@@ -693,13 +693,38 @@ fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
         .retain(|text| !extras.contains(&text.subject.as_str()));
     face.actions
         .retain(|action| !extras.contains(&action.target.as_str()));
+    for (identity, name) in [("fixture/home", "Home"), ("fixture/wallpaper", "Wallpaper")] {
+        face.subjects.push(FaceSubject {
+            identity: identity.into(),
+            name: name.into(),
+            role: FaceRole::Document,
+        });
+    }
+    for (source, target) in [
+        ("fixture/home", "fixture/wallpaper"),
+        ("fixture/home", CLOCK),
+        ("fixture/wallpaper", IMAGE),
+    ] {
+        face.relationships.push(FaceRelationship {
+            source: source.into(),
+            target: target.into(),
+            kind: FaceRelationshipKind::Contains,
+        });
+    }
     let before = refresh(face)
         .with_composition(vec![
             FaceCompositionRelation::new(
-                "fixture/clock-wallpaper".into(),
+                "fixture/home-wallpaper".into(),
+                FaceCompositionKind::Subordinate,
+                "fixture/wallpaper".into(),
+                "fixture/home".into(),
+            )
+            .unwrap(),
+            FaceCompositionRelation::new(
+                "fixture/home-clock".into(),
                 FaceCompositionKind::Associate,
                 CLOCK.into(),
-                IMAGE.into(),
+                "fixture/home".into(),
             )
             .unwrap(),
         ])
@@ -711,6 +736,8 @@ fn picture_frame_controls_keep_their_last_page_across_observation_changes() {
     let mut scene = prepare(before.clone());
     let last = scene.pages() - 1;
     assert_eq!(last, 2);
+    assert!(scene.primary.iter().all(|row| row.text != "Home"));
+    assert!(scene.details.iter().any(|row| row.text.contains("Home")));
     assert!(
         scene
             .primary
