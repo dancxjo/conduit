@@ -18,6 +18,25 @@ impl InstalledRemoteFragment {
         assert_eq!(probe.finish_bytes(), layout);
         assert_eq!(retained.as_ref(), &fragment.placements);
 
+        let (text_bytes, model_bytes) = output_storage::output_buffer_sizes(&lowered);
+        assert_eq!(model_bytes, conduit_ai::MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES as usize);
+        let probe = crate::allocation_probe::begin();
+        let (text, model) = output_storage::prepare_output_buffers(text_bytes, model_bytes);
+        assert_eq!(probe.finish_bytes(), text_bytes + model_bytes);
+        assert_eq!(text.capacity(), text_bytes);
+        assert_eq!(model.capacity(), model_bytes);
+
+        let mut values = conduit_kernel::HostedValueStore::new(1, 16, 16).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let driver_bytes = preparation::ordinary_driver_preparation_bytes(fragment).unwrap();
+        let driver = preparation::prepare_ordinary_operation(
+            fragment,
+            &fragment.placements[0].placement_id,
+            &mut values,
+        ).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        assert_eq!(driver_bytes, MAX_NODES * core::mem::size_of_val(&driver));
+
         let mut unsupported = fragment.clone();
         unsupported.placements[0].semantic_contract.laws.push(
             conduit_core::KindSemanticLaw::ValueContracts(Vec::new()),
@@ -118,8 +137,10 @@ impl InstalledRemoteFragment {
         )?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         add(output_storage::provider_placement_backing_bytes(fragment, lowered)?)?;
-        // The measured profiles do not prepare optional output adapters or
-        // a durable Text-generation store.
+        let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);
+        add(text_output_bytes)?;
+        add(model_output_bytes)?;
+        // Worker Text and Vision adapters require separate preparation backing.
         add("value/text".len())?;
         // bind_active_play returns the digest and three owned identity strings.
         add(64)?;

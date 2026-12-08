@@ -22,6 +22,10 @@ pub(super) fn output_buffer_sizes(lowered: &LoweredPlanFragment) -> (usize, usiz
     (text_bytes, model_bytes)
 }
 
+pub(super) fn prepare_output_buffers(text_bytes: usize, model_bytes: usize) -> (Vec<u8>, Vec<u8>) {
+    (Vec::with_capacity(text_bytes), Vec::with_capacity(model_bytes))
+}
+
 pub(super) fn requires_worker_text(lowered: &LoweredPlanFragment) -> bool {
     lowered.host_calls.iter().any(|call| {
         call.contract_id.as_str() == PRESENT_HOST_CALL_CONTRACT

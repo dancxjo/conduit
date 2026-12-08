@@ -181,6 +181,12 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             // allocations are separate from this ordinary driver layout.
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
             | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION => 0,
+            conduit_ai::LOCAL_MODEL_IMPLEMENTATION
+                if placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND =>
+            {
+                super::local_model_back::validate(placement)?;
+                0
+            }
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),

@@ -268,13 +268,21 @@ impl InstalledRemoteFragment {
         let vision_call_identity =
             vision::VisionCallIdentity::prepare(&lowered, &play.active_play_id, &fragment.boot_id);
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(&lowered);
-        let provider_play_id = (vision_call_identity.is_some() || model_output_bytes > 0)
-            .then(|| play.active_play_id.clone());
         let worker_text = output_storage::requires_worker_text(&lowered);
         let placements =
             output_storage::retain_provider_placements(fragment, &lowered, worker_text);
-        let worker_text_basis =
-            worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
+        let uses_provider_identity = vision_call_identity.is_some() || model_output_bytes > 0;
+        let (worker_text_basis, provider_play_id) = if worker_text {
+            let provider = uses_provider_identity.then(|| play.active_play_id.clone());
+            (
+                Some(crate::worker_text_result::WorkerTextBasis::new(fragment, play)),
+                provider,
+            )
+        } else {
+            (None, uses_provider_identity.then_some(play.active_play_id))
+        };
+        let (text_output_buffer, model_output_buffer) =
+            output_storage::prepare_output_buffers(text_output_bytes, model_output_bytes);
         Ok(Self {
             scheduler,
             body_time_required: false,
@@ -285,8 +293,8 @@ impl InstalledRemoteFragment {
             whisper_output: Vec::new(),
             whisper_window_worker: None,
             sessions,
-            text_output_buffer: Vec::with_capacity(text_output_bytes),
-            model_output_buffer: Vec::with_capacity(model_output_bytes),
+            text_output_buffer,
+            model_output_buffer,
             model_generation: Default::default(),
             playback: Vec::new(),
             microphone_pcm_capture: None,

@@ -215,6 +215,29 @@ fn present_contract() -> LlmSemanticContract {
     contract
 }
 
+/// Compare the installed generation Flow's exact Fore without owning a new catalog.
+pub fn generation_flow_fore_matches(
+    revision: &KindIdentity,
+    inputs: &[PortDescriptor],
+    outputs: &[PortDescriptor],
+) -> bool {
+    let matches_port = |port: &PortDescriptor, name, kind, direction| {
+        port.port_id.as_str() == name
+            && port.value_kind.as_str() == kind
+            && port.direction == direction
+            && port.temporal == (PortTemporal::Flow { closes: true })
+            && port.abnormal_kind.is_none()
+    };
+    revision.as_str().strip_prefix("conduit.")
+        .and_then(|revision| revision.strip_suffix("@1")) == Some(LLM_GENERATE_FLOW_KIND)
+        && matches!(inputs, [port] if matches_port(
+            port, "request", GENERATION_REQUEST_VALUE_KIND, PortDirection::Input,
+        ))
+        && matches!(outputs, [port] if matches_port(
+            port, "result", GENERATED_RESULT_VALUE_KIND, PortDirection::Output,
+        ))
+}
+
 pub fn llm_contract(kind: &str) -> Option<LlmSemanticContract> {
     llm_semantic_catalog()
         .into_iter()
