@@ -82,11 +82,9 @@ impl NativeFaceScene {
             &mut scene,
             GraphicsCommand::rect(
                 LayoutRect {
-                    x: SPACE_XL as i16,
+                    x: chrome.footer.x,
                     y: (chrome.top - 4) as i16,
-                    width: (((u64::from(self.screen.width - SPACE_XL * 2)) * (page + 1) as u64
-                        / self.pages() as u64)
-                        .max(1)) as u16,
+                    width: chrome.footer.width,
                     height: 2,
                 },
                 self.screen,
