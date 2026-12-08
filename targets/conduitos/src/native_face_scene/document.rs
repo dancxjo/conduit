@@ -2,6 +2,9 @@
 //! The exact Face reader remains available in Details, including relationships,
 //! properties, unavailable actions, input contracts, and provenance.
 use super::*;
+#[path = "document/primary.rs"]
+mod primary;
+pub(super) use primary::omit_encounter_heading;
 #[path = "document/weather.rs"]
 mod weather;
 use alloc::{format, string::String};
@@ -42,30 +45,6 @@ fn item(text: String, role: GraphicsTextRole) -> Item {
     }
 }
 
-/// A complete admitted encounter heading already names this exact Body.
-/// Keep all source text, values, actions and Details; remove only its second
-/// primary heading. Ambiguous or unfit names have no such header association.
-pub(super) fn omit_encounter_heading(
-    primary: &mut Vec<Item>,
-    face: &Face,
-    chrome: &chrome::Chrome,
-    scale: u16,
-) {
-    let Some(body) = chrome.named_body(face, scale) else {
-        return;
-    };
-    primary.retain(|item| {
-        !(item.part == layout::NativePart::Content
-            && item.role == GraphicsTextRole::Title
-            && item.control.is_none()
-            && item.text == body.name
-            && item
-                .subject_index
-                .and_then(|index| face.subjects.get(index))
-                .is_some_and(|subject| subject.identity == body.identity))
-    });
-}
-
 pub(super) fn prepare(
     face: &Face,
     interaction_admitted: bool,
@@ -87,47 +66,7 @@ pub(super) fn prepare_reader(
     cover_property: Option<usize>,
 ) -> Result<(Vec<Item>, Vec<Item>), FaceSceneError> {
     let plan = plan_face_utterances(face).map_err(|_| FaceSceneError::DocumentBound)?;
-    let cover_subject = cover_property.map(|index| face.properties[index].subject.as_str());
-    let cover_parent = cover_subject.and_then(|image| {
-        let contains = |relation: &&conduit_face::FaceRelationship| {
-            relation.kind == conduit_face::FaceRelationshipKind::Contains
-        };
-        face.relationships
-            .iter()
-            .filter(contains)
-            .find(|relation| relation.target == image)
-            .filter(|parent| {
-                face.relationships
-                    .iter()
-                    .filter(contains)
-                    .all(|relation| relation.source != parent.source || relation.target == image)
-            })
-            .and_then(|parent| {
-                face.subjects.iter().find(|subject| {
-                    subject.identity == parent.source
-                        && matches!(subject.role, FaceRole::Document | FaceRole::Region)
-                })
-            })
-            .map(|subject| subject.identity.as_str())
-    });
-    let cover_group =
-        cover_parent.and_then(|parent| {
-            face.composition
-                .iter()
-                .find(|relation| {
-                    relation.source == parent
-                        && relation.kind == conduit_face::FaceCompositionKind::Subordinate
-                })
-                .map(|relation| relation.target.as_str())
-                .filter(|group| {
-                    face.subjects.iter().any(|subject| {
-                        subject.identity == *group && subject.role == FaceRole::Document
-                    }) && face.composition.iter().any(|relation| {
-                        relation.target == *group
-                            && relation.kind == conduit_face::FaceCompositionKind::Associate
-                    }) && !face.text.iter().any(|text| text.subject == *group)
-                })
-        });
+    let covered_subjects = primary::covered_subjects(face, cover_property);
     let mut primary = Vec::new();
     let mut details = Vec::with_capacity(plan.clauses.len());
     for (index, subject) in face.subjects.iter().enumerate().filter(|(_, subject)| {
@@ -232,7 +171,7 @@ pub(super) fn prepare_reader(
             .iter()
             .find(|subject| subject.identity.as_str() == provenance.identity())
             .ok_or(FaceSceneError::InvalidFace)?;
-        if [cover_subject, cover_parent, cover_group].contains(&Some(subject.identity.as_str()))
+        if covered_subjects.contains(&Some(subject.identity.as_str()))
             && !face
                 .actions
                 .iter()
@@ -365,7 +304,7 @@ pub(super) fn prepare_reader(
                 continue;
             }
             if let FacePropertyValue::TypedValue { contract, bytes } = &property.value {
-                if cover_subject.is_some()
+                if cover_property.is_some()
                     && conduit_core::primitive_info_kind(contract.value_kind.as_str()).is_none()
                     && face
                         .text
