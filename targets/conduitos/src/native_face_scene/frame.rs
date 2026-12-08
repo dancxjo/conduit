@@ -248,7 +248,9 @@ impl NativeFaceScene {
                         .as_ref()
                         .is_some_and(|reading| reading.active)
                 {
-                    if chrome.compact {
+                    if self.shelf_available() {
+                        "Swipe to read".into()
+                    } else if chrome.compact {
                         "Tab subject · Esc graph".into()
                     } else {
                         "Tab next subject · Shift+Tab previous · PgUp/PgDn facts · Esc graph".into()
@@ -260,7 +262,7 @@ impl NativeFaceScene {
                         "Read only · F2".into()
                     }
                 } else if self.showing_diagram {
-                    diagram::link_notice(&self.face, self.screen, page)
+                    diagram::link_notice(&self.face, self.screen, page, self.shelf_available())
                 } else if !self.interaction_admitted && self.has_diagram() {
                     "Read only · PgUp/PgDn pages · F2 facts · F3 Patchbay".into()
                 } else if !self.interaction_admitted {

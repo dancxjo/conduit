@@ -42,7 +42,12 @@ pub(super) fn exists(face: &Face) -> bool {
         .any(|subject| subject.role == FaceRole::Gear)
 }
 
-pub(super) fn link_notice(face: &Face, screen: LayoutRect, page: usize) -> String {
+pub(super) fn link_notice(
+    face: &Face,
+    screen: LayoutRect,
+    page: usize,
+    touch_views: bool,
+) -> String {
     let gear_count = face
         .subjects
         .iter()
@@ -67,7 +72,14 @@ pub(super) fn link_notice(face: &Face, screen: LayoutRect, page: usize) -> Strin
         .filter(|cord| endpoints(face, &gears, cord, height).is_some())
         .count();
     let shown = eligible.min(link_capacity(face, &gears, height));
-    if screen.width < 640 {
+    if touch_views && screen.width < 640 {
+        "Tap a Gear".into()
+    } else if touch_views {
+        alloc::format!(
+            "Tap a Gear to inspect · {shown}/{} cords shown",
+            cords.len()
+        )
+    } else if screen.width < 640 {
         alloc::format!(
             "{} · {shown}/{} cords shown · {} omitted · F2/F3",
             ordering.label(),
