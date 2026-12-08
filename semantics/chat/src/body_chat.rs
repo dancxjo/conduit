@@ -187,83 +187,20 @@ pub struct BodyChatGenerationRequest {
     pub encoded_request: Vec<u8>,
 }
 
-pub fn encode_body_conversation_context(
-    context: &conduit_body::BodyConversationContext,
-) -> Result<Vec<u8>, BodyChatRefusal> {
-    let mut encoded = Vec::with_capacity(MAXIMUM_BODY_CHAT_CONTEXT_BYTES);
-    encode_body_conversation_context_into(context, &mut encoded)?;
-    Ok(encoded)
-}
-
-pub fn encode_body_conversation_context_into(
-    context: &conduit_body::BodyConversationContext,
-    encoded: &mut Vec<u8>,
-) -> Result<(), BodyChatRefusal> {
-    validate_context(context)?;
-    if encoded.capacity() < MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
-        return Err(BodyChatRefusal::ContextBoundExceeded);
-    }
-    let replacement = serde_json::to_vec(context).map_err(|_| BodyChatRefusal::Encoding)?;
-    if replacement.len() > MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
-        return Err(BodyChatRefusal::ContextBoundExceeded);
-    }
-    encoded.clear();
-    encoded.extend_from_slice(&replacement);
-    Ok(())
-}
-
-pub fn encode_body_conversation_context_slice(
-    context: &conduit_body::BodyConversationContext,
-    encoded: &mut [u8],
-) -> Result<usize, BodyChatRefusal> {
-    validate_context(context)?;
-    if encoded.len() < MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
-        return Err(BodyChatRefusal::ContextBoundExceeded);
-    }
-    serde_json_core::to_slice(context, encoded).map_err(|_| BodyChatRefusal::ContextBoundExceeded)
-}
-
-pub fn decode_body_conversation_context(
-    encoded: &[u8],
-) -> Result<conduit_body::BodyConversationContext, BodyChatRefusal> {
-    if encoded.len() > MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
-        return Err(BodyChatRefusal::ContextBoundExceeded);
-    }
-    let context = serde_json::from_slice(encoded).map_err(|_| BodyChatRefusal::MalformedContext)?;
-    validate_context(&context)?;
-    if serde_json::to_vec(&context).map_err(|_| BodyChatRefusal::Encoding)? != encoded {
-        return Err(BodyChatRefusal::MalformedContext);
-    }
-    Ok(context)
-}
-
-fn validate_context(
-    context: &conduit_body::BodyConversationContext,
-) -> Result<(), BodyChatRefusal> {
-    if context.schema != "conduit.body/conversation-context-value@2" {
-        return Err(BodyChatRefusal::WrongContextSchema);
-    }
-    if context.basis.body_id != context.body_id
-        || context.basis.wake_id != context.wake_id
-        || context.basis.wake_sequence != context.wake_sequence
-    {
-        return Err(BodyChatRefusal::MalformedContext);
-    }
-    if context.display_name.is_empty()
-        || context.display_name.len() > conduit_body::MAXIMUM_BODY_DISPLAY_NAME_BYTES
-        || context.hosts.len() > conduit_body::MAXIMUM_CONVERSATION_HOSTS
-        || context.active_plots.len() > conduit_body::MAXIMUM_CONVERSATION_PLOTS
-        || context.lines.len() > conduit_body::MAXIMUM_CONVERSATION_LINES
-        || context.recent_sign_ids.len() > conduit_body::MAXIMUM_CONVERSATION_SIGNS
-        || context.lines.iter().any(|line| line.line_id.is_empty())
-    {
-        return Err(BodyChatRefusal::MalformedContext);
-    }
-    Ok(())
-}
+#[path = "body_chat/context_codec.rs"]
+mod context_codec;
+use context_codec::validate_context;
+pub use context_codec::{
+    decode_body_conversation_context, encode_body_conversation_context,
+    encode_body_conversation_context_into, encode_body_conversation_context_slice,
+};
 
 #[path = "body_chat/prompt_encoding.rs"]
 mod prompt_encoding;
+
+#[path = "body_chat/prepared_prompt.rs"]
+mod prepared_prompt;
+pub use prepared_prompt::PreparedBodyChatPrompt;
 
 #[derive(Clone, Debug)]
 pub struct BodyChatPromptState {
@@ -335,11 +272,18 @@ impl BodyChatPromptState {
         output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
     ) -> Result<(prompt_encoding::RequestIdentity, usize), BodyChatRefusal> {
         let message = decode_message(message)?;
+        let mut history = [prompt_encoding::HistoryItem::EMPTY; MAXIMUM_BODY_CHAT_HISTORY_ITEMS];
+        for (slot, item) in history.iter_mut().zip(&self.history) {
+            *slot = prompt_encoding::HistoryItem {
+                role: *item.role(),
+                text: item.text().get(),
+            };
+        }
         let rendered = prompt_encoding::render(
             message.get(),
             &self.model_context,
             &self.model_context_sha256,
-            &self.history,
+            &history[..self.history.len()],
             output,
         )?;
         let item = BodyChatHistoryItem::new(BodyChatRole::Human, message)
@@ -368,12 +312,20 @@ impl BodyChatPromptState {
     }
 }
 
-fn decode_message(bytes: &[u8]) -> Result<BodyChatMessage, BodyChatRefusal> {
+fn message_text(bytes: &[u8]) -> Result<&str, BodyChatRefusal> {
     if bytes.is_empty() {
         return Err(BodyChatRefusal::EmptyMessage);
     }
     let text = core::str::from_utf8(bytes).map_err(|_| BodyChatRefusal::MalformedContext)?;
-    BodyChatMessage::new(text.into()).map_err(|_| BodyChatRefusal::MessageBoundExceeded)
+    if bytes.len() > BodyChatMessage::MAXIMUM_BYTES {
+        return Err(BodyChatRefusal::MessageBoundExceeded);
+    }
+    Ok(text)
+}
+
+fn decode_message(bytes: &[u8]) -> Result<BodyChatMessage, BodyChatRefusal> {
+    BodyChatMessage::new(message_text(bytes)?.into())
+        .map_err(|_| BodyChatRefusal::MessageBoundExceeded)
 }
 
 #[cfg(feature = "plot-catalog")]

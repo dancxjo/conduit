@@ -133,14 +133,17 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
-    state: Option<conduit_chat::BodyChatPromptState>,
+    state: conduit_chat::PreparedBodyChatPrompt,
     output: Box<[u8; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]>,
 }
 
 impl BodyChatPromptHost {
     fn new() -> Self {
         Self {
-            state: None,
+            state: conduit_chat::PreparedBodyChatPrompt::prepare(
+                conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+            )
+            .expect("installed Body Chat history capacity"),
             output: Box::new([0; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]),
         }
     }
@@ -151,38 +154,20 @@ impl BodyChatPromptHost {
     ) -> Result<Option<&[u8]>, String> {
         match contract {
             conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION => {
-                if let Some(state) = &mut self.state {
-                    state.replace_context(input)
-                } else {
-                    self.state = Some(
-                        conduit_chat::BodyChatPromptState::new(
-                            input,
-                            conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
-                        )
-                        .map_err(|error| format!("Body Chat context: {error:?}"))?,
-                    );
-                    Ok(())
-                }
-                .map_err(|error| format!("Body Chat context: {error:?}"))?;
+                self.state
+                    .replace_context(input)
+                    .map_err(|error| format!("Body Chat context: {error:?}"))?;
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
                 let length = self
                     .state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat message arrived before current body context".to_string()
-                    })?
                     .request_into(input, &mut self.output)
                     .map_err(|error| format!("Body Chat message: {error:?}"))?;
                 Ok(Some(&self.output[..length]))
             }
             conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION => {
                 self.state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat response arrived before current body context".to_string()
-                    })?
                     .record_response(input)
                     .map_err(|error| format!("Body Chat response: {error:?}"))?;
                 self.output[..input.len()].copy_from_slice(input);
@@ -342,5 +327,40 @@ mod tests {
         assert!(second.contains("I am running the Tour."));
         assert!(second.contains("\"present_hosts\":1"));
         assert!(!second.contains("Latimer"));
+    }
+
+    #[test]
+    fn installed_history_wraps_and_renders_without_allocating() {
+        const COUNT: usize = conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS;
+        let mut host = BodyChatPromptHost::new();
+        let context = context();
+        let mut reference = conduit_chat::BodyChatPromptState::new(&context, COUNT).unwrap();
+        host.execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &context)
+            .unwrap();
+        for turn in 0..COUNT + 2 {
+            let input = format!("Turn {turn}: \"what is current?\" {}", "é".repeat(120));
+            let expected = reference.request(input.as_bytes()).unwrap();
+            let probe = crate::allocation_probe::begin();
+            let actual = host
+                .execute(
+                    conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION,
+                    input.as_bytes(),
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(probe.finish(), 0);
+            assert_eq!(actual, expected.encoded_request);
+            reference.record_response(b"An answer.").unwrap();
+            let probe = crate::allocation_probe::begin();
+            let response = host
+                .execute(
+                    conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION,
+                    b"An answer.",
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(probe.finish(), 0);
+            assert_eq!(response, b"An answer.");
+        }
     }
 }

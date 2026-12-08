@@ -1,6 +1,5 @@
 //! Render a bounded prompt from the newest history suffix that fits.
 use super::*;
-use serde::ser::SerializeSeq;
 
 const ID_PREFIX: &[u8] = b"body-chat-request/";
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -32,30 +31,28 @@ struct Prompt<'a> {
     request_identity: &'a str,
     instruction: &'static str,
     current_message: &'a str,
-    history: HistorySuffix<'a>,
+    history: &'a [HistoryItem<'a>],
     body: &'a BodyConversationalSummary,
 }
 
-struct HistorySuffix<'a> {
-    history: &'a VecDeque<BodyChatHistoryItem>,
-    skip: usize,
+#[derive(Clone, Copy, Serialize)]
+pub(super) struct HistoryItem<'a> {
+    pub(super) role: BodyChatRole,
+    pub(super) text: &'a str,
 }
 
-impl Serialize for HistorySuffix<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.history.len() - self.skip))?;
-        for item in self.history.iter().skip(self.skip) {
-            sequence.serialize_element(item)?;
-        }
-        sequence.end()
-    }
+impl HistoryItem<'_> {
+    pub(super) const EMPTY: Self = Self {
+        role: BodyChatRole::Human,
+        text: "",
+    };
 }
 
 pub(super) fn render(
     message: &str,
     body: &BodyConversationalSummary,
     body_digest: &[u8; 32],
-    history: &VecDeque<BodyChatHistoryItem>,
+    history: &[HistoryItem<'_>],
     output: &mut [u8; MAXIMUM_BODY_CHAT_PROMPT_BYTES],
 ) -> Result<(RequestIdentity, usize), BodyChatRefusal> {
     let mut basis = Sha256::new();
@@ -64,9 +61,9 @@ pub(super) fn render(
     basis.update(message.as_bytes());
     for skip in 0..=history.len() {
         let mut digest = basis.clone();
-        for item in history.iter().skip(skip) {
-            digest.update(crate::BodyChatRoleForm::encode(*item.role()));
-            digest.update(item.text().get().as_bytes());
+        for item in &history[skip..] {
+            digest.update(crate::BodyChatRoleForm::encode(item.role));
+            digest.update(item.text.as_bytes());
         }
         let identity = RequestIdentity::from_digest(digest.finalize().into());
         let prompt = Prompt {
@@ -74,7 +71,7 @@ pub(super) fn render(
             request_identity: identity.as_str(),
             instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
             current_message: message,
-            history: HistorySuffix { history, skip },
+            history: &history[skip..],
             body,
         };
         if let Ok(length) = serde_json_core::to_slice(&prompt, output) {
