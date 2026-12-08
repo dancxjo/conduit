@@ -84,6 +84,7 @@ impl Selection {
     pub(in crate::durable_host) fn initialize_image(
         &self,
         config: StdHostConfig,
+        _installed: Option<(&Path, &crate::durable_host::Installation)>,
         #[cfg(all(target_os = "linux", feature = "native-display"))] scanout: Option<
             &mut conduit_linux_display::Scanout<'_>,
         >,
@@ -94,6 +95,32 @@ impl Selection {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
         let ambient_selected = super::ambient::selected(&checked);
+        #[cfg(target_os = "linux")]
+        let ambient_cache = _installed
+            .map(|(state_dir, installation)| {
+                super::ambient::retained_source_cache(state_dir, installation, &checked)
+            })
+            .transpose()?
+            .flatten();
+        #[cfg(not(target_os = "linux"))]
+        let ambient_cache = None;
+        let has_base = |kind| {
+            checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == kind && base.initialization.is_some())
+        };
+        let creche_selected = has_base(conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND);
+        let compiler_selected = has_base("language/source-compiler");
+        let cpu_selected = has_base(conduit_workspace_make::CPU_BASE_KIND);
+        if (compiler_selected || cpu_selected || creche_selected)
+            && (!ambient_selected || self.requires_scanout()?)
+        {
+            return Err(
+                "selected owner equipment requires the headless Ambient owner IMAGE".into(),
+            );
+        }
         for base in &checked.configuration().bases {
             #[cfg(all(target_os = "linux", target_env = "gnu", feature = "native-display"))]
             if base.kind == "locale/regional-preferences" && scanout.is_some() {
@@ -115,6 +142,9 @@ impl Selection {
                         | conduit_std_offers::QUANTITY_OBSERVATION_FACE_BASE
                         | conduit_std_offers::REPORTED_GENERATION_FACE_BASE
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_BASE
+                        | conduit_workspace_make::CPU_BASE_KIND
+                        | "language/source-compiler"
+                        | conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND
                 )
             {
                 return Err(
@@ -183,6 +213,7 @@ impl Selection {
                     parameters,
                     output,
                     selected.as_ref(),
+                    ambient_cache,
                 );
             }
             let catalog = conduit_workspace_make::catalog();
@@ -207,7 +238,80 @@ impl Selection {
             return Err("selected scanout requires the native-display product feature and actual initialized output".into());
         }
         if ambient_selected {
-            return super::ambient::initialize(config, image, &checked, selected.as_ref());
+            let cpu = cpu_selected
+                .then(|| {
+                    conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)
+                })
+                .transpose()?
+                .map(|selected| conduit_std_host::SelectedCpuWorkspace {
+                    configuration_id: selected.configuration_id,
+                    pool: selected.memory_pool,
+                    bytes: selected.memory_bytes,
+                });
+            let compiler = if compiler_selected {
+                #[cfg(target_os = "linux")]
+                {
+                    use conduit::source_check_worker::{
+                        prepare_provider, SelectedSourceCheckScope,
+                    };
+                    let (root, installation) =
+                        _installed.ok_or("compiler requires installed owner State")?;
+                    let body = installation
+                        .body_state
+                        .as_ref()
+                        .ok_or("compiler requires the retained owner Body")?;
+                    let scope = SelectedSourceCheckScope::read(
+                        root,
+                        &config.host_id,
+                        &body.body_id,
+                        &installation.release_bundle_sha256,
+                        checked.configuration_id(),
+                    )?;
+                    let (definition, budget, preparation_pool, prepare) =
+                        prepare_provider(&config, image, &checked, scope)?;
+                    Some(conduit_std_host::ImageImmediateSource {
+                        definition,
+                        preparation_pool,
+                        budget,
+                        prepare: Box::new(prepare),
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Err("selected compiler requires Linux owner custody".into());
+            } else {
+                None
+            };
+            let creche = if creche_selected {
+                #[cfg(target_os = "linux")]
+                {
+                    let initialization = checked
+                        .configuration()
+                        .bases
+                        .iter()
+                        .find(|base| {
+                            base.kind == conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND
+                        })
+                        .and_then(|base| base.initialization.as_ref())
+                        .ok_or("Crèche requires exact checked initialization")?;
+                    Some(conduit::creche::image_slot(initialization)?)
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Err("selected Crèche requires Linux owner custody".into());
+            } else {
+                None
+            };
+            return super::ambient::initialize(
+                config,
+                image,
+                &checked,
+                selected.as_ref(),
+                ambient_cache,
+                super::ambient::OwnerEquipment {
+                    compiler,
+                    cpu,
+                    creche,
+                },
+            );
         }
         if let Some(selected) = selected {
             StdHost::from_selected_timer_and_playback_image(

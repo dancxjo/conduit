@@ -60,6 +60,8 @@ pub(super) struct Grant {
     #[serde(skip)]
     member: MemberPresentationBasis,
     #[serde(skip)]
+    interactions: bool,
+    #[serde(skip)]
     mask: MaskSelection,
     #[serde(skip)]
     spoken_selection:
@@ -101,9 +103,20 @@ impl Grant {
             maximum_actions: MAX_ACTIONS,
             expires_at_millis: now + remaining,
             member: member.clone(),
+            interactions: true,
             mask,
             spoken_selection: None,
         })
+    }
+
+    pub(super) fn select_face_interactions(&mut self, face: &conduit_face::Face) {
+        self.interactions = self.spoken_selection.is_none()
+            && (self.mask == MaskSelection::Terminal
+                || crate::durable_host_control::has_native_return_route_intent(face));
+    }
+
+    pub(super) fn interactions_admitted(&self) -> bool {
+        self.interactions
     }
 
     pub(super) fn binding_reference(&self, sequence: u8) -> String {
@@ -129,6 +142,7 @@ impl Grant {
         }
         let mut grant = Self::issue(&self.member, self.mask)?;
         grant.spoken_selection = self.spoken_selection.clone();
+        grant.interactions = self.interactions;
         grant.expires_at_millis = self.expires_at_millis;
         grant.remaining_millis = self
             .expires_at_millis
@@ -300,6 +314,12 @@ pub(super) fn serve(
                     face: None,
                 }
             }
+            Ok(_) if !grant.interactions_admitted() => Response {
+                schema: RESPONSE_SCHEMA,
+                accepted: false,
+                code: "action-unavailable",
+                face: None,
+            },
             Ok(action) => {
                 line.complete_bounded_input();
                 action::apply(

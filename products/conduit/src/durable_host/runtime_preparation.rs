@@ -256,6 +256,7 @@ fn prepare_runtime_with_composition(
                 .unwrap()
                 .initialize_image(
                     config,
+                    Some((state_dir, &installation)),
                     #[cfg(all(target_os = "linux", feature = "native-display"))]
                     scanout,
                     #[cfg(all(target_os = "linux", feature = "native-display"))]

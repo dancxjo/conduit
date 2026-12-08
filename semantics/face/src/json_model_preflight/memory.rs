@@ -5,8 +5,8 @@ use crate::*;
 use core::mem::size_of;
 
 /// Bound serde's owned Face tables from an allocation-free JSON census.
-/// The caller must refuse nonempty composition before deserialization; its
-/// generated constructors have separate transient schema ownership.
+/// The caller must first fence composition with the selected Face grammar.
+/// Only unit-variant relations are admitted by the native reader.
 /// Every dynamically sized sequence element is either an at-most-u64 scalar,
 /// or one of these explicitly enumerated owning cell layouts. Their maximum bounds each cell. Vec growth is charged at twice the
 /// number of elements plus four initial cells per array (including arrays

@@ -422,7 +422,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             .map(|(_, source)| &**source)
             .filter(|source| source.matches(placement))
         {
-            source.budget()
+            source.budget(fragment, placement)?
         } else if let Some(frame) = hosted_frame.filter(|frame| frame.matches(placement)) {
             frame.budget()
         } else {

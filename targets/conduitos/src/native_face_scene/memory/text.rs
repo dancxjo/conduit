@@ -20,6 +20,7 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
     let clauses = sum([
         face.subjects.len(),
         face.relationships.len(),
+        face.composition.len(),
         face.properties.len(),
         face.text.len(),
         face.actions.len(),
@@ -55,6 +56,21 @@ pub(super) fn census(face: &Face, localized_weather: bool) -> Result<Census> {
                 name(face, &r.target)?,
                 kind,
                 " has relationship  to .".len(),
+            ])?,
+        )?;
+    }
+    for relation in &face.composition {
+        let framing = match relation.kind {
+            FaceCompositionKind::Subordinate => " supports .".len(),
+            FaceCompositionKind::Associate => "Consider  in connection with .".len(),
+            _ => return Err(NativeSceneMemoryRefusal::Unsupported),
+        };
+        detail = add(
+            detail,
+            sum([
+                name(face, &relation.source)?,
+                name(face, &relation.target)?,
+                framing,
             ])?,
         )?;
     }

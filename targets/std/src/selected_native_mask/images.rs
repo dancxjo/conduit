@@ -4,7 +4,6 @@ mod cache;
 mod read;
 use conduit_body::BodyId;
 pub(super) use read::{NativeMaskFrameImages, NativeMaskImageRead};
-use sha2::{Digest, Sha256};
 pub const NATIVE_MASK_IMAGE_PREPARATION_BYTES: usize = 12 * 1024 * 1024;
 pub const NATIVE_MASK_IMAGE_RETAINED_BYTES: usize = 10 * 1024 * 1024;
 // The operation owns one explicitly bounded capability and Cord. Every
@@ -43,13 +42,12 @@ impl NativeMaskImageData {
             {
                 return Err("native image exact opaque plane bounds differ".into());
             }
-            let mut hash = Sha256::new();
-            hash.update(b"conduit-ambient-rgba-v1\0");
-            hash.update(plane.original_sha256);
-            hash.update(u32::from(plane.width).to_le_bytes());
-            hash.update(u32::from(plane.height).to_le_bytes());
-            hash.update(&plane.rgba);
-            let actual: [u8; 32] = hash.finalize().into();
+            let actual = crate::ambient_wallpaper::acquisition::version_sha256(
+                &plane.original_sha256,
+                u32::from(plane.width),
+                u32::from(plane.height),
+                &plane.rgba,
+            );
             if actual != plane.version_sha256 {
                 return Err("native image exact version differs".into());
             }

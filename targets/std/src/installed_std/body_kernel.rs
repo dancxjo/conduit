@@ -63,7 +63,7 @@ pub(crate) struct BodyKernel<'a> {
     error_diagnostic: Option<diagnostic::Diagnostic>,
     cleanup_diagnostic: Option<diagnostic::Diagnostic>,
     creche: Option<CrecheRoute>,
-    native_source: Option<native_source::NativeSourceRoute<'a>>,
+    native_source: [Option<native_source::NativeSourceRoute<'a>>; 2],
     face_contribution_routes: Vec<super::face_contribution_route::InstalledFaceRoute>,
     residences: residence::BodyResidences<'a>,
     #[cfg(target_os = "linux")]

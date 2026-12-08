@@ -58,3 +58,22 @@ fn pinned_plan_codec_workspace_covers_maximum_incompressible_input() {
     assert!(seen.peak_bytes <= PlannedMaskPlot::json_wire_preparation_bytes());
     assert_eq!(seen.refused_allocations, 0);
 }
+
+#[test]
+fn native_face_admits_only_the_bounded_plain_home_composition() {
+    use conduit_face::json_model_preflight::native_face_json_shape;
+    let valid = br#"{"composition":[{"identity":"home/a","source":"photo","target":"home","kind":"Subordinate"},{"identity":"home/b","source":"clock","target":"home","kind":"Associate"}]}"#;
+    let (result, seen) = allocation_probe::observe(|| native_face_json_shape(valid));
+    assert!(result.is_ok());
+    assert_eq!(seen.allocation_attempts, 0);
+    assert!(generic_face_json_shape(valid).is_err());
+
+    for invalid in [
+        br#"{"composition":[{"identity":"home/a","source":"photo","target":"home","kind":{"Semantic":"example/effect"}}]}"#.as_slice(),
+        br#"{"composition":[{"identity":"a","source":"photo","target":"home","kind":"Subordinate"},{"identity":"b","source":"clock","target":"home","kind":"Associate"},{"identity":"c","source":"device","target":"home","kind":"Associate"}]}"#,
+    ] {
+        let (result, seen) = allocation_probe::observe(|| native_face_json_shape(invalid));
+        assert!(result.is_err());
+        assert_eq!(seen.allocation_attempts, 0);
+    }
+}

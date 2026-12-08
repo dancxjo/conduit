@@ -13,8 +13,13 @@ mod ambient_face;
 mod body_residence;
 #[cfg(target_os = "linux")]
 pub(crate) use body_residence::InitialBodyResidence;
+mod cpu;
+mod creche;
 #[cfg(target_os = "linux")]
 mod environment_recording_history;
+pub use cpu::SelectedCpuWorkspace;
+pub use creche::ImageCrecheSlot;
+pub(crate) use creche::PreparedImageCreche;
 mod initial_bases;
 mod playback;
 mod quantity_face;
@@ -314,6 +319,7 @@ impl StdHost {
                     authority_ready: playback.is_some()
                         || has_native
                         || initial.worker.is_some()
+                        || initial.compiler.is_some()
                         || initial.has_body_residence(),
                 },
             },
@@ -336,7 +342,8 @@ impl StdHost {
             .collect::<BTreeSet<_>>();
         if offered_implementations != expected_implementations
             || host.advertisement.capabilities.len() != manifest.implementations.len()
-            || host.advertisement.resources.len() != budgets.len()
+            || host.advertisement.resources.len() + usize::from(initial.compiler.is_some())
+                != budgets.len()
         {
             return Err(
                 "selected timer did not produce its complete qualified offer subset".into(),
