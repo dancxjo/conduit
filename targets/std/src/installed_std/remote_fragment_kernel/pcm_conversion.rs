@@ -2,26 +2,45 @@
 use super::super::pcm_profile_conversion_back::{self, PcmProfileConversionHost};
 use super::*;
 
+fn uses_pcm_conversion(lowered: &LoweredPlanFragment) -> bool {
+    lowered
+        .host_calls
+        .iter()
+        .any(|operation| operation.contract_id.as_str() == pcm_profile_conversion_back::HOST_CALL)
+}
+
 pub(super) struct PreparedConversion {
     hosts: Vec<Option<PcmProfileConversionHost>>,
     output: Vec<u8>,
 }
 
 impl InstalledRemoteFragment {
-    pub(crate) fn prepare_pcm_conversion(&mut self, fragment: &PlanFragment) {
-        self.pcm_conversion = self
-            .lowered
-            .host_calls
-            .iter()
-            .any(|operation| {
-                operation.contract_id.as_str() == pcm_profile_conversion_back::HOST_CALL
-            })
-            .then(|| PreparedConversion {
-                hosts: pcm_profile_conversion_back::prepare_hosts(fragment),
-                output: Vec::with_capacity(
+    pub(super) fn pcm_conversion_preparation_bytes(
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+    ) -> Result<usize, String> {
+        if !uses_pcm_conversion(lowered) {
+            return Ok(0);
+        }
+        fragment
+            .placements
+            .len()
+            .checked_mul(core::mem::size_of::<Option<PcmProfileConversionHost>>())
+            .and_then(|bytes| {
+                bytes.checked_add(
                     conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
-                ),
-            });
+                )
+            })
+            .ok_or_else(|| "remote PCM conversion backing overflow".into())
+    }
+
+    pub(crate) fn prepare_pcm_conversion(&mut self, fragment: &PlanFragment) {
+        self.pcm_conversion = uses_pcm_conversion(&self.lowered).then(|| PreparedConversion {
+            hosts: pcm_profile_conversion_back::prepare_hosts(fragment),
+            output: Vec::with_capacity(
+                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
+            ),
+        });
     }
 
     pub(crate) fn complete_pcm_conversion_host_call(

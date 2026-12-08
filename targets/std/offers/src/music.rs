@@ -243,11 +243,21 @@ pub fn audio_write_wav_artifact_offer() -> CapabilityOffer {
 }
 
 pub fn audio_convert_pcm_profile_offer() -> CapabilityOffer {
-    conversion_offer(false)
+    audio_convert_pcm_profile_offer_ref().clone()
+}
+
+pub fn audio_convert_pcm_profile_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| conversion_offer(false))
 }
 
 pub fn audio_convert_pcm_flow_offer() -> CapabilityOffer {
-    conversion_offer(true)
+    audio_convert_pcm_flow_offer_ref().clone()
+}
+
+pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| conversion_offer(true))
 }
 
 fn conversion_offer(flow: bool) -> CapabilityOffer {

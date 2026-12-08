@@ -32,12 +32,6 @@ impl StdHost {
         }
         if fragment.placements.iter().any(|placement| {
             placement.implementation_id.as_str()
-                == conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
-        }) {
-            return Err("selected IMAGE does not fund the remote PCM conversion workspace".into());
-        }
-        if fragment.placements.iter().any(|placement| {
-            placement.implementation_id.as_str()
                 == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
         }) {
             return Err("selected IMAGE does not fund a standing microphone provider".into());
@@ -107,12 +101,13 @@ impl StdHost {
         )?;
         let prepared = (|| {
             let play = self.issue_kernel_play(fragment)?;
-            let runtime = InstalledRemoteFragment::prepare_lowered(
+            let mut runtime = InstalledRemoteFragment::prepare_lowered(
                 fragment,
                 lowered,
                 play.identity().play_sequence,
                 retention,
             )?;
+            runtime.prepare_pcm_conversion(fragment);
             Ok((play.identity, runtime))
         })();
         match prepared {
