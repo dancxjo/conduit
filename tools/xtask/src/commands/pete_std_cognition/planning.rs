@@ -105,6 +105,16 @@ fn authoring_source(
     history: bool,
     speech_source: Option<&str>,
 ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+    authoring_source_with_fixture(checkpoint, cadenced, history, speech_source, None)
+}
+
+fn authoring_source_with_fixture(
+    checkpoint: Option<&[u8]>,
+    cadenced: bool,
+    history: bool,
+    speech_source: Option<&str>,
+    fixture_source: Option<(&str, &str)>,
+) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profile = conduit_plot::ProfileCatalog::new();
     conduit_semantic_catalog::install_flow_state_catalogs(&mut startup, &mut profile)?;
@@ -161,13 +171,18 @@ fn authoring_source(
         (false, false, false) => (SOURCE, "pete-cognition"),
         (false, true, false) => (RESUMABLE_SOURCE, "pete-cognition-resumable"),
     };
+    #[cfg(test)]
+    if fixture_source.is_some() {
+        whisper_reply_fixture::install(&mut startup, &mut profile)?;
+    }
+    let (source, entry) = fixture_source.unwrap_or((source, entry));
     let spoken;
     let (source, entry) = if let Some(speech_source) = speech_source {
         conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profile)?;
         conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile)?;
         conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profile)?;
         spoken = [source, speech_source].join("\n");
-        (spoken.as_str(), "pete-spoken-history")
+        (spoken.as_str(), fixture_source.map_or("pete-spoken-history", |(_, entry)| entry))
     } else {
         (source, entry)
     };
@@ -619,3 +634,22 @@ fn exercise_spoken_pete(execute: bool) {
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[path = "spoken_execution_fixture.rs"]
 mod spoken_execution_fixture;
+
+
+#[cfg(test)]
+fn checked_whisper_reply_fixture(seed: &[u8]) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+    authoring_source_with_fixture(
+        Some(seed),
+        false,
+        true,
+        Some(include_str!("../../../../../plots/pete-cognition-cadenced/committed-reply.conduit")),
+        Some((
+            include_str!("../../../../../plots/pete-cognition-cadenced/whisper-addressed-fixture.conduit"),
+            "pete-whisper-addressed-fixture",
+        )),
+    )
+}
+
+#[cfg(test)]
+#[path = "whisper_reply_fixture.rs"]
+mod whisper_reply_fixture;
