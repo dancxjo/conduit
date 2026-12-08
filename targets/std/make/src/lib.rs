@@ -21,6 +21,7 @@ mod microphone_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
+pub mod ryan_initialization;
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
@@ -263,6 +264,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::IMPLEMENTATION.into(),
                 regional_initialization::contract(),
             ),
+            ryan_initialization::catalog_entry(),
             (
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
                 recognition_initialization::whisper_initialization_contract(),
@@ -383,6 +385,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                ryan_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
