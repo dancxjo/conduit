@@ -1,15 +1,15 @@
 //! Owns the admitted worker and the single bounded speech exchange.
 
 use super::{
-    start_worker, terminate_worker, NativeBackingGrant, NativeBackingRefusal as Refusal, NativeCpuProfile, Path,
-    WorkerPipes,
+    start_worker, terminate_worker, NativeBackingGrant, NativeBackingRefusal as Refusal,
+    NativeCpuProfile, Path, WorkerPipes,
 };
+use crate::kernel_preparation::{ImageMemoryLease, KernelResourceLedger};
 use crate::native_model_backing::{
     profile::{RYAN_IMAGE, RYAN_MAXIMUM_WAVEFORM_FRAMES, RYAN_PROFILE},
     speech_pcm::NativeSpeechPcm,
     BackingLedger,
 };
-use crate::kernel_preparation::{ImageMemoryLease, KernelResourceLedger};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 use conduit_audio::PcmFrameHeader;
 
@@ -23,6 +23,12 @@ pub struct PreparedNativeSpeech {
     next: u32,
     _pcm_backing: Option<ImageMemoryLease>,
     termination_unknown: bool,
+}
+
+pub(in crate::native_model_backing) struct FundedSpeechBacking {
+    grant: NativeBackingGrant,
+    pcm: ImageMemoryLease,
+    worker: ImageMemoryLease,
 }
 
 impl PreparedNativeSpeech {
@@ -44,20 +50,22 @@ impl PreparedNativeSpeech {
         clock: u64,
         origin_frame: u64,
     ) -> Result<Self, Refusal> {
-        Self::prepare_with_backing(executable, profile, grant, resource, clock, origin_frame, None)
+        Self::prepare_with_backing(
+            executable,
+            profile,
+            grant,
+            resource,
+            clock,
+            origin_frame,
+            None,
+        )
     }
 
-    /// Charge host exchange and native mapping limits before creating either.
-    #[allow(dead_code)] // The selected speech session will call this preparation entrance.
-    pub(crate) fn prepare_funded_at(
-        executable: &Path,
-        profile: NativeCpuProfile,
-        grant: NativeBackingGrant,
-        resource: &ImportedOnnxResource,
-        clock: u64,
-        origin_frame: u64,
+    /// Charge the exchange and worker before any process in the session starts.
+    pub(in crate::native_model_backing) fn reserve_backing(
         ledger: &KernelResourceLedger,
-    ) -> Result<Self, String> {
+        grant: NativeBackingGrant,
+    ) -> Result<FundedSpeechBacking, String> {
         let pcm = Self::pcm_exchange_backing_bytes()
             .map_err(|error| format!("Ryan PCM layout: {error:?}"))?;
         let worker = Self::worker_backing_bytes(grant)
@@ -67,17 +75,49 @@ impl PreparedNativeSpeech {
                 .ok_or("Ryan PCM lease backing overflow")?,
         )?;
         let worker = ledger.fund_tick_preparation(worker)?;
+        Ok(FundedSpeechBacking { grant, pcm, worker })
+    }
+
+    pub(in crate::native_model_backing) fn prepare_reserved(
+        executable: &Path,
+        profile: NativeCpuProfile,
+        resource: &ImportedOnnxResource,
+        clock: u64,
+        origin_frame: u64,
+        backing: FundedSpeechBacking,
+    ) -> Result<Self, String> {
         Self::prepare_with_backing(
-            executable, profile, grant, resource, clock, origin_frame, Some((pcm, worker)),
+            executable,
+            profile,
+            backing.grant,
+            resource,
+            clock,
+            origin_frame,
+            Some((backing.pcm, backing.worker)),
         )
         .map_err(|error| format!("prepare funded Ryan session: {error:?}"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_funded_at(
+        executable: &Path,
+        profile: NativeCpuProfile,
+        grant: NativeBackingGrant,
+        resource: &ImportedOnnxResource,
+        clock: u64,
+        origin_frame: u64,
+        ledger: &KernelResourceLedger,
+    ) -> Result<Self, String> {
+        let backing = Self::reserve_backing(ledger, grant)?;
+        Self::prepare_reserved(executable, profile, resource, clock, origin_frame, backing)
     }
 
     pub(super) fn worker_backing_bytes(grant: NativeBackingGrant) -> Result<usize, Refusal> {
         grant.validate()?;
         // Reserve both separately enforced classes conservatively at their
         // configured ceilings before the child can report its actual mappings.
-        grant.maximum_private_bytes
+        grant
+            .maximum_private_bytes
             .checked_add(grant.maximum_fixed_mapping_bytes)
             .and_then(|bytes| usize::try_from(bytes).ok())
             .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
@@ -93,9 +133,8 @@ impl PreparedNativeSpeech {
         origin_frame: u64,
         leases: Option<(ImageMemoryLease, ImageMemoryLease)>,
     ) -> Result<Self, Refusal> {
-        let (pcm_backing, worker_backing) = leases.map_or((None, None), |(pcm, worker)| {
-            (Some(pcm), Some(worker))
-        });
+        let (pcm_backing, worker_backing) =
+            leases.map_or((None, None), |(pcm, worker)| (Some(pcm), Some(worker)));
         let pcm = Self::prepare_pcm_exchange(clock, origin_frame)?;
         let worker = start_worker(
             executable,
@@ -260,19 +299,30 @@ mod pcm_backing_tests {
         let charge = expected + ImageMemoryLease::owned_backing_bytes();
         let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
         let mut baseline_host = crate::StdHost::new();
-        baseline_host.kernel_resources.bind_image_bounds(&bounds).unwrap();
-        let baseline = baseline_host.kernel_resources.image_memory_observer().load(Ordering::Acquire);
+        baseline_host
+            .kernel_resources
+            .bind_image_bounds(&bounds)
+            .unwrap();
+        let baseline = baseline_host
+            .kernel_resources
+            .image_memory_observer()
+            .load(Ordering::Acquire);
         let mut short = crate::StdHost::new();
         bounds.heap_arena_bytes = (baseline + charge - 1) as u64;
         short.kernel_resources.bind_image_bounds(&bounds).unwrap();
-        assert!(short.kernel_resources.fund_tick_preparation(charge).is_err());
+        assert!(short
+            .kernel_resources
+            .fund_tick_preparation(charge)
+            .is_err());
 
         bounds.heap_arena_bytes = (baseline + charge) as u64;
         ledger.bind_image_bounds(&bounds).unwrap();
         let observer = ledger.image_memory_observer();
         assert_eq!(observer.load(Ordering::Acquire), baseline);
         let lease = ledger.fund_tick_preparation(charge).unwrap();
-        assert!(ledger.fund_tick_preparation(ImageMemoryLease::owned_backing_bytes()).is_err());
+        assert!(ledger
+            .fund_tick_preparation(ImageMemoryLease::owned_backing_bytes())
+            .is_err());
         let probe = crate::allocation_probe::begin();
         let pcm = PreparedNativeSpeech::prepare_pcm_exchange(1, 0).unwrap();
         let requested = probe.finish_bytes();

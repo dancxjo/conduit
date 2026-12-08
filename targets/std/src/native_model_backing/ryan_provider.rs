@@ -242,12 +242,23 @@ impl RyanBodyProvider {
     ) -> Result<PreparedRyanStream, String> {
         self.validate_session(placement)?;
         let frontend = {
-            let mut prepared = self.reference_frontend.lock().map_err(|_| "Ryan phonemizer is unavailable")?;
+            let mut prepared = self
+                .reference_frontend
+                .lock()
+                .map_err(|_| "Ryan phonemizer is unavailable")?;
             if prepared.is_none() {
-                *prepared = Some(RyanSpeechFrontend::prepare(&self.pronunciation_library, &self.phonemizer_config)
-                    .map_err(refusal)?);
+                *prepared = Some(
+                    RyanSpeechFrontend::prepare(
+                        &self.pronunciation_library,
+                        &self.phonemizer_config,
+                    )
+                    .map_err(refusal)?,
+                );
             }
-            prepared.as_ref().expect("initialized reference phonemizer").clone()
+            prepared
+                .as_ref()
+                .expect("initialized reference phonemizer")
+                .clone()
         };
         let worker = PreparedNativeSpeech::prepare_at(
             &self.worker,
@@ -268,14 +279,28 @@ impl RyanBodyProvider {
         ledger: &crate::kernel_preparation::KernelResourceLedger,
     ) -> Result<PreparedRyanStream, String> {
         self.validate_session(placement)?;
+        let backing = PreparedNativeSpeech::reserve_backing(ledger, self.backing)?;
         let phonemizer = super::supervisor::phonemizer::PreparedPhonemizer::prepare(
-            &self.worker, &self.pronunciation_library, &self.phonemizer_config, ledger,
+            &self.worker,
+            &self.pronunciation_library,
+            &self.phonemizer_config,
+            ledger,
         )?;
-        let worker = PreparedNativeSpeech::prepare_funded_at(
-            &self.worker, self.profile.clone(), self.backing, &self.resource, clock, 0, ledger,
+        let worker = PreparedNativeSpeech::prepare_reserved(
+            &self.worker,
+            self.profile.clone(),
+            &self.resource,
+            clock,
+            0,
+            backing,
         )?;
-        PreparedRyanStream::prepare_with_phonemizer(phonemizer, worker, placement, Duration::from_secs(15))
-            .map_err(|error| format!("prepare funded Ryan stream: {error:?}"))
+        PreparedRyanStream::prepare_with_phonemizer(
+            phonemizer,
+            worker,
+            placement,
+            Duration::from_secs(15),
+        )
+        .map_err(|error| format!("prepare funded Ryan stream: {error:?}"))
     }
 
     fn validate_session(&self, placement: &PlannedGear) -> Result<(), String> {
@@ -308,7 +333,6 @@ impl RyanBodyProvider {
         }
         Ok(())
     }
-
 }
 
 fn refusal(error: super::NativeBackingRefusal) -> String {
