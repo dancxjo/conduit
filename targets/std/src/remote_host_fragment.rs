@@ -277,6 +277,24 @@ impl StdHost {
         &mut self,
         fragment: &PlanFragment,
     ) -> Result<AdmittedRemoteFragment, String> {
+        self.prepare_remote_fragment_with_retention(fragment, Default::default())
+    }
+
+    #[cfg(feature = "playback-fixture")]
+    pub fn prepare_fixture_remote_fragment(
+        &mut self,
+        fragment: &PlanFragment,
+        retention: crate::RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
+        self.kernel_resources.require_reference_reconfiguration()?;
+        self.prepare_remote_fragment_with_retention(fragment, retention)
+    }
+
+    fn prepare_remote_fragment_with_retention(
+        &mut self,
+        fragment: &PlanFragment,
+        retention: crate::RemoteSignRetention,
+    ) -> Result<AdmittedRemoteFragment, String> {
         let advertisement = self.advertisement().clone();
         let reservation = self
             .kernel_resources
@@ -293,7 +311,7 @@ impl StdHost {
                 &advertisement,
                 fragment,
                 play.identity().play_sequence,
-                Default::default(),
+                retention,
                 self.hosted_frame.as_ref(),
             )?;
             runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;

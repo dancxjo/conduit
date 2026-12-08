@@ -22,11 +22,17 @@ pub(super) fn run(
             .find(|part| part.host_id == host.advertisement().host_id)
             .unwrap()
     };
+    // Reserve bounded trace capacity before either Play starts. The route
+    // still admits one audio block at a time.
+    let retention = conduit_std_host::RemoteSignRetention {
+        event_items: 8_192,
+        remote_items: 4_096,
+    };
     let mut source = compute
-        .prepare_remote_fragment(fragment_for(compute))
+        .prepare_fixture_remote_fragment(fragment_for(compute), retention)
         .unwrap();
     let mut sink = speaker
-        .prepare_remote_fragment(fragment_for(speaker))
+        .prepare_fixture_remote_fragment(fragment_for(speaker), retention)
         .unwrap();
     assert_ne!(source.identity().host_id, sink.identity().host_id);
     assert_eq!(source.sessions().len(), 1);
