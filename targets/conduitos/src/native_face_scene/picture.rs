@@ -93,34 +93,33 @@ impl NativeFaceScene {
         expression: &conduit_face::AdmittedVisualExpression,
         preferred_temperature: Option<conduit_core::Unit>,
     ) -> Result<Self, FaceSceneError> {
-        let mut scene = Self::prepare_visual_fallback_with_temperature(
+        Self::prepare_visual_fallback_with_temperature(
             face,
             width,
             height,
             interaction_admitted,
             expression,
             preferred_temperature,
-        )?;
-        scene.enable_picture_frame(preferred_temperature)?;
-        Ok(scene)
+        )
     }
 
-    /// Open an admitted photograph as a cover page. All original reading pages,
-    /// disclosure and action mappings remain reachable through ordinary paging.
-    fn enable_picture_frame(
-        &mut self,
+    /// Prepare the cover before deciding which subjects need a reading page.
+    pub(super) fn prepare_picture_cover(
+        &self,
         preferred_temperature: Option<conduit_core::Unit>,
-    ) -> Result<(), FaceSceneError> {
-        if self.picture_frame.is_none()
-            && let Some(image) = image::prepare(&self.face)?
-            && let Some(prepared) = self.prepare_picture(image, preferred_temperature)
-        {
-            for row in &mut self.primary {
-                row.page += 1;
-            }
-            self.picture_frame = Some(prepared);
+    ) -> Result<Option<(PicturePage, usize)>, FaceSceneError> {
+        Ok(image::prepare(&self.face)?.and_then(|image| {
+            self.prepare_picture(image, preferred_temperature)
+                .map(|cover| (cover, image.1))
+        }))
+    }
+
+    /// The cover presents the photograph. Its exact metadata stays in Details.
+    pub(super) fn enable_picture_frame(&mut self, prepared: PicturePage) {
+        for row in &mut self.primary {
+            row.page += 1;
         }
-        Ok(())
+        self.picture_frame = Some(prepared);
     }
 
     fn prepare_picture(

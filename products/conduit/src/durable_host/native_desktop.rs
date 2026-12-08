@@ -99,15 +99,7 @@ impl NativeDesktop {
             NativeInputRefusal,
         >,
     ) -> Result<(), String> {
-        if let Some(carrier) = self.carrier.as_ref() {
-            if carrier.get().check().is_err() || carrier.get().renewal_due() {
-                let wait = carrier.get().remaining();
-                self.retire(runtime, output)?;
-                // The current finite owner return server owns its listener
-                // until this grant ends. Do not overlap a replacement Resume.
-                self.next_refresh = Instant::now() + wait + self.reconnect;
-            }
-        }
+        self.release_expired_show(runtime, output)?;
         if !self.admitted && Instant::now() >= self.next_refresh {
             if let Err(error) = self.connect(runtime, output) {
                 self.retire_for_reconnect(runtime, output)?;
@@ -210,6 +202,10 @@ impl NativeDesktop {
             && !this.history.pressed
             && !settling
             && Instant::now() >= this.next_refresh
+            && this
+                .carrier
+                .as_ref()
+                .is_some_and(|carrier| !carrier.get().renewal_due())
         {
             if let Err(error) = this.refresh(turn.runtime, turn.output) {
                 this.retire_for_reconnect(turn.runtime, turn.output)?;
@@ -218,13 +214,30 @@ impl NativeDesktop {
         }
         Ok(())
     }
-    fn flush(
+
+    fn release_expired_show(
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
     ) -> Result<(), String> {
+        if self
+            .carrier
+            .as_ref()
+            .is_some_and(|carrier| carrier.get().check().is_err())
+        {
+            // Preserve scanout through replacement while fencing the expired Show.
+            self.release_show(runtime, output)?;
+            self.next_refresh = Instant::now() + self.reconnect;
+        }
+        Ok(())
+    }
+    fn check_current_show(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<bool, String> {
         if !self.available {
-            return Ok(());
+            return Ok(false);
         }
         let carrier = self.carrier.as_ref().ok_or("native carrier absent")?;
         let shown = self
@@ -232,7 +245,29 @@ impl NativeDesktop {
             .as_ref()
             .and_then(|model| model.get().shown.as_ref())
             .ok_or("native acknowledged Show absent")?;
-        carrier.get().check_show(shown)?;
+        if let Err(error) = carrier.get().check_show(shown) {
+            self.release_expired_show(runtime, output)?;
+            if self.carrier.is_none() {
+                return Ok(false);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+
+    fn flush(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        if !self.check_current_show(runtime, output)? {
+            return Ok(());
+        }
+        let shown = self
+            .model
+            .as_ref()
+            .and_then(|model| model.get().shown.as_ref())
+            .ok_or("native acknowledged Show absent")?;
         runtime
             .presentation_host_mut()?
             .with_selected_native_mask(output, |session| {

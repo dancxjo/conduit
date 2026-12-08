@@ -269,7 +269,7 @@ impl NativeFaceScene {
                 {
                     return self.toggle_boolean(self.focus.unwrap(), show, sequence);
                 }
-                40 => return self.commit(show, sequence, None),
+                40 if self.focus.is_some() => return self.commit(show, sequence, None),
                 79 | 80 => {
                     if let Some(control) = self.focus
                         && self

@@ -45,6 +45,10 @@ impl SelectedNativeMaskSession<'_, '_> {
         self.owner
             .pointer_sample(x, y, pressed, press_edge, sequence)
     }
+    pub fn hide_pointer(&mut self) -> Result<(), Error> {
+        self.input_ready()?;
+        self.owner.hide_pointer()
+    }
     pub fn key(&mut self, event: KeyEvent, sequence: u64) -> Result<FaceSceneInput, Error> {
         self.input_ready()?;
         self.owner.key(event, sequence)
