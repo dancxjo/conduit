@@ -131,13 +131,8 @@ impl WhisperDiscovery {
         limits: WhisperLimits,
         bytes: core::num::NonZeroU64,
     ) -> Result<WhisperSpeechAdapter, WhisperFailure> {
-        let limit =
-            libc::rlim_t::try_from(bytes.get()).map_err(|_| WhisperFailure::InvalidLimits)?;
-        if bytes.get() <= self.model_bytes || limit == libc::RLIM_INFINITY {
-            return Err(WhisperFailure::InvalidLimits);
-        }
         let mut adapter = self.initialize(limits)?;
-        adapter.process_address_space_bytes = Some(bytes);
+        adapter.bind_process_address_space_limit(bytes)?;
         Ok(adapter)
     }
 
@@ -162,6 +157,25 @@ impl WhisperDiscovery {
 }
 
 impl WhisperSpeechAdapter {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bind_process_address_space_limit(
+        &mut self,
+        bytes: core::num::NonZeroU64,
+    ) -> Result<(), WhisperFailure> {
+        let limit =
+            libc::rlim_t::try_from(bytes.get()).map_err(|_| WhisperFailure::InvalidLimits)?;
+        if bytes.get() <= self.discovery.model_bytes
+            || limit == libc::RLIM_INFINITY
+            || self
+                .process_address_space_bytes
+                .is_some_and(|existing| existing != bytes)
+        {
+            return Err(WhisperFailure::InvalidLimits);
+        }
+        self.process_address_space_bytes = Some(bytes);
+        Ok(())
+    }
+
     /// Retain the bounded transcript from this adapter for proof publication.
     /// The complete maximum is allocated before Play so capture cannot hide
     /// runtime growth.
