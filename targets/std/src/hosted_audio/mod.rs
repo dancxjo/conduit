@@ -14,6 +14,7 @@ mod fake;
 mod playback_identity;
 mod proof;
 mod selected_identity;
+mod selected_speaker;
 mod staged;
 pub(crate) mod startup_chime;
 mod startup_chime_host;
@@ -300,6 +301,13 @@ impl PlaybackSession {
     pub(crate) fn resolved(selection: HostedPlaybackSelection) -> Result<Self, String> {
         if selection.delivery_mode == PlaybackDeliveryMode::BoundedSpeech {
             return staged::StagedPlaybackSession::prepare(selection).map(Self::Staged);
+        }
+        #[cfg(any(test, feature = "playback-fixture"))]
+        if selection.fake_behavior.is_some() {
+            return Ok(Self::resolved_direct(selection));
+        }
+        if selection.executable_digest().is_some() && cfg!(conduit_prepared_process_layout) {
+            return AlsaAplaySession::resolved_checked(selection).map(Self::Alsa);
         }
         Ok(Self::resolved_direct(selection))
     }

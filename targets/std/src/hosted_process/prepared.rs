@@ -115,6 +115,20 @@ impl PreparedProcess {
         prepared.diagnostic = Some(String::with_capacity(super::layout::DIAGNOSTIC_BYTES));
         Ok(prepared)
     }
+    /// Start a prepared command whose caller owns incremental stdin writes.
+    /// Stdout is unused for this shape. The caller owns retirement and stderr.
+    pub(crate) fn spawn_stdin_only(mut self) -> Result<std::process::Child, ProcessError> {
+        if self.input_is_empty || self.maximum_stdout_bytes != 0 {
+            return Err(ProcessError::InvalidRequest(
+                "prepared stdin-only process shape differs",
+            ));
+        }
+        self.command
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(ProcessError::Launch)
+    }
+
     pub(crate) fn recycle_diagnostic(&mut self, terminal: ProcessTerminal) {
         if let (Some(backing), ProcessTerminal::ProviderLost(mut diagnostic)) =
             (&mut self.diagnostic, terminal)

@@ -1,3 +1,4 @@
+use super::selected_speaker::{PreparedAplayStart, SpeakerCheckFailure};
 use super::{
     discover_alsa_playback, HostedPlaybackSelection, BUFFER_FRAMES, PERIOD_FRAMES, SAMPLE_RATE_HZ,
     SOURCE_CLOCK_ID,
@@ -96,6 +97,7 @@ impl PlaybackMetrics {
 /// first admitted PCM block crosses the Host Call boundary.
 pub struct AlsaAplaySession {
     selection: HostedPlaybackSelection,
+    prepared_start: Option<Box<PreparedAplayStart>>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
@@ -111,6 +113,7 @@ impl AlsaAplaySession {
     pub fn resolved(selection: HostedPlaybackSelection) -> Self {
         Self {
             selection,
+            prepared_start: None,
             child: None,
             stdin: None,
             stderr: None,
@@ -121,6 +124,13 @@ impl AlsaAplaySession {
             play_started: None,
             last_commit: None,
         }
+    }
+
+    pub(super) fn resolved_checked(selection: HostedPlaybackSelection) -> Result<Self, String> {
+        let prepared = Box::new(PreparedAplayStart::prepare(&selection)?);
+        let mut session = Self::resolved(selection);
+        session.prepared_start = Some(prepared);
+        Ok(session)
     }
 
     pub const fn lifecycle(&self) -> PlaybackLifecycle {
@@ -255,42 +265,46 @@ impl AlsaAplaySession {
     }
 
     fn open(&mut self) -> Result<(), PlaybackFailure> {
-        if let Err(failure) = self.selection.verify_executable_identity() {
-            self.lifecycle = PlaybackLifecycle::ProviderLost;
-            return Err(failure);
-        }
-        let current = discover_alsa_playback().map_err(|_| PlaybackFailure::ProviderLost)?;
-        if !current.contains(&self.selection.observation) {
-            self.lifecycle = PlaybackLifecycle::ProviderLost;
-            return Err(PlaybackFailure::StaleObservation);
-        }
-        if let Err(failure) = self.selection.verify_executable_identity() {
-            self.lifecycle = PlaybackLifecycle::ProviderLost;
-            return Err(failure);
-        }
-        let target = self.selection.alsa_target();
-        let mut child = Command::new("/usr/bin/aplay")
-            .args([
-                "--quiet",
-                "--file-type=raw",
-                "--format=S16_LE",
-                "--rate=48000",
-                "--channels=2",
-                "--period-size=256",
-                "--buffer-size=1024",
-                "--disable-resample",
-                "--disable-channels",
-                "--disable-format",
-                "--disable-softvol",
-                "--fatal-errors",
-                "--device",
-                target.as_str(),
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| PlaybackFailure::OpenFailed)?;
+        let mut child = if let Some(prepared) = &mut self.prepared_start {
+            if let Err(failure) = prepared.speaker.verify(&self.selection, &|| false) {
+                self.lifecycle = PlaybackLifecycle::ProviderLost;
+                return Err(match failure {
+                    SpeakerCheckFailure::Stale => PlaybackFailure::StaleObservation,
+                    SpeakerCheckFailure::ExecutableChanged | SpeakerCheckFailure::Cancelled => {
+                        PlaybackFailure::ProviderLost
+                    }
+                });
+            }
+            prepared
+                .command
+                .take()
+                .ok_or(PlaybackFailure::InvalidLifecycle)?
+                .spawn_stdin_only()
+                .map_err(|_| PlaybackFailure::OpenFailed)?
+        } else {
+            if let Err(failure) = self.selection.verify_executable_identity() {
+                self.lifecycle = PlaybackLifecycle::ProviderLost;
+                return Err(failure);
+            }
+            let current = discover_alsa_playback().map_err(|_| PlaybackFailure::ProviderLost)?;
+            if !current.contains(&self.selection.observation) {
+                self.lifecycle = PlaybackLifecycle::ProviderLost;
+                return Err(PlaybackFailure::StaleObservation);
+            }
+            if let Err(failure) = self.selection.verify_executable_identity() {
+                self.lifecycle = PlaybackLifecycle::ProviderLost;
+                return Err(failure);
+            }
+            let target = self.selection.alsa_target();
+            Command::new("/usr/bin/aplay")
+                .args(super::startup_chime::ARGUMENTS)
+                .arg(target)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|_| PlaybackFailure::OpenFailed)?
+        };
         self.stdin = child.stdin.take();
         self.stderr = child.stderr.take();
         self.child = Some(child);
@@ -385,6 +399,17 @@ mod tests {
             BootId::from("boot-test"),
             OfferGeneration(3),
         )
+    }
+
+    #[cfg(conduit_prepared_process_layout)]
+    #[test]
+    fn checked_session_prepares_alsa_launch_without_opening_pcm() {
+        let selected = selection().with_executable_sha256("ab".repeat(32)).unwrap();
+        let session = AlsaAplaySession::resolved_checked(selected).unwrap();
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
+        assert!(session.child.is_none());
+        assert!(session.stdin.is_none());
+        assert!(session.prepared_start.as_ref().unwrap().command.is_some());
     }
 
     fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
