@@ -1,4 +1,4 @@
-//! Explicitly admitted local eSpeak synthesis. Produces PCM, never opens a speaker.
+//! Explicitly admitted local speech processes producing bounded PCM.
 use crate::hosted_process::{run_process, ProcessError, ProcessRequest, ProcessTerminal};
 use conduit_core::{
     authority_grant, kind_id, resource_offer, AuthorityGrant, AuthorityGrantId, BootId,
@@ -36,7 +36,7 @@ pub enum EspeakFailure {
 }
 impl std::fmt::Display for EspeakFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "eSpeak provider refusal: {self:?}")
+        write!(f, "speech provider refusal: {self:?}")
     }
 }
 impl std::error::Error for EspeakFailure {}
@@ -102,32 +102,62 @@ impl EspeakDiscovery {
             return Err(EspeakFailure::InvalidLimits);
         }
         self.verify()?;
-        let arguments = vec![
-            "--stdout".into(),
-            "--stdin".into(),
-            "-b".into(),
-            "1".into(),
-            "-D".into(),
-            "-v".into(),
-            self.voice.clone().into(),
-            "--path".into(),
-            self.data_root
-                .parent()
-                .ok_or(EspeakFailure::InvalidProvider)?
-                .as_os_str()
-                .to_owned(),
-        ];
-        let environment = vec![
+        let (arguments, environment) = if self.ryan {
+            let args = [
+                "-B",
+                "-s",
+                "-P",
+                "-m",
+                "piper",
+                "--output-raw",
+                "--noise-scale",
+                ".40",
+                "--noise-w-scale",
+                ".40",
+                "--length-scale",
+                "1.08",
+                "--model",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .chain([self.engine.as_os_str().to_owned()])
+            .collect();
             (
-                "LD_LIBRARY_PATH".into(),
-                self.engine
+                args,
+                vec![
+                    ("PYTHONPATH".into(), self.data_root.as_os_str().to_owned()),
+                    ("LC_ALL".into(), "C.UTF-8".into()),
+                ],
+            )
+        } else {
+            let arguments = vec![
+                "--stdout".into(),
+                "--stdin".into(),
+                "-b".into(),
+                "1".into(),
+                "-D".into(),
+                "-v".into(),
+                self.voice.clone().into(),
+                "--path".into(),
+                self.data_root
                     .parent()
                     .ok_or(EspeakFailure::InvalidProvider)?
                     .as_os_str()
                     .to_owned(),
-            ),
-            ("LC_ALL".into(), "C.UTF-8".into()),
-        ];
+            ];
+            let environment = vec![
+                (
+                    "LD_LIBRARY_PATH".into(),
+                    self.engine
+                        .parent()
+                        .ok_or(EspeakFailure::InvalidProvider)?
+                        .as_os_str()
+                        .to_owned(),
+                ),
+                ("LC_ALL".into(), "C.UTF-8".into()),
+            ];
+            (arguments, environment)
+        };
         Ok(EspeakSpeechAdapter {
             discovery: self,
             host,
@@ -143,6 +173,10 @@ impl EspeakDiscovery {
 impl EspeakSpeechAdapter {
     /// Recheck the selected provider's complete content before offering a
     /// current route witness. A Boot-time grant alone cannot prove presence.
+    pub fn is_ryan(&self) -> bool {
+        self.discovery.ryan
+    }
+
     pub fn provider_is_current(&self) -> bool {
         self.discovery.verify().is_ok()
     }
@@ -187,15 +221,27 @@ impl EspeakSpeechAdapter {
     pub fn resource_offer(&self) -> ResourceOffer {
         let mut offer = resource_offer(
             &self.discovery.pool_id(),
-            conduit_std_offers::ESPEAK_SPEECH_RESOURCE_CLASS,
+            if self.is_ryan() {
+                conduit_std_offers::RYAN_PROVIDER_RESOURCE_CLASS
+            } else {
+                conduit_std_offers::ESPEAK_SPEECH_RESOURCE_CLASS
+            },
             1,
         );
         offer.content = Some(ResourceContentOffer {
             contract: self.discovery.content_requirement(),
             owner_host: self.host.clone(),
             owner_boot: self.boot.clone(),
-            base_id: HostBaseId::from("base/espeak-provider"),
-            residence_profile: kind_id("std/espeak-ng-local-files@1"),
+            base_id: HostBaseId::from(if self.is_ryan() {
+                "base/ryan-onnx-provider"
+            } else {
+                "base/espeak-provider"
+            }),
+            residence_profile: kind_id(if self.is_ryan() {
+                "std/ryan-onnx-local-files@1"
+            } else {
+                "std/espeak-ng-local-files@1"
+            }),
         });
         offer
     }
@@ -210,8 +256,12 @@ impl EspeakSpeechAdapter {
         )
     }
     pub fn streaming_offer(&self) -> CapabilityOffer {
-        let mut offer =
-            conduit_std_offers::espeak_streaming_offer(self.discovery.content_requirement());
+        let content = self.discovery.content_requirement();
+        let mut offer = if self.is_ryan() {
+            conduit_std_offers::ryan_streaming_offer(content)
+        } else {
+            conduit_std_offers::espeak_streaming_offer(content)
+        };
         offer.realization_properties =
             crate::hosted_language::properties(self.discovery.coverage.as_ref());
         offer
@@ -235,6 +285,9 @@ impl EspeakSpeechAdapter {
         }
         let streaming =
             placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND;
+        if self.is_ryan() && !streaming {
+            return Err(EspeakFailure::WrongPlacement);
+        }
         let offer = if streaming {
             self.streaming_offer()
         } else {

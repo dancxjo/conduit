@@ -204,10 +204,14 @@ pub fn execute_spoken_batch_on_attached_artifact_host(
         ));
     };
     if !fragment.placements.iter().any(|placement| {
-        placement.implementation_id.as_str() == conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
+        matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
+                | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+        )
     }) {
         return Err(SpokenStreamExecutionRefusal::Plan(
-            "speech Plan omitted eSpeak streaming back".into(),
+            "speech Plan omitted the selected streaming voice".into(),
         ));
     }
     let inputs = batch
