@@ -260,6 +260,38 @@ pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
     OFFER.get_or_init(|| conversion_offer(true))
 }
 
+pub const AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-pcm-reply-conversion@1";
+pub const AUDIO_CONVERT_PCM_REPLY_OPERATION: &str = "conduit.host/pcm-reply-convert@1";
+pub const AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES: u32 =
+    AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 =
+    AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+
+pub fn audio_convert_pcm_reply_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(|| {
+        conduit_semantic_catalog::realization_offer(
+            conduit_semantic_catalog::audio_convert_pcm_reply_contract(),
+            conduit_semantic_catalog::AUDIO_CONVERT_PCM_REPLY_REVISION,
+            identity(
+                "audio-convert-pcm-replies",
+                AUDIO_CONVERT_PCM_PROFILE,
+                AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION,
+                "conduit-std-host/pcm-reply-conversion@1",
+            ),
+            vec![HostCallRequirement {
+                contract_id: HostCallContractId::from(AUDIO_CONVERT_PCM_REPLY_OPERATION),
+                target_kind: Some(kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND)),
+                maximum_in_flight: 1,
+                maximum_input_bytes: AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES,
+                maximum_output_bytes: AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES,
+            }],
+            Vec::new(),
+            Vec::new(),
+        )
+    })
+}
+
 fn conversion_offer(flow: bool) -> CapabilityOffer {
     let (contract, revision, capability, implementation) = if flow {
         (

@@ -89,6 +89,34 @@ pub fn audio_convert_pcm_flow_contract() -> StandardKindContract {
     contract
 }
 
+pub const AUDIO_CONVERT_PCM_REPLY_KIND: &str = "audio/convert-pcm-replies";
+pub const AUDIO_CONVERT_PCM_REPLY_REVISION: &str = "conduit.std/audio-convert-pcm-replies@1";
+pub const AUDIO_PLAY_PCM_REPLY_KIND: &str = "audio/play-pcm-replies";
+pub const AUDIO_PLAY_PCM_REPLY_REVISION: &str = "conduit.std/audio-play-pcm-replies@1";
+
+pub fn audio_convert_pcm_reply_contract() -> StandardKindContract {
+    let mut contract = audio_convert_pcm_flow_contract();
+    contract.kind_id = kind_id(AUDIO_CONVERT_PCM_REPLY_KIND);
+    contract.plain_name = "Convert PCM replies".into();
+    contract.summary = "Convert PCM frames and preserve ordered reply completion.".into();
+    contract.inputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    contract.outputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    contract.example = "convert: audio/convert-pcm-replies".into();
+    contract
+}
+
+pub fn audio_play_pcm_reply_contract() -> StandardKindContract {
+    let mut contract = audio_continuous_play_contract();
+    contract.kind_id = kind_id(AUDIO_PLAY_PCM_REPLY_KIND);
+    contract.plain_name = "Play PCM replies".into();
+    contract.summary =
+        "Play ordered PCM frames and drain the speaker at every reply completion.".into();
+    contract.inputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    contract.limits.max_queue_bytes += 2 * conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+    contract.example = "speaker: audio/play-pcm-replies".into();
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
