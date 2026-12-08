@@ -25,6 +25,16 @@ use std::{
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_dispatches_two_funded_generation_calls() {
+    exercise_thinking(false);
+}
+
+#[test]
+#[ignore = "requires an installed local Ollama completion model"]
+fn checked_body_play_projects_two_generated_replies_to_text() {
+    exercise_thinking(true);
+}
+
+fn exercise_thinking(project_text: bool) {
     let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
     let adapter = OllamaDiscovery::discover_at(DEFAULT_OLLAMA_ENDPOINT, &name)
         .unwrap()
@@ -40,9 +50,11 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
         Box::new(adapter),
     )
     .unwrap();
-    host.kernel_resources
-        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-        .unwrap();
+    if !project_text {
+        host.kernel_resources
+            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+            .unwrap();
+    }
 
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
@@ -55,6 +67,17 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
         requests >> model.request
         model.result >> results
     }"#;
+    let projected_source;
+    let source = if project_text {
+        conduit_ai::install_model_text_catalog(&mut startup, &mut profiles).unwrap();
+        projected_source = source
+            .replace("llm/generated-result@1...| >>", "Text...| >>")
+            .replace("model.result >> results",
+                "speakable: llm/result-flow-to-text\n        model.result >> speakable.result\n        speakable.text >> results");
+        projected_source.as_str()
+    } else {
+        source
+    };
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "thinking", &profiles).unwrap();
     let advertisements = [host.advertisement().clone()];
@@ -113,20 +136,32 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &body_plan, &body_play, host.advertisement())
             .unwrap();
-    let memory = host.kernel_resources.image_memory_observer();
-    let baseline = memory.load(Ordering::Acquire);
+    let memory = (!project_text).then(|| host.kernel_resources.image_memory_observer());
+    let used = || {
+        memory
+            .as_ref()
+            .map_or(0, |counter| counter.load(Ordering::Acquire))
+    };
+    let baseline = used();
     let probe = crate::allocation_probe::begin();
-    let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
+    let mut admitted = if project_text {
+        host.prepare_fixture_remote_fragment(scope.fragment(), Default::default())
+            .unwrap()
+    } else {
+        host.prepare_funded_remote_fragment(scope).unwrap()
+    };
     let preparation_bytes = probe.finish_bytes();
-    let leased = memory.load(Ordering::Acquire) - baseline;
-    assert!(leased > 24 * 1024 * 1024);
-    assert!(
-        preparation_bytes <= leased,
-        "preparation requested {preparation_bytes} against {leased} charged bytes"
-    );
+    let leased = used() - baseline;
+    if !project_text {
+        assert!(leased > 24 * 1024 * 1024);
+        assert!(
+            preparation_bytes <= leased,
+            "preparation requested {preparation_bytes} against {leased} charged bytes"
+        );
+    }
     assert!(admitted.identity().has_canonical_id());
     println!(
-        "funded thinking Plan={} Play={} leased={leased} preparation_requested={preparation_bytes}",
+        "thinking Plan={} Play={} leased={leased} preparation_requested={preparation_bytes}",
         admitted.identity().plan_id.as_str(),
         admitted.identity().active_play_id.as_str(),
     );
@@ -153,9 +188,15 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
         let result = loop {
             admitted.step().unwrap();
             if let Some(call) = admitted.next_host_request() {
-                assert!(host
+                if !host
                     .begin_fixture_background_generation(&mut admitted, call)
-                    .unwrap());
+                    .unwrap()
+                {
+                    assert!(admitted
+                        .runtime_mut()
+                        .complete_portable_host_call(call)
+                        .unwrap());
+                }
             }
             host.poll_fixture_background_generation(&mut admitted)
                 .unwrap();
@@ -172,15 +213,22 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
             );
             std::thread::sleep(Duration::from_millis(5));
         };
-        let decoded: ModelDerivedResult = serde_json::from_slice(&result.bytes).unwrap();
-        assert!(!decoded.payload.is_empty());
-        assert_ne!(previous_run.as_ref(), Some(&decoded.run_identity));
-        previous_run = Some(decoded.run_identity);
-        println!(
-            "funded thinking sequence={sequence} work={}",
-            decoded.accounting.work_units
-        );
-        assert_eq!(memory.load(Ordering::Acquire), baseline + leased);
+        if project_text {
+            let text = std::str::from_utf8(&result.bytes).unwrap();
+            let expected = if sequence == 0 { "ready" } else { "steady" };
+            assert!(text.to_ascii_lowercase().contains(expected), "{text}");
+            println!("projected reply sequence={sequence} bytes={}", text.len());
+        } else {
+            let decoded: ModelDerivedResult = serde_json::from_slice(&result.bytes).unwrap();
+            assert!(!decoded.payload.is_empty());
+            assert_ne!(previous_run.as_ref(), Some(&decoded.run_identity));
+            previous_run = Some(decoded.run_identity);
+            println!(
+                "funded thinking sequence={sequence} work={}",
+                decoded.accounting.work_units
+            );
+        }
+        assert_eq!(used(), baseline + leased);
     }
     admitted
         .runtime_mut()
@@ -188,5 +236,5 @@ fn checked_body_play_dispatches_two_funded_generation_calls() {
         .unwrap();
     assert!((0..16).any(|_| admitted.step().unwrap() == SchedulerStatus::Drained));
     host.release_remote_fragment(admitted).unwrap();
-    assert_eq!(memory.load(Ordering::Acquire), baseline);
+    assert_eq!(used(), baseline);
 }

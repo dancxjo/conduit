@@ -1,7 +1,7 @@
 //! Installed validated projection from a model-derived envelope to bounded text.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
-use conduit_core::PlannedGear;
+use conduit_core::{PlannedGear, PortDescriptor, PortDirection, PortTemporal};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
@@ -99,9 +99,6 @@ impl ModelTextBack {}
 
 fn selected_offer(placement: &PlannedGear) -> conduit_core::CapabilityOffer {
     match placement.kind_id.as_str() {
-        conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND => {
-            conduit_std_offers::model_result_flow_to_text_std_offer()
-        }
         conduit_ai::GENERATED_CHUNK_TO_TEXT_KIND => {
             conduit_std_offers::generated_chunk_to_text_std_offer()
         }
@@ -109,30 +106,66 @@ fn selected_offer(placement: &PlannedGear) -> conduit_core::CapabilityOffer {
     }
 }
 
-fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = selected_offer(placement);
-    if placement.kind_id != offer.kind_id
-        || placement.kind_contract_revision != offer.kind_contract_revision
-        || placement.execution_profile_id.as_str()
-            != conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_PROFILE
+fn validate_flow(placement: &PlannedGear) -> Result<(u32, u32), String> {
+    let port_matches = |port: &PortDescriptor, name, value_kind, direction| {
+        port.port_id.as_str() == name
+            && port.value_kind.as_str() == value_kind
+            && port.direction == direction
+            && port.temporal == (PortTemporal::Flow { closes: true })
+            && port.abnormal_kind.is_none()
+    };
+    let input = conduit_ai::MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES;
+    let output = conduit_ai::MAXIMUM_MODEL_TEXT_BYTES;
+    if placement.kind_contract_revision.as_str() != conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_REVISION
+        || !matches!(placement.inputs.as_slice(), [port] if port_matches(
+            port, "result", conduit_ai::GENERATED_RESULT_VALUE_KIND, PortDirection::Input,
+        ))
+        || !matches!(placement.outputs.as_slice(), [port] if port_matches(
+            port, "text", conduit_ai::TEXT_VALUE_KIND, PortDirection::Output,
+        ))
+        || !matches!(placement.host_calls.as_slice(), [call]
+            if call.contract_id.as_str() == conduit_std_offers::MODEL_RESULT_TO_TEXT_OPERATION
+            && call.target_kind.as_ref().map(|kind| kind.as_str())
+                == Some(conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND)
+            && call.maximum_in_flight == 1
+            && call.maximum_input_bytes == input
+            && call.maximum_output_bytes == output)
+    {
+        return Err("planned model-text Flow does not match its exact Fore and Host Call".into());
+    }
+    Ok((input, output))
+}
+
+fn validated_bounds(placement: &PlannedGear) -> Result<(u32, u32), String> {
+    if placement.execution_profile_id.as_str()
+        != conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_PROFILE
         || placement.implementation_id.as_str()
             != conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
         || placement.artifact_id.as_str() != conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_ARTIFACT
-        || placement.inputs != offer.inputs
-        || placement.outputs != offer.outputs
-        || placement.host_calls != offer.host_calls
         || !placement.configuration.is_empty()
     {
         return Err("planned model-text projection identity does not match installation".into());
     }
-    Ok(())
+    if placement.kind_id.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND {
+        return validate_flow(placement);
+    }
+    let offer = selected_offer(placement);
+    if placement.kind_id != offer.kind_id
+        || placement.kind_contract_revision != offer.kind_contract_revision
+        || placement.inputs != offer.inputs
+        || placement.outputs != offer.outputs
+        || placement.host_calls != offer.host_calls
+    {
+        return Err("planned model-text projection identity does not match installation".into());
+    }
+    Ok((
+        offer.host_calls[0].maximum_input_bytes,
+        offer.host_calls[0].maximum_output_bytes,
+    ))
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate(placement)?;
-    let offer = selected_offer(placement);
-    let input = offer.host_calls[0].maximum_input_bytes;
-    let output = offer.host_calls[0].maximum_output_bytes;
+    let (input, output) = validated_bounds(placement)?;
     let streaming_chunks = placement.kind_id.as_str() == conduit_ai::GENERATED_CHUNK_TO_TEXT_KIND;
     Ok(BackBudget {
         value_items: if streaming_chunks {
@@ -155,8 +188,7 @@ fn prepare(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate(placement)?;
-    let offer = selected_offer(placement);
+    let (maximum_input_bytes, _) = validated_bounds(placement)?;
     Ok(InstalledBack::ModelText(ModelTextBack {
         pending: None,
         next_request: 0,
@@ -167,6 +199,6 @@ fn prepare(
         ),
         recoverable_result_flow: placement.kind_id.as_str()
             == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND,
-        maximum_input_bytes: offer.host_calls[0].maximum_input_bytes,
+        maximum_input_bytes,
     }))
 }
