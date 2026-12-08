@@ -8,7 +8,8 @@ use conduit_human::ExperienceTemporalPolicy;
 use conduit_text::AddressSet;
 use conduit_time::NativeTemporalInstant;
 use conduit_tongues::{
-    commit_recognized_clip, project_committed_turn_text, ClipCommitRefusal, CommittedUserMessage,
+    commit_recognized_clip, project_committed_turn_text, ClipCommitRefusal, CommittedClipTurn,
+    CommittedUserMessage,
 };
 use sha2::{Digest, Sha256};
 mod capture_clock;
@@ -63,6 +64,18 @@ pub fn pete_frame_from_recognized_clip(
     else {
         return Ok(None);
     };
+    pete_frame_from_committed_clip(&turn, anchor, revision, temporal_policy, retain)
+}
+
+/// Consume the compact committed turn supplied by the selected recognizer.
+/// Its capture anchor remains separate Host evidence.
+pub fn pete_frame_from_committed_clip(
+    turn: &CommittedClipTurn,
+    anchor: &CaptureClockAnchor,
+    revision: u64,
+    temporal_policy: ExperienceTemporalPolicy,
+    retain: bool,
+) -> Result<Option<PeteCognitionFrame>, PeteRecognizedClipRefusal> {
     let observed_at = anchor
         .observation_start(
             *turn.sample_clock(),
@@ -207,6 +220,20 @@ mod timed_clip_tests {
         };
         let result = recognition("Pete, hello");
         let admitted = frame(&result, &anchor).unwrap().unwrap();
+        use conduit_plot::rust_binding::NativeRustBinding;
+        let committed = commit_recognized_clip(&clip, &result).unwrap().unwrap();
+        let encoded = committed.encode().unwrap();
+        let decoded = CommittedClipTurn::decode(&encoded).unwrap();
+        let relocated = pete_frame_from_committed_clip(
+            &decoded,
+            &anchor,
+            1,
+            ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(relocated.utterance(), admitted.utterance());
         let utterance = admitted.utterance();
         assert_eq!(utterance.content(), "hello");
         assert_eq!(

@@ -115,6 +115,7 @@ fn recognition_requires_language(kind: &KindId) -> bool {
         SPEECH_RECOGNIZE_KIND
             | SPEECH_RECOGNIZE_CLIP_KIND
             | SPEECH_RECOGNIZE_WINDOWS_KIND
+            | SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
             | crate::STREAMING_SPEECH_RECOGNIZE_KIND
     )
 }
@@ -252,6 +253,24 @@ pub fn speech_window_flow_recognition_contract() -> SpeechRecognitionContract {
     contract
 }
 
+pub const SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND: &str = "speech/recognize-committed-clips";
+
+pub fn speech_recognize_committed_clips_contract() -> SpeechRecognitionContract {
+    use conduit_plot::rust_binding::NativeRustBinding;
+
+    let mut contract = speech_window_flow_recognition_contract();
+    contract.kind_id = kind_id(SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND);
+    contract.kind_contract_revision = "conduit.speech/recognize-committed-clips@1".into();
+    contract.outputs[0].port_id = port_id("turns");
+    contract.outputs[0].value_kind = crate::CommittedClipTurn::semantic_type()
+        .expect("committed clip Type")
+        .profile()
+        .expect("committed clip profile")
+        .value_kind()
+        .clone();
+    contract
+}
+
 pub fn speech_recognition_to_text_contract() -> SpeechRecognitionContract {
     SpeechRecognitionContract {
         kind_id: kind_id(SPEECH_RECOGNITION_TO_TEXT_KIND),
@@ -281,10 +300,17 @@ pub fn install_speech_recognition_catalog(
     conduit_language::install_language_request_type(startup)?;
     startup.insert_value_kind_alias("PcmFrames", kind_id(conduit_audio::AUDIO_PCM_INFO_ID))?;
     startup.insert_value_kind_alias("ChatMessage", kind_id(crate::CHAT_MESSAGE_VALUE_KIND))?;
+    startup.insert_value_kind_alias(
+        "CommittedClipTurn",
+        speech_recognize_committed_clips_contract().outputs[0]
+            .value_kind
+            .clone(),
+    )?;
     for contract in [
         speech_recognition_contract(),
         speech_clip_recognition_contract(),
         speech_window_flow_recognition_contract(),
+        speech_recognize_committed_clips_contract(),
         speech_recognition_to_text_contract(),
         streaming_speech_recognition_contract(),
         committed_recognition_turn_contract(),
@@ -503,5 +529,33 @@ fn port(name: &str, value_kind: &str, direction: PortDirection) -> PortDescripto
         direction,
         temporal: PortTemporal::Value,
         abnormal_kind: None,
+    }
+}
+
+#[cfg(test)]
+mod committed_clip_fore_tests {
+    use super::*;
+
+    #[test]
+    fn committed_recognition_fore_keeps_language_and_exact_turn_type() {
+        let contract = speech_recognize_committed_clips_contract();
+        assert_eq!(
+            contract.inputs,
+            speech_window_flow_recognition_contract().inputs
+        );
+        assert_eq!(contract.outputs[0].port_id, port_id("turns"));
+        assert_ne!(
+            contract.outputs[0].value_kind,
+            kind_id(crate::RECOGNITION_EVENT_VALUE_KIND)
+        );
+        assert_eq!(
+            contract.outputs[0].temporal,
+            PortTemporal::Flow { closes: true }
+        );
+        let kind = contract.into_semantic_capability_contract();
+        kind.validate().unwrap();
+        assert_eq!(kind.startup_parameters.len(), 1);
+        install_speech_recognition_catalog(&mut StartupCatalog::new(), &mut ProfileCatalog::new())
+            .unwrap();
     }
 }
