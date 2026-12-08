@@ -468,6 +468,7 @@ fn prepare(
         maximum_block_bytes: maximum_block_bytes(placement),
         maximum_input_bytes: placement.host_calls[0].maximum_input_bytes,
         streaming,
+        reply_event_output: reply_event_output(placement),
         input_closed: false,
         started: false,
         finished: false,
