@@ -75,9 +75,13 @@ impl Cancellation {
 }
 
 /// Selected command preparation and its bounded spawn residual, plus the
-/// request buffer. Executable discovery and the external child are separate.
+/// request buffer. The initialized adapter retains the selected executable.
 #[cfg(target_os = "linux")]
-pub(super) fn prepared_transport_backing_bytes(endpoint: &str) -> Result<usize, &'static str> {
+pub(super) fn prepared_transport_backing_bytes(
+    endpoint: &str,
+    program: &std::path::Path,
+) -> Result<usize, &'static str> {
+    validate_program(program)?;
     let url_bytes = endpoint
         .len()
         .checked_add(COMPLETION_PATH.len())
@@ -87,7 +91,7 @@ pub(super) fn prepared_transport_backing_bytes(endpoint: &str) -> Result<usize, 
         .map(|value| value.len())
         .chain([url_bytes]);
     let layout = crate::hosted_process::layout::process_layout(
-        MAXIMUM_CURL_PROGRAM_BYTES,
+        program.as_os_str().len(),
         argument_lengths.clone(),
         MAXIMUM_RESPONSE_BYTES,
         MAXIMUM_DIAGNOSTIC_BYTES,
@@ -109,23 +113,32 @@ pub(super) struct Transport {
     cancellation: Cancellation,
 }
 
+pub(super) fn select_program() -> Result<std::path::PathBuf, String> {
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    let program = std::env::split_paths(&search_path)
+        .map(|directory| directory.join("curl"))
+        .find(|candidate| executable(candidate))
+        .and_then(|candidate| candidate.canonicalize().ok())
+        .ok_or("prepare generation transport: curl executable is unavailable")?;
+    validate_program(&program)?;
+    Ok(program)
+}
+
+fn validate_program(program: &std::path::Path) -> Result<(), &'static str> {
+    if !program.is_absolute() || program.as_os_str().len() > MAXIMUM_CURL_PROGRAM_BYTES {
+        return Err("generation transport requires a bounded absolute curl path");
+    }
+    Ok(())
+}
+
 impl Transport {
+    #[cfg(test)]
     pub(super) fn prepare(endpoint: &str) -> Result<Self, String> {
-        let search_path = std::env::var_os("PATH").unwrap_or_default();
-        let executable = std::env::split_paths(&search_path)
-            .map(|directory| directory.join("curl"))
-            .find(|candidate| executable(candidate))
-            .and_then(|candidate| candidate.canonicalize().ok())
-            .ok_or("prepare generation transport: curl executable is unavailable")?;
-        Self::prepare_program(endpoint, &executable)
+        Self::prepare_program(endpoint, &select_program()?)
     }
 
-    fn prepare_program(endpoint: &str, executable: &std::path::Path) -> Result<Self, String> {
-        if cfg!(conduit_prepared_process_layout)
-            && executable.as_os_str().len() > MAXIMUM_CURL_PROGRAM_BYTES
-        {
-            return Err("prepare generation transport: curl program path is too long".into());
-        }
+    pub(super) fn prepare_program(endpoint: &str, executable: &std::path::Path) -> Result<Self, String> {
+        validate_program(executable)?;
         let mut url = String::with_capacity(endpoint.len() + COMPLETION_PATH.len());
         url.push_str(endpoint);
         url.push_str(COMPLETION_PATH);

@@ -149,7 +149,7 @@ mod unix {
         let endpoint = "http://127.0.0.1:11434";
         let program = std::path::Path::new("/usr/bin/curl");
         let probe = crate::allocation_probe::begin();
-        let admitted = prepared_transport_backing_bytes(endpoint).unwrap();
+        let admitted = prepared_transport_backing_bytes(endpoint, program).unwrap();
         assert_eq!(probe.finish_bytes(), 0);
         let probe = crate::allocation_probe::begin();
         let transport = Transport::prepare_program(endpoint, program).unwrap();

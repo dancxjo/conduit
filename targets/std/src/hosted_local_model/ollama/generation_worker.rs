@@ -101,7 +101,13 @@ impl Worker {
         // The bounded process-group profile is Unix-specific. Other hosted
         // profiles keep their existing publication-only cancellation behavior.
         let transport = if cfg!(unix) {
-            Some(generation_transport::Transport::prepare(&owner.endpoint)?)
+            Some(generation_transport::Transport::prepare_program(
+                &owner.endpoint,
+                owner
+                    .generation_program
+                    .as_deref()
+                    .ok_or("generation curl was not initialized")?,
+            )?)
         } else {
             None
         };
@@ -265,14 +271,18 @@ fn validate_prepared_storage(
 
 /// Fixed provider wire buffers, exchange slots, bounded thread startup,
 /// guarded mapping, and charge.
-/// Full admission additionally requires executable discovery and per-call work.
+/// The initialized adapter separately owns discovery and the selected path.
 #[cfg(target_os = "linux")]
 fn prepared_storage_backing(
     owner: &OllamaLocalModelAdapter,
     input: usize,
     output: usize,
 ) -> Result<usize, &'static str> {
-    generation_transport::prepared_transport_backing_bytes(&owner.endpoint)?
+    let program = owner
+        .generation_program
+        .as_deref()
+        .ok_or("generation curl was not initialized")?;
+    generation_transport::prepared_transport_backing_bytes(&owner.endpoint, program)?
         .checked_add(adapter_clone_backing(owner)?)
         .and_then(|n| n.checked_add(input))
         .and_then(|n| n.checked_add(output))
@@ -298,6 +308,7 @@ fn clone_worker_adapter(
         active_stream: None,
         generation_worker: None,
         generation_transport: transport,
+        generation_program: None,
     }
 }
 

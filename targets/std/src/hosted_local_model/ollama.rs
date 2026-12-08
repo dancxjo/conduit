@@ -44,6 +44,7 @@ pub struct OllamaLocalModelAdapter {
     active_stream: Option<super::ollama_stream::Session>,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
+    generation_program: Option<std::path::PathBuf>,
 }
 
 impl HostedLocalModelAdapter for OllamaLocalModelAdapter {

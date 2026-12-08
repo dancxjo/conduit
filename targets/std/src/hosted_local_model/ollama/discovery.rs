@@ -143,6 +143,13 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
+        let generation_program = if cfg!(unix)
+            && offer.supported_profiles.contains(&LocalModelKindProfile::GenerateFlow)
+        {
+            Some(super::generation_transport::select_program()?)
+        } else {
+            None
+        };
         let mut adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
@@ -151,6 +158,7 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
+            generation_program,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to

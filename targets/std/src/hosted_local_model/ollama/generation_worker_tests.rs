@@ -96,6 +96,30 @@ mod unix {
         assert_eq!(copy.endpoint, owner.endpoint);
     }
 
+    #[test]
+    fn worker_uses_only_the_initialized_curl_path() {
+        let mut adapter = finite_adapter_fixture();
+        let mut flow = placement();
+        flow.kind_id = conduit_ai::LLM_GENERATE_FLOW_KIND.into();
+        set(&mut flow, "maximum-input-bytes", 8);
+        set(&mut flow, "maximum-output-bytes", 1024);
+        let placements = std::sync::Arc::new(vec![flow.clone()]);
+
+        adapter.generation_program = None;
+        assert!(adapter.prepare_shared_background_generation(&placements).is_err());
+        adapter.generation_program = Some("curl".into());
+        assert!(adapter.prepare_shared_background_generation(&placements).is_err());
+
+        let missing = std::env::temp_dir().join(format!(
+            "conduit-missing-generation-curl-{}", std::process::id(),
+        ));
+        assert!(!missing.exists());
+        adapter.generation_program = Some(missing);
+        adapter.prepare_shared_background_generation(&placements).unwrap();
+        assert_eq!(adapter.begin_generation(&flow, b"request", &mut Vec::new()), None);
+        assert_eq!(complete(&mut adapter).0, LocalModelAdapterTerminal::ProviderLost);
+    }
+
     #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
     fn image_ledger_fixture() -> crate::StdHost {
         let mut host = crate::StdHost::new();
