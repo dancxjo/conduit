@@ -34,6 +34,9 @@ pub(super) struct Worker {
     pub(super) next_sequence: u64,
     #[cfg(target_os = "linux")]
     prepared_storage_lease: Option<ImageMemoryLease>,
+    #[cfg(target_os = "linux")]
+    placement_lease: Option<ImageMemoryLease>,
+    termination_unknown: bool,
 }
 impl Worker {
     pub(super) fn prepare(
@@ -163,6 +166,9 @@ impl Worker {
             next_sequence: owner.next_request_sequence,
             #[cfg(target_os = "linux")]
             prepared_storage_lease,
+            #[cfg(target_os = "linux")]
+            placement_lease: None,
+            termination_unknown: false,
         })
     }
     pub(super) fn begin(
@@ -233,6 +239,10 @@ impl Worker {
         if let Some(thread) = self.thread.take() {
             #[cfg(target_os = "linux")]
             if thread.join_with_status() == Err(OwnedLinuxThreadJoinFailure::TerminationUnknown) {
+                self.termination_unknown = true;
+                if let Some(lease) = self.placement_lease.take() {
+                    core::mem::forget(lease);
+                }
                 if let Some(lease) = self.prepared_storage_lease.take() {
                     // The stack owner also retains its mapping on an unknown join.
                     core::mem::forget(lease);
@@ -353,17 +363,65 @@ fn adapter_clone_backing(owner: &OllamaLocalModelAdapter) -> Result<usize, &'sta
 }
 
 impl OllamaLocalModelAdapter {
-    pub(super) fn retire_generation_worker(&mut self) {
-        if let Some(mut previous) = self.generation_worker.take() {
+    fn retire_generation_worker(&mut self) -> Result<(), String> {
+        if let Some(previous) = self.generation_worker.as_mut() {
             self.next_request_sequence = self.next_request_sequence.max(previous.retire());
+            if previous.termination_unknown {
+                return Err("previous generation worker termination is unknown".into());
+            }
         }
+        self.generation_worker.take();
+        Ok(())
+    }
+
+    pub(super) fn retire_reference_generation_worker(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if self.generation_worker.as_ref().is_some_and(|worker| worker.placement_lease.is_some()) {
+            return Err("generation worker belongs to another retained Play".into());
+        }
+        self.retire_generation_worker()
+    }
+
+    pub(super) fn release_shared_worker(
+        &mut self,
+        placements: &Arc<Vec<PlannedGear>>,
+    ) -> Result<(), String> {
+        if self.generation_worker.as_ref().is_some_and(|worker| !Arc::ptr_eq(&worker.placements, placements)) {
+            return Err("generation worker belongs to another placement table".into());
+        }
+        self.retire_generation_worker()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn prepare_funded_shared_worker(
+        &mut self,
+        placements: &Arc<Vec<PlannedGear>>,
+        ledger: &crate::kernel_preparation::KernelResourceLedger,
+        placement_lease: &ImageMemoryLease,
+    ) -> Result<(), String> {
+        if self.generation_worker.is_some() {
+            return Err("the model adapter already owns a generation worker".into());
+        }
+        let (_, input, output) = funding_shape(placements.iter().filter(|placement| {
+            placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND
+        }))?;
+        let charge = ledger.fund_tick_preparation(prepared_storage_backing(self, input, output)?)?;
+        if !charge.shares_original_counter(placement_lease) {
+            return Err("generation worker and placements require the same original IMAGE".into());
+        }
+        let mut worker = Worker::prepare_shared_with_storage(
+            self, Arc::clone(placements), input, output, Some(charge),
+        )?;
+        worker.placement_lease = Some(placement_lease.clone());
+        self.generation_worker = Some(worker);
+        Ok(())
     }
 
     pub(super) fn prepare_reference_generation_worker(
         &mut self,
         placements: &[PlannedGear],
     ) -> Result<(), String> {
-        self.retire_generation_worker();
+        self.retire_reference_generation_worker()?;
         if placements
             .iter()
             .any(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)

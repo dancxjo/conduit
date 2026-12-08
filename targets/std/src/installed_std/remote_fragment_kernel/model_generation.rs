@@ -20,14 +20,44 @@ impl InstalledRemoteFragment {
         Ok(())
     }
 
+    pub(crate) fn prepare_funded_background_generation(
+        &self,
+        adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
+        _ledger: &crate::kernel_preparation::KernelResourceLedger,
+        _placement_lease: &crate::kernel_preparation::ImageMemoryLease,
+    ) -> Result<(), String> {
+        if !self.has_background_generation() {
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            adapter
+                .and_then(|adapter| adapter.selected_ollama())
+                .ok_or("selected IMAGE generation requires an initialized Ollama adapter")?
+                .prepare_funded_shared_worker(
+                    self.placements.as_ref().ok_or("generation lost its placement table")?,
+                    _ledger,
+                    _placement_lease,
+                )
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = adapter;
+            Err("selected IMAGE generation requires qualified Linux backing".into())
+        }
+    }
+
     pub(crate) fn release_background_generation(
         &mut self,
         adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
     ) -> Result<(), String> {
         if self.has_background_generation() {
             let adapter = adapter.ok_or("background generation lost its selected model adapter")?;
-            self.model_generation.cancel_all(Some(&mut *adapter));
-            adapter.prepare_background_generation(&[])?;
+            adapter.release_shared_background_generation(
+                self.placements.as_ref().ok_or("generation lost its placement table")?,
+                self.model_generation.is_pending(),
+            )?;
+            self.model_generation.cancel_all(None);
         }
         Ok(())
     }

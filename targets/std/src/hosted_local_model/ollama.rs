@@ -91,9 +91,21 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         &mut self,
         placements: &std::sync::Arc<Vec<PlannedGear>>,
     ) -> Result<(), String> {
-        self.retire_generation_worker();
+        self.retire_reference_generation_worker()?;
         self.generation_worker = Some(generation_worker::Worker::prepare_shared(self, placements)?);
         Ok(())
+    }
+
+    fn selected_ollama(&mut self) -> Option<&mut Self> {
+        Some(self)
+    }
+
+    fn release_shared_background_generation(
+        &mut self,
+        placements: &std::sync::Arc<Vec<PlannedGear>>,
+        _pending: bool,
+    ) -> Result<(), String> {
+        self.release_shared_worker(placements)
     }
 
     fn begin_generation(

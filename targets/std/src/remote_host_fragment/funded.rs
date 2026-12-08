@@ -42,13 +42,6 @@ impl StdHost {
         }) {
             return Err("selected IMAGE does not fund the remote Whisper window provider".into());
         }
-        if fragment
-            .placements
-            .iter()
-            .any(|placement| placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
-        {
-            return Err("selected IMAGE does not fund a background generation worker".into());
-        }
         if fragment.connections.iter().any(|cord| {
             cord.admitted_lines.iter().any(|line| {
                 line.contract.security != conduit_core::LineSecurity::AuthenticatedEncrypted
@@ -104,6 +97,11 @@ impl StdHost {
                 fragment,
                 self.speech_recognition.as_ref(),
                 Some(&self.kernel_resources),
+            )?;
+            runtime.prepare_funded_background_generation(
+                self.local_model.as_deref_mut(),
+                &self.kernel_resources,
+                &runtime_lease,
             )?;
             Ok((play.identity, runtime))
         })();

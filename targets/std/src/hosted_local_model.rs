@@ -62,6 +62,22 @@ pub trait HostedLocalModelAdapter: Send {
         self.prepare_background_generation(placements)
     }
 
+    #[doc(hidden)]
+    fn selected_ollama(&mut self) -> Option<&mut OllamaLocalModelAdapter> {
+        None
+    }
+
+    fn release_shared_background_generation(
+        &mut self,
+        _placements: &std::sync::Arc<Vec<PlannedGear>>,
+        pending: bool,
+    ) -> Result<(), String> {
+        if pending {
+            self.cancel_generation();
+        }
+        self.prepare_background_generation(&[])
+    }
+
     /// None leaves the exact kernel Host Call pending; it creates no new request.
     fn begin_generation(
         &mut self,

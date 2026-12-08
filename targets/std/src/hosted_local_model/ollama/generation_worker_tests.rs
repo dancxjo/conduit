@@ -176,24 +176,30 @@ mod unix {
         set(&mut flow, "maximum-input-bytes", 256);
         set(&mut flow, "maximum-output-bytes", 4096);
         set(&mut flow, "maximum-work-units", 128);
-        use super::super::{Worker, prepared_storage_backing};
+        use super::super::prepared_storage_backing;
         use std::sync::atomic::Ordering;
         let host = image_ledger_fixture();
         let ledger = &host.kernel_resources;
         let observer = ledger.image_memory_observer();
         let baseline = observer.load(Ordering::Acquire);
         let backing = prepared_storage_backing(&adapter, 256, 4096).unwrap();
-        let lease = ledger.fund_tick_preparation(backing).unwrap();
         let table = std::sync::Arc::new(vec![flow.clone()]);
-        adapter.generation_worker = Some(
-            Worker::prepare_shared_with_storage(&adapter, table.clone(), 256, 4096, Some(lease))
-                .unwrap(),
-        );
+        let table_charge = 4096;
+        let table_lease = ledger.fund_tick_preparation(table_charge).unwrap();
+        let foreign = image_ledger_fixture();
+        let foreign_lease = foreign.kernel_resources.fund_tick_preparation(table_charge).unwrap();
+        assert!(adapter.prepare_funded_shared_worker(&table, ledger, &foreign_lease).is_err());
+        assert_eq!(observer.load(Ordering::Acquire), baseline + table_charge);
+        adapter.prepare_funded_shared_worker(&table, ledger, &table_lease).unwrap();
+        assert!(adapter.prepare_funded_shared_worker(&table, ledger, &table_lease).is_err());
+        assert!(adapter.release_shared_worker(&std::sync::Arc::new(table.as_ref().clone())).is_err());
+        assert!(adapter.prepare_background_generation(&[]).is_err());
+        drop(table_lease);
         assert!(std::sync::Arc::ptr_eq(
             &table,
             &adapter.generation_worker.as_ref().unwrap().placements
         ));
-        assert_eq!(observer.load(Ordering::Acquire), baseline + backing);
+        assert_eq!(observer.load(Ordering::Acquire), baseline + table_charge + backing);
         let mut output = Vec::with_capacity(4096);
         let context = conduit_ai::encode_generation_context(
             "Reply with only the word stated in the evidence.",
@@ -227,7 +233,7 @@ mod unix {
             std::sync::Arc::strong_count(&adapter.generation_worker.as_ref().unwrap().placements),
             3
         );
-        adapter.prepare_background_generation(&[]).unwrap();
+        adapter.release_shared_worker(&table).unwrap();
         assert!(adapter.generation_worker.is_none());
         assert_eq!(std::sync::Arc::strong_count(&table), 1);
         assert_eq!(observer.load(Ordering::Acquire), baseline);
