@@ -6,7 +6,7 @@
 //! by local execution.
 
 use crate::{
-    InstalledRemoteFragment, StdHost, TimerAdapter, kernel_preparation::KernelResourceReservation,
+    kernel_preparation::KernelResourceReservation, InstalledRemoteFragment, StdHost, TimerAdapter,
 };
 use conduit_body::{BodyHostTimeAdmission, BodyPlan, BodyPlanTimeAdmission};
 use conduit_core::{
@@ -458,10 +458,16 @@ impl StdHost {
         fragment
             .runtime
             .release_background_generation(self.local_model.as_deref_mut())?;
-        #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
         fragment.runtime.retire_ryan_sessions()?;
         fragment.runtime.retire_whisper_window_worker();
         fragment.runtime.stop_playback_sessions()?;
+        fragment.runtime.retire_microphone_pcm()?;
         self.kernel_resources.release_borrowed(reservation)?;
         fragment.reservation.take();
         Ok(())

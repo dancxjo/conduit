@@ -19,16 +19,30 @@ impl PcmCapture {
     pub(in crate::installed_std) fn begin(
         request: HostCallRequest,
         adapter: &mut AlsaMicrophoneAdapter,
+        prepared: Option<crate::hosted_microphone::PreparedStandingPcm>,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, MicrophoneFailure> {
         let clock = u64::from(request.node.0) + 1;
-        let stream =
-            adapter.begin_standing_pcm_stream(clock, MICROPHONE_PCM_BLOCK_FRAMES, cancelled)?;
+        let stream = match prepared {
+            Some(prepared) => adapter.begin_prepared_standing_pcm(clock, prepared, cancelled)?,
+            None if adapter.has_checked_capture_backing() => {
+                return Err(MicrophoneFailure::InsufficientBacking);
+            }
+            None => {
+                adapter.begin_standing_pcm_stream(clock, MICROPHONE_PCM_BLOCK_FRAMES, cancelled)?
+            }
+        };
         Ok(Self {
             stream,
             pending: Some(request),
             staged: None,
         })
+    }
+
+    pub(in crate::installed_std) fn stop_and_reap(&mut self) -> Result<(), String> {
+        self.stream
+            .stop_and_reap()
+            .map_err(|error| error.to_string())
     }
 
     pub(in crate::installed_std) fn resume(

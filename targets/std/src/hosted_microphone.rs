@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod launch;
 mod pcm_stream;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+pub(crate) use pcm_stream::PreparedStandingPcm;
 pub use pcm_stream::{MicrophonePcmStream, MicrophoneStreamStatus};
-use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
 use provider_identity::{digest_file, exact_file};
@@ -73,6 +74,7 @@ pub enum MicrophoneFailure {
     Cancelled = 15,
     InexactFormat = 16,
     CaptureDiscontinuity = 17,
+    InsufficientBacking = 18,
 }
 
 impl core::fmt::Display for MicrophoneFailure {
@@ -134,11 +136,12 @@ pub(crate) struct PendingCapture {
     child: Child,
     pipes: provider_io::CapturePipes,
     maximum_audio_bytes: Option<usize>,
+    backing: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl Drop for PendingCapture {
     fn drop(&mut self) {
-        stop(&mut self.child);
+        launch::stop_with_backing(&mut self.child, self.backing.take());
     }
 }
 
@@ -231,13 +234,19 @@ impl AlsaMicrophoneAdapter {
         cancelled: impl FnMut() -> bool,
     ) -> Result<PendingCapture, MicrophoneFailure> {
         let duration = self.limits.capture_milliseconds;
-        self.begin_capture_with_buffer(Some(duration), raw_bytes_for_duration(duration), cancelled)
+        self.begin_capture_with_buffer(
+            Some(duration),
+            raw_bytes_for_duration(duration),
+            None,
+            cancelled,
+        )
     }
 
     fn begin_capture_with_buffer(
         &mut self,
         duration: Option<u32>,
         audio_capacity: usize,
+        backing: Option<crate::kernel_preparation::ImageMemoryLease>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<PendingCapture, MicrophoneFailure> {
         self.last_receipt = None;
@@ -257,7 +266,7 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        let mut child = self.spawn(duration)?;
+        let mut child = self.spawn(duration, backing.is_some())?;
         let maximum_audio_bytes = duration.map(raw_bytes_for_duration);
         let pipes = match provider_io::CapturePipes::attach(
             &mut child,
@@ -268,7 +277,7 @@ impl AlsaMicrophoneAdapter {
         ) {
             Ok(pipes) => pipes,
             Err(error) => {
-                stop(&mut child);
+                launch::stop_with_backing(&mut child, backing);
                 return Err(error);
             }
         };
@@ -276,6 +285,7 @@ impl AlsaMicrophoneAdapter {
             child,
             pipes,
             maximum_audio_bytes,
+            backing,
         })
     }
 
@@ -381,38 +391,6 @@ impl AlsaMicrophoneAdapter {
 
     pub fn take_receipt(&mut self) -> Option<MicrophoneCaptureReceipt> {
         self.last_receipt.take()
-    }
-
-    fn spawn(&self, duration: Option<u32>) -> Result<Child, MicrophoneFailure> {
-        let device = format!(
-            "{}:CARD={},DEV={}",
-            self.format.device_prefix(),
-            self.selection.card_id,
-            self.selection.device
-        );
-        let mut command = capture_command(&self.discovery.executable);
-        command.args([
-            "--device",
-            &device,
-            "--format",
-            "S16_LE",
-            "--rate",
-            "16000",
-            "--channels",
-            "1",
-            "--fatal-errors",
-            "--file-type",
-            "raw",
-        ]);
-        if let Some(duration) = duration {
-            command.args(["--samples", &capture_frames(duration).to_string()]);
-        }
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| MicrophoneFailure::SpawnFailed)
     }
 }
 

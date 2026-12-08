@@ -78,11 +78,13 @@ impl StdHost {
         }) {
             return Err("selected IMAGE does not fund the remote audio playback session".into());
         }
-        if fragment.placements.iter().any(|placement| {
+        let mut microphones = fragment.placements.iter().filter(|placement| {
             placement.implementation_id.as_str()
                 == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
-        }) {
-            return Err("selected IMAGE does not fund a standing microphone provider".into());
+        });
+        let microphone = microphones.next();
+        if microphones.next().is_some() {
+            return Err("selected IMAGE requires one standing PCM placement per microphone".into());
         }
         if fragment.placements.iter().any(|placement| {
             placement.implementation_id.as_str()
@@ -144,6 +146,32 @@ impl StdHost {
                 play.identity().play_sequence,
                 retention,
             )?;
+            if let Some(placement) = microphone {
+                let adapter = self
+                    .microphone
+                    .as_ref()
+                    .ok_or("selected IMAGE has no microphone provider")?;
+                if adapter.implementation_id()
+                    != conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+                    || placement
+                        .resources
+                        .as_slice()
+                        .first()
+                        .map(|resource| &resource.pool_id)
+                        != Some(&adapter.resource_pool_id())
+                {
+                    return Err(
+                        "standing PCM placement differs from the selected microphone".into(),
+                    );
+                }
+                let prepared = adapter
+                    .reserve_standing_pcm(
+                        conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES,
+                        &self.kernel_resources,
+                    )
+                    .map_err(|error| error.to_string())?;
+                runtime.retain_prepared_microphone(prepared);
+            }
             runtime.prepare_pcm_conversion(fragment);
             runtime.prepare_whisper_window_worker(
                 fragment,

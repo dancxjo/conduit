@@ -4,18 +4,18 @@
 //! bytes and reports acceptance/delivery through these bounded methods.
 
 use super::{
-    InstalledScheduler, MAX_CORDS, MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
-    kernel_preparation::KernelTables, preparation, supports,
+    kernel_preparation::KernelTables, preparation, supports, InstalledScheduler, MAX_CORDS,
+    MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
 };
 use crate::remote_cord_sessions::RemoteCordSessions;
-use conduit_core::{HostAdvertisement, PlanFragment, bind_active_play, kind_id};
+use conduit_core::{bind_active_play, kind_id, HostAdvertisement, PlanFragment};
 use conduit_kernel::scheduler::{HostCallRequest, RemoteIngressOutcome};
 use conduit_kernel::{
     BoundedValueRef, CordId, HostCallDisposition, HostCallOutcome, HostedSignLog, HostedValueStore,
     RemoteEndpointId,
 };
 use conduit_plan_lowering::lowering::{
-    LoweredPlanFragment, RemoteCordDirection, lower_plan_fragment,
+    lower_plan_fragment, LoweredPlanFragment, RemoteCordDirection,
 };
 
 mod body_time_step;
@@ -80,8 +80,8 @@ mod microphone;
 mod microphone_pcm;
 mod model_generation;
 mod output_storage;
-mod reply_projection;
 mod placement_backing;
+mod reply_projection;
 mod runtime_storage;
 mod scheduler_storage;
 mod timer;
@@ -104,6 +104,7 @@ pub struct InstalledRemoteFragment {
     model_generation: super::local_model_pending::PendingGeneration,
     playback: playback::Sessions,
     microphone_pcm_capture: Option<super::microphone_host::pcm::PcmCapture>,
+    prepared_microphone_pcm: Option<crate::hosted_microphone::PreparedStandingPcm>,
     pcm_conversion: Option<pcm_conversion::PreparedConversion>,
     #[cfg(all(
         feature = "native-model-backing",
@@ -276,7 +277,9 @@ impl InstalledRemoteFragment {
         let (worker_text_basis, provider_play_id) = if worker_text {
             let provider = uses_provider_identity.then(|| play.active_play_id.clone());
             (
-                Some(crate::worker_text_result::WorkerTextBasis::new(fragment, play)),
+                Some(crate::worker_text_result::WorkerTextBasis::new(
+                    fragment, play,
+                )),
                 provider,
             )
         } else {
@@ -299,6 +302,7 @@ impl InstalledRemoteFragment {
             model_generation: Default::default(),
             playback: Vec::new(),
             microphone_pcm_capture: None,
+            prepared_microphone_pcm: None,
             pcm_conversion: None,
             #[cfg(all(
                 feature = "native-model-backing",

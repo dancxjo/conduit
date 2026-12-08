@@ -12,6 +12,11 @@ pub enum MicrophoneStreamStatus {
     Complete,
 }
 
+pub(crate) struct PreparedStandingPcm {
+    block_frames: u16,
+    lease: crate::kernel_preparation::ImageMemoryLease,
+}
+
 pub struct MicrophonePcmStream {
     capture: Option<PendingCapture>,
     failure: Option<MicrophoneFailure>,
@@ -50,7 +55,7 @@ impl AlsaMicrophoneAdapter {
         if !(1..=MAXIMUM_CAPTURE_MILLISECONDS).contains(&duration) {
             return Err(MicrophoneFailure::InvalidLimits);
         }
-        self.open_pcm_stream(clock, block_frames, Some(duration), cancelled)
+        self.open_pcm_stream(clock, block_frames, Some(duration), None, cancelled)
     }
 
     /// Open PCM until cancellation, provider loss, or the progress deadline.
@@ -62,7 +67,64 @@ impl AlsaMicrophoneAdapter {
         block_frames: u16,
         cancelled: impl FnMut() -> bool,
     ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
-        self.open_pcm_stream(clock, block_frames, None, cancelled)
+        self.open_pcm_stream(clock, block_frames, None, None, cancelled)
+    }
+
+    pub(crate) fn has_checked_capture_backing(&self) -> bool {
+        self.image_backing.is_some()
+    }
+
+    pub(crate) fn reserve_standing_pcm(
+        &self,
+        block_frames: u16,
+        ledger: &crate::kernel_preparation::KernelResourceLedger,
+    ) -> Result<PreparedStandingPcm, MicrophoneFailure> {
+        use crate::kernel_preparation::ImageMemoryLease;
+        if !(1..=MAXIMUM_PCM_FRAMES_PER_BLOCK).contains(&block_frames) {
+            return Err(MicrophoneFailure::InvalidLimits);
+        }
+        let owner = self
+            .image_backing
+            .as_ref()
+            .ok_or(MicrophoneFailure::InsufficientBacking)?;
+        ledger
+            .require_input_memory_owner(owner)
+            .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
+        let bytes = launch::CAPTURE_ADDRESS_SPACE
+            + capture_capacity(block_frames)
+            + MAXIMUM_DIAGNOSTIC_BYTES
+            + launch::CAPTURE_LAUNCH_BACKING
+            + ImageMemoryLease::owned_backing_bytes();
+        let lease = ledger
+            .fund_tick_preparation(bytes)
+            .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
+        Ok(PreparedStandingPcm {
+            block_frames,
+            lease,
+        })
+    }
+
+    pub(crate) fn begin_prepared_standing_pcm(
+        &mut self,
+        clock: u64,
+        prepared: PreparedStandingPcm,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
+        #[cfg(target_os = "linux")]
+        if !self
+            .image_backing
+            .as_ref()
+            .is_some_and(|owner| owner.shares_original_counter(&prepared.lease))
+        {
+            return Err(MicrophoneFailure::InsufficientBacking);
+        }
+        self.open_pcm_stream(
+            clock,
+            prepared.block_frames,
+            None,
+            Some(prepared.lease),
+            cancelled,
+        )
     }
 
     fn open_pcm_stream(
@@ -70,16 +132,18 @@ impl AlsaMicrophoneAdapter {
         clock: u64,
         block_frames: u16,
         duration: Option<u32>,
+        backing: Option<crate::kernel_preparation::ImageMemoryLease>,
         cancelled: impl FnMut() -> bool,
     ) -> Result<MicrophonePcmStream, MicrophoneFailure> {
         if clock == 0 || !(1..=MAXIMUM_PCM_FRAMES_PER_BLOCK).contains(&block_frames) {
             return Err(MicrophoneFailure::InvalidLimits);
         }
-        let block_bytes = usize::from(block_frames) * usize::from(BYTES_PER_SAMPLE);
-        // Read only when less than one block is buffered. One read can then
-        // add at most PIPE_READ_BYTES before we stop for downstream admission.
-        let capacity = block_bytes + provider_io::PIPE_READ_BYTES;
-        let capture = self.begin_capture_with_buffer(duration, capacity, cancelled)?;
+        let capture = self.begin_capture_with_buffer(
+            duration,
+            capture_capacity(block_frames),
+            backing,
+            cancelled,
+        )?;
         Ok(MicrophonePcmStream {
             capture: Some(capture),
             failure: None,
@@ -93,7 +157,25 @@ impl AlsaMicrophoneAdapter {
     }
 }
 
+fn capture_capacity(block_frames: u16) -> usize {
+    // Stop reading at one staged block, with at most one extra pipe read.
+    usize::from(block_frames) * usize::from(BYTES_PER_SAMPLE) + provider_io::PIPE_READ_BYTES
+}
+
 impl MicrophonePcmStream {
+    pub(crate) fn stop_and_reap(&mut self) -> Result<(), MicrophoneFailure> {
+        if let Some(capture) = self.capture.as_mut() {
+            let _ = capture.child.kill();
+            capture
+                .child
+                .wait()
+                .map_err(|_| MicrophoneFailure::ProviderLost)?;
+        }
+        self.capture.take();
+        self.staged = None;
+        Ok(())
+    }
+
     pub(crate) fn mark_initial_gap(&mut self) {
         self.starts_after_gap = true;
     }
@@ -216,7 +298,7 @@ impl MicrophonePcmStream {
 
     fn retire(&mut self, error: MicrophoneFailure) {
         self.staged = None;
-        self.capture.take();
+        let _ = self.stop_and_reap();
         self.failure = Some(error);
     }
 }

@@ -10,6 +10,22 @@ use conduit_std_offers::{
 use microphone_host::pcm::PcmCapture;
 
 impl InstalledRemoteFragment {
+    pub(crate) fn retire_microphone_pcm(&mut self) -> Result<(), String> {
+        if let Some(capture) = &mut self.microphone_pcm_capture {
+            capture.stop_and_reap()?;
+        }
+        self.microphone_pcm_capture.take();
+        self.prepared_microphone_pcm.take();
+        Ok(())
+    }
+
+    pub(crate) fn retain_prepared_microphone(
+        &mut self,
+        prepared: crate::hosted_microphone::PreparedStandingPcm,
+    ) {
+        self.prepared_microphone_pcm = Some(prepared);
+    }
+
     pub(crate) fn begin_microphone_pcm(
         &mut self,
         request: HostCallRequest,
@@ -55,7 +71,12 @@ impl InstalledRemoteFragment {
                 "remote microphone PCM requires the exact converted capture adapter".into(),
             );
         }
-        match PcmCapture::begin(request, adapter, cancelled) {
+        match PcmCapture::begin(
+            request,
+            adapter,
+            self.prepared_microphone_pcm.take(),
+            cancelled,
+        ) {
             Ok(stream) => self.microphone_pcm_capture = Some(stream),
             Err(error) => {
                 self.complete_host_call(request, microphone_host::failure_outcome(error))?
@@ -72,7 +93,7 @@ impl InstalledRemoteFragment {
             return Ok(false);
         };
         if outcome.output.is_none() {
-            self.microphone_pcm_capture.take();
+            self.retire_microphone_pcm()?;
         }
         self.complete_host_call(request, outcome)?;
         Ok(true)
@@ -105,7 +126,7 @@ impl InstalledRemoteFragment {
                 "standing microphone cancellation differs from its original request".into(),
             );
         }
-        self.microphone_pcm_capture.take();
+        self.retire_microphone_pcm()?;
         self.scheduler
             .complete_host_call(
                 cancellation.node,
