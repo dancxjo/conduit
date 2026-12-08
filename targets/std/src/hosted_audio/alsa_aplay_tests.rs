@@ -27,6 +27,27 @@ fn checked_session_prepares_alsa_launch_without_opening_pcm() {
     assert!(session.prepared_start.as_ref().unwrap().command.is_some());
 }
 
+#[cfg(all(unix, conduit_prepared_process_layout))]
+#[test]
+fn checked_stop_reaps_a_live_child_and_is_idempotent() {
+    use std::os::unix::process::CommandExt;
+    let picked = selection().with_executable_sha256("ab".repeat(32)).unwrap();
+    let mut session = AlsaAplaySession::resolved_checked(picked).unwrap();
+    let child = Command::new("/bin/sleep")
+        .arg("10")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    session.child = Some(child);
+    session.lifecycle = PlaybackLifecycle::Failed;
+    session.stop().unwrap();
+    session.stop().unwrap();
+    assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
+    assert!(session.child.is_none());
+    assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+}
+
 fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
     PcmFrameHeader::new(
         PcmSampleRepresentation::Signed16LittleEndian,

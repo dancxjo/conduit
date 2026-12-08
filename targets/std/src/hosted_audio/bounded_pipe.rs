@@ -33,6 +33,7 @@ pub(super) fn write_frame(
 }
 
 pub(super) const DRAIN_LIMIT: Duration = Duration::from_millis(2500);
+pub(super) const CLOSE_LIMIT: Duration = Duration::from_millis(250);
 
 pub(super) fn drain_child(
     child: &mut std::process::Child,
@@ -52,6 +53,23 @@ pub(super) fn drain_child(
         }
         std::thread::sleep(WAIT_SLICE.min(remaining));
     }
+}
+
+pub(super) fn stop_child(child: &mut std::process::Child) -> Result<(), PlaybackFailure> {
+    if child
+        .try_wait()
+        .map_err(|_| PlaybackFailure::CloseFailed)?
+        .is_some()
+    {
+        return Ok(());
+    }
+    crate::hosted_process::terminate(child);
+    drain_child(child, CLOSE_LIMIT)
+        .map(|_| ())
+        .map_err(|failure| match failure {
+            PlaybackFailure::DrainTimedOut => PlaybackFailure::CloseTimedOut,
+            _ => PlaybackFailure::CloseFailed,
+        })
 }
 
 #[cfg(all(test, unix))]

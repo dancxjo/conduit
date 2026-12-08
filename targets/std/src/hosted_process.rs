@@ -337,7 +337,7 @@ impl Drop for ChildGuard {
         }
     }
 }
-fn terminate(child: &mut Child) {
+pub(crate) fn terminate(child: &mut Child) {
     #[cfg(unix)]
     unsafe {
         // The child is spawned as leader of its own group. Also kill that group

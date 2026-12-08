@@ -366,6 +366,11 @@ fn failure_outcome(error: crate::hosted_audio::PlaybackFailure) -> conduit_kerne
             conduit_kernel::FailureCode::HostCallFailed,
             78,
         ),
+        PlaybackFailure::CloseTimedOut => (
+            conduit_kernel::HostCallDisposition::Failed,
+            conduit_kernel::FailureCode::HostCallFailed,
+            83,
+        ),
         PlaybackFailure::InvalidLifecycle => (
             conduit_kernel::HostCallDisposition::Failed,
             conduit_kernel::FailureCode::InvalidLifecycle,

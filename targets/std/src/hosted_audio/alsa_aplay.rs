@@ -42,6 +42,7 @@ pub enum PlaybackFailure {
     DrainFailed,
     DrainTimedOut,
     CloseFailed,
+    CloseTimedOut,
     InvalidLifecycle,
 }
 
@@ -271,16 +272,24 @@ impl AlsaAplaySession {
 
     pub fn stop(&mut self) -> Result<(), PlaybackFailure> {
         self.stdin.take();
-        if let Some(mut child) = self.child.take() {
-            if child
-                .try_wait()
-                .map_err(|_| PlaybackFailure::CloseFailed)?
-                .is_none()
-            {
-                child.kill().map_err(|_| PlaybackFailure::CloseFailed)?;
-                child.wait().map_err(|_| PlaybackFailure::CloseFailed)?;
+        if let Some(child) = self.child.as_mut() {
+            if self.prepared_start.is_some() {
+                if let Err(failure) = super::bounded_pipe::stop_child(child) {
+                    self.lifecycle = PlaybackLifecycle::Failed;
+                    return Err(failure);
+                }
+            } else {
+                if child
+                    .try_wait()
+                    .map_err(|_| PlaybackFailure::CloseFailed)?
+                    .is_none()
+                {
+                    child.kill().map_err(|_| PlaybackFailure::CloseFailed)?;
+                    child.wait().map_err(|_| PlaybackFailure::CloseFailed)?;
+                }
             }
         }
+        self.child.take();
         self.stderr.take();
         self.lifecycle = PlaybackLifecycle::StoppedClosed;
         Ok(())
@@ -410,7 +419,14 @@ impl AlsaAplaySession {
 
 impl Drop for AlsaAplaySession {
     fn drop(&mut self) {
-        let _ = self.stop();
+        if self.stop().is_err() {
+            // Last owner fallback. Explicit stop retains custody so a retained
+            // fragment can retry cleanup before releasing its speaker pool.
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
     }
 }
 
