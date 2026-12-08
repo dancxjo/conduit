@@ -157,7 +157,7 @@ impl NativeDesktop {
         if !self.available {
             return Err("native owner refused stale Face; no input or replay".into());
         }
-        self.reported_failure = false;
+        self.reported_failure = None;
         eprintln!("native desktop current Show acknowledged");
         Ok(())
     }
