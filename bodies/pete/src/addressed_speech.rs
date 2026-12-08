@@ -7,7 +7,9 @@ use crate::{
 use conduit_human::ExperienceTemporalPolicy;
 use conduit_text::AddressSet;
 use conduit_time::NativeTemporalInstant;
-use conduit_tongues::{project_committed_turn_text, CommittedUserMessage};
+use conduit_tongues::{
+    commit_recognized_clip, project_committed_turn_text, ClipCommitRefusal, CommittedUserMessage,
+};
 use sha2::{Digest, Sha256};
 mod capture_clock;
 pub use capture_clock::{CaptureClockAnchor, CaptureClockRefusal};
@@ -37,6 +39,43 @@ impl PeteAddressedSpeech {
         )
         .map_err(|_| PeteCognitionRefusal::InvalidObservation)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeteRecognizedClipRefusal {
+    Recognition(ClipCommitRefusal),
+    CaptureClock(CaptureClockRefusal),
+    Cognition(PeteCognitionRefusal),
+}
+
+/// Build a frame only for explicitly addressed speech tied to the supplied
+/// clip and capture clock. The frame has no Create telemetry.
+pub fn pete_frame_from_recognized_clip(
+    encoded_clip: &[u8],
+    encoded_result: &[u8],
+    anchor: &CaptureClockAnchor,
+    revision: u64,
+    temporal_policy: ExperienceTemporalPolicy,
+    retain: bool,
+) -> Result<Option<PeteCognitionFrame>, PeteRecognizedClipRefusal> {
+    let Some(turn) = commit_recognized_clip(encoded_clip, encoded_result)
+        .map_err(PeteRecognizedClipRefusal::Recognition)?
+    else {
+        return Ok(None);
+    };
+    let observed_at = anchor
+        .observation_start(
+            turn.sample_clock,
+            turn.sample_rate_hz,
+            turn.first_frame,
+            turn.frame_count,
+        )
+        .map_err(PeteRecognizedClipRefusal::CaptureClock)?;
+    pete_addressed_speech_utterance(&turn.message, observed_at, retain)
+        .map_err(PeteRecognizedClipRefusal::Cognition)?
+        .map(|speech| speech.into_cognition_frame(revision, temporal_policy))
+        .transpose()
+        .map_err(PeteRecognizedClipRefusal::Cognition)
 }
 
 /// Use timing supplied by the selected recognition path. A committed message
@@ -109,6 +148,74 @@ mod tests {
         assert!(matches!(
             pete_addressed_speech_utterance(&message, observed_at, true),
             Err(PeteCognitionRefusal::InvalidObservation)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod timed_clip_tests {
+    use super::*;
+    use conduit_audio::{
+        encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use conduit_time::NativeTemporalScale;
+
+    #[test]
+    fn committed_pete_clip_uses_capture_time_and_refuses_foreign_capture_clock() {
+        let audio = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            16_000,
+            PcmChannelLayout::Mono,
+            160,
+            7,
+            320,
+            false,
+        )
+        .unwrap()
+        .encode_frame(&[0; 320])
+        .unwrap();
+        let clip = encode_pcm_clip(&[&audio]).unwrap();
+        let recognition = |text: &str| {
+            let result = conduit_tongues::recognized_result(
+                Sha256::digest(&clip).into(),
+                clip.len() as u32,
+                "fixture/provider@1".into(),
+                text.into(),
+            )
+            .unwrap();
+            conduit_tongues::encode_speech_recognition_result(&result).unwrap()
+        };
+        let scene = NativeTemporalInstant::new(
+            "clock/motherbrain-fixture".into(),
+            1,
+            NativeTemporalScale::Milliseconds,
+            10_000,
+            2,
+        )
+        .unwrap();
+        let anchor = CaptureClockAnchor::new(7, 16_000, 0, 1_000, scene.clone(), 3).unwrap();
+        let foreign = CaptureClockAnchor::new(8, 16_000, 0, 1_000, scene, 3).unwrap();
+        let frame = |result: &[u8], anchor: &CaptureClockAnchor| {
+            pete_frame_from_recognized_clip(
+                &clip,
+                result,
+                anchor,
+                1,
+                ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+                false,
+            )
+        };
+        let result = recognition("Pete, hello");
+        let admitted = frame(&result, &anchor).unwrap().unwrap();
+        let utterance = admitted.utterance();
+        assert_eq!(utterance.content(), "hello");
+        assert_eq!(utterance.observed_at().clock_basis(), "clock/motherbrain-fixture");
+        assert_eq!(*utterance.observed_at().ticks(), 10_020);
+        assert_eq!(*utterance.observed_at().uncertainty_ticks(), 5);
+        assert!(frame(&recognition("Hello everybody"), &anchor).unwrap().is_none());
+        assert!(matches!(
+            frame(&result, &foreign),
+            Err(PeteRecognizedClipRefusal::CaptureClock(CaptureClockRefusal::DifferentClock))
         ));
     }
 }

@@ -27,6 +27,9 @@ use crate::{
 };
 use speaking::{SegmentId, TextRole};
 
+mod clip_commit;
+pub use clip_commit::*;
+
 pub const SPEECH_WINDOW_TO_CLIP_KIND: &str = "speech/window-to-clip";
 pub const SPEECH_WINDOW_TO_CLIP_REVISION: &str = "conduit.speech/window-to-clip@1";
 pub const SPEECH_RESULT_TO_EVENT_STREAM_KIND: &str = "speech/result-to-event-stream";
@@ -285,7 +288,11 @@ fn recognition_result_event(
 ) -> Result<RecognitionEvent, RecognitionAdapterRefusal> {
     let result = decode_speech_recognition_result(encoded_result)
         .map_err(|_| RecognitionAdapterRefusal::InvalidResult)?;
-    Ok(match result {
+    Ok(event_from_recognition_result(result))
+}
+
+fn event_from_recognition_result(result: crate::SpeechRecognitionResult) -> RecognitionEvent {
+    match result {
         crate::SpeechRecognitionResult::Recognized(result) => {
             let text = result.text().get().clone();
             let mut identity = Sha256::new();
@@ -303,7 +310,7 @@ fn recognition_result_event(
             }
         }
         crate::SpeechRecognitionResult::NoSpeech(_) => RecognitionEvent::Completed,
-    })
+    }
 }
 
 fn port(
