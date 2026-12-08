@@ -299,9 +299,17 @@ fn plan_with_mode(
     )?;
     if let Some(speaker) = speaker {
         let host_id = &advertisement.host_id;
-        let realization = speaker
-            .continuous_realization_advertisement(host_id.clone())
-            .ok_or("selected speaker does not offer continuous playback")?;
+        let reply_playback = authoring
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| gear.kind_id.as_str() == "audio/play-pcm-replies");
+        let realization = if reply_playback {
+            speaker.reply_realization_advertisement(host_id.clone())
+        } else {
+            speaker.continuous_realization_advertisement(host_id.clone())
+        }
+        .ok_or("selected speaker does not offer continuous playback")?;
         let observation = speaker.resource_observation(
             host_id.clone(),
             conduit_core::SignId::from("sign/pete-test-speaker-ready"),

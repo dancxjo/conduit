@@ -129,9 +129,13 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: 
         split_speech_fixture::verify(&plot, &mut host, voice);
         return;
     }
-    let playback = host
-        .continuous_playback_authority_grant("grant/pete-fixture/speaker")
-        .unwrap();
+    let reply_playback = recognize || execute;
+    let playback = if reply_playback {
+        host.reply_playback_authority_grant("grant/pete-fixture/speaker")
+    } else {
+        host.continuous_playback_authority_grant("grant/pete-fixture/speaker")
+    }
+    .unwrap();
     assert!(plan_with_mode(advertisement, &plot, true, !execute, &[], Some(&speaker)).is_err());
     let plan = plan_with_mode(
         advertisement,
@@ -148,7 +152,11 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: 
         } else {
             conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
         },
-        conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
+        if reply_playback {
+            conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+        } else {
+            conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+        },
     ] {
         let gear = plan
             .placements

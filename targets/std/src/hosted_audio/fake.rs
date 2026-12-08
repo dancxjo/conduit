@@ -25,6 +25,7 @@ pub(crate) struct FakePlaybackSession {
     metrics: PlaybackMetrics,
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
+    next_reply: u64,
 }
 
 impl FakePlaybackSession {
@@ -48,6 +49,7 @@ impl FakePlaybackSession {
             },
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
+            next_reply: 0,
         }
     }
 
@@ -105,6 +107,40 @@ impl FakePlaybackSession {
             PlaybackLifecycle::Active
         };
         Ok(())
+    }
+
+    pub(crate) fn play_reply_event(&mut self, input: &[u8]) -> Result<(), PlaybackFailure> {
+        use conduit_audio::PcmReplyEvent;
+        match PcmReplyEvent::decode(input).map_err(|_| PlaybackFailure::InvalidPcm)? {
+            PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
+                self.write_frame(encoded)
+            }
+            PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
+                let next = reply
+                    .checked_add(1)
+                    .ok_or(PlaybackFailure::InvalidLifecycle)?;
+                if matches!(
+                    self.lifecycle,
+                    PlaybackLifecycle::FirstFrameCommitted | PlaybackLifecycle::Active
+                ) {
+                    self.drain()?;
+                }
+                self.next_reply = next;
+                Ok(())
+            }
+            _ => Err(PlaybackFailure::DiscontinuousInput),
+        }
+    }
+
+    pub(crate) fn finish_reply_playback(&mut self) -> Result<(), PlaybackFailure> {
+        if matches!(
+            self.lifecycle,
+            PlaybackLifecycle::ResolvedAvailable | PlaybackLifecycle::StoppedClosed
+        ) {
+            self.stop()
+        } else {
+            Err(PlaybackFailure::InvalidLifecycle)
+        }
     }
 
     pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {

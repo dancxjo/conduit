@@ -75,7 +75,7 @@ fn one_play_checked_plot_connects_whisper_turn_to_ryan() {
     for kind in [
         "speech/commit-reply-events",
         "speech/synthesize-reply-events",
-        "audio/continuous-play",
+        "audio/play-pcm-replies",
     ] {
         assert!(
             plot.gears.iter().any(|gear| gear.kind_id.as_str() == kind),

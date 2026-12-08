@@ -291,7 +291,11 @@ pub(super) fn prepare_session(
     let selected = selected.ok_or_else(|| {
         "planned audio/play has no exact selected hosted playback resource".to_string()
     })?;
-    let realization = if continuous(placement) {
+    let realization = if reply(placement) {
+        selected
+            .reply_realization_advertisement(placement.host_id.clone())
+            .ok_or("reply playback requires the direct selected speaker route")?
+    } else if continuous(placement) {
         selected
             .continuous_realization_advertisement(placement.host_id.clone())
             .ok_or("continuous playback requires the direct selected speaker route")?
@@ -319,6 +323,12 @@ pub(super) fn execute(
                 session.finish_reply_playback()
             }
             crate::hosted_audio::PlaybackSession::Alsa(session) => session.play_reply_event(input),
+            #[cfg(any(test, feature = "playback-fixture"))]
+            crate::hosted_audio::PlaybackSession::Fake(session) if input == DRAIN_MARKER => {
+                session.finish_reply_playback()
+            }
+            #[cfg(any(test, feature = "playback-fixture"))]
+            crate::hosted_audio::PlaybackSession::Fake(session) => session.play_reply_event(input),
             _ => Err(crate::hosted_audio::PlaybackFailure::InvalidLifecycle),
         }
     } else if input == DRAIN_MARKER {

@@ -53,7 +53,7 @@ pub(super) fn verify(
     let owner = robot.advertisement();
     assert_ne!(owner.host_id, member.host_id);
     let playback = robot
-        .continuous_playback_authority_grant("grant/pete-fixture/robot-speaker")
+        .reply_playback_authority_grant("grant/pete-fixture/robot-speaker")
         .unwrap();
     let advertisements = [member.clone(), owner.clone()];
     let mut placement = default_expanded_placements(&plot.expanded, &advertisements).unwrap();
@@ -67,11 +67,11 @@ pub(super) fn verify(
             .clone()
     };
     let ryan = gear("speech/synthesize-reply-events");
-    let convert = gear("audio/convert-pcm-flow");
+    let convert = gear("audio/convert-pcm-replies");
     assert_eq!(placement.by_gear[&ryan].host_id, member.host_id);
     assert_eq!(placement.by_gear[&convert].host_id, owner.host_id);
     assert_eq!(
-        placement.by_gear[&gear("audio/continuous-play")].host_id,
+        placement.by_gear[&gear("audio/play-pcm-replies")].host_id,
         owner.host_id
     );
     let endpoint = gear(conduit_tongues::SPEECH_ENDPOINT_KIND);
@@ -165,7 +165,7 @@ pub(super) fn verify(
     }
     let plan = plan(&grants).unwrap();
     let realization = selected
-        .continuous_realization_advertisement(owner.host_id.clone())
+        .reply_realization_advertisement(owner.host_id.clone())
         .unwrap();
     let observation = selected.resource_observation(
         owner.host_id.clone(),

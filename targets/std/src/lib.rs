@@ -1351,12 +1351,10 @@ impl StdHost {
             None,
             false,
         );
-        advertisement
-            .capabilities
-            .extend([
-                conduit_std_offers::audio_convert_pcm_profile_offer(),
-                conduit_std_offers::audio_convert_pcm_flow_offer(),
-            ]);
+        advertisement.capabilities.extend([
+            conduit_std_offers::audio_convert_pcm_profile_offer(),
+            conduit_std_offers::audio_convert_pcm_flow_offer(),
+        ]);
         advertisement.capabilities.sort_by(|left, right| {
             left.capability_id
                 .as_str()
@@ -1665,6 +1663,16 @@ impl StdHost {
         self.playback_authority_grant_for(
             grant_id,
             conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
+        )
+    }
+
+    pub fn reply_playback_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.playback_authority_grant_for(
+            grant_id,
+            conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION,
         )
     }
 
