@@ -70,3 +70,26 @@ pub(super) fn covered_subjects(face: &Face, cover_property: Option<usize>) -> [O
         });
     [cover_subject, cover_parent, cover_group]
 }
+
+/// Contribution provenance stays in Details when its photograph is on the cover.
+pub(super) fn covered_by_picture(
+    face: &Face,
+    subject: &conduit_face::FaceSubject,
+    covered: &[Option<&str>; 3],
+) -> bool {
+    let describes_cover = subject.role == FaceRole::Plot
+        && !face
+            .text
+            .iter()
+            .any(|text| text.subject == subject.identity)
+        && face.relationships.iter().any(|relation| {
+            relation.source == subject.identity
+                && relation.kind == conduit_face::FaceRelationshipKind::Describes
+                && covered[0] == Some(relation.target.as_str())
+        });
+    (covered.contains(&Some(subject.identity.as_str())) || describes_cover)
+        && !face
+            .actions
+            .iter()
+            .any(|action| action.target == subject.identity)
+}

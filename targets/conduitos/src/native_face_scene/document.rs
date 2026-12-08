@@ -171,12 +171,7 @@ pub(super) fn prepare_reader(
             .iter()
             .find(|subject| subject.identity.as_str() == provenance.identity())
             .ok_or(FaceSceneError::InvalidFace)?;
-        if covered_subjects.contains(&Some(subject.identity.as_str()))
-            && !face
-                .actions
-                .iter()
-                .any(|action| action.target == subject.identity)
-        {
+        if primary::covered_by_picture(face, subject, &covered_subjects) {
             continue;
         }
         if face.disclosures.iter().any(|disclosure| {
