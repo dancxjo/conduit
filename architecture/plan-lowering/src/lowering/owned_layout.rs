@@ -1,7 +1,7 @@
 //! Borrowed requested-allocation accounting for the common local materializer.
 //! This is storage shape, not Plan verification or allocator confinement.
 use super::*;
-use conduit_core::PlannedConnection;
+use conduit_core::{ArchitectureBaseKind, ComputeServiceGuarantee, PlannedConnection};
 use core::mem::size_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,9 +63,13 @@ fn owned_layout(
         || !fragment.execution_regions.is_empty()
         || fragment.placements.iter().any(|p| {
             !p.terminal_transductions.is_empty()
-                || p.resources
-                    .iter()
-                    .any(|r| r.protected.is_some() || r.compute.is_some())
+                || p.resources.iter().any(|binding| {
+                    binding.protected.is_some()
+                        || binding.compute.as_ref().is_some_and(|compute| {
+                            compute.architecture_base_kind != ArchitectureBaseKind::HostedOs
+                                || compute.service_guarantee != ComputeServiceGuarantee::Shared
+                        })
+                })
         })
         || fragment.connections.iter().any(|c| {
             c.resource.as_ref().is_some_and(|resource| {
@@ -179,6 +183,17 @@ fn owned_layout(
         for resource in &p.resources {
             bytes.add(resource.pool_id.as_str().len())?;
             bytes.add(resource.class_id.as_str().len())?;
+            // The selected hosted lane description is cloned once into the
+            // identity map. It creates no execution-lane authority here.
+            if let Some(compute) = &resource.compute {
+                bytes.add(compute.architecture_base_id.as_str().len())?;
+                if let Some(topology) = &compute.topology_group_id {
+                    bytes.add(topology.as_str().len())?;
+                }
+                if let Some(class) = &compute.performance_class {
+                    bytes.add(class.as_str().len())?;
+                }
+            }
             // The content residence is cloned once into the identity map;
             // the lowered kernel resource binding itself is entirely inline.
             if let Some(content) = &resource.content {

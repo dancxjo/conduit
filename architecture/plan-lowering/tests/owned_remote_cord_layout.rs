@@ -120,3 +120,59 @@ fn exact_body_witness_lowers_remote_fragments_with_prepaid_bounds() {
         assert_eq!(lowered, lower_plan_fragment(fragment).unwrap());
     }
 }
+
+#[test]
+fn exact_hosted_shared_compute_metadata_fits_the_remote_layout() {
+    let plan = sealed(1);
+    let identity = PlotIdentity {
+        source_document_id: plan.source_document_id,
+        checked_plot_id: plan.checked_plot_id,
+        expanded_plot_id: plan.expanded_plot_id,
+    };
+    let mut fragments = plan.fragments;
+    let binding = ResourceBinding {
+        pool_id: "fixture/compute-pool".into(),
+        class_id: "conduit.resource/compute/shared-lane@1".into(),
+        units: 1,
+        protected: None,
+        compute: Some(ComputeReservation {
+            selected_lanes: 1,
+            service_guarantee: ComputeServiceGuarantee::Shared,
+            architecture_base_id: "fixture/hosted-compute".into(),
+            architecture_base_kind: ArchitectureBaseKind::HostedOs,
+            topology_group_id: Some("fixture/topology".into()),
+            performance_class: Some("fixture/performance".into()),
+            nominal_clock_hz: Some(1_000_000_000),
+        }),
+        content: None,
+    };
+    fragments[0].placements[0].resources.push(binding.clone());
+    let plan = seal_plan(identity, fragments);
+    assert!(verify_plan(&plan));
+    let fragment = &plan.fragments[0];
+    let (layout, planning) =
+        allocation_probe::observe(|| remote_fragment_lowering_layout(fragment));
+    assert_eq!((planning.allocations, planning.reallocations), (0, 0));
+    let (lowered, observed) = allocation_probe::observe(|| lower_plan_fragment(fragment));
+    assert_eq!(
+        observed.retained_bytes(),
+        layout.unwrap().retained_owned_bytes
+    );
+    assert!(lowered
+        .unwrap()
+        .identity
+        .resources
+        .iter()
+        .any(|(_, _, actual)| actual == &binding));
+
+    let mut unsupported = fragment.clone();
+    unsupported.placements[0].resources[0]
+        .compute
+        .as_mut()
+        .unwrap()
+        .service_guarantee = ComputeServiceGuarantee::Exclusive;
+    assert_eq!(
+        remote_fragment_lowering_layout(&unsupported),
+        Err(LoweringError::UnsupportedOwnedLayout),
+    );
+}
