@@ -246,7 +246,23 @@ fn settle_with_generation_mode(
                 transferred = true;
             }
         }
-        let status = play.step().unwrap();
+        let status = play.step().unwrap_or_else(|error| {
+            let failed = play
+                .kernel_signs()
+                .events()
+                .filter(|event| event.kind == conduit_kernel::KernelEventKind::BackFailed)
+                .last();
+            let placement = failed.and_then(|event| {
+                play.kernel_identity()
+                    .placements
+                    .iter()
+                    .find(|(node, _)| *node == event.node)
+            });
+            panic!(
+                "fixture Play {} failed at {placement:?}, Sign {failed:?}: {error}",
+                play.identity().active_play_id.as_str()
+            );
+        });
         if !transferred && !matches!(status, SchedulerStatus::Progress { .. }) {
             return (status, whisper_dispatched);
         }
