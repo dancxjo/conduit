@@ -4,7 +4,7 @@ use super::{
     speech_frontend::RyanSpeechFrontend, speech_tokens::TOKEN_LIMIT, NativeBackingRefusal,
     PreparedNativeSpeech,
 };
-use conduit_audio::{PcmFrameHeader, PCM_FRAME_HEADER_ENCODED_LEN};
+use conduit_audio::{PcmFrameHeader, PcmReplyEvent, PCM_FRAME_HEADER_ENCODED_LEN};
 use conduit_core::PlannedGear;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -167,6 +167,45 @@ impl PreparedRyanStream {
             Err(_) => {
                 let _ = self.retire();
                 Err(RyanStreamFailure::InvalidInput)
+            }
+        }
+    }
+
+    /// Preserve completion on the ordered audio Flow after preceding PCM is acknowledged.
+    pub fn next_pcm_reply_event(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<PcmReplyEvent<'_>>, RyanStreamFailure> {
+        use conduit_tongues::CommittedReplySpeech;
+        let reply = self.next_reply;
+        let result = if input == [0] && self.pending.is_some() {
+            self.advance(input, cancelled)
+                .map(|length| length.map(|length| (length, false)))
+        } else {
+            CommittedReplySpeech::decode(input)
+                .map_err(|_| RyanStreamFailure::InvalidInput)
+                .and_then(|event| {
+                    let completed = matches!(event, CommittedReplySpeech::Completed { .. });
+                    self.advance_reply(event, cancelled).map(|length| {
+                        if completed {
+                            Some((0, true))
+                        } else {
+                            length.map(|length| (length, false))
+                        }
+                    })
+                })
+        };
+        match result {
+            Ok(Some((_, true))) => Ok(Some(PcmReplyEvent::Completed { reply })),
+            Ok(Some((length, false))) => Ok(Some(PcmReplyEvent::Frame {
+                reply,
+                encoded: &self.block[..length],
+            })),
+            Ok(None) => Ok(None),
+            Err(error) => {
+                let _ = self.retire();
+                Err(error)
             }
         }
     }
