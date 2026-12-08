@@ -10,7 +10,8 @@ use std::sync::{
 
 #[cfg(target_os = "linux")]
 use crate::{
-    kernel_preparation::ImageMemoryLease, selected_native_source::OwnedLinuxThread as JoinHandle,
+    kernel_preparation::ImageMemoryLease,
+    selected_native_source::{OwnedLinuxThread as JoinHandle, OwnedLinuxThreadJoinFailure},
 };
 #[cfg(test)]
 use std::thread;
@@ -248,8 +249,29 @@ impl Drop for WhisperWindowWorker {
         // An unread result can own a provider child and its private turn files.
         drop(pending);
         if let Some(worker) = self.worker.take() {
+            #[cfg(target_os = "linux")]
+            if let Some(lease) =
+                lease_after_join(self._image_memory.take(), worker.join_with_status())
+            {
+                // The thread primitive also preserves its stack on unknown
+                // termination. Keep this charge for the lifetime of the IMAGE.
+                core::mem::forget(lease);
+            }
+            #[cfg(not(target_os = "linux"))]
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lease_after_join(
+    lease: Option<ImageMemoryLease>,
+    result: Result<(), OwnedLinuxThreadJoinFailure>,
+) -> Option<ImageMemoryLease> {
+    if result == Err(OwnedLinuxThreadJoinFailure::TerminationUnknown) {
+        lease
+    } else {
+        None
     }
 }
 
@@ -259,6 +281,38 @@ mod tests {
     use super::super::WhisperLimits;
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unconfirmed_join_keeps_the_image_charge_while_joined_panic_releases_it() {
+        use crate::kernel_preparation::image_test_fixture;
+        let mut host = crate::StdHost::new();
+        host.kernel_resources
+            .bind_image_bounds(&image_test_fixture::bounds())
+            .unwrap();
+        let memory = host.kernel_resources.image_memory_observer();
+        let baseline = memory.load(Ordering::Acquire);
+        let bytes = 256;
+        let lease = host.kernel_resources.fund_tick_preparation(bytes).unwrap();
+        let retained = lease_after_join(
+            Some(lease),
+            Err(OwnedLinuxThreadJoinFailure::TerminationUnknown),
+        );
+        assert_eq!(memory.load(Ordering::Acquire), baseline + bytes);
+        assert!(retained.is_some());
+        // The injected unknown result did not actually start an OS thread.
+        drop(retained);
+        let lease = host.kernel_resources.fund_tick_preparation(bytes).unwrap();
+        let thread =
+            JoinHandle::spawn_bounded(LAUNCH_STACK_BYTES, MAXIMUM_LAUNCH_MAPPING_BYTES, |_| {
+                panic!("joined test worker panic")
+            })
+            .unwrap();
+        let result = thread.join_with_status();
+        assert_eq!(result, Err(OwnedLinuxThreadJoinFailure::Panicked));
+        assert!(lease_after_join(Some(lease), result).is_none());
+        assert_eq!(memory.load(Ordering::Acquire), baseline);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

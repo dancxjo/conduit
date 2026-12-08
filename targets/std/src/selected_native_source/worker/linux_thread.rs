@@ -133,6 +133,13 @@ pub(crate) struct Thread {
     finished: Arc<AtomicBool>,
     panicked: Arc<AtomicBool>,
 }
+/// A worker panic still proves termination when pthread_join succeeded.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OwnedLinuxThreadJoinFailure {
+    Panicked,
+    TerminationUnknown,
+}
+
 impl Thread {
     pub(crate) const STARTUP_CONTROL_MAX_BYTES: usize = 1024;
     pub(super) fn spawn<F: FnOnce(StackWitness) + Send + 'static>(
@@ -228,7 +235,7 @@ impl Thread {
         self.stack.as_ref().map(|stack| stack.length)
     }
 
-    fn join_inner(&mut self) -> Result<(), ()> {
+    fn join_inner(&mut self) -> Result<(), OwnedLinuxThreadJoinFailure> {
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
@@ -239,16 +246,20 @@ impl Thread {
             if let Some(stack) = self.stack.take() {
                 std::mem::forget(stack);
             }
-            return Err(());
+            return Err(OwnedLinuxThreadJoinFailure::TerminationUnknown);
         }
         self.stack.take();
         if self.panicked.load(Ordering::Acquire) {
-            Err(())
+            Err(OwnedLinuxThreadJoinFailure::Panicked)
         } else {
             Ok(())
         }
     }
-    pub(crate) fn join(mut self) -> Result<(), ()> {
+    pub(super) fn join(self) -> Result<(), ()> {
+        self.join_with_status().map_err(|_| ())
+    }
+
+    pub(crate) fn join_with_status(mut self) -> Result<(), OwnedLinuxThreadJoinFailure> {
         self.join_inner()
     }
 }
