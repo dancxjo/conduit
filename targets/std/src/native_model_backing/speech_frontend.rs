@@ -141,3 +141,83 @@ fn load(fd: i32) -> Result<Translate, Refusal> {
         Ok(std::mem::transmute::<*mut c_void, Translate>(translate))
     }
 }
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod native_allocation_proof {
+    use super::*;
+    use serde::Deserialize;
+    use std::path::PathBuf;
+
+    #[derive(Deserialize)]
+    struct Assets {
+        config: PathBuf,
+        pronunciation_library: PathBuf,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct Heap {
+        arena: usize,
+        mapped: usize,
+        in_use: usize,
+    }
+
+    fn heap() -> Heap {
+        // Read glibc's process allocator counters without allocating Rust storage.
+        let measured = unsafe { libc::mallinfo2() };
+        Heap {
+            arena: measured.arena,
+            mapped: measured.hblkhd,
+            in_use: measured.uordblks,
+        }
+    }
+
+    #[test]
+    #[ignore = "run alone with reviewed Ryan assets and the native mapping trace"]
+    fn reviewed_ryan_phonemizer_cold_and_warm_allocator_observations() {
+        let path = std::env::var_os("CONDUIT_RYAN_PROOF_ASSETS").unwrap();
+        let assets: Assets = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let config = std::fs::read(&assets.config).unwrap();
+        let short = "Pete is speaking.";
+        let maximum_bytes = "r".repeat(MAX_TEXT_BYTES);
+        let accented = "Québec? Café! ".repeat(MAX_TEXT_BYTES / "Québec? Café! ".len());
+        let punctuation = "Wait, please. ".repeat(MAX_TEXT_BYTES / "Wait, please. ".len());
+        let number = "1234567890".repeat(MAX_TEXT_BYTES / 10);
+        let mut tokens = [0i64; crate::native_model_backing::speech_tokens::TOKEN_LIMIT];
+
+        eprintln!("ryan-phonemizer:cold-start");
+        let before = heap();
+        let frontend = RyanSpeechFrontend::prepare(&assets.pronunciation_library, &config).unwrap();
+        let after_init = heap();
+        assert!(frontend.encode(short, &mut tokens).unwrap() > 3);
+        let after_first = heap();
+        eprintln!("ryan-phonemizer:warm-start");
+
+        let mut maximum = after_first;
+        let mut accepted = 0;
+        let mut refused = 0;
+        for _ in 0..64 {
+            for text in [short, &maximum_bytes, &accented, &punctuation, &number] {
+                let probe = crate::allocation_probe::begin();
+                let result = frontend.encode(text, &mut tokens);
+                assert_eq!(probe.finish_bytes(), 0);
+                match result {
+                    Ok(_) => accepted += 1,
+                    Err(Refusal::Capacity | Refusal::InvalidInput | Refusal::InvalidOutput) => {
+                        refused += 1
+                    }
+                    Err(error) => panic!("unexpected phonemizer failure: {error:?}"),
+                }
+                let post = heap();
+                maximum.arena = maximum.arena.max(post.arena);
+                maximum.mapped = maximum.mapped.max(post.mapped);
+                maximum.in_use = maximum.in_use.max(post.in_use);
+            }
+        }
+        let after = heap();
+        eprintln!("ryan-phonemizer:warm-end");
+        assert!(accepted >= 64 && refused > 0);
+        println!(
+            "glibc heap before={before:?} initialized={after_init:?} first={after_first:?} warm_post_call_max={maximum:?} warm_end={after:?} accepted={accepted} refused={refused}"
+        );
+    }
+}
