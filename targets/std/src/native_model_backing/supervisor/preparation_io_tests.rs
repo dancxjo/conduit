@@ -130,7 +130,7 @@ fn expired_preparation_guard_kills_and_reaps_its_owned_child() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    let mut guard = super::super::AdmissionChild { child };
+    let mut guard = super::super::AdmissionChild { child, backing: None };
     let pid = guard.child.id() as libc::pid_t;
     let mut input = guard.child.stdin.take().unwrap();
     super::super::nonblocking(&input).unwrap();

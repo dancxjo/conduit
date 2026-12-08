@@ -5,6 +5,7 @@ use super::{
     protocol::{self, Prepared},
     BackingLedger, NativeBackingGrant, NativeBackingRefusal, NativeCpuProfile,
 };
+use crate::kernel_preparation::ImageMemoryLease;
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 #[cfg(feature = "native-model-backing")]
 use std::io::Read;
@@ -58,6 +59,7 @@ impl PreparedNativeModel {
             output,
             ledger,
             maximum,
+            backing: _,
         } = start_worker(
             executable,
             profile,
@@ -65,6 +67,7 @@ impl PreparedNativeModel {
             resource.resource().bytes(),
             super::profile::SCALAR_IMAGE,
             super::profile::PROFILE,
+            None,
             None,
         )?;
         let transport = NEXT_TRANSPORT
@@ -282,20 +285,37 @@ impl Drop for PreparedNativeModel {
 }
 struct AdmissionChild {
     child: Child,
+    backing: Option<ImageMemoryLease>,
 }
 impl AdmissionChild {
-    fn into_child(self) -> Child {
+    fn into_running(mut self) -> (Child, Option<ImageMemoryLease>) {
+        let backing = self.backing.take();
         let this = std::mem::ManuallyDrop::new(self);
-        // Move ownership without dropping the armed preparation guard.
-        unsafe { std::ptr::read(&this.child) }
+        // Transfer the live child to the prepared owner without retiring it.
+        (unsafe { std::ptr::read(&this.child) }, backing)
     }
 }
 impl Drop for AdmissionChild {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = terminate_worker(&mut self.child, self.backing.take());
     }
 }
+
+fn terminate_worker(
+    child: &mut Child,
+    backing: Option<ImageMemoryLease>,
+) -> Result<(), NativeBackingRefusal> {
+    let _ = child.kill();
+    if child.wait().is_err() {
+        // The worker may still own its mappings; preserve the original charge.
+        if let Some(backing) = backing {
+            core::mem::forget(backing);
+        }
+        return Err(NativeBackingRefusal::Io);
+    }
+    Ok(())
+}
+
 fn classify(child: &mut Child, fallback: NativeBackingRefusal) -> NativeBackingRefusal {
     if !matches!(fallback, NativeBackingRefusal::Io) {
         return fallback;
@@ -326,6 +346,7 @@ struct WorkerPipes {
     output: ChildStdout,
     ledger: BackingLedger,
     maximum: u32,
+    backing: Option<ImageMemoryLease>,
 }
 
 fn start_worker(
@@ -336,6 +357,7 @@ fn start_worker(
     image: protocol::ModelImage,
     name: &'static str,
     mode: Option<&str>,
+    backing: Option<ImageMemoryLease>,
 ) -> Result<WorkerPipes, NativeBackingRefusal> {
     profile.validate()?;
     grant.validate()?;
@@ -366,7 +388,7 @@ fn start_worker(
     }
     let child = command.spawn().map_err(|_| NativeBackingRefusal::Io)?;
     let maximum = u32::from(profile.maximum_calls);
-    let mut guard = AdmissionChild { child };
+    let mut guard = AdmissionChild { child, backing };
     let mut input = guard
         .child
         .stdin
@@ -404,11 +426,13 @@ fn start_worker(
         .write_all(b"G")
         .and_then(|()| prepared_input.flush())
         .map_err(|_| deadline.classify(NativeBackingRefusal::Io))?;
+    let (child, backing) = guard.into_running();
     Ok(WorkerPipes {
-        child: guard.into_child(),
+        child,
         input,
         output,
         ledger,
         maximum,
+        backing,
     })
 }

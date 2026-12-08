@@ -40,23 +40,94 @@ fn reviewed_ryan_workers_handoff_contiguous_pcm() {
     let mut resume_frame = 0;
     let mut largest_block = 0;
     let mut utterance_frames = Vec::with_capacity(2);
+    use crate::kernel_preparation::ImageMemoryLease;
+    use std::sync::atomic::Ordering;
+    let grant = NativeBackingGrant {
+        maximum_private_bytes: 256 * 1024 * 1024,
+        maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
+    };
+    let mut host = crate::StdHost::new();
+    let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
+    bounds.heap_arena_bytes = 800 * 1024 * 1024;
+    host.kernel_resources.bind_image_bounds(&bounds).unwrap();
+    let ledger = &host.kernel_resources;
+    let memory = ledger.image_memory_observer();
+    let baseline = memory.load(Ordering::Acquire);
+    let worker_charge = PreparedNativeSpeech::worker_backing_bytes(grant).unwrap();
+    let pcm_charge = PreparedNativeSpeech::pcm_exchange_backing_bytes().unwrap()
+        + ImageMemoryLease::owned_backing_bytes();
+    let profile = NativeCpuProfile {
+        runtime_library: assets.runtime_library.clone(),
+        runtime_sha256: RUNTIME_SHA256,
+        maximum_calls: 1,
+    };
+
+    // Reservation failure releases the partial charge before a launch can occur.
+    let blocker = ledger
+        .fund_tick_preparation(
+            bounds.heap_arena_bytes as usize - baseline - pcm_charge - worker_charge + 1,
+        )
+        .unwrap();
+    let before_refusal = memory.load(Ordering::Acquire);
+    assert!(PreparedNativeSpeech::prepare_funded_at(
+        &worker,
+        profile.clone(),
+        grant,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .err()
+    .unwrap()
+    .contains("capacity is unavailable"));
+    assert_eq!(memory.load(Ordering::Acquire), before_refusal);
+    drop(blocker);
+
+    let missing = worker.with_extension("missing-proof-executable");
+    assert!(!missing.exists());
+    assert!(PreparedNativeSpeech::prepare_funded_at(
+        &missing,
+        profile.clone(),
+        grant,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .is_err());
+    assert_eq!(memory.load(Ordering::Acquire), baseline);
+
+    // This executable starts and exits before the native readiness handshake.
+    let early_exit = Path::new("/bin/false");
+    assert!(early_exit.is_file());
+    assert!(PreparedNativeSpeech::prepare_funded_at(
+        early_exit,
+        profile.clone(),
+        grant,
+        &checkpoint,
+        7,
+        0,
+        ledger,
+    )
+    .is_err());
+    assert_eq!(memory.load(Ordering::Acquire), baseline);
+
     for text in ["Cobalt heron.", "Amber finch."] {
-        let mut session = PreparedNativeSpeech::prepare_at(
+        let mut session = PreparedNativeSpeech::prepare_funded_at(
             &worker,
-            NativeCpuProfile {
-                runtime_library: assets.runtime_library.clone(),
-                runtime_sha256: RUNTIME_SHA256,
-                maximum_calls: 1,
-            },
-            NativeBackingGrant {
-                maximum_private_bytes: 256 * 1024 * 1024,
-                maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
-            },
+            profile.clone(),
+            grant,
             &checkpoint,
             7,
             resume_frame,
+            ledger,
         )
         .unwrap();
+        assert_eq!(
+            memory.load(Ordering::Acquire),
+            baseline + worker_charge + pcm_charge
+        );
         let backing = session.ledger().unwrap();
         println!(
             "Ryan native backing private={} image_mappings={} other_mappings={} host_pcm_exchange={}",
@@ -99,8 +170,13 @@ fn reviewed_ryan_workers_handoff_contiguous_pcm() {
         utterance_frames.push(frames - start_frame);
         resume_frame = session.unload_for_handoff().unwrap();
         assert_eq!(resume_frame, frames);
+        assert_eq!(memory.load(Ordering::Acquire), baseline + pcm_charge);
+        drop(session);
+        assert_eq!(memory.load(Ordering::Acquire), baseline);
     }
     assert_eq!(largest_block, 100);
+    println!("Ryan worker reservation={worker_charge} host PCM reservation={pcm_charge} returned to baseline");
+
     write_wav(&output, RATE, &pcm);
     println!(
         "CONDUIT_RYAN_VOICE_PROOF={}",

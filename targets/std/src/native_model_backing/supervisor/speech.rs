@@ -1,7 +1,7 @@
 //! Owns the admitted worker and the single bounded speech exchange.
 
 use super::{
-    start_worker, NativeBackingGrant, NativeBackingRefusal as Refusal, NativeCpuProfile, Path,
+    start_worker, terminate_worker, NativeBackingGrant, NativeBackingRefusal as Refusal, NativeCpuProfile, Path,
     WorkerPipes,
 };
 use crate::native_model_backing::{
@@ -9,6 +9,7 @@ use crate::native_model_backing::{
     speech_pcm::NativeSpeechPcm,
     BackingLedger,
 };
+use crate::kernel_preparation::{ImageMemoryLease, KernelResourceLedger};
 use conduit_ai::imported_onnx::ImportedOnnxResource;
 use conduit_audio::PcmFrameHeader;
 
@@ -20,6 +21,8 @@ pub struct PreparedNativeSpeech {
     worker: Option<WorkerPipes>,
     pcm: NativeSpeechPcm,
     next: u32,
+    _pcm_backing: Option<ImageMemoryLease>,
+    termination_unknown: bool,
 }
 
 impl PreparedNativeSpeech {
@@ -41,6 +44,58 @@ impl PreparedNativeSpeech {
         clock: u64,
         origin_frame: u64,
     ) -> Result<Self, Refusal> {
+        Self::prepare_with_backing(executable, profile, grant, resource, clock, origin_frame, None)
+    }
+
+    /// Charge host exchange and native mapping limits before creating either.
+    #[allow(dead_code)] // The selected speech session will call this preparation entrance.
+    pub(crate) fn prepare_funded_at(
+        executable: &Path,
+        profile: NativeCpuProfile,
+        grant: NativeBackingGrant,
+        resource: &ImportedOnnxResource,
+        clock: u64,
+        origin_frame: u64,
+        ledger: &KernelResourceLedger,
+    ) -> Result<Self, String> {
+        let pcm = Self::pcm_exchange_backing_bytes()
+            .map_err(|error| format!("Ryan PCM layout: {error:?}"))?;
+        let worker = Self::worker_backing_bytes(grant)
+            .map_err(|error| format!("Ryan native layout: {error:?}"))?;
+        let pcm = ledger.fund_tick_preparation(
+            pcm.checked_add(ImageMemoryLease::owned_backing_bytes())
+                .ok_or("Ryan PCM lease backing overflow")?,
+        )?;
+        let worker = ledger.fund_tick_preparation(worker)?;
+        Self::prepare_with_backing(
+            executable, profile, grant, resource, clock, origin_frame, Some((pcm, worker)),
+        )
+        .map_err(|error| format!("prepare funded Ryan session: {error:?}"))
+    }
+
+    pub(super) fn worker_backing_bytes(grant: NativeBackingGrant) -> Result<usize, Refusal> {
+        grant.validate()?;
+        // Reserve both separately enforced classes conservatively at their
+        // configured ceilings before the child can report its actual mappings.
+        grant.maximum_private_bytes
+            .checked_add(grant.maximum_fixed_mapping_bytes)
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
+            .ok_or(Refusal::Capacity)
+    }
+
+    fn prepare_with_backing(
+        executable: &Path,
+        profile: NativeCpuProfile,
+        grant: NativeBackingGrant,
+        resource: &ImportedOnnxResource,
+        clock: u64,
+        origin_frame: u64,
+        leases: Option<(ImageMemoryLease, ImageMemoryLease)>,
+    ) -> Result<Self, Refusal> {
+        let (pcm_backing, worker_backing) = leases.map_or((None, None), |(pcm, worker)| {
+            (Some(pcm), Some(worker))
+        });
         let pcm = Self::prepare_pcm_exchange(clock, origin_frame)?;
         let worker = start_worker(
             executable,
@@ -50,11 +105,14 @@ impl PreparedNativeSpeech {
             RYAN_IMAGE,
             RYAN_PROFILE,
             Some("--ryan-medium"),
+            worker_backing,
         )?;
         Ok(Self {
             worker: Some(worker),
             pcm,
             next: 1,
+            _pcm_backing: pcm_backing,
+            termination_unknown: false,
         })
     }
 
@@ -150,17 +208,23 @@ impl PreparedNativeSpeech {
 
     pub fn unload(&mut self) -> Result<(), Refusal> {
         self.pcm.retire();
+        if self.termination_unknown {
+            return Err(Refusal::Io);
+        }
         if let Some(WorkerPipes {
             mut child,
             input,
             output,
+            backing,
             ..
         }) = self.worker.take()
         {
             drop(input);
             drop(output);
-            let _ = child.kill();
-            child.wait().map_err(|_| Refusal::Io)?;
+            if let Err(error) = terminate_worker(&mut child, backing) {
+                self.termination_unknown = true;
+                return Err(error);
+            }
         }
         Ok(())
     }
