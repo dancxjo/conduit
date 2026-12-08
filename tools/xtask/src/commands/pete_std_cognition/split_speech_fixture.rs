@@ -1,12 +1,16 @@
-//! Planning-only split of a checked recorded PCM Play between two fixture Hosts.
+//! Exact fixture placement and recorded speech execution across two local Hosts.
 use super::*;
 use conduit_core::{process_owned_line_offer_with_limits, AuthorityGrant, LinkLimits};
 
+#[path = "split_speech_execution.rs"]
+mod execution;
+
 pub(super) fn verify(
     plot: &conduit_plot::ExpandedAuthoringPlot,
-    member: &conduit_core::HostAdvertisement,
+    compute: &mut StdHost,
     voice: AuthorityGrant,
 ) {
+    let member = compute.advertisement();
     let mut robot = StdHost::new_with_composition(
         StdHostConfig {
             host_id: "host/pete-robot-speaker-fixture".into(),
@@ -136,4 +140,5 @@ pub(super) fn verify(
         audio_bound,
         owner.host_id.as_str()
     );
+    execution::run(compute, &mut robot, plot, &plan);
 }

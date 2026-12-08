@@ -176,7 +176,7 @@ fn committed_turn_frame(
     frame
 }
 
-fn settle(
+pub(super) fn settle(
     host: &mut StdHost,
     play: &mut AdmittedRemoteFragment,
     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
@@ -355,15 +355,8 @@ pub(super) fn execute_pcm_stream(
     authoring: &conduit_plot::ExpandedAuthoringPlot,
     fragment: &PlanFragment,
 ) {
-    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
     use std::time::{Duration, Instant};
 
-    let clips = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
-    let mut pcm = std::fs::read(clips.join("addressed-c.pcm")).unwrap();
-    pcm.extend_from_slice(&[0; 32_000]);
-    pcm.extend_from_slice(&std::fs::read(clips.join("addressed-d.pcm")).unwrap());
-    pcm.extend_from_slice(&[0; 32_000]);
-    assert!(pcm.len().is_multiple_of(2));
     let mut play = host.prepare_remote_fragment(fragment).unwrap();
     let track = ConnectionTrack::Payload;
     let body =
@@ -375,20 +368,8 @@ pub(super) fn execute_pcm_stream(
     );
     let mut episodes = Vec::with_capacity(2);
     let deadline = Instant::now() + Duration::from_secs(120);
-    for (index, block) in pcm.chunks(640).enumerate() {
+    for (index, frame) in recorded_pcm_frames().into_iter().enumerate() {
         let sequence = index as u64;
-        let frame = PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            16_000,
-            PcmChannelLayout::Mono,
-            (block.len() / 2).try_into().unwrap(),
-            7,
-            sequence * 320,
-            false,
-        )
-        .unwrap()
-        .encode_frame(block)
-        .unwrap();
         loop {
             assert!(Instant::now() < deadline, "PCM input timed out");
             host.poll_fixture_committed_clip_call(&mut play).unwrap();
@@ -459,4 +440,32 @@ pub(super) fn execute_pcm_stream(
         report.metrics.frames_committed,
     );
     host.release_remote_fragment(play).unwrap();
+}
+
+
+pub(super) fn recorded_pcm_frames() -> Vec<Vec<u8>> {
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+    let clips = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
+    let mut pcm = std::fs::read(clips.join("addressed-c.pcm")).unwrap();
+    pcm.extend_from_slice(&[0; 32_000]);
+    pcm.extend_from_slice(&std::fs::read(clips.join("addressed-d.pcm")).unwrap());
+    pcm.extend_from_slice(&[0; 32_000]);
+    assert!(pcm.len().is_multiple_of(2));
+    pcm.chunks(640)
+        .enumerate()
+        .map(|(index, block)| {
+            PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                (block.len() / 2).try_into().unwrap(),
+                7,
+                index as u64 * 320,
+                false,
+            )
+            .unwrap()
+            .encode_frame(block)
+            .unwrap()
+        })
+        .collect()
 }

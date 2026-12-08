@@ -125,7 +125,7 @@ pub(super) fn exercise(execute: bool, recognize: bool, stream_pcm: bool, split: 
     let voice = host.selected_ryan_body_grant().unwrap();
     if split {
         #[cfg(feature = "pete-playback-fixture")]
-        split_speech_fixture::verify(&plot, advertisement, voice);
+        split_speech_fixture::verify(&plot, &mut host, voice);
         return;
     }
     let playback = host
