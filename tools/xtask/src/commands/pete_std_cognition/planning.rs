@@ -200,6 +200,13 @@ fn prepare_cadenced(
 ) -> Result<(), String> {
     let (value, trigger) = cadence_contracts()?;
     host.install_finite_current_sampling(&value, &trigger)?;
+    prepare_expressions(host, authoring)
+}
+
+fn prepare_expressions(
+    host: &mut StdHost,
+    authoring: &conduit_plot::ExpandedAuthoringPlot,
+) -> Result<(), String> {
     for gear in &authoring.expanded.gears {
         let install = match gear.kind_contract_revision.as_str() {
             conduit_plot::PURE_FILTER_REVISION => StdHost::install_pure_filter,
@@ -561,7 +568,9 @@ fn exercise_spoken_pete(execute: bool) {
     )
     .unwrap();
     host.attach_ryan_body_voice(ryan).unwrap();
-    if !execute {
+    if execute {
+        prepare_expressions(&mut host, &plot).unwrap();
+    } else {
         prepare_cadenced(&mut host, &plot).unwrap();
     }
     let advertisement = host.advertisement();
