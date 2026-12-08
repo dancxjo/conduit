@@ -88,6 +88,22 @@ impl InitialWhisper {
         adapter
             .bind_process_address_space_limit(bytes)
             .map_err(|error| format!("selected Whisper process address-space budget: {error}"))?;
+        let selected = |id: &str| {
+            image
+                .manifest
+                .implementations
+                .iter()
+                .any(|implementation| implementation == id)
+        };
+        let mut capabilities = Vec::new();
+        if selected(conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION) {
+            let mut standing = conduit_std_offers::whisper_committed_clips_offer();
+            standing.realization_properties = offer.realization_properties.clone();
+            capabilities.push(standing);
+        }
+        if selected(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) {
+            capabilities.push(offer);
+        }
         Ok(Self {
             entry: BaseProviderEntry {
                 base_id: bases[0].id.as_str().into(),
@@ -97,7 +113,7 @@ impl InitialWhisper {
                 mechanism_family: "speech/recognizer".into(),
                 enforcement_class: BaseEnforcementClass::Cooperative,
                 lifecycle: BaseLifecycle::Ready,
-                capabilities: vec![offer],
+                capabilities,
                 resources: vec![resource_offer(
                     &budgets[0].id,
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
@@ -202,6 +218,12 @@ exit 18
         ]);
         let catalog = conduit_workspace_make::catalog();
         let packages = conduit_workspace_make::package_set();
+        configuration.capabilities.push(CapabilityIntent {
+            kind: conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND.into(),
+            pinned_implementation: Some(
+                conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION.into(),
+            ),
+        });
         let checked = check_host_configuration(configuration, &catalog, &packages).unwrap();
         let image = build_default_host_image(
             checked.profile().clone(),
@@ -262,11 +284,24 @@ exit 18
             identity
         );
         assert!(host.microphone.is_none());
-        assert_eq!(host.advertisement.capabilities.len(), 2);
-        assert!(host
-            .attach_whisper_clip_recognizer(adapter())
-            .unwrap_err()
-            .contains("fresh checked construction"));
+        assert_eq!(host.advertisement.capabilities.len(), 3);
+        let offer = |implementation: &str| {
+            host.advertisement
+                .capabilities
+                .iter()
+                .find(|offer| offer.implementation.implementation_id.as_str() == implementation)
+                .unwrap()
+        };
+        assert_eq!(
+            offer(conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION)
+                .realization_properties,
+            offer(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION).realization_properties,
+        );
+        assert!(
+            host.attach_whisper_clip_recognizer(adapter())
+                .unwrap_err()
+                .contains("fresh checked construction")
+        );
         assert!(!root.join("spawned").exists());
         use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
         let pcm = PcmFrameHeader::new(
