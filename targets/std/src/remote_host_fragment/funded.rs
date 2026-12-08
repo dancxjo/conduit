@@ -49,8 +49,11 @@ impl StdHost {
             return Err("selected IMAGE does not fund the remote speech endpoint workspace".into());
         }
         if fragment.placements.iter().any(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            matches!(
+                placement.implementation_id.as_str(),
+                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                    | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+            )
         }) {
             return Err("selected IMAGE does not fund the remote Whisper window provider".into());
         }

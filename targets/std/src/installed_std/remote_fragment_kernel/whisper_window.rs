@@ -9,6 +9,49 @@ pub(super) struct PendingWhisperWindow {
     operation: Option<PendingRecognition>,
 }
 
+#[derive(Clone, Copy)]
+enum WindowOutput {
+    Events,
+    CommittedClips,
+}
+
+impl WindowOutput {
+    fn for_operation(operation: &str) -> Option<Self> {
+        match operation {
+            conduit_std_offers::WHISPER_WINDOWS_OPERATION => Some(Self::Events),
+            conduit_std_offers::WHISPER_COMMITTED_CLIPS_OPERATION => Some(Self::CommittedClips),
+            _ => None,
+        }
+    }
+
+    fn maximum_bytes(self) -> u32 {
+        match self {
+            Self::Events => conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
+            Self::CommittedClips => conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+        }
+    }
+
+    fn encode(self, clip: &[u8], result: &[u8]) -> Result<Option<Vec<u8>>, WhisperFailure> {
+        match self {
+            Self::Events => conduit_tongues::recognition_result_to_window_event(result)
+                .map_err(|_| WhisperFailure::OutputOverflow),
+            Self::CommittedClips => {
+                conduit_tongues::encode_recognized_clip_completion(clip, result).map_err(|error| {
+                    match error {
+                        conduit_tongues::ClipCommitRefusal::InvalidClip => {
+                            WhisperFailure::InvalidClip
+                        }
+                        conduit_tongues::ClipCommitRefusal::OutputBound => {
+                            WhisperFailure::OutputOverflow
+                        }
+                        _ => WhisperFailure::InvalidProvider,
+                    }
+                })
+            }
+        }
+    }
+}
+
 impl InstalledRemoteFragment {
     pub(crate) fn prepare_whisper_window_worker(
         &mut self,
@@ -16,7 +59,11 @@ impl InstalledRemoteFragment {
         adapter: Option<&WhisperSpeechAdapter>,
     ) -> Result<(), String> {
         let mut selected = fragment.placements.iter().filter(|gear| {
-            gear.implementation_id.as_str() == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            matches!(
+                gear.implementation_id.as_str(),
+                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                    | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+            )
         });
         let Some(gear) = selected.next() else {
             return Ok(());
@@ -56,13 +103,13 @@ impl InstalledRemoteFragment {
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
         let work = self.host_request_view(request)?;
-        if work.contract_id.as_str() != conduit_std_offers::WHISPER_WINDOWS_OPERATION {
+        let Some(output) = WindowOutput::for_operation(work.contract_id.as_str()) else {
             return Ok(false);
-        }
+        };
         if self.pending_whisper_window.is_some()
             || !self.scheduler.host_call_is_pending(request)
             || request.input.admitted_bytes != conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
-            || work.maximum_output_bytes != conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32
+            || work.maximum_output_bytes != output.maximum_bytes()
         {
             return Err("Whisper window differs from the fragment's admitted request".into());
         }
@@ -127,8 +174,12 @@ impl InstalledRemoteFragment {
         };
         let event = match result {
             Ok(None) => return Ok(false),
-            Ok(Some(encoded)) => conduit_tongues::recognition_result_to_window_event(&encoded)
-                .map_err(|_| WhisperFailure::OutputOverflow),
+            Ok(Some(encoded)) => {
+                let work = self.host_request_view(request)?;
+                let output = WindowOutput::for_operation(work.contract_id.as_str())
+                    .ok_or("Whisper window completion has no exact output operation")?;
+                output.encode(work.input, &encoded)
+            }
             Err(error) => Err(error),
         };
         self.pending_whisper_window.take();
@@ -148,7 +199,7 @@ impl InstalledRemoteFragment {
                 operation.node == cancellation.node && operation.call == cancellation.call
             })
             .ok_or("Whisper cancellation has no exact selector")?;
-        if operation.contract_id.as_str() != conduit_std_offers::WHISPER_WINDOWS_OPERATION {
+        if WindowOutput::for_operation(operation.contract_id.as_str()).is_none() {
             return Ok(false);
         }
         let pending = self
@@ -179,6 +230,7 @@ impl InstalledRemoteFragment {
                     .complete_host_call(request, whisper_speech_back::failure_outcome(error));
             }
         };
+        let maximum_output_bytes = self.host_request_view(request)?.maximum_output_bytes;
         let output = event
             .as_deref()
             .map(|bytes| {
@@ -186,11 +238,8 @@ impl InstalledRemoteFragment {
                     .scheduler
                     .store_host_value(bytes)
                     .map_err(|error| format!("store Whisper window event: {error:?}"))?;
-                BoundedValueRef::new(
-                    value,
-                    conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
-                )
-                .map_err(|error| format!("bound Whisper window event: {error:?}"))
+                BoundedValueRef::new(value, maximum_output_bytes)
+                    .map_err(|error| format!("bound Whisper window event: {error:?}"))
             })
             .transpose()?;
         self.complete_host_call(

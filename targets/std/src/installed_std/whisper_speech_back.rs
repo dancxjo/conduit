@@ -25,6 +25,12 @@ pub(super) static WINDOWS_FACTORY: BackFactory = BackFactory {
     prepare: prepare_windows,
 };
 
+pub(super) static COMMITTED_CLIPS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION,
+    budget: committed_clips_budget,
+    prepare: prepare_committed_clips,
+};
+
 pub(super) struct WhisperSpeechBack {
     pending: Option<RequestId>,
     next_request: u16,
@@ -244,11 +250,25 @@ fn prepare_clip(
 }
 
 fn windows_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_windows_offer())?;
+    window_budget(placement, &conduit_std_offers::whisper_windows_offer())
+}
+
+fn committed_clips_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    window_budget(
+        placement,
+        &conduit_std_offers::whisper_committed_clips_offer(),
+    )
+}
+
+fn window_budget(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<BackBudget, String> {
+    validate_offer(placement, offer)?;
     let maximum = conduit_tongues::MAXIMUM_RECOGNITION_WINDOWS;
     Ok(BackBudget {
         value_items: 1,
-        value_bytes: conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
+        value_bytes: offer.host_calls[0].maximum_output_bytes,
         host_requests: usize::from(maximum),
         sign_items: maximum * 8,
         maximum_value_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
@@ -259,7 +279,24 @@ fn prepare_windows(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate_offer(placement, &conduit_std_offers::whisper_windows_offer())?;
+    prepare_window(placement, &conduit_std_offers::whisper_windows_offer())
+}
+
+fn prepare_committed_clips(
+    placement: &PlannedGear,
+    _values: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    prepare_window(
+        placement,
+        &conduit_std_offers::whisper_committed_clips_offer(),
+    )
+}
+
+fn prepare_window(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<InstalledBack, String> {
+    validate_offer(placement, offer)?;
     Ok(InstalledBack::WhisperSpeech(WhisperSpeechBack {
         pending: None,
         next_request: 0,

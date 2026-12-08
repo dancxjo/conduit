@@ -27,6 +27,16 @@ impl crate::StdHost {
             .ok_or("std Host offer generation exhausted")?;
         let base_id = conduit_core::HostBaseId::from("std/speech-recognition/whisper-clip");
         let mut registry = self.base_registry.clone();
+        let capabilities = vec![
+            adapter.clip_offer(),
+            adapter.windows_offer(),
+            #[cfg(test)]
+            {
+                let mut offer = conduit_std_offers::whisper_committed_clips_offer();
+                offer.realization_properties = adapter.clip_offer().realization_properties;
+                offer
+            },
+        ];
         registry
             .register(conduit_core::BaseProviderEntry {
                 base_id: base_id.clone(),
@@ -36,7 +46,7 @@ impl crate::StdHost {
                 mechanism_family: "std.base/whisper-process@1".into(),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![adapter.clip_offer(), adapter.windows_offer()],
+                capabilities,
                 resources: vec![conduit_core::resource_offer(
                     "std/whisper-process",
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
