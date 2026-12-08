@@ -42,8 +42,35 @@ fn read_graph(face: &Face, subject: Option<&str>) -> Result<ReaderCommand, &'sta
     })))
 }
 
+pub(super) fn focus_action(face: &Face, query: &str) -> Result<ReaderCommand, &'static str> {
+    let actions = face.actions.iter();
+    let exact = resolve_name(
+        query,
+        actions
+            .clone()
+            .map(|action| (action.identity.as_str(), action.name.as_str())),
+    );
+    let Some((name, target)) = query.rsplit_once(" for ") else {
+        return exact.map(|identity| ReaderCommand::FocusAction(identity.into()));
+    };
+    exact
+        .or_else(|_| {
+            resolve_name(
+                name,
+                actions.filter_map(|action| {
+                    face.subjects.iter().find(|subject| {
+                        subject.identity == action.target
+                            && subject.name.eq_ignore_ascii_case(target)
+                    })?;
+                    Some((action.identity.as_str(), action.name.as_str()))
+                }),
+            )
+        })
+        .map(|identity| ReaderCommand::FocusAction(identity.into()))
+}
+
 /// Prefer an exact identity and accept a name only when it is unambiguous.
-pub(super) fn resolve_name<'a>(
+fn resolve_name<'a>(
     query: &str,
     candidates: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> Result<&'a str, &'static str> {

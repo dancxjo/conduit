@@ -26,7 +26,7 @@ impl SpokenFaceSession {
                 if self.reading.take().is_some() {
                     interrupted = Some(self.finish_turn(SpokenTurnOutcome::Cancelled));
                 }
-                let mut guide = String::from("Enter one command per line. Type help to repeat this guide. Type summary for the useful overview. Type read remaining for three current items, then more items to continue. Type read current items for the complete primary-item stream. Type read all for the complete view; next, previous, or repeat to move. Type next action to find a control. Type focus followed by an offered action ID when you know it, or focus action followed by its announced name. Type edit followed by the announced argument name and new value, then type activate to apply it. Type stop to interrupt speech, or quit to leave.");
+                let mut guide = String::from("Enter one command per line. Type help to repeat this guide. Type summary for the useful overview. Type read remaining for three current items, then more items to continue. Type read current items for the complete primary-item stream. Type read all for the complete view; next, previous, or repeat to move. Type next action to find a control. Type focus followed by an offered action ID when you know it, or focus action followed by its announced name. If a name is shared, include for and the announced target. Type edit followed by the announced argument name and new value, then type activate to apply it. Type stop to interrupt speech, or quit to leave.");
                 if self
                     .face
                     .subjects

@@ -129,13 +129,7 @@ pub(super) fn parse_command(
                 return Ok(ReaderCommand::FocusSubject(subject.into()));
             }
             if let Some(name) = line.strip_prefix("focus action ") {
-                let identity = graph_input::resolve_name(
-                    name,
-                    face.actions
-                        .iter()
-                        .map(|action| (action.identity.as_str(), action.name.as_str())),
-                )?;
-                return Ok(ReaderCommand::FocusAction(identity.into()));
+                return graph_input::focus_action(face, name);
             }
             if let Some(action) = line.strip_prefix("focus ") {
                 if action.is_empty() {
