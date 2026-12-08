@@ -5,7 +5,7 @@ use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
 use conduit_core::{BaseRegistry, HostAdvertisement};
 
 pub(crate) struct NativeBodySource<'owner, 'context> {
-    pub owner: &'owner mut InitializedNativeSource,
+    pub owners: [Option<&'owner mut InitializedNativeSource>; 2],
     pub registry: &'context BaseRegistry,
     pub host: &'context HostAdvertisement,
     pub wake: &'context Wake,
@@ -46,15 +46,43 @@ pub(super) fn prepare<'a>(
     native: Option<NativeBodySource<'a, '_>>,
     fragments: &[&PlanFragment],
     partitions: &[conduit_plan_lowering::lowering::LoweredPlanFragment],
+) -> Result<[Option<NativeSourceRoute<'a>>; 2], String> {
+    let mut routes = [None, None];
+    if let Some(native) = native {
+        for (route, owner) in routes.iter_mut().zip(native.owners) {
+            if let Some(owner) = owner {
+                *route = prepare_one(
+                    owner,
+                    native.registry,
+                    native.host,
+                    (native.wake, native.plan, native.play),
+                    fragments,
+                    partitions,
+                )?;
+            }
+        }
+    }
+    if let [Some(first), Some(second)] = &routes {
+        if first.node() == second.node() {
+            return Err("Body native Sources cannot own the same placement".into());
+        }
+    }
+    Ok(routes)
+}
+
+fn prepare_one<'a>(
+    owner: &'a mut InitializedNativeSource,
+    registry: &BaseRegistry,
+    host: &HostAdvertisement,
+    body: (&Wake, &BodyPlan, &BodyPlayIdentity),
+    fragments: &[&PlanFragment],
+    partitions: &[conduit_plan_lowering::lowering::LoweredPlanFragment],
 ) -> Result<Option<NativeSourceRoute<'a>>, String> {
-    let Some(native) = native else {
-        return Ok(None);
-    };
     let mut selected = fragments.iter().enumerate().flat_map(|(index, fragment)| {
         fragment
             .placements
             .iter()
-            .filter(|gear| native.owner.matches(gear))
+            .filter(|gear| owner.matches(gear))
             .map(move |gear| (index, *fragment, gear))
     });
     let Some((index, fragment, gear)) = selected.next() else {
@@ -63,19 +91,12 @@ pub(super) fn prepare<'a>(
     if selected.next().is_some() {
         return Err("Body native Source requires one exact retained owner".into());
     }
-    let owner = native.owner;
-    let budget = owner.budget();
+    let budget = owner.budget(fragment, gear)?;
     let image_backed = owner.has_image_backing();
     let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment)
         .map_err(|e| format!("Body native lowering: {e:?}"))?;
     let mut source = owner
-        .prepare_body(
-            native.registry,
-            native.host,
-            fragment,
-            &lowered,
-            (native.wake, native.plan, native.play),
-        )?
+        .prepare_body(registry, host, fragment, &lowered, body)?
         .ok_or("Body native owner lost its selected placement")?;
     let map = &partitions[index].identity;
     if map.plan_id != fragment.plan_id || map.fragment_id != fragment.fragment_id {
@@ -97,8 +118,9 @@ impl BodyKernel<'_> {
     pub(super) fn begin_native_source(&mut self, request: HostCallRequest) -> Result<bool, String> {
         let Some(native) = self
             .native_source
-            .as_mut()
-            .filter(|s| s.matches_call(request.node, request.call))
+            .iter_mut()
+            .flatten()
+            .find(|s| s.matches_call(request.node, request.call))
         else {
             return Ok(false);
         };
@@ -164,8 +186,9 @@ impl BodyKernel<'_> {
     ) -> Result<bool, String> {
         let Some(native) = self
             .native_source
-            .as_mut()
-            .filter(|s| s.matches_call(cancellation.node, cancellation.call))
+            .iter_mut()
+            .flatten()
+            .find(|s| s.matches_call(cancellation.node, cancellation.call))
         else {
             return Ok(false);
         };
@@ -197,25 +220,24 @@ impl BodyKernel<'_> {
 impl BodyKernel<'_> {
     pub(super) fn native_source_pending(&self) -> bool {
         self.native_source
-            .as_ref()
-            .is_some_and(|n| n.source.is_pending())
+            .iter()
+            .flatten()
+            .any(|n| n.source.is_pending())
     }
-    /// Poll the existing one-slot worker. Cancellation only completes after its
+    /// Poll each admitted one-slot worker. Cancellation only completes after its
     /// original pending operation is quiescent; its source owner keeps backing.
     pub(super) fn poll_native_source(&mut self) -> Result<(), String> {
-        let Some(native) = self.native_source.as_mut() else {
-            return Ok(());
-        };
-        let ready = native.source.poll()?;
-        let completion = if let Some((request, bytes)) = ready {
-            let maximum = self
-                .operations
-                .iter()
-                .find(|op| op.node == request.node && op.call == request.call)
-                .ok_or("Body native completion lost its exact operation")?
-                .binding
-                .maximum_output_bytes;
-            let value = self
+        for native in self.native_source.iter_mut().flatten() {
+            let ready = native.source.poll()?;
+            let completion = if let Some((request, bytes)) = ready {
+                let maximum = self
+                    .operations
+                    .iter()
+                    .find(|op| op.node == request.node && op.call == request.call)
+                    .ok_or("Body native completion lost its exact operation")?
+                    .binding
+                    .maximum_output_bytes;
+                let value = self
                 .scheduler
                 .store_host_value(bytes)
                 .map_err(|error| {
@@ -225,37 +247,38 @@ impl BodyKernel<'_> {
                         bytes.len()
                     )
                 })?;
-            Some((
-                request.node,
-                request.request,
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output: Some(
-                        BoundedValueRef::new(value, maximum)
-                            .map_err(|e| format!("Body native pending bound: {e:?}"))?,
-                    ),
-                    failure: None,
-                },
-            ))
-        } else if !native.source.is_pending() {
-            native.cancellation.take().map(|cancel| {
-                (
-                    cancel.node,
-                    cancel.request,
+                Some((
+                    request.node,
+                    request.request,
                     HostCallOutcome {
-                        disposition: HostCallDisposition::Cancelled,
-                        output: None,
+                        disposition: HostCallDisposition::Completed,
+                        output: Some(
+                            BoundedValueRef::new(value, maximum)
+                                .map_err(|e| format!("Body native pending bound: {e:?}"))?,
+                        ),
                         failure: None,
                     },
-                )
-            })
-        } else {
-            None
-        };
-        if let Some((node, request, outcome)) = completion {
-            self.scheduler
-                .complete_host_call(node, request, outcome)
-                .map_err(|e| format!("Body native pending completion: {e:?}"))?;
+                ))
+            } else if !native.source.is_pending() {
+                native.cancellation.take().map(|cancel| {
+                    (
+                        cancel.node,
+                        cancel.request,
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Cancelled,
+                            output: None,
+                            failure: None,
+                        },
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some((node, request, outcome)) = completion {
+                self.scheduler
+                    .complete_host_call(node, request, outcome)
+                    .map_err(|e| format!("Body native pending completion: {e:?}"))?;
+            }
         }
         Ok(())
     }

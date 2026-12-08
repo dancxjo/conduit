@@ -365,6 +365,21 @@ fn prove_funded_ambient_projection(
     let (checked, image) = checked_image_for(endpoint, projection);
     let mut host = initialized_host(&checked, &image, endpoint, has_wallpaper);
     let (wake, plan) = ambient_plan(&host, projection);
+    let fragment = &plan.plots[0].plan.fragments[0];
+    let source = host.native_source.as_ref().unwrap();
+    let source_gear = fragment
+        .placements
+        .iter()
+        .find(|gear| source.matches(gear))
+        .unwrap();
+    let source_call = &source_gear.host_calls[0];
+    let budget = source.budget(fragment, source_gear).unwrap();
+    assert_eq!(budget.value_items, 3);
+    assert_eq!(
+        budget.value_bytes,
+        source_call.maximum_input_bytes + 2 * source_call.maximum_output_bytes,
+        "the queued first observation and the next worker completion must fit together",
+    );
     let control = RunControl::default();
     let mut observer = Capture {
         control: control.clone(),

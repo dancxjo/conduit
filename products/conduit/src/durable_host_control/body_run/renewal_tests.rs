@@ -15,6 +15,21 @@ fn fixture() -> (std::path::PathBuf, DurableHostRuntime) {
     (root, runtime)
 }
 
+fn wait_for_started_play(runtime: &mut DurableHostRuntime) -> String {
+    let wait = Instant::now() + Duration::from_secs(4);
+    loop {
+        runtime.progress_owned_body().unwrap();
+        let HostSource::Body { owner, .. } = &runtime.host else {
+            panic!("expected installed owner");
+        };
+        if let Some(play) = owner.current_play_id() {
+            break play.as_str().to_owned();
+        }
+        assert!(Instant::now() < wait, "Play must start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn clean_deadline_starts_one_additional_play_on_the_same_boot() {
     let (root, mut runtime) = fixture();
@@ -89,18 +104,7 @@ fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
     runtime
         .start_owned_body_selected(5_000, None, None, 0, false)
         .unwrap();
-    let wait = Instant::now() + Duration::from_secs(4);
-    let play = loop {
-        runtime.progress_owned_body().unwrap();
-        let HostSource::Body { owner, .. } = &runtime.host else {
-            panic!("expected installed owner");
-        };
-        if let Some(play) = owner.current_play_id() {
-            break play.as_str().to_owned();
-        }
-        assert!(Instant::now() < wait, "Play must start");
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let play = wait_for_started_play(&mut runtime);
 
     assert_eq!(
         runtime
@@ -120,4 +124,55 @@ fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
         std::thread::sleep(Duration::from_millis(5));
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn standing_contact_can_recheck_a_prepared_peer_during_play() {
+    let token = [17; 32];
+    let request = || Request::BodyMemberCarrierReceiver {
+        protocol: PROTOCOL,
+        token: token.to_vec(),
+    };
+    for prepare_first in [false, true] {
+        let (root, mut runtime) = fixture();
+        let prepared = prepare_first.then(|| {
+            let Response::BodyMemberCarrierReceiver { peer, .. } =
+                super::super::handle(request(), &token, &mut runtime)
+            else {
+                panic!("standing contact must prepare on an idle Host");
+            };
+            peer
+        });
+        runtime
+            .start_owned_body_selected(5_000, None, None, 0, false)
+            .unwrap();
+        let play = wait_for_started_play(&mut runtime);
+        match (
+            prepared,
+            super::super::handle(request(), &token, &mut runtime),
+        ) {
+            (Some(expected), Response::BodyMemberCarrierReceiver { peer, .. }) => {
+                assert_eq!(peer, expected);
+            }
+            (None, Response::Refused { code, .. }) => {
+                assert_eq!(
+                    code,
+                    "original owner identity has not been explicitly prepared"
+                );
+            }
+            _ => panic!("active lookup must return only the prepared peer"),
+        }
+        assert_eq!(
+            runtime.request_owned_body_lull().unwrap(),
+            (Some(play), true)
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while runtime.host.body_is_running() {
+            runtime.progress_owned_body().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

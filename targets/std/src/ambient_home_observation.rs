@@ -12,7 +12,9 @@ use conduit_core::validate_canonical_structured_value as canonical;
 use conduit_semantic_catalog::PreparedAmbientHomeComposition;
 #[cfg(all(target_os = "linux", feature = "linux-display"))]
 pub(crate) use configuration::stage_ambient_worker;
-pub use configuration::{ambient_home_connection_limits, CheckedAmbientHomeSource};
+pub use configuration::{
+    ambient_home_connection_limits, AmbientPhotoSource, CheckedAmbientHomeSource,
+};
 use std::net::SocketAddr;
 
 pub const HOME_OBSERVATION_BYTES: usize =

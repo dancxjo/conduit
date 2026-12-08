@@ -6,6 +6,7 @@ use super::super::JsonModelRefusal;
 pub(super) enum Grammar {
     Census,
     Face,
+    NativeFace,
     GenericPlan,
     NativePlan,
 }
@@ -39,10 +40,13 @@ impl Grammar {
         }
         let (empty, null) = match self {
             Self::Census => unreachable!(),
-            Self::Face => (FACE_EMPTY, &[][..]),
+            Self::Face | Self::NativeFace => (FACE_EMPTY, &[][..]),
             Self::GenericPlan | Self::NativePlan => (PLAN_EMPTY, PLAN_NULL),
         };
         let value = skip_space(remaining);
+        if matches!(self, Self::NativeFace) && key == b"composition" {
+            return native_face_composition(value);
+        }
         // A selected Line names its Base with a string newtype. A placement's
         // BaseProviderBinding is an owning record, which this model excludes.
         // Strings already have their own conservative census storage charge.
@@ -55,6 +59,9 @@ impl Grammar {
         }
 
         if matches!(self, Self::NativePlan) {
+            if key == b"configuration" {
+                return native_label_configuration(value);
+            }
             if key == b"laws" {
                 return native_laws(value);
             }
@@ -85,6 +92,71 @@ fn skip_space(bytes: &[u8]) -> &[u8] {
         .take_while(|byte| matches!(byte, b' ' | b'\n' | b'\r' | b'\t'))
         .count();
     &bytes[length..]
+}
+
+// Native Mask Gears carry one bounded Text label and its checked Kind rule.
+fn native_label_configuration(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    let bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    let bytes =
+        strip_tokens(bytes, &[b"{", br#""key""#, b":", br#""label""#, b","]).ok_or(refused)?;
+    if let Some(label) = strip_tokens(
+        bytes,
+        &[br#""value""#, b":", b"{", br#""Text""#, b":", b"\""],
+    ) {
+        let length = label
+            .iter()
+            .take(conduit_core::MAXIMUM_DATA_LABEL_BYTES as usize + 1)
+            .position(|byte| *byte == b'"')
+            .ok_or(refused)?;
+        let raw = &label[..length];
+        if !raw.contains(&b'\\')
+            && core::str::from_utf8(raw).is_ok_and(conduit_core::valid_data_label)
+            && strip_tokens(&label[length + 1..], &[b"}", b"}", b"]"]).is_some()
+        {
+            return Ok(());
+        }
+    } else if strip_tokens(
+        bytes,
+        &[
+            br#""default_value""#,
+            b":",
+            b"{",
+            br#""Text""#,
+            b":",
+            br#""""#,
+            b"}",
+            b",",
+            br#""rule""#,
+            b":",
+            b"{",
+            br#""DataLabel""#,
+            b":",
+            b"{",
+            br#""maximum""#,
+            b":",
+            b"128",
+            b"}",
+            b"}",
+            b"}",
+            b"]",
+        ],
+    )
+    .is_some()
+    {
+        return Ok(());
+    }
+    Err(refused)
+}
+
+fn strip_tokens<'a>(mut bytes: &'a [u8], tokens: &[&[u8]]) -> Option<&'a [u8]> {
+    for &token in tokens {
+        bytes = skip_space(bytes).strip_prefix(token)?;
+    }
+    Some(bytes)
 }
 
 // Only this plain semantic-law variant has an owning receipt. The ordinary
@@ -142,4 +214,47 @@ fn after_array(bytes: &[u8]) -> Option<&[u8]> {
         }
     }
     None
+}
+
+// Canonical native owner serialization orders the four relation fields. Only
+// the two plain Home relations are admitted here. Canonical identity strings
+// need no escapes; the owning decoder still validates their IDs and scope.
+fn native_face_composition(bytes: &[u8]) -> Result<(), JsonModelRefusal> {
+    let refused = JsonModelRefusal::Unsupported;
+    let mut bytes = skip_space(bytes.strip_prefix(b"[").ok_or(refused)?);
+    if bytes.starts_with(b"]") {
+        return Ok(());
+    }
+    for _ in 0..2 {
+        bytes = skip_space(bytes.strip_prefix(b"{").ok_or(refused)?);
+        for key in [br#""identity""#.as_slice(), br#""source""#, br#""target""#] {
+            bytes = skip_space(bytes.strip_prefix(key).ok_or(refused)?);
+            bytes = skip_space(bytes.strip_prefix(b":").ok_or(refused)?);
+            bytes = bytes.strip_prefix(b"\"").ok_or(refused)?;
+            let length = bytes
+                .iter()
+                .take(crate::MAX_FACE_ID_BYTES + 1)
+                .position(|byte| *byte == b'"')
+                .ok_or(refused)?;
+            if bytes[..length].contains(&b'\\') {
+                return Err(refused);
+            }
+            bytes = skip_space(&bytes[length + 1..]);
+            bytes = skip_space(bytes.strip_prefix(b",").ok_or(refused)?);
+        }
+        bytes = skip_space(bytes.strip_prefix(br#""kind""#).ok_or(refused)?);
+        bytes = skip_space(bytes.strip_prefix(b":").ok_or(refused)?);
+        bytes = skip_space(
+            bytes
+                .strip_prefix(br#""Subordinate""#)
+                .or_else(|| bytes.strip_prefix(br#""Associate""#))
+                .ok_or(refused)?,
+        );
+        bytes = skip_space(bytes.strip_prefix(b"}").ok_or(refused)?);
+        if bytes.starts_with(b"]") {
+            return Ok(());
+        }
+        bytes = skip_space(bytes.strip_prefix(b",").ok_or(refused)?);
+    }
+    Err(refused)
 }

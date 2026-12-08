@@ -6,13 +6,20 @@ use conduit_std_offers::{
 };
 use std::net::SocketAddr;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmbientPhotoSource {
+    Disabled,
+    NasaApod,
+    RetainedCache,
+}
+
 pub struct CheckedAmbientHomeSource<'a> {
     pub implementation: &'a str,
     pub timezone: Option<&'a str>,
     pub weather_endpoint: Option<SocketAddr>,
     pub source_pool: &'a str,
     pub memory_pool: &'a str,
-    pub acquire_nasa_photos: bool,
+    pub photo_source: AmbientPhotoSource,
 }
 
 impl<'a> CheckedAmbientHomeSource<'a> {
@@ -66,12 +73,15 @@ impl<'a> CheckedAmbientHomeSource<'a> {
         if text("provider_access")? != "operator-admitted" {
             return Err("Ambient source requires explicit operator provider access".into());
         }
-        let acquire_nasa_photos = match text("photo_source")? {
-            "nasa-apod" => true,
-            "disabled" => false,
+        let photo_source = match text("photo_source")? {
+            "nasa-apod" => AmbientPhotoSource::NasaApod,
+            "disabled" => AmbientPhotoSource::Disabled,
+            "retained-cache" if cfg!(target_os = "linux") => AmbientPhotoSource::RetainedCache,
             _ => return Err("checked Ambient photo source is unsupported".into()),
         };
-        if implementation == AMBIENT_CLOCK_SOURCE_IMPLEMENTATION && acquire_nasa_photos {
+        if implementation == AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
+            && photo_source != AmbientPhotoSource::Disabled
+        {
             return Err("the standalone clock worker has no admitted photo acquisition".into());
         }
         if weather_endpoint.is_some_and(|address| address.port() == 0) || source_pool == memory_pool
@@ -86,7 +96,7 @@ impl<'a> CheckedAmbientHomeSource<'a> {
             weather_endpoint,
             source_pool,
             memory_pool,
-            acquire_nasa_photos,
+            photo_source,
         })
     }
 }
@@ -140,12 +150,58 @@ impl crate::StdHost {
     where
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
     {
+        unsafe {
+            Self::from_selected_ambient_owner_image(
+                config,
+                image,
+                catalog,
+                checked,
+                playback,
+                grant,
+                prepare_deck,
+                None,
+                None,
+                None,
+            )
+        }
+    }
+
+    /// Prepare both selected Source Bases under the original IMAGE memory.
+    ///
+    /// # Safety
+    /// The Root must independently own both Sources and ensure each factory
+    /// stays within its preparation and retained limits.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn from_selected_ambient_owner_image<F>(
+        config: crate::StdHostConfig,
+        image: &conduit_host_make::HostImage,
+        catalog: &conduit_host_make::MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        grant: conduit_core::AuthorityGrant,
+        prepare_deck: F,
+        compiler: Option<crate::ImageImmediateSource<'_>>,
+        cpu: Option<crate::SelectedCpuWorkspace>,
+        creche: Option<crate::ImageCrecheSlot<'_>>,
+    ) -> Result<Self, String>
+    where
+        F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
+    {
         use crate::{
             image_initialization::{prepare_playback_on, InitialBases},
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
+        let creche = creche
+            .map(|selected| selected.stage(&config, image, &memory))
+            .transpose()?;
+        let cpu = cpu
+            .map(|selected| selected.prepare(&config, image, checked))
+            .transpose()?;
+        let compiler = compiler
+            .map(|selected| selected.stage(image, &memory))
+            .transpose()?;
         let playback = playback
             .map(|selected| {
                 prepare_playback_on(&config, image, catalog, checked, selected, &memory)
@@ -157,6 +213,9 @@ impl crate::StdHost {
             catalog,
             InitialBases {
                 worker: Some(worker),
+                compiler,
+                cpu,
+                creche,
                 playback,
                 memory: Some(memory),
                 ..InitialBases::default()

@@ -71,17 +71,13 @@ pub(super) fn serve_optional_face_snapshot(
             }
             .into(),
         });
-    let mut grant = if return_requested
-        && matches!(&response, OwnerFaceSnapshotResponse::Snapshot { face, .. }
-            if mask == return_route::MaskSelection::Terminal || crate::durable_host_control::has_native_return_route_intent(face))
-    {
-        Some(return_route::Grant::issue_until(
-            member,
-            mask,
-            encounter_expiry,
-        )?)
-    } else {
-        None
+    let mut grant = match &response {
+        OwnerFaceSnapshotResponse::Snapshot { face, .. } if return_requested => {
+            let mut grant = return_route::Grant::issue_until(member, mask, encounter_expiry)?;
+            grant.select_face_interactions(face);
+            Some(grant)
+        }
+        _ => None,
     };
     let selected = if let (Some(grant), OwnerFaceSnapshotResponse::Snapshot { route, .. }) =
         (grant.as_ref(), &mut response)
@@ -107,7 +103,10 @@ pub(super) fn serve_optional_face_snapshot(
         ..
     } = &mut response
     {
-        *interactions_admitted = selected;
+        *interactions_admitted = selected
+            && grant
+                .as_ref()
+                .is_some_and(return_route::Grant::interactions_admitted);
     }
     if !selected {
         grant = None;

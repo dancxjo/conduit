@@ -4,14 +4,23 @@ use super::*;
 pub(super) fn handle(request: Request, runtime: &mut DurableHostRuntime) -> Response {
     match request {
         Request::BodyMemberCarrierReceiver { protocol, .. } if protocol == PROTOCOL => {
+            let playing = runtime.host.body_is_running();
             match &mut runtime.host {
                 HostSource::Body { owner, root, .. } => {
-                    #[cfg(unix)]
-                    let peer = owner.prepare_installed_member_carrier_receiver(root);
-                    #[cfg(not(unix))]
-                    let peer = {
-                        let _ = root;
-                        owner.prepare_current_member_carrier_receiver()
+                    let peer = if playing {
+                        // A standing listener can verify its pin during a Play.
+                        // Only an idle owner can prepare or install key custody.
+                        owner.member_carrier_peer()
+                    } else {
+                        #[cfg(unix)]
+                        {
+                            owner.prepare_installed_member_carrier_receiver(root)
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = root;
+                            owner.prepare_current_member_carrier_receiver()
+                        }
                     };
                     peer.map(|peer| Response::BodyMemberCarrierReceiver {
                         protocol: PROTOCOL,
