@@ -245,6 +245,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &AUDIO_RENDER_DEMAND_FACTORY,
     &AUDIO_PLAY_FACTORY,
     &CONTINUOUS_AUDIO_PLAY_FACTORY,
+    &super::super::audio_play_back::REPLY_AUDIO_PLAY_FACTORY,
     &WAV_ARTIFACT_FACTORY,
     &PCM_PROFILE_CONVERSION_FACTORY,
     &super::super::pcm_profile_conversion_back::FLOW_FACTORY,

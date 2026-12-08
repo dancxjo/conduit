@@ -32,8 +32,11 @@ impl StdHost {
 
     fn funded_standing_playback_bytes(&self, fragment: &PlanFragment) -> Result<usize, String> {
         let mut placements = fragment.placements.iter().filter(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+            matches!(
+                placement.implementation_id.as_str(),
+                conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            )
         });
         let Some(placement) = placements.next() else {
             return Ok(0);

@@ -21,17 +21,36 @@ pub(super) static CONTINUOUS_AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static REPLY_AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+pub(super) fn supports_call(contract: &str) -> bool {
+    matches!(
+        contract,
+        HOST_CALL | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION
+    )
+}
+
+fn reply(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str() == conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+}
+
 pub(super) fn supports(placement: &PlannedGear) -> bool {
     matches!(
         placement.implementation_id.as_str(),
         conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
     )
 }
 
 fn continuous(placement: &PlannedGear) -> bool {
-    placement.implementation_id.as_str()
-        == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+    reply(placement)
+        || placement.implementation_id.as_str()
+            == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
 }
 
 pub(super) struct AudioPlayBack {
@@ -39,6 +58,8 @@ pub(super) struct AudioPlayBack {
     pending: Option<RequestId>,
     next_request: u32,
     drain_marker: ValueRef,
+    maximum_input_bytes: u32,
+    reply: bool,
     draining: bool,
     closed: bool,
 }
@@ -78,10 +99,7 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             {
                 return step_fail(60);
             }
-            let Ok(input) = BoundedValueRef::new(
-                value,
-                conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
-            ) else {
+            let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return step_fail(62);
             };
             let Some(encoded) = input_bytes.input(PortId(0)) else {
@@ -101,7 +119,11 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
                 if let Err(failure) = work.frame(encoded) {
                     return StepOutcome::Fail(failure);
                 }
-            } else if let Err(failure) = validate_standing_frame(encoded) {
+            } else if let Err(failure) = if self.reply {
+                Ok(())
+            } else {
+                validate_standing_frame(encoded)
+            } {
                 return StepOutcome::Fail(failure);
             }
             io.consume(PortId(0)).expect("present audio playback block");
@@ -115,10 +137,8 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
 
         if io.input_closed(PortId(0)) && self.pending.is_none() && !self.closed {
             let request = RequestId(self.next_request);
-            let Ok(input) = BoundedValueRef::new(
-                self.drain_marker,
-                conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
-            ) else {
+            let Ok(input) = BoundedValueRef::new(self.drain_marker, self.maximum_input_bytes)
+            else {
                 return step_fail(62);
             };
             io.consume_closed(PortId(0))
@@ -180,7 +200,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
                 + 1
         },
         sign_items: 64,
-        maximum_value_bytes: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
+        maximum_value_bytes: placement.host_calls[0].maximum_input_bytes,
     })
 }
 
@@ -201,13 +221,17 @@ fn prepare(
         pending: None,
         next_request: 0,
         drain_marker,
+        maximum_input_bytes: placement.host_calls[0].maximum_input_bytes,
+        reply: reply(placement),
         draining: false,
         closed: false,
     }))
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = if continuous(placement) {
+    let offer = if reply(placement) {
+        conduit_std_offers::audio_play_pcm_reply_alsa_offer()
+    } else if continuous(placement) {
         conduit_std_offers::audio_continuous_play_alsa_offer()
     } else {
         offer()
@@ -236,7 +260,7 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || placement.authority.len() != 1
         || authority.is_none_or(|binding| {
             binding.contract_id.as_str() != conduit_std_offers::AUDIO_PLAYBACK_AUTHORITY_CONTRACT
-                || binding.host_call_contract_id.as_str() != HOST_CALL
+                || binding.host_call_contract_id != offer.host_calls[0].contract_id
                 || binding.subject_kind.as_str() != conduit_audio::AUDIO_PCM_INFO_ID
                 || binding.host_id != placement.host_id
                 || binding.boot_id != placement.boot_id
@@ -286,9 +310,18 @@ pub(super) fn prepare_session(
 
 pub(super) fn execute(
     session: &mut crate::hosted_audio::PlaybackSession,
+    contract: &str,
     input: &[u8],
 ) -> conduit_kernel::HostCallOutcome {
-    let result = if input == DRAIN_MARKER {
+    let result = if contract == conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION {
+        match session {
+            crate::hosted_audio::PlaybackSession::Alsa(session) if input == DRAIN_MARKER => {
+                session.finish_reply_playback()
+            }
+            crate::hosted_audio::PlaybackSession::Alsa(session) => session.play_reply_event(input),
+            _ => Err(crate::hosted_audio::PlaybackFailure::InvalidLifecycle),
+        }
+    } else if input == DRAIN_MARKER {
         session.drain()
     } else {
         session.write_frame(input)

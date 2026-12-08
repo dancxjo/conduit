@@ -150,27 +150,61 @@ pub fn music_synth_reference_offer() -> CapabilityOffer {
 }
 
 pub fn audio_play_alsa_hw_offer() -> CapabilityOffer {
-    playback_offer(false)
+    playback_offer(PlaybackContract::Finite)
 }
 
 pub fn audio_continuous_play_alsa_offer() -> CapabilityOffer {
-    playback_offer(true)
+    playback_offer(PlaybackContract::Continuous)
 }
 
-fn playback_offer(continuous: bool) -> CapabilityOffer {
-    let (contract, revision, capability, implementation) = if continuous {
-        (
+pub const AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-alsa-pcm-replies@1";
+pub const AUDIO_PLAY_PCM_REPLY_OPERATION: &str = "conduit.host/alsa-pcm-reply-play@1";
+pub const AUDIO_PLAY_PCM_REPLY_INPUT_BYTES: u32 =
+    conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES
+        + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+
+enum PlaybackContract {
+    Finite,
+    Continuous,
+    Reply,
+}
+
+pub fn audio_play_pcm_reply_alsa_offer() -> CapabilityOffer {
+    playback_offer(PlaybackContract::Reply)
+}
+
+fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
+    let (contract, revision, capability, implementation) = match mode {
+        PlaybackContract::Continuous => (
             conduit_semantic_catalog::audio_continuous_play_contract(),
             conduit_semantic_catalog::AUDIO_CONTINUOUS_PLAY_REVISION,
             AUDIO_CONTINUOUS_PLAY_ALSA_CAPABILITY,
             AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
-        )
-    } else {
-        (
+        ),
+        PlaybackContract::Finite => (
             conduit_semantic_catalog::audio_play_contract(),
             conduit_semantic_catalog::AUDIO_PLAY_REVISION,
             "audio-play-alsa-hw",
             AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+        ),
+        PlaybackContract::Reply => (
+            conduit_semantic_catalog::audio_play_pcm_reply_contract(),
+            conduit_semantic_catalog::AUDIO_PLAY_PCM_REPLY_REVISION,
+            "audio-play-pcm-replies",
+            AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION,
+        ),
+    };
+    let (operation, input_kind, input_bytes) = if matches!(mode, PlaybackContract::Reply) {
+        (
+            AUDIO_PLAY_PCM_REPLY_OPERATION,
+            conduit_audio::PCM_REPLY_EVENT_VALUE_KIND,
+            AUDIO_PLAY_PCM_REPLY_INPUT_BYTES,
+        )
+    } else {
+        (
+            AUDIO_PLAY_ALSA_HW_OPERATION,
+            AUDIO_PCM_INFO_ID,
+            conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         )
     };
     conduit_semantic_catalog::realization_offer(
@@ -183,16 +217,16 @@ fn playback_offer(continuous: bool) -> CapabilityOffer {
             AUDIO_PLAY_ALSA_HW_ARTIFACT,
         ),
         vec![HostCallRequirement {
-            contract_id: HostCallContractId::from(AUDIO_PLAY_ALSA_HW_OPERATION),
-            target_kind: Some(kind_id(AUDIO_PCM_INFO_ID)),
+            contract_id: HostCallContractId::from(operation),
+            target_kind: Some(kind_id(input_kind)),
             maximum_in_flight: 1,
-            maximum_input_bytes: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
+            maximum_input_bytes: input_bytes,
             maximum_output_bytes: 0,
         }],
         vec![resource_requirement(AUDIO_PLAYBACK_RESOURCE_CLASS, 1)],
         vec![AuthorityRequirement {
             contract_id: AuthorityContractId::from(AUDIO_PLAYBACK_AUTHORITY_CONTRACT),
-            host_call_contract_id: HostCallContractId::from(AUDIO_PLAY_ALSA_HW_OPERATION),
+            host_call_contract_id: HostCallContractId::from(operation),
             subject_kind: kind_id(AUDIO_PCM_INFO_ID),
         }],
     )

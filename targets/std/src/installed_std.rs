@@ -1052,7 +1052,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .as_mut()
                     .expect("matched native source")
                     .cancel();
-            } else if cancelled_operation.contract_id.as_str() == audio_play_back::HOST_CALL {
+            } else if audio_play_back::supports_call(cancelled_operation.contract_id.as_str()) {
                 let session = playback_sessions
                     .get_mut(usize::from(cancellation.node.0))
                     .and_then(Option::as_mut)
@@ -2265,14 +2265,14 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     )
                     .map_err(|error| format!("complete reference synth render: {error:?}"))?;
                 continue;
-            } else if contract.as_str() == audio_play_back::HOST_CALL {
+            } else if audio_play_back::supports_call(contract.as_str()) {
                 let session = playback_sessions
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
                     .ok_or_else(|| {
                         "audio/play request has no exact admitted session".to_string()
                     })?;
-                let outcome = audio_play_back::execute(session, input);
+                let outcome = audio_play_back::execute(session, contract.as_str(), input);
                 host_calls.record(request)?;
                 scheduler
                     .complete_host_call(request.node, request.request, outcome)

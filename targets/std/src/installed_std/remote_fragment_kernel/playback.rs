@@ -75,7 +75,7 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|op| op.node == request.node && op.call == request.call)
             .ok_or("remote playback request has no exact lowered operation")?;
-        if operation.contract_id.as_str() != audio_play_back::HOST_CALL {
+        if !audio_play_back::supports_call(operation.contract_id.as_str()) {
             return Ok(false);
         }
         let input = self
@@ -88,7 +88,7 @@ impl InstalledRemoteFragment {
             .find(|(node, _)| *node == request.node)
             .map(|(_, session)| session)
             .ok_or("remote audio/play has no exact prepared session")?;
-        let outcome = audio_play_back::execute(session, input);
+        let outcome = audio_play_back::execute(session, operation.contract_id.as_str(), input);
         self.complete_host_call(request, outcome)?;
         Ok(true)
     }
@@ -103,7 +103,7 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|op| op.node == cancellation.node && op.call == cancellation.call)
             .ok_or("remote playback cancellation has no exact lowered operation")?;
-        if operation.contract_id.as_str() != audio_play_back::HOST_CALL {
+        if !audio_play_back::supports_call(operation.contract_id.as_str()) {
             return Ok(false);
         }
         let session = self
