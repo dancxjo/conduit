@@ -158,4 +158,77 @@ mod tests {
         drop(adapter);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn retiring_an_unpolled_launch_reaps_child_and_allows_next_play() {
+        let (root, executable, model) = fixture(
+            r#"#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --output-file) out=$2; shift 2;;
+        *) shift;;
+    esac
+done
+mark="${0%/*}/active-pid"
+if [ ! -e "$mark" ]; then
+    printf '%s\n' "$$" > "$mark"
+    exec sleep 30
+fi
+printf 'Pete, status\n' > "$out.txt"
+"#,
+        );
+        let mut adapter = discover(&executable, &model)
+            .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(10)))
+            .unwrap();
+        let language = crate::hosted_language::tests::request("language/english");
+        let clip = conduit_audio::encode_pcm_clip(&[&pcm(&[1, -2, 3, -4])]).unwrap();
+        let mut worker =
+            WhisperWindowWorker::prepare(&adapter, language.clone(), clip.len()).unwrap();
+        worker.dispatch(&clip).unwrap();
+
+        let marker = root.join("active-pid");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&marker) {
+                if let Ok(pid) = text.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
+            assert!(Instant::now() < deadline, "fixture provider did not start");
+            thread::sleep(Duration::from_millis(1));
+        };
+        let process = std::path::PathBuf::from(format!("/proc/{pid}"));
+        assert!(process.exists());
+        assert!(adapter.workspace.join("turn/input.wav").is_file());
+
+        // Leave the launch result in the mailbox, as when the member retires
+        // its Play before polling the pending recognition.
+        drop(worker);
+        assert!(!process.exists(), "retired launch must reap its provider");
+        assert!(!adapter.workspace.join("turn").exists());
+
+        let mut next = WhisperWindowWorker::prepare(&adapter, language, clip.len()).unwrap();
+        next.dispatch(&clip).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut operation = loop {
+            if let Some(operation) = next.poll().unwrap() {
+                break operation;
+            }
+            assert!(Instant::now() < deadline, "next Play did not launch");
+            thread::sleep(Duration::from_millis(1));
+        };
+        let result = adapter
+            .wait_for_recognition(&mut operation, || false)
+            .unwrap();
+        let committed = conduit_tongues::commit_recognized_clip(&clip, &result)
+            .unwrap()
+            .unwrap();
+        assert_eq!(committed.message().text, "Pete, status");
+        assert!(!adapter.workspace.join("turn").exists());
+        drop(next);
+        drop(adapter);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
