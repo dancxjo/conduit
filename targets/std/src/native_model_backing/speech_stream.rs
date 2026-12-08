@@ -53,7 +53,12 @@ impl PreparedRyanStream {
         placement: &PlannedGear,
         timeout: Duration,
     ) -> Result<Self, RyanStreamFailure> {
-        Self::prepare_with_frontend(SpeechFrontend::Reference(frontend), worker, placement, timeout)
+        Self::prepare_with_frontend(
+            SpeechFrontend::Reference(frontend),
+            worker,
+            placement,
+            timeout,
+        )
     }
 
     pub(super) fn prepare_with_phonemizer(
@@ -105,7 +110,9 @@ impl PreparedRyanStream {
             SpeechFrontend::Reference(_) => Ok(()),
             SpeechFrontend::Funded(worker) => worker.retire(),
         };
-        speech.and(phonemes).map_err(|error| format!("retire Ryan stream: {error:?}"))
+        speech
+            .and(phonemes)
+            .map_err(|error| format!("retire Ryan stream: {error:?}"))
     }
 
     /// A continuation is issued by the speech Back after the previous PCM
@@ -119,7 +126,7 @@ impl PreparedRyanStream {
         match result {
             Ok(length) => Ok(length.map(|length| &self.block[..length])),
             Err(error) => {
-                let _ = self.worker.unload();
+                let _ = self.retire();
                 Err(error)
             }
         }
@@ -135,7 +142,7 @@ impl PreparedRyanStream {
         match self.advance_reply(event, cancelled) {
             Ok(length) => Ok(length.map(|length| &self.block[..length])),
             Err(error) => {
-                let _ = self.worker.unload();
+                let _ = self.retire();
                 Err(error)
             }
         }
@@ -153,7 +160,7 @@ impl PreparedRyanStream {
         match conduit_tongues::CommittedReplySpeech::decode(input) {
             Ok(event) => self.next_reply_event(event, cancelled),
             Err(_) => {
-                let _ = self.worker.unload();
+                let _ = self.retire();
                 Err(RyanStreamFailure::InvalidInput)
             }
         }
@@ -249,9 +256,22 @@ impl PreparedRyanStream {
         let start = Instant::now();
         let mut tokens = [0; TOKEN_LIMIT];
         let length = match &mut self.frontend {
-            SpeechFrontend::Funded(worker) => worker.encode(&segment.text, &mut tokens, start + self.timeout)?,
+            SpeechFrontend::Funded(worker) => {
+                match worker.encode(&segment.text, &mut tokens, start + self.timeout, &cancelled) {
+                    Err(NativeBackingRefusal::Cancelled) => {
+                        return Err(RyanStreamFailure::Cancelled)
+                    }
+                    Err(NativeBackingRefusal::PreparationTimedOut) => {
+                        return Err(RyanStreamFailure::TimedOut)
+                    }
+                    result => result?,
+                }
+            }
             SpeechFrontend::Reference(frontend) => frontend.encode(&segment.text, &mut tokens)?,
         };
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
         self.worker.begin(&tokens[..length])?;
         loop {
             if cancelled() {

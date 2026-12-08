@@ -142,14 +142,18 @@ impl PreparedPhonemizer {
         text: &str,
         tokens: &mut [i64],
         deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<usize, Refusal> {
         if text.is_empty() || text.len() > TEXT_BYTES {
             return Err(Refusal::InvalidInput);
         }
-        let result = self.exchange(text, tokens, deadline);
+        let result = self.exchange(text, tokens, deadline, cancelled);
         if matches!(
             result,
-            Err(Refusal::Io | Refusal::Protocol | Refusal::PreparationTimedOut)
+            Err(Refusal::Io
+                | Refusal::Protocol
+                | Refusal::PreparationTimedOut
+                | Refusal::Cancelled)
         ) {
             let _ = self.retire();
         }
@@ -161,8 +165,9 @@ impl PreparedPhonemizer {
         text: &str,
         tokens: &mut [i64],
         expires: Instant,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<usize, Refusal> {
-        let deadline = Deadline::new(expires);
+        let deadline = Deadline::new(expires).with_cancellation(cancelled);
         let input = self.input.as_mut().ok_or(Refusal::ProviderLost)?;
         let output = self.output.as_mut().ok_or(Refusal::ProviderLost)?;
         write_bytes(&mut deadline.io(input), text.as_bytes())
@@ -288,7 +293,9 @@ mod tests {
             let expected_length = reference.encode(utterance, &mut expected).unwrap();
             let deadline = Instant::now() + Duration::from_secs(2);
             let probe = crate::allocation_probe::begin();
-            let length = prepared.encode(utterance, &mut actual, deadline).unwrap();
+            let length = prepared
+                .encode(utterance, &mut actual, deadline, &|| false)
+                .unwrap();
             assert_eq!(probe.finish_bytes(), 0);
             assert_eq!(length, expected_length);
             assert_eq!(actual, expected);
@@ -298,13 +305,24 @@ mod tests {
             prepared.encode(
                 "in\0valid",
                 &mut untouched,
-                Instant::now() + Duration::from_secs(2)
+                Instant::now() + Duration::from_secs(2),
+                &|| false,
             ),
             Err(Refusal::InvalidInput),
         );
         assert_eq!(untouched, [-1; TOKEN_LIMIT]);
-        prepared.retire().unwrap();
+        assert_eq!(
+            prepared.encode(
+                "Cancelled phrase.",
+                &mut untouched,
+                Instant::now() + Duration::from_secs(2),
+                &|| true,
+            ),
+            Err(Refusal::Cancelled),
+        );
+        assert_eq!(untouched, [-1; TOKEN_LIMIT]);
         assert_eq!(memory.load(Ordering::Acquire), baseline);
+        prepared.retire().unwrap();
         println!("Ryan phonemizer hard address-space limit={ADDRESS_SPACE_BYTES} reservation={charge} returned to baseline");
     }
 }

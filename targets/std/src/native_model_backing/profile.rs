@@ -84,6 +84,7 @@ pub enum NativeBackingRefusal {
     InvalidLedger,
     BackingPreparation,
     PreparationTimedOut,
+    Cancelled,
     ExecutionBoundary,
     ProviderLost,
     InvalidInput,
