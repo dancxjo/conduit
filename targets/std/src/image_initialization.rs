@@ -26,6 +26,8 @@ mod microphone;
 #[cfg(all(target_os = "linux", feature = "linux-display"))]
 pub(crate) use microphone::InitialMicrophone;
 mod playback;
+#[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+mod ollama;
 mod quantity_face;
 mod recognition;
 mod reported_generation_face;
@@ -102,6 +104,7 @@ impl StdHost {
                 conduit_std_offers::TICK_IMPLEMENTATION
                     | conduit_std_offers::TIME_EVERY_IMPLEMENTATION
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
+                    | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION
@@ -314,6 +317,9 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::speech_endpoint_offer());
+        }
+        if manifest.implementations.iter().any(|id| id == conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION) {
+            candidate_capabilities.push(conduit_std_offers::model_result_flow_to_text_std_offer());
         }
         initial.project_native(
             &config,

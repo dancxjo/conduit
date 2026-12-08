@@ -18,6 +18,7 @@ mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
 mod microphone_initialization;
+pub mod ollama_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
@@ -97,6 +98,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::whisper_clip_speech_offer(),
             conduit_std_offers::speech_endpoint_offer(),
+            conduit_std_offers::model_result_flow_to_text_std_offer(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
             conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),
@@ -233,8 +235,10 @@ fn package_catalog() -> PackageCatalogContribution {
     ]);
     implementations.extend(ryan_initialization::operation_metadata());
     implementations.extend(microphone_initialization::operation_metadata());
+    implementations.extend([ollama_initialization::operation_metadata()]);
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
+            ollama_initialization::catalog_entry(),
             (
                 CPU_IMPLEMENTATION.into(),
                 cpu_initialization::cpu_initialization_contract(),
@@ -416,6 +420,7 @@ impl HostMakePackage for HostedMakePackage {
                 recognition_initialization::offer(),
                 ryan_initialization::offer(),
                 microphone_initialization::offer(),
+                ollama_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
                 offer("serial/text", "hosted/serial@1", "base-serial"),

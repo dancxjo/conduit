@@ -24,10 +24,45 @@ impl StdHost {
         catalog: &MakeCatalog,
         checked: &conduit_host_make::CheckedHostConfiguration,
     ) -> Result<Self, String> {
+        Self::from_selected_model_image(config, image, catalog, checked)
+    }
+
+    pub fn from_selected_model_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+    ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
-        let selection = CheckedRyanInitialization::from_configuration(checked)?
-            .ok_or("selected IMAGE has no checked Ryan Base")?;
+        let ryan = InitialRyan::stage_if_selected(&config, image, checked, &memory)?;
+        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+        let ollama = super::ollama::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
+        Self::from_selected_initial_bases(
+            config.clone(),
+            image,
+            catalog,
+            InitialBases {
+                ryan,
+                ollama,
+                memory: Some(memory),
+                ..InitialBases::default()
+            },
+        )
+    }
+}
+impl InitialRyan {
+    pub(super) fn stage_if_selected(
+        config: &StdHostConfig,
+        image: &HostImage,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        memory: &StagedImageMemory<'_>,
+    ) -> Result<Option<Self>, String> {
+        let Some(selection) = CheckedRyanInitialization::from_configuration(checked)? else {
+            return Ok(None);
+        };
         let base = image
             .manifest
             .base_selections
@@ -67,16 +102,7 @@ impl StdHost {
             capabilities,
             resources: vec![pool],
         };
-        Self::from_selected_initial_bases(
-            config.clone(),
-            image,
-            catalog,
-            InitialBases {
-                ryan: Some(InitialRyan { entry, provider }),
-                memory: Some(memory),
-                ..InitialBases::default()
-            },
-        )
+        Ok(Some(InitialRyan { entry, provider }))
     }
 }
 

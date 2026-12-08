@@ -21,6 +21,8 @@ pub(crate) struct InitialBases<'a> {
         target_env = "gnu"
     ))]
     pub(crate) ryan: Option<super::ryan::InitialRyan>,
+    #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+    pub(crate) ollama: Option<super::ollama::InitialOllama>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -45,6 +47,18 @@ impl InitialBases<'_> {
         .flatten()
         .chain(self.ryan_entry())
         .chain(self.microphone_entry())
+        .chain(self.ollama_entry())
+    }
+
+    fn ollama_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+        {
+            self.ollama.as_ref().map(|ollama| &ollama.entry)
+        }
+        #[cfg(not(all(target_os = "linux", feature = "native-model-backing")))]
+        {
+            None
+        }
     }
 
     fn microphone_entry(&self) -> Option<&BaseProviderEntry> {
@@ -353,6 +367,10 @@ impl InitialBases<'_> {
         #[cfg(target_os = "linux")]
         if let Some(microphone) = self.microphone.take() {
             _host.microphone = Some(microphone.adapter);
+        }
+        #[cfg(all(target_os = "linux", feature = "native-model-backing"))]
+        if let Some(ollama) = self.ollama.take() {
+            _host.local_model = Some(Box::new(ollama.adapter));
         }
         _host.selected_creche = self.creche.take();
         if let Some(compiler) = self.compiler.take() {

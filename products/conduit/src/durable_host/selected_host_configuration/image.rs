@@ -98,7 +98,7 @@ impl Selection {
             .configuration()
             .bases
             .iter()
-            .any(|base| base.kind == "speech/synthesizer")
+            .any(|base| matches!(base.kind.as_str(), "speech/synthesizer" | "compute/ollama"))
         {
             #[cfg(all(
                 feature = "native-model-backing",
@@ -107,7 +107,7 @@ impl Selection {
                 target_env = "gnu"
             ))]
             {
-                return StdHost::from_selected_timer_and_ryan_image(
+                return StdHost::from_selected_model_image(
                     config,
                     image,
                     &conduit_workspace_make::catalog(),
@@ -121,7 +121,8 @@ impl Selection {
                 target_env = "gnu"
             )))]
             return Err(
-                "selected Ryan IMAGE requires native model backing on x86_64 GNU/Linux".into(),
+                "selected speech or Ollama IMAGE requires native model backing on x86_64 GNU/Linux"
+                    .into(),
             );
         }
         let ambient_selected = super::ambient::selected(&checked);

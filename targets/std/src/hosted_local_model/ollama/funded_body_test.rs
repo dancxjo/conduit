@@ -70,9 +70,34 @@ fn checked_body_play_funds_two_committed_speech_replies() {
     exercise_thinking(ThinkingOutput::Segment);
 }
 
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[path = "checked_model_image_test.rs"]
+mod checked_model_image;
+
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[test]
+#[ignore = "requires the reviewed local Ollama model"]
+fn installed_image_runs_reviewed_ollama_generation() {
+    exercise_thinking(ThinkingOutput::CheckedModel);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ThinkingOutput {
     Result,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    CheckedModel,
     Text,
     Segment,
     #[cfg(all(
@@ -121,21 +146,51 @@ fn exercise_thinking(output: ThinkingOutput) {
         .unwrap()
         .initialize(4096, vec![LocalModelKindProfile::GenerateFlow])
         .unwrap();
-    let mut host = StdHost::new_with_local_model_capabilities(
-        StdHostConfig {
-            host_id: "host/funded-generation".into(),
-            boot_id: "boot/funded-generation".into(),
-            offer_generation: OfferGeneration(1),
-        },
-        StdHostComposition::minimal(),
-        Box::new(adapter),
-        commit_only
-            .then(conduit_std_offers::generated_reply_commit_offer)
-            .into_iter()
-            .collect(),
-    )
-    .unwrap();
-    if !render_voice {
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    let checked_image = output == ThinkingOutput::CheckedModel;
+    #[cfg(not(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
+    let checked_image = false;
+    let config = StdHostConfig {
+        host_id: "host/funded-generation".into(),
+        boot_id: "boot/funded-generation".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let mut host = if checked_image {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            checked_model_image::host(config, &adapter, &name)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        unreachable!("checked model test requires the native host")
+    } else {
+        StdHost::new_with_local_model_capabilities(
+            config,
+            StdHostComposition::minimal(),
+            Box::new(adapter),
+            commit_only
+                .then(conduit_std_offers::generated_reply_commit_offer)
+                .into_iter()
+                .collect(),
+        )
+        .unwrap()
+    };
+    if !render_voice && !checked_image {
         let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
         if commit_only {
             bounds.heap_arena_bytes = 300 * 1024 * 1024;
@@ -248,7 +303,7 @@ fn exercise_thinking(output: ThinkingOutput) {
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: if render_voice || commit_only {
+            connection_byte_capacity: if render_voice || commit_only || checked_image {
                 4096
             } else {
                 65536

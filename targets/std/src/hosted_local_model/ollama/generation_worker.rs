@@ -319,6 +319,7 @@ fn clone_worker_adapter(
         generation_worker: None,
         generation_transport: transport,
         generation_program: None,
+        _image_backing: None,
     }
 }
 

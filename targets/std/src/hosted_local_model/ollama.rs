@@ -45,6 +45,7 @@ pub struct OllamaLocalModelAdapter {
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
     generation_program: Option<std::path::PathBuf>,
+    pub(crate) _image_backing: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
