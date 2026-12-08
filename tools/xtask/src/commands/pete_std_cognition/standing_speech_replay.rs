@@ -107,12 +107,13 @@ pub(crate) fn run(
             if let Some(request) = pending_call(&source, model_node) {
                 assert!(episodes.is_empty());
                 let capture_before = last_completion(&robot, capture_node);
-                let window = Instant::now() + Duration::from_millis(250);
                 parallel_plot_fixture::run(
                     compute,
                     source.identity().active_play_id.as_str(),
                     "Gemma generation",
                 );
+                assert_eq!(pending_call(&source, model_node), Some(request));
+                let window = Instant::now() + Duration::from_millis(250);
                 while last_completion(&robot, capture_node) == capture_before {
                     assert!(
                         Instant::now() < window,
