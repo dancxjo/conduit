@@ -178,6 +178,46 @@ impl crate::TimerAdapter for NoopTimer {
 }
 
 #[test]
+fn active_model_offer_checks_exact_artifact_without_allocating() {
+    let active = offer(vec![
+        LocalModelKindProfile::Generate,
+        LocalModelKindProfile::GenerateFlow,
+    ]);
+    let advertised = active.capability_offers().unwrap();
+    let probe = crate::allocation_probe::begin();
+    for capability in &advertised {
+        let artifact = capability.implementation.artifact_id.as_str();
+        assert_eq!(
+            active.offers_artifact(capability.kind_id.as_str(), artifact),
+            Ok(true)
+        );
+        assert_eq!(
+            active.offers_artifact(conduit_ai::LLM_EMBED_KIND, artifact),
+            Ok(false)
+        );
+        assert_eq!(
+            active.offers_artifact(
+                capability.kind_id.as_str(),
+                conduit_ai::LOCAL_MODEL_ARTIFACT
+            ),
+            Ok(false)
+        );
+    }
+    assert_eq!(probe.finish_bytes(), 0);
+
+    let mut inactive = active;
+    inactive.initialized = false;
+    assert!(
+        inactive
+            .offers_artifact(
+                advertised[0].kind_id.as_str(),
+                advertised[0].implementation.artifact_id.as_str()
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn only_initialized_adapter_capabilities_enter_the_host_advertisement() {
     let host = StdHost::new_with_local_model(
         config(),
