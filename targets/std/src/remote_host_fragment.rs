@@ -40,6 +40,25 @@ pub enum RemoteBodyTimeStepRefusal {
 }
 
 impl AdmittedRemoteFragment {
+    /// Advance a bounded recorded-input fixture while checking its real delivery cursor.
+    #[cfg(feature = "playback-fixture")]
+    pub fn drive_fixture_ingress_delivery(
+        &mut self,
+        endpoint: conduit_kernel::RemoteEndpointId,
+        sequence: u64,
+        mut advance: impl FnMut(&mut Self) -> bool,
+    ) -> Result<bool, crate::remote_cord_sessions::member::MemberCordRefusal> {
+        let evidence = self
+            .runtime
+            .retain_ingress_delivery_evidence(endpoint, sequence)?;
+        while advance(self) {
+            if self.runtime.ingress_delivery_observed(&evidence)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn runtime(&self) -> &InstalledRemoteFragment {
         &self.runtime
     }
@@ -280,23 +299,18 @@ impl StdHost {
         self.prepare_remote_fragment_with_retention(fragment, Default::default())
     }
 
-    /// Install one bounded pure Flow Back on an idle reference fixture Host.
+    /// Register the resident endpoint Back on a reference-only speech fixture Host.
     #[cfg(feature = "playback-fixture")]
-    pub fn install_fixture_frame_back(
-        &mut self,
-        back: crate::HostedFrameBack,
-    ) -> Result<(), String> {
+    pub fn install_fixture_speech_endpoint(&mut self) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
-        if self.hosted_frame.is_some() {
-            return Err("reference fixture already has a hosted frame Back".into());
-        }
         let mut advertisement = self.advertisement.clone();
-        advertisement.capabilities.push(back.offer().clone());
+        advertisement
+            .capabilities
+            .push(conduit_std_offers::speech_endpoint_offer());
         crate::normalize_capability_offers(&mut advertisement.capabilities)?;
         let resources = self.kernel_resources.replacement_for(&advertisement)?;
         self.advertisement = advertisement;
         self.kernel_resources = resources;
-        self.hosted_frame = Some(back);
         Ok(())
     }
 

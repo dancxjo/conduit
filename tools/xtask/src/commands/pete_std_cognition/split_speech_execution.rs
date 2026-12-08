@@ -59,11 +59,14 @@ pub(super) fn run(
     );
     let mut episodes = Vec::with_capacity(2);
     let mut returned = 0;
-    let mut pump = |wire: &mut wire::FixtureLink,
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut pump = |compute: &mut StdHost,
+                    episodes: &mut Vec<conduit_chat::EpisodeRecord>,
+                    wire: &mut wire::FixtureLink,
                     source: &mut AdmittedRemoteFragment,
                     sink: &mut AdmittedRemoteFragment| {
         compute.poll_fixture_committed_clip_call(source).unwrap();
-        let status = settle(compute, source, &mut episodes);
+        let status = settle(compute, source, episodes);
         if transfer_pcm(
             wire,
             source,
@@ -73,18 +76,22 @@ pub(super) fn run(
             returned,
             conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
             |play| {
+                if Instant::now() >= deadline {
+                    return false;
+                }
                 step_speaker(play);
+                true
             },
         ) {
             returned += 1;
         }
         (status, step_speaker(sink), episodes.len(), returned)
     };
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut clips = 0;
     let mut captured = 0;
     for frame in recorded_pcm_frames() {
         assert!(Instant::now() < deadline, "split PCM input timed out");
-        let (status, _, _, _) = pump(&mut wire, &mut source, &mut sink);
+        let (status, _, _, _) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
         assert_ne!(status, SchedulerStatus::Drained);
         assert_eq!(
             sink.admit_external_fore("pcm", track, captured, &frame)
@@ -92,22 +99,33 @@ pub(super) fn run(
             RemoteIngressOutcome::Accepted { sequence: captured },
         );
         step_speaker(&mut sink);
-        assert!(transfer_pcm(
+        if transfer_pcm(
             &mut capture_wire,
             &mut sink,
             &mut source,
             capture_egress,
             capture_ingress,
-            captured,
-            conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES,
-            step_endpoint,
-        ));
+            clips,
+            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            |play| {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                compute.poll_fixture_committed_clip_call(play).unwrap();
+                settle(compute, play, &mut episodes);
+                std::thread::sleep(Duration::from_millis(1));
+                true
+            },
+        ) {
+            clips += 1;
+        }
         captured += 1;
     }
     assert_eq!(captured, 241);
+    assert_eq!(clips, 2);
     loop {
         assert!(Instant::now() < deadline, "split speech reply timed out");
-        let (_, _, count, sent) = pump(&mut wire, &mut source, &mut sink);
+        let (_, _, count, sent) = pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
         if count == 2
             && sent > 0
             && sink
@@ -132,13 +150,14 @@ pub(super) fn run(
         capture_egress,
         &mut source,
         capture_ingress,
-        captured,
+        clips,
     );
     source.close_external_fore("context", track).unwrap();
     let mut closed = false;
     loop {
         assert!(Instant::now() < deadline, "split speech Play did not drain");
-        let (source_status, sink_status, _, sequence) = pump(&mut wire, &mut source, &mut sink);
+        let (source_status, sink_status, _, sequence) =
+            pump(compute, &mut episodes, &mut wire, &mut source, &mut sink);
         if !closed && source.egress_terminal(egress).unwrap() {
             close_cord(&mut wire, &mut source, egress, &mut sink, ingress, sequence);
             closed = true;
@@ -157,28 +176,14 @@ pub(super) fn run(
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
     println!(
-        "Split Plan {} source Play {} speaker Play {} acknowledged consumption of {captured} capture blocks and {returned} reply blocks over loopback TCP and {} playback frames",
+        "Split Plan {} source Play {} speaker Play {} endpointed {captured} local PCM blocks and acknowledged consumption of {clips} uplink clips and {returned} reply blocks over loopback TCP and {} playback frames",
         plan.plan_id.as_str(),
         source.identity().active_play_id.as_str(),
         sink.identity().active_play_id.as_str(),
         audio.metrics.frames_committed
     );
-    verify_remote_signs(
-        &source,
-        egress,
-        capture_ingress,
-        returned,
-        captured,
-        retention,
-    );
-    verify_remote_signs(
-        &sink,
-        capture_egress,
-        ingress,
-        captured,
-        returned,
-        retention,
-    );
+    verify_remote_signs(&source, egress, capture_ingress, returned, clips, retention);
+    verify_remote_signs(&sink, capture_egress, ingress, clips, returned, retention);
     compute.release_remote_fragment(source).unwrap();
     speaker.release_remote_fragment(sink).unwrap();
 }
@@ -292,7 +297,15 @@ fn connect(
     receiver: &mut AdmittedRemoteFragment,
     ingress: RemoteEndpointId,
 ) -> wire::FixtureLink {
-    let mut wire = wire::FixtureLink::connect_loopback();
+    let frame_bytes = sender
+        .sessions()
+        .get(egress)
+        .unwrap()
+        .binding()
+        .attachment
+        .limits
+        .maximum_frame_bytes as usize;
+    let mut wire = wire::FixtureLink::connect_loopback(frame_bytes);
     wire.forward(sender, egress, receiver, ingress, None);
     wire.reverse(receiver, ingress, sender, egress, None);
     wire.forward(
@@ -328,15 +341,6 @@ fn close_cord(
     receiver.close_ingress(ingress).unwrap();
 }
 
-fn step_endpoint(play: &mut InstalledRemoteFragment) {
-    for _ in 0..64 {
-        if !matches!(play.step().unwrap(), SchedulerStatus::Progress { .. }) {
-            return;
-        }
-    }
-    panic!("endpoint exceeded bounded fixture step count");
-}
-
 fn step_speaker(play: &mut InstalledRemoteFragment) -> SchedulerStatus {
     for _ in 0..64 {
         if let Some(request) = play.next_host_request() {
@@ -361,7 +365,7 @@ fn transfer_pcm(
     ingress: RemoteEndpointId,
     expected_sequence: u64,
     bound: u32,
-    advance: impl FnOnce(&mut InstalledRemoteFragment),
+    advance: impl FnMut(&mut AdmittedRemoteFragment) -> bool,
 ) -> bool {
     let Some(value) = source.next_egress(egress).unwrap() else {
         return false;
@@ -386,7 +390,7 @@ fn transfer_pcm(
             );
             source.accept_egress(&value).unwrap();
             assert!(
-                sink.observe_fixture_ingress_delivery(ingress, sequence, advance)
+                sink.drive_fixture_ingress_delivery(ingress, sequence, advance)
                     .unwrap(),
                 "receiver must consume this PCM block before delivery acknowledgement"
             );

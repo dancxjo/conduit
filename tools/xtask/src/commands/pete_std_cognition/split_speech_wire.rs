@@ -8,26 +8,35 @@ use std::{
     time::Duration,
 };
 
-const FRAME_BYTES: usize = 8_192;
+const IO_CHUNK_BYTES: usize = 8_192;
 
 pub(super) struct FixtureLink {
     source: TcpStream,
     sink: TcpStream,
-    outbound: [u8; FRAME_BYTES],
-    inbound: [u8; FRAME_BYTES],
+    outbound: Box<[u8]>,
+    inbound: Box<[u8]>,
 }
 
 impl FixtureLink {
-    pub(super) fn connect_loopback() -> Self {
+    pub(super) fn connect_loopback(frame_bytes: usize) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let source = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (sink, _) = listener.accept().unwrap();
         for stream in [&source, &sink] {
-            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            stream.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             stream.set_nodelay(true).unwrap();
         }
-        Self { source, sink, outbound: [0; FRAME_BYTES], inbound: [0; FRAME_BYTES] }
+        Self {
+            source,
+            sink,
+            outbound: vec![0; frame_bytes].into_boxed_slice(),
+            inbound: vec![0; frame_bytes].into_boxed_slice(),
+        }
     }
 
     pub(super) fn forward(
@@ -77,13 +86,18 @@ impl FixtureLink {
             None => sender.encode_outbound_hello(outbound).unwrap(),
         };
         send.write_all(&(length as u32).to_be_bytes()).unwrap();
-        send.write_all(&outbound[..length]).unwrap();
 
         let mut prefix = [0; 4];
         recv.read_exact(&mut prefix).unwrap();
         let length = u32::from_be_bytes(prefix) as usize;
         assert!((1..=inbound.len()).contains(&length));
-        recv.read_exact(&mut inbound[..length]).unwrap();
+        for (send_chunk, recv_chunk) in outbound[..length]
+            .chunks(IO_CHUNK_BYTES)
+            .zip(inbound[..length].chunks_mut(IO_CHUNK_BYTES))
+        {
+            send.write_all(send_chunk).unwrap();
+            recv.read_exact(recv_chunk).unwrap();
+        }
         let receiver = receiver.sessions_mut().get_mut(recv_endpoint).unwrap();
         let decoded = decode_session_frame(
             &inbound[..length],
