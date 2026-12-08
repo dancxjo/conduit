@@ -43,7 +43,6 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
     } = placement;
     if !realization_characteristics.is_empty()
         || !realization_properties.is_empty()
-        || !semantic_contract.laws.is_empty()
         || !terminal_transductions.is_empty()
         || !authority.is_empty()
     {
@@ -95,6 +94,25 @@ fn placement_clone_bytes(placement: &PlannedGear) -> Option<usize> {
             | KindConfigurationRule::TextBytes { .. }
             | KindConfigurationRule::DataLabel { .. } => {}
             _ => return None,
+        }
+    }
+    add(size_of_val(semantic_contract.laws.as_slice()))?;
+    for law in &semantic_contract.laws {
+        let conduit_core::KindSemanticLaw::ValueContracts(contracts) = law else {
+            return None;
+        };
+        add(size_of_val(contracts.as_slice()))?;
+        for value in contracts {
+            if !value.contract.constraints.is_empty() {
+                return None;
+            }
+            use conduit_core::FrontValueLocation::*;
+            let name = match &value.location {
+                Startup(name) => name.as_str(),
+                Input(port) | Output(port) | InputAbnormal(port) | OutputAbnormal(port) => port.as_str(),
+            };
+            add(name.len())?;
+            add(value.contract.value_kind.as_str().len())?;
         }
     }
     add(size_of_val(inputs.as_slice()))?;

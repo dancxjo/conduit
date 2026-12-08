@@ -53,7 +53,7 @@ impl InstalledRemoteFragment {
 
         let mut unsupported = fragment.clone();
         unsupported.placements[0].semantic_contract.laws.push(
-            conduit_core::KindSemanticLaw::ValueContracts(Vec::new()),
+            conduit_core::KindSemanticLaw::ResourcePorts(Vec::new()),
         );
         assert!(output_storage::provider_placement_backing_bytes(&unsupported, &lowered).is_err());
     }
@@ -152,6 +152,7 @@ impl InstalledRemoteFragment {
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         add(output_storage::provider_placement_backing_bytes(fragment, lowered)?)?;
         add(super::super::generated_speech_commit_back::retained_reply_backing_bytes(fragment)?)?;
+        add(super::super::generated_speech_commit_back::reply_work_backing_bytes(fragment)?)?;
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);
         add(text_output_bytes)?;
         add(model_output_bytes)?;

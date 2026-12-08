@@ -25,13 +25,13 @@ use std::{
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_dispatches_two_funded_generation_calls() {
-    exercise_thinking(false, false);
+    exercise_thinking(ThinkingOutput::Result);
 }
 
 #[test]
 #[ignore = "requires an installed local Ollama completion model"]
 fn checked_body_play_projects_two_generated_replies_to_text() {
-    exercise_thinking(true, false);
+    exercise_thinking(ThinkingOutput::Text);
 }
 
 #[cfg(all(
@@ -50,16 +50,49 @@ mod thinking_voice;
 #[test]
 #[ignore = "requires reviewed local Ryan assets, native worker and Ollama"]
 fn checked_body_play_renders_generated_replies_as_ryan_pcm() {
-    exercise_thinking(true, true);
+    exercise_thinking(ThinkingOutput::Voice);
 }
 
-fn exercise_thinking(project_text: bool, render_voice: bool) {
+#[test]
+#[ignore = "requires an installed local Ollama completion model"]
+fn checked_body_play_funds_two_committed_speech_replies() {
+    exercise_thinking(ThinkingOutput::Segment);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThinkingOutput {
+    Result,
+    Text,
+    Segment,
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    Voice,
+}
+
+fn exercise_thinking(output: ThinkingOutput) {
+    #[cfg(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
+    let render_voice = output == ThinkingOutput::Voice;
+    #[cfg(not(all(
+        feature = "native-model-backing",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )))]
+    let render_voice = false;
+    let commit_only = output == ThinkingOutput::Segment;
+    let project_text = output != ThinkingOutput::Result;
     let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
     let adapter = OllamaDiscovery::discover_at(DEFAULT_OLLAMA_ENDPOINT, &name)
         .unwrap()
         .initialize(4096, vec![LocalModelKindProfile::GenerateFlow])
         .unwrap();
-    let mut host = StdHost::new_with_local_model(
+    let mut host = StdHost::new_with_local_model_capabilities(
         StdHostConfig {
             host_id: "host/funded-generation".into(),
             boot_id: "boot/funded-generation".into(),
@@ -67,12 +100,18 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
         },
         StdHostComposition::minimal(),
         Box::new(adapter),
+        commit_only
+            .then(conduit_std_offers::generated_reply_commit_offer)
+            .into_iter()
+            .collect(),
     )
     .unwrap();
     if !render_voice {
-        host.kernel_resources
-            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-            .unwrap();
+        let mut bounds = crate::kernel_preparation::image_test_fixture::bounds();
+        if commit_only {
+            bounds.heap_arena_bytes = 300 * 1024 * 1024;
+        }
+        host.kernel_resources.bind_image_bounds(&bounds).unwrap();
     }
     #[cfg(all(
         feature = "native-model-backing",
@@ -125,6 +164,16 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
     } else {
         source
     };
+    let segment_source;
+    let source = if commit_only {
+        conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profiles).unwrap();
+        segment_source = source
+            .replace("results: Text...| >>", "results: speech/speakable-text@1...| >>")
+            .replace("speakable.text >> results", "commit: speech/commit-generated-replies\n        speakable.text >> commit.generated\n        commit.segments >> results");
+        segment_source.as_str()
+    } else {
+        source
+    };
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "thinking", &profiles).unwrap();
     let advertisements = [host.advertisement().clone()];
@@ -163,7 +212,11 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: if render_voice { 4096 } else { 65536 },
+            connection_byte_capacity: if render_voice || commit_only {
+                4096
+            } else {
+                65536
+            },
             authority_grants: &authority,
             protected_resource_grants: &[],
             line_offers: &[],
@@ -273,7 +326,16 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
             );
             std::thread::sleep(Duration::from_millis(5));
         };
-        if project_text {
+        if commit_only {
+            let segment = conduit_tongues::decode_speakable_segment(&result.bytes).unwrap();
+            let expected = if sequence == 0 { "ready" } else { "steady" };
+            assert!(segment.text.to_ascii_lowercase().contains(expected));
+            assert_eq!(u64::from(segment.sequence), sequence);
+            println!(
+                "funded speakable reply sequence={sequence} bytes={}",
+                segment.text.len()
+            );
+        } else if project_text {
             let text = std::str::from_utf8(&result.bytes).unwrap();
             let expected = if sequence == 0 { "ready" } else { "steady" };
             assert!(text.to_ascii_lowercase().contains(expected), "{text}");
@@ -294,7 +356,16 @@ fn exercise_thinking(project_text: bool, render_voice: bool) {
         .runtime_mut()
         .close_external_fore("requests", track)
         .unwrap();
-    assert!((0..16).any(|_| admitted.step().unwrap() == SchedulerStatus::Drained));
+    assert!((0..32).any(|_| {
+        let status = admitted.step().unwrap();
+        if let Some(call) = admitted.next_host_request() {
+            assert!(admitted
+                .runtime_mut()
+                .complete_portable_host_call(call)
+                .unwrap());
+        }
+        status == SchedulerStatus::Drained
+    }));
     host.release_remote_fragment(admitted).unwrap();
     assert_eq!(used(), baseline);
 }

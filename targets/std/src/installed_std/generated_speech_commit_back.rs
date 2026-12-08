@@ -163,7 +163,10 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 
 impl GeneratedSpeechCommitBack {}
 
+mod complete_reply_contract;
+mod reply_backing;
 mod reply_events;
+pub(super) use reply_backing::{reply_work_backing_bytes, retained_reply_backing_bytes};
 
 pub(super) struct GeneratedSpeechCommitHost {
     committer: conduit_tongues::StreamingSpeechCommitter,
@@ -195,13 +198,17 @@ impl GeneratedSpeechCommitHost {
         }
         match contract {
             conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
+                if self.complete_replies && !self.queued.is_empty() {
+                    return Err("previous committed reply has not drained".into());
+                }
                 let delta = std::str::from_utf8(input)
                     .map_err(|_| "generated speech delta is not UTF-8")?;
                 let segments = if self.complete_replies {
                     self.committer.commit_reply(delta)
                 } else {
                     self.committer.push(delta)
-                }.map_err(|error| format!("commit generated speech: {error:?}"))?;
+                }
+                .map_err(|error| format!("commit generated speech: {error:?}"))?;
                 self.queued.extend(segments);
             }
             conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION => {}
@@ -216,8 +223,20 @@ impl GeneratedSpeechCommitHost {
         }
         self.output.clear();
         if let Some(segment) = self.queued.pop_front() {
-            serde_json::to_writer(&mut self.output, &segment)
-                .map_err(|error| format!("encode speakable segment: {error}"))?;
+            if self.complete_replies {
+                let maximum = conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES;
+                self.output.resize(maximum, 0);
+                let mut remaining = self.output.as_mut_slice();
+                if serde_json::to_writer(&mut remaining, &segment).is_err() {
+                    self.output.clear();
+                    return Err("encoded reply segment exceeds its bound".into());
+                }
+                let written = maximum - remaining.len();
+                self.output.truncate(written);
+            } else {
+                serde_json::to_writer(&mut self.output, &segment)
+                    .map_err(|error| format!("encode speakable segment: {error}"))?;
+            }
             Ok(Some(&self.output))
         } else {
             Ok(None)
@@ -237,30 +256,6 @@ impl GeneratedSpeechCommitHost {
 fn is_generated_commit(placement: &PlannedGear) -> bool {
     placement.implementation_id.as_str()
         == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-}
-
-/// Initial retained host table, queue headers and output buffers. Tongues'
-/// segmentation scratch and the queued strings have separate runtime backing.
-pub(super) fn retained_reply_backing_bytes(
-    fragment: &conduit_core::PlanFragment,
-) -> Result<usize, &'static str> {
-    let mut selected = fragment.placements.iter().filter(|placement| is_generated_commit(placement));
-    if selected.clone().next().is_none() {
-        return Ok(0);
-    }
-    let slots = fragment.placements.len()
-        .checked_mul(core::mem::size_of::<Option<GeneratedSpeechCommitHost>>())
-        .ok_or("speech committer host table overflow")?;
-    selected.try_fold(slots, |bytes, placement| {
-        if placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
-            return Err("speech committer profile needs separate retained backing");
-        }
-        bytes.checked_add(placement.gear_id.as_str().len())
-            .and_then(|bytes| bytes.checked_add(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize))
-            .and_then(|bytes| bytes.checked_add(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
-                * core::mem::size_of::<conduit_tongues::SpeakableSegment>()))
-            .ok_or("speech committer host backing overflow")
-    })
 }
 
 pub(super) fn prepare_hosts(
@@ -301,10 +296,10 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
+    if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
+        return complete_reply_contract::validate_complete_reply(placement);
+    }
     let offer = match placement.kind_id.as_str() {
-        conduit_tongues::SPEECH_REPLY_COMMIT_KIND => {
-            conduit_std_offers::generated_reply_commit_offer()
-        }
         conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND => {
             conduit_std_offers::generated_reply_events_commit_offer()
         }

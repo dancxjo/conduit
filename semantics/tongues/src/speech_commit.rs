@@ -140,8 +140,31 @@ impl StreamingSpeechCommitter {
         self.wrap(segments, SpeechCommitReason::TonguesBoundary)
     }
 
+    /// Conservative sum of allocation requests for one complete reply on the
+    /// pinned Tongues segmenter. It includes the text that stays queued.
+    pub fn complete_reply_backing_bytes(identity_bytes: usize) -> Option<usize> {
+        let width = MAXIMUM_PENDING_SPEECH_BYTES;
+        let segments = MAXIMUM_COMMITTED_SEGMENTS;
+        // Each boundary consumes at least one input byte. With n bytes
+        // pending, lowercase prefix copies total at most 1 + ... + n.
+        let prefix_bytes = (1..=width).map(|n| n * (n + 1) / 2).sum::<usize>();
+        // Tongues collects char_indices into one doubling Vec per boundary,
+        // and split_off allocates at most the pending byte count.
+        let scan_bytes =
+            (1..=width).sum::<usize>() * (4 * core::mem::size_of::<(usize, char)>() + 1);
+        // The segmenter may temporarily stage a segment per input byte before
+        // the committer checks its smaller output limit.
+        let text_headers = (4 * width + 1) * core::mem::size_of::<String>();
+        let envelopes = segments
+            .checked_mul(core::mem::size_of::<SpeakableSegment>().checked_add(identity_bytes)?)?;
+        (prefix_bytes + scan_bytes + text_headers + width).checked_add(envelopes)
+    }
+
     /// Commit one complete reply atomically across the boundary and final flush.
-    pub fn commit_reply(&mut self, reply: &str) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+    pub fn commit_reply(
+        &mut self,
+        reply: &str,
+    ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
         if self.closed {
             return Err(SpeechCommitRefusal::AlreadyClosed);
         }
@@ -226,7 +249,9 @@ impl StreamingSpeechCommitter {
             if text.is_empty() || text.len() > MAXIMUM_SPEAKABLE_SEGMENT_BYTES {
                 return Err(SpeechCommitRefusal::SegmentBoundExceeded);
             }
-            remaining = remaining.checked_sub(1).ok_or(SpeechCommitRefusal::SegmentQueueFull)?;
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or(SpeechCommitRefusal::SegmentQueueFull)?;
         }
         Ok(())
     }
