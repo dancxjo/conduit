@@ -78,7 +78,8 @@ impl InstalledRemoteFragment {
         } else if contract == conduit_ai::LOCAL_MODEL_OPERATION {
             let placement = self
                 .placements
-                .get(usize::from(request.node.0))
+                .as_deref()
+                .and_then(|placements| placements.get(usize::from(request.node.0)))
                 .ok_or_else(|| "remote model request has no exact placement".to_string())?;
             let completion = if cancelled() {
                 if let Some(adapter) = local_model.as_mut() {
@@ -97,8 +98,10 @@ impl InstalledRemoteFragment {
                     (play.as_str(), request.request),
                     local_model.as_mut().map(|adapter| {
                         &mut **adapter
-                            as &mut (dyn crate::hosted_local_model::HostedLocalModelAdapter
-                                      + 'static)
+                            as &mut (
+                                     dyn crate::hosted_local_model::HostedLocalModelAdapter
+                                         + 'static
+                                 )
                     }),
                     &mut self.model_output_buffer,
                 )?;

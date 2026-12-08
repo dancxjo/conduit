@@ -37,7 +37,7 @@ impl InstalledRemoteFragment {
             .map(|(_, placement)| placement)
             .ok_or("worker text node has no placement")?;
         let placement = self
-            .placements
+            .provider_placements()
             .iter()
             .find(|p| &p.placement_id == placement)
             .ok_or("worker text placement was not retained")?;

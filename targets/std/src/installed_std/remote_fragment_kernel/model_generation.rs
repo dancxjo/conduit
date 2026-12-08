@@ -11,7 +11,11 @@ impl InstalledRemoteFragment {
         if self.has_background_generation() {
             adapter
                 .ok_or("background generation requires an initialized model adapter")?
-                .prepare_background_generation(&self.placements)?;
+                .prepare_shared_background_generation(
+                    self.placements
+                        .as_ref()
+                        .ok_or("background generation lost its placement table")?,
+                )?;
         }
         Ok(())
     }
@@ -77,7 +81,7 @@ impl InstalledRemoteFragment {
             adapter,
             play.as_str(),
             &mut self.scheduler,
-            &self.placements,
+            self.placements.as_deref().map_or(&[], Vec::as_slice),
             &mut self.model_output_buffer,
             stopped,
         )
@@ -94,7 +98,8 @@ impl InstalledRemoteFragment {
         }
         let placement = self
             .placements
-            .get(usize::from(request.node.0))
+            .as_deref()
+            .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("generation has no exact placement")?;
         if placement.kind_id.as_str() != conduit_ai::LLM_GENERATE_FLOW_KIND {
             return Ok(false);
@@ -139,7 +144,7 @@ impl InstalledRemoteFragment {
     }
 
     fn has_background_generation(&self) -> bool {
-        self.placements
+        self.provider_placements()
             .iter()
             .any(|gear| gear.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
     }

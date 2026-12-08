@@ -21,7 +21,8 @@ impl InstalledRemoteFragment {
         let maximum_output_bytes = work.maximum_output_bytes;
         let placement = self
             .placements
-            .get(usize::from(request.node.0))
+            .as_deref()
+            .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("remote microphone request has no exact placement")?;
         let capture = microphone_host::execute(
             work.input,

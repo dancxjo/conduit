@@ -61,17 +61,46 @@ impl Worker {
             .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND);
         let (count, input, output) = funding_shape(selected.clone())?;
         #[cfg(target_os = "linux")]
-        if let Some(lease) = &prepared_storage_lease {
-            if !cfg!(conduit_prepared_process_layout) {
-                return Err("prepared Ollama storage requires a qualified process layout".into());
-            }
-            if lease.reserved_bytes() < prepared_storage_backing(input, output)? {
-                return Err("Ollama prepared storage reservation is too small".into());
-            }
-        }
+        validate_prepared_storage(prepared_storage_lease.as_ref(), input, output)?;
         let mut admitted = Vec::with_capacity(count);
         admitted.extend(selected.cloned());
-        let placements = Arc::new(admitted);
+        Self::prepare_shared_with_storage(
+            owner,
+            Arc::new(admitted),
+            input,
+            output,
+            #[cfg(target_os = "linux")]
+            prepared_storage_lease,
+        )
+    }
+
+    pub(super) fn prepare_shared(
+        owner: &OllamaLocalModelAdapter,
+        placements: &Arc<Vec<PlannedGear>>,
+    ) -> Result<Self, String> {
+        let (_, input, output) =
+            funding_shape(placements.iter().filter(|placement| {
+                placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND
+            }))?;
+        Self::prepare_shared_with_storage(
+            owner,
+            Arc::clone(placements),
+            input,
+            output,
+            #[cfg(target_os = "linux")]
+            None,
+        )
+    }
+
+    fn prepare_shared_with_storage(
+        owner: &OllamaLocalModelAdapter,
+        placements: Arc<Vec<PlannedGear>>,
+        input: usize,
+        output: usize,
+        #[cfg(target_os = "linux")] prepared_storage_lease: Option<ImageMemoryLease>,
+    ) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
+        validate_prepared_storage(prepared_storage_lease.as_ref(), input, output)?;
         // The bounded process-group profile is Unix-specific. Other hosted
         // profiles keep their existing publication-only cancellation behavior.
         let transport = if cfg!(unix) {
@@ -152,7 +181,9 @@ impl Worker {
         if self.cancelled {
             let _ = self.poll(&mut Vec::new());
         }
-        let Some(index) = self.placements.iter().position(|p| p == placement) else {
+        let Some(index) = self.placements.iter().position(|p| {
+            p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND && p == placement
+        }) else {
             return Some(LocalModelAdapterTerminal::Refused);
         };
         let Some(mut slot) = self.slot.take() else {
@@ -230,6 +261,23 @@ impl Worker {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn validate_prepared_storage(
+    lease: Option<&ImageMemoryLease>,
+    input: usize,
+    output: usize,
+) -> Result<(), String> {
+    if let Some(lease) = lease {
+        if !cfg!(conduit_prepared_process_layout) {
+            return Err("prepared Ollama storage requires a qualified process layout".into());
+        }
+        if lease.reserved_bytes() < prepared_storage_backing(input, output)? {
+            return Err("Ollama prepared storage reservation is too small".into());
+        }
+    }
+    Ok(())
+}
+
 /// Fixed provider wire buffers, exchange slots, guarded mapping, and charge.
 /// Full admission additionally requires the worker's metadata and per-call work.
 #[cfg(target_os = "linux")]
@@ -240,6 +288,28 @@ fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'stat
         .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
         .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))
         .ok_or("Ollama prepared storage backing overflow")
+}
+
+impl OllamaLocalModelAdapter {
+    pub(super) fn retire_generation_worker(&mut self) {
+        if let Some(mut previous) = self.generation_worker.take() {
+            self.next_request_sequence = self.next_request_sequence.max(previous.retire());
+        }
+    }
+
+    pub(super) fn prepare_reference_generation_worker(
+        &mut self,
+        placements: &[PlannedGear],
+    ) -> Result<(), String> {
+        self.retire_generation_worker();
+        if placements
+            .iter()
+            .any(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
+        {
+            self.generation_worker = Some(Worker::prepare(self, placements)?);
+        }
+        Ok(())
+    }
 }
 
 fn funding_shape<'a>(

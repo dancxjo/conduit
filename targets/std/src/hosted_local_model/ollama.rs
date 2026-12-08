@@ -82,17 +82,17 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn prepare_background_generation(&mut self, placements: &[PlannedGear]) -> Result<(), String> {
-        if let Some(mut previous) = self.generation_worker.take() {
-            self.next_request_sequence = self.next_request_sequence.max(previous.retire());
-        }
-        if placements
-            .iter()
-            .any(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
-        {
-            self.generation_worker = Some(generation_worker::Worker::prepare(self, placements)?);
-        }
+        self.prepare_reference_generation_worker(placements)
+    }
+    fn prepare_shared_background_generation(
+        &mut self,
+        placements: &std::sync::Arc<Vec<PlannedGear>>,
+    ) -> Result<(), String> {
+        self.retire_generation_worker();
+        self.generation_worker = Some(generation_worker::Worker::prepare_shared(self, placements)?);
         Ok(())
     }
+
     fn begin_generation(
         &mut self,
         placement: &PlannedGear,

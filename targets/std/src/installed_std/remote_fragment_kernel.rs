@@ -4,18 +4,18 @@
 //! bytes and reports acceptance/delivery through these bounded methods.
 
 use super::{
-    kernel_preparation::KernelTables, preparation, supports, InstalledScheduler, MAX_CORDS,
-    MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
+    InstalledScheduler, MAX_CORDS, MAX_NODES, MAX_QUEUE_SLOTS, ROUTE_SLOTS, ROUTE_TARGETS,
+    kernel_preparation::KernelTables, preparation, supports,
 };
 use crate::remote_cord_sessions::RemoteCordSessions;
-use conduit_core::{bind_active_play, kind_id, HostAdvertisement, PlanFragment};
+use conduit_core::{HostAdvertisement, PlanFragment, bind_active_play, kind_id};
 use conduit_kernel::scheduler::{HostCallRequest, RemoteIngressOutcome};
 use conduit_kernel::{
     BoundedValueRef, CordId, HostCallDisposition, HostCallOutcome, HostedSignLog, HostedValueStore,
     RemoteEndpointId,
 };
 use conduit_plan_lowering::lowering::{
-    lower_plan_fragment, LoweredPlanFragment, RemoteCordDirection,
+    LoweredPlanFragment, RemoteCordDirection, lower_plan_fragment,
 };
 
 mod body_time_step;
@@ -91,7 +91,7 @@ pub struct InstalledRemoteFragment {
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
-    placements: Vec<conduit_core::PlannedGear>,
+    placements: Option<std::sync::Arc<Vec<conduit_core::PlannedGear>>>,
     whisper_languages: super::whisper_language::WhisperLanguages,
     pending_whisper_window: Option<whisper_window::PendingWhisperWindow>,
     whisper_output: Vec<u8>,
@@ -312,6 +312,10 @@ impl InstalledRemoteFragment {
             delivered_body_context: None,
             data_text_hosts,
         })
+    }
+
+    fn provider_placements(&self) -> &[conduit_core::PlannedGear] {
+        self.placements.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Whether this exact Plan selected frame-by-frame audio work.

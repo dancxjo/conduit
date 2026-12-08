@@ -1,6 +1,6 @@
 //! Output scratch and retained provider metadata for lowered remote Host Calls.
 use super::LoweredPlanFragment;
-use conduit_core::{PlanFragment, PlannedGear, PRESENT_HOST_CALL_CONTRACT};
+use conduit_core::{PRESENT_HOST_CALL_CONTRACT, PlanFragment, PlannedGear};
 
 pub(super) fn output_buffer_sizes(lowered: &LoweredPlanFragment) -> (usize, usize) {
     let mut text_bytes = 0;
@@ -34,7 +34,7 @@ pub(super) fn retain_provider_placements(
     fragment: &PlanFragment,
     lowered: &LoweredPlanFragment,
     worker_text: bool,
-) -> Vec<PlannedGear> {
+) -> Option<std::sync::Arc<Vec<PlannedGear>>> {
     if worker_text
         || lowered.host_calls.iter().any(|call| {
             matches!(
@@ -45,9 +45,9 @@ pub(super) fn retain_provider_placements(
             )
         })
     {
-        fragment.placements.clone()
+        Some(std::sync::Arc::new(fragment.placements.clone()))
     } else {
-        Vec::new()
+        None
     }
 }
 
@@ -89,7 +89,7 @@ mod tests {
             assert_eq!(scratch, (0, 0));
             assert!(vision_identity.is_none());
             assert!(!worker_text);
-            assert!(placements.is_empty());
+            assert!(placements.is_none());
             assert!(chat.is_empty());
             assert!(generated.is_empty());
             assert!(recognized.is_empty());

@@ -34,7 +34,8 @@ impl InstalledRemoteFragment {
         }
         let placement = self
             .placements
-            .get(usize::from(request.node.0))
+            .as_deref()
+            .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("remote microphone PCM request has no exact placement")?;
         let adapter = adapter.ok_or("microphone PCM has no initialized adapter")?;
         if request.request.0 != 0 || work.input != b"capture" {

@@ -103,10 +103,15 @@ mod unix {
         let baseline = observer.load(Ordering::Acquire);
         let backing = prepared_storage_backing(256, 4096).unwrap();
         let lease = ledger.fund_tick_preparation(backing).unwrap();
+        let table = std::sync::Arc::new(vec![flow.clone()]);
         adapter.generation_worker = Some(
-            Worker::prepare_with_storage(&adapter, core::slice::from_ref(&flow), Some(lease))
+            Worker::prepare_shared_with_storage(&adapter, table.clone(), 256, 4096, Some(lease))
                 .unwrap(),
         );
+        assert!(std::sync::Arc::ptr_eq(
+            &table,
+            &adapter.generation_worker.as_ref().unwrap().placements
+        ));
         assert_eq!(observer.load(Ordering::Acquire), baseline + backing);
         let mut output = Vec::with_capacity(4096);
         let context = conduit_ai::encode_generation_context(
@@ -139,10 +144,11 @@ mod unix {
         }
         assert_eq!(
             std::sync::Arc::strong_count(&adapter.generation_worker.as_ref().unwrap().placements),
-            2
+            3
         );
         adapter.prepare_background_generation(&[]).unwrap();
         assert!(adapter.generation_worker.is_none());
+        assert_eq!(std::sync::Arc::strong_count(&table), 1);
         assert_eq!(observer.load(Ordering::Acquire), baseline);
         println!(
             "retired guarded Ollama worker after two completions; fixed storage lease={backing}; model identity={provider}"
@@ -169,6 +175,35 @@ mod unix {
         let probe = crate::allocation_probe::begin();
         assert!(funding_shape(core::iter::once(&flow)).is_err());
         assert_eq!(probe.finish_bytes(), 0);
+    }
+
+    #[test]
+    fn shared_worker_retains_exact_table_and_refuses_non_flow_placements() {
+        use std::sync::Arc;
+        let server = Server::start([Response::Json(FRESH)]);
+        let (mut adapter, flow) = fixture(server.endpoint.clone());
+        let mut unrelated = flow.clone();
+        unrelated.kind_id = conduit_ai::LLM_GENERATE_KIND.into();
+        let table = Arc::new(vec![unrelated.clone(), flow.clone()]);
+        adapter
+            .prepare_shared_background_generation(&table)
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &table,
+            &adapter.generation_worker.as_ref().unwrap().placements
+        ));
+        let mut output = Vec::new();
+        assert_eq!(
+            adapter.begin_generation(&unrelated, b"A", &mut output),
+            Some(LocalModelAdapterTerminal::Refused)
+        );
+        assert!(server.requests.try_recv().is_err());
+        assert_eq!(adapter.begin_generation(&flow, b"A", &mut output), None);
+        let (terminal, output) = complete(&mut adapter);
+        assert_eq!(terminal, LocalModelAdapterTerminal::Produced);
+        assert!(!output.is_empty());
+        adapter.prepare_background_generation(&[]).unwrap();
+        assert_eq!(Arc::strong_count(&table), 1);
     }
 
     #[test]
