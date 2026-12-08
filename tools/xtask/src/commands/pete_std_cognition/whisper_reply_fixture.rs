@@ -1,6 +1,5 @@
 //! Checked one-Play fixture with a bounded recorded-capture clock.
 use conduit_core::{kind_id, port_id, Kind};
-use conduit_plot::rust_binding::NativeRustBinding;
 use conduit_plot::{KindSignature, ProfileCatalog, StartupCatalog};
 
 const SITUATE_CLIP_KIND: &str = "fixture/pete-situate-committed-clip";
@@ -62,4 +61,71 @@ fn one_play_checked_plot_connects_whisper_turn_to_ryan() {
     for kind in ["speech/commit-reply-events", "speech/synthesize-reply-events", "audio/continuous-play"] {
         assert!(plot.gears.iter().any(|gear| gear.kind_id.as_str() == kind), "missing {kind}");
     }
+}
+
+pub(super) fn frame_back() -> conduit_std_host::HostedFrameBack {
+    let offer = conduit_core::BackOfferBuilder::new(
+        contract(),
+        conduit_core::Back {
+            capability_id: "fixture/pete-situate-committed-clip".into(),
+            execution_profile_id: "fixture/pete-situate-committed-clip@1".into(),
+            implementation_id: "fixture/pete-situate-committed-clip@1".into(),
+            artifact_id: "fixture/pete-situate-committed-clip@1".into(),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build();
+    conduit_std_host::HostedFrameBack::new(
+        offer,
+        conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+        conduit_chat::MAXIMUM_EPISODE_EXPERIENCE_BYTES as u32,
+        situate_clip,
+    )
+    .unwrap()
+}
+
+fn situate_clip(bytes: &[u8]) -> Result<Vec<u8>, u16> {
+    use conduit_plot::rust_binding::NativeRustBinding;
+    use conduit_time::{NativeTemporalInstant, NativeTemporalScale};
+    let turn = conduit_tongues::CommittedClipTurn::decode(bytes).map_err(|_| 1u16)?;
+    let at = NativeTemporalInstant::new(
+        "clock/recorded-whisper-fixture".into(),
+        1,
+        NativeTemporalScale::Milliseconds,
+        10_000,
+        0,
+    )
+    .map_err(|_| 2u16)?;
+    let anchor = conduit_pete::CaptureClockAnchor::new(7, 16_000, 0, 64_000, at, 0)
+        .map_err(|_| 2u16)?;
+    let frame = conduit_pete::pete_frame_from_committed_clip(
+        &turn,
+        &anchor,
+        turn.first_frame().checked_add(1).ok_or(3u16)?,
+        conduit_human::ExperienceTemporalPolicy::new(5_000, 10_000).unwrap(),
+        true,
+    )
+    .map_err(|_| 3u16)?
+    .ok_or(3u16)?;
+    let encoded = frame.encode().map_err(|_| 4u16)?;
+    conduit_pete::prepare_pete_experience_input_bytes(&encoded)
+}
+
+pub(super) fn attach_recognizer(host: &mut conduit_std_host::StdHost) {
+    use conduit_std_host::hosted_speech_recognition::{
+        read_language_coverage, WhisperDiscovery, WhisperLimits,
+    };
+    let path = |key| std::path::PathBuf::from(std::env::var_os(key).unwrap());
+    let executable = path("PETE_REAL_WHISPER_EXECUTABLE");
+    let model = path("PETE_REAL_WHISPER_MODEL");
+    let coverage = read_language_coverage(&path("PETE_REAL_WHISPER_COVERAGE")).unwrap();
+    let adapter = WhisperDiscovery::inspect(&executable, &model)
+        .unwrap()
+        .declare_language_coverage(coverage)
+        .unwrap()
+        .initialize(WhisperLimits::clip_recognition(1, std::time::Duration::from_secs(20)))
+        .unwrap();
+    host.attach_whisper_clip_recognizer(adapter).unwrap();
 }

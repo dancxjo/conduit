@@ -184,6 +184,7 @@ fn settle(
         let mut transferred = false;
         if let Some(request) = play.next_host_request() {
             let handled = play.complete_portable_host_call(request).unwrap()
+                || host.begin_fixture_committed_clip_call(play, request).unwrap()
                 || play.complete_fixture_audio_host_call(request).unwrap()
                 || host
                     .complete_remote_voice_host_call(play, request, || false)
@@ -215,4 +216,97 @@ fn settle(
         }
     }
     panic!("Pete fixture exceeded its bounded step count");
+}
+
+pub(super) fn execute_whisper_clips(
+    host: &mut StdHost,
+    authoring: &conduit_plot::ExpandedAuthoringPlot,
+    fragment: &PlanFragment,
+) {
+    use std::time::{Duration, Instant};
+
+    let context = context(authoring).unwrap();
+    let mut play = host.prepare_remote_fragment(fragment).unwrap();
+    let track = ConnectionTrack::Payload;
+    let value = conduit_chat::encode_body_conversation_context(&context).unwrap();
+    assert_eq!(
+        play.admit_external_fore("context", track, 0, &value).unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    let clips = PathBuf::from(std::env::var_os("PETE_REAL_WHISPER_CLIPS").unwrap());
+    let mut episodes = Vec::with_capacity(2);
+    let mut prior_frames = 0;
+    for (sequence, (name, start, expected_sign)) in [
+        ("addressed-c.pcm", 320, "4aa191eaecdff519cb00c719f394ba572f508a0ac0dcf7a24fca107e4ebc5207"),
+        ("addressed-d.pcm", 32_000, "a342446d1c39fe388b2026411c3f781898f69e523fb737123185316cc4bdabdf"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pcm = std::fs::read(clips.join(name)).unwrap();
+        let clip = recorded_clip(&pcm, start);
+        assert_eq!(
+            play.admit_external_fore("clips", track, sequence as u64, &clip).unwrap(),
+            RemoteIngressOutcome::Accepted { sequence: sequence as u64 }
+        );
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            assert!(Instant::now() < deadline, "speech turn timed out");
+            host.poll_fixture_committed_clip_call(&mut play).unwrap();
+            assert_ne!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+            let (_, report) = play.playback_reports().next().unwrap();
+            if episodes.len() > sequence && report.metrics.frames_committed > prior_frames {
+                assert_eq!(episodes[sequence].observation().identity(), expected_sign);
+                assert!(episodes[sequence].response().is_some());
+                prior_frames = report.metrics.frames_committed;
+                println!("Whisper observation {expected_sign} reached episode {} and playback at {prior_frames} frames", sequence + 1);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    for port in ["context", "clips"] {
+        play.close_external_fore(port, track).unwrap();
+    }
+    assert_eq!(settle(host, &mut play, &mut episodes), SchedulerStatus::Drained);
+    assert_eq!(episodes.len(), 2);
+    let (_, report) = play.playback_reports().next().unwrap();
+    assert_eq!(report.metrics.underruns, 0);
+    assert_eq!(report.metrics.discontinuities, 0);
+    println!(
+        "Whisper, Gemma, Ryan Plan {} Play {} drained {} frames; PCM sha256 {}",
+        fragment.plan_id.as_str(),
+        play.identity().active_play_id.as_str(),
+        report.metrics.frames_committed,
+        report.committed_pcm_sha256,
+    );
+    host.release_remote_fragment(play).unwrap();
+}
+
+fn recorded_clip(raw: &[u8], start: u64) -> Vec<u8> {
+    use conduit_audio::{
+        encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+        MAXIMUM_PCM_FRAMES_PER_BLOCK,
+    };
+    assert!(raw.len().is_multiple_of(2));
+    let block_frames = usize::from(MAXIMUM_PCM_FRAMES_PER_BLOCK);
+    let blocks: Vec<_> = raw
+        .chunks(block_frames * 2)
+        .enumerate()
+        .map(|(index, pcm)| {
+            PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                16_000,
+                PcmChannelLayout::Mono,
+                (pcm.len() / 2).try_into().unwrap(),
+                7,
+                start + (index * block_frames) as u64,
+                false,
+            )
+            .unwrap()
+            .encode_frame(pcm)
+            .unwrap()
+        })
+        .collect();
+    encode_pcm_clip(&blocks.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap()
 }

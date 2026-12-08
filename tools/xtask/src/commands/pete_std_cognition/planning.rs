@@ -286,12 +286,13 @@ fn plan_with_mode(
     } else {
         conduit_chat::MAXIMUM_EPISODE_CHECKPOINT_BYTES
     };
+    let clip_input = authoring.expanded.gears.iter().any(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND);
     let boundaries = [
         ("context", PortDirection::Input, 32_768),
         (
-            "frames",
+            if clip_input { "clips" } else { "frames" },
             PortDirection::Input,
-            conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32,
+            if clip_input { conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32 } else { conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32 },
         ),
         ("episodes", PortDirection::Output, 32_768),
     ]
@@ -475,161 +476,26 @@ fn cadenced_spoken_history_has_one_checked_episode_to_playback_chain() {
 #[test]
 #[ignore = "requires an explicitly supplied reviewed Ryan voice fixture"]
 fn spoken_pete_plan_selects_ryan_and_the_fixture_speaker_without_starting() {
-    exercise_spoken_pete(false);
+    spoken_fixture_setup::exercise(false, false);
 }
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[test]
 #[ignore = "requires a reviewed Ryan voice and local pinned Gemma on the fixture host"]
 fn spoken_pete_drains_a_real_model_reply_to_the_deterministic_sink() {
-    exercise_spoken_pete(true);
+    spoken_fixture_setup::exercise(true, false);
+}
+
+#[cfg(all(test, feature = "pete-playback-fixture"))]
+#[test]
+#[ignore = "requires reviewed Whisper, Gemma, and Ryan assets on the fixture Host"]
+fn one_play_runs_reviewed_whisper_gemma_and_ryan() {
+    spoken_fixture_setup::exercise(true, true);
 }
 
 #[cfg(test)]
-fn exercise_spoken_pete(execute: bool) {
-    #[cfg(not(feature = "pete-playback-fixture"))]
-    assert!(!execute);
-
-    use conduit_std_host::hosted_audio::{AlsaPlaybackObservation, HostedPlaybackSelection};
-    use conduit_std_host::hosted_local_model::OllamaDiscovery;
-    use conduit_std_host::native_model_backing::ryan_provider::RyanBodyProvider;
-    use serde::Deserialize;
-
-    #[derive(Deserialize)]
-    struct Assets {
-        checkpoint: PathBuf,
-        config: PathBuf,
-        pronunciation_library: PathBuf,
-        runtime_library: String,
-    }
-
-    let assets: Assets = serde_json::from_slice(
-        &std::fs::read(std::env::var_os("CONDUIT_RYAN_PROOF_ASSETS").unwrap()).unwrap(),
-    )
-    .unwrap();
-    let seed =
-        conduit_chat::episode_history_checkpoint::upgrade(&conduit_chat::initial_episode_memory())
-            .unwrap();
-    let plot = checked_spoken_plot(&seed, execute).unwrap();
-    let model = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:latest").unwrap();
-    assert_eq!(
-        model.model_content_identity,
-        "a2af6cc3eb7fa8be8504abaf9b04e88f17a119ec3f04a3addf55f92841195f5a"
-    );
-    let model = model
-        .initialize(6144, vec![conduit_ai::LocalModelKindProfile::GenerateFlow])
-        .unwrap();
-    let config = StdHostConfig {
-        host_id: "host/pete-spoken-plan-fixture".into(),
-        boot_id: "boot/pete-spoken-plan-fixture".into(),
-        offer_generation: conduit_core::OfferGeneration(1),
-    };
-    let speaker = HostedPlaybackSelection::from_observation(
-        AlsaPlaybackObservation {
-            card_index: 0,
-            card_id: "FIXTURE".into(),
-            card_name: "Planning fixture".into(),
-            device: 0,
-            device_name: "No device opened".into(),
-            base_identity: "fixture-base".into(),
-        },
-        config.boot_id.clone(),
-        config.offer_generation,
-    );
-    #[cfg(feature = "pete-playback-fixture")]
-    let speaker = if execute {
-        HostedPlaybackSelection::deterministic_fixture(
-            config.boot_id.clone(),
-            config.offer_generation,
-        )
-    } else {
-        speaker
-    };
-    let frame = HostedFrameBack::new(
-        conduit_pete::pete_cognition_inputs_offer(),
-        conduit_pete::MAXIMUM_PETE_COGNITION_FRAME_BYTES as u32,
-        conduit_chat::MAXIMUM_EPISODE_EXPERIENCE_BYTES as u32,
-        conduit_pete::prepare_pete_experience_input_bytes,
-    )
-    .unwrap();
-    let mut host = StdHost::new_with_local_model_frame_and_episode_history(
-        config,
-        StdHostComposition::minimal(),
-        Box::new(model),
-        frame,
-        &seed,
-    )
-    .unwrap();
-    host.attach_selected_playback(speaker.clone()).unwrap();
-    let prepare_ryan = RyanBodyProvider::prepare_local;
-    #[cfg(feature = "pete-playback-fixture")]
-    let prepare_ryan = if execute {
-        RyanBodyProvider::prepare_local_reply_events_fixture
-    } else {
-        prepare_ryan
-    };
-    let ryan = prepare_ryan(
-        host.advertisement(),
-        std::env::var_os("CONDUIT_RYAN_PROOF_WORKER")
-            .unwrap()
-            .into(),
-        assets.pronunciation_library,
-        std::fs::read(assets.config).unwrap(),
-        &assets.checkpoint,
-        assets.runtime_library,
-        "grant/pete-fixture/ryan",
-        None,
-        8,
-    )
-    .unwrap();
-    host.attach_ryan_body_voice(ryan).unwrap();
-    if execute {
-        prepare_expressions(&mut host, &plot).unwrap();
-    } else {
-        prepare_cadenced(&mut host, &plot).unwrap();
-    }
-    let advertisement = host.advertisement();
-    let voice = host.selected_ryan_body_grant().unwrap();
-    let playback = host
-        .continuous_playback_authority_grant("grant/pete-fixture/speaker")
-        .unwrap();
-    assert!(plan_with_mode(advertisement, &plot, true, !execute, &[], Some(&speaker)).is_err());
-    let plan = plan_with_mode(
-        advertisement,
-        &plot,
-        true,
-        !execute,
-        &[voice, playback],
-        Some(&speaker),
-    )
-    .unwrap();
-    for implementation in [
-        if execute {
-            conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
-        } else {
-            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
-        },
-        conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION,
-    ] {
-        let gear = plan
-            .placements
-            .iter()
-            .find(|gear| gear.implementation_id.as_str() == implementation)
-            .unwrap();
-        assert!(!gear.resources.is_empty());
-        assert!(!gear.authority.is_empty());
-    }
-    #[cfg(feature = "pete-playback-fixture")]
-    if execute {
-        spoken_execution_fixture::execute(&mut host, &plot, &plan);
-        return;
-    }
-    println!(
-        "fixture Plan {} contains {} placements; no Play started",
-        plan.plan_id.as_str(),
-        plan.placements.len()
-    );
-}
+#[path = "spoken_fixture_setup.rs"]
+mod spoken_fixture_setup;
 
 #[cfg(all(test, feature = "pete-playback-fixture"))]
 #[path = "spoken_execution_fixture.rs"]

@@ -30,7 +30,7 @@ impl crate::StdHost {
         let capabilities = vec![
             adapter.clip_offer(),
             adapter.windows_offer(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "playback-fixture"))]
             {
                 let mut offer = conduit_std_offers::whisper_committed_clips_offer();
                 offer.realization_properties = adapter.clip_offer().realization_properties;
@@ -77,3 +77,32 @@ impl crate::StdHost {
 #[cfg(all(test, unix))]
 #[path = "host/tests.rs"]
 mod tests;
+
+#[cfg(feature = "playback-fixture")]
+impl crate::StdHost {
+    pub fn begin_fixture_committed_clip_call(
+        &mut self,
+        play: &mut crate::AdmittedRemoteFragment,
+        request: conduit_kernel::scheduler::HostCallRequest,
+    ) -> Result<bool, String> {
+        if play.host_request_view(request)?.contract_id.as_str()
+            != conduit_std_offers::WHISPER_COMMITTED_CLIPS_OPERATION
+        {
+            return Ok(false);
+        }
+        if !play.matches_current_host(self.advertisement()) {
+            return Err("committed clip fixture differs from the selected Host".into());
+        }
+        play.begin_whisper_window(request, self.speech_recognition.as_mut(), || false)
+    }
+
+    pub fn poll_fixture_committed_clip_call(
+        &mut self,
+        play: &mut crate::AdmittedRemoteFragment,
+    ) -> Result<bool, String> {
+        if !play.matches_current_host(self.advertisement()) {
+            return Err("committed clip fixture differs from the selected Host".into());
+        }
+        play.poll_whisper_window(self.speech_recognition.as_mut())
+    }
+}
