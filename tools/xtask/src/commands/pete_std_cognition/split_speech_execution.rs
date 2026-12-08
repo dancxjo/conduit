@@ -4,7 +4,7 @@ use super::super::*;
 use conduit_core::Plan;
 use conduit_kernel::{
     scheduler::{RemoteIngressOutcome, SchedulerStatus},
-    RemoteEndpointId,
+    KernelEventKind, RemoteEndpointId, SignQuery,
 };
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_wire::SessionMessage;
@@ -163,8 +163,119 @@ pub(super) fn run(
         sink.identity().active_play_id.as_str(),
         audio.metrics.frames_committed
     );
+    verify_remote_signs(
+        &source,
+        egress,
+        capture_ingress,
+        returned,
+        captured,
+        retention,
+    );
+    verify_remote_signs(
+        &sink,
+        capture_egress,
+        ingress,
+        captured,
+        returned,
+        retention,
+    );
     compute.release_remote_fragment(source).unwrap();
     speaker.release_remote_fragment(sink).unwrap();
+}
+
+fn verify_remote_signs(
+    play: &AdmittedRemoteFragment,
+    egress: RemoteEndpointId,
+    ingress: RemoteEndpointId,
+    sent: u64,
+    received: u64,
+    reservation: conduit_std_host::RemoteSignRetention,
+) {
+    use conduit_kernel::RemoteCordDirection::{Egress, Ingress};
+    use KernelEventKind::*;
+    let signs = play.kernel_signs();
+    let mut outbound = [0; 4];
+    let mut inbound = [0; 2];
+    let mut total = 0;
+    let mut local = BTreeMap::new();
+    let mut events = 0;
+    for event in signs.events() {
+        events += 1;
+        let Some(identity) = signs.remote_identity(event.sequence) else {
+            assert!(!matches!(
+                event.kind,
+                RemoteValueOffered
+                    | RemoteValueAccepted
+                    | RemoteValueDelivered
+                    | RemoteOutputClosed
+                    | RemoteInputAdmitted
+                    | RemoteInputClosed
+            ));
+            continue;
+        };
+        total += 1;
+        if identity.endpoint != egress && identity.endpoint != ingress {
+            let fore = play
+                .kernel_identity()
+                .fore_endpoints
+                .iter()
+                .find(|fore| fore.endpoint == identity.endpoint && fore.cord == identity.cord)
+                .expect("lifecycle Sign must match a selected Cord or an exact local Fore");
+            assert_eq!(
+                identity.direction == Egress,
+                fore.direction == conduit_core::PortDirection::Output
+            );
+            *local.entry(fore.front_port_id.as_str()).or_insert(0u64) += 1;
+            continue;
+        }
+        let outbound_delivered = outbound[2];
+        let count = match (identity.direction, event.kind) {
+            (Egress, RemoteValueOffered) => &mut outbound[0],
+            (Egress, RemoteValueAccepted) => &mut outbound[1],
+            (Egress, RemoteValueDelivered) => &mut outbound[2],
+            (Egress, RemoteOutputClosed) => &mut outbound[3],
+            (Ingress, RemoteInputAdmitted) => &mut inbound[0],
+            (Ingress, RemoteInputClosed) => &mut inbound[1],
+            _ => panic!("unexpected remote lifecycle Sign {event:?} {identity:?}"),
+        };
+        let expected_endpoint = if identity.direction == Egress {
+            egress
+        } else {
+            ingress
+        };
+        let session = play
+            .sessions()
+            .iter()
+            .find(|item| item.endpoint == expected_endpoint)
+            .unwrap();
+        assert_eq!(identity.endpoint, expected_endpoint);
+        assert_eq!(identity.cord, session.cord);
+        let expected_sequence = match event.kind {
+            // Producer closure can precede delivery of the final queued block.
+            RemoteOutputClosed => outbound_delivered,
+            RemoteInputClosed => received,
+            _ => *count,
+        };
+        assert_eq!(
+            identity.sequence, expected_sequence,
+            "{event:?} {identity:?}"
+        );
+        *count += 1;
+    }
+    assert_eq!(outbound, [sent, sent, sent, 1]);
+    assert_eq!(inbound, [received, 1]);
+    let member_signs = 3 * sent + received + 2;
+    assert_eq!(total, member_signs + local.values().sum::<u64>());
+    assert!(events <= u64::from(reservation.event_items));
+    // Each lowered fragment has local Fores. Scheduler storage reserves the
+    // ordinary event bound for their shared remote-lifecycle identity table.
+    let identity_capacity = usize::from(reservation.event_items);
+    assert_eq!(signs.allocation_capacity(), identity_capacity * 2);
+    assert!(total <= identity_capacity as u64);
+    println!(
+        "Host {} retained {member_signs} selected-Line Signs and local Fore {local:?}, {total}/{identity_capacity} lifecycle identities and {events}/{} total Signs, gap {:?}",
+        play.identity().host_id.as_str(), reservation.event_items, signs.retention_gap(),
+    );
 }
 
 fn endpoint(play: &AdmittedRemoteFragment, direction: RemoteCordDirection) -> RemoteEndpointId {
