@@ -4,7 +4,7 @@
 use crate::{StdHost, StdHostConfig};
 use conduit_core::*;
 use conduit_host_make::{
-    HostImage, MakeCatalog, RuntimeFacts, RuntimeOfferInputs, bind_runtime_offer,
+    bind_runtime_offer, HostImage, MakeCatalog, RuntimeFacts, RuntimeOfferInputs,
 };
 use std::{collections::BTreeSet, io::Write};
 
@@ -23,17 +23,24 @@ pub(crate) use creche::PreparedImageCreche;
 mod initial_bases;
 #[cfg(target_os = "linux")]
 mod microphone;
+#[cfg(all(target_os = "linux", feature = "linux-display"))]
+pub(crate) use microphone::InitialMicrophone;
 mod playback;
 mod quantity_face;
 mod recognition;
-#[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-mod ryan;
 mod reported_generation_face;
+#[cfg(all(
+    feature = "native-model-backing",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+mod ryan;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;
-pub(crate) use recognition::InitialWhisper;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use recognition::checked_fixture as checked_recognizer_fixture;
+pub(crate) use recognition::InitialWhisper;
 
 const MAXIMUM_IMAGE_BYTES: usize = 64 * 1024;
 const MAXIMUM_TIMER_POOLS: usize = 16;
@@ -95,6 +102,7 @@ impl StdHost {
                 conduit_std_offers::TICK_IMPLEMENTATION
                     | conduit_std_offers::TIME_EVERY_IMPLEMENTATION
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_CLIP_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
@@ -299,6 +307,13 @@ impl StdHost {
         {
             candidate_capabilities
                 .push(conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_endpoint_offer());
         }
         initial.project_native(
             &config,

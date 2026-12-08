@@ -35,7 +35,6 @@ pub struct HostedMakePackage;
 pub const HOSTED_TARGET_ID: &str = "std/x86_64/computer";
 pub const HOSTED_WINDOWS_X86_64_TARGET_ID: &str = "std/x86_64/windows-computer";
 pub const HOSTED_MACOS_AARCH64_TARGET_ID: &str = "std/aarch64/macos-computer";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostedPlatformSupport {
     Supported,
@@ -97,6 +96,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::whisper_clip_speech_offer(),
+            conduit_std_offers::speech_endpoint_offer(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
             conduit_std_offers::addressed_clip_to_text_std_offer_ref().clone(),

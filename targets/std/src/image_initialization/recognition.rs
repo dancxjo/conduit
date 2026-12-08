@@ -7,7 +7,7 @@ pub(crate) struct InitialWhisper {
     pub(super) adapter: WhisperSpeechAdapter,
 }
 impl InitialWhisper {
-    #[cfg(all(target_os = "linux", any(test, feature = "linux-display")))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,
@@ -251,11 +251,10 @@ exit 18
                 .realization_properties,
             offer(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION).realization_properties,
         );
-        assert!(
-            host.attach_whisper_clip_recognizer(adapter())
-                .unwrap_err()
-                .contains("fresh checked construction")
-        );
+        assert!(host
+            .attach_whisper_clip_recognizer(adapter())
+            .unwrap_err()
+            .contains("fresh checked construction"));
         assert!(!root.join("spawned").exists());
         use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
         let pcm = PcmFrameHeader::new(
