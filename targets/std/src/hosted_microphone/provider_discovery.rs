@@ -38,12 +38,52 @@ impl AlsaMicrophoneDiscovery {
     /// Enumerates ALSA control metadata without opening a PCM capture stream.
     pub fn inspect(executable: impl AsRef<Path>) -> Result<Self, MicrophoneFailure> {
         let executable = exact_file(executable.as_ref())?;
+        let digest = digest_file(&executable)?;
+        Self::inspect_with_identity(executable, digest, Path::new("/sys/class/sound"))
+    }
+
+    /// Compare the checked provider before running its metadata-only listing.
+    pub fn inspect_reviewed(
+        executable: impl AsRef<Path>,
+        expected_sha256: &str,
+    ) -> Result<Self, MicrophoneFailure> {
+        Self::inspect_reviewed_at(
+            executable.as_ref(),
+            expected_sha256,
+            Path::new("/sys/class/sound"),
+        )
+    }
+
+    pub(super) fn inspect_reviewed_at(
+        executable: &Path,
+        expected_sha256: &str,
+        sound_root: &Path,
+    ) -> Result<Self, MicrophoneFailure> {
+        if !executable.is_absolute() {
+            return Err(MicrophoneFailure::InvalidProvider);
+        }
+        let executable = exact_file(executable)?;
+        let digest = digest_file(&executable)?;
+        if digest != expected_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
+        Self::inspect_with_identity(executable, digest, sound_root)
+    }
+
+    fn inspect_with_identity(
+        executable: PathBuf,
+        executable_sha256: String,
+        sound_root: &Path,
+    ) -> Result<Self, MicrophoneFailure> {
         let output = bounded_discovery(&executable)?;
+        if digest_file(&executable)? != executable_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
         let listing =
             std::str::from_utf8(&output).map_err(|_| MicrophoneFailure::InvalidDiscovery)?;
-        let observations = parse_arecord_list(listing, Path::new("/sys/class/sound"))?;
+        let observations = parse_arecord_list(listing, sound_root)?;
         Ok(Self {
-            executable_sha256: digest_file(&executable)?,
+            executable_sha256,
             executable,
             observations,
         })
@@ -79,6 +119,7 @@ impl AlsaMicrophoneDiscovery {
             selection,
             limits,
             last_receipt: None,
+            image_backing: None,
         })
     }
 }

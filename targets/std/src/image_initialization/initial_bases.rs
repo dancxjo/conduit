@@ -12,6 +12,8 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    #[cfg(target_os = "linux")]
+    pub(crate) microphone: Option<super::microphone::InitialMicrophone>,
     #[cfg(all(
         feature = "native-model-backing",
         target_os = "linux",
@@ -42,6 +44,22 @@ impl InitialBases<'_> {
         .into_iter()
         .flatten()
         .chain(self.ryan_entry())
+        .chain(self.microphone_entry())
+    }
+
+    fn microphone_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(target_os = "linux")]
+        {
+            self.microphone.as_ref().map(|microphone| &microphone.entry)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn has_microphone(&self) -> bool {
+        self.microphone_entry().is_some()
     }
 
     fn ryan_entry(&self) -> Option<&BaseProviderEntry> {
@@ -331,6 +349,10 @@ impl InitialBases<'_> {
         ))]
         if let Some(ryan) = self.ryan.take() {
             _host.ryan_body_voice = Some(ryan.provider);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(microphone) = self.microphone.take() {
+            _host.microphone = Some(microphone.adapter);
         }
         _host.selected_creche = self.creche.take();
         if let Some(compiler) = self.compiler.take() {

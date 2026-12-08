@@ -21,6 +21,8 @@ pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod initial_bases;
+#[cfg(target_os = "linux")]
+mod microphone;
 mod playback;
 mod quantity_face;
 mod recognition;
@@ -342,7 +344,8 @@ impl StdHost {
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
                         || initial.has_body_residence()
-                        || initial.has_ryan(),
+                        || initial.has_ryan()
+                        || initial.has_microphone(),
                 },
             },
         )

@@ -126,6 +126,7 @@ pub struct AlsaMicrophoneAdapter {
     selection: AlsaMicrophoneObservation,
     limits: MicrophoneLimits,
     last_receipt: Option<MicrophoneCaptureReceipt>,
+    image_backing: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 /// One owned, bounded capture whose pipes can advance without waiting for EOF.
@@ -143,8 +144,7 @@ impl Drop for PendingCapture {
 
 fn encode_capture_clip(raw: &[u8], clock_id: u64) -> Result<Vec<u8>, MicrophoneFailure> {
     let bytes_per_frame = CHANNELS as usize * BYTES_PER_SAMPLE as usize;
-    let block_bytes =
-        usize::from(conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK) * bytes_per_frame;
+    let block_bytes = usize::from(conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK) * bytes_per_frame;
     let mut encoded_frames = Vec::with_capacity(raw.len().div_ceil(block_bytes));
     let mut start_frame = 0_u64;
     for payload in raw.chunks(block_bytes) {
@@ -174,6 +174,13 @@ fn encode_capture_clip(raw: &[u8], clock_id: u64) -> Result<Vec<u8>, MicrophoneF
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn retain_image_backing(
+        &mut self,
+        backing: crate::kernel_preparation::ImageMemoryLease,
+    ) {
+        self.image_backing = Some(backing);
+    }
+
     pub fn implementation_id(&self) -> &'static str {
         self.format.implementation_id()
     }

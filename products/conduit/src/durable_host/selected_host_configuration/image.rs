@@ -124,6 +124,22 @@ impl Selection {
                 "selected Ryan IMAGE requires native model backing on x86_64 GNU/Linux".into(),
             );
         }
+        if checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == "audio/microphone" && base.initialization.is_some())
+        {
+            #[cfg(target_os = "linux")]
+            return StdHost::from_selected_timer_and_microphone_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+            );
+            #[cfg(not(target_os = "linux"))]
+            return Err("selected microphone IMAGE requires Linux ALSA".into());
+        }
         let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
