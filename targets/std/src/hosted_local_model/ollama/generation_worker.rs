@@ -1,7 +1,21 @@
 //! One prepared effect worker. It executes only requests dispatched by the
 //! kernel; it owns no cadence, Gear queue, retries, or cognitive policy.
 use super::*;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
+#[cfg(target_os = "linux")]
+use crate::selected_native_source::OwnedLinuxThread as EffectThread;
+use std::sync::{
+    Arc,
+    mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+};
+#[cfg(not(target_os = "linux"))]
+use std::thread::JoinHandle as EffectThread;
+
+#[cfg(target_os = "linux")]
+const EFFECT_STACK_BYTES: u32 = 2 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MAXIMUM_EFFECT_MAPPING_BYTES: u32 = EFFECT_STACK_BYTES + 64 * 1024;
+const MAXIMUM_PLACEMENTS: usize = 8;
+
 struct Slot {
     input: Vec<u8>,
     output: Vec<u8>,
@@ -10,11 +24,11 @@ struct Slot {
     terminal: LocalModelAdapterTerminal,
 }
 pub(super) struct Worker {
-    placements: Vec<PlannedGear>,
+    placements: Arc<Vec<PlannedGear>>,
     submit: Option<SyncSender<Slot>>,
     completed: Receiver<Slot>,
     slot: Option<Slot>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: Option<EffectThread>,
     cancelled: bool,
     cancellation: generation_transport::Cancellation,
     pub(super) next_sequence: u64,
@@ -24,28 +38,13 @@ impl Worker {
         owner: &OllamaLocalModelAdapter,
         placements: &[PlannedGear],
     ) -> Result<Self, String> {
-        let placements = placements
+        let selected = placements
             .iter()
-            .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
-            .cloned()
-            .collect::<Vec<_>>();
-        if placements.is_empty() || placements.len() > 8 {
-            return Err("generation worker requires 1 to 8 admitted placements".into());
-        }
-        let bound = |name| {
-            placements
-                .iter()
-                .map(|p| configuration_count(p, name))
-                .collect::<Option<Vec<_>>>()
-                .map(|v| v.into_iter().max().unwrap_or(0) as usize)
-        };
-        let input = bound("maximum-input-bytes").ok_or("worker input bound missing")?;
-        let output = bound("maximum-output-bytes").ok_or("worker output bound missing")?;
-        if input > conduit_ai::MAXIMUM_LLM_INPUT_BYTES as usize
-            || output > conduit_ai::MAXIMUM_LLM_OUTPUT_BYTES as usize
-        {
-            return Err("generation worker envelope exceeds the model profile".into());
-        }
+            .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND);
+        let (count, input, output) = funding_shape(selected.clone())?;
+        let mut admitted = Vec::with_capacity(count);
+        admitted.extend(selected.cloned());
+        let placements = Arc::new(admitted);
         // The bounded process-group profile is Unix-specific. Other hosted
         // profiles keep their existing publication-only cancellation behavior.
         let transport = if cfg!(unix) {
@@ -57,7 +56,7 @@ impl Worker {
             .as_ref()
             .map(generation_transport::Transport::cancellation)
             .unwrap_or_else(generation_transport::Cancellation::new);
-        let mut adapter = OllamaLocalModelAdapter {
+        let adapter = Box::new(OllamaLocalModelAdapter {
             offer: owner.offer.clone(),
             endpoint: owner.endpoint.clone(),
             model_name: owner.model_name.clone(),
@@ -65,28 +64,38 @@ impl Worker {
             active_stream: None,
             generation_worker: None,
             generation_transport: transport,
-        };
-        let table = placements.clone();
+        });
+        let table = Arc::clone(&placements);
         let (submit, requests) = sync_channel::<Slot>(1);
         let (results, completed) = sync_channel(1);
+        let run = move || {
+            let mut adapter = adapter;
+            while let Ok(mut slot) = requests.recv() {
+                adapter.next_request_sequence =
+                    adapter.next_request_sequence.max(slot.next_sequence);
+                slot.terminal =
+                    adapter.execute(&table[slot.placement], &slot.input, &mut slot.output);
+                slot.next_sequence = adapter.next_request_sequence;
+                if slot.output.len() > output {
+                    slot.output.clear();
+                    slot.terminal = LocalModelAdapterTerminal::InvalidStructuredResult;
+                }
+                if results.send(slot).is_err() {
+                    break;
+                }
+            }
+        };
+        #[cfg(target_os = "linux")]
+        let thread = EffectThread::spawn_bounded(
+            EFFECT_STACK_BYTES,
+            MAXIMUM_EFFECT_MAPPING_BYTES,
+            move |_| run(),
+        )
+        .map_err(|e| format!("prepare bounded model effect worker: {e:?}"))?;
+        #[cfg(not(target_os = "linux"))]
         let thread = std::thread::Builder::new()
             .name("conduit-model-effect".into())
-            .spawn(move || {
-                while let Ok(mut slot) = requests.recv() {
-                    adapter.next_request_sequence =
-                        adapter.next_request_sequence.max(slot.next_sequence);
-                    slot.terminal =
-                        adapter.execute(&table[slot.placement], &slot.input, &mut slot.output);
-                    slot.next_sequence = adapter.next_request_sequence;
-                    if slot.output.len() > output {
-                        slot.output.clear();
-                        slot.terminal = LocalModelAdapterTerminal::InvalidStructuredResult;
-                    }
-                    if results.send(slot).is_err() {
-                        break;
-                    }
-                }
-            })
+            .spawn(run)
             .map_err(|e| format!("prepare model effect worker: {e}"))?;
         Ok(Self {
             placements,
@@ -149,7 +158,7 @@ impl Worker {
             Ok(slot) => slot,
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => {
-                return Some(LocalModelAdapterTerminal::ProviderLost)
+                return Some(LocalModelAdapterTerminal::ProviderLost);
             }
         };
         let terminal = if self.cancelled {
@@ -172,6 +181,9 @@ impl Worker {
         self.cancel();
         self.submit.take();
         if let Some(thread) = self.thread.take() {
+            #[cfg(target_os = "linux")]
+            let _ = thread.join_with_status();
+            #[cfg(not(target_os = "linux"))]
             let _ = thread.join();
         }
         self.cancelled = true;
@@ -182,6 +194,37 @@ impl Worker {
         self.cancelled = true;
         self.cancellation.cancel();
     }
+}
+
+fn funding_shape<'a>(
+    selected: impl Iterator<Item = &'a PlannedGear>,
+) -> Result<(usize, usize, usize), &'static str> {
+    let mut count = 0;
+    let mut input = 0;
+    let mut output = 0;
+    for placement in selected {
+        count += 1;
+        if count > MAXIMUM_PLACEMENTS {
+            return Err("generation worker requires 1 to 8 admitted placements");
+        }
+        input = input.max(
+            configuration_count(placement, "maximum-input-bytes")
+                .ok_or("worker input bound missing")?,
+        );
+        output = output.max(
+            configuration_count(placement, "maximum-output-bytes")
+                .ok_or("worker output bound missing")?,
+        );
+    }
+    if count == 0 {
+        return Err("generation worker requires 1 to 8 admitted placements");
+    }
+    if input > conduit_ai::MAXIMUM_LLM_INPUT_BYTES as u64
+        || output > conduit_ai::MAXIMUM_LLM_OUTPUT_BYTES as u64
+    {
+        return Err("generation worker envelope exceeds the model profile");
+    }
+    Ok((count, input as usize, output as usize))
 }
 
 #[cfg(test)]
