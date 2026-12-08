@@ -2,7 +2,10 @@
 //! kernel; it owns no cadence, Gear queue, retries, or cognitive policy.
 use super::*;
 #[cfg(target_os = "linux")]
-use crate::selected_native_source::OwnedLinuxThread as EffectThread;
+use crate::{
+    kernel_preparation::ImageMemoryLease,
+    selected_native_source::{OwnedLinuxThread as EffectThread, OwnedLinuxThreadJoinFailure},
+};
 use std::sync::{
     Arc,
     mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
@@ -32,16 +35,40 @@ pub(super) struct Worker {
     cancelled: bool,
     cancellation: generation_transport::Cancellation,
     pub(super) next_sequence: u64,
+    #[cfg(target_os = "linux")]
+    prepared_storage_lease: Option<ImageMemoryLease>,
 }
 impl Worker {
     pub(super) fn prepare(
         owner: &OllamaLocalModelAdapter,
         placements: &[PlannedGear],
     ) -> Result<Self, String> {
+        Self::prepare_with_storage(
+            owner,
+            placements,
+            #[cfg(target_os = "linux")]
+            None,
+        )
+    }
+
+    fn prepare_with_storage(
+        owner: &OllamaLocalModelAdapter,
+        placements: &[PlannedGear],
+        #[cfg(target_os = "linux")] prepared_storage_lease: Option<ImageMemoryLease>,
+    ) -> Result<Self, String> {
         let selected = placements
             .iter()
             .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND);
         let (count, input, output) = funding_shape(selected.clone())?;
+        #[cfg(target_os = "linux")]
+        if let Some(lease) = &prepared_storage_lease {
+            if !cfg!(conduit_prepared_process_layout) {
+                return Err("prepared Ollama storage requires a qualified process layout".into());
+            }
+            if lease.reserved_bytes() < prepared_storage_backing(input, output)? {
+                return Err("Ollama prepared storage reservation is too small".into());
+            }
+        }
         let mut admitted = Vec::with_capacity(count);
         admitted.extend(selected.cloned());
         let placements = Arc::new(admitted);
@@ -112,6 +139,8 @@ impl Worker {
             cancelled: false,
             cancellation,
             next_sequence: owner.next_request_sequence,
+            #[cfg(target_os = "linux")]
+            prepared_storage_lease,
         })
     }
     pub(super) fn begin(
@@ -182,7 +211,12 @@ impl Worker {
         self.submit.take();
         if let Some(thread) = self.thread.take() {
             #[cfg(target_os = "linux")]
-            let _ = thread.join_with_status();
+            if thread.join_with_status() == Err(OwnedLinuxThreadJoinFailure::TerminationUnknown) {
+                if let Some(lease) = self.prepared_storage_lease.take() {
+                    // The stack owner also retains its mapping on an unknown join.
+                    core::mem::forget(lease);
+                }
+            }
             #[cfg(not(target_os = "linux"))]
             let _ = thread.join();
         }
@@ -194,6 +228,18 @@ impl Worker {
         self.cancelled = true;
         self.cancellation.cancel();
     }
+}
+
+/// Fixed provider wire buffers, exchange slots, guarded mapping, and charge.
+/// Full admission additionally requires the worker's metadata and per-call work.
+#[cfg(target_os = "linux")]
+fn prepared_storage_backing(input: usize, output: usize) -> Result<usize, &'static str> {
+    generation_transport::wire_buffer_backing_bytes()
+        .checked_add(input)
+        .and_then(|n| n.checked_add(output))
+        .and_then(|n| n.checked_add(MAXIMUM_EFFECT_MAPPING_BYTES as usize))
+        .and_then(|n| n.checked_add(ImageMemoryLease::owned_backing_bytes()))
+        .ok_or("Ollama prepared storage backing overflow")
 }
 
 fn funding_shape<'a>(

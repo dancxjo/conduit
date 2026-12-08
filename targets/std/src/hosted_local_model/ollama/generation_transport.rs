@@ -50,6 +50,14 @@ impl Cancellation {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) const fn wire_buffer_backing_bytes() -> usize {
+    MAXIMUM_REQUEST_BYTES
+        + MAXIMUM_RESPONSE_BYTES
+        + MAXIMUM_DIAGNOSTIC_BYTES
+        + crate::hosted_process::layout::DIAGNOSTIC_BYTES
+}
+
 pub(super) struct Transport {
     process: PreparedProcess,
     request: Vec<u8>,

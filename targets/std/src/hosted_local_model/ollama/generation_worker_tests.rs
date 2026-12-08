@@ -39,7 +39,48 @@ mod unix {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
+    fn image_ledger_fixture() -> crate::StdHost {
+        let mut host = crate::StdHost::new();
+        host.kernel_resources
+            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+            .unwrap();
+        host
+    }
+
+    #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
+    #[test]
+    fn prepared_storage_requires_the_whole_charge_and_retains_it_until_drop() {
+        use super::super::{Worker, prepared_storage_backing};
+        use std::sync::atomic::Ordering;
+        let mut flow = placement();
+        flow.kind_id = conduit_ai::LLM_GENERATE_FLOW_KIND.into();
+        set(&mut flow, "maximum-input-bytes", 8);
+        set(&mut flow, "maximum-output-bytes", 1024);
+        let owner = finite_adapter_fixture();
+        let host = image_ledger_fixture();
+        let ledger = &host.kernel_resources;
+        let observer = ledger.image_memory_observer();
+        let baseline = observer.load(Ordering::Acquire);
+        let backing = prepared_storage_backing(8, 1024).unwrap();
+        let short = ledger.fund_tick_preparation(backing - 1).unwrap();
+        assert!(
+            Worker::prepare_with_storage(&owner, core::slice::from_ref(&flow), Some(short))
+                .is_err()
+        );
+        assert_eq!(observer.load(Ordering::Acquire), baseline);
+        let lease = ledger.fund_tick_preparation(backing).unwrap();
+        let mut worker =
+            Worker::prepare_with_storage(&owner, core::slice::from_ref(&flow), Some(lease))
+                .unwrap();
+        assert_eq!(observer.load(Ordering::Acquire), baseline + backing);
+        worker.retire();
+        assert_eq!(observer.load(Ordering::Acquire), baseline + backing);
+        drop(worker);
+        assert_eq!(observer.load(Ordering::Acquire), baseline);
+    }
+
+    #[cfg(all(target_os = "linux", conduit_prepared_process_layout))]
     #[test]
     #[ignore = "requires an installed local Ollama completion model"]
     fn reviewed_ollama_completes_two_requests_on_one_guarded_worker() {
@@ -54,9 +95,19 @@ mod unix {
         set(&mut flow, "maximum-input-bytes", 256);
         set(&mut flow, "maximum-output-bytes", 4096);
         set(&mut flow, "maximum-work-units", 128);
-        adapter
-            .prepare_background_generation(core::slice::from_ref(&flow))
-            .unwrap();
+        use super::super::{Worker, prepared_storage_backing};
+        use std::sync::atomic::Ordering;
+        let host = image_ledger_fixture();
+        let ledger = &host.kernel_resources;
+        let observer = ledger.image_memory_observer();
+        let baseline = observer.load(Ordering::Acquire);
+        let backing = prepared_storage_backing(256, 4096).unwrap();
+        let lease = ledger.fund_tick_preparation(backing).unwrap();
+        adapter.generation_worker = Some(
+            Worker::prepare_with_storage(&adapter, core::slice::from_ref(&flow), Some(lease))
+                .unwrap(),
+        );
+        assert_eq!(observer.load(Ordering::Acquire), baseline + backing);
         let mut output = Vec::with_capacity(4096);
         let context = conduit_ai::encode_generation_context(
             "Reply with only the word stated in the evidence.",
@@ -92,7 +143,10 @@ mod unix {
         );
         adapter.prepare_background_generation(&[]).unwrap();
         assert!(adapter.generation_worker.is_none());
-        println!("retired guarded Ollama worker after two completions; model identity={provider}");
+        assert_eq!(observer.load(Ordering::Acquire), baseline);
+        println!(
+            "retired guarded Ollama worker after two completions; fixed storage lease={backing}; model identity={provider}"
+        );
     }
 
     #[test]
