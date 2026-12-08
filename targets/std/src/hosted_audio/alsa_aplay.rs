@@ -174,7 +174,7 @@ impl AlsaAplaySession {
             self.open()?;
         }
         if self.child_exited()? {
-            return Err(self.classify_terminal_failure());
+            return Err(self.classify_terminal_failure(self.lifecycle));
         }
         let started = Instant::now();
         let stdin = self
@@ -208,7 +208,7 @@ impl AlsaAplaySession {
                 .start_frame
                 .saturating_add(u64::from(header.frame_count)),
         );
-        if self.metrics.blocks_committed == 1 {
+        if self.lifecycle == PlaybackLifecycle::Started {
             self.lifecycle = PlaybackLifecycle::FirstFrameCommitted;
         } else {
             self.lifecycle = PlaybackLifecycle::Active;
@@ -247,6 +247,7 @@ impl AlsaAplaySession {
         if self.child.is_none() || self.lifecycle == PlaybackLifecycle::StoppedClosed {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
+        let previous_lifecycle = self.lifecycle;
         self.lifecycle = PlaybackLifecycle::DrainRequested;
         self.stdin.take();
         let child = self
@@ -265,7 +266,7 @@ impl AlsaAplaySession {
             child.wait().map_err(|_| PlaybackFailure::DrainFailed)?
         };
         if !status.success() {
-            return Err(self.classify_terminal_failure());
+            return Err(self.classify_terminal_failure(previous_lifecycle));
         }
         self.lifecycle = PlaybackLifecycle::Drained;
         self.child.take();
@@ -395,7 +396,7 @@ impl AlsaAplaySession {
             .map_err(|_| PlaybackFailure::ProviderLost)
     }
 
-    fn classify_terminal_failure(&mut self) -> PlaybackFailure {
+    fn classify_terminal_failure(&mut self, prior_lifecycle: PlaybackLifecycle) -> PlaybackFailure {
         let mut diagnostic = [0_u8; MAXIMUM_DIAGNOSTIC_BYTES];
         let length = self
             .stderr
@@ -414,7 +415,7 @@ impl AlsaAplaySession {
         } else if contains(b"busy") {
             self.lifecycle = PlaybackLifecycle::Failed;
             PlaybackFailure::DeviceBusy
-        } else if self.metrics.blocks_committed == 0 {
+        } else if prior_lifecycle == PlaybackLifecycle::Started {
             self.lifecycle = PlaybackLifecycle::Failed;
             PlaybackFailure::OpenFailed
         } else {
