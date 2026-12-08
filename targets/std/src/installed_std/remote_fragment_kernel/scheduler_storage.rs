@@ -127,6 +127,15 @@ impl RemoteSchedulerStorage {
 }
 
 impl InstalledRemoteFragment {
+    pub(crate) fn prepared_remote_sign_items(
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        retention: RemoteSignRetention,
+    ) -> Result<u16, String> {
+        let storage = RemoteSchedulerStorage::prepare(fragment, lowered, retention, None)?;
+        Ok(storage.sign_items.max(storage.remote_sign_items))
+    }
+
     /// Requested storage for unfused scheduler preparation. This includes the
     /// transient tables while the scheduler is installed. It leaves lowering,
     /// drivers, Backs and carrier ownership to their respective admissions.

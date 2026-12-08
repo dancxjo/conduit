@@ -385,32 +385,43 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         .first()
         .ok_or("synthesis host call is missing")?
         .maximum_input_bytes;
+    let host_requests = usize::from(maximum_blocks)
+        + if is_streaming(placement) {
+            let limits =
+                crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
+                    .map_err(|e| e.to_string())?;
+            (limits.maximum_segments * limits.maximum_replies
+                + if limits.maximum_replies > 1
+                    || placement.kind_id.as_str()
+                        == conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND
+                {
+                    limits.maximum_replies
+                } else {
+                    0
+                }) as usize
+        } else {
+            1
+        };
+    // A pull accounts for its request, delivery, completion and output
+    // transfer, including Fore take and release. Reserve for every possible
+    // pull as well as the stream's startup and terminal Signs.
+    let sign_items = if is_ryan(placement) {
+        host_requests
+            .checked_mul(8)
+            .and_then(|items| items.checked_add(64))
+            .and_then(|items| u16::try_from(items).ok())
+            .ok_or("Ryan stream Sign reservation exceeds the kernel")?
+    } else {
+        64
+    };
     Ok(BackBudget {
         // The source Text remains live until its first host completion while
         // that completion stores one output block. The continuation marker is
         // retained for all later pulls.
         value_items: 3,
         value_bytes: 1 + maximum_input + maximum_block_bytes(placement),
-        host_requests: usize::from(maximum_blocks)
-            + if is_streaming(placement) {
-                let limits =
-                    crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(
-                        placement,
-                    )
-                    .map_err(|e| e.to_string())?;
-                (limits.maximum_segments * limits.maximum_replies
-                    + if limits.maximum_replies > 1
-                        || placement.kind_id.as_str()
-                            == conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND
-                    {
-                        limits.maximum_replies
-                    } else {
-                        0
-                    }) as usize
-            } else {
-                1
-            },
-        sign_items: 64,
+        host_requests,
+        sign_items,
         maximum_value_bytes: maximum_block_bytes(placement).max(maximum_input),
     })
 }

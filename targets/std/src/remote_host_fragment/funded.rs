@@ -107,6 +107,11 @@ impl StdHost {
         )?;
         let lowered = lower_prepared_body_fragment(scope, lowering_bytes)
             .map_err(|e| format!("funded remote lowering: {e:?}"))?;
+        if has_ryan {
+            self.kernel_resources.preflight_remote_sign_retention(
+                InstalledRemoteFragment::prepared_remote_sign_items(fragment, &lowered, retention)?,
+            )?;
+        }
         let runtime_bytes =
             InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
         let reservation_bytes = self

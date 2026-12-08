@@ -134,6 +134,7 @@ mod tests {
             .replace(r#"machine: "raspberry-pi-3-model-b-plus-rev-1.3", board: "raspberry-pi-3-model-b-plus-rev-1.3""#, r#"machine: "computer""#)
             .replace("raspberry-pi-os/serial@1", "hosted/serial@1")
             .replace("67108864", "1610612736")
+            .replace("evidence_items: 4096", "evidence_items: 32768")
             .replace("  limits =", &format!("{declaration}  limits ="));
         let packages = conduit_workspace_make::package_set();
         let catalog = conduit_workspace_make::catalog();
@@ -159,8 +160,9 @@ mod tests {
             boot_id: "boot/checked-ryan".into(),
             offer_generation: OfferGeneration(1),
         };
-        let host = StdHost::from_selected_timer_and_ryan_image(config, &image, &catalog, &checked)
-            .unwrap();
+        let mut host =
+            StdHost::from_selected_timer_and_ryan_image(config, &image, &catalog, &checked)
+                .unwrap();
         assert!(host
             .ryan_body_voice
             .as_ref()
@@ -180,5 +182,163 @@ mod tests {
             "checked IMAGE {} initialized Ryan with an original ledger lease",
             image.manifest.image_id
         );
+        render_checked_body_voice(&mut host);
+    }
+
+    fn render_checked_body_voice(host: &mut StdHost) {
+        use conduit_body::{
+            Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
+            ResidentPlot,
+        };
+        use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+        use conduit_planner::{
+            default_expanded_placements, plan_expanded_authoring_with_options,
+            ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
+        };
+        use conduit_plot::{
+            check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+            ProfileCatalog, StartupCatalog,
+        };
+        use std::{
+            collections::BTreeMap,
+            sync::atomic::Ordering,
+            time::{Duration, Instant},
+        };
+
+        let mut startup = StartupCatalog::new();
+        let mut profiles = ProfileCatalog::new();
+        conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
+        let source = r#"plot voice-test (
+            >> utterance: speech/speakable-text@1...|
+            audio: audio/pcm-frames@1...| >>
+        ) {
+            voice: speech/synthesize-stream(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=352800, maximum-audio-millis=8000, maximum-segments=1)
+            utterance >> voice.text
+            voice.audio >> audio
+        }"#;
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let expanded =
+            expand_canonical_plot_for_authoring(&checked, "voice-test", &profiles).unwrap();
+        let hosts = [host.advertisement().clone()];
+        let placements = default_expanded_placements(&expanded.expanded, &hosts).unwrap();
+        let track = ConnectionTrack::Payload;
+        let boundaries = BTreeMap::from(
+            [
+                (
+                    PortDirection::Input,
+                    "utterance",
+                    conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32,
+                ),
+                (
+                    PortDirection::Output,
+                    "audio",
+                    conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+                ),
+            ]
+            .map(|(direction, port, byte_capacity)| {
+                (
+                    ForeBoundaryKey {
+                        direction,
+                        front_port_id: port_id(port),
+                        track,
+                    },
+                    ConnectionQueueLimits {
+                        item_capacity: 1,
+                        byte_capacity,
+                    },
+                )
+            }),
+        );
+        let plan = plan_expanded_authoring_with_options(
+            &expanded,
+            &hosts,
+            &placements,
+            &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &BTreeMap::new(),
+                line_candidates: &BTreeMap::new(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 4096,
+                authority_grants: &[host.selected_ryan_body_grant().unwrap()],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+            &boundaries,
+        )
+        .unwrap();
+        let plot = ResidentPlot::new(
+            plan.source_document_id.clone(),
+            plan.checked_plot_id.clone(),
+        );
+        let body = Body::born_with_plots(
+            BodyWorkset::from_plots([plot.clone()]).unwrap(),
+            1,
+            "voice/born".into(),
+        )
+        .unwrap();
+        let wake = body.wake(1, "voice/wake".into()).unwrap().1;
+        let body_plan = BodyPlan::seal(&wake, vec![BodyPlotPlan { plot, plan }]).unwrap();
+        let body_play = BodyPlayIdentity::bind(&body_plan, 1);
+        let scope = PreparedBodyFragment::prepare_for_host(
+            &wake,
+            &body_plan,
+            &body_play,
+            host.advertisement(),
+        )
+        .unwrap();
+        let memory = host.kernel_resources.image_memory_observer();
+        let baseline = memory.load(Ordering::Acquire);
+        let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
+        let text = conduit_tongues::encode_speakable_segment(&conduit_tongues::SpeakableSegment {
+            stream_identity: "stream/selected-image-voice".into(),
+            sequence: 0,
+            text: "Pete is speaking.".into(),
+            reason: conduit_tongues::SpeechCommitReason::FinalFlush,
+        })
+        .unwrap();
+        assert_eq!(
+            admitted
+                .runtime_mut()
+                .admit_external_fore("utterance", track, 0, &text)
+                .unwrap(),
+            RemoteIngressOutcome::Accepted { sequence: 0 }
+        );
+        admitted
+            .runtime_mut()
+            .close_external_fore("utterance", track)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut frames = 0;
+        let mut nonzero = false;
+        loop {
+            let status = admitted.step().unwrap();
+            if let Some(request) = admitted.next_host_request() {
+                assert!(host
+                    .complete_remote_voice_host_call(&mut admitted, request, || false)
+                    .unwrap());
+            }
+            while let Some(audio) = admitted
+                .runtime_mut()
+                .take_external_fore("audio", track)
+                .unwrap()
+            {
+                let (head, pcm) =
+                    conduit_audio::PcmFrameHeader::decode_frame(&audio.bytes).unwrap();
+                assert_eq!(head.start_frame(), frames);
+                assert_eq!(head.sample_rate_hz(), 22_050);
+                assert!(!head.discontinuity());
+                frames += u64::from(head.frame_count());
+                nonzero |= pcm.iter().any(|&byte| byte != 0);
+            }
+            if status == SchedulerStatus::Drained {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        assert!(frames > 0 && nonzero);
+        host.release_remote_fragment(admitted).unwrap();
+        assert_eq!(memory.load(Ordering::Acquire), baseline);
+        assert!(host.kernel_resources.is_idle());
+        println!("ordinary funded fragment rendered {frames} contiguous Ryan frames");
     }
 }
