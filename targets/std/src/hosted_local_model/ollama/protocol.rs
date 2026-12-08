@@ -44,6 +44,71 @@ pub(super) struct GenerateResponse {
 }
 
 #[derive(Deserialize)]
+struct PreparedGenerateResponse<'a> {
+    #[serde(borrow)]
+    response: &'a serde_json::value::RawValue,
+    #[serde(default)]
+    done: Option<bool>,
+    #[serde(default, borrow, deserialize_with = "present_raw_reason")]
+    done_reason: Option<&'a serde_json::value::RawValue>,
+    #[serde(default)]
+    prompt_eval_count: Option<u64>,
+    #[serde(default)]
+    eval_count: Option<u64>,
+}
+
+fn present_raw_reason<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<&'de serde_json::value::RawValue>, D::Error> {
+    <&serde_json::value::RawValue>::deserialize(decoder).map(Some)
+}
+
+impl GenerateResponse {
+    /// Skip optional provider metadata and bound the JSON string fragments
+    /// before the unescaper may request scratch or retain decoded text.
+    pub(super) fn decode_prepared(
+        bytes: &[u8],
+        maximum_output_bytes: usize,
+    ) -> Result<Self, LocalModelAdapterTerminal> {
+        let wire: PreparedGenerateResponse<'_> = serde_json::from_slice(bytes)
+            .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
+        if wire.done != Some(true) {
+            return Err(LocalModelAdapterTerminal::InvalidStructuredResult);
+        }
+        // RawValue lets us distinguish absent reason from explicit null.
+        let done_reason = wire.done_reason.map_or(Ok(String::new()), |reason| {
+            bounded_generated_string(reason, 64)
+        })?;
+        let response = bounded_generated_string(wire.response, maximum_output_bytes)?;
+        Ok(Self {
+            response,
+            done: wire.done,
+            done_reason,
+            prompt_eval_count: wire.prompt_eval_count,
+            eval_count: wire.eval_count,
+        })
+    }
+}
+
+fn bounded_generated_string(
+    raw: &serde_json::value::RawValue,
+    maximum_bytes: usize,
+) -> Result<String, LocalModelAdapterTerminal> {
+    let wire = raw.get();
+    // A JSON escape expands a decoded byte by at most six wire bytes.
+    // Two extra bytes account for the string's quotation marks.
+    if wire.len() > maximum_bytes.saturating_mul(6).saturating_add(2) {
+        return Err(LocalModelAdapterTerminal::Failed);
+    }
+    let decoded: String = serde_json::from_str(wire)
+        .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
+    if decoded.len() > maximum_bytes {
+        return Err(LocalModelAdapterTerminal::Failed);
+    }
+    Ok(decoded)
+}
+
+#[derive(Deserialize)]
 pub(super) struct ClassificationWire {
     pub(super) label: String,
 }
@@ -178,4 +243,40 @@ pub(super) fn bounded_child(
         return Err(format!("bounded command exited with {status}"));
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod prepared_generation_response_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_generation_response_bounds_before_unescape_and_skips_metadata() {
+        let raw = format!(
+            r#"{{"response":"{}","done":true,"context":[0,1,2]}}"#,
+            r"\u0041".repeat(1024)
+        );
+        let probe = crate::allocation_probe::begin();
+        let result = GenerateResponse::decode_prepared(raw.as_bytes(), 12);
+        let requested = probe.finish_bytes();
+        assert!(matches!(result, Err(LocalModelAdapterTerminal::Failed)));
+        assert!(requested <= 128, "refusal allocated {requested}");
+
+        let raw = br#"{"response":"A\u263a\n","done":true,"done_reason":"length","prompt_eval_count":7,"eval_count":3,"context":[0,1,2]}"#;
+        let decoded = GenerateResponse::decode_prepared(raw, 5).unwrap();
+        assert_eq!(decoded.response, "A☺\n");
+        assert_eq!(decoded.done_reason, "length");
+        assert_eq!(decoded.prompt_eval_count, Some(7));
+        assert_eq!(decoded.eval_count, Some(3));
+        assert!(matches!(
+            GenerateResponse::decode_prepared(raw, 4),
+            Err(LocalModelAdapterTerminal::Failed)
+        ));
+        assert!(matches!(
+            GenerateResponse::decode_prepared(
+                br#"{"response":"ok","done":true,"done_reason":null}"#,
+                4
+            ),
+            Err(LocalModelAdapterTerminal::InvalidStructuredResult)
+        ));
+    }
 }

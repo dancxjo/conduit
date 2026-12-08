@@ -8,6 +8,7 @@ impl OllamaLocalModelAdapter {
         input: &str,
         maximum_tokens: u64,
         structured: bool,
+        maximum_output_bytes: usize,
     ) -> Result<GenerateResponse, LocalModelAdapterTerminal> {
         let context = conduit_ai::decode_generation_context(input)
             .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
@@ -20,7 +21,12 @@ impl OllamaLocalModelAdapter {
             context.as_ref(),
         );
         let response: GenerateResponse = match &mut self.generation_transport {
-            Some(transport) => serde_json::from_slice(transport.generate_json(&request)?),
+            Some(transport) => {
+                return GenerateResponse::decode_prepared(
+                    transport.generate_json(&request)?,
+                    maximum_output_bytes,
+                );
+            }
             None => {
                 let body = serde_json::to_vec(&request)
                     .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;

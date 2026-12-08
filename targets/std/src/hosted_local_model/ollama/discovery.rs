@@ -158,7 +158,7 @@ impl OllamaDiscovery {
             // visible text. Keep the probe tiny and finite, but admit enough
             // output for the provider to demonstrate a usable completion.
             let warmup = adapter
-                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false)
+                .generate("Reply with one word.", WARMUP_MAXIMUM_TOKENS, false, 4_096)
                 .map_err(|terminal| format!("local model warmup failed: {terminal:?}"))?;
             if warmup.response.is_empty() {
                 return Err("local model warmup produced no output".to_string());
