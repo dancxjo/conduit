@@ -44,6 +44,29 @@ pub(super) fn run(
     assert_ne!(source.identity().host_id, sink.identity().host_id);
     assert_eq!(source.sessions().len(), 2);
     assert_eq!(sink.sessions().len(), 2);
+    if std::env::var_os("PETE_REPLAY_PLACEMENTS_ONLY").is_some() {
+        for (host, admitted) in [(&*compute, &source), (&*speaker, &sink)] {
+            for (node, id) in &admitted.kernel_identity().placements {
+                let placement = fragment_for(host)
+                    .placements
+                    .iter()
+                    .find(|placement| &placement.placement_id == id)
+                    .expect("lowered placement belongs to the selected fragment");
+                println!(
+                    "{} node={} placement={} gear={} kind={} Back={}",
+                    admitted.identity().host_id.as_str(),
+                    node.0,
+                    id.as_str(),
+                    placement.gear_id.as_str(),
+                    placement.kind_id.as_str(),
+                    placement.implementation_id.as_str()
+                );
+            }
+        }
+        speaker.release_remote_fragment(sink).unwrap();
+        compute.release_remote_fragment(source).unwrap();
+        return;
+    }
     let egress = endpoint(&source, RemoteCordDirection::Egress);
     let ingress = endpoint(&sink, RemoteCordDirection::Ingress);
     let capture_egress = endpoint(&sink, RemoteCordDirection::Egress);
