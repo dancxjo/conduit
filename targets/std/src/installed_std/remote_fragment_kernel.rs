@@ -80,6 +80,7 @@ mod microphone;
 mod microphone_pcm;
 mod model_generation;
 mod output_storage;
+mod reply_projection;
 mod placement_backing;
 mod runtime_storage;
 mod scheduler_storage;
@@ -556,7 +557,7 @@ impl InstalledRemoteFragment {
                 .as_ref()
                 .is_some_and(|kind| kind.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND)
             {
-                conduit_ai::project_generated_flow_text(input)
+                reply_projection::project(input)
             } else {
                 conduit_ai::project_generated_text(input).map(Some)
             };

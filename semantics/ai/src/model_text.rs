@@ -11,8 +11,8 @@ use conduit_core::{
 };
 
 use crate::{
-    llm_contract, GeneratedTextChunk, ModelDerivedResult, ModelResultDisposition, ModelTextRefusal,
-    GENERATED_RESULT_VALUE_KIND, GENERATED_TEXT_CHUNK_VALUE_KIND, LLM_GENERATE_KIND,
+    GeneratedTextChunk, LlmWorkBounds, ModelDerivedResult, ModelResultDisposition, ModelTextRefusal,
+    GENERATED_RESULT_VALUE_KIND, GENERATED_TEXT_CHUNK_VALUE_KIND,
     MAXIMUM_GENERATED_TEXT_IN_FLIGHT_ITEMS, TEXT_VALUE_KIND,
 };
 
@@ -130,7 +130,18 @@ pub fn project_generated_text(encoded: &[u8]) -> Result<Vec<u8>, ModelTextRefusa
 
 /// A canonical provider-loss result carries no speech and leaves the Flow open.
 pub fn project_generated_flow_text(encoded: &[u8]) -> Result<Option<Vec<u8>>, ModelTextRefusal> {
-    let result = decode_validated_generation(encoded)?;
+    flow_text(decode_validated_generation(encoded)?)
+}
+
+/// Project an already decoded envelope after the caller checks canonical bytes.
+pub fn project_decoded_generation_flow(
+    result: ModelDerivedResult,
+) -> Result<Option<Vec<u8>>, ModelTextRefusal> {
+    validate_generation(&result)?;
+    flow_text(result)
+}
+
+fn flow_text(result: ModelDerivedResult) -> Result<Option<Vec<u8>>, ModelTextRefusal> {
     if result.disposition == ModelResultDisposition::ProviderLost {
         return Ok(None);
     }
@@ -147,11 +158,14 @@ fn decode_validated_generation(encoded: &[u8]) -> Result<ModelDerivedResult, Mod
     if canonical != encoded {
         return Err(ModelTextRefusal::NonCanonicalEnvelope);
     }
-    let contract = llm_contract(LLM_GENERATE_KIND).expect("generation contract is catalogued");
-    result
-        .validate(&contract)
-        .map_err(|_| ModelTextRefusal::InvalidGenerationResult)?;
+    validate_generation(&result)?;
     Ok(result)
+}
+
+fn validate_generation(result: &ModelDerivedResult) -> Result<(), ModelTextRefusal> {
+    result
+        .validate_bounds(GENERATED_RESULT_VALUE_KIND, LlmWorkBounds::reviewed_default())
+        .map_err(|_| ModelTextRefusal::InvalidGenerationResult)
 }
 
 fn produced_text(result: ModelDerivedResult) -> Result<Vec<u8>, ModelTextRefusal> {

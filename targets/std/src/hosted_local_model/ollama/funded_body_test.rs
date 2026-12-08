@@ -50,11 +50,9 @@ fn exercise_thinking(project_text: bool) {
         Box::new(adapter),
     )
     .unwrap();
-    if !project_text {
-        host.kernel_resources
-            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
-            .unwrap();
-    }
+    host.kernel_resources
+        .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+        .unwrap();
 
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
@@ -136,29 +134,18 @@ fn exercise_thinking(project_text: bool) {
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &body_plan, &body_play, host.advertisement())
             .unwrap();
-    let memory = (!project_text).then(|| host.kernel_resources.image_memory_observer());
-    let used = || {
-        memory
-            .as_ref()
-            .map_or(0, |counter| counter.load(Ordering::Acquire))
-    };
+    let memory = host.kernel_resources.image_memory_observer();
+    let used = || memory.load(Ordering::Acquire);
     let baseline = used();
     let probe = crate::allocation_probe::begin();
-    let mut admitted = if project_text {
-        host.prepare_fixture_remote_fragment(scope.fragment(), Default::default())
-            .unwrap()
-    } else {
-        host.prepare_funded_remote_fragment(scope).unwrap()
-    };
+    let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
     let preparation_bytes = probe.finish_bytes();
     let leased = used() - baseline;
-    if !project_text {
-        assert!(leased > 24 * 1024 * 1024);
-        assert!(
-            preparation_bytes <= leased,
-            "preparation requested {preparation_bytes} against {leased} charged bytes"
-        );
-    }
+    assert!(leased > 24 * 1024 * 1024);
+    assert!(
+        preparation_bytes <= leased,
+        "preparation requested {preparation_bytes} against {leased} charged bytes"
+    );
     assert!(admitted.identity().has_canonical_id());
     println!(
         "thinking Plan={} Play={} leased={leased} preparation_requested={preparation_bytes}",

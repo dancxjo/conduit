@@ -187,6 +187,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 super::local_model_back::validate(placement)?;
                 0
             }
+            conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
+                if placement.kind_id.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),

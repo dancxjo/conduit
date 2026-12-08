@@ -140,6 +140,14 @@ impl InstalledRemoteFragment {
         let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);
         add(text_output_bytes)?;
         add(model_output_bytes)?;
+        if lowered.host_calls.iter().any(|call| {
+            call.contract_id.as_str() == conduit_std_offers::MODEL_RESULT_TO_TEXT_OPERATION
+                && call.target_kind.as_ref().is_some_and(|kind| {
+                    kind.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND
+                })
+        }) {
+            add(reply_projection::backing_bytes())?;
+        }
         // Worker Text and Vision adapters require separate preparation backing.
         add("value/text".len())?;
         // bind_active_play returns the digest and three owned identity strings.
