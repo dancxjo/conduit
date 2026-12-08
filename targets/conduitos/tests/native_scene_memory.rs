@@ -246,3 +246,75 @@ fn allowed_semantic_actions_quantity_content_temporal_and_details_fit_observed_p
     );
     drop((first, second));
 }
+
+#[test]
+fn picture_frame_structure_preparation_and_interaction_fit_the_admission() {
+    use conduit_core::{CheckedValueContract, ValueConstraint};
+
+    let original: Face = serde_json::from_str(include_str!(
+        "../../../proof/conformance/face-waist/domain-derived/patchbay-face.json"
+    ))
+    .unwrap();
+    let mut actions = original.actions;
+    let gear = original
+        .subjects
+        .iter()
+        .find(|subject| subject.role == FaceRole::Gear)
+        .unwrap()
+        .identity
+        .clone();
+    let mut argument =
+        FaceActionArgument::text("subject".into(), "Subject".into(), 1, 256).unwrap();
+    let mut constraints = argument.contract.constraints;
+    constraints.push(ValueConstraint::CanonicalMembership {
+        members: vec![gear.as_bytes().to_vec()],
+        negated: false,
+    });
+    argument.contract =
+        CheckedValueContract::new(argument.contract.value_kind, 256, constraints).unwrap();
+    actions.push(FaceAction {
+        identity: "patchbay.edit".into(),
+        intent: "patchbay/edit-subject@1".into(),
+        target: gear.clone(),
+        name: "Edit a subject".into(),
+        arguments: vec![argument],
+        disclosure: FaceDisclosureLevel::CurrentAction,
+        availability: FaceActionAvailability::Available,
+    });
+    let face = Face::new_with_semantics(
+        original.revision,
+        original.basis,
+        original.subjects,
+        original.relationships,
+        original.properties,
+        original.text,
+        actions,
+        original.disclosures,
+    )
+    .unwrap();
+    let look = picture_frame_expression().unwrap();
+    let (memory, census) = allocation_probe::observe(|| {
+        NativeFaceScene::picture_frame_preparation_memory(&face, 1024, 600, true)
+    });
+    assert_eq!((census.allocations, census.reallocations), (0, 0));
+    let memory = memory.unwrap();
+    let (scene, preparation) = allocation_probe::observe(|| {
+        NativeFaceScene::prepare_picture_frame(face, 1024, 600, true, &look, None)
+    });
+    let mut scene = scene.unwrap();
+    assert!(preparation.peak_bytes <= memory.preparation_peak_bytes);
+    let (face_id, revision) = (scene.face().identity.clone(), scene.face().revision);
+    let (_, input) = allocation_probe::observe(|| {
+        scene.show_diagram(true);
+        assert!(scene.diagram_refusal().is_none());
+        scene.frame().unwrap();
+        scene.inspect_subject(&face_id, revision, &gear).unwrap();
+        scene.frame().unwrap();
+    });
+    assert!(input.peak_bytes <= memory.frame_scratch_bytes);
+    assert_eq!(
+        scene.graph_navigation().unwrap().1.focus.as_deref(),
+        Some(gear.as_str())
+    );
+    assert_eq!(scene.face().identity, face_id);
+}

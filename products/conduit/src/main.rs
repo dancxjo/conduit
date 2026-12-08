@@ -300,8 +300,8 @@ fn main() {
         },
         #[cfg(target_os = "linux")]
         Some(cli::Command::Body {
-            command: Some(cli::BodyCommand::MigrateAmbientWorkset { state_dir, expected_body, expected_workload_revision, prepare_only }),
-        }) => durable_host::migrate_ambient_workset(&state_dir, &expected_body, expected_workload_revision, prepare_only),
+            command: Some(cli::BodyCommand::MigrateAmbientWorkset { state_dir, expected_body, expected_workload_revision, prepare_only, add_patchbay }),
+        }) => durable_host::migrate_ambient_workset(&state_dir, &expected_body, expected_workload_revision, prepare_only, add_patchbay),
         #[cfg(target_os = "linux")]
         Some(cli::Command::Body {
             command: Some(cli::BodyCommand::ArchiveExecution { state_dir, receipts, expected_index }),
