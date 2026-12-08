@@ -128,3 +128,161 @@ fn recognition_attachment_refuses_active_reservations_and_duplicates_without_mut
     drop(host);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
+    use conduit_audio::{
+        encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use conduit_core::{kind_id, BaseImplementationId, ConnectionTrack, PortDirection};
+    use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    use conduit_plot::rust_binding::NativeRustBinding;
+    use std::collections::BTreeMap;
+
+    let (root, executable, model) = fixture(
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --output-file ]; then out=$2; shift 2; else shift; fi\ndone\nprintf 'Pete, hello\\n' > \"${out}.txt\"\n",
+    );
+    let mut owner = crate::StdHost::new();
+    owner
+        .attach_whisper_clip_recognizer(
+            discover(&executable, &model)
+                .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+                .unwrap(),
+        )
+        .unwrap();
+
+    let mut startup = conduit_plot::StartupCatalog::new();
+    let mut catalog = conduit_plot::ProfileCatalog::new();
+    conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut catalog).unwrap();
+    startup
+        .insert_value_kind_alias("PcmClip", kind_id(conduit_audio::AUDIO_PCM_CLIP_INFO_ID))
+        .unwrap();
+    let language = crate::hosted_language::language_request_literal(
+        &crate::hosted_language::tests::request("language/english"),
+    );
+    let source = format!(
+        "plot main (\n >> clips: PcmClip...|\n turns: CommittedClipTurn...| >>\n) {{\n recognize: speech/recognize-committed-clips(language-request = {language})\n clips >> recognize.clip\n recognize.turns >> turns\n}}"
+    );
+    let checked = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(&source),
+        &startup,
+    )
+    .unwrap();
+    let authoring =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "main", &catalog).unwrap();
+    let advertisements = [owner.advertisement().clone()];
+    let placements =
+        conduit_planner::default_expanded_placements(&authoring.expanded, &advertisements).unwrap();
+    let boundaries = [
+        (
+            "clips",
+            PortDirection::Input,
+            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+        ),
+        (
+            "turns",
+            PortDirection::Output,
+            conduit_tongues::MAXIMUM_COMMITTED_CLIP_TURN_BYTES,
+        ),
+    ]
+    .into_iter()
+    .map(|(port, direction, byte_capacity)| {
+        (
+            ForeBoundaryKey {
+                direction,
+                front_port_id: port.into(),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
+        &authoring,
+        &advertisements,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &BTreeMap::new(),
+        &boundaries,
+    )
+    .unwrap();
+    let fragment = &plan.fragments[0];
+    assert_eq!(
+        fragment.placements[0].implementation_id.as_str(),
+        conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
+    );
+    let mut play = owner.prepare_remote_fragment(fragment).unwrap();
+    let mut previous = None;
+    let track = ConnectionTrack::Payload;
+    for (sequence, first_frame) in [320, 640].into_iter().enumerate() {
+        let frame = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            16_000,
+            PcmChannelLayout::Mono,
+            160,
+            7,
+            first_frame,
+            false,
+        )
+        .unwrap()
+        .encode_frame(&[1; 320])
+        .unwrap();
+        let clip = encode_pcm_clip(&[&frame]).unwrap();
+        let sequence = sequence as u64;
+        assert_eq!(
+            play.admit_external_fore("clips", track, sequence, &clip)
+                .unwrap(),
+            RemoteIngressOutcome::Accepted { sequence }
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let turn = loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Whisper turn timed out"
+            );
+            assert_ne!(play.step().unwrap(), SchedulerStatus::Drained);
+            if let Some(request) = play.next_host_request() {
+                assert!(play
+                    .begin_whisper_window(request, owner.speech_recognition.as_mut(), || false)
+                    .unwrap());
+            }
+            play.poll_whisper_window(owner.speech_recognition.as_mut())
+                .unwrap();
+            if let Some(value) = play.take_external_fore("turns", track).unwrap() {
+                break conduit_tongues::CommittedClipTurn::decode(&value.bytes).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(turn.message().text, "Pete, hello");
+        assert_ne!(previous.as_ref(), Some(&turn.message().turn_identity));
+        previous = Some(turn.message().turn_identity.clone());
+        assert_eq!(
+            (
+                *turn.sample_clock(),
+                *turn.first_frame(),
+                *turn.frame_count()
+            ),
+            (7, first_frame, 160)
+        );
+    }
+    play.close_external_fore("clips", track).unwrap();
+    assert!(
+        (0..32).any(|_| play.step().unwrap() == SchedulerStatus::Drained),
+        "closed recognition Play did not drain"
+    );
+    owner.release_remote_fragment(play).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
