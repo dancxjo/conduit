@@ -1,5 +1,6 @@
 //! Local reading controls, never semantic Body actions or interaction payloads.
 use super::*;
+use crate::display::typography::intrinsic_text_metrics;
 
 /// Exact painted and hit-tested footer controls for this immutable document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +137,7 @@ impl NativeFaceScene {
             } else {
                 GraphicsPaintRole::Muted
             };
-            let text = LayoutRect {
+            let mut text = LayoutRect {
                 x: bounds.x + 8,
                 y: bounds.y + 4,
                 width: bounds
@@ -164,14 +165,19 @@ impl NativeFaceScene {
             } else {
                 label
             };
-            let height = TextLayout::new_selected(
-                label,
-                self.typography.style(GraphicsTextRole::Label.into()),
-                text.width,
-                self.text_scale_percent,
-            )
-            .map_err(|_| FaceSceneError::InputBound)?
-            .finish_height();
+            let style = self.typography.style(GraphicsTextRole::Label.into());
+            if forward {
+                let preferred_width = intrinsic_text_metrics(label, style, self.text_scale_percent)
+                    .map_err(|_| FaceSceneError::InputBound)?
+                    .preferred_inline;
+                let width = preferred_width.min(u32::from(text.width)) as u16;
+                text.x += (text.width - width) as i16;
+                text.width = width;
+            }
+            let height =
+                TextLayout::new_selected(label, style, text.width, self.text_scale_percent)
+                    .map_err(|_| FaceSceneError::InputBound)?
+                    .finish_height();
             if height > u32::from(text.height) {
                 return Err(FaceSceneError::InputBound);
             }

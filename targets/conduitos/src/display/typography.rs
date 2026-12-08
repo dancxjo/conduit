@@ -344,3 +344,11 @@ mod tests {
 #[cfg(test)]
 #[path = "typography/ensemble_tests.rs"]
 mod ensemble_tests;
+
+#[cfg(test)]
+#[test]
+fn civil_offset_minus_has_native_glyph_coverage() {
+    let minus = glyph(TextRole::Body, '−');
+    assert!(!minus.unsupported);
+    assert!(minus.extent().0 > 0);
+}

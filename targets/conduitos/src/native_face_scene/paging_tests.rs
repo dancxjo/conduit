@@ -141,13 +141,24 @@ fn touch_pages_reach_named_plots_without_submitting_body_actions() {
                 frame.hit_test(x, y).is_none(),
                 "local paging is not a Face action"
             );
-            assert!(
-                frame
-                    .scene
-                    .commands()
-                    .iter()
-                    .any(|c| c.payload() == "Next page" || c.payload() == "Next")
+            let next = frame
+                .scene
+                .commands()
+                .iter()
+                .find(|command| matches!(command.payload(), "Next page" | "Next"))
+                .unwrap()
+                .bounds;
+            assert_eq!(
+                next.x as u16 + next.width + 8,
+                controls.next.x as u16 + controls.next.width
             );
+            assert!(next.x >= controls.next.x + 8);
+            if width == 1024 {
+                assert!(next.x > controls.next.x + 8);
+            }
+            let rule = frame.scene.commands()[3].bounds;
+            assert_eq!(rule.x, controls.previous.x);
+            assert_eq!(rule.width, scene.bounds().width - SPACE_XL * 2);
             let expected = index + 1 < pages;
             assert_eq!(controls.can_next, expected);
             let outcome = tap(&mut scene, x, y, &show, index as u64 + 2).unwrap();
