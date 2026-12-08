@@ -24,6 +24,7 @@ pub struct RyanBodyProvider {
     grant: AuthorityGrant,
     generation: OfferGeneration,
     reply_events: bool,
+    image_lease: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl RyanBodyProvider {
@@ -41,7 +42,7 @@ impl RyanBodyProvider {
         maximum_calls: u16,
     ) -> Result<Self, String> {
         Self::prepare_local_mode(
-            host,
+            &host_configuration(host),
             worker,
             pronunciation_library,
             config,
@@ -68,7 +69,7 @@ impl RyanBodyProvider {
         maximum_calls: u16,
     ) -> Result<Self, String> {
         Self::prepare_local_mode(
-            host,
+            &host_configuration(host),
             worker,
             pronunciation_library,
             config,
@@ -83,7 +84,7 @@ impl RyanBodyProvider {
 
     #[allow(clippy::too_many_arguments)]
     fn prepare_local_mode(
-        host: &HostAdvertisement,
+        host: &crate::StdHostConfig,
         worker: PathBuf,
         pronunciation_library: PathBuf,
         config: Vec<u8>,
@@ -118,7 +119,7 @@ impl RyanBodyProvider {
 
     #[allow(clippy::too_many_arguments)]
     fn prepare(
-        host: &HostAdvertisement,
+        host: &crate::StdHostConfig,
         worker: PathBuf,
         pronunciation_library: PathBuf,
         config: Vec<u8>,
@@ -209,7 +210,91 @@ impl RyanBodyProvider {
             grant,
             generation: host.offer_generation,
             reply_events,
+            image_lease: None,
         })
+    }
+
+    #[cfg(feature = "native-model-backing")]
+    pub(crate) fn from_checked_image(
+        host: &crate::StdHostConfig,
+        selection: conduit_host_hosted::ryan_initialization::CheckedRyanInitialization,
+    ) -> Result<Self, String> {
+        use std::io::Read;
+        let mut config = Vec::new();
+        std::fs::File::open(&selection.config)
+            .and_then(|file| {
+                file.take(super::phonemizer::CONFIG_BYTES as u64 + 1)
+                    .read_to_end(&mut config)
+            })
+            .map_err(|error| format!("read checked Ryan configuration: {error}"))?;
+        if config.len() > super::phonemizer::CONFIG_BYTES {
+            return Err("checked Ryan configuration exceeds its finite input".into());
+        }
+        let mut digest = [0; 32];
+        for (slot, pair) in digest
+            .iter_mut()
+            .zip(selection.content_sha256.as_bytes().chunks_exact(2))
+        {
+            let text = std::str::from_utf8(pair).map_err(|_| "Ryan digest is malformed")?;
+            *slot = u8::from_str_radix(text, 16).map_err(|_| "Ryan digest is malformed")?;
+        }
+        Self::prepare_local_mode(
+            host,
+            selection.worker,
+            selection.pronunciation_library,
+            config,
+            &selection.checkpoint,
+            selection.runtime_library,
+            "grant/installed-ryan",
+            Some(digest),
+            selection.maximum_calls,
+            false,
+        )
+    }
+
+    pub(crate) fn selected_offers(&self) -> [CapabilityOffer; 2] {
+        let content = self
+            .pool
+            .content
+            .as_ref()
+            .expect("prepared voice content")
+            .contract
+            .clone();
+        if self.reply_events {
+            [
+                ryan_reply_streaming_offer(content),
+                generated_reply_events_commit_offer(),
+            ]
+        } else {
+            [
+                ryan_streaming_offer(content),
+                generated_reply_commit_offer(),
+            ]
+        }
+    }
+
+    #[cfg(feature = "native-model-backing")]
+    pub(crate) fn bind_image_base(
+        &mut self,
+        base: &str,
+        lease: crate::kernel_preparation::ImageMemoryLease,
+    ) -> ResourceOffer {
+        self.image_lease = Some(lease);
+        self.pool
+            .content
+            .as_mut()
+            .expect("prepared voice content")
+            .base_id = base.into();
+        self.pool.clone()
+    }
+
+    pub(crate) fn uses_image_backing(
+        &self,
+        ledger: &crate::kernel_preparation::KernelResourceLedger,
+    ) -> bool {
+        self.image_lease
+            .as_ref()
+            .is_some_and(|lease| ledger.require_input_memory_owner(lease).is_ok())
     }
 
     pub fn authority_grant(&self) -> &AuthorityGrant {
@@ -335,6 +420,14 @@ impl RyanBodyProvider {
     }
 }
 
+fn host_configuration(host: &HostAdvertisement) -> crate::StdHostConfig {
+    crate::StdHostConfig {
+        host_id: host.host_id.clone(),
+        boot_id: host.boot_id.clone(),
+        offer_generation: host.offer_generation,
+    }
+}
+
 fn refusal(error: super::NativeBackingRefusal) -> String {
     format!("Ryan provider admission: {error:?}")
 }
@@ -349,24 +442,8 @@ impl crate::StdHost {
             return Err("Ryan provider cannot attach to this Host Boot".into());
         }
         let mut advertisement = self.advertisement.clone();
-        let content = &provider
-            .pool
-            .content
-            .as_ref()
-            .expect("prepared voice content")
-            .contract;
         advertisement.resources.push(provider.pool.clone());
-        let (offer, commit) = if provider.reply_events {
-            (
-                ryan_reply_streaming_offer(content.clone()),
-                generated_reply_events_commit_offer(),
-            )
-        } else {
-            (
-                ryan_streaming_offer(content.clone()),
-                generated_reply_commit_offer(),
-            )
-        };
+        let [offer, commit] = provider.selected_offers();
         advertisement
             .capabilities
             .retain(|current| current.kind_id != offer.kind_id);

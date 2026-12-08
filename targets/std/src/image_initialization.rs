@@ -24,6 +24,8 @@ mod initial_bases;
 mod playback;
 mod quantity_face;
 mod recognition;
+#[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod ryan;
 mod reported_generation_face;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;
@@ -339,7 +341,8 @@ impl StdHost {
                         || has_native
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
-                        || initial.has_body_residence(),
+                        || initial.has_body_residence()
+                        || initial.has_ryan(),
                 },
             },
         )

@@ -1,12 +1,35 @@
 //! Selected IMAGE funding for one checked remote fragment.
 use super::*;
-use crate::{RemoteSignRetention, kernel_preparation::ImageMemoryLease};
+use crate::{kernel_preparation::ImageMemoryLease, RemoteSignRetention};
 use conduit_body::PreparedBodyFragment;
 use conduit_plan_lowering::lowering::{
     lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
 };
 
 impl StdHost {
+    fn has_image_ryan_provider(&self) -> bool {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.ryan_body_voice
+                .as_ref()
+                .is_some_and(|voice| voice.uses_image_backing(&self.kernel_resources))
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            false
+        }
+    }
+
     /// Reserve both allocation phases against the original IMAGE before
     /// creating an owned runtime. Member collection and transport leases are
     /// separate and must remain in scope before publishing any Prepared receipt.
@@ -17,7 +40,13 @@ impl StdHost {
         self.prepare_funded_remote_fragment_inner(scope, RemoteSignRetention::default(), false)
     }
 
-    #[cfg(all(test, feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(all(
+        test,
+        feature = "native-model-backing",
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ))]
     pub(crate) fn prepare_funded_ryan_fixture(
         &mut self,
         scope: PreparedBodyFragment<'_>,
@@ -33,13 +62,14 @@ impl StdHost {
         allow_ryan_fixture: bool,
     ) -> Result<AdmittedRemoteFragment, String> {
         let fragment = scope.fragment();
-        if !allow_ryan_fixture && fragment.placements.iter().any(|placement| {
+        let has_ryan = fragment.placements.iter().any(|placement| {
             matches!(
                 placement.implementation_id.as_str(),
                 conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
                     | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
             )
-        }) {
+        });
+        if has_ryan && !allow_ryan_fixture && !self.has_image_ryan_provider() {
             return Err("selected IMAGE does not fund the Ryan provider session".into());
         }
         if fragment.placements.iter().any(|placement| {
@@ -115,10 +145,17 @@ impl StdHost {
                 self.speech_recognition.as_ref(),
                 Some(&self.kernel_resources),
             )?;
-            #[cfg(all(feature = "native-model-backing", target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-            if allow_ryan_fixture {
+            #[cfg(all(
+                feature = "native-model-backing",
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))]
+            if has_ryan {
                 runtime.prepare_ryan_sessions_with(
-                    fragment, self.ryan_body_voice.as_ref(), Some(&self.kernel_resources),
+                    fragment,
+                    self.ryan_body_voice.as_ref(),
+                    Some(&self.kernel_resources),
                 )?;
             }
             runtime.prepare_funded_background_generation(

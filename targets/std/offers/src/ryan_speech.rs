@@ -19,12 +19,16 @@ pub const RYAN_CONTENT_PROFILE: &str = "std/ryan-onnx-provider-closure@1";
 pub const RYAN_MAXIMUM_SEGMENTS: u32 = 32;
 pub const RYAN_PCM_BLOCK_BYTES: u32 = crate::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES;
 
+pub fn ryan_streaming_kind() -> conduit_core::Kind {
+    conduit_tongues::streaming_synthesize_semantic_contract()
+}
+
 pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     let mut call = crate::espeak_streaming_host_call();
     call.contract_id = RYAN_STREAM_OPERATION.into();
     ryan_offer(
         provider,
-        conduit_tongues::streaming_synthesize_semantic_contract(),
+        ryan_streaming_kind(),
         RYAN_STREAM_IMPLEMENTATION,
         RYAN_STREAM_ARTIFACT,
         call,

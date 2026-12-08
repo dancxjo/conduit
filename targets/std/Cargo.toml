@@ -19,7 +19,7 @@ isolated-base-proof = ["isolated-file-base"]
 isolated-http-base = ["isolated-file-base"]
 confined-gear = ["dep:wasmi"]
 physical-effect-proof = []
-native-model-backing = ["dep:ort-sys"]
+native-model-backing = ["dep:ort-sys", "dep:conduit-host-hosted"]
 native-webrtc = ["dep:async-trait", "dep:bytes", "dep:tokio", "dep:webrtc", "dep:turn", "dep:webrtc-util"]
 
 [dependencies]
@@ -52,6 +52,7 @@ conduit-todo-face = { path = "../../plots/todo/face" }
 conduit-todo-plot = { path = "../../plots/todo/model", features = ["kernel-step"] }
 conduit-thermostat-plot = { path = "../../plots/thermostat/model" }
 conduit-host-make = { path = "../../make/host" }
+conduit-host-hosted = { path = "make", optional = true }
 conduit-kernel = { path = "../../architecture/kernel", features = ["alloc"] }
 conduit-language = { path = "../../semantics/language" }
 conduit-data = { path = "../../semantics/data", features = ["kernel-step"] }

@@ -50,8 +50,39 @@ pub(super) fn offer() -> ImplementationOffer {
         implementation_revision: 1,
         target_patterns: vec![crate::HOSTED_TARGET_ID.into()],
         prerequisites: Vec::new(),
-        build_feature: None,
+        build_feature: Some("native-model-backing".into()),
     }
+}
+
+pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 2] {
+    use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
+    use conduit_std_offers::*;
+    let voice = ryan_streaming_kind();
+    let commit = generated_reply_commit_offer();
+    [
+        (
+            RYAN_STREAM_IMPLEMENTATION.into(),
+            ImplementationMetadata {
+                kind: voice.kind_id.as_str().into(),
+                contract_revision: voice.kind_contract_revision.as_str().into(),
+                targets: vec![crate::HOSTED_TARGET_ID.into()],
+                prerequisites: vec![
+                    PrerequisiteNode::Base(RYAN_BASE_KIND.into()),
+                    PrerequisiteNode::Resource(RYAN_RESOURCE_CLASS.into()),
+                    PrerequisiteNode::HostCall(RYAN_STREAM_OPERATION.into()),
+                ],
+            },
+        ),
+        (
+            commit.implementation.implementation_id.as_str().into(),
+            ImplementationMetadata {
+                kind: commit.kind_id.as_str().into(),
+                contract_revision: commit.kind_contract_revision.as_str().into(),
+                targets: vec![crate::HOSTED_TARGET_ID.into()],
+                prerequisites: vec![],
+            },
+        ),
+    ]
 }
 
 #[derive(Debug, PartialEq, Eq)]

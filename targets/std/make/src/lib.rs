@@ -32,7 +32,6 @@ pub use microphone_initialization::{
 };
 
 pub struct HostedMakePackage;
-
 pub const HOSTED_TARGET_ID: &str = "std/x86_64/computer";
 pub const HOSTED_WINDOWS_X86_64_TARGET_ID: &str = "std/x86_64/windows-computer";
 pub const HOSTED_MACOS_AARCH64_TARGET_ID: &str = "std/aarch64/macos-computer";
@@ -214,6 +213,7 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
+    implementations.extend(ryan_initialization::operation_metadata());
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
