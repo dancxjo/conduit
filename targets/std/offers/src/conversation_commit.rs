@@ -55,17 +55,32 @@ pub fn generated_reply_commit_offer() -> CapabilityOffer {
     )
 }
 
+pub fn generated_reply_events_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(
+        conduit_tongues::speech_commit_reply_events_contract(),
+        "std-generated-reply-events-commit-v1",
+        conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32,
+    )
+}
+
 fn speech_commit_offer(
     kind: conduit_core::Kind,
     capability: &str,
     maximum_input_bytes: u32,
 ) -> CapabilityOffer {
+    let target_kind = kind.outputs[0].value_kind.clone();
+    let maximum_output_bytes =
+        if kind.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+            conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32
+        } else {
+            conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES
+        };
     let operation = |id, input| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
-        target_kind: Some(kind_id(conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND)),
+        target_kind: Some(target_kind.clone()),
         maximum_in_flight: 1,
         maximum_input_bytes: input,
-        maximum_output_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES,
+        maximum_output_bytes,
     };
     let mut offer = BackOfferBuilder::new(
         kind,
