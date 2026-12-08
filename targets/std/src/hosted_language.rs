@@ -57,7 +57,7 @@ pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, Hosted
     if value.profile() != &language_request_profile() {
         return Err(HostedLanguageRefusal::Configuration);
     }
-    LanguageRequest::decode(value.canonical_value())
+    conduit_language::decode_language_request(value.canonical_value())
         .map_err(|_| HostedLanguageRefusal::Configuration)
 }
 

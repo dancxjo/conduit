@@ -60,3 +60,38 @@ fn language_refusals_keep_distinct_finite_host_call_details() {
         assert_eq!(failure.1.detail, refusal.host_detail());
     }
 }
+
+#[test]
+fn language_request_decode_matches_owned_binding_and_reduces_preparation_allocations() {
+    use conduit_plot::rust_binding::NativeRustBinding;
+    let language = LanguageId::new("language/english".into()).unwrap();
+    let variety = LanguageVariety::new(
+        VarietyId::new("variety/english-test".into()).unwrap(),
+        language.clone(),
+    )
+    .unwrap();
+    for original in [
+        request("language/english"),
+        LanguageRequest::new(language, Some(variety), LanguageVarietyPolicy::ExactVariety).unwrap(),
+    ] {
+        let bytes = original.clone().encode().unwrap();
+        let probe = crate::allocation_probe::begin();
+        let classic = LanguageRequest::decode(&bytes).unwrap();
+        let owned_bytes = probe.finish_bytes();
+        let probe = crate::allocation_probe::begin();
+        let checked = decode_language_request(&bytes).unwrap();
+        let checked_bytes = probe.finish_bytes();
+        assert_eq!(checked, classic);
+        assert_eq!(checked, original);
+        assert!(
+            checked_bytes < owned_bytes,
+            "{checked_bytes} >= {owned_bytes}"
+        );
+        println!("language request decode requested_heap: previous={owned_bytes} borrowed={checked_bytes}");
+    }
+    let other = LanguageId::new("language/english".into())
+        .unwrap()
+        .encode()
+        .unwrap();
+    assert!(decode_language_request(&other).is_err());
+}

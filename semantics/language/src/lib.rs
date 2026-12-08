@@ -74,6 +74,9 @@ pub use mapping_projection::*;
 mod coverage;
 pub use coverage::*;
 
+mod request_decode;
+pub use request_decode::decode_language_request;
+
 mod request_contract;
 pub use request_contract::*;
 
