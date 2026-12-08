@@ -1,6 +1,6 @@
 //! Selected IMAGE funding for one checked remote fragment.
 use super::*;
-use crate::{kernel_preparation::ImageMemoryLease, RemoteSignRetention};
+use crate::{RemoteSignRetention, kernel_preparation::ImageMemoryLease};
 use conduit_body::PreparedBodyFragment;
 use conduit_plan_lowering::lowering::{
     lower_prepared_body_fragment, prepared_body_fragment_lowering_bytes,
@@ -37,11 +37,8 @@ impl StdHost {
             return Err("selected IMAGE does not fund a standing microphone provider".into());
         }
         if fragment.placements.iter().any(|placement| {
-            matches!(
-                placement.implementation_id.as_str(),
-                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
-                    | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION
-            )
+            placement.implementation_id.as_str()
+                == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
         }) {
             return Err("selected IMAGE does not fund the remote Whisper window provider".into());
         }
@@ -108,6 +105,11 @@ impl StdHost {
                 retention,
             )?;
             runtime.prepare_pcm_conversion(fragment);
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                Some(&self.kernel_resources),
+            )?;
             Ok((play.identity, runtime))
         })();
         match prepared {

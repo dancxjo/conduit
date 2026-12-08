@@ -72,10 +72,28 @@ impl WindowOutput {
 }
 
 impl InstalledRemoteFragment {
+    pub(super) fn whisper_output_preparation_bytes(fragment: &PlanFragment) -> usize {
+        fragment
+            .placements
+            .iter()
+            .find_map(|placement| {
+                let output = match placement.implementation_id.as_str() {
+                    conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => WindowOutput::Events,
+                    conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION => {
+                        WindowOutput::CommittedClips
+                    }
+                    _ => return None,
+                };
+                Some(output.maximum_bytes() as usize)
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn prepare_whisper_window_worker(
         &mut self,
         fragment: &PlanFragment,
         adapter: Option<&WhisperSpeechAdapter>,
+        ledger: Option<&crate::kernel_preparation::KernelResourceLedger>,
     ) -> Result<(), String> {
         let mut selected = fragment.placements.iter().filter(|gear| {
             matches!(
@@ -105,13 +123,21 @@ impl InstalledRemoteFragment {
             _ => WindowOutput::CommittedClips,
         };
         self.whisper_output = Vec::with_capacity(output.maximum_bytes() as usize);
-        self.whisper_window_worker = Some(
-            crate::hosted_speech_recognition::WhisperWindowWorker::prepare(
+        use crate::hosted_speech_recognition::WhisperWindowWorker;
+        let capacity = conduit_audio::MAXIMUM_PCM_CLIP_BYTES;
+        let worker = match ledger {
+            #[cfg(target_os = "linux")]
+            Some(ledger) => WhisperWindowWorker::prepare_on_image(
                 adapter,
                 language.request(),
-                conduit_audio::MAXIMUM_PCM_CLIP_BYTES,
+                capacity,
+                ledger,
             )?,
-        );
+            #[cfg(not(target_os = "linux"))]
+            Some(_) => return Err("selected IMAGE requires a Linux Whisper launch worker".into()),
+            None => WhisperWindowWorker::prepare(adapter, language.request(), capacity)?,
+        };
+        self.whisper_window_worker = Some(worker);
         Ok(())
     }
 

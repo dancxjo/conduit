@@ -6,7 +6,7 @@
 //! by local execution.
 
 use crate::{
-    kernel_preparation::KernelResourceReservation, InstalledRemoteFragment, StdHost, TimerAdapter,
+    InstalledRemoteFragment, StdHost, TimerAdapter, kernel_preparation::KernelResourceReservation,
 };
 use conduit_body::{BodyHostTimeAdmission, BodyPlan, BodyPlanTimeAdmission};
 use conduit_core::{
@@ -391,7 +391,11 @@ impl StdHost {
                 target_env = "gnu"
             ))]
             runtime.prepare_ryan_sessions(fragment, self.ryan_body_voice.as_ref())?;
-            runtime.prepare_whisper_window_worker(fragment, self.speech_recognition.as_ref())?;
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                None,
+            )?;
             runtime.prepare_background_generation(self.local_model.as_deref_mut())?;
             Ok(runtime)
         })();

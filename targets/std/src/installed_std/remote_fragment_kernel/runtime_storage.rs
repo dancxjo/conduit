@@ -86,6 +86,7 @@ impl InstalledRemoteFragment {
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
         add(Self::pcm_conversion_preparation_bytes(fragment, lowered)?)?;
+        add(Self::whisper_output_preparation_bytes(fragment))?;
         add(super::super::whisper_language::WhisperLanguages::table_backing_bytes(fragment)?)?;
         add(
             super::super::whisper_language::WhisperLanguages::standing_request_backing_bytes(
@@ -109,8 +110,8 @@ impl InstalledRemoteFragment {
 mod tests {
     use super::*;
     use conduit_plot::{
-        check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
-        StartupCatalog,
+        ProfileCatalog, StartupCatalog, check_syntax_document, expand_canonical_plot,
+        parse_syntax_document,
     };
 
     #[test]

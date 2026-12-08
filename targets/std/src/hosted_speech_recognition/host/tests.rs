@@ -1,6 +1,6 @@
 use crate::hosted_speech_recognition::{
-    tests::{discover, fixture},
     WhisperLimits,
+    tests::{discover, fixture},
 };
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
@@ -142,6 +142,7 @@ fn whisper_worker_emits_committed_clip_turns_before_play_closes() {
             (320, vec![1; 320], "Pete, hello"),
             (640, vec![1; 320], "Pete, hello"),
         ],
+        false,
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -178,6 +179,7 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
                 "Pete, tell me your name.",
             ),
         ],
+        cfg!(target_os = "linux"),
     );
     if let Some(output) = std::env::var_os("PETE_REAL_WHISPER_TURN_OUTPUT") {
         let output = std::path::PathBuf::from(output);
@@ -191,11 +193,12 @@ fn reviewed_whisper_worker_emits_two_committed_clip_turns() {
 fn committed_clip_play(
     adapter: crate::hosted_speech_recognition::WhisperSpeechAdapter,
     inputs: [(u64, Vec<u8>, &str); 2],
+    funded: bool,
 ) -> Vec<Vec<u8>> {
     use conduit_audio::{
-        encode_pcm_clip, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+        PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, encode_pcm_clip,
     };
-    use conduit_core::{kind_id, BaseImplementationId, ConnectionTrack, PortDirection};
+    use conduit_core::{BaseImplementationId, ConnectionTrack, PortDirection, kind_id};
     use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
     use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
     use conduit_plot::rust_binding::NativeRustBinding;
@@ -278,7 +281,56 @@ fn committed_clip_play(
     );
     crate::InstalledRemoteFragment::prove_inline_whisper_driver_backing(fragment);
     crate::InstalledRemoteFragment::prove_sparse_whisper_language_storage(fragment);
-    let mut play = owner.prepare_remote_fragment(fragment).unwrap();
+    if funded {
+        owner
+            .kernel_resources
+            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+            .unwrap();
+    }
+    let memory = funded.then(|| owner.kernel_resources.image_memory_observer());
+    use std::sync::atomic::Ordering;
+    let baseline = memory.as_ref().map(|meter| meter.load(Ordering::Acquire));
+    let mut play = if funded {
+        use conduit_body::{
+            Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
+            ResidentPlot,
+        };
+        let plot = ResidentPlot::new(
+            plan.source_document_id.clone(),
+            plan.checked_plot_id.clone(),
+        );
+        let body = Body::born_with_plots(
+            BodyWorkset::from_plots([plot.clone()]).unwrap(),
+            1,
+            "whisper/born".into(),
+        )
+        .unwrap();
+        let wake = body.wake(1, "whisper/wake".into()).unwrap().1;
+        let plan = BodyPlan::seal(
+            &wake,
+            vec![BodyPlotPlan {
+                plot,
+                plan: plan.clone(),
+            }],
+        )
+        .unwrap();
+        let identity = BodyPlayIdentity::bind(&plan, 1);
+        let scope =
+            PreparedBodyFragment::prepare_for_host(&wake, &plan, &identity, owner.advertisement())
+                .unwrap();
+        let probe = crate::allocation_probe::begin();
+        let play = owner.prepare_funded_remote_fragment(scope).unwrap();
+        let requested = probe.finish_bytes();
+        let leased = memory.as_ref().unwrap().load(Ordering::Acquire) - baseline.unwrap();
+        assert!(
+            requested <= leased,
+            "Whisper requested {requested} against {leased} leased bytes"
+        );
+        println!("Whisper IMAGE preparation requested={requested} leased={leased}");
+        play
+    } else {
+        owner.prepare_remote_fragment(fragment).unwrap()
+    };
     let mut previous = None;
     let mut committed = Vec::with_capacity(inputs.len());
     let track = ConnectionTrack::Payload;
@@ -317,9 +369,10 @@ fn committed_clip_play(
             );
             assert_ne!(play.step().unwrap(), SchedulerStatus::Drained);
             if let Some(request) = play.next_host_request() {
-                assert!(play
-                    .begin_whisper_window(request, owner.speech_recognition.as_mut(), || false)
-                    .unwrap());
+                assert!(
+                    play.begin_whisper_window(request, owner.speech_recognition.as_mut(), || false)
+                        .unwrap()
+                );
             }
             play.poll_whisper_window(owner.speech_recognition.as_mut())
                 .unwrap();
@@ -360,5 +413,9 @@ fn committed_clip_play(
         play.identity().active_play_id.as_str()
     );
     owner.release_remote_fragment(play).unwrap();
+    assert_eq!(
+        memory.as_ref().map(|meter| meter.load(Ordering::Acquire)),
+        baseline
+    );
     committed
 }

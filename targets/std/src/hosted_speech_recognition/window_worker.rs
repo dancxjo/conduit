@@ -1,12 +1,12 @@
 //! One pre-admitted worker and one reusable input buffer for Whisper startup.
 use super::{
-    operation::{LaunchConfiguration, PreparedWindowLanguage},
     PendingRecognition, WhisperFailure, WhisperSpeechAdapter,
+    operation::{LaunchConfiguration, PreparedWindowLanguage},
 };
 use conduit_language::LanguageRequest;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Condvar, Mutex, TryLockError,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[cfg(target_os = "linux")]
@@ -84,6 +84,36 @@ impl WhisperWindowWorker {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) fn prepare_on_image(
+        adapter: &WhisperSpeechAdapter,
+        language: &LanguageRequest,
+        capacity: usize,
+        ledger: &crate::kernel_preparation::KernelResourceLedger,
+    ) -> Result<Self, String> {
+        if adapter.process_address_space_bytes.is_none() {
+            return Err("selected IMAGE requires a capped Whisper process".into());
+        }
+        let heap = Self::preparation_heap_bytes(adapter, capacity)
+            .ok_or("invalid Whisper launch backing")?;
+        let lease = ledger.fund_tick_preparation(Self::lease_bytes(heap)?)?;
+        Self::prepare_with_bounds(
+            adapter,
+            language,
+            capacity,
+            heap,
+            MAXIMUM_LAUNCH_MAPPING_BYTES,
+            Some(lease),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn lease_bytes(heap: usize) -> Result<usize, String> {
+        heap.checked_add(MAXIMUM_LAUNCH_MAPPING_BYTES as usize)
+            .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
+            .ok_or_else(|| "Whisper launch lease backing overflow".into())
+    }
+
+    #[cfg(target_os = "linux")]
     fn prepare_with_bounds(
         adapter: &WhisperSpeechAdapter,
         language: &LanguageRequest,
@@ -94,9 +124,7 @@ impl WhisperWindowWorker {
     ) -> Result<Self, String> {
         let required = Self::preparation_heap_bytes(adapter, capacity)
             .ok_or("invalid Whisper launch backing")?;
-        let retained = required
-            .checked_add(ImageMemoryLease::owned_backing_bytes())
-            .ok_or("Whisper launch lease backing overflow")?;
+        let retained = Self::lease_bytes(required)?;
         if heap_bytes < required
             || stack_mapping_bytes < MAXIMUM_LAUNCH_MAPPING_BYTES
             || image_memory
@@ -268,8 +296,8 @@ fn lease_after_join(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::tests::{discover, fixture, pcm};
     use super::super::WhisperLimits;
+    use super::super::tests::{discover, fixture, pcm};
     use super::*;
     use std::time::{Duration, Instant};
 
@@ -319,24 +347,28 @@ mod tests {
         assert_eq!(Arc::strong_count(&adapter.discovery), 1);
 
         let heap_limit = WhisperWindowWorker::preparation_heap_bytes(&adapter, input).unwrap();
-        assert!(WhisperWindowWorker::prepare_with_bounds(
-            &adapter,
-            &language,
-            input,
-            heap_limit - 1,
-            MAXIMUM_LAUNCH_MAPPING_BYTES,
-            None,
-        )
-        .is_err());
-        assert!(WhisperWindowWorker::prepare_with_bounds(
-            &adapter,
-            &language,
-            input,
-            heap_limit,
-            MAXIMUM_LAUNCH_MAPPING_BYTES - 1,
-            None,
-        )
-        .is_err());
+        assert!(
+            WhisperWindowWorker::prepare_with_bounds(
+                &adapter,
+                &language,
+                input,
+                heap_limit - 1,
+                MAXIMUM_LAUNCH_MAPPING_BYTES,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            WhisperWindowWorker::prepare_with_bounds(
+                &adapter,
+                &language,
+                input,
+                heap_limit,
+                MAXIMUM_LAUNCH_MAPPING_BYTES - 1,
+                None,
+            )
+            .is_err()
+        );
         assert_eq!(Arc::strong_count(&adapter.discovery), 1);
         use crate::kernel_preparation::image_test_fixture;
         let mut host = crate::StdHost::new();
@@ -345,25 +377,27 @@ mod tests {
             .unwrap();
         let memory = host.kernel_resources.image_memory_observer();
         let baseline = memory.load(Ordering::Acquire);
-        let charge = ImageMemoryLease::owned_backing_bytes();
+        let lease_bytes = WhisperWindowWorker::lease_bytes(heap_limit).unwrap();
         let short = host
             .kernel_resources
-            .fund_tick_preparation(heap_limit + charge - 1)
+            .fund_tick_preparation(lease_bytes - 1)
             .unwrap();
-        assert!(WhisperWindowWorker::prepare_with_bounds(
-            &adapter,
-            &language,
-            input,
-            heap_limit,
-            MAXIMUM_LAUNCH_MAPPING_BYTES,
-            Some(short),
-        )
-        .is_err());
+        assert!(
+            WhisperWindowWorker::prepare_with_bounds(
+                &adapter,
+                &language,
+                input,
+                heap_limit,
+                MAXIMUM_LAUNCH_MAPPING_BYTES,
+                Some(short),
+            )
+            .is_err()
+        );
         assert_eq!(memory.load(Ordering::Acquire), baseline);
         assert_eq!(Arc::strong_count(&adapter.discovery), 1);
         let lease = host
             .kernel_resources
-            .fund_tick_preparation(heap_limit + charge)
+            .fund_tick_preparation(lease_bytes)
             .unwrap();
         let probe = crate::allocation_probe::begin();
         let worker = WhisperWindowWorker::prepare_with_bounds(
@@ -389,11 +423,10 @@ mod tests {
             .unwrap();
         assert!(mapping > LAUNCH_STACK_BYTES as usize);
         assert!(mapping <= MAXIMUM_LAUNCH_MAPPING_BYTES as usize);
-        println!("whisper launch requested_heap={requested_heap} heap_limit={heap_limit} stack_mapping={mapping}");
-        assert_eq!(
-            memory.load(Ordering::Acquire),
-            baseline + heap_limit + charge
+        println!(
+            "whisper launch requested_heap={requested_heap} heap_limit={heap_limit} stack_mapping={mapping}"
         );
+        assert_eq!(memory.load(Ordering::Acquire), baseline + lease_bytes);
         drop(worker);
         assert_eq!(memory.load(Ordering::Acquire), baseline);
 
