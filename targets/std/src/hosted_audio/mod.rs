@@ -211,6 +211,15 @@ impl HostedPlaybackSelection {
         }
     }
 
+    pub(crate) fn standing_preparation_bytes(&self) -> Result<usize, String> {
+        if !self.supports_continuous_playback() || !cfg!(conduit_prepared_process_layout) {
+            return Err("standing playback needs a prepared direct speaker".into());
+        }
+        startup_chime::layout::preparation_bytes(self)?
+            .checked_add(core::mem::size_of::<selected_speaker::PreparedAplayStart>())
+            .ok_or_else(|| "prepared standing speaker backing overflow".into())
+    }
+
     pub(crate) fn supports_continuous_playback(&self) -> bool {
         self.delivery_mode == PlaybackDeliveryMode::Direct
     }

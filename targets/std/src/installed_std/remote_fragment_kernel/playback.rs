@@ -35,6 +35,15 @@ impl InstalledRemoteFragment {
         self.complete_playback_host_call(request)
     }
 
+    pub(crate) fn standing_playback_preparation_bytes(
+        selected: &HostedPlaybackSelection,
+    ) -> Result<usize, String> {
+        selected
+            .standing_preparation_bytes()?
+            .checked_add(core::mem::size_of::<(NodeId, PlaybackSession)>())
+            .ok_or_else(|| "standing playback backing overflow".into())
+    }
+
     pub(crate) fn prepare_playback_sessions(
         &mut self,
         fragment: &PlanFragment,

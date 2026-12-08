@@ -11,8 +11,7 @@ mod fixture;
 #[cfg(feature = "linux-display")]
 mod native;
 
-#[test]
-fn selected_speaker_image_advertises_standing_playback_and_pcm_conversion() {
+fn standing_speaker() -> (StdHost, HostedPlaybackSelection) {
     let (config, selected, _, _) = fixture::equipment(FakePlaybackBehavior::Success, 67108864);
     let converter = conduit_std_offers::audio_convert_pcm_flow_offer();
     let playback = conduit_std_offers::audio_continuous_play_alsa_offer();
@@ -39,6 +38,14 @@ fn selected_speaker_image_advertises_standing_playback_and_pcm_conversion() {
         config, &image, &catalog, &checked, &selected,
     )
     .unwrap();
+    (host, selected)
+}
+
+#[test]
+fn selected_speaker_image_advertises_standing_playback_and_pcm_conversion() {
+    let (host, selected) = standing_speaker();
+    let converter = conduit_std_offers::audio_convert_pcm_flow_offer();
+    let playback = conduit_std_offers::audio_continuous_play_alsa_offer();
     for offer in [converter, playback] {
         assert!(host.advertisement().capabilities.contains(&offer));
     }
@@ -48,3 +55,5 @@ fn selected_speaker_image_advertises_standing_playback_and_pcm_conversion() {
         .iter()
         .any(|pool| pool.pool_id == selected.pool_id()));
 }
+
+mod standing_playback;

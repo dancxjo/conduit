@@ -30,6 +30,37 @@ impl StdHost {
         }
     }
 
+    fn funded_standing_playback_bytes(&self, fragment: &PlanFragment) -> Result<usize, String> {
+        let mut placements = fragment.placements.iter().filter(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
+        });
+        let Some(placement) = placements.next() else {
+            return Ok(0);
+        };
+        if placements.next().is_some() {
+            return Err(
+                "selected IMAGE requires one standing playback placement per speaker".into(),
+            );
+        }
+        self.kernel_resources.require_input_memory_owner(
+            self._playback_memory
+                .as_ref()
+                .ok_or("standing playback has no selected IMAGE speaker lease")?,
+        )?;
+        let selected = self
+            .playback
+            .as_ref()
+            .ok_or("standing playback has no selected speaker")?;
+        let binding = selected
+            .checked_provider_binding()
+            .ok_or("standing playback requires a checked speaker identity")?;
+        if placement.base.as_ref() != Some(&binding) {
+            return Err("standing playback differs from the selected speaker Base".into());
+        }
+        InstalledRemoteFragment::standing_playback_preparation_bytes(selected)
+    }
+
     /// Reserve both allocation phases against the original IMAGE before
     /// creating an owned runtime. Member collection and transport leases are
     /// separate and must remain in scope before publishing any Prepared receipt.
@@ -78,6 +109,7 @@ impl StdHost {
         }) {
             return Err("selected IMAGE does not fund the remote audio playback session".into());
         }
+        let playback_bytes = self.funded_standing_playback_bytes(fragment)?;
         let mut microphones = fragment.placements.iter().filter(|placement| {
             placement.implementation_id.as_str()
                 == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
@@ -127,7 +159,8 @@ impl StdHost {
             .ok_or("funded remote identity backing overflow")?;
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
-                .checked_add(reservation_bytes)
+                .checked_add(playback_bytes)
+                .and_then(|bytes| bytes.checked_add(reservation_bytes))
                 .and_then(|bytes| bytes.checked_add(identity_bytes))
                 .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
                 .ok_or("funded remote runtime backing overflow")?,
@@ -171,6 +204,9 @@ impl StdHost {
                     )
                     .map_err(|error| error.to_string())?;
                 runtime.retain_prepared_microphone(prepared);
+            }
+            if playback_bytes != 0 {
+                runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;
             }
             runtime.prepare_pcm_conversion(fragment);
             runtime.prepare_whisper_window_worker(

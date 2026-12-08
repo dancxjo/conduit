@@ -399,12 +399,16 @@ impl AlsaAplaySession {
             .as_mut()
             .and_then(|stderr| stderr.read(&mut diagnostic).ok())
             .unwrap_or(0);
-        let diagnostic = String::from_utf8_lossy(&diagnostic[..length]).to_ascii_lowercase();
-        if diagnostic.contains("underrun") {
+        let contains = |token: &[u8]| {
+            diagnostic[..length]
+                .windows(token.len())
+                .any(|window| window.eq_ignore_ascii_case(token))
+        };
+        if contains(b"underrun") {
             self.metrics.underruns = self.metrics.underruns.saturating_add(1);
             self.lifecycle = PlaybackLifecycle::Underrun;
             PlaybackFailure::Underrun
-        } else if diagnostic.contains("busy") {
+        } else if contains(b"busy") {
             self.lifecycle = PlaybackLifecycle::Failed;
             PlaybackFailure::DeviceBusy
         } else if self.metrics.blocks_committed == 0 {
