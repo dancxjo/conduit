@@ -309,7 +309,10 @@ impl NativeFaceScene {
         metrics: SelectedMetrics,
     ) -> Result<Self, FaceSceneError> {
         let typography = metrics.typography;
+        let scale = expression.expression.text_scale_percent;
         let mut scene = Self::prepare_with_input(face, width, height, interaction_admitted)?;
+        scene.typography = typography;
+        scene.text_scale_percent = scale;
         let picture_frame = expression.expression.identity == conduit_face::PICTURE_FRAME_LOOK_ID;
         let cover = if picture_frame {
             scene.prepare_picture_cover(metrics.temperature)?
@@ -327,7 +330,6 @@ impl NativeFaceScene {
         )?;
         scene.quantity_series =
             quantity_series::prepare(&scene.face, &mut primary, metrics.temperature, &mut details);
-        let scale = expression.expression.text_scale_percent;
         let spacing = metrics.spacing(expression);
         let viewport = layout::Viewport::for_face(
             scene.screen,
@@ -373,8 +375,6 @@ impl NativeFaceScene {
             scene.enable_picture_frame(cover);
         }
         scene.header_top = viewport.chrome.top;
-        scene.text_scale_percent = scale;
-        scene.typography = typography;
         scene.focus_marker_width = metrics.focus_marker_width;
         scene.look_corners = metrics.corners;
         Ok(scene)
