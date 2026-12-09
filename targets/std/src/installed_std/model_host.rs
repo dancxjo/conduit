@@ -104,30 +104,38 @@ pub(super) fn execute(
         placement.kind_id.as_str(),
         conduit_ai::LLM_STREAM_GENERATE_KIND | conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
     ) {
-        return Ok(match adapter.execute_stream_step(placement, input) {
-            LocalModelStreamStep::Chunk(chunk) => {
-                match conduit_ai::encode_generated_text_chunk(&chunk) {
-                    Ok(encoded) => {
-                        output.extend_from_slice(&encoded);
-                        ModelHostCompletion::Output
-                    }
-                    Err(_) => ModelHostCompletion::InvalidStructuredResult,
-                }
-            }
-            LocalModelStreamStep::Terminal(evidence) => match *evidence.terminal() {
-                conduit_ai::GeneratedTextFlowTerminal::Completed => {
-                    ModelHostCompletion::StreamComplete
-                }
-                conduit_ai::GeneratedTextFlowTerminal::Cancelled => ModelHostCompletion::Cancelled,
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost => {
-                    ModelHostCompletion::ProviderLost
-                }
-                _ => ModelHostCompletion::Failed,
-            },
-        });
+        return Ok(finish_stream_step(
+            adapter.execute_stream_step(placement, input),
+            output,
+        ));
     }
     let terminal = adapter.execute(placement, input, output);
     finish_terminal(terminal, placement, attempt, input.len(), output)
+}
+
+pub(super) fn finish_stream_step(
+    step: LocalModelStreamStep,
+    output: &mut Vec<u8>,
+) -> ModelHostCompletion {
+    match step {
+        LocalModelStreamStep::Chunk(chunk) => {
+            match conduit_ai::encode_generated_text_chunk(&chunk) {
+                Ok(encoded) => {
+                    output.extend_from_slice(&encoded);
+                    ModelHostCompletion::Output
+                }
+                Err(_) => ModelHostCompletion::InvalidStructuredResult,
+            }
+        }
+        LocalModelStreamStep::Terminal(evidence) => match *evidence.terminal() {
+            conduit_ai::GeneratedTextFlowTerminal::Completed => ModelHostCompletion::StreamComplete,
+            conduit_ai::GeneratedTextFlowTerminal::Cancelled => ModelHostCompletion::Cancelled,
+            conduit_ai::GeneratedTextFlowTerminal::ProviderLost => {
+                ModelHostCompletion::ProviderLost
+            }
+            _ => ModelHostCompletion::Failed,
+        },
+    }
 }
 
 pub(super) fn finish_terminal(

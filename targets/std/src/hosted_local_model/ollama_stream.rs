@@ -2,7 +2,7 @@
 
 use super::StreamingChunkDisposition;
 use serde::Deserialize;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
@@ -49,6 +49,7 @@ pub(super) enum Step {
 pub(super) struct Session {
     child: Child,
     reader: BufReader<ChildStdout>,
+    line: Vec<u8>,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
     done_after_chunk: bool,
@@ -108,6 +109,7 @@ impl Session {
         Ok(Self {
             child,
             reader: BufReader::new(stdout),
+            line: Vec::with_capacity(MAXIMUM_LINE_BYTES),
             flow,
             finished: false,
             done_after_chunk: false,
@@ -115,72 +117,71 @@ impl Session {
     }
 
     pub(super) fn next(&mut self) -> Step {
+        loop {
+            if let Some(step) = self.advance(true) {
+                return step;
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn make_nonblocking(&self) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let fd = self.reader.get_ref().as_raw_fd();
+        // SAFETY: the live ChildStdout owns this file descriptor throughout both fcntl calls.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the same owned descriptor is valid and F_SETFL accepts these file status flags.
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(super) fn poll_next(&mut self) -> Option<Step> {
+        self.advance(false)
+    }
+
+    fn advance(&mut self, blocking: bool) -> Option<Step> {
+        use conduit_ai::GeneratedTextFlowTerminal as Terminal;
         if self.finished {
-            return Step::Terminal(
-                self.flow
-                    .finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-            );
+            return Some(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
         if self.done_after_chunk {
-            let status = self.child.wait();
-            return Step::Terminal(self.finish(if status.is_ok_and(|status| status.success()) {
-                conduit_ai::GeneratedTextFlowTerminal::Completed
+            let status = if blocking {
+                self.child.wait().map(Some)
             } else {
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-            }));
-        }
-        loop {
-            let mut line = String::new();
-            let read = self
-                .reader
-                .by_ref()
-                .take((MAXIMUM_LINE_BYTES + 1) as u64)
-                .read_line(&mut line);
-            let Ok(read) = read else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
+                self.child.try_wait()
             };
-            if read == 0 || read > MAXIMUM_LINE_BYTES || !line.ends_with('\n') {
-                return Step::Terminal(self.finish(if read > MAXIMUM_LINE_BYTES {
-                    conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted
-                } else {
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                }));
-            }
-            let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
-            };
-            if !response.response.is_empty() {
-                let Ok(chunk) = conduit_ai::GeneratedTextChunk::new(
-                    self.flow.next_sequence(),
-                    response.response,
-                ) else {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
-                };
-                if self.flow.admit(&chunk).is_err() {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
+            return match status {
+                Ok(None) => None,
+                Ok(Some(status)) if status.success() => {
+                    Some(Step::Terminal(self.finish(Terminal::Completed)))
                 }
-                self.done_after_chunk = response.done;
-                return Step::Chunk(chunk);
-            }
-            if response.done {
-                let status = self.child.wait();
-                return Step::Terminal(self.finish(
-                    if status.is_ok_and(|status| status.success()) {
-                        conduit_ai::GeneratedTextFlowTerminal::Completed
-                    } else {
-                        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                    },
-                ));
+                _ => Some(Step::Terminal(self.finish(Terminal::ProviderLost))),
+            };
+        }
+
+        let response = match read_record(&mut self.reader, &mut self.line) {
+            Ok(Some(response)) => response,
+            Ok(None) => return None,
+            Err(terminal) => return Some(Step::Terminal(self.finish(terminal))),
+        };
+        self.done_after_chunk = response.done;
+        if response.response.is_empty() {
+            return None;
+        }
+        let chunk =
+            conduit_ai::GeneratedTextChunk::new(self.flow.next_sequence(), response.response);
+        if let Ok(chunk) = chunk {
+            if self.flow.admit(&chunk).is_ok() {
+                return Some(Step::Chunk(chunk));
             }
         }
+        Some(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)))
     }
 
     pub(super) fn finish(
@@ -194,6 +195,39 @@ impl Session {
         }
         self.flow.finish(terminal)
     }
+}
+
+/// Read at most one available region. An incomplete line stays in the same bounded buffer.
+fn read_record(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+) -> Result<Option<GenerateChunk>, conduit_ai::GeneratedTextFlowTerminal> {
+    use conduit_ai::GeneratedTextFlowTerminal as Terminal;
+    let ready = match reader.fill_buf() {
+        Ok(ready) if !ready.is_empty() => ready,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) =>
+        {
+            return Ok(None);
+        }
+        _ => return Err(Terminal::ProviderLost),
+    };
+    let newline = ready.iter().position(|byte| *byte == b'\n');
+    let len = newline.map_or(ready.len(), |index| index + 1);
+    if line.len() + len > MAXIMUM_LINE_BYTES {
+        return Err(Terminal::OutputBoundExhausted);
+    }
+    line.extend_from_slice(&ready[..len]);
+    reader.consume(len);
+    if newline.is_none() {
+        return Ok(None);
+    }
+    let record = serde_json::from_slice(line).map_err(|_| Terminal::ProviderLost);
+    line.clear();
+    record.map(Some)
 }
 
 impl Drop for Session {
@@ -210,6 +244,53 @@ pub(super) fn empty(
     terminal: conduit_ai::GeneratedTextFlowTerminal,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
     conduit_ai::GeneratedTextFlowEvidence::new(0, 0, terminal, false).unwrap()
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_provider_line_survives_readiness_gaps_without_growing() {
+        use std::io::{Cursor, Read};
+
+        struct SplitRecord(u8);
+        impl Read for SplitRecord {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let part = match self.0 {
+                    0 => b"{\"response\":\"The ".as_slice(),
+                    1 => {
+                        self.0 += 1;
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                    2 => b"answer.\",\"done\":false}\n".as_slice(),
+                    _ => b"",
+                };
+                buffer[..part.len()].copy_from_slice(part);
+                self.0 += 1;
+                Ok(part.len())
+            }
+        }
+
+        let mut reader = BufReader::new(SplitRecord(0));
+        let mut line = Vec::with_capacity(MAXIMUM_LINE_BYTES);
+        let capacity = line.capacity();
+        assert!(read_record(&mut reader, &mut line).unwrap().is_none());
+        assert!(!line.is_empty());
+        assert!(read_record(&mut reader, &mut line).unwrap().is_none());
+        let record = read_record(&mut reader, &mut line).unwrap().unwrap();
+        assert_eq!(record.response, "The answer.");
+        assert!(!record.done);
+        assert!(line.is_empty());
+        assert_eq!(line.capacity(), capacity);
+
+        let overflow = vec![b'x'; MAXIMUM_LINE_BYTES + 1];
+        assert!(matches!(
+            read_record(&mut Cursor::new(overflow), &mut line),
+            Err(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
+        ));
+        assert!(line.is_empty());
+    }
 }
 
 #[cfg(test)]

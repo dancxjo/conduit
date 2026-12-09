@@ -35,7 +35,9 @@ impl InstalledRemoteFragment {
                 .and_then(|adapter| adapter.selected_ollama())
                 .ok_or("selected IMAGE generation requires an initialized Ollama adapter")?
                 .prepare_funded_shared_worker(
-                    self.placements.as_ref().ok_or("generation lost its placement table")?,
+                    self.placements
+                        .as_ref()
+                        .ok_or("generation lost its placement table")?,
                     _ledger,
                     _placement_lease,
                 )
@@ -51,12 +53,21 @@ impl InstalledRemoteFragment {
         &mut self,
         adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
     ) -> Result<(), String> {
-        if self.has_background_generation() {
-            let adapter = adapter.ok_or("background generation lost its selected model adapter")?;
-            adapter.release_shared_background_generation(
-                self.placements.as_ref().ok_or("generation lost its placement table")?,
-                self.model_generation.is_pending(),
-            )?;
+        let background = self.has_background_generation();
+        let streaming = self.has_reply_event_generation();
+        if background || streaming {
+            let adapter = adapter.ok_or("generation lost its selected model adapter")?;
+            if background {
+                adapter.release_shared_background_generation(
+                    self.placements
+                        .as_ref()
+                        .ok_or("generation lost its placement table")?,
+                    self.model_generation.is_pending(),
+                )?;
+            }
+            if streaming {
+                adapter.cancel_stream();
+            }
             self.model_generation.cancel_all(None);
         }
         Ok(())
@@ -66,7 +77,23 @@ impl InstalledRemoteFragment {
         &mut self,
         adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
     ) {
-        self.model_generation.cancel_all(adapter);
+        let streaming = self.has_reply_event_generation();
+        if let Some(adapter) = adapter {
+            self.model_generation.cancel_all(Some(&mut *adapter));
+            if streaming {
+                adapter.cancel_stream();
+            }
+        } else {
+            self.model_generation.cancel_all(None);
+        }
+    }
+
+    fn has_reply_event_generation(&self) -> bool {
+        self.placements.as_deref().is_some_and(|placements| {
+            placements
+                .iter()
+                .any(|gear| gear.kind_id.as_str() == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND)
+        })
     }
 
     pub(crate) fn cancel_model_request(
@@ -131,7 +158,10 @@ impl InstalledRemoteFragment {
             .as_deref()
             .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("generation has no exact placement")?;
-        if placement.kind_id.as_str() != conduit_ai::LLM_GENERATE_FLOW_KIND {
+        if !matches!(
+            placement.kind_id.as_str(),
+            conduit_ai::LLM_GENERATE_FLOW_KIND | conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+        ) {
             return Ok(false);
         }
         if !self.scheduler.host_call_is_pending(request) {

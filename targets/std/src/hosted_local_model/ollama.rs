@@ -18,15 +18,16 @@ const REQUEST_TIMEOUT_SECONDS: &str = "120";
 const WARMUP_MAXIMUM_TOKENS: u64 = 8;
 
 mod discovery;
-mod model_result;
+mod generation_exchange;
 mod generation_transport;
 mod generation_worker;
-mod generation_exchange;
-mod protocol;
+mod model_result;
 mod prepared_response;
+mod protocol;
 mod request;
 mod run_identity;
 mod runtime_state;
+mod stream_step;
 mod wire_buffer;
 mod work_budget;
 pub use discovery::OllamaDiscovery;
@@ -377,7 +378,13 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             };
         }
         self.finish_model_result(
-            placement, input.len(), payload, truncated, work_units, maximum_output_bytes, output,
+            placement,
+            input.len(),
+            payload,
+            truncated,
+            work_units,
+            maximum_output_bytes,
+            output,
         )
     }
 
@@ -426,54 +433,33 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         placement: &PlannedGear,
         input: &[u8],
     ) -> LocalModelStreamStep {
-        if !matches!(
-            placement.kind_id.as_str(),
-            conduit_ai::LLM_STREAM_GENERATE_KIND | conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
-        ) {
-            return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-            ));
-        }
-        if self.active_stream.is_none() {
-            let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
-                .unwrap_or(self.offer.limits.work.maximum_output_bytes())
-                .min(self.offer.limits.work.maximum_output_bytes());
-            let maximum_tokens = maximum_output_bytes
-                .checked_div(8)
-                .unwrap_or(1)
-                .clamp(1, 512);
-            let Ok(body) = request::stream_body(
-                &self.model_name,
-                input,
-                maximum_tokens,
-                &self.offer.identity.architecture,
-            ) else {
-                return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-                ));
-            };
-            match super::ollama_stream::Session::spawn(
-                &self.endpoint,
-                REQUEST_TIMEOUT_SECONDS,
-                &body,
-                maximum_output_bytes,
-            ) {
-                Ok(session) => self.active_stream = Some(session),
-                Err(evidence) => return LocalModelStreamStep::Terminal(evidence),
-            }
+        if let Err(evidence) = self.prepare_stream_step(placement, input, false) {
+            return LocalModelStreamStep::Terminal(evidence);
         }
         let step = self
             .active_stream
             .as_mut()
-            .expect("stream was initialized")
+            .expect("prepared Ollama stream")
             .next();
-        match step {
-            super::ollama_stream::Step::Chunk(chunk) => LocalModelStreamStep::Chunk(chunk),
-            super::ollama_stream::Step::Terminal(evidence) => {
-                self.active_stream = None;
-                LocalModelStreamStep::Terminal(evidence)
-            }
+        self.publish_stream_step(step)
+    }
+
+    #[cfg(unix)]
+    fn begin_stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+    ) -> Option<LocalModelStreamStep> {
+        if let Err(evidence) = self.prepare_stream_step(placement, input, true) {
+            return Some(LocalModelStreamStep::Terminal(evidence));
         }
+        self.poll_stream_step()
+    }
+
+    #[cfg(unix)]
+    fn poll_stream_step(&mut self) -> Option<LocalModelStreamStep> {
+        let step = self.active_stream.as_mut()?.poll_next()?;
+        Some(self.publish_stream_step(step))
     }
 
     fn cancel_stream(&mut self) {

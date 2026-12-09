@@ -15,6 +15,7 @@ struct Pending {
     request: HostCallRequest,
     maximum_output_bytes: u32,
     input_bytes: usize,
+    streaming: bool,
 }
 #[derive(Default)]
 pub(super) struct PendingGeneration {
@@ -25,6 +26,7 @@ pub(super) struct InstalledLocalModelHost<'a> {
     adapter: Option<&'a mut (dyn HostedLocalModelAdapter + 'static)>,
     generation: PendingGeneration,
     play: String,
+    streaming: bool,
 }
 
 impl<'a> InstalledLocalModelHost<'a> {
@@ -40,6 +42,9 @@ impl<'a> InstalledLocalModelHost<'a> {
             adapter,
             generation: PendingGeneration::default(),
             play: play.into(),
+            streaming: placements.iter().any(|placement| {
+                placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+            }),
         })
     }
 
@@ -93,6 +98,11 @@ impl<'a> InstalledLocalModelHost<'a> {
 
     pub(super) fn cancel_all(&mut self) {
         self.generation.cancel_all(self.adapter.as_deref_mut());
+        if self.streaming {
+            if let Some(adapter) = self.adapter.as_deref_mut() {
+                adapter.cancel_stream();
+            }
+        }
     }
 }
 
@@ -115,7 +125,9 @@ impl PendingGeneration {
         if self.pending.is_some() {
             return Ok(Some(ModelHostCompletion::Refused));
         }
-        if placement.kind_id.as_str() != conduit_ai::LLM_GENERATE_FLOW_KIND {
+        let kind = placement.kind_id.as_str();
+        let streaming = kind == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND;
+        if !streaming && kind != conduit_ai::LLM_GENERATE_FLOW_KIND {
             return model_host::execute(
                 conduit_ai::LOCAL_MODEL_OPERATION,
                 placement,
@@ -137,25 +149,34 @@ impl PendingGeneration {
         {
             return Ok(Some(ModelHostCompletion::Refused));
         }
-        match adapter.begin_generation(placement, input, output) {
-            Some(terminal) => model_host::finish_terminal(
-                terminal,
-                placement,
-                (play, request.request),
-                input.len(),
-                output,
-            )
-            .map(Some),
-            None => {
-                output.clear();
-                self.pending = Some(Pending {
-                    request,
-                    maximum_output_bytes,
-                    input_bytes: input.len(),
-                });
-                Ok(None)
-            }
+        let completion = if streaming {
+            adapter
+                .begin_stream_step(placement, input)
+                .map(|step| model_host::finish_stream_step(step, output))
+        } else {
+            adapter
+                .begin_generation(placement, input, output)
+                .map(|terminal| {
+                    model_host::finish_terminal(
+                        terminal,
+                        placement,
+                        (play, request.request),
+                        input.len(),
+                        output,
+                    )
+                })
+                .transpose()?
+        };
+        if completion.is_none() {
+            output.clear();
+            self.pending = Some(Pending {
+                request,
+                maximum_output_bytes,
+                input_bytes: input.len(),
+                streaming,
+            });
         }
+        Ok(completion)
     }
     pub(super) fn poll(
         &mut self,
@@ -173,23 +194,37 @@ impl PendingGeneration {
             return Ok(false);
         }
         output.clear();
-        let Some(terminal) = adapter.and_then(|adapter| adapter.poll_generation(output)) else {
+        let Some(adapter) = adapter else {
+            return Ok(false);
+        };
+        let completion = if pending.streaming {
+            adapter
+                .poll_stream_step()
+                .map(|step| model_host::finish_stream_step(step, output))
+        } else {
+            let placement = placements
+                .get(usize::from(pending.request.node.0))
+                .ok_or("pending generation placement missing")?;
+            adapter
+                .poll_generation(output)
+                .map(|terminal| {
+                    model_host::finish_terminal(
+                        terminal,
+                        placement,
+                        (play, pending.request.request),
+                        pending.input_bytes,
+                        output,
+                    )
+                })
+                .transpose()?
+        };
+        let Some(completion) = completion else {
             return Ok(false);
         };
         if stopped() {
             output.clear();
             return Ok(false);
         }
-        let placement = placements
-            .get(usize::from(pending.request.node.0))
-            .ok_or("pending generation placement missing")?;
-        let completion = model_host::finish_terminal(
-            terminal,
-            placement,
-            (play, pending.request.request),
-            pending.input_bytes,
-            output,
-        )?;
         let completion =
             if completion.has_output() && output.len() > pending.maximum_output_bytes as usize {
                 output.clear();
@@ -230,9 +265,13 @@ impl PendingGeneration {
         &mut self,
         adapter: Option<&mut (dyn HostedLocalModelAdapter + 'static)>,
     ) {
-        if self.pending.take().is_some() {
+        if let Some(pending) = self.pending.take() {
             if let Some(adapter) = adapter {
-                adapter.cancel_generation();
+                if pending.streaming {
+                    adapter.cancel_stream();
+                } else {
+                    adapter.cancel_generation();
+                }
             }
         }
     }
