@@ -13,22 +13,29 @@ impl HostedSignLog {
     }
 }
 
-pub(crate) fn retire_confirmed_egress(
+pub(crate) fn retire_payload_signs(
     log: &mut HostedSignLog,
     endpoint: RemoteEndpointId,
     cord: CordId,
+    direction: RemoteCordDirection,
     settled_before: u64,
 ) -> Result<u16, SignError> {
     let eligible_lifecycle = |event: KernelEvent, identity: RemoteLifecycleIdentity| {
-        identity.direction == RemoteCordDirection::Egress
+        identity.direction == direction
             && identity.endpoint == endpoint
             && identity.cord == cord
             && identity.sequence < settled_before
             && matches!(
-                event.kind,
-                KernelEventKind::RemoteValueOffered
-                    | KernelEventKind::RemoteValueAccepted
-                    | KernelEventKind::RemoteValueDelivered
+                (direction, event.kind),
+                (
+                    RemoteCordDirection::Ingress,
+                    KernelEventKind::RemoteInputAdmitted
+                ) | (
+                    RemoteCordDirection::Egress,
+                    KernelEventKind::RemoteValueOffered
+                        | KernelEventKind::RemoteValueAccepted
+                        | KernelEventKind::RemoteValueDelivered
+                )
             )
     };
     let mut gap = log.retention_gap;
@@ -143,7 +150,14 @@ fn confirmed_egress_retirement_preserves_latest_pending_foreign_and_terminal_sig
     let terminal = record(KernelEventKind::RemoteOutputClosed, identity);
     let capacity = log.allocation_capacity();
     assert_eq!(
-        retire_confirmed_egress(&mut log, identity.endpoint, identity.cord, 1).unwrap(),
+        retire_payload_signs(
+            &mut log,
+            identity.endpoint,
+            identity.cord,
+            identity.direction,
+            1
+        )
+        .unwrap(),
         3
     );
     assert_eq!(log.retention_gap().unwrap().entries, 3);
