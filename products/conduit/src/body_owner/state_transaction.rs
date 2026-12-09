@@ -18,6 +18,20 @@ pub(super) struct View<'a> {
     pub(super) archives: &'a [BodyBiographyArchiveSegment],
 }
 
+pub(in super::super) fn recover_pending(root: &Path) -> Result<(), String> {
+    for path in [
+        root.join("body/owner-transaction.json"),
+        execution_custody::transfer_journal_path(root),
+    ] {
+        match path.symlink_metadata() {
+            Ok(_) => return recover(root),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "state_transaction/tests.rs"]
 mod tests;

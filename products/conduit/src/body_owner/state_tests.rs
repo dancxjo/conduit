@@ -197,3 +197,74 @@ fn interrupted_publication_recovers_and_corruption_never_becomes_birth() {
     assert!(raw.body_state.is_some());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn installed_release_upgrade_recovers_pending_owner_journal() {
+    use crate::durable_host::{bundle_digest, install_without_start, tests::fixture, ReleaseFile};
+    use conduit_body::{Body, BodyBiographyEvidence, BodyMembership};
+
+    let (manifest, root) = fixture();
+    let prior = install_without_start(&manifest, &root).unwrap();
+    let body = Body::born(
+        "source/owner-upgrade".into(),
+        "checked/owner-upgrade".into(),
+        1,
+        "sign/owner-upgrade-birth".into(),
+    )
+    .unwrap();
+    let evidence = BodyBiographyEvidence::born(
+        body.clone(),
+        BodyMembership::new(body.body_id.clone()).unwrap(),
+        "Owner upgrade".into(),
+    )
+    .unwrap();
+    retain(&root, &evidence, None, None).unwrap();
+    let installation_path = root.join("installation.json");
+    let prior_installation = read_installation(&installation_path).unwrap();
+    let journal = root.join("body/owner-transaction.json");
+    let transaction = Transaction {
+        schema: "conduit.body/owner-transaction@1".into(),
+        biography: evidence.clone(),
+        installation: prior_installation,
+        last_execution: None,
+        execution_custody: None,
+        admissions: None,
+        admission_custody: None,
+        source: None,
+        workset_sources: None,
+        archives: Vec::new(),
+    };
+    write_json_atomic(&journal, &transaction).unwrap();
+
+    let original_bytes = fs::read(&installation_path).unwrap();
+    let artifact = b"successor-reviewed-product";
+    let file = ReleaseFile {
+        path: "conduit-linux-x86_64".into(),
+        bytes: artifact.len() as u64,
+        sha256: digest(artifact),
+    };
+    fs::write(manifest.parent().unwrap().join(&file.path), artifact).unwrap();
+    let files = vec![file];
+    let bundle = bundle_digest(&files);
+    let mut successor: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    successor["source_identity"] = "commit:owner-upgrade".into();
+    successor["bundle_sha256"] = bundle.clone().into();
+    successor["files"][0]["sha256"] = files[0].sha256.clone().into();
+    successor["files"][0]["bytes"] = files[0].bytes.into();
+    write_json_atomic(&manifest, &successor).unwrap();
+
+    let locked = crate::durable_host::owner_lock::acquire(&root).unwrap();
+    assert!(install_without_start(&manifest, &root).is_err());
+    assert_eq!(fs::read(&installation_path).unwrap(), original_bytes);
+    assert!(journal.is_file());
+    drop(locked);
+
+    let upgraded = install_without_start(&manifest, &root).unwrap();
+    assert_eq!(upgraded.host_id, prior.host_id);
+    assert_eq!(upgraded.release_bundle_sha256, bundle);
+    assert_ne!(upgraded.release_bundle_sha256, prior.release_bundle_sha256);
+    assert_eq!(load(&root).unwrap(), Some(evidence));
+    assert!(!journal.exists());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}

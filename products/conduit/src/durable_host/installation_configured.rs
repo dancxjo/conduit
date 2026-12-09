@@ -52,6 +52,11 @@ pub(super) fn install_configured_with_todo(
             .map_err(|error| format!("create state directory: {error}"))?;
         restrict_directory(state_dir)?;
     }
+    let _host = owner_lock::acquire(state_dir)?;
+    let _body = owner_lock::body(state_dir)?;
+    // A pending journal belongs to the existing release. Replay it before
+    // relying on the retained Body binding or replacing the release identity.
+    owner::recover_pending_retained_state(state_dir)?;
     crate::durable_host_control::ensure_secret(state_dir)?;
     let install_path = state_dir.join("installation.json");
     let existing = if install_path.exists() {

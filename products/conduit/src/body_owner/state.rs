@@ -56,6 +56,8 @@ struct Transaction {
     archives: Vec<BodyBiographyArchiveSegment>,
 }
 
+pub(super) use transaction::recover_pending;
+
 pub(super) fn recover(root: &Path) -> Result<(), String> {
     let file = root.join("body/owner-transaction.json");
     let pending_transfer = match execution_custody::transfer_journal_path(root).symlink_metadata() {

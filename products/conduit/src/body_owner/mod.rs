@@ -12,10 +12,10 @@ mod retained_source;
 mod state;
 use conduit_body::ResidentPlot;
 use conduit_plot::ActivationSyntax;
-#[cfg(target_os = "linux")]
-pub(super) use controller::{adopt_stopped_workset, migrate_stopped_ambient_workset};
 #[cfg(any(unix, windows))]
 pub(crate) use controller::run_service_window;
+#[cfg(target_os = "linux")]
+pub(super) use controller::{adopt_stopped_workset, migrate_stopped_ambient_workset};
 pub(crate) use controller::{
     clock_interval_action, is_clock_control_intent, AlarmClaim, AlarmEvent, AlarmOutcome,
     BrowserAdmittedSnapshot, BrowserCarrierLineEvidence, BrowserWindowAuthorization, ClockAction,
@@ -117,6 +117,10 @@ pub(super) fn verify_ambient_preparation_basis(
         );
     }
     Ok(())
+}
+
+pub(super) fn recover_pending_retained_state(root: &Path) -> Result<(), String> {
+    state::recover_pending(root)
 }
 
 pub(super) fn recover_retained_state(root: &Path) -> Result<(), String> {
