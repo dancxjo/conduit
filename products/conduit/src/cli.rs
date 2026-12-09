@@ -311,6 +311,9 @@ pub(crate) enum BodyCommand {
     /// Apply an explicitly approved checked workset proposal to the stopped, Lulled owner.
     #[cfg(target_os = "linux")]
     AdoptWorkset(crate::durable_host::workset_adoption::Args),
+    /// Check one Source and propose adding its Plot to the retained workset.
+    #[cfg(target_os = "linux")]
+    ProposeWorkset(crate::durable_host::workset_adoption::ProposeArgs),
     /// Replace the reviewed legacy Ambient workset on its stopped, Lulled owner.
     #[cfg(target_os = "linux")]
     MigrateAmbientWorkset {

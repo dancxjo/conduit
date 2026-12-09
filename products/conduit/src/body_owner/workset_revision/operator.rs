@@ -1,8 +1,7 @@
 //! Recheck a local approval and apply it through the existing owner journal.
 use super::*;
-use crate::durable_host::workset_adoption::LocalWorksetApproval;
+use crate::durable_host::workset_adoption::{check_selected_source, LocalWorksetApproval};
 use conduit_body_make::CheckedWorksetCandidate;
-use conduit_plot::{SourceCheckLimits, SourceCheckProjection, SourceCheckRequest};
 
 #[derive(serde::Serialize)]
 pub(crate) struct WorksetAdoptionReceipt {
@@ -58,17 +57,7 @@ impl Owner {
         });
         let candidate = match (proposal.candidate_source.as_ref(), selected_source) {
             (Some(candidate), Some((owner, generation, source))) => {
-                let context = conduit::source_check_worker::standard_context()?;
-                let mut projection =
-                    SourceCheckProjection::new(&owner, generation, &source, context)
-                        .map_err(debug)?;
-                let request = SourceCheckRequest {
-                    snapshot: projection.snapshot().clone(),
-                    context: projection.context().clone(),
-                    entry: candidate.entry.clone(),
-                    limits: SourceCheckLimits::default(),
-                };
-                let report = projection.project(&request).map_err(debug)?;
+                let report = check_selected_source(&owner, generation, &source, &candidate.entry)?;
                 let source = crate::plot_source::parse_owned(source)?;
                 let plot = source.expand_named_for_authoring(&candidate.entry)?;
                 selected.push(super::super::super::retained_source::RetainedPlotSource {

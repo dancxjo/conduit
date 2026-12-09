@@ -308,6 +308,8 @@ fn main() {
         }) => durable_host::owner::archive_execution(&state_dir, receipts, expected_index.as_deref()),
         #[cfg(target_os = "linux")]
         Some(cli::Command::Body { command: Some(cli::BodyCommand::AdoptWorkset(args)) }) => durable_host::workset_adoption::run(args),
+        #[cfg(target_os = "linux")]
+        Some(cli::Command::Body { command: Some(cli::BodyCommand::ProposeWorkset(args)) }) => durable_host::workset_adoption::propose(args),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::Rename(args)) }) => body_rename::run(args),
         Some(cli::Command::Body { command: None }) => {
             current_state_dir().and_then(|state_dir| durable_host::body_status(&state_dir, false))

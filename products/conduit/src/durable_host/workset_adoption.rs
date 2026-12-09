@@ -7,6 +7,96 @@ use conduit_std_host::StdHostConfig;
 use std::path::PathBuf;
 
 #[derive(Debug, ClapArgs)]
+pub(crate) struct ProposeArgs {
+    #[arg(long)]
+    state_dir: PathBuf,
+    #[arg(long)]
+    source: PathBuf,
+    #[arg(long)]
+    source_owner: String,
+    #[arg(long)]
+    source_generation: u64,
+    #[arg(long)]
+    entry: String,
+}
+
+pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
+    let installation = read_installation(&args.state_dir.join("installation.json"))?;
+    let binding = installation
+        .body_state
+        .as_ref()
+        .ok_or("workset proposal requires a retained owner Body")?;
+    let evidence: conduit_body::BodyBiographyEvidence =
+        serde_json::from_slice(&installation_read::read_checked_biography(binding)?)
+            .map_err(|error| format!("retained workset basis: {error}"))?;
+    evidence
+        .validate()
+        .map_err(|error| format!("retained workset basis: {error:?}"))?;
+    if installation.joined_body_state.is_some() || evidence.body_id.as_str() != binding.body_id {
+        return Err("proposal requires the original retained Body".into());
+    }
+    let source = String::from_utf8(bounded_read(
+        &args.source,
+        conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64,
+    )?)
+    .map_err(|_| "selected Source must be UTF-8")?;
+    let report = check_selected_source(
+        &args.source_owner,
+        args.source_generation,
+        &source,
+        &args.entry,
+    )?;
+    let checked = report
+        .candidate
+        .checked_plot_id
+        .as_deref()
+        .ok_or("selected Source did not check")?;
+    let mut proposed = evidence.body.workset.plots().to_vec();
+    proposed.push(conduit_body::ResidentPlot::new(
+        report.snapshot.source_document_id.as_str().into(),
+        checked.into(),
+    ));
+    let proposal = conduit_body_make::propose_checked_workset(
+        &evidence.body,
+        &evidence.body_id,
+        evidence.body.workload_revision,
+        proposed,
+        Some(conduit_body_make::CheckedWorksetCandidate {
+            snapshot: &report.snapshot,
+            context: &report.context,
+            report: &report,
+        }),
+    )
+    .map_err(|error| format!("workset proposal refused: {error:?}"))?;
+    println!(
+        "{}",
+        serde_json::to_string(&proposal).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
+pub(crate) fn check_selected_source(
+    owner: &str,
+    generation: u64,
+    source: &str,
+    entry: &str,
+) -> Result<conduit_plot::SourceCheckInfoV1, String> {
+    use conduit_plot::{SourceCheckLimits, SourceCheckProjection, SourceCheckRequest};
+    let context = conduit::source_check_worker::standard_context()?;
+    let mut projection = SourceCheckProjection::new(owner, generation, source, context)
+        .map_err(|error| format!("selected Source preparation: {error:?}"))?;
+    let request = SourceCheckRequest {
+        snapshot: projection.snapshot().clone(),
+        context: projection.context().clone(),
+        entry: entry.into(),
+        limits: SourceCheckLimits::default(),
+    };
+    projection
+        .project(&request)
+        .map_err(|error| format!("selected Source check: {error:?}"))
+}
+
+#[derive(Debug, ClapArgs)]
 pub(crate) struct Args {
     #[arg(long)]
     state_dir: PathBuf,
