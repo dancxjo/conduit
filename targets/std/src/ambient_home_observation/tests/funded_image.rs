@@ -324,6 +324,48 @@ fn local_cohort_preflight_refuses_unfunded_ambient_driver_layout() {
     );
 }
 
+#[test]
+fn owned_ambient_operation_returns_the_original_image_backing() {
+    use crate::selected_native_source::InitializedNativeSource;
+    let endpoint = "127.0.0.1:12345".parse().unwrap();
+    let (checked, image) = checked_image(endpoint);
+    let mut host = initialized_host(&checked, &image, endpoint, false);
+    let (wake, plan) = ambient_plan(&host, conduit_std_offers::AmbientFaceProjection::Home);
+    let play = host.prospective_body_play(&wake, &plan).unwrap();
+    let fragment = &plan.plots[0].plan.fragments[0];
+    let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+    let mut stale = play.clone();
+    stale.play_sequence += 1;
+    assert!(InitializedNativeSource::prepare_owned_body(
+        &mut host.native_source,
+        &host.base_registry,
+        &host.advertisement,
+        fragment,
+        &lowered,
+        (&wake, &plan, &stale),
+    )
+    .is_err());
+    assert!(host.native_source.as_ref().unwrap().has_image_backing());
+    for sequence in play.play_sequence..=play.play_sequence + 1 {
+        let play = conduit_body::BodyPlayIdentity::bind(&plan, sequence);
+        let owned = InitializedNativeSource::prepare_owned_body(
+            &mut host.native_source,
+            &host.base_registry,
+            &host.advertisement,
+            fragment,
+            &lowered,
+            (&wake, &plan, &play),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(host.native_source.is_none());
+        assert!(!owned.is_pending());
+        let owner = owned.release_owner();
+        assert!(owner.has_image_backing());
+        host.native_source = Some(owner);
+    }
+}
+
 struct Capture {
     control: crate::RunControl,
     current: Option<crate::body_execution::CommittedFaceContribution>,

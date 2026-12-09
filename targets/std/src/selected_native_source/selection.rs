@@ -151,16 +151,50 @@ impl InitializedNativeSource {
         else {
             return Ok(None);
         };
-        Ok(Some(NativeSourceOperation {
+        Ok(Some(NativeSourceOperation::new(
             node,
             operation,
-            provider: &mut self.provider,
-            output: vec![0; self.definition.output_bytes as usize].into_boxed_slice(),
-            next_request: 0,
-            pending: None,
-            cancelled: false,
-            cancellation_started: None,
-        }))
+            &mut self.provider,
+            self.definition.output_bytes as usize,
+        )))
+    }
+
+    /// Bind before moving the original worker and its backing out of the Host.
+    /// A refusal or unselected Source leaves the Host's slot intact.
+    #[allow(dead_code)] // Consumed by the owned resident kernel preparation.
+    pub(crate) fn prepare_owned_body(
+        slot: &mut Option<Self>,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        context: (&Wake, &BodyPlan, &BodyPlayIdentity),
+    ) -> Result<Option<NativeSourceOperation<Self>>, String> {
+        let Some(owner) = slot.as_ref() else {
+            return Ok(None);
+        };
+        let Some((node, operation)) = owner.bind_scope(
+            registry,
+            host,
+            fragment,
+            lowered,
+            PlayScope::Body {
+                wake: context.0,
+                plan: context.1,
+                play: context.2,
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        let output_bytes = owner.definition.output_bytes as usize;
+        let owner = slot.take().expect("bound native owner is retained");
+        Ok(Some(NativeSourceOperation::new(
+            node,
+            operation,
+            owner,
+            output_bytes,
+        )))
     }
 
     fn bind_scope(

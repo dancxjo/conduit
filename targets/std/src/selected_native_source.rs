@@ -12,7 +12,7 @@ use definition::validate_definition;
 mod worker;
 use conduit_core::*;
 use conduit_kernel::NodeId;
-use std::borrow::BorrowMut;
+use std::borrow::{Borrow, BorrowMut};
 #[cfg(target_os = "linux")]
 pub(crate) use worker::linux_thread::{OwnedLinuxThreadJoinFailure, Thread as OwnedLinuxThread};
 pub use worker::{
@@ -55,6 +55,18 @@ pub(crate) struct InitializedNativeSource {
 pub(crate) enum NativeProvider {
     Immediate(Box<dyn ImmediateNativeSource>),
     Worker(worker::NativeWorker),
+}
+
+impl Borrow<NativeProvider> for InitializedNativeSource {
+    fn borrow(&self) -> &NativeProvider {
+        &self.provider
+    }
+}
+
+impl BorrowMut<NativeProvider> for InitializedNativeSource {
+    fn borrow_mut(&mut self) -> &mut NativeProvider {
+        &mut self.provider
+    }
 }
 
 impl crate::StdHost {
@@ -130,7 +142,7 @@ pub(crate) type PreparedNativeSource<'a> = NativeSourceOperation<&'a mut NativeP
 pub(crate) struct NativeSourceOperation<P: BorrowMut<NativeProvider>> {
     pub(crate) node: NodeId,
     operation: BoundBaseOperation,
-    provider: P,
+    provider: Option<P>,
     output: Box<[u8]>,
     next_request: u32,
     pending: Option<NativePending>,
@@ -143,6 +155,19 @@ struct NativePending {
     lease: BaseOperationLease,
 }
 impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
+    fn new(node: NodeId, operation: BoundBaseOperation, provider: P, output_bytes: usize) -> Self {
+        Self {
+            node,
+            operation,
+            provider: Some(provider),
+            output: vec![0; output_bytes].into_boxed_slice(),
+            next_request: 0,
+            pending: None,
+            cancelled: false,
+            cancellation_started: None,
+        }
+    }
+
     pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
         self.operation
             .retained_backing_bytes()?
@@ -159,7 +184,12 @@ impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
         self.cancelled = true;
         self.cancellation_started
             .get_or_insert_with(std::time::Instant::now);
-        if let NativeProvider::Worker(worker) = self.provider.borrow_mut() {
+        if let NativeProvider::Worker(worker) = self
+            .provider
+            .as_mut()
+            .expect("native provider is retained")
+            .borrow_mut()
+        {
             worker.cancel();
         }
     }
@@ -185,7 +215,12 @@ impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
             .next_request
             .checked_add(1)
             .ok_or("native Source request sequence exhausted")?;
-        match self.provider.borrow_mut() {
+        match self
+            .provider
+            .as_mut()
+            .expect("native provider is retained")
+            .borrow_mut()
+        {
             NativeProvider::Immediate(provider) => {
                 let result = provider.read(input, &mut self.output);
                 let bytes = result.as_ref().copied().unwrap_or(0);
@@ -229,7 +264,12 @@ impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
-        let NativeProvider::Worker(worker) = self.provider.borrow_mut() else {
+        let NativeProvider::Worker(worker) = self
+            .provider
+            .as_mut()
+            .expect("native provider is retained")
+            .borrow_mut()
+        else {
             return Err("immediate Source cannot own pending IO".into());
         };
         if self
@@ -270,9 +310,8 @@ impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
         }
         Ok(Some((pending.request, &self.output[..bytes])))
     }
-}
-impl<P: BorrowMut<NativeProvider>> Drop for NativeSourceOperation<P> {
-    fn drop(&mut self) {
+
+    fn quiesce(&mut self) {
         if self.pending.is_none() {
             return;
         }
@@ -286,6 +325,20 @@ impl<P: BorrowMut<NativeProvider>> Drop for NativeSourceOperation<P> {
                 std::thread::park_timeout(std::time::Duration::from_millis(1));
             }
         }
+    }
+}
+
+impl NativeSourceOperation<InitializedNativeSource> {
+    #[allow(dead_code)] // Owned resident kernel preparation uses this custody seam.
+    pub(crate) fn release_owner(mut self) -> InitializedNativeSource {
+        self.quiesce();
+        self.provider.take().expect("native provider is retained")
+    }
+}
+
+impl<P: BorrowMut<NativeProvider>> Drop for NativeSourceOperation<P> {
+    fn drop(&mut self) {
+        self.quiesce();
     }
 }
 
