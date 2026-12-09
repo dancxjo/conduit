@@ -818,7 +818,6 @@ fn validate_profile(lowered: &LoweredPlanFragment) -> Result<(), String> {
         .sum::<usize>();
     if lowered.nodes.is_empty()
         || lowered.nodes.len() > MAX_NODES
-        || lowered.cords.is_empty()
         || lowered.cords.len() > MAX_CORDS
         || lowered.cord_value_slots as usize > MAX_QUEUE_SLOTS
         || lowered.routes.len() > ROUTE_SLOTS

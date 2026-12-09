@@ -71,10 +71,14 @@ fn fixture() -> (StdHost, Wake, BodyPlan) {
 }
 
 #[test]
-fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
+fn resident_and_member_kernels_advance_under_one_mixed_body_play() {
     use crate::installed_std::body_kernel::funded::TickPreparationLayout;
+    use crate::MemberKernelTurn;
+    use conduit_body::{BodyBiographyEvidence, BodyMembership};
+    use conduit_kernel::scheduler::SchedulerStatus;
+    use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
     let (mut host, _, single) = fixture();
-    let remote = timer_host(crate::StdHostConfig {
+    let mut remote = timer_host(crate::StdHostConfig {
         host_id: "fixture/remote".into(),
         boot_id: "boot/remote".into(),
         offer_generation: OfferGeneration(1),
@@ -86,7 +90,7 @@ fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
     let workset =
         conduit_body::BodyWorkset::from_plots(parts.iter().map(|part| part.plot.clone())).unwrap();
     let body = Body::born_with_plots(workset, 1, "sign/mixed-born".into()).unwrap();
-    let wake = body.wake(1, "sign/mixed-wake".into()).unwrap().1;
+    let (awake, wake) = body.wake(1, "sign/mixed-wake".into()).unwrap();
     let plan = BodyPlan::seal(&wake, parts).unwrap();
     let play = BodyPlayIdentity::bind(&plan, 8);
     let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
@@ -120,10 +124,8 @@ fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
         .kernel_resources
         .fund_tick_preparation(layout.peak_bytes)
         .unwrap();
-    let [part] = scope.single_fragment_residents().collect::<Vec<_>>()[..] else {
-        panic!("fixture requires one selected resident");
-    };
-    let kernel = BodyKernel::prepare_funded(
+    let part = scope.single_fragment_residents().next().unwrap();
+    let mut kernel = BodyKernel::prepare_funded(
         &[part],
         &play.active_play_id,
         false,
@@ -137,8 +139,6 @@ fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
     )
     .unwrap();
     kernel.require_supported_execution().unwrap();
-    drop(kernel);
-    drop(memory);
     assert!(host
         .prepare_delegated_body(
             DelegatedBodyRequest {
@@ -150,7 +150,122 @@ fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
             &mut crate::ThreadTimer,
         )
         .is_err());
+    let mut timer = crate::ThreadTimer;
+    let mut reservations = super::super::prepared::reserve_prepared_kernel(
+        &mut kernel,
+        &mut timer,
+        &host.advertisement,
+        &mut host.kernel_resources,
+        &[(&part.plan, false)],
+        0,
+        layout.clock_identity_bytes,
+        &memory,
+        FIXED_KERNEL_STORAGE_PROFILE,
+    )
+    .unwrap();
+    let mut member = remote
+        .prepare_member_fragments(&wake, &plan, &play, None, &mut timer)
+        .unwrap();
+    assert_eq!(member.receipt().global_play, play);
+    assert_eq!(member.receipt().fragments.len(), 1);
+    let sign = |n| {
+        bind_sign(
+            &host.advertisement.host_id,
+            &host.advertisement.boot_id,
+            Some(&play.active_play_id),
+            n,
+        )
+        .sign_id
+    };
+    let started = wake
+        .body_plan_ready_borrowed(&plan, sign(0))
+        .unwrap()
+        .body_play_started_borrowed(&plan, &play, sign(1))
+        .unwrap();
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut biography =
+        BodyBiographyEvidence::born(body, membership, "mixed-fixture".into()).unwrap();
+    let next = biography.records.last().unwrap().sequence + 1;
+    biography.append_wake(awake, started, next).unwrap();
+    let startup = CommittedBodyStartup::from_retained(&biography, &plan, &play).unwrap();
+    kernel.bind_startup(Some(&startup)).unwrap();
+    let mut active = remote
+        .commit_member_fragment_preparation(&mut member, &plan, &startup)
+        .unwrap();
+    let remote_play = active[0].identity().clone();
+    let mut state = kernel.execution_state(None, None);
+    let mut output = Vec::new();
+    let local_turn = |kernel: &mut BodyKernel<'_>,
+                      state: &mut BodyExecutionState<'_>,
+                      output: &mut Vec<u8>,
+                      timer: &mut crate::ThreadTimer| {
+        kernel.drive(
+            state,
+            output,
+            timer,
+            &mut None,
+            &mut None,
+            &control,
+            &host.advertisement.host_id,
+            &host.advertisement.boot_id,
+            None,
+            None,
+            &mut None,
+            &mut None,
+            false,
+            false,
+            &|| false,
+        )
+    };
+    assert!(local_turn(&mut kernel, &mut state, &mut output, &mut timer)
+        .unwrap()
+        .is_none());
+    assert!(matches!(
+        active
+            .advance_member_kernel(&mut remote, &remote_play, &mut timer, &control)
+            .unwrap(),
+        MemberKernelTurn::Scheduler(SchedulerStatus::Progress { .. }) | MemberKernelTurn::HostWork,
+    ));
+    control
+        .request_stop(crate::RunControlRequestId::new("fixture/mixed-stop").unwrap())
+        .unwrap();
+    assert!(matches!(
+        active
+            .advance_member_kernel(&mut remote, &remote_play, &mut timer, &control)
+            .unwrap(),
+        MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled),
+    ));
+    let terminal = (0..32)
+        .find_map(|_| local_turn(&mut kernel, &mut state, &mut output, &mut timer).unwrap())
+        .expect("resident kernel did not acknowledge Stop");
+    let result = kernel.finish(
+        state,
+        Ok(terminal),
+        &mut timer,
+        &host.advertisement.host_id,
+        &host.advertisement.boot_id,
+        None,
+        None,
+        None,
+    );
+    assert!(matches!(
+        result.terminal,
+        TerminalDisposition::Cancelled { .. }
+    ));
+    assert!(result.failure.is_none());
+    assert!(result.cleanup_failure.is_none());
+    assert_eq!(result.partitions.len(), 1);
+    assert_eq!(result.partitions[0].plan_id, part.plan.plan_id);
+    remote
+        .release_committed_member_fragments(&mut active)
+        .unwrap();
+    while let Some(reservation) = reservations.last() {
+        host.kernel_resources.release_borrowed(reservation).unwrap();
+        reservations.pop();
+    }
+    drop(memory);
     assert!(host.kernel_resources.is_idle());
+    assert!(remote.kernel_resources.is_idle());
 }
 #[test]
 fn complete_preparation_does_not_start_and_cancellation_drains_before_release() {
