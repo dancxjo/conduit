@@ -795,9 +795,10 @@ fn webrtc_datachannel_base_round_trips_through_session_wire() {
 }
 
 #[test]
-fn exact_workspace_covers_hello_and_full_payload_with_identity_envelope() {
+fn exact_workspace_covers_data_and_lifecycle_frames() {
     for payload_bytes in [256u32, 1024, 65_536] {
         let mut binding = binding();
+        binding.abnormal_kind = Some(KindId::from("test/terminal"));
         binding.limits.maximum_payload_bytes = payload_bytes;
         binding.limits.maximum_buffered_bytes = payload_bytes;
         binding.attachment.limits.maximum_payload_bytes = payload_bytes;
@@ -813,6 +814,21 @@ fn exact_workspace_covers_hello_and_full_payload_with_identity_envelope() {
                 sequence: 0,
                 payload: &payload,
             }),
+            binding.frame(SessionMessage::Ready),
+            binding.frame(SessionMessage::Pressure { sequence: 0 }),
+            binding.frame(SessionMessage::Accepted { sequence: 0 }),
+            binding.frame(SessionMessage::Delivered { sequence: 0 }),
+            binding.frame(SessionMessage::InputClosed { final_sequence: 1 }),
+            binding.frame(SessionMessage::InputAbnormal {
+                final_sequence: 1,
+                terminal: &payload,
+            }),
+            binding.frame(SessionMessage::Cancelled { code: 1 }),
+            binding.frame(SessionMessage::Failed { code: 1 }),
+            binding.frame(SessionMessage::Terminal {
+                disposition: SessionTerminalDisposition::Completed,
+                final_sequence: 1,
+            }),
         ];
         let used = frames.map(|frame| {
             let used = encode_session_frame_into(frame, &mut output, payload_bytes, limit).unwrap();
@@ -822,9 +838,13 @@ fn exact_workspace_covers_hello_and_full_payload_with_identity_envelope() {
             );
             used
         });
-        assert_eq!(used.into_iter().max(), Some(required));
+        let (largest, largest_bytes) = frames
+            .into_iter()
+            .zip(used)
+            .max_by_key(|(_, bytes)| *bytes)
+            .unwrap();
+        assert_eq!(largest_bytes, required);
         assert!(required > payload.len());
-        let largest = frames[usize::from(used[1] >= used[0])];
         assert!(encode_session_frame_into(
             largest,
             &mut output[..required - 1],
