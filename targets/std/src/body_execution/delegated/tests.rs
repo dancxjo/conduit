@@ -9,7 +9,7 @@ use conduit_plot::{
     check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
     StartupCatalog,
 };
-fn fixture() -> (StdHost, Wake, BodyPlan) {
+fn timer_host(config: crate::StdHostConfig) -> StdHost {
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let source = include_str!("../../../profiles/raspberry-pi-3-tick-workset.host.conduit");
@@ -30,49 +30,127 @@ fn fixture() -> (StdHost, Wake, BodyPlan) {
     )
     .unwrap()
     .0;
-    let host = StdHost::from_selected_timer_image(
-        crate::StdHostConfig {
-            host_id: "fixture/member".into(),
-            boot_id: "boot/member".into(),
-            offer_generation: OfferGeneration(1),
-        },
-        &image,
-        &catalog,
-    )
-    .unwrap();
+    StdHost::from_selected_timer_image(config, &image, &catalog).unwrap()
+}
+
+fn tick_partition(host: &StdHost, label: &str) -> BodyPlotPlan {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_time::install_tick_catalog(&mut startup, &mut profile).unwrap();
-    let checked = check_syntax_document(
-        &parse_syntax_document(
-            "plot clock-demo {\nclock: time/tick(count = 1, period-ms = 0)\n}\n",
-        ),
-        &startup,
-    )
-    .unwrap();
-    let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
+    let source = format!("plot {label} {{\nclock: time/tick(count = 1, period-ms = 0)\n}}\n");
+    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
+    let expanded = expand_canonical_plot(&checked, label, &profile).unwrap();
     let plan = host.plan_expanded_local(&expanded).unwrap();
     let resident = ResidentPlot::new(
         plan.source_document_id.clone(),
         plan.checked_plot_id.clone(),
     );
+    BodyPlotPlan {
+        plot: resident,
+        plan,
+    }
+}
+
+fn fixture() -> (StdHost, Wake, BodyPlan) {
+    let host = timer_host(crate::StdHostConfig {
+        host_id: "fixture/member".into(),
+        boot_id: "boot/member".into(),
+        offer_generation: OfferGeneration(1),
+    });
+    let part = tick_partition(&host, "clock-demo");
     let body = Body::born(
-        resident.source_document_id.clone(),
-        resident.checked_plot_id.clone(),
+        part.plot.source_document_id.clone(),
+        part.plot.checked_plot_id.clone(),
         1,
         "sign/delegated-born".into(),
     )
     .unwrap();
     let wake = body.wake(1, "sign/delegated-wake".into()).unwrap().1;
-    let plan = BodyPlan::seal(
+    let plan = BodyPlan::seal(&wake, vec![part]).unwrap();
+    (host, wake, plan)
+}
+
+#[test]
+fn resident_layout_uses_only_local_partitions_in_the_original_mixed_plan() {
+    use crate::installed_std::body_kernel::funded::TickPreparationLayout;
+    let (mut host, _, single) = fixture();
+    let remote = timer_host(crate::StdHostConfig {
+        host_id: "fixture/remote".into(),
+        boot_id: "boot/remote".into(),
+        offer_generation: OfferGeneration(1),
+    });
+    let parts = vec![
+        single.plots[0].clone(),
+        tick_partition(&remote, "remote-clock"),
+    ];
+    let workset =
+        conduit_body::BodyWorkset::from_plots(parts.iter().map(|part| part.plot.clone())).unwrap();
+    let body = Body::born_with_plots(workset, 1, "sign/mixed-born".into()).unwrap();
+    let wake = body.wake(1, "sign/mixed-wake".into()).unwrap().1;
+    let plan = BodyPlan::seal(&wake, parts).unwrap();
+    let play = BodyPlayIdentity::bind(&plan, 8);
+    let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
         &wake,
-        vec![BodyPlotPlan {
-            plot: resident,
-            plan,
-        }],
+        &plan,
+        &play,
+        &host.advertisement,
     )
     .unwrap();
-    (host, wake, plan)
+    assert_eq!(scope.body_fragment_count(), 2);
+    assert_eq!(scope.single_fragment_residents().count(), 1);
+    let control = RunControl::default();
+    let request = BodyRunRequest {
+        wake: &wake,
+        plan: &plan,
+        control: &control,
+        keyboard: None,
+    };
+    let layout = TickPreparationLayout::prepare_resident_scope(
+        &request,
+        scope,
+        &host.advertisement,
+        &host.kernel_resources,
+        &crate::ThreadTimer,
+        None,
+        [None, None],
+        None,
+    )
+    .unwrap();
+    let memory = host
+        .kernel_resources
+        .fund_tick_preparation(layout.peak_bytes)
+        .unwrap();
+    let [part] = scope.single_fragment_residents().collect::<Vec<_>>()[..] else {
+        panic!("fixture requires one selected resident");
+    };
+    let kernel = BodyKernel::prepare_funded(
+        &[part],
+        &play.active_play_id,
+        false,
+        &layout,
+        &host.advertisement,
+        None,
+        None,
+        None,
+        &[],
+        None,
+    )
+    .unwrap();
+    kernel.require_supported_execution().unwrap();
+    drop(kernel);
+    drop(memory);
+    assert!(host
+        .prepare_delegated_body(
+            DelegatedBodyRequest {
+                wake: &wake,
+                plan: &plan,
+                global_play: &play,
+                control: &control
+            },
+            &mut crate::ThreadTimer,
+        )
+        .is_err());
+    assert!(host.kernel_resources.is_idle());
 }
 #[test]
 fn complete_preparation_does_not_start_and_cancellation_drains_before_release() {

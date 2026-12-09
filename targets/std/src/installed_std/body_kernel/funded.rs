@@ -56,18 +56,15 @@ impl TickPreparationLayout {
         if plots.clone().count() != request.plan.plots.len() {
             return Err("delegated kernel requires one local fragment per resident Plot".into());
         }
-        let mut layout = Self::prepare_local_plots(
+        let mut layout = Self::prepare_resident_scope(
             request,
-            plots,
+            scope,
             host,
             ledger,
             timer,
-            false,
             selected_playback,
             [None, None],
             None,
-            None,
-            &[],
         )?;
         let extra = crate::body_execution::delegated_preparation_backing_bytes(
             request.plan,
@@ -77,6 +74,42 @@ impl TickPreparationLayout {
         add(&mut layout.peak_bytes, extra)?;
         Ok(layout)
     }
+    /// Budget the original resident partitions while retaining the sealed
+    /// Body context for Source, Face, and lifecycle backing.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_resident_scope<T: TimerAdapter>(
+        request: &BodyRunRequest<'_>,
+        scope: conduit_body::PreparedBodyFragment<'_>,
+        host: &HostAdvertisement,
+        ledger: &KernelResourceLedger,
+        timer: &T,
+        selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
+        interaction: Option<&BodyLiveForeQueue>,
+    ) -> Result<Self, String> {
+        let anchor = scope.fragment();
+        if !core::ptr::eq(scope.plan(), request.plan)
+            || anchor.host_id != host.host_id
+            || anchor.boot_id != host.boot_id
+            || anchor.offer_generation != host.offer_generation
+        {
+            return Err("resident layout requires the original current Body scope".into());
+        }
+        Self::prepare_local_plots(
+            request,
+            scope.single_fragment_residents(),
+            host,
+            ledger,
+            timer,
+            false,
+            selected_playback,
+            native,
+            interaction,
+            None,
+            &[],
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn prepare<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
