@@ -84,6 +84,7 @@ impl Owner {
             &proposal.plan,
             &prospective,
             maximum_millis,
+            25,
         )?;
         let receipt = match carrier.prepare(
             &proposal.wake,

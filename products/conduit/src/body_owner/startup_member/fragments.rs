@@ -218,6 +218,7 @@ impl Owner {
                 &proposal.plan,
                 &play,
                 maximum_millis,
+                conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS,
             )
         });
         if let Err(error) = authenticate {

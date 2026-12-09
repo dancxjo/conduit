@@ -67,6 +67,9 @@ pub use image::ImageBodyRunReport;
 use startup::StartupAcknowledgmentValue;
 pub use startup::{BodyStartedAcknowledgment, CommittedBodyStartup, StartupChimeCallReceipt};
 mod owner_identity;
+/// Minimum separation and signed frame-rate basis for hosted cohort turns.
+pub const STARTUP_COHORT_ROUND_MILLIS: u64 = 5;
+
 pub use owner_identity::{
     StartupOwnerChallenge, StartupOwnerIdentity, MAXIMUM_STARTUP_EXECUTION_MILLIS,
 };

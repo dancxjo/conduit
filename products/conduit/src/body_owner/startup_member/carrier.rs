@@ -134,6 +134,7 @@ impl Carrier {
         plan: &BodyPlan,
         play: &BodyPlayIdentity,
         maximum_millis: u64,
+        round_millis: u64,
     ) -> Result<(), String> {
         let now = crate::durable_host::current_time_millis()?;
         let session = Session {
@@ -161,7 +162,7 @@ impl Carrier {
                 expires_at_millis: now
                     .checked_add(30_000)
                     .ok_or("startup auth expiry overflow")?,
-                maximum_frames: u32::try_from(maximum_millis.div_ceil(25) + 16)
+                maximum_frames: u32::try_from(maximum_millis.div_ceil(round_millis) + 16)
                     .map_err(|_| "startup frame budget overflow")?,
             },
         };
@@ -182,7 +183,7 @@ impl Carrier {
             || challenge.transport_binding_sha256 != self.transport_binding
             || challenge.execution_duration_millis != maximum_millis
             || challenge.federation.maximum_frames
-                != u32::try_from(maximum_millis.div_ceil(25) + 16)
+                != u32::try_from(maximum_millis.div_ceil(round_millis) + 16)
                     .map_err(|_| "startup frame budget overflow")?
         {
             return Err("startup challenge changed the actual selected carrier".into());

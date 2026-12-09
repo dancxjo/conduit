@@ -2,7 +2,8 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-pub(super) const MEMBER_ROUND_INTERVAL: Duration = Duration::from_millis(25);
+pub(super) const MEMBER_ROUND_INTERVAL: Duration =
+    Duration::from_millis(conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS);
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -215,7 +216,7 @@ mod tests {
     fn proposed_member_run_has_one_absolute_deadline_and_never_replenishes_it() {
         let mut run = FragmentRun::new(100).unwrap();
         let start = run.next_round;
-        let later = start + Duration::from_millis(5);
+        let later = start + MEMBER_ROUND_INTERVAL / 2;
         run.next_round = start + MEMBER_ROUND_INTERVAL;
         assert_eq!(run.ready_at(later).unwrap(), Some(run.next_round));
         assert_eq!(run.ready_at(run.next_round).unwrap(), None);

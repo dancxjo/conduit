@@ -59,7 +59,15 @@ fn serve_inner(
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                let pause = if foreground.is_some()
+                let pause = if matches!(
+                    &runtime.host,
+                    super::body::HostSource::Body {
+                        running: Some(super::body_run::OwnedRunWorker::Cohort(_)),
+                        ..
+                    }
+                ) {
+                    conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS
+                } else if foreground.is_some()
                     || runtime.host.body_is_running()
                     || runtime.speech_worker.is_some()
                     || runtime.owner_spoken_worker.is_some()

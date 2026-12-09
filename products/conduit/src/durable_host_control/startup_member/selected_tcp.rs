@@ -370,6 +370,9 @@ impl Selection {
         if source.ip() != self.source_ip || sink != self.sink {
             return Err("selected member TCP socket addresses differ from local selection".into());
         }
+        stream
+            .set_nodelay(true)
+            .map_err(|e| format!("configure selected member TCP frame latency: {e}"))?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         let remaining_millis = u32::try_from(remaining.as_millis())
             .map_err(|_| "member TCP handshake deadline invalid")?;
