@@ -1,5 +1,5 @@
 //! Bind only the actual installed source gates after durable owner acknowledgment.
-use super::BodyKernel;
+use super::{BodyKernel, Borrow};
 impl BodyKernel<'_> {
     pub(crate) fn requires_startup(&self) -> bool {
         !self.startup_gates.is_empty()
@@ -24,14 +24,14 @@ impl BodyKernel<'_> {
 impl BodyKernel<'_> {
     pub(crate) fn prepare_startup_outputs(
         &mut self,
-        parts: &[conduit_body::BodyPlotPlan],
+        parts: &[impl Borrow<conduit_body::BodyPlotPlan>],
         selected: Option<&crate::hosted_audio::HostedPlaybackSelection>,
     ) -> Result<(), String> {
         use super::InstalledBack;
         use crate::body_execution::StartupChimeCallReceipt;
         let count = parts
             .iter()
-            .flat_map(|part| &part.plan.fragments)
+            .flat_map(|part| &part.borrow().plan.fragments)
             .flat_map(|fragment| &fragment.placements)
             .filter(|gear| {
                 gear.implementation_id.as_str() == conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
@@ -47,7 +47,7 @@ impl BodyKernel<'_> {
             .try_reserve_exact(count)
             .map_err(|_| "startup receipt slots unavailable")?;
         for part in parts {
-            for fragment in &part.plan.fragments {
+            for fragment in &part.borrow().plan.fragments {
                 let map = self
                     .partitions
                     .iter()

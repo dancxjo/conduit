@@ -88,8 +88,17 @@ impl StdHost {
             kernel_signs: 0,
             startup_chimes: Vec::new(),
         };
+        let mut residents = member_scope.single_fragment_residents();
+        let first = residents
+            .next()
+            .ok_or("delegated kernel needs a resident Plot")?;
+        let mut partitions = [first; conduit_body::MAX_BODY_PLOTS];
+        for (slot, part) in partitions[1..].iter_mut().zip(residents) {
+            *slot = part;
+        }
+        let partitions = &partitions[..request.plan.plots.len()];
         let mut kernel = BodyKernel::prepare_funded(
-            &request.plan.plots,
+            partitions,
             &receipt.member_play.active_play_id,
             false,
             &layout,
@@ -101,9 +110,8 @@ impl StdHost {
             None,
         )?;
         kernel.require_supported_execution()?;
-        let first = &request.plan.plots[0].plan;
-        let mut plans = [(first, false); conduit_body::MAX_BODY_PLOTS];
-        for (entry, part) in plans.iter_mut().zip(&request.plan.plots) {
+        let mut plans = [(&first.plan, false); conduit_body::MAX_BODY_PLOTS];
+        for (entry, part) in plans.iter_mut().zip(partitions) {
             *entry = (&part.plan, false);
         }
         let extra =
@@ -113,7 +121,7 @@ impl StdHost {
             timer,
             &self.advertisement,
             &mut self.kernel_resources,
-            &plans[..request.plan.plots.len()],
+            &plans[..partitions.len()],
             extra,
             layout.clock_identity_bytes,
             &memory,

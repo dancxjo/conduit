@@ -22,7 +22,7 @@ use conduit_plan_lowering::{
     fragment_set::{lower_local_fragment_set_from_plans, FragmentSetBounds},
     lowering::{KernelIdentityMap, LoweredHostCall, FIXED_KERNEL_STORAGE_PROFILE},
 };
-use std::io::Write;
+use std::{borrow::Borrow, io::Write};
 
 mod creche_route;
 use creche_route::CrecheRoute;
@@ -440,26 +440,28 @@ impl<'a> BodyKernel<'a> {
 }
 
 fn bind_body_activations(
-    partitions: &[BodyPlotPlan],
+    partitions: &[impl Borrow<BodyPlotPlan>],
     fragments: &[&PlanFragment],
 ) -> Result<Vec<LoweredFragmentActivations>, String> {
     if partitions.len() != fragments.len() {
         return Err("Body activation binding partition count differs".into());
     }
     let mut admitted = Vec::with_capacity(partitions.len());
-    for activation in partitions
-        .iter()
-        .zip(fragments)
-        .map(|(partition, fragment)| {
-            if partition.plan.fragments.len() != 1
-                || partition.plan.fragments[0].fragment_id != fragment.fragment_id
-                || partition.plan.fragments[0].plan_id != fragment.plan_id
-            {
-                return Err("Body activation binding fragment differs from exact Plan".into());
-            }
-            lower_fragment_activations(&partition.plan, &fragment.fragment_id)
-                .map_err(|error| format!("Body activation binding: {error:?}"))
-        })
+    for activation in
+        partitions
+            .iter()
+            .map(Borrow::borrow)
+            .zip(fragments)
+            .map(|(partition, fragment)| {
+                if partition.plan.fragments.len() != 1
+                    || partition.plan.fragments[0].fragment_id != fragment.fragment_id
+                    || partition.plan.fragments[0].plan_id != fragment.plan_id
+                {
+                    return Err("Body activation binding fragment differs from exact Plan".into());
+                }
+                lower_fragment_activations(&partition.plan, &fragment.fragment_id)
+                    .map_err(|error| format!("Body activation binding: {error:?}"))
+            })
     {
         admitted.push(activation?);
     }

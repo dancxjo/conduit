@@ -3,7 +3,7 @@ use super::*;
 impl<'a> BodyKernel<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_with_live(
-        partitions: &[BodyPlotPlan],
+        partitions: &[impl Borrow<BodyPlotPlan>],
         has_keyboard: bool,
         parent_play: &conduit_core::ActivePlayId,
         fore_inputs: &'a [ExternalForeInput],
@@ -19,7 +19,7 @@ impl<'a> BodyKernel<'a> {
         residence: Option<crate::body_execution::residence::ResidenceContext<'a, '_>>,
     ) -> Result<Self, String> {
         let mut fragments = Vec::with_capacity(partitions.len());
-        for fragment in partitions.iter().map(|partition| {
+        for fragment in partitions.iter().map(Borrow::borrow).map(|partition| {
             partition
                 .plan
                 .fragments
@@ -43,7 +43,7 @@ impl<'a> BodyKernel<'a> {
         let mut each = each_route::prepare(partitions, parent_play, fore_inputs.len())?;
         if scans.len() == 1 {
             let conduit_core::PlannedActivationEntry::Scan(planned) =
-                &partitions[scans[0].partition].plan.activations[0]
+                &partitions[scans[0].partition].borrow().plan.activations[0]
             else {
                 return Err("installed scan activation changed during preparation".into());
             };
@@ -66,7 +66,7 @@ impl<'a> BodyKernel<'a> {
             && parsec_sources.is_some();
         let plans = partitions
             .iter()
-            .map(|partition| &partition.plan)
+            .map(|partition| &partition.borrow().plan)
             .collect::<Vec<_>>();
         let profile = if residence.is_some() {
             super::super::preparation::state_storage_profile().with_body_state_residence()
@@ -122,7 +122,10 @@ impl<'a> BodyKernel<'a> {
                     .iter()
                     .flatten()
                     .any(|source| source.matches_call(operation.node, operation.call))
-                && !(funding.is_some() && crate::installed_std::face_contribution_route::is_face_contribution_call(operation))
+                && !(funding.is_some()
+                    && crate::installed_std::face_contribution_route::is_face_contribution_call(
+                        operation,
+                    ))
                 && !(funding.is_some()
                     && live.is_some()
                     && operation.contract_id.as_str()
