@@ -1,5 +1,6 @@
 //! At most one unanswered Drive per carrier during an owner-participating round.
-use super::FragmentRunProgress;
+use super::{FragmentMemberCohort, FragmentRunProgress};
+use conduit_std_host::{RunControl, StdHost};
 
 #[derive(Clone, Copy)]
 pub(super) enum DriveRound {
@@ -66,6 +67,57 @@ pub(super) fn fold_round(
     (progress, all_answered)
 }
 
+impl FragmentMemberCohort {
+    /// Advance the exact prepared fragments. An owner resident turn shares the
+    /// same round and outcome, including when the owner has no fragment ticket.
+    pub(super) fn drive_exact_round(
+        &mut self,
+        host: Option<&mut StdHost>,
+        control: &RunControl,
+        resident: Option<impl FnOnce(&mut StdHost) -> Result<FragmentRunProgress, String>>,
+    ) -> Result<FragmentRunProgress, String> {
+        if self.local.is_none() && resident.is_none() {
+            let mut progress = empty_progress();
+            for member in &mut self.prepared {
+                merge(
+                    &mut progress,
+                    member.carrier.drive_fragments(&member.receipt)?,
+                );
+            }
+            return Ok(progress);
+        }
+
+        let host = host.ok_or("owner fragment round requires the original Host")?;
+        for member in &mut self.prepared {
+            member
+                .drive
+                .send(|| member.carrier.send_fragment_drive(&member.receipt))?;
+        }
+        let mut local_progress = empty_progress();
+        if let Some(local) = &mut self.local {
+            merge(&mut local_progress, local.drive(host, control)?);
+        }
+        if let Some(resident) = resident {
+            merge(&mut local_progress, resident(host)?);
+        }
+        for member in &mut self.prepared {
+            member
+                .drive
+                .poll(|| member.carrier.poll_fragment_drive(&member.receipt))?;
+        }
+        let (progress, answered) = fold_round(
+            local_progress,
+            self.prepared.iter().map(|member| member.drive),
+        );
+        if answered {
+            for member in &mut self.prepared {
+                member.drive = DriveRound::Ready;
+            }
+        }
+        Ok(progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +172,21 @@ mod tests {
             ),
             (2, 1, 4, 4)
         );
+    }
+
+    #[test]
+    fn a_pending_resident_keeps_the_combined_round_nonterminal() {
+        let resident = FragmentRunProgress {
+            kernels_drained: false,
+            ..empty_progress()
+        };
+        let mut owner = empty_progress();
+        merge(&mut owner, resident);
+        let (combined, answered) =
+            fold_round(owner, [DriveRound::Answered(empty_progress())].into_iter());
+        assert!(answered);
+        assert!(!combined.kernels_drained);
+        assert!(combined.cords_terminal);
     }
 
     #[test]

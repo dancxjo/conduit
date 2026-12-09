@@ -270,41 +270,12 @@ impl Owner {
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
-        let result = match &mut cohort.local {
-            Some(local) => {
-                for member in &mut cohort.prepared {
-                    member
-                        .drive
-                        .send(|| member.carrier.send_fragment_drive(&member.receipt))?;
-                }
-                let local_progress = local.drive(&mut self.host, control)?;
-                for member in &mut cohort.prepared {
-                    member
-                        .drive
-                        .poll(|| member.carrier.poll_fragment_drive(&member.receipt))?;
-                }
-                let (progress, answered) = cohort_drive::fold_round(
-                    local_progress,
-                    cohort.prepared.iter().map(|member| member.drive),
-                );
-                if answered {
-                    for member in &mut cohort.prepared {
-                        member.drive = DriveRound::Ready;
-                    }
-                }
-                progress
-            }
-            None => {
-                let mut progress = cohort_drive::empty_progress();
-                for member in &mut cohort.prepared {
-                    cohort_drive::merge(
-                        &mut progress,
-                        member.carrier.drive_fragments(&member.receipt)?,
-                    );
-                }
-                progress
-            }
-        };
+        let host = cohort.local.is_some().then(|| self.host.current_mut());
+        let result = cohort.drive_exact_round(
+            host,
+            control,
+            None::<fn(&mut conduit_std_host::StdHost) -> Result<FragmentRunProgress, String>>,
+        )?;
         cohort.last_observed_progress = Some(result);
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
