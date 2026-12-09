@@ -240,7 +240,7 @@ mod tests {
             "operator-fixture",
             1,
             SOURCE,
-            crate::source_check_worker::standard_context().unwrap(),
+            conduit::source_check_worker::standard_context().unwrap(),
         )
         .unwrap();
         let report = compiler
