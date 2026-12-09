@@ -1,12 +1,21 @@
 //! One trusted Root effect after an owner action's policy/return is authorized.
 //! Incoming proposal Info, copied IDs or matching Source do not grant this call.
 use super::{debug, state, Owner};
-use conduit_body::{BodyBiographyEvidence, BodyState, BodyWorkset, ResidentPlot};
+use conduit_body::{
+    BodyBiographyEvidence, BodyLifecycleSession, BodyState, BodyWorkset, ResidentPlot,
+};
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
 #[path = "ambient_workset_migration.rs"]
 pub(super) mod ambient_workset_migration;
+
+struct PreparedWorksetRevision {
+    session: BodyLifecycleSession,
+    retained: state::WorksetSources,
+    foreground: Option<ResidentPlot>,
+    name: Option<String>,
+}
 
 impl Owner {
     pub(super) fn require_workset_recovered(&self) -> Result<(), String> {
@@ -80,6 +89,19 @@ impl Owner {
             &conduit_plot::ExpandedAuthoringPlot,
         )],
     ) -> Result<(), String> {
+        let prepared = self.prepare_ready_workset_revision(root, expected, sources)?;
+        self.publish_workset_revision(root, expected, prepared)
+    }
+
+    fn prepare_ready_workset_revision(
+        &mut self,
+        root: &Path,
+        expected: &BodyBiographyEvidence,
+        sources: &[(
+            &crate::plot_source::CanonicalSource,
+            &conduit_plot::ExpandedAuthoringPlot,
+        )],
+    ) -> Result<PreparedWorksetRevision, String> {
         let current = self.session.evidence();
         if current.body_id != expected.body_id
             || current.body.workload_revision != expected.body.workload_revision
@@ -165,11 +187,25 @@ impl Owner {
                 .map(|(source, plot)| (source.source.clone(), plot.expanded.name.clone()))
                 .collect(),
         )?;
+        Ok(PreparedWorksetRevision {
+            session: staged,
+            retained,
+            foreground,
+            name,
+        })
+    }
+
+    fn publish_workset_revision(
+        &mut self,
+        root: &Path,
+        expected: &BodyBiographyEvidence,
+        mut prepared: PreparedWorksetRevision,
+    ) -> Result<(), String> {
         if let Err(error) = state::retain_workset_revision(
             root,
-            &mut staged,
+            &mut prepared.session,
             expected,
-            &retained,
+            &prepared.retained,
             self.last_execution.as_ref(),
             self.admissions.as_ref(),
         ) {
@@ -185,9 +221,9 @@ impl Owner {
                     .unwrap_or(true);
             return Err(error);
         }
-        self.session = staged;
-        self.resident = foreground;
-        self.resident_name = name;
+        self.session = prepared.session;
+        self.resident = prepared.foreground;
+        self.resident_name = prepared.name;
         self.clock_interval_ms = None;
         Ok(())
     }
