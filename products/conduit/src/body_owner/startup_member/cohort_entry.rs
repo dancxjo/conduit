@@ -180,6 +180,41 @@ impl Owner {
         super::super::state::require_execution_capacity_for(root, 2)?;
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
+        let partitions = self.prepare_cohort_workset(
+            &self.session.evidence().body.workset,
+            &sources,
+            &selection,
+        )?;
+        let owner = self.host.advertisement();
+        match selection.body_time.clone() {
+            Some(requirement) => self.session.propose_with_body_time(
+                partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self
+                .session
+                .propose(partitions, &owner.host_id, &owner.boot_id),
+        }
+        .map_err(debug)?;
+        self.persist(root)?;
+        let members: Vec<_> = selection.members.iter().collect();
+        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        Ok(CohortWorker {
+            cohort,
+            control: RunControl::default(),
+            stopped: false,
+        })
+    }
+
+    pub(in crate::durable_host) fn prepare_cohort_workset(
+        &self,
+        workset: &conduit_body::BodyWorkset,
+        sources: &[super::super::super::retained_source::RetainedPlotSource],
+        selection: &CohortSelection,
+    ) -> Result<Vec<conduit_body::BodyPlotPlan>, String> {
+        selection.validate()?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
@@ -232,19 +267,12 @@ impl Owner {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.plan_fragment_member_workset(
+        self.prepare_fragment_member_partitions(
+            workset,
             &members,
             &choices,
-            selection.body_time,
             crate::durable_host::current_time_millis()?,
-        )?;
-        self.persist(root)?;
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
-        Ok(CohortWorker {
-            cohort,
-            control: RunControl::default(),
-            stopped: false,
-        })
+        )
     }
 }
 

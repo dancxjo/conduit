@@ -40,7 +40,7 @@ impl Owner {
         before: BodyBiographyEvidence,
         approval: LocalWorksetApproval,
     ) -> Result<WorksetAdoptionReceipt, String> {
-        let (proposal, selected_source) = approval.into_parts();
+        let (proposal, selected_source, cohort) = approval.into_parts();
         if before.body_id != proposal.expected_body_id
             || before.body.workload_revision != proposal.expected_workload_revision
             || before.body.state != BodyState::Lulled
@@ -104,7 +104,17 @@ impl Owner {
             .iter()
             .map(|entry| (&entry.source, &entry.plot))
             .collect::<Vec<_>>();
-        self.commit_ready_workset_revision(root, &before, &sources)?;
+        if let Some(cohort) = cohort {
+            let prepared =
+                self.prepare_ready_workset_revision(root, &before, &sources, |owner, workset| {
+                    owner
+                        .prepare_cohort_workset(workset, &selected, &cohort)
+                        .map(drop)
+                })?;
+            self.publish_workset_revision(root, &before, prepared)?;
+        } else {
+            self.commit_ready_workset_revision(root, &before, &sources)?;
+        }
         Ok(WorksetAdoptionReceipt {
             disposition: "adopted-lulled",
             body_id: before.body_id,

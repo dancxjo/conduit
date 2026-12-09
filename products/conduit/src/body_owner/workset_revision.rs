@@ -92,7 +92,12 @@ impl Owner {
             &conduit_plot::ExpandedAuthoringPlot,
         )],
     ) -> Result<(), String> {
-        let prepared = self.prepare_ready_workset_revision(root, expected, sources)?;
+        let prepared =
+            self.prepare_ready_workset_revision(root, expected, sources, |owner, workset| {
+                owner
+                    .prepare_workset_partitions_for(workset, sources)
+                    .map(drop)
+            })?;
         self.publish_workset_revision(root, expected, prepared)
     }
 
@@ -104,6 +109,7 @@ impl Owner {
             &crate::plot_source::CanonicalSource,
             &conduit_plot::ExpandedAuthoringPlot,
         )],
+        prepare_partitions: impl FnOnce(&Owner, &BodyWorkset) -> Result<(), String>,
     ) -> Result<PreparedWorksetRevision, String> {
         let current = self.session.evidence();
         if current.body_id != expected.body_id
@@ -135,7 +141,7 @@ impl Owner {
         }
         // The same ordinary planner independently rechecks every exact Source
         // and current offer. Preparation is not reservation or permission to run.
-        self.prepare_workset_partitions_for(&desired, sources)?;
+        prepare_partitions(self, &desired)?;
         let ad = self.host.advertisement();
         let mut staged = self.session.clone();
         for plot in expected

@@ -19,6 +19,11 @@ pub(crate) struct Args {
     expected_offer_generation: Option<u64>,
     #[arg(long)]
     proposal: PathBuf,
+    /// Exact protected cohort selection for the proposed workset.
+    #[arg(long, requires_all = ["running", "approve_cohort_sha256"])]
+    cohort: Option<PathBuf>,
+    #[arg(long, requires = "cohort")]
+    approve_cohort_sha256: Option<String>,
     /// SHA-256 of the exact proposal reviewed by the local operator.
     #[arg(long)]
     approve_sha256: String,
@@ -35,13 +40,18 @@ pub(crate) struct Args {
 /// Construction follows local control authentication or both stopped-owner locks.
 pub(crate) struct LocalWorksetApproval {
     proposal: BodyWorksetProposalInfoV1,
+    cohort: Option<owner::CohortSelection>,
     source: Option<(String, u64, String)>,
 }
 impl LocalWorksetApproval {
     pub(in crate::durable_host) fn into_parts(
         self,
-    ) -> (BodyWorksetProposalInfoV1, Option<(String, u64, String)>) {
-        (self.proposal, self.source)
+    ) -> (
+        BodyWorksetProposalInfoV1,
+        Option<(String, u64, String)>,
+        Option<owner::CohortSelection>,
+    ) {
+        (self.proposal, self.source, self.cohort)
     }
 }
 
@@ -51,6 +61,7 @@ pub(crate) struct WorksetAdoptionRequest {
     pub proposal: String,
     pub approve_sha256: String,
     pub source: Option<(String, u64, String)>,
+    pub cohort: Option<(String, String)>,
 }
 
 impl WorksetAdoptionRequest {
@@ -77,9 +88,25 @@ impl WorksetAdoptionRequest {
                 )
             }
         }
+        let cohort = self
+            .cohort
+            .map(|(selection, approved)| {
+                if selection.len() > 512 * 1024
+                    || approved != format!("{:x}", Sha256::digest(selection.as_bytes()))
+                {
+                    return Err(
+                        "cohort differs from the operator-approved SHA-256 or exceeds its bound"
+                            .into(),
+                    );
+                }
+                serde_json::from_str::<owner::CohortSelection>(&selection)
+                    .map_err(|error| format!("workset cohort: {error}"))
+            })
+            .transpose()?;
         Ok(LocalWorksetApproval {
             proposal,
             source: self.source,
+            cohort,
         })
     }
 }
@@ -107,10 +134,20 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
         )),
         _ => return Err("incomplete independent Source selection".into()),
     };
+    let cohort = match (args.cohort, args.approve_cohort_sha256) {
+        (None, None) => None,
+        (Some(path), Some(digest)) => Some((
+            String::from_utf8(bounded_read(&path, 512 * 1024)?)
+                .map_err(|_| "workset cohort must be UTF-8")?,
+            digest,
+        )),
+        _ => return Err("incomplete cohort approval".into()),
+    };
     let request = WorksetAdoptionRequest {
         proposal,
         approve_sha256: args.approve_sha256,
         source,
+        cohort,
     };
     if args.running {
         return crate::durable_host_control::adopt_running_workset(
@@ -234,6 +271,7 @@ mod tests {
         .unwrap();
         let approval = |source: &str| LocalWorksetApproval {
             proposal: proposal.clone(),
+            cohort: None,
             source: Some(("operator-fixture".into(), 1, source.into())),
         };
         let substituted = SOURCE.replace("third output", "substituted output");
