@@ -79,6 +79,17 @@ impl Owner {
             None
         };
         if let Some(stop_reason) = stop_reason {
+            if now < cohort.run.deadline
+                && now < cohort.run.next_round
+                && cohort
+                    .prepared
+                    .iter()
+                    .any(|member| matches!(member.drive, DriveRound::Waiting))
+            {
+                return Ok(Turn::Waiting {
+                    until: cohort.run.next_round.min(cohort.run.deadline),
+                });
+            }
             cohort.run.phase = Phase::Uncertain;
             if matches!(phase, Phase::Prepared) {
                 self.ensure_execution_retained(root)?;
@@ -115,10 +126,10 @@ impl Owner {
                 if now >= cohort.run.deadline {
                     return Err("member cohort stop still awaits Drive replies at deadline".into());
                 }
+                let until = (now + MEMBER_ROUND_INTERVAL).min(cohort.run.deadline);
+                cohort.run.next_round = until;
                 cohort.run.phase = phase;
-                return Ok(Turn::Waiting {
-                    until: (now + MEMBER_ROUND_INTERVAL).min(cohort.run.deadline),
-                });
+                return Ok(Turn::Waiting { until });
             }
             self.cancel_committed_fragment_cohort(root, cohort, stop_reason)?;
             cohort.run.phase = Phase::Released;
