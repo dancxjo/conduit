@@ -151,12 +151,10 @@ impl LocalParticipant {
             return Ok(());
         }
         let result = match self.active.as_mut() {
-            Some(active) => {
-                for fragment in active.iter_mut() {
-                    fragment.runtime_mut().cancel()?;
-                }
-                host.release_committed_member_fragments(active)
-            }
+            Some(active) => active
+                .iter_mut()
+                .try_for_each(|fragment| fragment.runtime_mut().cancel())
+                .and_then(|()| host.release_committed_member_fragments(active)),
             None => host.release_member_fragment_preparation(&mut self.prepared),
         };
         self.release = if result.is_ok() {
