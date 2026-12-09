@@ -45,6 +45,7 @@ pub struct PreparedRyanStream {
 struct PendingSynthesis {
     deadline: Instant,
     identity: [u8; 32],
+    synthesizing: bool,
 }
 
 enum SpeechFrontend {
@@ -251,8 +252,8 @@ impl PreparedRyanStream {
         &mut self,
         cancelled: impl Fn() -> bool,
     ) -> Option<Result<PcmReplyEvent<'_>, RyanStreamFailure>> {
-        let work = self.pending_synthesis.take()?;
-        match self.poll_segment(&work, &cancelled) {
+        let mut work = self.pending_synthesis.take()?;
+        match self.poll_segment(&mut work, &cancelled) {
             Ok(false) => {
                 self.pending_synthesis = Some(work);
                 None
@@ -346,8 +347,8 @@ impl PreparedRyanStream {
         segment: &conduit_tongues::SpeakableSegment,
         cancelled: impl Fn() -> bool,
     ) -> Result<(), RyanStreamFailure> {
-        let work = self.launch_segment(segment, &cancelled)?;
-        while !self.poll_segment(&work, &cancelled)? {
+        let mut work = self.launch_segment(segment, &cancelled)?;
+        while !self.poll_segment(&mut work, &cancelled)? {
             std::thread::sleep(Duration::from_micros(100));
         }
         Ok(())
@@ -370,31 +371,31 @@ impl PreparedRyanStream {
         let deadline = Instant::now()
             .checked_add(self.timeout)
             .ok_or(RyanStreamFailure::InvalidLimits)?;
-        let mut tokens = [0; TOKEN_LIMIT];
-        let length = match &mut self.frontend {
-            SpeechFrontend::Funded(worker) => {
-                match worker.encode(&segment.text, &mut tokens, deadline, cancelled) {
-                    Err(NativeBackingRefusal::Cancelled) => {
-                        return Err(RyanStreamFailure::Cancelled)
-                    }
-                    Err(NativeBackingRefusal::PreparationTimedOut) => {
-                        return Err(RyanStreamFailure::TimedOut)
-                    }
-                    result => result?,
-                }
-            }
-            SpeechFrontend::Reference(frontend) => frontend.encode(&segment.text, &mut tokens)?,
-        };
         if cancelled() {
             return Err(RyanStreamFailure::Cancelled);
         }
-        self.worker.begin(&tokens[..length])?;
-        Ok(PendingSynthesis { deadline, identity })
+        let synthesizing = match &mut self.frontend {
+            SpeechFrontend::Funded(worker) => {
+                worker.begin_encode(&segment.text)?;
+                false
+            }
+            SpeechFrontend::Reference(frontend) => {
+                let mut tokens = [0; TOKEN_LIMIT];
+                let length = frontend.encode(&segment.text, &mut tokens)?;
+                self.worker.begin(&tokens[..length])?;
+                true
+            }
+        };
+        Ok(PendingSynthesis {
+            deadline,
+            identity,
+            synthesizing,
+        })
     }
 
     fn poll_segment(
         &mut self,
-        work: &PendingSynthesis,
+        work: &mut PendingSynthesis,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<bool, RyanStreamFailure> {
         if cancelled() {
@@ -402,6 +403,17 @@ impl PreparedRyanStream {
         }
         if Instant::now() >= work.deadline {
             return Err(RyanStreamFailure::TimedOut);
+        }
+        if !work.synthesizing {
+            let SpeechFrontend::Funded(phonemizer) = &mut self.frontend else {
+                return Err(RyanStreamFailure::InvalidInput);
+            };
+            let mut tokens = [0; TOKEN_LIMIT];
+            if let Some(length) = phonemizer.poll_encode(&mut tokens)? {
+                self.worker.begin(&tokens[..length])?;
+                work.synthesizing = true;
+            }
+            return Ok(false);
         }
         match self
             .worker
