@@ -365,8 +365,13 @@ impl CohortWorker {
 
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         if self.stopped {
-            let _ = owner.ensure_execution_retained(root);
-            return Ok(false);
+            return Ok(owner.ensure_execution_retained(root).is_ok()
+                && owner.session.realization().is_none()
+                && owner.last_execution.as_ref().is_some_and(|receipt| {
+                    receipt["schema"] == "conduit.body/member-cohort-execution@1"
+                        && receipt["disposition"] == "aborted-before-commit"
+                        && receipt["global_play"] == serde_json::json!(self.cohort.play())
+                }));
         }
         match owner.advance_fragment_cohort_run(root, &mut self.cohort, &self.control) {
             Ok(FragmentCohortRunTurn::Released) => Ok(true),
