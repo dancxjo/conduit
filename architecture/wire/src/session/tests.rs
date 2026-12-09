@@ -793,3 +793,44 @@ fn webrtc_datachannel_base_round_trips_through_session_wire() {
     assert_eq!(hello.base, "conduit.base/webrtc-data-channel@1");
     assert_eq!(hello.contract, remote_session_contract());
 }
+
+#[test]
+fn exact_workspace_covers_hello_and_full_payload_with_identity_envelope() {
+    for payload_bytes in [256u32, 1024, 65_536] {
+        let mut binding = binding();
+        binding.limits.maximum_payload_bytes = payload_bytes;
+        binding.limits.maximum_buffered_bytes = payload_bytes;
+        binding.attachment.limits.maximum_payload_bytes = payload_bytes;
+        binding.attachment.limits.maximum_buffered_bytes = payload_bytes;
+        let required = binding.required_frame_capacity().unwrap();
+        let limit = u32::try_from(required).unwrap();
+        binding.attachment.limits.maximum_frame_bytes = limit;
+        let mut output = vec![0; required];
+        let payload = vec![0; payload_bytes as usize];
+        let frames = [
+            binding.hello_frame(),
+            binding.frame(SessionMessage::Offered {
+                sequence: 0,
+                payload: &payload,
+            }),
+        ];
+        let used = frames.map(|frame| {
+            let used = encode_session_frame_into(frame, &mut output, payload_bytes, limit).unwrap();
+            assert_eq!(
+                decode_session_frame(&output[..used], payload_bytes, limit).unwrap(),
+                frame
+            );
+            used
+        });
+        assert_eq!(used.into_iter().max(), Some(required));
+        assert!(required > payload.len());
+        let largest = frames[usize::from(used[1] >= used[0])];
+        assert!(encode_session_frame_into(
+            largest,
+            &mut output[..required - 1],
+            payload_bytes,
+            limit - 1,
+        )
+        .is_err());
+    }
+}
