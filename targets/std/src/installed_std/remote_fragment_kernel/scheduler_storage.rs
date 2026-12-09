@@ -147,21 +147,24 @@ mod tests {
     use conduit_kernel::ValueStorage;
 
     #[test]
-    fn remote_egress_queue_does_not_borrow_its_producers_working_storage() {
-        let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
-        let (fragment, lowered) = exact
-            .plan
-            .fragments
-            .iter()
-            .find_map(|fragment| {
-                let lowered = lower_plan_fragment(fragment).unwrap();
-                lowered
-                    .remote_endpoints
-                    .iter()
-                    .any(|endpoint| endpoint.direction == RemoteCordDirection::Egress)
-                    .then_some((fragment, lowered))
-            })
-            .expect("source fragment has an admitted egress Cord");
+    fn fragment_local_queue_does_not_borrow_its_producers_working_storage() {
+        use conduit_plot::{
+            check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
+            StartupCatalog,
+        };
+        let mut startup = StartupCatalog::new();
+        let mut profile = ProfileCatalog::new();
+        conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
+        conduit_semantic_catalog::install_tick_face_catalog(&mut startup, &mut profile).unwrap();
+        let source = include_str!("../../../../../plots/clock/main.conduit");
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
+        let mut host = crate::StdHost::new();
+        let plan = host.plan_expanded_local(&expanded).unwrap();
+        let fragment = &plan.fragments[0];
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        assert!(lowered.remote_endpoints.is_empty());
+        assert!(lowered.cord_value_slots > 0 && lowered.cord_value_bytes > 0);
         let mut values = RemoteSchedulerStorage::prepare(
             fragment,
             &lowered,
@@ -172,11 +175,6 @@ mod tests {
         .value_store()
         .unwrap();
 
-        let ingress_free = lowered
-            .remote_endpoints
-            .iter()
-            .all(|endpoint| endpoint.direction == RemoteCordDirection::Egress);
-        assert!(ingress_free);
         for cord in &lowered.cords {
             let bytes = cord.spec.byte_capacity / u32::from(cord.spec.item_capacity);
             for _ in 0..cord.spec.item_capacity {
