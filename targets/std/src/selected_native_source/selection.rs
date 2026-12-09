@@ -147,6 +147,30 @@ impl InitializedNativeSource {
         lowered: &LoweredPlanFragment,
         play: PlayScope<'_>,
     ) -> Result<Option<PreparedNativeSource<'a>>, String> {
+        let Some((node, operation)) = self.bind_scope(registry, host, fragment, lowered, play)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(PreparedNativeSource {
+            node,
+            operation,
+            provider: &mut self.provider,
+            output: vec![0; self.definition.output_bytes as usize].into_boxed_slice(),
+            next_request: 0,
+            pending: None,
+            cancelled: false,
+            cancellation_started: None,
+        }))
+    }
+
+    fn bind_scope(
+        &self,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        play: PlayScope<'_>,
+    ) -> Result<Option<(NodeId, BoundBaseOperation)>, String> {
         let d = &self.definition;
         let mut gears = fragment.placements.iter().filter(|gear| self.matches(gear));
         let Some(gear) = gears.next() else {
@@ -335,15 +359,6 @@ impl InitializedNativeSource {
         .map_err(|error| format!("native Source selection: {error:?}"))?;
         let operation = BoundBaseOperation::bind(table, handle, claim)
             .map_err(|(_, _, _, error)| format!("native Source binding: {error:?}"))?;
-        Ok(Some(PreparedNativeSource {
-            node,
-            operation,
-            provider: &mut self.provider,
-            output: vec![0; d.output_bytes as usize].into_boxed_slice(),
-            next_request: 0,
-            pending: None,
-            cancelled: false,
-            cancellation_started: None,
-        }))
+        Ok(Some((node, operation)))
     }
 }
