@@ -61,7 +61,14 @@ impl MemberRun {
             .ok_or("committed fragments are absent")?;
         #[cfg(unix)]
         {
-            let progress = drive_member_turn(active, host, &receipt, &self.control, expiry)?;
+            let progress = drive_fragment_window(
+                active,
+                host,
+                &receipt,
+                &self.control,
+                expiry,
+                DriveWindow::Remote,
+            )?;
             Ok(Reply::FragmentRunProgress { receipt, progress })
         }
         #[cfg(not(unix))]
@@ -80,6 +87,25 @@ pub(crate) fn drive_member_turn(
     control: &conduit_std_host::RunControl,
     expiry: u64,
 ) -> Result<FragmentRunProgress, String> {
+    drive_fragment_window(active, host, receipt, control, expiry, DriveWindow::Local)
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum DriveWindow {
+    Local,
+    Remote,
+}
+
+#[cfg(unix)]
+fn drive_fragment_window(
+    active: &mut conduit_std_host::CommittedMemberFragments,
+    host: &mut StdHost,
+    receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    control: &conduit_std_host::RunControl,
+    expiry: u64,
+    window: DriveWindow,
+) -> Result<FragmentRunProgress, String> {
     if active.len() != receipt.fragments.len()
         || active
             .iter()
@@ -94,24 +120,46 @@ pub(crate) fn drive_member_turn(
     {
         return Err("member execution requires the original started Cords and fragments".into());
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(8);
+    use std::time::{Duration, Instant};
+    let (millis, sweeps) = match window {
+        DriveWindow::Local => (8, 16),
+        DriveWindow::Remote => (96, 64),
+    };
+    let deadline =
+        Instant::now() + Duration::from_millis(millis.min(u64::from(remaining(expiry)?)));
     drive_sweeps(
-        || std::time::Instant::now() < deadline,
+        sweeps,
+        || Instant::now() < deadline,
         || drive_member_sweep(active, host, receipt, control, expiry),
+        || {
+            // A remote Drive covers a bounded residence window. Polling
+            // briefly for new local work avoids one owner RTT per sample.
+            if matches!(window, DriveWindow::Remote) {
+                std::thread::sleep(
+                    Duration::from_millis(2)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+                true
+            } else {
+                false
+            }
+        },
     )
 }
 
 #[cfg(unix)]
 fn drive_sweeps(
+    maximum_sweeps: usize,
     within_budget: impl Fn() -> bool,
     mut sweep: impl FnMut() -> Result<FragmentRunProgress, String>,
+    mut wait_for_work: impl FnMut() -> bool,
 ) -> Result<FragmentRunProgress, String> {
-    const MAX_SWEEPS: usize = 16;
     let mut progress = sweep()?;
     let mut made_progress = progress.progressed;
-    for _ in 1..MAX_SWEEPS {
-        if !progress.progressed
-            || (progress.kernels_drained && progress.cords_terminal)
+    for _ in 1..maximum_sweeps {
+        if (progress.kernels_drained && progress.cords_terminal)
+            || !within_budget()
+            || (!progress.progressed && !wait_for_work())
             || !within_budget()
         {
             break;
@@ -208,6 +256,7 @@ mod tests {
     fn drive_stops_at_quiescence_and_preserves_progress() {
         let mut steps = 0;
         let progress = drive_sweeps(
+            16,
             || true,
             || {
                 steps += 1;
@@ -218,6 +267,7 @@ mod tests {
                     pressured: steps == 2,
                 })
             },
+            || false,
         )
         .unwrap();
         assert_eq!(steps, 2);
@@ -227,10 +277,37 @@ mod tests {
     }
 
     #[test]
+    fn remote_drive_can_make_progress_after_an_idle_sweep() {
+        let mut steps = 0;
+        let mut waits = 0;
+        let progress = drive_sweeps(
+            4,
+            || true,
+            || {
+                steps += 1;
+                Ok(FragmentRunProgress {
+                    progressed: steps == 2,
+                    kernels_drained: steps == 3,
+                    cords_terminal: steps == 3,
+                    pressured: false,
+                })
+            },
+            || {
+                waits += 1;
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!((steps, waits), (3, 1));
+        assert!(progress.progressed && progress.kernels_drained && progress.cords_terminal);
+    }
+
+    #[test]
     fn drive_never_exceeds_time_or_sweep_budget() {
         for (within_budget, max_steps) in [(false, 1), (true, 16)] {
             let mut steps = 0;
             drive_sweeps(
+                16,
                 || within_budget,
                 || {
                     steps += 1;
@@ -241,6 +318,7 @@ mod tests {
                         pressured: false,
                     })
                 },
+                || false,
             )
             .unwrap();
             assert_eq!(steps, max_steps);
