@@ -20,7 +20,25 @@ pub(super) struct FragmentPlotSelection<'a> {
 }
 
 impl Owner {
+    pub(super) fn current_owner_ambient_grant(&self) -> Result<&conduit_core::AuthorityGrant, String> {
+        let host = self.host.advertisement();
+        let mut grants = self.host.native_source_planning_grants().filter(|grant| {
+            grant.host_id == host.host_id
+                && grant.boot_id == host.boot_id
+                && grant.contract_id.as_str() == conduit_std_offers::AMBIENT_HOME_SOURCE_AUTHORITY
+                && grant.host_call_contract_id.as_str() == conduit_std_offers::AMBIENT_HOME_SOURCE_CALL
+        });
+        let grant = grants.next().ok_or("Owner has no selected Ambient Home source grant")?;
+        if grants.next().is_some() {
+            return Err("Owner Ambient Home source grant is ambiguous".into());
+        }
+        Ok(grant)
+    }
+
     fn matches_owner_grant(&self, grant: &conduit_core::AuthorityGrant) -> bool {
+        if self.current_owner_ambient_grant().is_ok_and(|current| current == grant) {
+            return true;
+        }
         #[cfg(all(
             target_os = "linux",
             target_arch = "x86_64",

@@ -31,6 +31,8 @@ pub(crate) struct CohortSelection {
     #[serde(default)]
     authorize_owner_ryan: bool,
     #[serde(default)]
+    authorize_owner_ambient: bool,
+    #[serde(default)]
     owner_audio_grants: Vec<conduit_core::AuthorityGrant>,
     plots: Vec<PlotSelection>,
     #[serde(default)]
@@ -112,7 +114,9 @@ impl CohortSelection {
             || self.members.len() + usize::from(self.include_owner) < 2
             || (self.include_owner && self.body_time.is_some())
             || (!self.include_owner
-                && (!self.owner_audio_grants.is_empty() || self.authorize_owner_ryan))
+                && (!self.owner_audio_grants.is_empty()
+                    || self.authorize_owner_ryan
+                    || self.authorize_owner_ambient))
             || self.owner_audio_grants.len() > 2
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
         {
@@ -294,6 +298,9 @@ impl Owner {
             .chain(selection.owner_audio_grants.iter())
             .cloned()
             .collect();
+        if selection.authorize_owner_ambient {
+            authority.push(self.current_owner_ambient_grant()?.clone());
+        }
         if selection.authorize_owner_ryan {
             #[cfg(all(
                 target_os = "linux",
