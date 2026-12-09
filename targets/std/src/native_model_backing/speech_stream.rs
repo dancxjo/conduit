@@ -36,6 +36,7 @@ pub struct PreparedRyanStream {
     maximum_frames: u64,
     timeout: Duration,
     pending: Option<PcmFrameHeader>,
+    pending_synthesis: Option<PendingSynthesis>,
     next_reply: u64,
     maximum_replies: u64,
     block: [u8; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
@@ -108,6 +109,7 @@ impl PreparedRyanStream {
                 .min(u64::from(limits.maximum_millis) * 22_050 / 1_000),
             timeout,
             pending: None,
+            pending_synthesis: None,
             next_reply: 0,
             maximum_replies: u64::from(limits.maximum_replies),
             block: [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
@@ -217,6 +219,52 @@ impl PreparedRyanStream {
                 let _ = self.retire();
                 Err(error)
             }
+        }
+    }
+
+    /// Start native waveform work for a reply segment. Continuations and
+    /// completion events still use their ordinary immediate path.
+    pub(crate) fn dispatch_reply_segment(
+        &mut self,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<bool, RyanStreamFailure> {
+        if input == [0] {
+            return Ok(false);
+        }
+        let event = conduit_tongues::CommittedReplySpeech::decode(input)
+            .map_err(|_| RyanStreamFailure::InvalidInput)?;
+        let conduit_tongues::CommittedReplySpeech::Segment { reply, segment } = event else {
+            return Ok(false);
+        };
+        if self.pending.is_some() || self.pending_synthesis.is_some() || reply != self.next_reply {
+            return Err(RyanStreamFailure::InvalidInput);
+        }
+        if self.next_reply >= self.maximum_replies {
+            return Err(RyanStreamFailure::SegmentLimit);
+        }
+        self.pending_synthesis = Some(self.launch_segment(&segment, &cancelled)?);
+        Ok(true)
+    }
+
+    pub(crate) fn poll_reply_segment(
+        &mut self,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Result<PcmReplyEvent<'_>, RyanStreamFailure>> {
+        let work = self.pending_synthesis.take()?;
+        match self.poll_segment(&work, &cancelled) {
+            Ok(false) => {
+                self.pending_synthesis = Some(work);
+                None
+            }
+            Ok(true) => Some(self.write_prepared_block().and_then(|length| {
+                let length = length.ok_or(RyanStreamFailure::InvalidInput)?;
+                Ok(PcmReplyEvent::Frame {
+                    reply: self.next_reply,
+                    encoded: &self.block[..length],
+                })
+            })),
+            Err(error) => Some(Err(error)),
         }
     }
 

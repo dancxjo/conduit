@@ -45,6 +45,7 @@ impl CommittedMemberFragments {
             if !part.runtime_mut().cancel_member_deadline(cancellation)?
                 && !part.runtime_mut().cancel_playback_host_call(cancellation)?
                 && !part.runtime_mut().cancel_whisper_window(cancellation)?
+                && !part.runtime_mut().cancel_bounded_ryan_reply(cancellation)?
                 && !part
                     .runtime_mut()
                     .cancel_model_request(cancellation, host.local_model.as_deref_mut())?
@@ -59,6 +60,9 @@ impl CommittedMemberFragments {
             return Ok(MemberKernelTurn::HostWork);
         }
         if part.runtime_mut().poll_member_deadline(timer)?
+            || part
+                .runtime_mut()
+                .poll_bounded_ryan_reply(|| control.stop_requested())?
             || part
                 .runtime_mut()
                 .poll_whisper_window(host.speech_recognition.as_mut())?
@@ -92,6 +96,9 @@ impl CommittedMemberFragments {
                 || host.complete_remote_microphone_host_call(part, request, || {
                     control.stop_requested()
                 })?
+                || part
+                    .runtime_mut()
+                    .begin_bounded_ryan_reply(request, || control.stop_requested())?
                 || host
                     .complete_remote_voice_host_call(part, request, || control.stop_requested())?
             {

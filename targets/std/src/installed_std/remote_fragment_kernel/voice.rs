@@ -3,6 +3,82 @@ use super::super::{model_host, whisper_language, whisper_speech_back};
 use super::*;
 
 impl InstalledRemoteFragment {
+    pub(crate) fn begin_bounded_ryan_reply(
+        &mut self,
+        request: HostCallRequest,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<bool, String> {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.dispatch_ryan_reply_segment(request, cancelled)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            let _ = (request, cancelled);
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn poll_bounded_ryan_reply(
+        &mut self,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<bool, String> {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.progress_ryan_reply_segment(cancelled)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            let _ = cancelled;
+            Ok(false)
+        }
+    }
+
+    pub(crate) fn cancel_bounded_ryan_reply(
+        &mut self,
+        cancellation: conduit_kernel::scheduler::HostCallCancellation,
+    ) -> Result<bool, String> {
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.cancel_ryan_reply_segment(cancellation)
+        }
+        #[cfg(not(all(
+            feature = "native-model-backing",
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )))]
+        {
+            let _ = cancellation;
+            Ok(false)
+        }
+    }
+
     pub(crate) fn complete_voice_provider_host_call<F>(
         &mut self,
         request: HostCallRequest,
@@ -98,10 +174,8 @@ impl InstalledRemoteFragment {
                     (play.as_str(), request.request),
                     local_model.as_mut().map(|adapter| {
                         &mut **adapter
-                            as &mut (
-                                     dyn crate::hosted_local_model::HostedLocalModelAdapter
-                                         + 'static
-                                 )
+                            as &mut (dyn crate::hosted_local_model::HostedLocalModelAdapter
+                                      + 'static)
                     }),
                     &mut self.model_output_buffer,
                 )?;

@@ -10,7 +10,7 @@ use conduit_kernel::{
 };
 use conduit_plan_lowering::lowering::LoweredHostCall;
 
-pub(super) type Sessions = Vec<(NodeId, PreparedRyanStream)>;
+pub(super) type Sessions = Vec<(NodeId, PreparedRyanStream, Option<HostCallRequest>)>;
 
 pub(super) fn complete(
     operation: &LoweredHostCall,
@@ -36,9 +36,9 @@ pub(super) fn complete(
     {
         return Err("Body Ryan request differs from its planned input extent".into());
     }
-    let (_, session) = sessions
+    let (_, session, _) = sessions
         .iter_mut()
-        .find(|(node, _)| *node == request.node)
+        .find(|(node, _, _)| *node == request.node)
         .ok_or("Body Ryan request has no selected session")?;
     let mut encoded = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize
         + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES];
@@ -56,6 +56,20 @@ pub(super) fn complete(
         }
         _ => return Err("Body Ryan request selected an unknown Host Call".into()),
     };
+    complete_result(
+        request,
+        operation.binding.maximum_output_bytes,
+        scheduler,
+        result,
+    )
+}
+
+fn complete_result(
+    request: HostCallRequest,
+    maximum_output_bytes: u32,
+    scheduler: &mut InstalledScheduler,
+    result: Result<Option<&[u8]>, RyanStreamFailure>,
+) -> Result<(), String> {
     let outcome = match result {
         Ok(block) => HostCallOutcome {
             disposition: HostCallDisposition::Completed,
@@ -64,7 +78,7 @@ pub(super) fn complete(
                     let value = scheduler
                         .store_host_value(bytes)
                         .map_err(|error| format!("store Body Ryan PCM: {error:?}"))?;
-                    BoundedValueRef::new(value, operation.binding.maximum_output_bytes)
+                    BoundedValueRef::new(value, maximum_output_bytes)
                         .map_err(|error| format!("bound Body Ryan PCM: {error:?}"))
                 })
                 .transpose()?,
@@ -119,11 +133,129 @@ pub(super) fn complete(
 }
 
 impl InstalledRemoteFragment {
+    pub(super) fn dispatch_ryan_reply_segment(
+        &mut self,
+        request: HostCallRequest,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<bool, String> {
+        let operation = self
+            .lowered
+            .host_calls
+            .iter()
+            .find(|op| op.node == request.node && op.call == request.call)
+            .ok_or("Ryan dispatch has no exact lowered operation")?;
+        if operation.contract_id.as_str() != conduit_std_offers::RYAN_REPLY_STREAM_OPERATION {
+            return Ok(false);
+        }
+        let input = self
+            .scheduler
+            .host_value(request.input.value)
+            .map_err(|error| format!("read Body Ryan input: {error:?}"))?;
+        if input == [0] {
+            return Ok(false);
+        }
+        if request.input.admitted_bytes != operation.binding.maximum_input_bytes
+            || !self.scheduler.host_call_is_pending(request)
+            || !matches!(
+                self.scheduler.drivers().get(usize::from(request.node.0)),
+                Some(InstalledBack::SpeechSynthesis(_))
+            )
+        {
+            return Err("Ryan segment differs from its admitted host call".into());
+        }
+        let (_, session, pending) = self
+            .ryan
+            .iter_mut()
+            .find(|(node, _, _)| *node == request.node)
+            .ok_or("Ryan segment has no exact prepared session")?;
+        if pending.is_some() {
+            return Err("Ryan session already has pending synthesis".into());
+        }
+        match session.dispatch_reply_segment(input, cancelled) {
+            Ok(false) => Ok(false),
+            Ok(true) => {
+                *pending = Some(request);
+                Ok(true)
+            }
+            Err(error) => {
+                let _ = session.retire();
+                complete_result(
+                    request,
+                    operation.binding.maximum_output_bytes,
+                    &mut self.scheduler,
+                    Err(error),
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    pub(super) fn progress_ryan_reply_segment(
+        &mut self,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<bool, String> {
+        for (_, session, pending) in &mut self.ryan {
+            let Some(request) = *pending else {
+                continue;
+            };
+            let Some(result) = session.poll_reply_segment(&cancelled) else {
+                continue;
+            };
+            let output_limit = self
+                .lowered
+                .host_calls
+                .iter()
+                .find(|op| op.node == request.node && op.call == request.call)
+                .ok_or("Ryan completion lost its exact lowered operation")?
+                .binding
+                .maximum_output_bytes;
+            let mut encoded = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize
+                + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES];
+            let result = result.and_then(|event| {
+                event
+                    .encode_into(&mut encoded)
+                    .map(|length| Some(&encoded[..length]))
+                    .map_err(|_| RyanStreamFailure::InvalidLimits)
+            });
+            if result.is_err() {
+                let _ = session.retire();
+            }
+            *pending = None;
+            complete_result(request, output_limit, &mut self.scheduler, result)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(super) fn cancel_ryan_reply_segment(
+        &mut self,
+        cancellation: conduit_kernel::scheduler::HostCallCancellation,
+    ) -> Result<bool, String> {
+        let Some((_, session, pending)) = self.ryan.iter_mut().find(|(_, _, pending)| {
+            pending.is_some_and(|request| {
+                request.node == cancellation.node
+                    && request.call == cancellation.call
+                    && request.request == cancellation.request
+            })
+        }) else {
+            return Ok(false);
+        };
+        let request = pending.take().expect("matched pending Ryan request");
+        session.retire()?;
+        complete_result(
+            request,
+            0,
+            &mut self.scheduler,
+            Err(RyanStreamFailure::Cancelled),
+        )?;
+        Ok(true)
+    }
+
     #[cfg(test)]
     pub(crate) fn has_pending_ryan_pcm(&self) -> bool {
         self.ryan
             .iter()
-            .any(|(_, session)| session.has_pending_pcm())
+            .any(|(_, session, _)| session.has_pending_pcm())
     }
 
     pub(crate) fn prepare_ryan_sessions(
@@ -160,14 +292,14 @@ impl InstalledRemoteFragment {
                 Some(ledger) => provider.start_funded(placement, seed, ledger)?,
                 None => provider.start(placement, seed)?,
             };
-            sessions.push((node, session));
+            sessions.push((node, session, None));
         }
         self.ryan = sessions;
         Ok(())
     }
 
     pub(crate) fn retire_ryan_sessions(&mut self) -> Result<(), String> {
-        for (_, session) in &mut self.ryan {
+        for (_, session, _) in &mut self.ryan {
             session.retire()?;
         }
         self.ryan.clear();

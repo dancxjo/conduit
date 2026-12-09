@@ -51,6 +51,7 @@ fn native_ryan_renews_one_segment_per_reply_without_resetting_pcm() {
         maximum_frames: 44_100,
         timeout: Duration::from_secs(15),
         pending: None,
+        pending_synthesis: None,
         next_reply: 0,
         maximum_replies: 3,
         block: [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
