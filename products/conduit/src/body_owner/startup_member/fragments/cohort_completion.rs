@@ -11,6 +11,46 @@ pub(super) enum ReleaseOutcome {
 }
 
 impl Owner {
+    pub(super) fn cancel_committed_fragment_cohort(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<(), String> {
+        self.require_committed_fragment_cohort(cohort)?;
+        self.ensure_execution_retained(root)?;
+        super::super::super::state::require_execution_capacity_for(root, 1)?;
+        let mut first_error = cohort
+            .local
+            .as_mut()
+            .and_then(|local| local.stop(&mut self.host).err());
+        for member in &mut cohort.prepared {
+            member.release = match member.carrier.cancel_fragments(&member.receipt) {
+                Ok(()) => ReleaseOutcome::Released,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                    ReleaseOutcome::Unknown
+                }
+            };
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        let authority = self.host.advertisement();
+        let mut next = self.session.clone();
+        next.lull(&authority.host_id, &authority.boot_id, Some(&cohort.play))
+            .map_err(super::super::debug)?;
+        self.retain_execution(
+            root,
+            next,
+            serde_json::json!({
+                "schema": "conduit.body/member-cohort-execution@1",
+                "disposition": "cancelled",
+                "global_play": cohort.play(),
+                "members": cohort.release_receipts(),
+            }),
+        )
+    }
+
     pub(in crate::durable_host::owner::controller::startup_member) fn finish_fragment_cohort(
         &mut self,
         root: &Path,

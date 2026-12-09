@@ -89,10 +89,31 @@ impl Owner {
                 cohort.run.phase = Phase::Released;
                 return Ok(Turn::Released);
             }
-            if let Some(local) = &mut cohort.local {
-                local.stop(&mut self.host)?;
+            // Drain already-sent Drive replies before sending a Cancel on the
+            // same carrier. Stop never sends another Drive.
+            self.require_committed_fragment_cohort(cohort)?;
+            for member in &mut cohort.prepared {
+                member
+                    .drive
+                    .poll(|| member.carrier.poll_fragment_drive(&member.receipt))?;
             }
-            return Err("member cohort stop requested; remote custody retained".into());
+            if cohort
+                .prepared
+                .iter()
+                .any(|member| matches!(member.drive, DriveRound::Waiting))
+            {
+                let now = Instant::now();
+                if now >= cohort.run.deadline {
+                    return Err("member cohort stop still awaits Drive replies at deadline".into());
+                }
+                cohort.run.phase = phase;
+                return Ok(Turn::Waiting {
+                    until: (now + MEMBER_ROUND_INTERVAL).min(cohort.run.deadline),
+                });
+            }
+            self.cancel_committed_fragment_cohort(root, cohort)?;
+            cohort.run.phase = Phase::Released;
+            return Ok(Turn::Released);
         }
         if let Some(until) = cohort.run.ready_at(Instant::now())? {
             return Ok(Turn::Waiting { until });

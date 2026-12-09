@@ -369,7 +369,10 @@ impl CohortWorker {
                 && owner.session.realization().is_none()
                 && owner.last_execution.as_ref().is_some_and(|receipt| {
                     receipt["schema"] == "conduit.body/member-cohort-execution@1"
-                        && receipt["disposition"] == "aborted-before-commit"
+                        && matches!(
+                            receipt["disposition"].as_str(),
+                            Some("aborted-before-commit" | "cancelled")
+                        )
                         && receipt["global_play"] == serde_json::json!(self.cohort.play())
                 }));
         }
@@ -382,7 +385,7 @@ impl CohortWorker {
                     record["schema"] == "conduit.body/member-cohort-execution@1"
                         && matches!(
                             record["disposition"].as_str(),
-                            Some("terminal" | "aborted-before-commit")
+                            Some("terminal" | "aborted-before-commit" | "cancelled")
                         )
                         && record["global_play"] == serde_json::json!(self.cohort.play())
                 }) {
