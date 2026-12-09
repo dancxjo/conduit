@@ -114,6 +114,7 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                    | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
@@ -257,6 +258,13 @@ impl StdHost {
             .map_err(|error| format!("selected timer registry: {error:?}"))?;
         let mut candidates = vec![entry.clone()];
         let mut candidate_capabilities = Vec::new();
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::text_literal_offer());
+        }
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);
         let mut initialized_driver_kinds = BTreeSet::from(["hosted/monotonic-clock@1".into()]);
