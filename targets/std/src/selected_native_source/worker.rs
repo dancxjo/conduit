@@ -143,7 +143,7 @@ struct Control {
     exited: AtomicBool,
     cancellation_overdue: AtomicBool,
 }
-pub(super) struct NativeWorker {
+pub(crate) struct NativeWorker {
     control: Arc<Control>,
     #[cfg(target_os = "linux")]
     thread: Option<JoinHandle>,
