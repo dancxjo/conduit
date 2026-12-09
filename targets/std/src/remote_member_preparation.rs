@@ -102,19 +102,22 @@ impl StdHost {
             );
         }
         let selected_image = self.kernel_resources.has_image_bounds();
-        self.prepare_member_assignment(scope, |host, fragment_scope| {
-            let fragment = fragment_scope.fragment();
-            match body_time {
-                Some(admission) if selected_image => {
-                    host.prepare_funded_remote_body_time(fragment_scope, admission, timer)
+        self.prepare_member_assignment(
+            scope,
+            |_| true,
+            |host, fragment_scope| {
+                let fragment = fragment_scope.fragment();
+                match body_time {
+                    Some(admission) if selected_image => {
+                        host.prepare_funded_remote_body_time(fragment_scope, admission, timer)
+                    }
+                    Some(admission) => host
+                        .prepare_remote_fragment_with_body_time(plan, admission, fragment, timer),
+                    None if selected_image => host.prepare_funded_remote_fragment(fragment_scope),
+                    None => host.prepare_remote_fragment(fragment),
                 }
-                Some(admission) => {
-                    host.prepare_remote_fragment_with_body_time(plan, admission, fragment, timer)
-                }
-                None if selected_image => host.prepare_funded_remote_fragment(fragment_scope),
-                None => host.prepare_remote_fragment(fragment),
-            }
-        })
+            },
+        )
     }
 
     /// Prepare the complete selected IMAGE member assignment from local BodyTime evidence.
@@ -139,30 +142,35 @@ impl StdHost {
             &self.advertisement,
         )
         .map_err(|_| "Body Plan has no exact assignment to this current member")?;
-        self.prepare_member_assignment(scope, |host, fragment_scope| {
-            host.prepare_funded_remote_clock(fragment_scope, clock, timer)
-        })
+        self.prepare_member_assignment(
+            scope,
+            |_| true,
+            |host, fragment_scope| host.prepare_funded_remote_clock(fragment_scope, clock, timer),
+        )
     }
 
     fn prepare_member_assignment<'a>(
         &mut self,
         scope: PreparedBodyFragment<'a>,
+        include: impl Fn(PreparedBodyFragment<'a>) -> bool,
         mut prepare_fragment: impl FnMut(
             &mut Self,
             PreparedBodyFragment<'a>,
         ) -> Result<AdmittedRemoteFragment, String>,
     ) -> Result<PreparedMemberFragments, String> {
         // The immutable witness already checked every local entry for ambiguity.
-        let count = scope.local_fragments().flatten().count();
+        let selected = || {
+            scope
+                .local_fragments()
+                .flatten()
+                .filter(|part| include(*part))
+        };
+        let count = selected().count();
         let selected_image = self.kernel_resources.has_image_bounds();
         let memory = if selected_image {
-            self.kernel_resources.preflight_image_shape(
-                scope
-                    .local_fragments()
-                    .flatten()
-                    .map(|part| part.fragment()),
-            )?;
-            let bytes = storage::member_preparation_bytes(scope, count)?;
+            self.kernel_resources
+                .preflight_image_shape(selected().map(|part| part.fragment()))?;
+            let bytes = storage::member_preparation_bytes(scope, selected(), count)?;
             Some(self.kernel_resources.fund_tick_preparation(bytes)?)
         } else {
             None
@@ -179,7 +187,7 @@ impl StdHost {
             memory,
             tcp_cords: None,
         };
-        for scope in scope.local_fragments().flatten() {
+        for scope in selected() {
             let fragment = scope.fragment();
             match prepare_fragment(self, scope) {
                 Ok(admitted) => {

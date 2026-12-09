@@ -2,8 +2,9 @@
 use super::*;
 use core::mem::size_of;
 
-pub(super) fn member_preparation_bytes(
+pub(super) fn member_preparation_bytes<'a>(
     scope: PreparedBodyFragment<'_>,
+    selected: impl Iterator<Item = PreparedBodyFragment<'a>>,
     count: usize,
 ) -> Result<usize, String> {
     let mut bytes = ImageMemoryLease::owned_backing_bytes();
@@ -30,7 +31,7 @@ pub(super) fn member_preparation_bytes(
     ] {
         add(field.len())?;
     }
-    for scope in scope.local_fragments().flatten() {
+    for scope in selected {
         let fragment = scope.fragment();
         add(64)?;
         for field in [

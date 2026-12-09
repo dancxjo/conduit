@@ -30,7 +30,12 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
     let body = Body::born_with_plots(workset, 1, "sign/ambient-cohort-born".into()).unwrap();
     let (awake, wake) = body.wake(1, "sign/ambient-cohort-wake".into()).unwrap();
     let plan = BodyPlan::seal(&wake, ambient_plan.plots).unwrap();
-    let play = host.prospective_body_play(&wake, &plan).unwrap();
+    let provisional = host.prospective_body_play(&wake, &plan).unwrap();
+    let (play, owner_fragments) = host
+        .prepare_owner_fragment_complement(&wake, &plan)
+        .unwrap();
+    assert_eq!(play, provisional);
+    assert!(owner_fragments.is_none());
     let control = RunControl::default();
     let mut observer = Capture {
         control: control.clone(),
