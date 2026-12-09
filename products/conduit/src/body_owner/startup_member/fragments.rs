@@ -340,16 +340,16 @@ impl Owner {
             .local
             .as_mut()
             .and_then(|local| local.release_prepared(&mut self.host).err());
-        cohort.prepared.retain_mut(
-            |member| match member.carrier.abort_fragments(&cohort.play) {
-                Ok(()) => false,
+        for member in &mut cohort.prepared {
+            member.release = match member.carrier.abort_fragments(&cohort.play) {
+                Ok(()) => cohort_completion::ReleaseOutcome::Released,
                 Err(error) => {
                     member.commit = CommitOutcome::AbortUnknown;
                     first_error.get_or_insert(error);
-                    true
+                    cohort_completion::ReleaseOutcome::Unknown
                 }
-            },
-        );
+            };
+        }
         if let Some((mut carrier, preparation_error)) = cohort.unacknowledged.take() {
             if let Err(error) = carrier.abort_fragments(&cohort.play) {
                 cohort.unacknowledged = Some((carrier, preparation_error));

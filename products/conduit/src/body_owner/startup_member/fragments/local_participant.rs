@@ -143,7 +143,7 @@ impl LocalParticipant {
         if self.active.is_some() {
             return Err("owner fragment Abort requires uncommitted custody".into());
         }
-        host.release_member_fragment_preparation(&mut self.prepared)
+        self.stop(host)
     }
 
     pub(super) fn stop(&mut self, host: &mut StdHost) -> Result<(), String> {

@@ -375,7 +375,10 @@ impl CohortWorker {
                 self.stopped = true;
                 if owner.last_execution.as_ref().is_some_and(|record| {
                     record["schema"] == "conduit.body/member-cohort-execution@1"
-                        && record["disposition"] == "terminal"
+                        && matches!(
+                            record["disposition"].as_str(),
+                            Some("terminal" | "aborted-before-commit")
+                        )
                         && record["global_play"] == serde_json::json!(self.cohort.play())
                 }) {
                     return Ok(false);

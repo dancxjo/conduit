@@ -72,6 +72,23 @@ impl Owner {
         }
         if control.stop_requested() {
             cohort.run.phase = Phase::Uncertain;
+            if matches!(phase, Phase::Prepared) {
+                self.ensure_execution_retained(root)?;
+                self.abort_fragment_member_cohort(cohort)?;
+                let host = self.host.advertisement();
+                let mut next = self.session.clone();
+                next.lull(&host.host_id, &host.boot_id, None)
+                    .map_err(super::super::debug)?;
+                let receipt = serde_json::json!({
+                    "schema": "conduit.body/member-cohort-execution@1",
+                    "disposition": "aborted-before-commit",
+                    "global_play": cohort.play(),
+                    "members": cohort.release_receipts(),
+                });
+                self.retain_execution(root, next, receipt)?;
+                cohort.run.phase = Phase::Released;
+                return Ok(Turn::Released);
+            }
             if let Some(local) = &mut cohort.local {
                 local.stop(&mut self.host)?;
             }
