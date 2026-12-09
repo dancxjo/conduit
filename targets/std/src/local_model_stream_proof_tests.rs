@@ -116,6 +116,24 @@ fn incremental_chunks_cross_flow_fore_before_provider_terminal() {
     assert!(!receipt.terminal_sign_id.is_empty());
 }
 #[test]
+fn committed_sentence_crosses_flow_fore_before_provider_terminal() {
+    let count = Arc::new(AtomicU64::new(0));
+    let text = "The creek is quiet. The trail is clear.";
+    let fake = provider(
+        &[
+            (0, "The creek is".into()),
+            (1, " quiet. The trail is clear.".into()),
+        ],
+        count.clone(),
+    );
+    let receipt =
+        run_with_selected_output(Box::new(fake), count, "fenced-sentence-flow", true).unwrap();
+    assert_eq!(receipt.generated_text, text);
+    assert_eq!(receipt.chunk_count, 2);
+    assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
+}
+
+#[test]
 fn reordered_and_overflowing_chunks_do_not_produce_success_receipts() {
     for chunks in [
         vec![(1, "wrong first sequence".into())],

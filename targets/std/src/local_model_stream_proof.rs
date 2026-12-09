@@ -50,22 +50,31 @@ struct Receiver {
     started: Instant,
     first: Option<u64>,
     last: u64,
+    sentences: bool,
 }
 impl ExternalForeOutputAdapter for Receiver {
     fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
-        if output.front_port_id.as_str() != "chunks"
-            || output.track != ConnectionTrack::Payload
-            || output.value_kind.as_str() != conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND
-        {
+        if output.front_port_id.as_str() != "chunks" || output.track != ConnectionTrack::Payload {
             return Err("stream proof received an unexpected external Fore".into());
         }
-        let chunk = conduit_ai::decode_generated_text_chunk(&output.bytes)
-            .map_err(|e| format!("stream proof chunk: {e:?}"))?;
+        let (sequence, text) = match output.value_kind.as_str() {
+            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND if self.sentences => {
+                let segment = conduit_tongues::decode_speakable_segment(&output.bytes)
+                    .map_err(|error| format!("stream proof sentence: {error:?}"))?;
+                (u64::from(segment.sequence), segment.text)
+            }
+            conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND if !self.sentences => {
+                let (sequence, text) = conduit_ai::view_generated_text_chunk(&output.bytes)
+                    .map_err(|error| format!("stream proof chunk: {error:?}"))?;
+                (sequence, text.to_owned())
+            }
+            _ => return Err("stream proof received an unexpected value Kind".into()),
+        };
         let expected = self.delivered.load(Ordering::Relaxed);
-        if output.sequence != expected || *chunk.sequence() != expected {
-            return Err("stream proof chunk sequence is not contiguous".into());
+        if output.sequence != expected || sequence != expected {
+            return Err("stream proof output sequence is not contiguous".into());
         }
-        let text = chunk.text().as_bytes();
+        let text = text.as_bytes();
         let end = self
             .length
             .checked_add(text.len())
@@ -96,6 +105,15 @@ fn run_with_adapter(
     delivered: Arc<AtomicU64>,
     proof_class: &'static str,
 ) -> Result<StreamProofReceipt, String> {
+    run_with_selected_output(adapter, delivered, proof_class, false)
+}
+
+fn run_with_selected_output(
+    adapter: Box<dyn HostedLocalModelAdapter>,
+    delivered: Arc<AtomicU64>,
+    proof_class: &'static str,
+    sentences: bool,
+) -> Result<StreamProofReceipt, String> {
     let model_content_identity = adapter.offer().identity.model_content_identity.clone();
     let fresh = StdHost::new();
     let ad = fresh.advertisement();
@@ -118,13 +136,36 @@ fn run_with_adapter(
             conduit_core::kind_id(conduit_ai::GENERATION_REQUEST_VALUE_KIND),
         )
         .map_err(|e| e.to_string())?;
-    startup
-        .insert_value_kind_alias(
-            "ProofChunk",
-            conduit_core::kind_id(conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND),
+    let (output_kind, projection) = if sentences {
+        conduit_ai::install_model_text_catalog(&mut startup, &mut profiles)
+            .map_err(|error| error.to_string())?;
+        conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profiles)?;
+        (
+            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+            "project: llm/generated-chunk-to-text
+ commit: speech/commit-generated-text
+ model.result >> project.chunk
+ project.text >> commit.generated
+ commit.segments >> chunks",
         )
-        .map_err(|e| e.to_string())?;
-    let source = format!("plot stream-proof (\n >> request: ProofRequest\n chunks: ProofChunk...| >>\n) {{\n model: llm/generate-stream(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = {MAXIMUM_TEXT_BYTES}, maximum-work-units = 4096, maximum-history-items = 0)\n request >> model.request\n model.result >> chunks\n}}.\n");
+    } else {
+        (
+            conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND,
+            "model.result >> chunks",
+        )
+    };
+    startup
+        .insert_value_kind_alias("ProofChunk", conduit_core::kind_id(output_kind))
+        .map_err(|error| error.to_string())?;
+    let source = format!("plot stream-proof (
+ >> request: ProofRequest
+ chunks: ProofChunk...| >>
+) {{
+ model: llm/generate-stream(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = {MAXIMUM_TEXT_BYTES}, maximum-work-units = 4096, maximum-history-items = 0)
+ request >> model.request
+ {projection}
+}}.
+");
     let checked = conduit_plot::check_syntax_document(
         &conduit_plot::parse_syntax_document(&source),
         &startup,
@@ -192,6 +233,7 @@ fn run_with_adapter(
         started: Instant::now(),
         first: None,
         last: 0,
+        sentences,
     };
     let report = host.run_external_plot_to(
         fragment.clone(),
