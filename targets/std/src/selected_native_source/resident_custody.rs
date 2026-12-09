@@ -12,7 +12,6 @@ impl StdHost {
     /// duration of resident preparation and execution. Reservations stay in
     /// the Host ledger. Retire the kernel before returning and leave the
     /// provider slots unchanged during the callback.
-    #[allow(dead_code)]
     pub(crate) fn with_resident_source_custody<R>(
         &mut self,
         run: impl FnOnce(&mut StdHost, [Option<&mut InitializedNativeSource>; 2]) -> R,

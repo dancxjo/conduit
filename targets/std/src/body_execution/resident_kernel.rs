@@ -3,16 +3,14 @@ use super::{startup::PreparedStartupScope, *};
 use crate::{
     installed_std::body_kernel::{
         funded::TickPreparationLayout, native_source::NativeBodySource, BodyExecutionState,
-        BodyKernelResult,
     },
     kernel_preparation::{ImageMemoryLease, KernelResourceReservation},
     selected_native_source::InitializedNativeSource,
 };
 use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 
-#[allow(dead_code)]
 #[must_use = "retire or abort the original resident kernel before dropping its ticket"]
-pub(crate) struct PreparedResidentKernel<'provider> {
+pub struct PreparedResidentKernel<'provider> {
     kernel: Option<BodyKernel<'provider>>,
     execution: Option<BodyExecutionState<'static>>,
     scope: PreparedStartupScope,
@@ -22,7 +20,56 @@ pub(crate) struct PreparedResidentKernel<'provider> {
     terminal: Option<Result<TerminalDisposition, String>>,
 }
 
-#[allow(dead_code)]
+pub struct ResidentKernelTerminal {
+    pub terminal: TerminalDisposition,
+    pub failure: Option<String>,
+    pub cleanup_failure: Option<String>,
+}
+
+impl StdHost {
+    /// Retain the original initialized providers for a coordinator scope.
+    /// Uncommitted preparation is automatically aborted when the scope exits.
+    /// A committed kernel requires Stop or completion and terminal release.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_prepared_resident_kernel<R, T: TimerAdapter>(
+        &mut self,
+        request: &BodyRunRequest<'_>,
+        play: &BodyPlayIdentity,
+        timer: &mut T,
+        interaction: Option<&BodyLiveForeQueue>,
+        has_face_observer: bool,
+        coordinate: impl FnOnce(&mut Self, &mut PreparedResidentKernel<'_>, &mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with_resident_source_custody(|host, owners| {
+            let mut resident = PreparedResidentKernel::prepare(
+                host,
+                request,
+                play,
+                owners,
+                timer,
+                interaction,
+                has_face_observer,
+            )?;
+            let outcome = coordinate(host, &mut resident, timer);
+            let abort = if resident.committed {
+                Ok(())
+            } else {
+                resident.abort(host)
+            };
+            if !resident.reservations.is_empty() {
+                host.kernel_resources
+                    .quarantine_retirement(std::mem::take(&mut resident.reservations));
+                return Err(match outcome {
+                    Ok(_) => "resident coordinator returned with unreleased kernel custody".into(),
+                    Err(error) => format!("{error}. Resident kernel custody was not released"),
+                });
+            }
+            abort?;
+            outcome
+        })
+    }
+}
+
 impl<'provider> PreparedResidentKernel<'provider> {
     pub(crate) fn prepare(
         host: &mut StdHost,
@@ -122,7 +169,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
     /// Roll back exact preparation before Started. Dropping the unstarted
     /// kernel returns its provider borrows, then the original Host ledger
     /// releases its reservations. Failed release retains the remainder.
-    pub(crate) fn abort(&mut self, host: &mut StdHost) -> Result<(), String> {
+    pub fn abort(&mut self, host: &mut StdHost) -> Result<(), String> {
         host.kernel_resources
             .require_input_memory_owner(&self.memory)?;
         if self.committed {
@@ -151,7 +198,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
         Ok(())
     }
 
-    pub(crate) fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
+    pub fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
         if self.committed {
             return Err("resident kernel was already committed".into());
         }
@@ -166,7 +213,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
 
     /// Return true on terminal work, including a failure to be finalized by
     /// finish. A turn neither waits for external work nor releases custody.
-    pub(crate) fn advance(
+    pub fn advance(
         &mut self,
         host: &StdHost,
         timer: &mut impl TimerAdapter,
@@ -217,11 +264,11 @@ impl<'provider> PreparedResidentKernel<'provider> {
         }
     }
 
-    pub(crate) fn finish(
+    pub fn finish(
         &mut self,
         host: &mut StdHost,
         timer: &mut impl TimerAdapter,
-    ) -> Result<BodyKernelResult, String> {
+    ) -> Result<ResidentKernelTerminal, String> {
         host.kernel_resources
             .require_input_memory_owner(&self.memory)?;
         let terminal = self
@@ -247,7 +294,11 @@ impl<'provider> PreparedResidentKernel<'provider> {
         if result.cleanup_failure.is_none() {
             self.release_reservations(host)?;
         }
-        Ok(result)
+        Ok(ResidentKernelTerminal {
+            terminal: result.terminal,
+            failure: result.failure,
+            cleanup_failure: result.cleanup_failure,
+        })
     }
 
     fn release_reservations(&mut self, host: &mut StdHost) -> Result<(), String> {

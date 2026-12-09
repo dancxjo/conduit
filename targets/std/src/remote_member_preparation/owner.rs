@@ -43,8 +43,7 @@ impl StdHost {
     /// Prepare only the owner fragments outside the resident kernel, deriving
     /// both assignments from the original sealed Plan. Residents use the one
     /// resulting Body Play without spending per-fragment member sequences.
-    #[allow(dead_code)]
-    pub(crate) fn prepare_owner_fragment_complement(
+    pub fn prepare_owner_fragment_complement(
         &mut self,
         wake: &Wake,
         plan: &BodyPlan,
@@ -105,7 +104,7 @@ impl StdHost {
 
     /// Resident custody is an actual local preparation. It is never inferred
     /// from a remote receipt or from expected placements alone.
-    pub(crate) fn acknowledge_fragment_and_resident_preparations(
+    pub fn acknowledge_fragment_and_resident_preparations(
         &mut self,
         wake: &Wake,
         plan: &BodyPlan,

@@ -60,6 +60,7 @@ pub use delegated::{
     PreparedDelegatedBody,
 };
 pub use residence::BodyExecutionResidence;
+pub use resident_kernel::{PreparedResidentKernel, ResidentKernelTerminal};
 mod image;
 mod startup;
 pub use image::ImageBodyRunReport;
