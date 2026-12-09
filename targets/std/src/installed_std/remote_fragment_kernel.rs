@@ -333,18 +333,6 @@ impl InstalledRemoteFragment {
     }
 
     /// Whether this exact Plan selected frame-by-frame audio work.
-    pub fn has_paced_audio_calls(&self) -> bool {
-        self.lowered.host_calls.iter().any(|call| {
-            matches!(
-                call.contract_id.as_str(),
-                conduit_std_offers::MICROPHONE_PCM_OPERATION
-                    | conduit_std_offers::RYAN_STREAM_OPERATION
-                    | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
-                    | conduit_std_offers::AUDIO_PLAY_ALSA_HW_OPERATION
-            )
-        })
-    }
-
     pub fn sessions(&self) -> &RemoteCordSessions {
         &self.sessions
     }

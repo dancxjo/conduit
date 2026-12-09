@@ -90,12 +90,8 @@ pub(crate) fn drive_member_turn(
     {
         return Err("member execution requires the original started Cords and fragments".into());
     }
-    let paced_audio = active
-        .iter()
-        .any(|part| part.runtime().has_paced_audio_calls());
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(8);
     drive_sweeps(
-        paced_audio,
         || std::time::Instant::now() < deadline,
         || drive_member_sweep(active, host, receipt, control, expiry),
     )
@@ -103,17 +99,13 @@ pub(crate) fn drive_member_turn(
 
 #[cfg(unix)]
 fn drive_sweeps(
-    paced_audio: bool,
     within_budget: impl Fn() -> bool,
     mut sweep: impl FnMut() -> Result<FragmentRunProgress, String>,
 ) -> Result<FragmentRunProgress, String> {
-    const MAX_AUDIO_SWEEPS: usize = 16;
+    const MAX_SWEEPS: usize = 16;
     let mut progress = sweep()?;
-    if !paced_audio {
-        return Ok(progress);
-    }
     let mut made_progress = progress.progressed;
-    for _ in 1..MAX_AUDIO_SWEEPS {
+    for _ in 1..MAX_SWEEPS {
         if !progress.progressed
             || (progress.kernels_drained && progress.cords_terminal)
             || !within_budget()
@@ -209,10 +201,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_audio_drive_stops_at_quiescence_and_preserves_progress() {
+    fn drive_stops_at_quiescence_and_preserves_progress() {
         let mut steps = 0;
         let progress = drive_sweeps(
-            true,
             || true,
             || {
                 steps += 1;
@@ -232,13 +223,10 @@ mod tests {
     }
 
     #[test]
-    fn audio_drive_never_exceeds_sixteen_sweeps() {
-        for (paced_audio, within_budget, max_steps) in
-            [(false, true, 1), (true, false, 1), (true, true, 16)]
-        {
+    fn drive_never_exceeds_time_or_sweep_budget() {
+        for (within_budget, max_steps) in [(false, 1), (true, 16)] {
             let mut steps = 0;
             drive_sweeps(
-                paced_audio,
                 || within_budget,
                 || {
                     steps += 1;
