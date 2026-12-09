@@ -609,3 +609,6 @@ fn prove_funded_ambient_projection(
             .any(|property| property.name == "local-date-time"));
     }
 }
+
+#[path = "resident_turns.rs"]
+mod resident_turns;
