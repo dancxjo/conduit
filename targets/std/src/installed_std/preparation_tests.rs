@@ -369,3 +369,41 @@ fn owner_and_member_commit_and_release_exact_assignments_in_one_body_play() {
         .release_member_fragment_preparation(&mut next)
         .unwrap();
 }
+
+#[test]
+fn fixed_pcm_capacity_rejects_permanent_pressure_before_preparation() {
+    use conduit_core::{ConnectionTrack, PlannedForePort, PortDirection};
+
+    let mut fragment = plans()[0].fragments[0].clone();
+    let placement = fragment.placements[0].clone();
+    let cord = &mut fragment.connections[0];
+    cord.source_placement_id = placement.placement_id.clone();
+    cord.source_port_id = "pcm".into();
+    cord.track = ConnectionTrack::Payload;
+    cord.byte_capacity = conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES - 1;
+    let check = |fragment: &PlanFragment| {
+        super::super::microphone_pcm_back::validate_output_capacity(fragment, &placement)
+    };
+    assert!(check(&fragment).unwrap_err().contains("PCM Cord"));
+    fragment.connections[0].byte_capacity += 1;
+    check(&fragment).unwrap();
+
+    fragment.fore_ports.push(PlannedForePort {
+        front_port_id: "capture".into(),
+        direction: PortDirection::Output,
+        placement_id: placement.placement_id.clone(),
+        gear_port_id: "pcm".into(),
+        value_kind: conduit_core::kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
+        value_contract: None,
+        abnormal_kind: None,
+        track: ConnectionTrack::Payload,
+        temporal: conduit_core::PortTemporal::Flow { closes: true },
+        pressure_policy: Default::default(),
+        item_capacity: 1,
+        byte_capacity: conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES - 1,
+        selected_line: None,
+    });
+    assert!(check(&fragment).unwrap_err().contains("PCM Fore"));
+    fragment.fore_ports.last_mut().unwrap().byte_capacity += 1;
+    check(&fragment).unwrap();
+}

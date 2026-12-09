@@ -1,7 +1,7 @@
 //! Pull one bounded PCM block at a time through the selected capture Host Call.
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
-use conduit_core::PlannedGear;
+use conduit_core::{ConnectionTrack, PlanFragment, PlannedGear, PortDirection};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
@@ -14,6 +14,44 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+
+/// Successful capture emits one full PCM block. A smaller admitted payload
+/// would keep the Back waiting on capacity that can never become available.
+pub(super) fn validate_output_capacity(
+    fragment: &PlanFragment,
+    placement: &PlannedGear,
+) -> Result<(), String> {
+    for cord in &fragment.connections {
+        if cord.source_placement_id == placement.placement_id
+            && cord.source_port_id.as_str() == "pcm"
+            && cord.track == ConnectionTrack::Payload
+            && cord.byte_capacity < MICROPHONE_PCM_BLOCK_BYTES
+        {
+            return Err(format!(
+                "standing microphone PCM Cord {} needs at least {} bytes, planned {}",
+                cord.connection_id.as_str(),
+                MICROPHONE_PCM_BLOCK_BYTES,
+                cord.byte_capacity,
+            ));
+        }
+    }
+    for fore in &fragment.fore_ports {
+        if fore.placement_id == placement.placement_id
+            && fore.gear_port_id.as_str() == "pcm"
+            && fore.direction == PortDirection::Output
+            && fore.track == ConnectionTrack::Payload
+            && fore.byte_capacity < MICROPHONE_PCM_BLOCK_BYTES
+        {
+            return Err(format!(
+                "standing microphone PCM Fore {} needs at least {} bytes, planned {}",
+                fore.front_port_id.as_str(),
+                MICROPHONE_PCM_BLOCK_BYTES,
+                fore.byte_capacity,
+            ));
+        }
+    }
+    Ok(())
+}
 
 pub(super) struct MicrophonePcmBack {
     continuation: ValueRef,
