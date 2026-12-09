@@ -17,18 +17,25 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) options: PlanningOptions<'a>,
     pub(super) connection_limits: &'a BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
+    pub(super) realizations: &'a [conduit_core::RealizationAdvertisement],
+    pub(super) resource_observations: &'a [conduit_core::ResourceObservation],
 }
 
 impl Owner {
-    pub(super) fn current_owner_ambient_grant(&self) -> Result<&conduit_core::AuthorityGrant, String> {
+    pub(super) fn current_owner_ambient_grant(
+        &self,
+    ) -> Result<&conduit_core::AuthorityGrant, String> {
         let host = self.host.advertisement();
         let mut grants = self.host.native_source_planning_grants().filter(|grant| {
             grant.host_id == host.host_id
                 && grant.boot_id == host.boot_id
                 && grant.contract_id.as_str() == conduit_std_offers::AMBIENT_HOME_SOURCE_AUTHORITY
-                && grant.host_call_contract_id.as_str() == conduit_std_offers::AMBIENT_HOME_SOURCE_CALL
+                && grant.host_call_contract_id.as_str()
+                    == conduit_std_offers::AMBIENT_HOME_SOURCE_CALL
         });
-        let grant = grants.next().ok_or("Owner has no selected Ambient Home source grant")?;
+        let grant = grants
+            .next()
+            .ok_or("Owner has no selected Ambient Home source grant")?;
         if grants.next().is_some() {
             return Err("Owner Ambient Home source grant is ambiguous".into());
         }
@@ -36,7 +43,10 @@ impl Owner {
     }
 
     fn matches_owner_grant(&self, grant: &conduit_core::AuthorityGrant) -> bool {
-        if self.current_owner_ambient_grant().is_ok_and(|current| current == grant) {
+        if self
+            .current_owner_ambient_grant()
+            .is_ok_and(|current| current == grant)
+        {
             return true;
         }
         #[cfg(all(
@@ -203,6 +213,13 @@ impl Owner {
                 selected.options,
                 selected.connection_limits,
                 selected.fore_limits,
+            )
+            .map_err(debug)?;
+            let plan = conduit_planner::seal_exact_plan_with_selected_realizations(
+                plan,
+                &hosts,
+                selected.realizations,
+                selected.resource_observations,
             )
             .map_err(debug)?;
             for fragment in &plan.fragments {

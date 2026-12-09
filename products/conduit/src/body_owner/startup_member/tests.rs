@@ -189,6 +189,8 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
                 line_offers: &[],
             },
             fore_limits: &fore_limits,
+            realizations: &[],
+            resource_observations: &[],
             connection_limits: &connection_limits,
         })
         .collect();
@@ -317,6 +319,8 @@ fn paired_planning_requires_the_original_owner_and_the_selected_member() {
                     line_offers: &[],
                 },
                 fore_limits: &fore_limits,
+                realizations: &[],
+                resource_observations: &[],
                 connection_limits,
             },
         )

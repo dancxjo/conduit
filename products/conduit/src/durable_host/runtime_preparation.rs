@@ -317,6 +317,7 @@ fn prepare_runtime_with_composition(
             offer_generation: host.advertisement().offer_generation.0,
             process_id: std::process::id(),
             body_id: current_body_id(&installation).map(str::to_owned),
+            planning_observations: None,
             release_bundle_sha256: installation.release_bundle_sha256.clone(),
         })
     })?;

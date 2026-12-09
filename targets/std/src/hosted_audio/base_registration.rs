@@ -2,6 +2,50 @@
 use super::HostedPlaybackSelection;
 use conduit_core::{BaseEnforcementClass, BaseLifecycle, BaseProviderBinding, BaseProviderEntry};
 
+impl crate::StdHost {
+    /// Read the initialized speaker and its current ledger without opening playback.
+    pub fn observe_selected_playback(
+        &self,
+        sign_id: conduit_core::SignId,
+    ) -> Result<
+        Option<(
+            Vec<conduit_core::RealizationAdvertisement>,
+            conduit_core::ResourceObservation,
+        )>,
+        String,
+    > {
+        let Some(selected) = &self.playback else {
+            return Ok(None);
+        };
+        let host = self.advertisement();
+        if selected.boot_id != host.boot_id || selected.offer_generation != host.offer_generation {
+            return Err("selected playback belongs to an earlier Host offer".into());
+        }
+        let pool = host
+            .resources
+            .iter()
+            .find(|offer| offer.pool_id == selected.pool_id())
+            .ok_or("selected playback resource is absent from the Host offer")?;
+        let mut observations = self.kernel_resources.observe_offers(
+            host,
+            std::slice::from_ref(pool),
+            std::slice::from_ref(&sign_id),
+        )?;
+        let observation = observations
+            .pop()
+            .ok_or("selected playback observation is absent")?;
+        let mut realizations = vec![selected.realization_advertisement(host.host_id.clone())];
+        realizations.extend(selected.continuous_realization_advertisement(host.host_id.clone()));
+        realizations.extend(selected.reply_realization_advertisement(host.host_id.clone()));
+        realizations.retain(|realization| {
+            host.capabilities
+                .iter()
+                .any(|capability| capability.capability_id == realization.capability_id)
+        });
+        Ok(Some((realizations, observation)))
+    }
+}
+
 impl HostedPlaybackSelection {
     pub(crate) fn bind_source_base(&mut self, base_id: &str) {
         self.source_base_id = Some(base_id.into());

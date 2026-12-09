@@ -33,6 +33,33 @@ pub(crate) struct DurableHostRuntime {
 }
 
 impl DurableHostRuntime {
+    pub(super) fn planning_observations(&mut self) -> Option<PlanningObservations> {
+        let HostSource::Bare(host) = &self.host else {
+            return None;
+        };
+        if self.remote_fragment.is_some()
+            || self.startup_member_custody_retained()
+            || self.speech_worker.is_some()
+            || self.owner_spoken_worker.is_some()
+            || self.spoken_template_session.is_some()
+        {
+            return None;
+        }
+        let sequence = self.next_observation_sequence;
+        let sign = SignId::from(format!(
+            "{}/planning-resource/{sequence}",
+            host.advertisement().boot_id.as_str()
+        ));
+        let Ok(Some((realizations, observation))) = host.observe_selected_playback(sign) else {
+            return None;
+        };
+        self.next_observation_sequence = sequence.checked_add(1)?;
+        Some(PlanningObservations {
+            realizations,
+            resource_observations: vec![observation],
+        })
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn with_residence(
         mut self,

@@ -183,6 +183,7 @@ fn exercise_ordinary_session(
         target_id: "std/x86_64/computer".into(),
         image_content_digest: format!("sha256:{}", "a".repeat(64)),
         advertisement,
+        planning_observations: None,
     };
     let server_thread = std::thread::spawn(move || {
         let result = run_session_with_join(

@@ -161,11 +161,18 @@ pub(crate) use body_run::{lull_owned_body, start_owned_body};
 #[cfg(unix)]
 pub(crate) use terminal_attach::attached_wardrobe;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PlanningObservations {
+    pub(crate) realizations: Vec<conduit_core::RealizationAdvertisement>,
+    pub(crate) resource_observations: Vec<conduit_core::ResourceObservation>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct DurableHostTruth {
     pub(crate) target_id: String,
     pub(crate) image_content_digest: String,
     pub(crate) advertisement: HostAdvertisement,
+    pub(crate) planning_observations: Option<PlanningObservations>,
 }
 
 #[cfg(unix)]
@@ -193,6 +200,7 @@ impl DurableHostRuntime {
             target_id: self.target_id.clone(),
             image_content_digest: self.image_content_digest.clone(),
             advertisement: self.host.advertisement().clone(),
+            planning_observations: None,
         }
     }
 
@@ -722,6 +730,8 @@ enum Response {
         target_id: String,
         image_content_digest: String,
         advertisement: HostAdvertisement,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        planning_observations: Option<PlanningObservations>,
     },
     BodyTruth {
         protocol: u16,
@@ -1024,10 +1034,12 @@ pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
             target_id,
             image_content_digest,
             advertisement,
+            planning_observations,
         } => Ok(DurableHostTruth {
             target_id,
             image_content_digest,
             advertisement,
+            planning_observations,
         }),
         Response::Refused { code, .. } => Err(format!("durable host refused status: {code}")),
         _ => Err("durable host returned the wrong control response".into()),
@@ -1048,10 +1060,12 @@ pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
             target_id,
             image_content_digest,
             advertisement,
+            planning_observations,
         } => Ok(DurableHostTruth {
             target_id,
             image_content_digest,
             advertisement,
+            planning_observations,
         }),
         Response::Refused { code, .. } => Err(format!("durable host refused status: {code}")),
         _ => Err("durable host returned the wrong control response".into()),
@@ -1484,6 +1498,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             target_id: truth.target_id.clone(),
             image_content_digest: truth.image_content_digest.clone(),
             advertisement: truth.advertisement.clone(),
+            planning_observations: runtime.planning_observations(),
         },
         Request::BodyInspect { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_truth()
@@ -2040,7 +2055,10 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             ..
         } if protocol == PROTOCOL => runtime
             .apply_running_workset(&expected_boot_id, expected_offer_generation, adoption)
-            .map(|receipt| Response::BodyWorksetAdopted { protocol: PROTOCOL, receipt })
+            .map(|receipt| Response::BodyWorksetAdopted {
+                protocol: PROTOCOL,
+                receipt,
+            })
             .unwrap_or_else(|code| refused(&code)),
         Request::BodyStartRenewing {
             protocol,

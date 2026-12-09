@@ -50,6 +50,10 @@ struct PlotSelection {
     queue_bytes: u32,
     #[serde(default)]
     connection_queues: Vec<SelectedConnectionQueue>,
+    #[serde(default)]
+    realizations: Vec<conduit_core::RealizationAdvertisement>,
+    #[serde(default)]
+    resource_observations: Vec<conduit_core::ResourceObservation>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -371,6 +375,8 @@ impl Owner {
                     bases: &base,
                     fore_limits,
                     connection_limits: &plan.connection_limits,
+                    realizations: &selected.realizations,
+                    resource_observations: &selected.resource_observations,
                     options: PlanningOptions {
                         connection_bases: &connection_bases,
                         line_candidates: &plan.line_candidates,

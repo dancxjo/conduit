@@ -149,6 +149,8 @@ struct RuntimeStatus {
     process_id: u32,
     release_bundle_sha256: String,
     body_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    planning_observations: Option<crate::durable_host_control::PlanningObservations>,
 }
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
@@ -160,7 +162,10 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
             previous_release,
             previous_configuration,
         } => source_policy_rebind::run(
-            &state_dir, &expected_policy_sha256, &previous_release, &previous_configuration,
+            &state_dir,
+            &expected_policy_sha256,
+            &previous_release,
+            &previous_configuration,
         ),
         HostServiceCommand::Configure {
             configuration,
@@ -665,6 +670,7 @@ fn observe_current_runtime(
     // offers during the same Boot; the authenticated live Host owns the current
     // generation, just as the live Body owns the current post-Birth identity.
     status.offer_generation = advertisement.offer_generation.0;
+    status.planning_observations = truth.planning_observations;
     Ok(Some(status))
 }
 

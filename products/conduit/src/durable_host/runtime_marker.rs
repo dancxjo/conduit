@@ -50,6 +50,7 @@ mod tests {
                 offer_generation: 1,
                 process_id: std::process::id(),
                 body_id: None,
+                planning_observations: None,
                 release_bundle_sha256: format!("sha256:{}", "0".repeat(64)),
             },
         )
