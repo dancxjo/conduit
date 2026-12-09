@@ -363,6 +363,27 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
     )
     .is_err());
     assert!(host.native_source.as_ref().unwrap().has_image_backing());
+    let refused = host.with_resident_source_custody(|_, [ambient, _]| {
+        assert!(ambient.as_ref().unwrap().has_image_backing());
+        Err::<(), _>("fixture preparation refusal")
+    });
+    assert_eq!(refused, Err("fixture preparation refusal"));
+    assert!(host.native_source.as_ref().unwrap().has_image_backing());
+    host.with_resident_source_custody(|host, [ambient, _]| {
+        let source = ambient.unwrap();
+        let operation = source
+            .prepare_body(
+                &host.base_registry,
+                &host.advertisement,
+                fragment,
+                &lowered,
+                (&wake, &plan, &play),
+            )
+            .unwrap()
+            .unwrap();
+        host.kernel_resources.preflight_image_heap(0).unwrap();
+        assert_eq!(operation.input_bytes(), conduit_time::TICK_ENCODED_LEN);
+    });
     for sequence in play.play_sequence..=play.play_sequence + 1 {
         let play = conduit_body::BodyPlayIdentity::bind(&plan, sequence);
         let mut owned = prepare_owned(
@@ -404,6 +425,11 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
         assert!(owner.has_image_backing());
         host.native_source = Some(owner);
     }
+    assert!(
+        host.native_source_worker_inspection()
+            .unwrap()
+            .idle_backing_is_reserved
+    );
 }
 
 struct Capture {

@@ -7,6 +7,7 @@ mod definition;
 pub(crate) mod image_immediate;
 pub(crate) mod image_worker;
 mod installation;
+mod resident_custody;
 mod selection;
 use definition::validate_definition;
 mod worker;
