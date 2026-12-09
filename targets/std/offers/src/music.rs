@@ -227,7 +227,7 @@ fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
         vec![AuthorityRequirement {
             contract_id: AuthorityContractId::from(AUDIO_PLAYBACK_AUTHORITY_CONTRACT),
             host_call_contract_id: HostCallContractId::from(operation),
-            subject_kind: kind_id(AUDIO_PCM_INFO_ID),
+            subject_kind: kind_id(input_kind),
         }],
     )
 }

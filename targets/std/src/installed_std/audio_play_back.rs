@@ -261,7 +261,7 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
         || authority.is_none_or(|binding| {
             binding.contract_id.as_str() != conduit_std_offers::AUDIO_PLAYBACK_AUTHORITY_CONTRACT
                 || binding.host_call_contract_id != offer.host_calls[0].contract_id
-                || binding.subject_kind.as_str() != conduit_audio::AUDIO_PCM_INFO_ID
+                || binding.subject_kind != offer.authority_requirements[0].subject_kind
                 || binding.host_id != placement.host_id
                 || binding.boot_id != placement.boot_id
                 || binding.capability_id != placement.capability_id
