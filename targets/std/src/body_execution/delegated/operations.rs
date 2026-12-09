@@ -83,6 +83,7 @@ impl StdHost {
                 output,
                 timer,
                 &mut None,
+                &mut None,
                 control,
                 &self.advertisement.host_id,
                 &self.advertisement.boot_id,

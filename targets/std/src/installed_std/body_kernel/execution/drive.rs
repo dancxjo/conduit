@@ -5,10 +5,13 @@ impl BodyKernel<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn drive<W: Write, T: TimerAdapter>(
         &mut self,
-        state: &mut BodyExecutionState<'_, '_>,
+        state: &mut BodyExecutionState<'_>,
         output: &mut W,
         clock: &mut T,
         fore_output: &mut Option<&mut dyn BodyForeOutputAdapter>,
+        face_observer: &mut Option<
+            &mut dyn crate::body_execution::face_contribution::BodyFaceContributionObserver,
+        >,
         control: &RunControl,
         host_id: &conduit_core::HostId,
         boot_id: &conduit_core::BootId,
@@ -26,7 +29,7 @@ impl BodyKernel<'_> {
         let cancel_requested = cancel_requested || external_cancel();
         if !state.cancelling && !(control.stop_requested() || cancel_requested) {
             self.poll_creche(creche.as_deref_mut())?;
-            if let Some(observer) = state.face_observer.as_deref_mut() {
+            if let Some(observer) = face_observer.as_deref_mut() {
                 for route in &mut self.face_contribution_routes {
                     if !route.is_retired() || route.is_pending() {
                         route.poll(&mut self.scheduler, observer)?;
@@ -180,7 +183,9 @@ impl BodyKernel<'_> {
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
                 self.cancel_creche_call(cancellation, creche.as_deref_mut())?;
-            } else if crate::installed_std::face_contribution_route::is_face_contribution_call(operation) {
+            } else if crate::installed_std::face_contribution_route::is_face_contribution_call(
+                operation,
+            ) {
                 self.scheduler
                     .complete_host_call(
                         cancellation.node,
