@@ -16,9 +16,21 @@ impl StdHost {
             control: request.control,
             keyboard: None,
         };
+        let member_scope = conduit_body::PreparedBodyFragment::prepare_for_host(
+            request.wake,
+            request.plan,
+            request.global_play,
+            &self.advertisement,
+        )
+        .map_err(|_| "delegated Body Plan has no exact assignment to this current member")?;
+        // Every actual Plot and Mask partition must be selected on this same
+        // member incarnation. No local-fragments subset is promoted to a set.
+        if member_scope.local_fragments().count() != member_scope.body_fragment_count() {
+            return Err("delegated workset is not entirely on this current member".into());
+        }
         let layout = TickPreparationLayout::prepare_delegated(
             &run,
-            request.global_play,
+            member_scope,
             &self.advertisement,
             &self.kernel_resources,
             timer,
@@ -27,20 +39,8 @@ impl StdHost {
         let memory = self
             .kernel_resources
             .fund_tick_preparation(layout.peak_bytes)?;
-        let member_scope = conduit_body::PreparedBodyFragment::prepare_for_host(
-            request.wake,
-            request.plan,
-            request.global_play,
-            &self.advertisement,
-        )
-        .map_err(|_| "delegated Body Plan has no exact assignment to this current member")?;
         let scope =
             super::super::startup::PreparedStartupScope::new(request.plan, request.global_play)?;
-        // Every actual Plot and Mask partition must be selected on this same
-        // member incarnation. No local-fragments subset is promoted to a set.
-        if member_scope.local_fragments().count() != member_scope.body_fragment_count() {
-            return Err("delegated workset is not entirely on this current member".into());
-        }
         self.next_kernel_play_sequence
             .checked_add(1)
             .ok_or("member Play sequence exhausted")?;

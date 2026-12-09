@@ -136,7 +136,7 @@ impl<'a> PreparedBodyFragment<'a> {
     /// Whole resident Plots eligible for a single-fragment kernel on this
     /// incarnation. Split Plots and Mask chains remain in the fragment
     /// inventory. Use a scope checked by `prepare_for_host` for admission.
-    pub fn single_fragment_residents(self) -> impl Iterator<Item = &'a BodyPlotPlan> + 'a {
+    pub fn single_fragment_residents(self) -> impl Iterator<Item = &'a BodyPlotPlan> + Clone + 'a {
         self.plan.plots.iter().filter(move |part| {
             matches!(
                 part.plan.fragments.as_slice(),

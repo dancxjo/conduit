@@ -46,25 +46,32 @@ pub(crate) fn bounds() -> FragmentSetBounds {
 impl TickPreparationLayout {
     pub(crate) fn prepare_delegated<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
-        global_play: &conduit_body::BodyPlayIdentity,
+        scope: conduit_body::PreparedBodyFragment<'_>,
         host: &HostAdvertisement,
         ledger: &KernelResourceLedger,
         timer: &T,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
     ) -> Result<Self, String> {
-        let mut layout = Self::prepare_with_playback(
+        let plots = scope.single_fragment_residents();
+        if plots.clone().count() != request.plan.plots.len() {
+            return Err("delegated kernel requires one local fragment per resident Plot".into());
+        }
+        let mut layout = Self::prepare_local_plots(
             request,
+            plots,
             host,
             ledger,
             timer,
             false,
             selected_playback,
+            [None, None],
             None,
             None,
+            &[],
         )?;
         let extra = crate::body_execution::delegated_preparation_backing_bytes(
             request.plan,
-            global_play,
+            scope.play(),
             host,
         )?;
         add(&mut layout.peak_bytes, extra)?;
@@ -80,6 +87,7 @@ impl TickPreparationLayout {
     ) -> Result<Self, String> {
         Self::prepare_with_playback(request, host, ledger, timer, has_output, None, None, None)
     }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_playback<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
@@ -121,7 +129,7 @@ impl TickPreparationLayout {
     ) -> Result<Self, String> {
         Self::prepare_local_plots(
             request,
-            &request.plan.plots,
+            request.plan.plots.iter(),
             host,
             ledger,
             timer,
@@ -137,9 +145,9 @@ impl TickPreparationLayout {
     // The Body context supplies authority and identity. The selected resident
     // partitions supply the kernel storage and Fore inventory.
     #[allow(clippy::too_many_arguments)]
-    fn prepare_local_plots<T: TimerAdapter>(
+    fn prepare_local_plots<'a, T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
-        plots: &[conduit_body::BodyPlotPlan],
+        plots: impl Iterator<Item = &'a conduit_body::BodyPlotPlan> + Clone,
         host: &HostAdvertisement,
         ledger: &KernelResourceLedger,
         timer: &T,
@@ -150,19 +158,24 @@ impl TickPreparationLayout {
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
+        let n = plots.clone().count();
         if request.keyboard.is_some()
             || request.plan.body_time_requirement.is_some()
             || !request.plan.mask_topologies.is_empty()
-            || plots.is_empty()
-            || plots.len() > conduit_body::MAX_BODY_PLOTS
+            || n == 0
+            || n > conduit_body::MAX_BODY_PLOTS
         {
             return Err("selected IMAGE funded profile supports finite Tick/startup only".into());
         }
-        ledger.preflight_image_shape(plots.iter().flat_map(|part| &part.plan.fragments))?;
+        ledger.preflight_image_shape(plots.clone().flat_map(|part| &part.plan.fragments))?;
         if let Some(queue) = interaction {
-            fore::validate_interaction(plots, request.control, queue)?;
+            fore::validate_interaction(plots.clone(), request.control, queue)?;
         }
-        let first = &plots[0].plan;
+        let first = &plots
+            .clone()
+            .next()
+            .ok_or("resident layout has no Plot")?
+            .plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
         let mut items = 0u16;
@@ -173,7 +186,7 @@ impl TickPreparationLayout {
         let mut tick_vectors = 0usize;
         let mut maximum_deliveries = 0u16;
         let mut fore_count = 0usize;
-        for (index, part) in plots.iter().enumerate() {
+        for (index, part) in plots.clone().enumerate() {
             plans[index] = &part.plan;
             reservations[index] = (&part.plan, false);
             if part.plan.fragments.len() != 1 {
@@ -333,7 +346,6 @@ impl TickPreparationLayout {
                     .ok_or("Tick Fore count overflow")?;
             }
         }
-        let n = plots.len();
         let plans = &plans[..n];
         let lowered = lower_local_fragment_set_layout_from_plans(
             plans,
