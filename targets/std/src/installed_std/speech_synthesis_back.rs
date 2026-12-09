@@ -57,7 +57,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                         && output.admitted_bytes == conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
                         && output.value.byte_len <= conduit_std_offers::SPEECH_PCM_BLOCK_BYTES =>
                 {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     let input = BoundedValueRef::new(self.continuation, 1)
