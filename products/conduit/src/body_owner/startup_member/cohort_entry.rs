@@ -426,6 +426,7 @@ impl CohortWorker {
                     "disposition":"interrupted",
                     "global_play":self.cohort.play(),
                     "diagnostic":error,
+                    "last_observed_progress":self.cohort.last_observed_progress(),
                     "members":self.cohort.release_receipts(),
                 });
                 // Keep carrier custody available while the retained write recovers.

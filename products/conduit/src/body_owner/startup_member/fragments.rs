@@ -75,6 +75,7 @@ pub(super) struct FragmentMemberCohort {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
+    last_observed_progress: Option<FragmentRunProgress>,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
@@ -84,6 +85,10 @@ pub(super) struct FragmentMemberCohort {
 impl FragmentMemberCohort {
     pub(super) fn play(&self) -> &BodyPlayIdentity {
         &self.play
+    }
+
+    pub(super) fn last_observed_progress(&self) -> Option<FragmentRunProgress> {
+        self.last_observed_progress
     }
 
     pub(super) fn preparation_refusal(&self) -> Option<&str> {
@@ -203,6 +208,7 @@ impl Owner {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
+            last_observed_progress: None,
             run,
             prepared: Vec::with_capacity(members.len()),
             local,
@@ -299,6 +305,7 @@ impl Owner {
                 progress
             }
         };
+        cohort.last_observed_progress = Some(result);
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
         }

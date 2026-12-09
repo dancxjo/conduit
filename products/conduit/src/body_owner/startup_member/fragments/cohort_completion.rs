@@ -47,6 +47,7 @@ impl Owner {
                 "schema": "conduit.body/member-cohort-execution@1",
                 "disposition": "cancelled",
                 "stop_reason": stop_reason,
+                "last_observed_progress": cohort.last_observed_progress(),
                 "global_play": cohort.play(),
                 "members": cohort.release_receipts(),
             }),
