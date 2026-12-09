@@ -179,6 +179,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
             | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            // Context stores its token in the separately funded value store.
+            | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
             // Inline driver state only. Provider, Language and transport
