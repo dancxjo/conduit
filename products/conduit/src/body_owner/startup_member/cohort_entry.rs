@@ -26,8 +26,9 @@ pub(crate) enum StartupSelection {
 pub(crate) struct CohortSelection {
     schema: String,
     members: Vec<StartupMemberSelection>,
-    #[serde(default)]
-    include_owner: bool,
+    // An older cohort document may assert its expected placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    include_owner: Option<bool>,
     #[serde(default)]
     authorize_owner_ryan: bool,
     #[serde(default)]
@@ -108,15 +109,32 @@ fn read_selection(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 impl CohortSelection {
-    fn validate(&self) -> Result<(), String> {
-        if self.schema != "conduit.body/startup-member-cohort@1"
-            || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
-            || self.members.len() + usize::from(self.include_owner) < 2
-            || (self.include_owner && self.body_time.is_some())
-            || (!self.include_owner
+    fn includes_owner(&self, owner: &HostId) -> Result<bool, String> {
+        let selected = self.plots.iter().any(|plot| {
+            plot.placements
+                .iter()
+                .any(|placement| &placement.host == owner)
+        });
+        if self.include_owner.is_some_and(|legacy| legacy != selected) {
+            return Err(
+                "legacy include_owner assertion differs from the selected placements".into(),
+            );
+        }
+        if self.members.len() + usize::from(selected) < 2
+            || (selected && self.body_time.is_some())
+            || (!selected
                 && (!self.owner_audio_grants.is_empty()
                     || self.authorize_owner_ryan
                     || self.authorize_owner_ambient))
+        {
+            return Err("invalid bounded startup member cohort".into());
+        }
+        Ok(selected)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.schema != "conduit.body/startup-member-cohort@1"
+            || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
             || self.owner_audio_grants.len() > 2
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
         {
@@ -253,6 +271,12 @@ impl Owner {
             &selection,
         )?;
         let owner = self.host.advertisement();
+        let includes_owner = partitions.iter().any(|plot| {
+            plot.plan
+                .fragments
+                .iter()
+                .any(|fragment| fragment.host_id == owner.host_id)
+        });
         match selection.body_time.clone() {
             Some(requirement) => self.session.propose_with_body_time(
                 partitions,
@@ -268,7 +292,7 @@ impl Owner {
         self.persist(root)?;
         let members: Vec<_> = selection.members.iter().collect();
         let cohort =
-            self.prepare_fragment_member_cohort(&members, maximum_millis, selection.include_owner)?;
+            self.prepare_fragment_member_cohort(&members, maximum_millis, includes_owner)?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),
@@ -282,6 +306,7 @@ impl Owner {
         selection: &CohortSelection,
     ) -> Result<Vec<conduit_body::BodyPlotPlan>, String> {
         selection.validate()?;
+        let includes_owner = selection.includes_owner(&self.host.advertisement().host_id)?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
@@ -361,7 +386,7 @@ impl Owner {
             &members,
             &choices,
             crate::durable_host::current_time_millis()?,
-            selection.include_owner,
+            includes_owner,
         )
     }
 }
@@ -423,7 +448,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_remote_member_requires_explicit_owner_participation() {
+    fn one_remote_member_derives_owner_participation_from_placements() {
         let (root, mut owner) = super::super::super::service_workset_tests::fixture();
         let member = super::super::tests::selected(&mut owner, &root);
         let document = serde_json::json!({
@@ -433,9 +458,18 @@ mod tests {
                 "queue_items":1, "queue_bytes":8}],
         });
         let mut cohort: CohortSelection = serde_json::from_value(document).unwrap();
-        assert!(cohort.validate().is_err());
-        cohort.include_owner = true;
-        cohort.validate().unwrap();
+        let host = &owner.host.advertisement().host_id;
+        assert!(cohort.includes_owner(host).is_err());
+        cohort.plots[0].placements.push(SelectedPlacement {
+            gear: "ambient/source".into(),
+            host: host.clone(),
+            capability: "ambient-fixture".into(),
+        });
+        assert!(cohort.includes_owner(host).unwrap());
+        cohort.include_owner = Some(false);
+        assert!(cohort.includes_owner(host).is_err());
+        cohort.include_owner = Some(true);
+        assert!(cohort.includes_owner(host).unwrap());
         cohort.members.clear();
         assert!(cohort.validate().is_err());
         std::fs::remove_dir_all(root).unwrap();
@@ -463,10 +497,14 @@ mod tests {
             microphone.capability_id,
         );
         cohort.owner_audio_grants.push(grant.clone());
+        assert!(cohort.includes_owner(&current.host_id).is_err());
+        cohort.plots[0].placements.push(SelectedPlacement {
+            gear: "mic".into(),
+            host: current.host_id.clone(),
+            capability: grant.capability_id.clone(),
+        });
+        assert!(cohort.includes_owner(&current.host_id).unwrap());
         cohort.validate().unwrap();
-        cohort.include_owner = false;
-        assert!(cohort.validate().is_err());
-        cohort.include_owner = true;
         cohort.owner_audio_grants.push(grant);
         assert!(cohort.validate().is_err());
         std::fs::remove_dir_all(root).unwrap();
