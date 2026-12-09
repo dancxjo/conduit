@@ -66,41 +66,19 @@ impl Owner {
         selected.is_ok_and(|current| current == *grant)
     }
 
-    pub(super) fn plan_fragment_member_workset(
+    #[cfg(test)]
+    pub(super) fn plan_fragment_workset(
         &mut self,
         members: &[&StartupMemberSelection],
         plots: &[FragmentPlotSelection<'_>],
         body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
-    ) -> Result<(), String> {
-        self.plan_fragment_workset(members, plots, body_time, now_millis, false)
-    }
-
-    /// Plan exact placements on the original Owner and selected remote members.
-    /// The caller must run and retire the Owner's retained fragment assignment.
-    pub(super) fn plan_owner_and_member_workset(
-        &mut self,
-        members: &[&StartupMemberSelection],
-        plots: &[FragmentPlotSelection<'_>],
-        now_millis: u64,
-    ) -> Result<(), String> {
-        self.plan_fragment_workset(members, plots, None, now_millis, true)
-    }
-
-    fn plan_fragment_workset(
-        &mut self,
-        members: &[&StartupMemberSelection],
-        plots: &[FragmentPlotSelection<'_>],
-        body_time: Option<conduit_core::BodyTimeRequirement>,
-        now_millis: u64,
-        include_owner: bool,
     ) -> Result<(), String> {
         let partitions = self.prepare_fragment_workset(
             &self.session.evidence().body.workset,
             members,
             plots,
             now_millis,
-            include_owner,
         )?;
         let owner = self.host.advertisement();
         match body_time {
@@ -124,9 +102,15 @@ impl Owner {
         members: &[&StartupMemberSelection],
         plots: &[FragmentPlotSelection<'_>],
         now_millis: u64,
-        include_owner: bool,
     ) -> Result<Vec<BodyPlotPlan>, String> {
         self.require_workset_recovered()?;
+        let owner = self.host.advertisement();
+        let include_owner = plots.iter().any(|plot| {
+            plot.placements
+                .by_gear
+                .values()
+                .any(|placement| placement.host_id == owner.host_id)
+        });
         let host_count = members.len() + usize::from(include_owner);
         if self.host.is_playing() || self.session.realization().is_some() || host_count < 2 {
             return Err(
@@ -134,7 +118,6 @@ impl Owner {
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
-        let owner = self.host.advertisement();
         let mut hosts = Vec::with_capacity(host_count);
         if include_owner {
             selected_hosts.insert(owner.host_id.clone());

@@ -300,7 +300,7 @@ impl Owner {
         selection: &CohortSelection,
     ) -> Result<Vec<conduit_body::BodyPlotPlan>, String> {
         selection.validate()?;
-        let includes_owner = selection.includes_owner(&self.host.advertisement().host_id)?;
+        selection.includes_owner(&self.host.advertisement().host_id)?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
@@ -380,7 +380,6 @@ impl Owner {
             &members,
             &choices,
             crate::durable_host::current_time_millis()?,
-            includes_owner,
         )
     }
 }

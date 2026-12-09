@@ -193,10 +193,10 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         })
         .collect();
     assert!(owner
-        .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
+        .plan_fragment_workset(&members, &plots[..1], None, 1000)
         .is_err());
     assert!(owner
-        .plan_fragment_member_workset(&[&first, &first], &plots, None, 1000)
+        .plan_fragment_workset(&[&first, &first], &plots, None, 1000)
         .is_err());
     assert!(owner.session.realization().is_none());
     let requirement = conduit_core::BodyTimeRequirement::new(
@@ -206,7 +206,7 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     )
     .unwrap();
     owner
-        .plan_fragment_member_workset(&members, &plots, Some(requirement.clone()), 1000)
+        .plan_fragment_workset(&members, &plots, Some(requirement.clone()), 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan.workset, expected);
@@ -322,17 +322,14 @@ fn paired_planning_requires_the_original_owner_and_the_selected_member() {
         )
         .collect();
     assert!(owner
-        .plan_fragment_member_workset(&members, &plots, None, 1000)
+        .plan_fragment_workset(&members, &plots[..1], None, 1000)
         .is_err());
     assert!(owner
-        .plan_owner_and_member_workset(&members, &plots[..1], 1000)
-        .is_err());
-    assert!(owner
-        .plan_owner_and_member_workset(&[&member, &member], &plots, 1000)
+        .plan_fragment_workset(&[&member, &member], &plots, None, 1000)
         .is_err());
     assert!(owner.session.realization().is_none());
     owner
-        .plan_owner_and_member_workset(&members, &plots, 1000)
+        .plan_fragment_workset(&members, &plots, None, 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan.workset, expected);
