@@ -255,7 +255,12 @@ impl crate::StdHost {
             playback,
             ..InitialBases::default()
         };
+        #[cfg(target_os = "linux")]
         initial.stage_speech(&config, image, catalog, checked, &memory, recognizer, body)?;
+        #[cfg(not(target_os = "linux"))]
+        if recognizer.is_some() || body.is_some() {
+            return Err("selected Ambient speech composition requires Linux".into());
+        }
         initial.memory = Some(memory);
         Self::from_selected_initial_bases(config.clone(), image, catalog, initial)
     }

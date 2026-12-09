@@ -58,7 +58,7 @@ impl Owner {
         });
         let candidate = match (proposal.candidate_source.as_ref(), selected_source) {
             (Some(candidate), Some((owner, generation, source))) => {
-                let context = crate::source_check_worker::standard_context()?;
+                let context = conduit::source_check_worker::standard_context()?;
                 let mut projection =
                     SourceCheckProjection::new(&owner, generation, &source, context)
                         .map_err(debug)?;
