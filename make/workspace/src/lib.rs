@@ -3,6 +3,7 @@ use conduit_host_browser_make::BrowserMakePackage;
 use conduit_host_conduitos_make::ConduitOsMakePackage;
 use conduit_host_esp32_make::Esp32MakePackage;
 use conduit_host_hosted::HostedMakePackage;
+pub use conduit_host_hosted::{ollama_initialization, ryan_initialization};
 pub use conduit_host_hosted::{
     CheckedCpuInitialization, CheckedSourceCheckInitialization, CPU_BASE_KIND, CPU_IMPLEMENTATION,
     CRECHE_ENCOUNTER_BASE_KIND,
