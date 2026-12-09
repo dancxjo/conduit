@@ -190,8 +190,7 @@ impl KernelResourceLedger {
         Ok(bytes)
     }
 
-    /// Called only with the closed borrowed-Plan preparation footprint.
-    pub(crate) fn fund_tick_preparation(&self, bytes: usize) -> Result<ImageMemoryLease, String> {
+    fn image_heap(&self) -> Result<(&Arc<AtomicUsize>, usize), String> {
         self.require_available()?;
         let bounds = self
             .image_bounds
@@ -203,6 +202,24 @@ impl KernelResourceLedger {
             .image_memory
             .as_ref()
             .ok_or("original IMAGE counter missing")?;
+        Ok((used, limit))
+    }
+
+    /// Check a necessary lower bound without reserving any backing.
+    pub(crate) fn preflight_image_heap(&self, bytes: usize) -> Result<(), String> {
+        let (used, limit) = self.image_heap()?;
+        let charged = used.load(Ordering::Acquire);
+        if charged.checked_add(bytes).is_none_or(|total| total > limit) {
+            return Err(format!(
+                "selected IMAGE has {charged} bytes charged, {bytes} bytes needed for cohort drivers, and {limit} bytes admitted"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Called only with the closed borrowed-Plan preparation footprint.
+    pub(crate) fn fund_tick_preparation(&self, bytes: usize) -> Result<ImageMemoryLease, String> {
+        let (used, limit) = self.image_heap()?;
         reserve_image_memory(used, limit, bytes)
     }
     pub(crate) fn reserve_funded_body(

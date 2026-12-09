@@ -22,13 +22,17 @@ impl StdHost {
             .filter(|fragment| fragment.host_id == self.advertisement.host_id);
         self.kernel_resources
             .preflight_image_shape(local_fragments.clone())?;
+        let mut driver_bytes = 0usize;
         for fragment in local_fragments {
-            crate::installed_std::preparation::ordinary_driver_preparation_bytes(fragment)
+            let bytes = crate::installed_std::preparation::ordinary_driver_preparation_bytes(fragment)
                 .map_err(|error| {
                     format!("cohort owner fragment {}: {error}", fragment.fragment_id.as_str())
                 })?;
+            driver_bytes = driver_bytes
+                .checked_add(bytes)
+                .ok_or("cohort owner driver backing overflow")?;
         }
-        Ok(())
+        self.kernel_resources.preflight_image_heap(driver_bytes)
     }
 
     fn has_image_ryan_provider(&self) -> bool {
