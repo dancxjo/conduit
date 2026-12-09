@@ -5,7 +5,8 @@
 
 use crate::{EndpointPcmFramer, EndpointPcmRefusal, ENDPOINT_FRAME_BYTES, ENDPOINT_FRAME_SAMPLES};
 
-const PRE_ROLL: usize = 20;
+// Quiet leading sounds can precede the first sustained threshold crossing.
+const PRE_ROLL: usize = 40;
 const START: usize = 3;
 const MINIMUM_SPEECH: usize = 25;
 const END_SILENCE: usize = 80;
@@ -232,6 +233,38 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn quiet_leading_sound_survives_late_threshold_crossing() {
+        let mut endpoint = EnergyEndpoint::default();
+        let backing_capacity = endpoint.allocation_capacity();
+        let onset = 60;
+        let quiet_attack = onset - 30;
+        let frame = [1; ENDPOINT_FRAME_BYTES];
+        let mut emitted = 0;
+        for index in 0..onset + MINIMUM_SPEECH + END_SILENCE {
+            let samples = if index == quiet_attack {
+                frame
+            } else if (onset..onset + MINIMUM_SPEECH).contains(&index) {
+                [16; ENDPOINT_FRAME_BYTES]
+            } else {
+                [0; ENDPOINT_FRAME_BYTES]
+            };
+            let carrier = pcm(9, (index * ENDPOINT_FRAME_SAMPLES) as u64, &samples);
+            endpoint
+                .push(&carrier, |first, samples, reason| {
+                    assert_eq!(reason, EnergyEndpointReason::Silence);
+                    let first = first as usize / ENDPOINT_FRAME_SAMPLES;
+                    assert!(first <= quiet_attack, "quiet attack was discarded");
+                    let offset = (quiet_attack - first) * ENDPOINT_FRAME_BYTES;
+                    assert_eq!(&samples[offset..offset + ENDPOINT_FRAME_BYTES], &frame);
+                    emitted += 1;
+                })
+                .unwrap();
+        }
+        assert_eq!(emitted, 1);
+        assert_eq!(endpoint.allocation_capacity(), backing_capacity);
     }
 
     fn pcm(clock: u64, start: u64, frame: &[u8; ENDPOINT_FRAME_BYTES]) -> Vec<u8> {
