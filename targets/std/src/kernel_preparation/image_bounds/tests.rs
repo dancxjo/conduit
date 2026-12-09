@@ -60,3 +60,26 @@ fn zero_unused_line_capacity_is_absence_and_a_real_requirement_refuses() {
     );
     assert!(ledger.is_idle());
 }
+
+#[test]
+fn heap_preflight_checks_remaining_backing_without_reserving() {
+    use std::sync::atomic::Ordering;
+
+    let (host, _) = fixture();
+    let mut ledger = KernelResourceLedger::new(&host).unwrap();
+    let mut limits = bounds();
+    let counter = KernelResourceLedger::counter_backing_bytes();
+    limits.heap_arena_bytes = (counter + 4096) as u64;
+    ledger.bind_image_bounds(&limits).unwrap();
+    let charge = ledger.fund_tick_preparation(3072).unwrap();
+    let used = ledger.image_memory_observer();
+
+    ledger.preflight_image_heap(1024).unwrap();
+    assert!(ledger.preflight_image_heap(1025).is_err());
+    assert!(ledger.preflight_image_heap(usize::MAX).is_err());
+    assert_eq!(used.load(Ordering::Acquire), counter + 3072);
+
+    drop(charge);
+    ledger.preflight_image_heap(4096).unwrap();
+    assert_eq!(used.load(Ordering::Acquire), counter);
+}
