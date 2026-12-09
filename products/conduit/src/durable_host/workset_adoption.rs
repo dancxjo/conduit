@@ -10,14 +10,17 @@ use std::path::PathBuf;
 pub(crate) struct ProposeArgs {
     #[arg(long)]
     state_dir: PathBuf,
-    #[arg(long)]
-    source: PathBuf,
-    #[arg(long)]
-    source_owner: String,
-    #[arg(long)]
-    source_generation: u64,
-    #[arg(long)]
-    entry: String,
+    #[arg(long, required_unless_present = "remove_checked_plot", requires_all = ["source_owner", "source_generation", "entry"])]
+    source: Option<PathBuf>,
+    #[arg(long, requires = "source")]
+    source_owner: Option<String>,
+    #[arg(long, requires = "source")]
+    source_generation: Option<u64>,
+    #[arg(long, requires = "source")]
+    entry: Option<String>,
+    /// Remove one resident Plot selected by its exact checked identity.
+    #[arg(long, conflicts_with = "source")]
+    remove_checked_plot: Option<String>,
 }
 
 pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
@@ -35,37 +38,50 @@ pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
     if installation.joined_body_state.is_some() || evidence.body_id.as_str() != binding.body_id {
         return Err("proposal requires the original retained Body".into());
     }
-    let source = String::from_utf8(bounded_read(
-        &args.source,
-        conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64,
-    )?)
-    .map_err(|_| "selected Source must be UTF-8")?;
-    let report = check_selected_source(
-        &args.source_owner,
-        args.source_generation,
-        &source,
-        &args.entry,
-    )?;
-    let checked = report
-        .candidate
-        .checked_plot_id
-        .as_deref()
-        .ok_or("selected Source did not check")?;
     let mut proposed = evidence.body.workset.plots().to_vec();
-    proposed.push(conduit_body::ResidentPlot::new(
-        report.snapshot.source_document_id.as_str().into(),
-        checked.into(),
-    ));
+    let report = if let Some(checked) = args.remove_checked_plot {
+        let prior_count = proposed.len();
+        proposed.retain(|plot| plot.checked_plot_id.as_str() != checked);
+        if prior_count - proposed.len() != 1 {
+            return Err("removal must select exactly one retained checked Plot".into());
+        }
+        None
+    } else {
+        let path = args.source.ok_or("missing selected Source")?;
+        let source = String::from_utf8(bounded_read(
+            &path,
+            conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64,
+        )?)
+        .map_err(|_| "selected Source must be UTF-8")?;
+        let report = check_selected_source(
+            args.source_owner.as_deref().ok_or("missing Source owner")?,
+            args.source_generation.ok_or("missing Source generation")?,
+            &source,
+            args.entry.as_deref().ok_or("missing Source entry")?,
+        )?;
+        let checked = report
+            .candidate
+            .checked_plot_id
+            .as_deref()
+            .ok_or("selected Source did not check")?;
+        proposed.push(conduit_body::ResidentPlot::new(
+            report.snapshot.source_document_id.as_str().into(),
+            checked.into(),
+        ));
+        Some(report)
+    };
     let proposal = conduit_body_make::propose_checked_workset(
         &evidence.body,
         &evidence.body_id,
         evidence.body.workload_revision,
         proposed,
-        Some(conduit_body_make::CheckedWorksetCandidate {
-            snapshot: &report.snapshot,
-            context: &report.context,
-            report: &report,
-        }),
+        report
+            .as_ref()
+            .map(|report| conduit_body_make::CheckedWorksetCandidate {
+                snapshot: &report.snapshot,
+                context: &report.context,
+                report,
+            }),
     )
     .map_err(|error| format!("workset proposal refused: {error:?}"))?;
     println!(
