@@ -190,6 +190,7 @@ impl Carrier {
                 receipt: actual,
                 ready,
             } if actual.as_ref() == receipt => Ok(ready),
+            Reply::Refused { code } => Err(format!("member refused to advance Cords: {code}")),
             _ => Err("startup Cord progress differs from the committed fragment receipt".into()),
         }
     }
@@ -241,6 +242,7 @@ impl Carrier {
                 session_id,
                 global_play,
             } if session_id == self.session_id && &global_play == play => Ok(()),
+            Reply::Refused { code } => Err(format!("member refused to abort fragments: {code}")),
             _ => Err("startup abort acknowledgment differs from the fragment Play".into()),
         }
     }
@@ -257,6 +259,7 @@ impl Carrier {
             Reply::CompletedFragmentsReleased { receipt: actual } if actual.as_ref() == receipt => {
                 Ok(())
             }
+            Reply::Refused { code } => Err(format!("member refused to release fragments: {code}")),
             _ => Err(
                 "completed fragment release acknowledgment differs from the original receipt"
                     .into(),
@@ -274,6 +277,7 @@ impl Carrier {
         })?;
         match self.receive()? {
             Reply::FragmentsCancelled { receipt: actual } if actual.as_ref() == receipt => Ok(()),
+            Reply::Refused { code } => Err(format!("member refused to cancel fragments: {code}")),
             _ => Err(
                 "startup cancellation acknowledgment differs from the fragment preparation".into(),
             ),
@@ -290,6 +294,7 @@ fn checked_drive_reply(
             receipt: actual,
             progress,
         } if actual.as_ref() == receipt => Ok(progress),
+        Reply::Refused { code } => Err(format!("member refused to drive fragments: {code}")),
         _ => Err("startup execution progress differs from the committed fragment receipt".into()),
     }
 }
