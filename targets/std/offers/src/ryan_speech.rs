@@ -18,8 +18,7 @@ pub const RYAN_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
 pub const RYAN_CONTENT_PROFILE: &str = "std/ryan-onnx-provider-closure@1";
 pub const RYAN_MAXIMUM_SEGMENTS: u32 = 32;
 pub const RYAN_PCM_BLOCK_BYTES: u32 = crate::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES;
-pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
-    + crate::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 2;
+pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 = crate::AUDIO_CONVERT_PCM_REPLY_SOURCE_BLOCK_BYTES;
 
 pub fn ryan_streaming_kind() -> conduit_core::Kind {
     conduit_tongues::streaming_synthesize_semantic_contract()

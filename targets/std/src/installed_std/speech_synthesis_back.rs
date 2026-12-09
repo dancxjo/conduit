@@ -70,7 +70,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                         && output.admitted_bytes == self.maximum_block_bytes
                         && output.value.byte_len <= self.maximum_block_bytes =>
                 {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     if self.reply_event_output

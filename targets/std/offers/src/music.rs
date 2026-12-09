@@ -296,6 +296,9 @@ pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
 pub const AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-pcm-reply-conversion@1";
 pub const AUDIO_CONVERT_PCM_REPLY_OPERATION: &str = "conduit.host/pcm-reply-convert@1";
 pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES: u16 = 400;
+pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_BLOCK_BYTES: u32 =
+    conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+        + AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 2;
 pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES: u16 =
     ((AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 48_000).div_ceil(22_050)) as u16;
 const _: () = assert!(
@@ -303,7 +306,7 @@ const _: () = assert!(
         <= conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES
 );
 pub const AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES: u32 =
-    AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+    AUDIO_CONVERT_PCM_REPLY_SOURCE_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
     as u32
     + AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES as u32 * 4
