@@ -28,6 +28,8 @@ mod boxed_preparation;
 pub use boxed_preparation::{KernelPreparationError, PreparedKernelStorage};
 #[cfg(feature = "alloc")]
 mod compact_f32;
+#[cfg(feature = "alloc")]
+mod confirmed_delivery;
 mod cord_prefix;
 mod debug_control;
 mod derived_value;
