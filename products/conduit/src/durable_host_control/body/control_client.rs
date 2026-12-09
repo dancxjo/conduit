@@ -57,10 +57,17 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
             super::super::startup_member::Command::PrepareFragments { .. } => {
                 Duration::from_secs(25)
             }
-            // Arming revalidates the selected member before binding its
-            // listener. Leave time for that check on installed hardware.
-            super::super::startup_member::Command::ArmFragmentCord { .. } => {
+            // These startup operations revalidate the selected member before
+            // changing or confirming retained preparation.
+            super::super::startup_member::Command::ArmFragmentCord { .. }
+            | super::super::startup_member::Command::ConfirmFragmentCords { .. }
+            | super::super::startup_member::Command::CommitFragments { .. }
+            | super::super::startup_member::Command::AbortFragments { .. } => {
                 Duration::from_secs(10)
+            }
+            // Advancing can also perform bounded authenticated line startup.
+            super::super::startup_member::Command::AdvanceFragmentCords { .. } => {
+                Duration::from_secs(25)
             }
             // The selected TCP connection has its own checked 30 s ceiling.
             // Allow the local reply time after that bounded operation.
