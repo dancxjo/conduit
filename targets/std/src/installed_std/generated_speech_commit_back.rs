@@ -9,6 +9,12 @@ use conduit_kernel::{
 };
 use std::collections::VecDeque;
 
+pub(super) static REPLY_EVENTS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION,
     budget,
@@ -254,8 +260,11 @@ impl GeneratedSpeechCommitHost {
 }
 
 fn is_generated_commit(placement: &PlannedGear) -> bool {
-    placement.implementation_id.as_str()
-        == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
+    )
 }
 
 pub(super) fn prepare_hosts(

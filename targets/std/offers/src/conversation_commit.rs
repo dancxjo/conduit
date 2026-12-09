@@ -11,6 +11,8 @@ pub const RECOGNIZED_TURN_COMMIT_ARTIFACT: &str = "conduit-std-host/recognized-t
 pub const RECOGNIZED_TURN_COMMIT_OPERATION: &str = "conduit.host/recognized-turn-commit@1";
 
 pub const GENERATED_SPEECH_COMMIT_PROFILE: &str = "std/generated-speech-commit-kernel@2";
+pub const GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION: &str =
+    "std/generated-reply-events-commit@1";
 pub const GENERATED_SPEECH_COMMIT_IMPLEMENTATION: &str = "std/generated-speech-commit@2";
 pub const GENERATED_SPEECH_COMMIT_ARTIFACT: &str = "conduit-std-host/generated-speech-commit@2";
 pub const GENERATED_SPEECH_PUSH_OPERATION: &str = "conduit.host/generated-speech-push@1";
@@ -82,12 +84,18 @@ fn speech_commit_offer(
         maximum_input_bytes: input,
         maximum_output_bytes,
     };
+    let implementation =
+        if kind.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+            GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
+        } else {
+            GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+        };
     let mut offer = BackOfferBuilder::new(
         kind,
         Back {
             capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(GENERATED_SPEECH_COMMIT_PROFILE),
-            implementation_id: ImplementationId::from(GENERATED_SPEECH_COMMIT_IMPLEMENTATION),
+            implementation_id: ImplementationId::from(implementation),
             artifact_id: ArtifactId::from(GENERATED_SPEECH_COMMIT_ARTIFACT),
             host_calls: vec![
                 operation(GENERATED_SPEECH_PUSH_OPERATION, maximum_input_bytes),
