@@ -17,7 +17,7 @@ fn confirmed_egress_reuses_one_transfer_of_sign_slots() {
             RouteRange { start: 0, len: 1 },
             &[RouteTarget {
                 cord,
-                sink: CordEndpoint::Remote(endpoint),
+                sink: crate::CordEndpoint::Remote(endpoint),
             }],
         )
         .unwrap();
