@@ -44,6 +44,20 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         // Windows can take longer than the deadline for ordinary control calls.
         #[cfg(windows)]
         Request::BodyBrowserComplete { .. } => Duration::from_secs(10),
+        // Member preparation funds and lowers the selected fragment before
+        // replying, just as local Body Start does.
+        Request::StartupMember { command, .. } => match command.as_ref() {
+            super::super::startup_member::Command::Prepare { .. }
+            | super::super::startup_member::Command::PrepareFragments { .. } => {
+                Duration::from_secs(10)
+            }
+            // The selected TCP connection has its own checked 30 s ceiling.
+            // Allow the local reply time after that bounded operation.
+            super::super::startup_member::Command::PrepareFragmentCord { .. } => {
+                Duration::from_secs(30) + CONTROL_DEADLINE
+            }
+            _ => CONTROL_DEADLINE,
+        },
         // Start prepares the selected workset before acknowledging the request.
         Request::BodyStart { .. }
         | Request::BodyStartRenewing { .. }
