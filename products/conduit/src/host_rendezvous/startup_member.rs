@@ -38,7 +38,23 @@ pub(super) fn serve(
         {
             poll_interruptibly(line, state, *session_id, preparation_id, receipt)?
         } else {
-            crate::durable_host_control::startup_member::call(state, command)?
+            let stage = match &command {
+                Command::PrepareFragments { .. } => "prepare fragments",
+                Command::ArmFragmentCord { .. } => "arm fragment Cord",
+                Command::PrepareFragmentCord { .. } => "prepare fragment Cord",
+                Command::ConfirmFragmentCords { .. } => "confirm fragment Cords",
+                Command::CommitFragments { .. } => "commit fragments",
+                Command::AdvanceFragmentCords { .. } => "advance fragment Cords",
+                Command::DriveFragments { .. } => "drive fragments",
+                _ => "startup member request",
+            };
+            let started = std::time::Instant::now();
+            crate::durable_host_control::startup_member::call(state, command).map_err(|error| {
+                format!(
+                    "{stage} failed after {} ms: {error}",
+                    started.elapsed().as_millis()
+                )
+            })?
         };
         match &reply {
             Reply::Resumed {

@@ -51,9 +51,11 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
             // replying. The signed challenge still owns its own expiry.
             super::super::startup_member::Command::BeginResume { .. }
             | super::super::startup_member::Command::Resume { .. } => Duration::from_secs(10),
-            super::super::startup_member::Command::Prepare { .. }
-            | super::super::startup_member::Command::PrepareFragments { .. } => {
-                Duration::from_secs(10)
+            super::super::startup_member::Command::Prepare { .. } => Duration::from_secs(10),
+            // Keep time for the member to lower and fund a larger checked
+            // fragment while leaving margin for the 30 s startup carrier.
+            super::super::startup_member::Command::PrepareFragments { .. } => {
+                Duration::from_secs(25)
             }
             // The selected TCP connection has its own checked 30 s ceiling.
             // Allow the local reply time after that bounded operation.
