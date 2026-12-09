@@ -70,7 +70,15 @@ impl Owner {
             }
             _ => {}
         }
-        if control.stop_requested() {
+        let now = Instant::now();
+        let stop_reason = if control.stop_requested() {
+            Some("operator")
+        } else if now >= cohort.run.deadline {
+            Some("service-deadline")
+        } else {
+            None
+        };
+        if let Some(stop_reason) = stop_reason {
             cohort.run.phase = Phase::Uncertain;
             if matches!(phase, Phase::Prepared) {
                 self.ensure_execution_retained(root)?;
@@ -82,6 +90,7 @@ impl Owner {
                 let receipt = serde_json::json!({
                     "schema": "conduit.body/member-cohort-execution@1",
                     "disposition": "aborted-before-commit",
+                    "stop_reason": stop_reason,
                     "global_play": cohort.play(),
                     "members": cohort.release_receipts(),
                 });
@@ -111,11 +120,11 @@ impl Owner {
                     until: (now + MEMBER_ROUND_INTERVAL).min(cohort.run.deadline),
                 });
             }
-            self.cancel_committed_fragment_cohort(root, cohort)?;
+            self.cancel_committed_fragment_cohort(root, cohort, stop_reason)?;
             cohort.run.phase = Phase::Released;
             return Ok(Turn::Released);
         }
-        if let Some(until) = cohort.run.ready_at(Instant::now())? {
+        if let Some(until) = cohort.run.ready_at(now)? {
             return Ok(Turn::Waiting { until });
         }
 

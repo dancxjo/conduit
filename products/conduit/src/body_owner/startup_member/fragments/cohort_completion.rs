@@ -15,6 +15,7 @@ impl Owner {
         &mut self,
         root: &Path,
         cohort: &mut FragmentMemberCohort,
+        stop_reason: &str,
     ) -> Result<(), String> {
         self.require_committed_fragment_cohort(cohort)?;
         self.ensure_execution_retained(root)?;
@@ -45,6 +46,7 @@ impl Owner {
             serde_json::json!({
                 "schema": "conduit.body/member-cohort-execution@1",
                 "disposition": "cancelled",
+                "stop_reason": stop_reason,
                 "global_play": cohort.play(),
                 "members": cohort.release_receipts(),
             }),
