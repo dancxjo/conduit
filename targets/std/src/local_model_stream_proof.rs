@@ -155,6 +155,8 @@ fn run_with_selected_output(
                 .ok_or("stream proof needs a selected reply back")?,
             conduit_std_offers::generated_streaming_replies_commit_offer(),
         ]
+    } else if mode == Output::Sentences {
+        vec![conduit_std_offers::generated_speech_commit_offer()]
     } else {
         Vec::new()
     };
@@ -212,9 +214,17 @@ fn run_with_selected_output(
     } else {
         (conduit_ai::LLM_STREAM_GENERATE_KIND, "")
     };
+    let output_bound = if mode == Output::Replies {
+        format!(
+            " <= {}B",
+            conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES
+        )
+    } else {
+        String::new()
+    };
     let source = format!("plot stream-proof (
  >> request: ProofRequest{input_flow}
- chunks: ProofChunk...| >>
+ chunks: ProofChunk...|{output_bound} >>
 ) {{
  model: {model_kind}(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = {MAXIMUM_TEXT_BYTES}, maximum-work-units = 4096, maximum-history-items = 0)
  request >> model.request
