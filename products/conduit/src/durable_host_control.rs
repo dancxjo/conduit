@@ -95,6 +95,11 @@ mod body;
 mod body_birth;
 #[path = "durable_host_control/body_run.rs"]
 mod body_run;
+#[cfg(target_os = "linux")]
+#[path = "durable_host_control/workset_adoption.rs"]
+mod workset_adoption;
+#[cfg(target_os = "linux")]
+pub(crate) use workset_adoption::adopt_running_workset;
 #[cfg(any(unix, windows))]
 #[path = "durable_host_control/browser.rs"]
 pub(crate) mod browser;
@@ -874,6 +879,11 @@ enum Response {
         protocol: u16,
         show: Box<MaskShow>,
         advertisement: HostAdvertisement,
+    },
+    #[cfg(target_os = "linux")]
+    BodyWorksetAdopted {
+        protocol: u16,
+        receipt: serde_json::Value,
     },
     BodyRunRequested {
         protocol: u16,
@@ -2020,6 +2030,17 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 maximum_millis,
                 renewals: 0,
             })
+            .unwrap_or_else(|code| refused(&code)),
+        #[cfg(target_os = "linux")]
+        Request::BodyAdoptWorkset {
+            protocol,
+            expected_boot_id,
+            expected_offer_generation,
+            adoption,
+            ..
+        } if protocol == PROTOCOL => runtime
+            .apply_running_workset(&expected_boot_id, expected_offer_generation, adoption)
+            .map(|receipt| Response::BodyWorksetAdopted { protocol: PROTOCOL, receipt })
             .unwrap_or_else(|code| refused(&code)),
         Request::BodyStartRenewing {
             protocol,

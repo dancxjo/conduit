@@ -10,6 +10,13 @@ use std::path::PathBuf;
 pub(crate) struct Args {
     #[arg(long)]
     state_dir: PathBuf,
+    /// Apply through the running owner's local control session.
+    #[arg(long, requires_all = ["expected_boot", "expected_offer_generation"])]
+    running: bool,
+    #[arg(long, requires = "running")]
+    expected_boot: Option<String>,
+    #[arg(long, requires = "running")]
+    expected_offer_generation: Option<u64>,
     #[arg(long)]
     proposal: PathBuf,
     /// SHA-256 of the exact proposal reviewed by the local operator.
@@ -25,8 +32,8 @@ pub(crate) struct Args {
 }
 
 /// Affine local approval. The proposal bytes themselves cannot mint this value.
-/// Construction stays in the stopped operator entrance under both owner locks.
-pub(in crate::durable_host) struct LocalWorksetApproval {
+/// Construction follows local control authentication or both stopped-owner locks.
+pub(crate) struct LocalWorksetApproval {
     proposal: BodyWorksetProposalInfoV1,
     source: Option<(String, u64, String)>,
 }
@@ -38,32 +45,86 @@ impl LocalWorksetApproval {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorksetAdoptionRequest {
+    pub proposal: String,
+    pub approve_sha256: String,
+    pub source: Option<(String, u64, String)>,
+}
+
+impl WorksetAdoptionRequest {
+    pub(crate) fn into_approval(self) -> Result<LocalWorksetApproval, String> {
+        if self.proposal.len() > MAX_WORKSET_PROPOSAL_BYTES
+            || self.approve_sha256 != format!("{:x}", Sha256::digest(self.proposal.as_bytes()))
+        {
+            return Err(
+                "proposal differs from the operator-approved SHA-256 or exceeds its bound".into(),
+            );
+        }
+        let proposal: BodyWorksetProposalInfoV1 = serde_json::from_str(&self.proposal)
+            .map_err(|error| format!("workset proposal: {error}"))?;
+        match (&proposal.candidate_source, &self.source) {
+            (None, None) => {}
+            (Some(_), Some((owner, generation, source)))
+                if !owner.is_empty()
+                    && owner.len() <= conduit_plot::MAX_CHECK_LABEL_BYTES
+                    && *generation > 0
+                    && source.len() <= conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES => {}
+            _ => {
+                return Err(
+                    "proposal requires an independent selection for exactly its new Source".into(),
+                )
+            }
+        }
+        Ok(LocalWorksetApproval {
+            proposal,
+            source: self.source,
+        })
+    }
+}
+
 pub(crate) fn run(args: Args) -> Result<(), String> {
     let root = args
         .state_dir
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    let proposal = String::from_utf8(bounded_read(
+        &args.proposal,
+        MAX_WORKSET_PROPOSAL_BYTES as u64,
+    )?)
+    .map_err(|_| "workset proposal must be UTF-8")?;
+    let source = match (args.source, args.source_owner, args.source_generation) {
+        (None, None, None) => None,
+        (Some(path), Some(owner), Some(generation)) => Some((
+            owner,
+            generation,
+            String::from_utf8(bounded_read(
+                &path,
+                conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64,
+            )?)
+            .map_err(|_| "selected Source must be UTF-8")?,
+        )),
+        _ => return Err("incomplete independent Source selection".into()),
+    };
+    let request = WorksetAdoptionRequest {
+        proposal,
+        approve_sha256: args.approve_sha256,
+        source,
+    };
+    if args.running {
+        return crate::durable_host_control::adopt_running_workset(
+            &root,
+            args.expected_boot.ok_or("missing expected owner Boot")?,
+            args.expected_offer_generation
+                .ok_or("missing expected owner offer generation")?,
+            request,
+        );
+    }
     let _host = owner_lock::acquire(&root)?;
     let _body = owner_lock::body(&root)?;
-    let bytes = bounded_read(&args.proposal, MAX_WORKSET_PROPOSAL_BYTES as u64)?;
-    if args.approve_sha256 != format!("{:x}", Sha256::digest(&bytes)) {
-        return Err("proposal differs from the operator-approved SHA-256".into());
-    }
-    let proposal: BodyWorksetProposalInfoV1 =
-        serde_json::from_slice(&bytes).map_err(|error| format!("workset proposal: {error}"))?;
-    let source = match (args.source, args.source_owner, args.source_generation) {
-        (None, None, None) if proposal.candidate_source.is_none() => None,
-        (Some(path), Some(owner), Some(generation)) if proposal.candidate_source.is_some() => {
-            let bytes = bounded_read(&path, conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64)?;
-            let source = String::from_utf8(bytes).map_err(|_| "selected Source must be UTF-8")?;
-            Some((owner, generation, source))
-        }
-        _ => {
-            return Err(
-                "proposal requires an independent selection for exactly its new Source".into(),
-            )
-        }
-    };
+    let approval = request.into_approval()?;
+    let proposal = &approval.proposal;
     owner::recover_retained_state(&root)?;
     let installation = read_installation(&root.join("installation.json"))?;
     if installation
@@ -102,8 +163,7 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
         #[cfg(feature = "native-display")]
         None,
     )?;
-    let receipt =
-        owner::adopt_stopped_workset(&root, host, LocalWorksetApproval { proposal, source })?;
+    let receipt = owner::adopt_stopped_workset(&root, host, approval)?;
     println!(
         "{}",
         serde_json::to_string(&receipt).map_err(|error| error.to_string())?
