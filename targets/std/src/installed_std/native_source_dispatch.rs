@@ -1,8 +1,10 @@
 //! Installed dispatch for the independently selected immediate Source.
 use super::*;
+use crate::selected_native_source::{NativeProvider, NativeSourceOperation};
+use std::borrow::BorrowMut;
 
-pub(super) fn complete(
-    source: &mut crate::selected_native_source::PreparedNativeSource<'_>,
+pub(super) fn complete<P: BorrowMut<NativeProvider>>(
+    source: &mut NativeSourceOperation<P>,
     request: conduit_kernel::scheduler::HostCallRequest,
     scheduler: &mut InstalledScheduler,
     host_calls: &mut prepared_host_calls::PreparedHostCalls<'_>,
@@ -54,8 +56,8 @@ pub(crate) fn supports_with_adapters(
 }
 
 /// Poll the sole outstanding worker request; cancellation retains cleanup custody.
-pub(super) fn poll(
-    source: &mut crate::selected_native_source::PreparedNativeSource<'_>,
+pub(super) fn poll<P: BorrowMut<NativeProvider>>(
+    source: &mut NativeSourceOperation<P>,
     cancelled: bool,
     scheduler: &mut InstalledScheduler,
     host_calls: &mut prepared_host_calls::PreparedHostCalls<'_>,

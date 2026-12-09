@@ -12,6 +12,7 @@ use definition::validate_definition;
 mod worker;
 use conduit_core::*;
 use conduit_kernel::NodeId;
+use std::borrow::BorrowMut;
 #[cfg(target_os = "linux")]
 pub(crate) use worker::linux_thread::{OwnedLinuxThreadJoinFailure, Thread as OwnedLinuxThread};
 pub use worker::{
@@ -51,7 +52,7 @@ pub(crate) struct InitializedNativeSource {
     pub(super) backing: Option<crate::kernel_preparation::BaseBackingReservation>,
     _image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
-enum NativeProvider {
+pub(crate) enum NativeProvider {
     Immediate(Box<dyn ImmediateNativeSource>),
     Worker(worker::NativeWorker),
 }
@@ -123,10 +124,13 @@ impl crate::StdHost {
     }
 }
 
-pub(crate) struct PreparedNativeSource<'a> {
+pub(crate) type PreparedNativeSource<'a> = NativeSourceOperation<&'a mut NativeProvider>;
+
+/// Keep the admitted operation and cancellation state with provider custody.
+pub(crate) struct NativeSourceOperation<P: BorrowMut<NativeProvider>> {
     pub(crate) node: NodeId,
     operation: BoundBaseOperation,
-    provider: &'a mut NativeProvider,
+    provider: P,
     output: Box<[u8]>,
     next_request: u32,
     pending: Option<NativePending>,
@@ -138,7 +142,7 @@ struct NativePending {
     generation: u64,
     lease: BaseOperationLease,
 }
-impl PreparedNativeSource<'_> {
+impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
     pub(crate) fn retained_backing_bytes(&self) -> Option<usize> {
         self.operation
             .retained_backing_bytes()?
@@ -155,7 +159,7 @@ impl PreparedNativeSource<'_> {
         self.cancelled = true;
         self.cancellation_started
             .get_or_insert_with(std::time::Instant::now);
-        if let NativeProvider::Worker(worker) = self.provider {
+        if let NativeProvider::Worker(worker) = self.provider.borrow_mut() {
             worker.cancel();
         }
     }
@@ -181,7 +185,7 @@ impl PreparedNativeSource<'_> {
             .next_request
             .checked_add(1)
             .ok_or("native Source request sequence exhausted")?;
-        match self.provider {
+        match self.provider.borrow_mut() {
             NativeProvider::Immediate(provider) => {
                 let result = provider.read(input, &mut self.output);
                 let bytes = result.as_ref().copied().unwrap_or(0);
@@ -225,7 +229,7 @@ impl PreparedNativeSource<'_> {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
-        let NativeProvider::Worker(worker) = self.provider else {
+        let NativeProvider::Worker(worker) = self.provider.borrow_mut() else {
             return Err("immediate Source cannot own pending IO".into());
         };
         if self
@@ -267,7 +271,7 @@ impl PreparedNativeSource<'_> {
         Ok(Some((pending.request, &self.output[..bytes])))
     }
 }
-impl Drop for PreparedNativeSource<'_> {
+impl<P: BorrowMut<NativeProvider>> Drop for NativeSourceOperation<P> {
     fn drop(&mut self) {
         if self.pending.is_none() {
             return;

@@ -151,7 +151,7 @@ impl InitializedNativeSource {
         else {
             return Ok(None);
         };
-        Ok(Some(PreparedNativeSource {
+        Ok(Some(NativeSourceOperation {
             node,
             operation,
             provider: &mut self.provider,
