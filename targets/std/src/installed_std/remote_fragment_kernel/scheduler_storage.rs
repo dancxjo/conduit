@@ -37,29 +37,17 @@ impl RemoteSchedulerStorage {
                 .ok_or("remote fragment Sign item budget overflow")?;
             maximum_value_bytes = maximum_value_bytes.max(budget.maximum_value_bytes);
         }
-        for endpoint in &lowered.remote_endpoints {
-            if endpoint.direction == RemoteCordDirection::Ingress {
-                let cord = exact_cord(lowered, endpoint.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or("remote ingress value item budget overflow")?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or("remote ingress value byte budget overflow")?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
-        }
-        for port in &lowered.fore_ports {
-            if port.direction == conduit_core::PortDirection::Input {
-                let cord = exact_cord(lowered, port.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or("external Fore ingress value item budget overflow")?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or("external Fore ingress value byte budget overflow")?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
+        // A queued value can coexist with a producer's current Host Call
+        // and a receiver's already dispatched call. Fund Cord storage once
+        // from the lowered Plan, including fragment-local Cords.
+        value_items = value_items
+            .checked_add(lowered.cord_value_slots)
+            .ok_or("remote fragment Cord value item budget overflow")?;
+        value_bytes = value_bytes
+            .checked_add(lowered.cord_value_bytes)
+            .ok_or("remote fragment Cord value byte budget overflow")?;
+        for cord in &lowered.cords {
+            maximum_value_bytes = maximum_value_bytes.max(cord.spec.byte_capacity);
         }
         let sign_items = sign_items.max(retention.event_items);
         // Local Fore correlation retains one kernel Sign per admitted transfer.
