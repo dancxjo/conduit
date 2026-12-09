@@ -218,6 +218,7 @@ impl RyanBodyProvider {
     pub(crate) fn from_checked_image(
         host: &crate::StdHostConfig,
         selection: conduit_host_hosted::ryan_initialization::CheckedRyanInitialization,
+        reply_events: bool,
     ) -> Result<Self, String> {
         use std::io::Read;
         let mut config = Vec::new();
@@ -248,7 +249,7 @@ impl RyanBodyProvider {
             "grant/installed-ryan",
             Some(digest),
             selection.maximum_calls,
-            false,
+            reply_events,
         )
     }
 

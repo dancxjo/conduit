@@ -52,9 +52,21 @@ impl InitialRyan {
             .iter()
             .find(|base| base.kind == RYAN_BASE_KIND && base.driver == RYAN_PROVIDER_IMPLEMENTATION)
             .ok_or("selected IMAGE has no exact Ryan Base")?;
+        let selected_voice = |implementation: &str| {
+            image
+                .manifest
+                .implementations
+                .iter()
+                .any(|id| id == implementation)
+        };
+        let raw = selected_voice(conduit_std_offers::RYAN_STREAM_IMPLEMENTATION);
+        let reply_events = selected_voice(conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION);
+        if raw == reply_events {
+            return Err("selected IMAGE must choose exactly one Ryan synthesis Back".into());
+        }
         let lease =
             memory.reserve(RYAN_PREPARATION_BACKING + ImageMemoryLease::owned_backing_bytes())?;
-        let mut provider = RyanBodyProvider::from_checked_image(&config, selection)?;
+        let mut provider = RyanBodyProvider::from_checked_image(config, selection, reply_events)?;
         let capabilities = provider
             .selected_offers()
             .into_iter()
@@ -66,12 +78,6 @@ impl InitialRyan {
                     .any(|id| id == offer.implementation.implementation_id.as_str())
             })
             .collect::<Vec<_>>();
-        if !capabilities.iter().any(|offer| {
-            offer.implementation.implementation_id.as_str()
-                == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
-        }) {
-            return Err("selected IMAGE has no Ryan synthesis Back".into());
-        }
         let instance_id = provider.authority_grant().grant_id.as_str().into();
         let pool = provider.bind_image_base(&base.id, lease);
         let entry = BaseProviderEntry {

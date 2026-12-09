@@ -54,14 +54,12 @@ pub(super) fn offer() -> ImplementationOffer {
     }
 }
 
-pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 2] {
+pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 4] {
     use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
     use conduit_std_offers::*;
-    let voice = ryan_streaming_kind();
-    let commit = generated_reply_commit_offer();
-    [
+    let voice_metadata = |implementation: &str, voice: conduit_core::Kind, operation: &str| {
         (
-            RYAN_STREAM_IMPLEMENTATION.into(),
+            implementation.into(),
             ImplementationMetadata {
                 kind: voice.kind_id.as_str().into(),
                 contract_revision: voice.kind_contract_revision.as_str().into(),
@@ -69,10 +67,12 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
                 prerequisites: vec![
                     PrerequisiteNode::Base(RYAN_BASE_KIND.into()),
                     PrerequisiteNode::Resource(RYAN_RESOURCE_CLASS.into()),
-                    PrerequisiteNode::HostCall(RYAN_STREAM_OPERATION.into()),
+                    PrerequisiteNode::HostCall(operation.into()),
                 ],
             },
-        ),
+        )
+    };
+    let commit_metadata = |commit: conduit_core::CapabilityOffer| {
         (
             commit.implementation.implementation_id.as_str().into(),
             ImplementationMetadata {
@@ -85,7 +85,21 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
                     .map(|call| PrerequisiteNode::HostCall(call.contract_id.as_str().into()))
                     .collect(),
             },
+        )
+    };
+    [
+        voice_metadata(
+            RYAN_STREAM_IMPLEMENTATION,
+            ryan_streaming_kind(),
+            RYAN_STREAM_OPERATION,
         ),
+        voice_metadata(
+            RYAN_REPLY_STREAM_IMPLEMENTATION,
+            conduit_tongues::speech_synthesize_reply_events_contract(),
+            RYAN_REPLY_STREAM_OPERATION,
+        ),
+        commit_metadata(generated_reply_commit_offer()),
+        commit_metadata(generated_reply_events_commit_offer()),
     ]
 }
 
