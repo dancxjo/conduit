@@ -26,15 +26,13 @@ pub enum GeneratedReplyEvent {
 
 impl GeneratedReplyEvent {
     pub fn encode(&self) -> Result<Vec<u8>, GeneratedTextFlowRefusal> {
-        let (reply, tag, payload) = match self {
-            Self::Delta { reply, chunk } => (*reply, 0, encode_generated_text_chunk(chunk)?),
-            Self::Completed { reply } => (*reply, 1, Vec::new()),
+        let (reply, payload) = match self {
+            Self::Delta { reply, chunk } => (*reply, Some(encode_generated_text_chunk(chunk)?)),
+            Self::Completed { reply } => (*reply, None),
         };
-        let mut bytes = Vec::with_capacity(HEADER_BYTES + payload.len());
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&reply.to_le_bytes());
-        bytes.push(tag);
-        bytes.extend_from_slice(&payload);
+        let length = HEADER_BYTES + payload.as_ref().map_or(0, Vec::len);
+        let mut bytes = alloc::vec![0; length];
+        encode_generated_reply_event_into(reply, payload.as_deref(), &mut bytes)?;
         Ok(bytes)
     }
 
@@ -57,9 +55,52 @@ impl GeneratedReplyEvent {
     }
 }
 
+/// Frame a checked serialized delta, or a reply's completion, in admitted storage.
+/// A failed validation leaves the destination unchanged.
+pub fn encode_generated_reply_event_into(
+    reply: u64,
+    chunk: Option<&[u8]>,
+    destination: &mut [u8],
+) -> Result<usize, GeneratedTextFlowRefusal> {
+    if let Some(chunk) = chunk {
+        crate::streaming_generation::view_generated_text_chunk(chunk)?;
+    }
+    let payload = chunk.unwrap_or_default();
+    let length = HEADER_BYTES + payload.len();
+    let output = destination
+        .get_mut(..length)
+        .ok_or(GeneratedTextFlowRefusal::ChunkOverflow)?;
+    output[..8].copy_from_slice(MAGIC);
+    output[8..16].copy_from_slice(&reply.to_le_bytes());
+    output[16] = u8::from(chunk.is_none());
+    output[HEADER_BYTES..].copy_from_slice(payload);
+    Ok(length)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_reply_output_preserves_bytes_and_refuses_before_mutating() {
+        let chunk = GeneratedTextChunk::new(0, "A completed sentence.".into()).unwrap();
+        let bytes = encode_generated_text_chunk(&chunk).unwrap();
+        let mut output = [0x55; MAXIMUM_GENERATED_REPLY_EVENT_BYTES];
+        assert!(encode_generated_reply_event_into(4, Some(b"bad"), &mut output).is_err());
+        assert_eq!(output, [0x55; MAXIMUM_GENERATED_REPLY_EVENT_BYTES]);
+        assert!(encode_generated_reply_event_into(4, Some(&bytes), &mut output[..16]).is_err());
+        assert_eq!(output, [0x55; MAXIMUM_GENERATED_REPLY_EVENT_BYTES]);
+        let end = encode_generated_reply_event_into(4, Some(&bytes), &mut output).unwrap();
+        assert_eq!(
+            GeneratedReplyEvent::decode(&output[..end]).unwrap(),
+            GeneratedReplyEvent::Delta { reply: 4, chunk }
+        );
+        let end = encode_generated_reply_event_into(4, None, &mut output).unwrap();
+        assert_eq!(
+            GeneratedReplyEvent::decode(&output[..end]).unwrap(),
+            GeneratedReplyEvent::Completed { reply: 4 }
+        );
+    }
 
     #[test]
     fn a_completed_reply_has_an_exact_payload_free_boundary() {
