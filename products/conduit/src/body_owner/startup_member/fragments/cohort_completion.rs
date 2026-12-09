@@ -79,29 +79,37 @@ fn terminal_receipt(
     cohort: &FragmentMemberCohort,
     terminal: FragmentRunProgress,
 ) -> serde_json::Value {
-    let mut members: Vec<_> = cohort
-        .prepared
-        .iter()
-        .map(|member| {
-            serde_json::json!({
-                "preparation": member.receipt,
-                "release": member.release,
-            })
-        })
-        .collect();
-    if let Some(local) = &cohort.local {
-        let mut owner =
-            serde_json::json!({"preparation": local.receipt(), "release": local.release});
-        if !local.terminal_playback().is_empty() {
-            owner["playback"] = serde_json::json!(local.terminal_playback());
-        }
-        members.push(owner);
-    }
     serde_json::json!({
         "schema": "conduit.body/member-cohort-execution@1",
         "disposition": "terminal",
         "global_play": cohort.play,
         "progress": terminal,
-        "members": members,
+        "members": cohort.release_receipts(),
     })
+}
+
+impl FragmentMemberCohort {
+    pub(in crate::durable_host::owner::controller::startup_member) fn release_receipts(
+        &self,
+    ) -> Vec<serde_json::Value> {
+        let mut members: Vec<_> = self
+            .prepared
+            .iter()
+            .map(|member| {
+                serde_json::json!({
+                    "preparation": member.receipt,
+                    "release": member.release,
+                })
+            })
+            .collect();
+        if let Some(local) = &self.local {
+            let mut owner =
+                serde_json::json!({"preparation": local.receipt(), "release": local.release});
+            if !local.terminal_playback().is_empty() {
+                owner["playback"] = serde_json::json!(local.terminal_playback());
+            }
+            members.push(owner);
+        }
+        members
+    }
 }

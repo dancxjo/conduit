@@ -71,6 +71,7 @@ impl Owner {
             _ => {}
         }
         if control.stop_requested() {
+            cohort.run.phase = Phase::Uncertain;
             if let Some(local) = &mut cohort.local {
                 local.stop(&mut self.host)?;
             }

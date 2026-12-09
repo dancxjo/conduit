@@ -385,6 +385,7 @@ impl CohortWorker {
                     "disposition":"interrupted",
                     "global_play":self.cohort.play(),
                     "diagnostic":error,
+                    "members":self.cohort.release_receipts(),
                 });
                 // Keep carrier custody available while the retained write recovers.
                 let _ = owner.retain_execution(root, owner.session.clone(), receipt);
