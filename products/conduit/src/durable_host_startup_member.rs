@@ -1,12 +1,5 @@
 //! Original joined custody and typed member startup authentication.
 use super::*;
-/// Read the independently selected owner pin, matched to original joined custody.
-pub(crate) fn current_joined_owner_pin(
-    state_dir: &Path,
-) -> Result<conduit_body::FederationPeer, String> {
-    membership::selected_owner_pin(state_dir)
-}
-
 /// Sign only the typed, independently pinned original startup encounter.
 pub(crate) fn sign_startup_member_challenge(
     state_dir: &Path,
@@ -37,32 +30,20 @@ pub(crate) fn sign_startup_member_challenge(
     )
 }
 
-/// Read the original retained membership without issuing or replacing it.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn export_member_contact(
-    state: &Path,
-    credential: &Path,
-    bind: std::net::SocketAddr,
-    url: &str,
-    certificate: &Path,
-    key: &Path,
-    authorize: bool,
-) -> Result<(), String> {
-    membership::export_member_contact(state, credential, bind, url, certificate, key, authorize)
-}
-pub(crate) fn install_member_contact(
-    state: &Path,
-    descriptor: &Path,
-    authorize: bool,
-) -> Result<(), String> {
-    membership::install_member_contact(state, descriptor, authorize)
-}
-
-pub(crate) fn current_joined_credential(
+/// Read the original membership and independent owner pin from one verified installation.
+pub(crate) fn current_joined_startup_peers(
     state_dir: &Path,
-) -> Result<conduit_body::MembershipCredential, String> {
+) -> Result<
+    (
+        conduit_body::MembershipCredential,
+        conduit_body::FederationPeer,
+    ),
+    String,
+> {
     let installation = read_installation(&state_dir.join("installation.json"))?;
-    membership::load_joined_credential(state_dir, &installation)
+    let credential = membership::load_joined_credential(state_dir, &installation)?;
+    let owner = membership::selected_contact_for_credential(state_dir, &credential)?.owner;
+    Ok((credential, owner))
 }
 
 /// Validate current membership and the independent owner pin for an initialized member.

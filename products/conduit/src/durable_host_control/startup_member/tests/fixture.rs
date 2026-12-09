@@ -103,7 +103,9 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
     assert!(crate::durable_host::install_member_contact(&joined.root, &path, false).is_err());
     crate::durable_host::install_member_contact(&joined.root, &path, true).unwrap();
     assert_eq!(
-        crate::durable_host::current_joined_owner_pin(&joined.root).unwrap(),
+        crate::durable_host::current_joined_startup_peers(&joined.root)
+            .unwrap()
+            .1,
         owner_peer
     );
     let mut membership = BodyMembership::new(body.body_id.clone()).unwrap();
