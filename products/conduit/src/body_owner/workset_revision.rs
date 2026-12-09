@@ -9,6 +9,9 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 #[path = "ambient_workset_migration.rs"]
 pub(super) mod ambient_workset_migration;
+#[cfg(target_os = "linux")]
+#[path = "workset_revision/operator.rs"]
+pub(in crate::durable_host) mod operator;
 
 struct PreparedWorksetRevision {
     session: BodyLifecycleSession,

@@ -13,7 +13,7 @@ mod state;
 use conduit_body::ResidentPlot;
 use conduit_plot::ActivationSyntax;
 #[cfg(target_os = "linux")]
-pub(super) use controller::migrate_stopped_ambient_workset;
+pub(super) use controller::{adopt_stopped_workset, migrate_stopped_ambient_workset};
 #[cfg(any(unix, windows))]
 pub(crate) use controller::run_service_window;
 pub(crate) use controller::{
