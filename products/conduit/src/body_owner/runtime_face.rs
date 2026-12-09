@@ -88,6 +88,19 @@ impl RuntimeFaceReceiver {
     }
 }
 
+pub(crate) struct PendingRuntimePatchbayAction {
+    patchbay: super::continuing::patchbay_receiver::PreparedPatchbay,
+    play: conduit_core::ActivePlayId,
+}
+
+impl PendingRuntimePatchbayAction {
+    pub(crate) fn poll(
+        &self,
+    ) -> Result<Option<Option<patchbay_application::PatchbayApplicationRequest>>, String> {
+        self.patchbay.poll()
+    }
+}
+
 impl Owner {
     pub(crate) fn has_current_home_navigation(&self, face: &conduit_face::Face) -> bool {
         (self.current_home_fragment().is_some() || self.runtime_patchbay.is_some())
@@ -166,21 +179,37 @@ impl Owner {
         }))
     }
 
-    pub(crate) fn apply_runtime_patchbay_action(
+    pub(crate) fn submit_runtime_patchbay_action(
         &mut self,
         show: &conduit_face::MaskShow,
         interaction: &conduit_face::FaceInteraction,
-        deadline: std::time::Instant,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<PendingRuntimePatchbayAction, String> {
         let face = self.local_face_snapshot()?;
         if !self.patchbay_inspection {
             return Err("Patchbay inspection is not current".into());
         }
-        let request = self
-            .runtime_patchbay
-            .as_ref()
+        let play = self
+            .current_play_id()
             .ok_or("Patchbay has no current Play")?
-            .apply(face, show, interaction, deadline)?;
+            .clone();
+        let patchbay = self
+            .runtime_patchbay
+            .clone()
+            .ok_or("Patchbay has no current Play")?;
+        patchbay.submit(face, show, interaction)?;
+        Ok(PendingRuntimePatchbayAction { patchbay, play })
+    }
+
+    pub(crate) fn retain_runtime_patchbay_result(
+        &mut self,
+        pending: PendingRuntimePatchbayAction,
+        show: &conduit_face::MaskShow,
+        interaction: &conduit_face::FaceInteraction,
+        request: Option<patchbay_application::PatchbayApplicationRequest>,
+    ) -> Result<serde_json::Value, String> {
+        if self.current_play_id() != Some(&pending.play) {
+            return Err("control-outcome-unknown".into());
+        }
         self.advance_runtime_face_revision()?;
         let request = request.map(|request| match request {
             patchbay_application::PatchbayApplicationRequest::EditCurrent { expanded_plot_id, subject_identity } =>

@@ -3,7 +3,10 @@ use super::{
     cohort_completion::ReleaseOutcome, cohort_drive::empty_progress, FragmentRunProgress,
     LocalParticipant,
 };
-use crate::durable_host::owner::controller::{runtime_face, Owner};
+use crate::durable_host::{
+    owner::controller::{continuing::patchbay_receiver, runtime_face, Owner},
+    owner::retained_source::RetainedPlotSource,
+};
 use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
 use conduit_std_host::{
     body_execution::{
@@ -18,6 +21,7 @@ pub(super) struct ResidentParticipant {
     sender: runtime_face::RuntimeFaceSender,
     receiver: runtime_face::RuntimeFaceReceiver,
     terminal: Option<ResidentKernelTerminal>,
+    patchbay: Option<patchbay_receiver::PreparedPatchbay>,
     pub(super) release: ReleaseOutcome,
 }
 
@@ -27,8 +31,10 @@ impl ResidentParticipant {
         wake: &Wake,
         plan: &BodyPlan,
         play: &BodyPlayIdentity,
+        sources: &[RetainedPlotSource],
     ) -> Result<Self, String> {
         let control = RunControl::default();
+        let patchbay = patchbay_receiver::prepare(host, plan, play, sources, control.clone())?;
         let (sender, receiver) = runtime_face::channel();
         let prepared = host.prepare_resident_kernel(
             &BodyRunRequest {
@@ -39,7 +45,9 @@ impl ResidentParticipant {
             },
             play,
             &mut ThreadTimer,
-            None,
+            patchbay
+                .as_ref()
+                .map(patchbay_receiver::PreparedPatchbay::queue),
             true,
         )?;
         Ok(Self {
@@ -48,6 +56,7 @@ impl ResidentParticipant {
             sender,
             receiver,
             terminal: None,
+            patchbay,
             release: ReleaseOutcome::Pending,
         })
     }
@@ -66,12 +75,19 @@ impl ResidentParticipant {
         result
     }
 
+    pub(super) fn publish_patchbay(&self, owner: &mut Owner) {
+        owner.runtime_patchbay = self.patchbay.clone();
+    }
+
     pub(super) fn drive(&mut self, host: &StdHost) -> Result<FragmentRunProgress, String> {
         let drained = self.prepared.advance(
             host,
             &mut ThreadTimer,
             &self.control,
-            &mut None,
+            &mut self
+                .patchbay
+                .as_mut()
+                .map(patchbay_receiver::PreparedPatchbay::output),
             &mut Some(&mut self.sender),
         )?;
         Ok(FragmentRunProgress {
@@ -125,6 +141,7 @@ pub(super) fn prepare_mixed_owner(
     wake: &Wake,
     plan: &BodyPlan,
     expires_at_millis: u64,
+    sources: &[RetainedPlotSource],
 ) -> Result<
     (
         BodyPlayIdentity,
@@ -136,7 +153,7 @@ pub(super) fn prepare_mixed_owner(
     let (play, complement) = host.prepare_owner_fragment_complement(wake, plan)?;
     let mut local =
         complement.map(|prepared| LocalParticipant::from_prepared(prepared, expires_at_millis));
-    match ResidentParticipant::prepare(host, wake, plan, &play) {
+    match ResidentParticipant::prepare(host, wake, plan, &play, sources) {
         Ok(resident) => Ok((play, local, resident)),
         Err(error) => {
             release_unstarted_owner(host, local.as_mut(), None)?;

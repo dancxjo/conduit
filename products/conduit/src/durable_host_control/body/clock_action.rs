@@ -72,12 +72,32 @@ impl DurableHostRuntime {
         interaction: &FaceInteraction,
     ) -> Result<serde_json::Value, String> {
         if interaction.action_id.starts_with("patchbay.") {
-            let HostSource::Body { owner, .. } = &mut self.host else {
-                return Err("installed Host does not own a live Body session".into());
+            let pending = match &mut self.host {
+                HostSource::Body { owner, .. } => {
+                    owner.submit_runtime_patchbay_action(show, interaction)?
+                }
+                _ => return Err("installed Host does not own a live Body session".into()),
             };
             let deadline = std::time::Instant::now()
                 + super::CONTROL_DEADLINE.saturating_sub(std::time::Duration::from_millis(250));
-            return owner.apply_runtime_patchbay_action(show, interaction, deadline);
+            loop {
+                if let Some(result) = pending.poll()? {
+                    let HostSource::Body { owner, .. } = &mut self.host else {
+                        return Err(crate::durable_host_control::CONTROL_OUTCOME_UNKNOWN.into());
+                    };
+                    return owner.retain_runtime_patchbay_result(
+                        pending,
+                        show,
+                        interaction,
+                        result,
+                    );
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(crate::durable_host_control::CONTROL_OUTCOME_UNKNOWN.into());
+                }
+                self.progress_owned_body()?;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
         let action = {
             let HostSource::Body { owner, .. } = &self.host else {

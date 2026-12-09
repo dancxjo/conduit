@@ -28,6 +28,8 @@ impl Owner {
             if let Err(error) = resident.finish(&mut self.host) {
                 first_error.get_or_insert(error);
             }
+            self.runtime_patchbay = None;
+            self.patchbay_inspection = false;
         }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.cancel_fragments(&member.receipt) {
@@ -85,6 +87,8 @@ impl Owner {
         }
         if let Some(resident) = &mut cohort.resident {
             let _ = resident.finish(&mut self.host);
+            self.runtime_patchbay = None;
+            self.patchbay_inspection = false;
         }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.release_completed_fragments(&member.receipt) {

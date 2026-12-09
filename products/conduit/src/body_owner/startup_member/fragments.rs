@@ -109,6 +109,7 @@ impl Owner {
         &mut self,
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
+        sources: &[crate::durable_host::owner::retained_source::RetainedPlotSource],
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
@@ -192,6 +193,7 @@ impl Owner {
                 &proposal.wake,
                 &proposal.plan,
                 expires_at_millis,
+                sources,
             )?;
             (play, local, Some(resident))
         } else if include_owner {
@@ -265,7 +267,11 @@ impl Owner {
             cohort.local.as_mut(),
             cohort.resident.as_mut(),
         )?;
-        self.publish_owner_cohort_conversation_context()
+        self.publish_owner_cohort_conversation_context()?;
+        if let Some(resident) = &cohort.resident {
+            resident.publish_patchbay(self);
+        }
+        Ok(())
     }
 
     /// Advance one turn after every original member acknowledged Commit.

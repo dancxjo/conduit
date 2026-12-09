@@ -91,13 +91,20 @@ impl PreparedPatchbay {
         self.basis.checked_plot_id == *plot && !self.queue.status().play_terminal
     }
 
-    pub(in super::super) fn apply(
+    pub(in super::super) fn queue(&self) -> &BodyLiveForeQueue {
+        &self.queue
+    }
+
+    pub(in super::super) fn output(&mut self) -> &mut dyn BodyForeOutputAdapter {
+        &mut self.receiver
+    }
+
+    pub(in super::super) fn submit(
         &self,
         face: Face,
         show: &MaskShow,
         interaction: &FaceInteraction,
-        deadline: std::time::Instant,
-    ) -> Result<Option<PatchbayApplicationRequest>, String> {
+    ) -> Result<(), String> {
         if self.receiver.submit(
             &self.queue,
             face,
@@ -108,15 +115,21 @@ impl PreparedPatchbay {
         {
             return Err("Patchbay interaction Fore is full".into());
         }
-        loop {
-            if let Some(result) = self.receiver.take_result()? {
-                return result.map_err(|error| format!("Patchbay action refused: {error:?}"));
-            }
-            if self.queue.status().play_terminal || std::time::Instant::now() >= deadline {
-                return Err("control-outcome-unknown".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+        Ok(())
+    }
+
+    pub(in super::super) fn poll(
+        &self,
+    ) -> Result<Option<Option<PatchbayApplicationRequest>>, String> {
+        if let Some(result) = self.receiver.take_result()? {
+            return result
+                .map(Some)
+                .map_err(|error| format!("Patchbay action refused: {error:?}"));
         }
+        if self.queue.status().play_terminal {
+            return Err("control-outcome-unknown".into());
+        }
+        Ok(None)
     }
 
     pub(in super::super) fn fragment(

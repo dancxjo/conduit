@@ -285,8 +285,7 @@ impl Owner {
         .map_err(debug)?;
         self.persist(root)?;
         let members: Vec<_> = selection.members.iter().collect();
-        let cohort =
-            self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis, &sources)?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),

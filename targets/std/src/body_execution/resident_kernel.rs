@@ -14,6 +14,7 @@ use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 pub struct PreparedResidentKernel {
     kernel: Option<BodyKernel<'static>>,
     source_custody: Option<ImageMemoryLease>,
+    interaction: Option<BodyLiveForeQueue>,
     execution: Option<BodyExecutionState<'static>>,
     scope: PreparedStartupScope,
     memory: ImageMemoryLease,
@@ -156,6 +157,7 @@ impl PreparedResidentKernel {
         Ok(Self {
             kernel: Some(kernel),
             source_custody: None,
+            interaction: interaction.cloned(),
             execution: Some(execution),
             scope,
             memory,
@@ -176,6 +178,7 @@ impl PreparedResidentKernel {
         }
         self.kernel.take();
         self.execution.take();
+        self.retire_interaction();
         self.release_reservations(host)
     }
 
@@ -206,6 +209,9 @@ impl PreparedResidentKernel {
             .as_ref()
             .ok_or("resident kernel has been released")?
             .bind_startup(Some(witness))?;
+        if let Some(queue) = &self.interaction {
+            queue.mark_play_started();
+        }
         self.committed = true;
         Ok(())
     }
@@ -227,6 +233,14 @@ impl PreparedResidentKernel {
         }
         if self.terminal.is_some() {
             return Ok(true);
+        }
+        if self.interaction.is_some()
+            && fore_output
+                .as_deref_mut()
+                .and_then(|adapter| adapter.patchbay_interaction_host())
+                .is_none()
+        {
+            return Err("funded live Fore requires an admitted Patchbay owner receiver".into());
         }
         match self
             .kernel
@@ -290,6 +304,7 @@ impl PreparedResidentKernel {
                 None,
                 None,
             );
+        self.retire_interaction();
         if result.cleanup_failure.is_none() {
             self.release_reservations(host)?;
         }
@@ -298,6 +313,12 @@ impl PreparedResidentKernel {
             failure: result.failure,
             cleanup_failure: result.cleanup_failure,
         })
+    }
+
+    fn retire_interaction(&mut self) {
+        if let Some(queue) = self.interaction.take() {
+            queue.mark_play_terminal();
+        }
     }
 
     fn release_reservations(&mut self, host: &mut StdHost) -> Result<(), String> {
@@ -310,5 +331,11 @@ impl PreparedResidentKernel {
             self.source_custody = None;
         }
         Ok(())
+    }
+}
+
+impl Drop for PreparedResidentKernel {
+    fn drop(&mut self) {
+        self.retire_interaction();
     }
 }
