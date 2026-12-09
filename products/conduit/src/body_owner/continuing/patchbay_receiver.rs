@@ -20,10 +20,10 @@ pub(in super::super) struct PreparedPatchbay {
     basis: FaceContributionBasis,
 }
 
-pub(super) fn prepare(
+pub(in super::super) fn prepare(
     host: &conduit_std_host::StdHost,
-    wake: &conduit_body::Wake,
     plan: &conduit_body::BodyPlan,
+    play: &conduit_body::BodyPlayIdentity,
     sources: &[super::super::super::retained_source::RetainedPlotSource],
     control: conduit_std_host::RunControl,
 ) -> Result<Option<PreparedPatchbay>, String> {
@@ -31,17 +31,26 @@ pub(super) fn prepare(
         part.plan.fragments.iter().flat_map(move |fragment| {
             fragment.placements.iter().filter_map(move |gear| {
                 (gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND)
-                    .then_some((part, gear))
+                    .then_some((part, fragment, gear))
             })
         })
     });
-    let Some((part, gear)) = owners.next() else {
+    let Some((part, fragment, gear)) = owners.next() else {
         return Ok(None);
     };
     if owners.next().is_some() || host.image_identity().is_none() {
         return Err("Patchbay requires one resident owner on an IMAGE-bound Host".into());
     }
-    let play = host.prospective_body_play(wake, plan)?;
+    let current = host.advertisement();
+    if !play.validate_for_borrowed(plan)
+        || fragment.host_id != current.host_id
+        || fragment.boot_id != current.boot_id
+        || fragment.offer_generation != current.offer_generation
+    {
+        return Err(
+            "Patchbay receiver requires the exact Body Play and current owner placement".into(),
+        );
+    }
     let subjects = plan
         .plots
         .iter()
@@ -70,8 +79,8 @@ pub(super) fn prepare(
         receiver: PatchbayReceiver::new(port),
         basis: FaceContributionBasis {
             checked_plot_id: part.plot.checked_plot_id.clone(),
-            plan_id: play.plan_id,
-            active_play_id: play.active_play_id,
+            plan_id: play.plan_id.clone(),
+            active_play_id: play.active_play_id.clone(),
             required_interaction_context: None,
         },
     }))

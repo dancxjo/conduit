@@ -131,13 +131,11 @@ impl Owner {
         let needs_startup = startup::needs_startup(&proposed.plan);
         let host = self.host.take_for_play()?;
         let control = RunControl::default();
-        let patchbay = match patchbay_receiver::prepare(
-            &host,
-            &proposed.wake,
-            &proposed.plan,
-            &sources,
-            control.clone(),
-        ) {
+        let patchbay = match host
+            .prospective_body_play(&proposed.wake, &proposed.plan)
+            .and_then(|play| {
+                patchbay_receiver::prepare(&host, &proposed.plan, &play, &sources, control.clone())
+            }) {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.host.restore_after_play(host)?;
