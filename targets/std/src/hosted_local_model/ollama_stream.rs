@@ -2,7 +2,6 @@
 
 use super::StreamingChunkDisposition;
 use serde::Deserialize;
-use serde_json::json;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -18,20 +17,12 @@ struct GenerateChunk {
 pub(super) fn generate(
     endpoint: &str,
     timeout_seconds: &str,
-    model_name: &str,
-    input: &str,
-    maximum_tokens: u64,
+    body: &[u8],
     maximum_output_bytes: u64,
     sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
-    let Ok(mut session) = Session::spawn(
-        endpoint,
-        timeout_seconds,
-        model_name,
-        input,
-        maximum_tokens,
-        maximum_output_bytes,
-    ) else {
+    let Ok(mut session) = Session::spawn(endpoint, timeout_seconds, body, maximum_output_bytes)
+    else {
         return empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
     };
     loop {
@@ -67,21 +58,9 @@ impl Session {
     pub(super) fn spawn(
         endpoint: &str,
         timeout_seconds: &str,
-        model_name: &str,
-        input: &str,
-        maximum_tokens: u64,
+        body: &[u8],
         maximum_output_bytes: u64,
     ) -> Result<Self, conduit_ai::GeneratedTextFlowEvidence> {
-        let request = json!({
-            "model": model_name,
-            "prompt": input,
-            "stream": true,
-            "keep_alive": "5m",
-            "options": { "num_predict": maximum_tokens }
-        });
-        let Ok(body) = serde_json::to_vec(&request) else {
-            return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
-        };
         let url = format!("{endpoint}/api/generate");
         let mut command = Command::new("curl");
         command.args([
@@ -107,7 +86,7 @@ impl Session {
         if child
             .stdin
             .take()
-            .and_then(|mut stdin| stdin.write_all(&body).ok())
+            .and_then(|mut stdin| stdin.write_all(body).ok())
             .is_none()
         {
             let _ = child.kill();

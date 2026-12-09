@@ -392,11 +392,6 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
             );
         }
-        let Ok(input) = std::str::from_utf8(input) else {
-            return super::ollama_stream::empty(
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-            );
-        };
         let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
             .unwrap_or(self.offer.limits.work.maximum_output_bytes())
             .min(self.offer.limits.work.maximum_output_bytes());
@@ -404,12 +399,20 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             .checked_div(8)
             .unwrap_or(1)
             .clamp(1, 512);
-        super::ollama_stream::generate(
-            &self.endpoint,
-            REQUEST_TIMEOUT_SECONDS,
+        let Ok(body) = request::stream_body(
             &self.model_name,
             input,
             maximum_tokens,
+            &self.offer.identity.architecture,
+        ) else {
+            return super::ollama_stream::empty(
+                conduit_ai::GeneratedTextFlowTerminal::InvalidChunk,
+            );
+        };
+        super::ollama_stream::generate(
+            &self.endpoint,
+            REQUEST_TIMEOUT_SECONDS,
+            &body,
             maximum_output_bytes,
             sink,
         )
@@ -426,11 +429,6 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             ));
         }
         if self.active_stream.is_none() {
-            let Ok(input) = std::str::from_utf8(input) else {
-                return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
-                ));
-            };
             let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
                 .unwrap_or(self.offer.limits.work.maximum_output_bytes())
                 .min(self.offer.limits.work.maximum_output_bytes());
@@ -438,12 +436,20 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 .checked_div(8)
                 .unwrap_or(1)
                 .clamp(1, 512);
-            match super::ollama_stream::Session::spawn(
-                &self.endpoint,
-                REQUEST_TIMEOUT_SECONDS,
+            let Ok(body) = request::stream_body(
                 &self.model_name,
                 input,
                 maximum_tokens,
+                &self.offer.identity.architecture,
+            ) else {
+                return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
+                    conduit_ai::GeneratedTextFlowTerminal::InvalidChunk,
+                ));
+            };
+            match super::ollama_stream::Session::spawn(
+                &self.endpoint,
+                REQUEST_TIMEOUT_SECONDS,
+                &body,
                 maximum_output_bytes,
             ) {
                 Ok(session) => self.active_stream = Some(session),

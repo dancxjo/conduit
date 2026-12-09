@@ -232,6 +232,46 @@ mod tests {
     use conduit_ai::GeneratedTextChunk;
 
     #[test]
+    fn a_sentence_commits_while_its_reply_is_still_open() {
+        let mut committer = ReplySpeechCommitter::prepare("speech/stream-proof".into()).unwrap();
+        let first_sentence = "The creek is quiet.";
+        let delta = |reply, sequence, text: &str| GeneratedReplyEvent::Delta {
+            reply,
+            chunk: GeneratedTextChunk::new(sequence, text.into()).unwrap(),
+        };
+
+        assert!(committer
+            .accept(delta(0, 0, "The creek is"))
+            .unwrap()
+            .is_empty());
+        let early = committer.accept(delta(0, 1, " quiet. The trail")).unwrap();
+        let [CommittedReplySpeech::Segment { reply: 0, segment }] = early.as_slice() else {
+            panic!("a complete sentence must be available before reply completion");
+        };
+        assert_eq!(segment.text.trim(), first_sentence);
+        assert_eq!(segment.sequence, 0);
+
+        let tail = committer
+            .accept(GeneratedReplyEvent::Completed { reply: 0 })
+            .unwrap();
+        let [CommittedReplySpeech::Segment { reply: 0, segment }, CommittedReplySpeech::Completed { reply: 0 }] =
+            tail.as_slice()
+        else {
+            panic!("completion must flush the tail and preserve the reply boundary");
+        };
+        assert_eq!(segment.text.trim(), "The trail");
+        assert_eq!(segment.sequence, 1);
+
+        let next = committer
+            .accept(delta(1, 0, "The next turn begins. It"))
+            .unwrap();
+        let [CommittedReplySpeech::Segment { reply: 1, segment }] = next.as_slice() else {
+            panic!("the next reply must also commit a sentence before completion");
+        };
+        assert_eq!(segment.sequence, 0);
+    }
+
+    #[test]
     fn separate_replies_cross_the_previous_segment_ceiling() {
         let mut committer = ReplySpeechCommitter::prepare("pete/voice".into()).unwrap();
         for reply in 0..40 {

@@ -143,6 +143,29 @@ pub(super) fn configuration_count(placement: &PlannedGear, key: &str) -> Option<
     })
 }
 
+/// Give both provider transports the same checked conversation context.
+pub(super) fn stream_body(
+    model: &str,
+    input: &[u8],
+    maximum_tokens: u64,
+    architecture: &str,
+) -> Result<Vec<u8>, LocalModelAdapterTerminal> {
+    let input = std::str::from_utf8(input)
+        .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
+    let context = conduit_ai::view_generation_context(input)
+        .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?;
+    let mut request = GenerateRequest::new(
+        model,
+        input,
+        maximum_tokens,
+        false,
+        architecture,
+        context.as_ref(),
+    );
+    request.stream = true;
+    serde_json::to_vec(&request).map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)
+}
+
 #[derive(serde::Serialize)]
 struct GenerateRequest<'a> {
     model: &'a str,
@@ -303,6 +326,25 @@ mod generation_context_tests {
         assert!(request.get("raw").is_none());
         let wire = conduit_ai::encode_generation_context(context.instruction(), data).unwrap();
         assert!(request["prompt"].as_str().unwrap().len() <= wire.len());
+    }
+
+    #[test]
+    fn streaming_preserves_checked_prompt_roles_and_enables_provider_deltas() {
+        let data = r#"{"facts":["water level is steady"]}"#;
+        let wire = conduit_ai::encode_generation_context("Use evidence only", data).unwrap();
+        for architecture in ["gemma3", "llama"] {
+            let stream: serde_json::Value =
+                serde_json::from_slice(&stream_body("pinned", &wire, 64, architecture).unwrap())
+                    .unwrap();
+            let context = conduit_ai::view_generation_context(std::str::from_utf8(&wire).unwrap())
+                .unwrap()
+                .unwrap();
+            let mut ordinary =
+                GenerateRequest::new("pinned", "", 64, false, architecture, Some(&context));
+            ordinary.stream = true;
+            assert_eq!(stream, serde_json::to_value(&ordinary).unwrap());
+        }
+        assert!(stream_body("pinned", &[0xff], 64, "gemma3").is_err());
     }
 
     #[test]
