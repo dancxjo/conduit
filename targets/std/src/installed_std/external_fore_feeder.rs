@@ -241,6 +241,10 @@ impl<'a> PreparedForeInputs<'a> {
     }
 
     pub(super) fn wait_for_activity(&self, observed: u64) -> Result<bool, String> {
+        self.idle_with_live_input(observed, true)
+    }
+
+    pub(super) fn idle_with_live_input(&self, observed: u64, wait: bool) -> Result<bool, String> {
         let Self::Live(feeder) = self else {
             return Ok(false);
         };
@@ -250,7 +254,9 @@ impl<'a> PreparedForeInputs<'a> {
         if feeder.full {
             return Err("live Fore input remained pressured without kernel progress".into());
         }
-        feeder.queue.wait_if_empty(observed)?;
+        if wait {
+            feeder.queue.wait_if_empty(observed)?;
+        }
         Ok(true)
     }
 }

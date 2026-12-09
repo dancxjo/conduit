@@ -271,8 +271,8 @@ impl<'a> BodyForeRoute<'a> {
         self.inputs.activity_generation()
     }
 
-    pub(super) fn wait_for_activity(&self, observed: u64) -> Result<bool, String> {
-        self.inputs.wait_for_activity(observed)
+    pub(super) fn idle_with_live_input(&self, observed: u64, wait: bool) -> Result<bool, String> {
+        self.inputs.idle_with_live_input(observed, wait)
     }
 
     pub(super) fn drain(

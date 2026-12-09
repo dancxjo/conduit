@@ -332,7 +332,7 @@ impl BodyKernel<'_> {
                 }
                 if !state.keys.is_pending() && !self.creche_pending() {
                     if let Some(observed) = live_observed {
-                        if wait && self.fore.wait_for_activity(observed)? {
+                        if self.fore.idle_with_live_input(observed, wait)? {
                             return Ok(None);
                         }
                     }

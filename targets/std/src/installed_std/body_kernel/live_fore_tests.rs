@@ -235,3 +235,78 @@ fn cancellation_reports_staged_command_not_admitted_to_kernel() {
     assert!(queue.submit(&command).is_err());
     assert!(capture.values.is_empty());
 }
+
+#[test]
+fn nonblocking_turns_keep_the_exact_live_fore_open_for_later_input() {
+    use super::BodyKernel;
+    let (host, plan, wake, queue, control) = prepared();
+    let play = host.prospective_body_play(&wake, &plan).unwrap();
+    let mut kernel = BodyKernel::prepare_live_on_host(
+        &plan.plots,
+        false,
+        &play.active_play_id,
+        &queue,
+        &control,
+        host.advertisement(),
+        #[cfg(target_os = "linux")]
+        None,
+    )
+    .unwrap();
+    let mut state = kernel.execution_state(None, None);
+    let mut capture = Capture {
+        values: Vec::new(),
+        first: None,
+    };
+    let mut output = Vec::new();
+    let turn = |kernel: &mut BodyKernel<'_>,
+                state: &mut super::BodyExecutionState<'_>,
+                capture: &mut Capture,
+                output: &mut Vec<u8>| {
+        kernel
+            .drive(
+                state,
+                output,
+                &mut NoTimer,
+                &mut Some(capture),
+                &mut None,
+                &control,
+                &host.advertisement().host_id,
+                &host.advertisement().boot_id,
+                None,
+                None,
+                &mut None,
+                &mut None,
+                false,
+                false,
+                &|| false,
+            )
+            .unwrap()
+    };
+    for _ in 0..4 {
+        assert!(turn(&mut kernel, &mut state, &mut capture, &mut output).is_none());
+    }
+    assert!(capture.values.is_empty());
+    let command = TodoCommand::Add {
+        text: "Milk".into(),
+    }
+    .encode_info()
+    .unwrap();
+    assert_eq!(
+        queue.submit(&command).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    for _ in 0..32 {
+        assert!(turn(&mut kernel, &mut state, &mut capture, &mut output).is_none());
+        if !capture.values.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(capture.values.len(), 1);
+    control
+        .request_stop(RunControlRequestId::new("fixture/nonblocking-fore-stop").unwrap())
+        .unwrap();
+    let terminal = (0..32)
+        .find_map(|_| turn(&mut kernel, &mut state, &mut capture, &mut output))
+        .expect("nonblocking Fore Play did not acknowledge Stop");
+    assert!(matches!(terminal, TerminalDisposition::Cancelled { .. }));
+}
