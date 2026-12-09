@@ -112,7 +112,7 @@ pub fn audio_play_pcm_reply_contract() -> StandardKindContract {
     contract.summary =
         "Play ordered PCM frames and drain the speaker at every reply completion.".into();
     contract.inputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
-    contract.limits.max_queue_bytes += 2 * conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+    contract.limits.max_queue_bytes = 2 * crate::AUDIO_PLAY_REPLY_ALSA_BLOCK_BYTES;
     contract.example = "speaker: audio/play-pcm-replies".into();
     contract
 }

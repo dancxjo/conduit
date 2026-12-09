@@ -160,8 +160,7 @@ pub fn audio_continuous_play_alsa_offer() -> CapabilityOffer {
 pub const AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-alsa-pcm-replies@1";
 pub const AUDIO_PLAY_PCM_REPLY_OPERATION: &str = "conduit.host/alsa-pcm-reply-play@1";
 pub const AUDIO_PLAY_PCM_REPLY_INPUT_BYTES: u32 =
-    conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES
-        + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+    conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_BLOCK_BYTES;
 
 enum PlaybackContract {
     Finite,
@@ -296,10 +295,19 @@ pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
 
 pub const AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-pcm-reply-conversion@1";
 pub const AUDIO_CONVERT_PCM_REPLY_OPERATION: &str = "conduit.host/pcm-reply-convert@1";
+pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES: u16 = 400;
+pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES: u16 =
+    ((AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 48_000).div_ceil(22_050)) as u16;
+const _: () = assert!(
+    AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES
+        <= conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES
+);
 pub const AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES: u32 =
     AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
-pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 =
-    AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
+    as u32
+    + AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES as u32 * 4
+    + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 
 pub fn audio_convert_pcm_reply_offer_ref() -> &'static CapabilityOffer {
     static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();

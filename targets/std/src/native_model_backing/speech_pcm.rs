@@ -75,12 +75,22 @@ impl NativeSpeechPcm {
         pcm_bytes: u32,
         pcm: PreparedWaveformPcm,
     ) -> Result<Self, Refusal> {
-        let exchange = TensorExchange::prepare(request_bytes, Self::reply_bytes(pcm_bytes as usize)?)?;
+        let exchange =
+            TensorExchange::prepare(request_bytes, Self::reply_bytes(pcm_bytes as usize)?)?;
         Ok(Self {
             exchange,
             pcm,
             phase: Phase::Idle,
         })
+    }
+
+    pub(super) fn select_reply_block_frames(&mut self) -> Result<(), Refusal> {
+        if !matches!(self.phase, Phase::Idle) {
+            return Err(Refusal::Protocol);
+        }
+        self.pcm
+            .select_block_frames(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES)
+            .map_err(pcm_refusal)
     }
 
     pub(super) fn begin_reply(&mut self, maximum_reply_bytes: u32) -> Result<(), Refusal> {

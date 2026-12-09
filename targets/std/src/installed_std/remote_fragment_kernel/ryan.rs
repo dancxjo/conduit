@@ -40,7 +40,7 @@ pub(super) fn complete(
         .iter_mut()
         .find(|(node, _)| *node == request.node)
         .ok_or("Body Ryan request has no selected session")?;
-    let mut encoded = [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize
+    let mut encoded = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize
         + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES];
     let result = match operation.contract_id.as_str() {
         conduit_std_offers::RYAN_STREAM_OPERATION => session.next(input, cancelled),

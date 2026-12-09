@@ -251,6 +251,19 @@ impl HostedPlaybackSelection {
         advertisement.capability_id = CapabilityId::from("audio-play-pcm-replies");
         for characteristic in &mut advertisement.characteristics {
             match characteristic.definition.characteristic_id.as_str() {
+                AUDIO_MAXIMUM_FRAMES_CHARACTERISTIC => {
+                    *characteristic = count(
+                        AUDIO_MAXIMUM_FRAMES_CHARACTERISTIC,
+                        u64::from(AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES),
+                    );
+                }
+                AUDIO_MAXIMUM_FRAME_BYTES_CHARACTERISTIC => {
+                    *characteristic = count(
+                        AUDIO_MAXIMUM_FRAME_BYTES_CHARACTERISTIC,
+                        u64::from(AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES)
+                            * u64::from(AUDIO_PLAY_ALSA_FRAME_BYTES),
+                    );
+                }
                 AUDIO_BUFFER_FRAMES_CHARACTERISTIC => {
                     *characteristic = count(
                         AUDIO_BUFFER_FRAMES_CHARACTERISTIC,

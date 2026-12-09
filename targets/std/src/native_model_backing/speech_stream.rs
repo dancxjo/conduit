@@ -38,7 +38,7 @@ pub struct PreparedRyanStream {
     pending: Option<PcmFrameHeader>,
     next_reply: u64,
     maximum_replies: u64,
-    block: [u8; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
+    block: [u8; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
 }
 
 enum SpeechFrontend {
@@ -72,7 +72,7 @@ impl PreparedRyanStream {
 
     fn prepare_with_frontend(
         frontend: SpeechFrontend,
-        worker: PreparedNativeSpeech,
+        mut worker: PreparedNativeSpeech,
         placement: &PlannedGear,
         timeout: Duration,
     ) -> Result<Self, RyanStreamFailure> {
@@ -87,6 +87,11 @@ impl PreparedRyanStream {
         let limits =
             crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
                 .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+        if placement.implementation_id.as_str()
+            == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+        {
+            worker.select_reply_block_frames()?;
+        }
         Ok(Self {
             frontend,
             worker,
@@ -100,7 +105,7 @@ impl PreparedRyanStream {
             pending: None,
             next_reply: 0,
             maximum_replies: u64::from(limits.maximum_replies),
-            block: [0; conduit_std_offers::RYAN_PCM_BLOCK_BYTES as usize],
+            block: [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
         })
     }
 

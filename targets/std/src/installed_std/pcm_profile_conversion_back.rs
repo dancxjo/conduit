@@ -190,7 +190,7 @@ impl PcmProfileConversionHost {
         let prefix = &input[..PCM_REPLY_EVENT_PREFIX_BYTES];
         let required = match event {
             PcmReplyEvent::Frame { .. } => {
-                prefix.len() + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize
+                conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize
             }
             PcmReplyEvent::Completed { .. } => prefix.len(),
         };
@@ -224,10 +224,21 @@ impl PcmProfileConversionHost {
             code: FailureCode::InvalidInput,
             detail: 10,
         })?;
+        let (source_limit, output_limit) = if prefix.is_empty() {
+            (
+                conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK,
+                conduit_std_offers::AUDIO_CONVERT_PCM_OUTPUT_FRAMES,
+            )
+        } else {
+            (
+                conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES,
+                conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES,
+            )
+        };
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SOURCE_RATE as u32
             || header.layout != PcmChannelLayout::Mono
-            || header.frame_count > conduit_std_offers::AUDIO_CONVERT_PCM_INPUT_FRAMES_PER_BLOCK
+            || header.frame_count > source_limit
             || header.discontinuity
             || header.start_frame != self.source_frames
             || self
@@ -258,7 +269,7 @@ impl PcmProfileConversionHost {
             code: FailureCode::WorkBudgetExhausted,
             detail: 13,
         })?;
-        if frame_count == 0 || frame_count > conduit_std_offers::AUDIO_CONVERT_PCM_OUTPUT_FRAMES {
+        if frame_count == 0 || frame_count > output_limit {
             return Err(Failure {
                 code: FailureCode::WorkBudgetExhausted,
                 detail: 14,

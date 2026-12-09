@@ -379,11 +379,16 @@ impl AlsaAplaySession {
     }
 
     fn validate_header(&mut self, header: PcmFrameHeader) -> Result<(), PlaybackFailure> {
+        let maximum_frames = if self.metrics.buffer_frames == REPLY_BUFFER_FRAMES {
+            conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES
+        } else {
+            PERIOD_FRAMES
+        };
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SAMPLE_RATE_HZ
             || header.layout != PcmChannelLayout::StereoLeftRight
             || header.frame_count == 0
-            || header.frame_count > PERIOD_FRAMES
+            || header.frame_count > maximum_frames
             || header.clock_id != SOURCE_CLOCK_ID
         {
             return Err(PlaybackFailure::InvalidPcm);

@@ -227,7 +227,7 @@ fn reply_event_output(placement: &PlannedGear) -> bool {
 
 fn maximum_block_bytes(placement: &PlannedGear) -> u32 {
     if reply_event_output(placement) {
-        conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+        conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES
             + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
     } else if is_ryan(placement) {
         conduit_std_offers::RYAN_PCM_BLOCK_BYTES

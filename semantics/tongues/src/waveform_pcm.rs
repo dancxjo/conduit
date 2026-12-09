@@ -104,6 +104,18 @@ impl PreparedWaveformPcm {
         })
     }
 
+    /// Select the bounded carrier extent before staging any output.
+    pub fn select_block_frames(&mut self, frames: u16) -> Result<(), WaveformPcmRefusal> {
+        if !self.is_idle() {
+            return Err(WaveformPcmRefusal::Lifecycle);
+        }
+        if !(1..=MAXIMUM_PCM_FRAMES_PER_BLOCK).contains(&frames) {
+            return Err(WaveformPcmRefusal::InvalidProfile);
+        }
+        self.block_frames = frames;
+        Ok(())
+    }
+
     /// Admit a new reply budget at the exact acknowledged PCM endpoint.
     /// The caller supplies this only at an explicit reply boundary.
     pub fn begin_reply(&mut self, maximum_reply_bytes: u32) -> Result<(), WaveformPcmRefusal> {

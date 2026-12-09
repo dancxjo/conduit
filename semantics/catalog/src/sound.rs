@@ -81,6 +81,11 @@ pub const AUDIO_CONVERT_OUTPUT_RATE_KEY: &str = "output-sample-rate-hz";
 pub const AUDIO_CONVERT_OUTPUT_LAYOUT_KEY: &str = "output-channel-layout";
 pub const AUDIO_PLAY_ALSA_PERIOD_FRAMES: u16 = 256;
 pub const AUDIO_PLAY_ALSA_BUFFER_FRAMES: u16 = 1_024;
+pub const AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES: u16 = 1_024;
+pub const AUDIO_PLAY_REPLY_ALSA_BLOCK_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
+    as u32
+    + AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES as u32 * AUDIO_PLAY_ALSA_FRAME_BYTES
+    + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 /// Total Play admission for small streaming PCM blocks, including up to
 /// 16.384 seconds of 25-frame source speech blocks. In-flight hosted speech
 /// queue storage has a separate, smaller bound.

@@ -124,14 +124,13 @@ fn long_running_source_extent_overflow_refuses_before_mutation() {
 #[test]
 fn ordered_reply_boundary_passes_without_resetting_the_pcm_clock() {
     let mut host = PcmProfileConversionHost::new();
-    let mut output = Vec::with_capacity(
-        PCM_REPLY_EVENT_PREFIX_BYTES
-            + conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
-    );
+    let mut output =
+        Vec::with_capacity(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize);
     let capacity = output.capacity();
-    let mut input = [0; 256];
+    let source_frames = conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES;
+    let mut input = [0; 1024];
     for reply in 0..2 {
-        let block = block(reply * 4, 4, 7);
+        let block = block(reply * u64::from(source_frames), source_frames, 7);
         let frame = PcmReplyEvent::Frame {
             reply,
             encoded: &block,
@@ -148,6 +147,11 @@ fn ordered_reply_boundary_passes_without_resetting_the_pcm_clock() {
             panic!("expected converted frame");
         };
         assert_eq!(output_reply, reply);
+        let header = PcmFrameHeader::decode_frame(encoded).unwrap().0;
+        assert!(header.frame_count > conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES);
+        assert!(
+            header.frame_count <= conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES
+        );
         assert_eq!(
             PcmFrameHeader::decode_frame(encoded).unwrap().0.start_frame,
             start

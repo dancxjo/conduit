@@ -18,6 +18,8 @@ pub const RYAN_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
 pub const RYAN_CONTENT_PROFILE: &str = "std/ryan-onnx-provider-closure@1";
 pub const RYAN_MAXIMUM_SEGMENTS: u32 = 32;
 pub const RYAN_PCM_BLOCK_BYTES: u32 = crate::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES;
+pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+    + crate::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 2;
 
 pub fn ryan_streaming_kind() -> conduit_core::Kind {
     conduit_tongues::streaming_synthesize_semantic_contract()
@@ -59,12 +61,12 @@ fn ryan_offer(
     artifact: &str,
     mut call: conduit_core::HostCallRequirement,
 ) -> CapabilityOffer {
-    call.maximum_output_bytes = RYAN_PCM_BLOCK_BYTES
-        + if call.contract_id.as_str() == RYAN_REPLY_STREAM_OPERATION {
-            conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
-        } else {
-            0
-        };
+    let reply = call.contract_id.as_str() == RYAN_REPLY_STREAM_OPERATION;
+    call.maximum_output_bytes = if reply {
+        RYAN_REPLY_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32
+    } else {
+        RYAN_PCM_BLOCK_BYTES
+    };
     let mut resource = resource_requirement(RYAN_RESOURCE_CLASS, 1);
     resource.content = Some(provider);
     let authority = AuthorityRequirement {
@@ -76,7 +78,11 @@ fn ryan_offer(
         kind,
         Back {
             capability_id: CapabilityId::from(implementation),
-            execution_profile_id: ExecutionProfileId::from(RYAN_STREAM_PROFILE),
+            execution_profile_id: ExecutionProfileId::from(if reply {
+                "std/ryan-ort-1.23.2-s16le-22050-mono-p400-replies@1"
+            } else {
+                RYAN_STREAM_PROFILE
+            }),
             implementation_id: ImplementationId::from(implementation),
             artifact_id: ArtifactId::from(artifact),
             host_calls: vec![call],

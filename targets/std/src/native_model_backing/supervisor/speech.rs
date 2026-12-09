@@ -176,6 +176,12 @@ impl PreparedNativeSpeech {
         self.worker.as_ref().map(|worker| &worker.ledger)
     }
 
+    pub(in crate::native_model_backing) fn select_reply_block_frames(
+        &mut self,
+    ) -> Result<(), Refusal> {
+        self.pcm.select_reply_block_frames()
+    }
+
     pub(in crate::native_model_backing) fn begin_reply(
         &mut self,
         maximum_reply_bytes: u32,
