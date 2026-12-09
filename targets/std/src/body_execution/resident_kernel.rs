@@ -1,0 +1,226 @@
+//! Funded ordinary kernel turns for the original local residents of a Body Plan.
+use super::{startup::PreparedStartupScope, *};
+use crate::{
+    installed_std::body_kernel::{
+        funded::TickPreparationLayout, native_source::NativeBodySource, BodyExecutionState,
+        BodyKernelResult,
+    },
+    kernel_preparation::{ImageMemoryLease, KernelResourceReservation},
+    selected_native_source::InitializedNativeSource,
+};
+use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
+
+#[allow(dead_code)]
+pub(crate) struct PreparedResidentKernel<'provider> {
+    kernel: Option<BodyKernel<'provider>>,
+    execution: Option<BodyExecutionState<'static>>,
+    scope: PreparedStartupScope,
+    memory: ImageMemoryLease,
+    reservations: Vec<KernelResourceReservation>,
+    committed: bool,
+    terminal: Option<Result<TerminalDisposition, String>>,
+}
+
+#[allow(dead_code)]
+impl<'provider> PreparedResidentKernel<'provider> {
+    pub(crate) fn prepare(
+        host: &mut StdHost,
+        request: &BodyRunRequest<'_>,
+        play: &BodyPlayIdentity,
+        owners: [Option<&'provider mut InitializedNativeSource>; 2],
+        timer: &mut impl TimerAdapter,
+        interaction: Option<&BodyLiveForeQueue>,
+        has_face_observer: bool,
+    ) -> Result<Self, String> {
+        let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
+            request.wake,
+            request.plan,
+            play,
+            &host.advertisement,
+        )
+        .map_err(|_| "resident preparation requires the exact current Body assignment")?;
+        let [ambient, compiler] = owners;
+        let layout = TickPreparationLayout::prepare_resident_scope(
+            request,
+            scope,
+            &host.advertisement,
+            &host.kernel_resources,
+            timer,
+            host.playback.as_ref(),
+            [ambient.as_deref(), compiler.as_deref()],
+            interaction,
+        )?;
+        let memory = host
+            .kernel_resources
+            .fund_tick_preparation(layout.peak_bytes)?;
+        let mut selected = scope.single_fragment_residents();
+        let first = selected
+            .next()
+            .ok_or("resident kernel needs a local Plot")?;
+        let mut parts = [first; conduit_body::MAX_BODY_PLOTS];
+        let mut count = 1;
+        for (slot, part) in parts[1..].iter_mut().zip(selected) {
+            *slot = part;
+            count += 1;
+        }
+        let scope = PreparedStartupScope::new(request.plan, play)?;
+        let mut kernel = BodyKernel::prepare_funded(
+            &parts[..count],
+            &play.active_play_id,
+            false,
+            &layout,
+            &host.advertisement,
+            host.playback.as_ref(),
+            Some(NativeBodySource {
+                owners: [ambient, compiler],
+                registry: &host.base_registry,
+                host: &host.advertisement,
+                wake: request.wake,
+                plan: request.plan,
+                play,
+            }),
+            interaction,
+            &[],
+            None,
+        )?;
+        kernel.prepare_face_contribution_routes(
+            request.wake,
+            request.plan,
+            play,
+            &host.advertisement,
+            has_face_observer,
+        )?;
+        kernel.require_supported_execution()?;
+        let mut plans = [(&first.plan, false); conduit_body::MAX_BODY_PLOTS];
+        for (entry, part) in plans.iter_mut().zip(&parts[..count]) {
+            *entry = (&part.plan, false);
+        }
+        let reservations = super::prepared::reserve_prepared_kernel(
+            &mut kernel,
+            timer,
+            &host.advertisement,
+            &mut host.kernel_resources,
+            &plans[..count],
+            0,
+            layout.clock_identity_bytes,
+            &memory,
+            FIXED_KERNEL_STORAGE_PROFILE,
+        )?;
+        let execution = kernel.execution_state(None, None);
+        Ok(Self {
+            kernel: Some(kernel),
+            execution: Some(execution),
+            scope,
+            memory,
+            reservations,
+            committed: false,
+            terminal: None,
+        })
+    }
+
+    pub(crate) fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
+        if self.committed {
+            return Err("resident kernel was already committed".into());
+        }
+        let witness = startup.for_prepared_scope(&self.scope)?;
+        self.kernel
+            .as_ref()
+            .ok_or("resident kernel has been released")?
+            .bind_startup(Some(witness))?;
+        self.committed = true;
+        Ok(())
+    }
+
+    /// Return true on terminal work, including a failure to be finalized by
+    /// finish. A turn neither waits for external work nor releases custody.
+    pub(crate) fn advance(
+        &mut self,
+        host: &StdHost,
+        timer: &mut impl TimerAdapter,
+        control: &RunControl,
+        fore_output: &mut Option<&mut dyn BodyForeOutputAdapter>,
+        face_observer: &mut Option<&mut dyn BodyFaceContributionObserver>,
+    ) -> Result<bool, String> {
+        host.kernel_resources
+            .require_input_memory_owner(&self.memory)?;
+        if !self.committed {
+            return Err("resident kernel has no committed Started witness".into());
+        }
+        if self.terminal.is_some() {
+            return Ok(true);
+        }
+        match self
+            .kernel
+            .as_mut()
+            .ok_or("resident kernel has been released")?
+            .drive(
+                self.execution
+                    .as_mut()
+                    .ok_or("resident execution state is absent")?,
+                &mut std::io::sink(),
+                timer,
+                fore_output,
+                face_observer,
+                control,
+                &host.advertisement.host_id,
+                &host.advertisement.boot_id,
+                None,
+                None,
+                &mut None,
+                &mut None,
+                false,
+                false,
+                &|| false,
+            ) {
+            Ok(None) => Ok(false),
+            terminal => {
+                self.terminal =
+                    Some(terminal.and_then(|value| {
+                        value.ok_or_else(|| "resident terminal was absent".into())
+                    }));
+                Ok(true)
+            }
+        }
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        host: &mut StdHost,
+        timer: &mut impl TimerAdapter,
+    ) -> Result<BodyKernelResult, String> {
+        host.kernel_resources
+            .require_input_memory_owner(&self.memory)?;
+        let terminal = self
+            .terminal
+            .take()
+            .ok_or("resident kernel is not terminal")?;
+        let result = self
+            .kernel
+            .take()
+            .ok_or("resident kernel has been released")?
+            .finish(
+                self.execution
+                    .take()
+                    .ok_or("resident execution state is absent")?,
+                terminal,
+                timer,
+                &host.advertisement.host_id,
+                &host.advertisement.boot_id,
+                None,
+                None,
+                None,
+            );
+        if result.cleanup_failure.is_none() {
+            self.release_reservations(host)?;
+        }
+        Ok(result)
+    }
+
+    fn release_reservations(&mut self, host: &mut StdHost) -> Result<(), String> {
+        while let Some(reservation) = self.reservations.last() {
+            host.kernel_resources.release_borrowed(reservation)?;
+            self.reservations.pop();
+        }
+        Ok(())
+    }
+}

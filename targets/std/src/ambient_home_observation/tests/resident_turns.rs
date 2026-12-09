@@ -1,16 +1,13 @@
 //! The original initialized worker backs ordinary nonblocking resident turns.
 use super::{ambient_plan, checked_image, initialized_host, Capture};
 use crate::{
+    body_execution::resident_kernel::PreparedResidentKernel,
     body_execution::{tick_partition, timer_host, BodyRunRequest, CommittedBodyStartup},
-    installed_std::body_kernel::{
-        funded::TickPreparationLayout, native_source::NativeBodySource, BodyKernel,
-    },
     MemberKernelTurn, RunControl, StdHostConfig, ThreadTimer,
 };
 use conduit_body::{Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyWorkset};
 use conduit_core::{bind_sign, OfferGeneration, TerminalDisposition};
 use conduit_kernel::scheduler::SchedulerStatus;
-use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -41,81 +38,25 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
         repeated: false,
     };
     host.with_resident_source_custody(|host, owners| {
-        let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
-            &wake,
-            &plan,
-            &play,
-            &host.advertisement,
-        )
-        .unwrap();
         let request = BodyRunRequest {
             wake: &wake,
             plan: &plan,
             control: &control,
             keyboard: None,
         };
-        let [ambient, compiler] = owners;
         let mut timer = ThreadTimer;
-        let layout = TickPreparationLayout::prepare_resident_scope(
-            &request,
-            scope,
-            &host.advertisement,
-            &host.kernel_resources,
-            &timer,
-            None,
-            [ambient.as_deref(), compiler.as_deref()],
-            None,
-        )
-        .unwrap();
-        let memory = host
-            .kernel_resources
-            .fund_tick_preparation(layout.peak_bytes)
-            .unwrap();
-        let part = scope.single_fragment_residents().next().unwrap();
-        let mut kernel = BodyKernel::prepare_funded(
-            &[part],
-            &play.active_play_id,
-            false,
-            &layout,
-            &host.advertisement,
-            None,
-            Some(NativeBodySource {
-                owners: [ambient, compiler],
-                registry: &host.base_registry,
-                host: &host.advertisement,
-                wake: &wake,
-                plan: &plan,
-                play: &play,
-            }),
-            None,
-            &[],
-            None,
-        )
-        .unwrap();
-        kernel
-            .prepare_face_contribution_routes(&wake, &plan, &play, &host.advertisement, true)
-            .unwrap();
-        kernel.require_supported_execution().unwrap();
-        let receipt = kernel
-            .prepare_memory(
+        let mut resident =
+            PreparedResidentKernel::prepare(host, &request, &play, owners, &mut timer, None, true)
+                .unwrap();
+        assert!(resident
+            .advance(
+                host,
                 &mut timer,
-                &host.advertisement.host_id,
-                &host.advertisement.boot_id,
-                0,
-                layout.clock_identity_bytes,
+                &control,
+                &mut None,
+                &mut Some(&mut observer)
             )
-            .unwrap();
-        let reservations = host
-            .kernel_resources
-            .reserve_funded_body(
-                &host.advertisement,
-                &[(&part.plan, false)],
-                &receipt,
-                &memory,
-                FIXED_KERNEL_STORAGE_PROFILE,
-            )
-            .unwrap();
-        kernel.attach_image_memory(&memory);
+            .is_err());
         let mut prepared_member = remote
             .prepare_member_fragments(&wake, &plan, &play, None, &mut timer)
             .unwrap();
@@ -140,7 +81,7 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
         let next = history.records.last().unwrap().sequence + 1;
         history.append_wake(awake, started, next).unwrap();
         let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
-        kernel.bind_startup(Some(&startup)).unwrap();
+        resident.commit(&startup).unwrap();
         let mut member = remote
             .commit_member_fragment_preparation(&mut prepared_member, &plan, &startup)
             .unwrap();
@@ -148,11 +89,9 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
         let member_play = member[0].identity().clone();
         let mut member_progressed = false;
         let mut member_cancelled = false;
-        let mut state = kernel.execution_state(None, None);
-        let mut output = std::io::sink();
         start.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(12);
-        let terminal = loop {
+        loop {
             // The original Host is usable each round while the kernel owns
             // the resident reservation and borrows the scoped provider.
             assert!(!host.kernel_resources.is_idle());
@@ -170,31 +109,21 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
                     MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled)
                 );
             }
-            if let Some(terminal) = kernel
-                .drive(
-                    &mut state,
-                    &mut output,
+            if resident
+                .advance(
+                    host,
                     &mut timer,
+                    &control,
                     &mut None,
                     &mut Some(&mut observer),
-                    &control,
-                    &host.advertisement.host_id,
-                    &host.advertisement.boot_id,
-                    None,
-                    None,
-                    &mut None,
-                    &mut None,
-                    false,
-                    false,
-                    &|| false,
                 )
                 .unwrap()
             {
-                break terminal;
+                break;
             }
             assert!(Instant::now() < deadline, "resident Source did not retire");
             std::thread::sleep(Duration::from_millis(1));
-        };
+        }
         assert!(member_progressed);
         if !member_cancelled {
             assert!(matches!(
@@ -208,25 +137,13 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
             .release_committed_member_fragments(&mut member)
             .unwrap();
         assert!(remote.kernel_resources.is_idle());
-        let result = kernel.finish(
-            state,
-            Ok(terminal),
-            &mut timer,
-            &host.advertisement.host_id,
-            &host.advertisement.boot_id,
-            None,
-            None,
-            None,
-        );
+        let result = resident.finish(host, &mut timer).unwrap();
         assert!(matches!(
             result.terminal,
             TerminalDisposition::Cancelled { .. }
         ));
         assert!(result.failure.is_none());
         assert!(result.cleanup_failure.is_none());
-        for reservation in reservations.into_iter().rev() {
-            host.kernel_resources.release(reservation).unwrap();
-        }
     });
     assert!(observer.repeated);
     let current = observer.current.take().unwrap();

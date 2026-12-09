@@ -52,6 +52,7 @@ pub use face_contribution::{
 };
 mod prepared;
 pub(crate) mod residence;
+pub(crate) mod resident_kernel;
 pub(crate) use delegated::preparation_backing_bytes as delegated_preparation_backing_bytes;
 pub use delegated::{
     DelegatedBodyPreparationReceipt, DelegatedBodyProgress, DelegatedBodyRequest,
