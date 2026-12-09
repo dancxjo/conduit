@@ -78,7 +78,7 @@ fn ryan_offer(
         Back {
             capability_id: CapabilityId::from(implementation),
             execution_profile_id: ExecutionProfileId::from(if reply {
-                "std/ryan-ort-1.23.2-s16le-22050-mono-p400-replies@1"
+                "std/ryan-ort-1.23.2-s16le-22050-mono-p900-replies@1"
             } else {
                 RYAN_STREAM_PROFILE
             }),

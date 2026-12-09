@@ -211,7 +211,11 @@ fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
         revision,
         identity(
             capability,
-            AUDIO_PLAY_ALSA_HW_PROFILE,
+            if matches!(mode, PlaybackContract::Reply) {
+                "std/alsa-hw-s16le-48000-stereo-p2048-replies@1"
+            } else {
+                AUDIO_PLAY_ALSA_HW_PROFILE
+            },
             implementation,
             AUDIO_PLAY_ALSA_HW_ARTIFACT,
         ),
@@ -295,7 +299,9 @@ pub fn audio_convert_pcm_flow_offer_ref() -> &'static CapabilityOffer {
 
 pub const AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-pcm-reply-conversion@1";
 pub const AUDIO_CONVERT_PCM_REPLY_OPERATION: &str = "conduit.host/pcm-reply-convert@1";
-pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES: u16 = 400;
+// Largest selected Ryan block that leaves headroom below the 48 kHz PCM
+// envelope after conversion and makes each Cord transfer carry about 41 ms.
+pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES: u16 = 900;
 pub const AUDIO_CONVERT_PCM_REPLY_SOURCE_BLOCK_BYTES: u32 =
     conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
         + AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES as u32 * 2;
@@ -320,7 +326,7 @@ pub fn audio_convert_pcm_reply_offer_ref() -> &'static CapabilityOffer {
             conduit_semantic_catalog::AUDIO_CONVERT_PCM_REPLY_REVISION,
             identity(
                 "audio-convert-pcm-replies",
-                AUDIO_CONVERT_PCM_PROFILE,
+                "std/pcm-22050-mono-to-48000-stereo-p900-replies@1",
                 AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION,
                 "conduit-std-host/pcm-reply-conversion@1",
             ),

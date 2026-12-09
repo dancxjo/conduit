@@ -128,7 +128,7 @@ fn ordered_reply_boundary_passes_without_resetting_the_pcm_clock() {
         Vec::with_capacity(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize);
     let capacity = output.capacity();
     let source_frames = conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_SOURCE_FRAMES;
-    let mut input = [0; 1024];
+    let mut input = [0; conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES as usize];
     for reply in 0..2 {
         let block = block(reply * u64::from(source_frames), source_frames, 7);
         let frame = PcmReplyEvent::Frame {
