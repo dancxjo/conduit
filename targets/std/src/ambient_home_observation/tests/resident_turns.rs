@@ -45,9 +45,35 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
             keyboard: None,
         };
         let mut timer = ThreadTimer;
-        let mut resident =
-            PreparedResidentKernel::prepare(host, &request, &play, owners, &mut timer, None, true)
-                .unwrap();
+        let [mut ambient, mut compiler] = owners;
+        let baseline = format!("{:?}", host.kernel_resources);
+        let mut unstarted = PreparedResidentKernel::prepare(
+            host,
+            &request,
+            &play,
+            [ambient.as_deref_mut(), compiler.as_deref_mut()],
+            &mut timer,
+            None,
+            true,
+        )
+        .unwrap();
+        let prepared = format!("{:?}", host.kernel_resources);
+        assert_ne!(prepared, baseline);
+        assert!(unstarted.abort(&mut remote).is_err());
+        assert_eq!(format!("{:?}", host.kernel_resources), prepared);
+        unstarted.abort(host).unwrap();
+        drop(unstarted);
+        assert_eq!(format!("{:?}", host.kernel_resources), baseline);
+        let mut resident = PreparedResidentKernel::prepare(
+            host,
+            &request,
+            &play,
+            [ambient, compiler],
+            &mut timer,
+            None,
+            true,
+        )
+        .unwrap();
         assert!(resident
             .advance(
                 host,
@@ -82,6 +108,7 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
         history.append_wake(awake, started, next).unwrap();
         let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
         resident.commit(&startup).unwrap();
+        assert!(resident.abort(host).is_err());
         let mut member = remote
             .commit_member_fragment_preparation(&mut prepared_member, &plan, &startup)
             .unwrap();

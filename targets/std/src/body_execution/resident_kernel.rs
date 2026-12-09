@@ -11,6 +11,7 @@ use crate::{
 use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 
 #[allow(dead_code)]
+#[must_use = "retire or abort the original resident kernel before dropping its ticket"]
 pub(crate) struct PreparedResidentKernel<'provider> {
     kernel: Option<BodyKernel<'provider>>,
     execution: Option<BodyExecutionState<'static>>,
@@ -118,6 +119,20 @@ impl<'provider> PreparedResidentKernel<'provider> {
         })
     }
 
+    /// Roll back exact preparation before Started. Dropping the unstarted
+    /// kernel returns its provider borrows, then the original Host ledger
+    /// releases its reservations. Failed release retains the remainder.
+    pub(crate) fn abort(&mut self, host: &mut StdHost) -> Result<(), String> {
+        host.kernel_resources
+            .require_input_memory_owner(&self.memory)?;
+        if self.committed {
+            return Err("committed resident kernel requires Stop and terminal release".into());
+        }
+        self.kernel.take();
+        self.execution.take();
+        self.release_reservations(host)
+    }
+
     pub(crate) fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
         if self.committed {
             return Err("resident kernel was already committed".into());
@@ -173,11 +188,12 @@ impl<'provider> PreparedResidentKernel<'provider> {
                 &|| false,
             ) {
             Ok(None) => Ok(false),
-            terminal => {
-                self.terminal =
-                    Some(terminal.and_then(|value| {
-                        value.ok_or_else(|| "resident terminal was absent".into())
-                    }));
+            Ok(Some(disposition)) => {
+                self.terminal = Some(Ok(disposition));
+                Ok(true)
+            }
+            Err(error) => {
+                self.terminal = Some(Err(error));
                 Ok(true)
             }
         }
