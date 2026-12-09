@@ -12,7 +12,10 @@ mod cohort_completion;
 mod cohort_cords;
 #[path = "fragments/cohort_drive.rs"]
 mod cohort_drive;
+#[path = "fragments/cohort_interruption.rs"]
+mod cohort_interruption;
 use cohort_drive::DriveRound;
+pub(super) use cohort_interruption::ResidentInterruption;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
 use local_participant::LocalParticipant;

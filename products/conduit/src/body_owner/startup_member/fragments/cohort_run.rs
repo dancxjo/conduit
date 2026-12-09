@@ -2,7 +2,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-const MEMBER_ROUND_INTERVAL: Duration = Duration::from_millis(25);
+pub(super) const MEMBER_ROUND_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -33,6 +33,10 @@ impl FragmentRun {
             next_round: now,
             next_cord: 0,
         })
+    }
+
+    pub(super) fn deadline(&self) -> Instant {
+        self.deadline
     }
 
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {

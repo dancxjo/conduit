@@ -18,6 +18,7 @@ use conduit_std_host::{
 pub(super) struct ResidentParticipant {
     pub(super) prepared: PreparedResidentKernel,
     control: RunControl,
+    committed: bool,
     sender: runtime_face::RuntimeFaceSender,
     receiver: runtime_face::RuntimeFaceReceiver,
     terminal: Option<ResidentKernelTerminal>,
@@ -53,6 +54,7 @@ impl ResidentParticipant {
         Ok(Self {
             prepared,
             control,
+            committed: false,
             sender,
             receiver,
             terminal: None,
@@ -62,7 +64,9 @@ impl ResidentParticipant {
     }
 
     pub(super) fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
-        self.prepared.commit(startup)
+        self.prepared.commit(startup)?;
+        self.committed = true;
+        Ok(())
     }
 
     pub(super) fn abort(&mut self, host: &mut StdHost) -> Result<(), String> {
@@ -122,6 +126,18 @@ impl ResidentParticipant {
         }
         self.release = ReleaseOutcome::Released;
         Ok(())
+    }
+
+    pub(super) fn stop_after_interruption(&mut self, host: &mut StdHost) -> Result<bool, String> {
+        if !self.committed {
+            self.abort(host)?;
+        } else {
+            if !self.drive_stop(host)? {
+                return Ok(false);
+            }
+            self.finish(host)?;
+        }
+        Ok(true)
     }
 
     pub(super) fn receipt(&self) -> serde_json::Value {

@@ -1,7 +1,7 @@
 //! Explicit installed selections for an original Owner's retained workset.
 use super::{
     fragment_planning::FragmentPlotSelection,
-    fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
+    fragments::{FragmentCohortRunTurn, FragmentMemberCohort, ResidentInterruption},
     *,
 };
 use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer, PortId};
@@ -244,6 +244,7 @@ pub(crate) struct CohortWorker {
     cohort: FragmentMemberCohort,
     control: RunControl,
     stopped: bool,
+    resident_interruption: Option<ResidentInterruption>,
 }
 
 impl Owner {
@@ -290,6 +291,7 @@ impl Owner {
             cohort,
             control: RunControl::default(),
             stopped: false,
+            resident_interruption: None,
         })
     }
     pub(in crate::durable_host::owner) fn prepare_cohort_workset(
@@ -401,7 +403,23 @@ impl CohortWorker {
 
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         if self.stopped {
+            if let Some(cleanup) = &mut self.resident_interruption {
+                let outcome = self.cohort.advance_resident_interruption(owner, cleanup);
+                if let Some(outcome) = outcome {
+                    self.resident_interruption = None;
+                    if let Some(mut record) = owner.last_execution.clone().filter(|record| {
+                        record["global_play"] == serde_json::json!(self.cohort.play())
+                    }) {
+                        record["resident"] = serde_json::json!(self.cohort.resident_receipt());
+                        if let Err(error) = outcome {
+                            record["resident_cleanup_failure"] = serde_json::json!(error);
+                        }
+                        let _ = owner.retain_execution(root, owner.session.clone(), record);
+                    }
+                }
+            }
             return Ok(owner.ensure_execution_retained(root).is_ok()
+                && self.resident_interruption.is_none()
                 && owner.session.realization().is_none()
                 && owner.last_execution.as_ref().is_some_and(|receipt| {
                     receipt["schema"] == "conduit.body/member-cohort-execution@1"
@@ -417,6 +435,7 @@ impl CohortWorker {
             Ok(_) => Ok(false),
             Err(error) => {
                 self.stopped = true;
+                self.resident_interruption = self.cohort.begin_resident_interruption();
                 if owner.last_execution.as_ref().is_some_and(|record| {
                     record["schema"] == "conduit.body/member-cohort-execution@1"
                         && matches!(
@@ -434,6 +453,7 @@ impl CohortWorker {
                     "diagnostic":error,
                     "last_observed_progress":self.cohort.last_observed_progress(),
                     "members":self.cohort.release_receipts(),
+                    "resident":self.cohort.resident_receipt(),
                 });
                 // Keep carrier custody available while the retained write recovers.
                 let _ = owner.retain_execution(root, owner.session.clone(), receipt);
