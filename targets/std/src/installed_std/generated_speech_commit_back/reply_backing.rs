@@ -1,5 +1,17 @@
 //! Prepared and per-reply memory backing for the complete speech committer.
 use super::{is_generated_commit, GeneratedSpeechCommitHost};
+use conduit_tongues::{
+    CommittedReplySpeech, MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES, MAXIMUM_COMMITTED_SEGMENTS,
+    MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES,
+};
+
+const REPLY_EVENT_ITEMS: usize = MAXIMUM_COMMITTED_SEGMENTS + 1;
+const REPLY_EVENT_QUEUE_BYTES: usize =
+    REPLY_EVENT_ITEMS * core::mem::size_of::<CommittedReplySpeech>();
+
+fn ordered_reply(placement: &conduit_core::PlannedGear) -> bool {
+    placement.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND
+}
 
 /// Initial retained host table, queue headers and output buffers. Tongues'
 /// segmentation scratch and the queued strings have separate runtime backing.
@@ -19,7 +31,9 @@ pub(in crate::installed_std) fn retained_reply_backing_bytes(
         .checked_mul(core::mem::size_of::<Option<GeneratedSpeechCommitHost>>())
         .ok_or("speech committer host table overflow")?;
     selected.try_fold(slots, |bytes, placement| {
-        if placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
+        if !ordered_reply(placement)
+            && placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND
+        {
             return Err("speech committer profile needs separate retained backing");
         }
         bytes
@@ -32,6 +46,16 @@ pub(in crate::installed_std) fn retained_reply_backing_bytes(
                     conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
                         * core::mem::size_of::<conduit_tongues::SpeakableSegment>(),
                 )
+            })
+            .and_then(|bytes| {
+                if ordered_reply(placement) {
+                    bytes
+                        .checked_add(placement.gear_id.as_str().len().checked_mul(2)?)?
+                        .checked_add(REPLY_EVENT_QUEUE_BYTES)?
+                        .checked_add(MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES)
+                } else {
+                    Some(bytes)
+                }
             })
             .ok_or("speech committer host backing overflow")
     })
@@ -47,7 +71,9 @@ pub(in crate::installed_std) fn reply_work_backing_bytes(
         .iter()
         .filter(|placement| is_generated_commit(placement))
         .try_fold(0usize, |bytes, placement| {
-            if placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND {
+            if !ordered_reply(placement)
+                && placement.kind_id.as_str() != conduit_tongues::SPEECH_REPLY_COMMIT_KIND
+            {
                 return Err("speech committer profile needs separate reply backing");
             }
             let reply = conduit_tongues::StreamingSpeechCommitter::complete_reply_backing_bytes(
@@ -58,6 +84,23 @@ pub(in crate::installed_std) fn reply_work_backing_bytes(
             bytes
                 .checked_add(reply)
                 .and_then(|total| total.checked_add(2048))
+                .and_then(|total| {
+                    if ordered_reply(placement) {
+                        // The event batch, reset identity, serialized segment, and
+                        // envelope coexist with segmentation scratch and queued text.
+                        let identity = placement.gear_id.as_str().len();
+                        let escaped = (identity + conduit_tongues::MAXIMUM_SPEAKABLE_SEGMENT_BYTES)
+                            .checked_mul(6)?
+                            .checked_add(MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES)?;
+                        total
+                            .checked_add(REPLY_EVENT_QUEUE_BYTES)?
+                            .checked_add(identity)?
+                            .checked_add(escaped.checked_mul(4)?)?
+                            .checked_add(MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES)
+                    } else {
+                        Some(total)
+                    }
+                })
                 .ok_or("speech reply backing overflow")
         })
 }

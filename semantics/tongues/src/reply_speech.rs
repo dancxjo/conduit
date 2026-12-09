@@ -164,10 +164,22 @@ impl ReplySpeechCommitter {
             return Err(ReplySpeechRefusal::Sequence);
         }
         let reply = self.reply;
-        let chunk = conduit_ai::GeneratedTextChunk::new(0, text.into())
-            .map_err(|_| ReplySpeechRefusal::Encoding)?;
-        let mut events = self.accept(GeneratedReplyEvent::Delta { reply, chunk })?;
-        events.extend(self.accept(GeneratedReplyEvent::Completed { reply })?);
+        let next = reply.checked_add(1).ok_or(ReplySpeechRefusal::Sequence)?;
+        let fresh = StreamingSpeechCommitter::new(self.stream_identity.clone())
+            .map_err(ReplySpeechRefusal::Commit)?;
+        let segments = self
+            .committer
+            .commit_reply(text)
+            .map_err(ReplySpeechRefusal::Commit)?;
+        let mut events = Vec::with_capacity(segments.len() + 1);
+        events.extend(
+            segments
+                .into_iter()
+                .map(|segment| CommittedReplySpeech::Segment { reply, segment }),
+        );
+        events.push(CommittedReplySpeech::Completed { reply });
+        self.committer = fresh;
+        self.reply = next;
         Ok(events)
     }
 

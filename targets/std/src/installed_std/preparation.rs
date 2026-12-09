@@ -197,6 +197,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND => 0,
             // Inline drivers retain their provider backing independently.
             conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION => 0,
             #[cfg(test)]
