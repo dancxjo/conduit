@@ -305,6 +305,25 @@ fn ambient_plan(
     (wake, plan)
 }
 
+#[test]
+fn local_cohort_preflight_refuses_unfunded_ambient_driver_layout() {
+    let endpoint = "127.0.0.1:12345".parse().unwrap();
+    let (checked, image) = checked_image(endpoint);
+    let host = initialized_host(&checked, &image, endpoint, false);
+    let (_, plan) = ambient_plan(&host, conduit_std_offers::AmbientFaceProjection::Home);
+    let fragment = &plan.plots[0].plan.fragments[0];
+    let error = host
+        .preflight_local_cohort_driver_layout(&plan.plots)
+        .expect_err("the local Ambient path has no distributed backing layout");
+    assert_eq!(
+        error,
+        format!(
+            "cohort owner fragment {}: ordinary driver has no selected remote backing layout",
+            fragment.fragment_id.as_str()
+        )
+    );
+}
+
 struct Capture {
     control: crate::RunControl,
     current: Option<crate::body_execution::CommittedFaceContribution>,
