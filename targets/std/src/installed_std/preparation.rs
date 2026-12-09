@@ -205,6 +205,7 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 0
             }
             conduit_std_offers::GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION => 0,
             #[cfg(test)]

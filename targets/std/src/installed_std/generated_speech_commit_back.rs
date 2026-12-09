@@ -15,6 +15,12 @@ pub(super) static REPLY_EVENTS_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static STREAMING_REPLIES_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION,
     budget,
@@ -264,6 +270,7 @@ fn is_generated_commit(placement: &PlannedGear) -> bool {
         placement.implementation_id.as_str(),
         conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
             | conduit_std_offers::GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION
     )
 }
 
@@ -285,8 +292,12 @@ pub(super) fn prepare_hosts(
             identity,
             kind == conduit_tongues::SPEECH_REPLY_COMMIT_KIND,
         )?;
-        if kind == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
-            host.reply_events = Some(reply_events::ReplyEventsHost::prepare(identity)?);
+        let streaming_input = kind == conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND;
+        if streaming_input || kind == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+            host.reply_events = Some(reply_events::ReplyEventsHost::prepare(
+                identity,
+                streaming_input,
+            )?);
         }
         hosts.push(Some(host));
     }
@@ -311,6 +322,9 @@ fn validate(placement: &PlannedGear) -> Result<(), String> {
     let offer = match placement.kind_id.as_str() {
         conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND => {
             conduit_std_offers::generated_reply_events_commit_offer()
+        }
+        conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND => {
+            conduit_std_offers::generated_streaming_replies_commit_offer()
         }
         _ => conduit_std_offers::generated_speech_commit_offer(),
     };

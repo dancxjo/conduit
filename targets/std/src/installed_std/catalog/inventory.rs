@@ -186,6 +186,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &MODEL_TEXT_FACTORY,
     &GENERATED_SPEECH_COMMIT_FACTORY,
     &super::super::generated_speech_commit_back::REPLY_EVENTS_FACTORY,
+    &super::super::generated_speech_commit_back::STREAMING_REPLIES_FACTORY,
     &NAVIGATION_ROUTE_FACTORY,
     &NAVIGATION_TIME_FACTORY,
     &NAVIGATION_CONTROL_FACTORY,

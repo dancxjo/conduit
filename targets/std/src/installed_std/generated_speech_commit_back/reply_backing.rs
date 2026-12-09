@@ -10,7 +10,11 @@ const REPLY_EVENT_QUEUE_BYTES: usize =
     REPLY_EVENT_ITEMS * core::mem::size_of::<CommittedReplySpeech>();
 
 fn ordered_reply(placement: &conduit_core::PlannedGear) -> bool {
-    placement.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND
+    matches!(
+        placement.kind_id.as_str(),
+        conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND
+            | conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND
+    )
 }
 
 /// Initial retained host table, queue headers and output buffers. Tongues'
@@ -81,8 +85,16 @@ pub(in crate::installed_std) fn reply_work_backing_bytes(
             )
             .ok_or("speech reply backing overflow")?;
             // Fixed diagnostic room for the bounded writer's overflow error.
+            let decoded_chunk = if placement.kind_id.as_str()
+                == conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND
+            {
+                conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES
+            } else {
+                0
+            };
             bytes
                 .checked_add(reply)
+                .and_then(|total| total.checked_add(decoded_chunk))
                 .and_then(|total| total.checked_add(2048))
                 .and_then(|total| {
                     if ordered_reply(placement) {

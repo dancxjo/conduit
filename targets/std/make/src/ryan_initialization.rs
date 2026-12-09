@@ -54,7 +54,7 @@ pub(super) fn offer() -> ImplementationOffer {
     }
 }
 
-pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 4] {
+pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 5] {
     use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
     use conduit_std_offers::*;
     let voice_metadata = |implementation: &str, voice: conduit_core::Kind, operation: &str| {
@@ -100,6 +100,7 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
         ),
         commit_metadata(generated_reply_commit_offer()),
         commit_metadata(generated_reply_events_commit_offer()),
+        commit_metadata(generated_streaming_replies_commit_offer()),
     ]
 }
 

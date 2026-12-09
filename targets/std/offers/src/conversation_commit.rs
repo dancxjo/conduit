@@ -13,6 +13,8 @@ pub const RECOGNIZED_TURN_COMMIT_OPERATION: &str = "conduit.host/recognized-turn
 pub const GENERATED_SPEECH_COMMIT_PROFILE: &str = "std/generated-speech-commit-kernel@2";
 pub const GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION: &str =
     "std/generated-reply-events-commit@1";
+pub const GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION: &str =
+    "std/generated-streaming-replies-commit@1";
 pub const GENERATED_SPEECH_COMMIT_IMPLEMENTATION: &str = "std/generated-speech-commit@2";
 pub const GENERATED_SPEECH_COMMIT_ARTIFACT: &str = "conduit-std-host/generated-speech-commit@2";
 pub const GENERATED_SPEECH_PUSH_OPERATION: &str = "conduit.host/generated-speech-push@1";
@@ -65,18 +67,30 @@ pub fn generated_reply_events_commit_offer() -> CapabilityOffer {
     )
 }
 
+pub fn generated_streaming_replies_commit_offer() -> CapabilityOffer {
+    speech_commit_offer(
+        conduit_tongues::speech_commit_streaming_replies_contract(),
+        "std-generated-streaming-replies-commit-v1",
+        conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+    )
+}
+
 fn speech_commit_offer(
     kind: conduit_core::Kind,
     capability: &str,
     maximum_input_bytes: u32,
 ) -> CapabilityOffer {
     let target_kind = kind.outputs[0].value_kind.clone();
-    let maximum_output_bytes =
-        if kind.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
-            conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32
-        } else {
-            conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES
-        };
+    let reply_events = matches!(
+        kind.kind_id.as_str(),
+        conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND
+            | conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND
+    );
+    let maximum_output_bytes = if reply_events {
+        conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32
+    } else {
+        conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES
+    };
     let operation = |id, input| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
         target_kind: Some(target_kind.clone()),
@@ -84,12 +98,15 @@ fn speech_commit_offer(
         maximum_input_bytes: input,
         maximum_output_bytes,
     };
-    let implementation =
-        if kind.kind_id.as_str() == conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND {
+    let implementation = match kind.kind_id.as_str() {
+        conduit_tongues::SPEECH_COMMIT_STREAMING_REPLIES_KIND => {
+            GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION
+        }
+        conduit_tongues::SPEECH_COMMIT_REPLY_EVENTS_KIND => {
             GENERATED_REPLY_EVENTS_COMMIT_IMPLEMENTATION
-        } else {
-            GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-        };
+        }
+        _ => GENERATED_SPEECH_COMMIT_IMPLEMENTATION,
+    };
     let mut offer = BackOfferBuilder::new(
         kind,
         Back {

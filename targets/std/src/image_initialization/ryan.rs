@@ -67,7 +67,7 @@ impl InitialRyan {
         let lease =
             memory.reserve(RYAN_PREPARATION_BACKING + ImageMemoryLease::owned_backing_bytes())?;
         let mut provider = RyanBodyProvider::from_checked_image(config, selection, reply_events)?;
-        let capabilities = provider
+        let mut capabilities = provider
             .selected_offers()
             .into_iter()
             .filter(|offer| {
@@ -78,6 +78,9 @@ impl InitialRyan {
                     .any(|id| id == offer.implementation.implementation_id.as_str())
             })
             .collect::<Vec<_>>();
+        if selected_voice(conduit_std_offers::GENERATED_STREAMING_REPLIES_COMMIT_IMPLEMENTATION) {
+            capabilities.push(conduit_std_offers::generated_streaming_replies_commit_offer());
+        }
         let instance_id = provider.authority_grant().grant_id.as_str().into();
         let pool = provider.bind_image_base(&base.id, lease);
         let entry = BaseProviderEntry {

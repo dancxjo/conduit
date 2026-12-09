@@ -185,6 +185,7 @@ pub fn install_speech_commit_catalog(
         crate::speech_commit_semantic_contract(),
         crate::speech_reply_commit_semantic_contract(),
         crate::speech_commit_reply_events_contract(),
+        crate::speech_commit_streaming_replies_contract(),
     ] {
         startup.insert(KindSignature {
             kind: kind.kind_id.as_str().into(),

@@ -6,6 +6,7 @@ use crate::{
 };
 use conduit_ai::GeneratedReplyEvent;
 
+pub const SPEECH_COMMIT_STREAMING_REPLIES_KIND: &str = "speech/commit-streaming-replies";
 pub const SPEECH_COMMIT_REPLY_EVENTS_KIND: &str = "speech/commit-reply-events";
 pub const MAXIMUM_SPEECH_REPLIES_PER_PLAY: u32 = 32;
 pub const SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND: &str = "speech/synthesize-reply-events";
@@ -21,6 +22,27 @@ pub fn speech_commit_reply_events_contract() -> conduit_core::Kind {
         .max(MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32);
     let location = conduit_core::FrontValueLocation::Output(kind.outputs[0].port_id.clone());
     add_reply_value_contract(&mut kind, location);
+    kind
+}
+
+pub fn speech_commit_streaming_replies_contract() -> conduit_core::Kind {
+    use conduit_core::{CheckedValueContract, FrontValueLocation, KindSemanticLaw::ValueContracts};
+    let mut kind = speech_commit_reply_events_contract();
+    kind.kind_id = conduit_core::kind_id(SPEECH_COMMIT_STREAMING_REPLIES_KIND);
+    kind.kind_contract_revision = "conduit.speech/commit-streaming-replies@1".into();
+    let input_kind = conduit_core::kind_id(conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND);
+    let maximum = conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
+    kind.inputs[0].value_kind = input_kind.clone();
+    kind.limits.max_queue_bytes = kind.limits.max_queue_bytes.max(maximum);
+    let input = FrontValueLocation::Input(kind.inputs[0].port_id.clone());
+    for law in &mut kind.semantic_laws {
+        if let ValueContracts(contracts) = law {
+            for value in contracts.iter_mut().filter(|value| value.location == input) {
+                value.contract = CheckedValueContract::new(input_kind.clone(), maximum, vec![])
+                    .expect("finite generated reply event");
+            }
+        }
+    }
     kind
 }
 
@@ -153,6 +175,10 @@ impl ReplySpeechCommitter {
             next_chunk: 0,
             committer,
         })
+    }
+
+    pub fn has_open_reply(&self) -> bool {
+        self.next_chunk != 0
     }
 
     /// Commit one complete text value from a checked reply Flow.
