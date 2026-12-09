@@ -180,7 +180,7 @@ impl BodyKernel<'_> {
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
                 self.cancel_creche_call(cancellation, creche.as_deref_mut())?;
-            } else if super::super::face_contributions::is_face_contribution_call(operation) {
+            } else if crate::installed_std::face_contribution_route::is_face_contribution_call(operation) {
                 self.scheduler
                     .complete_host_call(
                         cancellation.node,

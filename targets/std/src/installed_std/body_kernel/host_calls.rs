@@ -75,7 +75,7 @@ impl BodyKernel<'_> {
             self.begin_creche(request, creche)?;
             return Ok(());
         }
-        if super::face_contributions::is_face_contribution_call(operation) {
+        if crate::installed_std::face_contribution_route::is_face_contribution_call(operation) {
             let route = self
                 .face_contribution_routes
                 .iter_mut()

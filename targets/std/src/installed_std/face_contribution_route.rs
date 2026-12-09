@@ -14,6 +14,8 @@ use crate::body_execution::face_contribution::{
 };
 use conduit_core::PlannedGear;
 use conduit_kernel::scheduler::HostCallRequest;
+use conduit_plan_lowering::lowering::LoweredHostCall;
+use conduit_std_offers::AmbientFaceProjection;
 
 // Keep the selected route inline in its finite inventory. Preflight charges
 // size_of::<Self>() (including variant padding), and the actual IMAGE visitor
@@ -238,4 +240,66 @@ impl InstalledFaceRoute {
     route_method!(escaped_backing_bytes(&self) -> Result<usize, String>);
     route_method!(is_pending(&self) -> bool);
     route_method!(is_retired(&self) -> bool);
+}
+
+fn is_ambient_call(operation: &LoweredHostCall) -> bool {
+    [
+        AmbientFaceProjection::Home,
+        AmbientFaceProjection::Clock,
+        AmbientFaceProjection::Wallpaper,
+    ]
+    .into_iter()
+    .any(|projection| {
+        let (project, custody) = projection.calls();
+        (match operation.call.0 {
+            0 => operation.contract_id.as_str() == project,
+            1 => operation.contract_id.as_str() == custody,
+            _ => false,
+        }) && operation
+            .target_kind
+            .as_ref()
+            .is_some_and(|kind| kind.as_str() == projection.kind())
+            && operation.maximum_in_flight == 1
+            && operation.binding.maximum_input_bytes == projection.input_bytes()
+            && operation.binding.maximum_output_bytes == 0
+    })
+}
+
+pub(super) fn is_face_contribution_call(operation: &LoweredHostCall) -> bool {
+    if is_ambient_call(operation) {
+        return true;
+    }
+    let contracts = [
+        (
+            conduit_semantic_catalog::QUANTITY_OBSERVATION_FACE_KIND,
+            conduit_std_offers::QUANTITY_OBSERVATION_PROJECT_CALL,
+            conduit_std_offers::QUANTITY_OBSERVATION_CUSTODY_CALL,
+        ),
+        (
+            conduit_semantic_catalog::REPORTED_GENERATION_FACE_KIND,
+            conduit_std_offers::REPORTED_GENERATION_PROJECT_CALL,
+            conduit_std_offers::REPORTED_GENERATION_CUSTODY_CALL,
+        ),
+        (
+            conduit_semantic_catalog::REPORTED_GENERATION_PAIR_FACE_KIND,
+            conduit_std_offers::REPORTED_GENERATION_PAIR_PROJECT_CALL,
+            conduit_std_offers::REPORTED_GENERATION_PAIR_CUSTODY_CALL,
+        ),
+    ];
+    // Factories validate the complete exact offers before Play. Classification
+    // never reconstructs a schema or admits another operation.
+    contracts.into_iter().any(|(kind, project, custody)| {
+        let expected = match operation.call.0 {
+            0 => project,
+            1 => custody,
+            _ => return false,
+        };
+        operation.contract_id.as_str() == expected
+            && operation
+                .target_kind
+                .as_ref()
+                .is_some_and(|target| target.as_str() == kind)
+            && operation.maximum_in_flight == 1
+            && operation.binding.maximum_output_bytes == 0
+    })
 }

@@ -122,7 +122,7 @@ impl<'a> BodyKernel<'a> {
                     .iter()
                     .flatten()
                     .any(|source| source.matches_call(operation.node, operation.call))
-                && !(funding.is_some() && face_contributions::is_face_contribution_call(operation))
+                && !(funding.is_some() && crate::installed_std::face_contribution_route::is_face_contribution_call(operation))
                 && !(funding.is_some()
                     && live.is_some()
                     && operation.contract_id.as_str()
