@@ -57,7 +57,8 @@ pub fn converted_microphone_clip_offer() -> CapabilityOffer {
 
 pub const MICROPHONE_PCM_IMPLEMENTATION: &str = "std/alsa-plug-microphone-pcm@3";
 pub const MICROPHONE_PCM_OPERATION: &str = "conduit.host/capture-microphone-pcm@3";
-pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 320;
+// Forty milliseconds per block at the selected 16 kHz capture format.
+pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 640;
 pub const MICROPHONE_PCM_BLOCK_BYTES: u32 =
     conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32 + 2 * MICROPHONE_PCM_BLOCK_FRAMES as u32;
 
@@ -76,7 +77,7 @@ fn pcm_offer(kind: conduit_core::Kind, capability: &str) -> CapabilityOffer {
         kind,
         Back {
             capability_id: capability.into(),
-            execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono@3".into(),
+            execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono-p640@1".into(),
             implementation_id: MICROPHONE_PCM_IMPLEMENTATION.into(),
             artifact_id: "conduit-std-host/alsa-plug-microphone-pcm@3".into(),
             host_calls: vec![HostCallRequirement {
