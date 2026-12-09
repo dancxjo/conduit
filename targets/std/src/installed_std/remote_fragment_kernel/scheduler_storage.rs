@@ -159,7 +159,7 @@ mod tests {
         let source = include_str!("../../../../../plots/clock/main.conduit");
         let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
         let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
-        let mut host = crate::StdHost::new();
+        let host = crate::StdHost::new();
         let plan = host.plan_expanded_local(&expanded).unwrap();
         let fragment = &plan.fragments[0];
         let lowered = lower_plan_fragment(fragment).unwrap();
