@@ -184,6 +184,148 @@ fn select_route<'a>(
         budget,
     }))
 }
+impl<P: BorrowMut<NativeProvider>> SourceRoute<P> {
+    pub(super) fn begin(
+        &mut self,
+        request: HostCallRequest,
+        scheduler: &mut InstalledScheduler,
+        operations: &[LoweredHostCall],
+        diagnostic_slot: &mut Option<diagnostic::Diagnostic>,
+    ) -> Result<(), String> {
+        let maximum = operations
+            .iter()
+            .find(|op| op.node == request.node && op.call == request.call)
+            .ok_or_else(|| {
+                diagnostic::error(
+                    diagnostic_slot,
+                    format_args!("Body native request has no exact Host Call"),
+                )
+            })?
+            .binding
+            .maximum_output_bytes;
+        let input = scheduler.host_value(request.input.value).map_err(|e| {
+            diagnostic::error(diagnostic_slot, format_args!("Body native input: {e:?}"))
+        })?;
+        let bytes = self
+            .source
+            .read(request, input)
+            .map_err(|error| diagnostic::error(diagnostic_slot, format_args!("{error}")))?;
+        let Some(bytes) = bytes else {
+            return Ok(());
+        };
+        let value = scheduler.store_host_value(bytes).map_err(|e| {
+            diagnostic::error(diagnostic_slot, format_args!("Body native output: {e:?}"))
+        })?;
+        scheduler
+            .complete_host_call(
+                request.node,
+                request.request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(BoundedValueRef::new(value, maximum).map_err(|e| {
+                        diagnostic::error(diagnostic_slot, format_args!("Body native bound: {e:?}"))
+                    })?),
+                    failure: None,
+                },
+            )
+            .map_err(|e| {
+                diagnostic::error(
+                    diagnostic_slot,
+                    format_args!("Body native completion: {e:?}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    pub(super) fn cancel(
+        &mut self,
+        cancellation: conduit_kernel::scheduler::HostCallCancellation,
+        scheduler: &mut InstalledScheduler,
+        diagnostic_slot: &mut Option<diagnostic::Diagnostic>,
+    ) -> Result<(), String> {
+        self.source.cancel();
+        if self.source.is_pending() {
+            self.cancellation = Some(cancellation);
+            return Ok(());
+        }
+        scheduler
+            .complete_host_call(
+                cancellation.node,
+                cancellation.request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Cancelled,
+                    output: None,
+                    failure: None,
+                },
+            )
+            .map_err(|e| {
+                diagnostic::error(
+                    diagnostic_slot,
+                    format_args!("Body native cancellation: {e:?}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    /// Poll once. The cancellation acknowledgement follows worker quiescence.
+    pub(super) fn poll(
+        &mut self,
+        scheduler: &mut InstalledScheduler,
+        operations: &[LoweredHostCall],
+    ) -> Result<(), String> {
+        let ready = self.source.poll()?;
+        let completion = if let Some((request, bytes)) = ready {
+            let maximum = operations
+                .iter()
+                .find(|op| op.node == request.node && op.call == request.call)
+                .ok_or("Body native completion lost its exact operation")?
+                .binding
+                .maximum_output_bytes;
+            let value = scheduler
+            .store_host_value(bytes)
+            .map_err(|error| {
+                format!(
+                    "Body native pending output for {:?}: {} bytes, admitted per-output maximum {maximum}: {error:?}",
+                    request.request,
+                    bytes.len()
+                )
+            })?;
+            Some((
+                request.node,
+                request.request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(
+                        BoundedValueRef::new(value, maximum)
+                            .map_err(|e| format!("Body native pending bound: {e:?}"))?,
+                    ),
+                    failure: None,
+                },
+            ))
+        } else if !self.source.is_pending() {
+            self.cancellation.take().map(|cancel| {
+                (
+                    cancel.node,
+                    cancel.request,
+                    HostCallOutcome {
+                        disposition: HostCallDisposition::Cancelled,
+                        output: None,
+                        failure: None,
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        if let Some((node, request, outcome)) = completion {
+            scheduler
+                .complete_host_call(node, request, outcome)
+                .map_err(|e| format!("Body native pending completion: {e:?}"))?;
+        }
+        Ok(())
+    }
+}
+
 impl BodyKernel<'_> {
     pub(super) fn begin_native_source(&mut self, request: HostCallRequest) -> Result<bool, String> {
         let Some(native) = self
@@ -194,60 +336,12 @@ impl BodyKernel<'_> {
         else {
             return Ok(false);
         };
-        let maximum = self
-            .operations
-            .iter()
-            .find(|op| op.node == request.node && op.call == request.call)
-            .ok_or_else(|| {
-                diagnostic::error(
-                    &mut self.error_diagnostic,
-                    format_args!("Body native request has no exact Host Call"),
-                )
-            })?
-            .binding
-            .maximum_output_bytes;
-        let input = self
-            .scheduler
-            .host_value(request.input.value)
-            .map_err(|e| {
-                diagnostic::error(
-                    &mut self.error_diagnostic,
-                    format_args!("Body native input: {e:?}"),
-                )
-            })?;
-        let bytes = native.source.read(request, input).map_err(|error| {
-            diagnostic::error(&mut self.error_diagnostic, format_args!("{error}"))
-        })?;
-        let Some(bytes) = bytes else {
-            return Ok(true);
-        };
-        let value = self.scheduler.store_host_value(bytes).map_err(|e| {
-            diagnostic::error(
-                &mut self.error_diagnostic,
-                format_args!("Body native output: {e:?}"),
-            )
-        })?;
-        self.scheduler
-            .complete_host_call(
-                request.node,
-                request.request,
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output: Some(BoundedValueRef::new(value, maximum).map_err(|e| {
-                        diagnostic::error(
-                            &mut self.error_diagnostic,
-                            format_args!("Body native bound: {e:?}"),
-                        )
-                    })?),
-                    failure: None,
-                },
-            )
-            .map_err(|e| {
-                diagnostic::error(
-                    &mut self.error_diagnostic,
-                    format_args!("Body native completion: {e:?}"),
-                )
-            })?;
+        native.begin(
+            request,
+            &mut self.scheduler,
+            &self.operations,
+            &mut self.error_diagnostic,
+        )?;
         Ok(true)
     }
     pub(super) fn cancel_native_source(
@@ -262,93 +356,24 @@ impl BodyKernel<'_> {
         else {
             return Ok(false);
         };
-        native.source.cancel();
-        if native.source.is_pending() {
-            native.cancellation = Some(cancellation);
-            return Ok(true);
-        }
-        self.scheduler
-            .complete_host_call(
-                cancellation.node,
-                cancellation.request,
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Cancelled,
-                    output: None,
-                    failure: None,
-                },
-            )
-            .map_err(|e| {
-                diagnostic::error(
-                    &mut self.error_diagnostic,
-                    format_args!("Body native cancellation: {e:?}"),
-                )
-            })?;
+        native.cancel(
+            cancellation,
+            &mut self.scheduler,
+            &mut self.error_diagnostic,
+        )?;
         Ok(true)
     }
-}
 
-impl BodyKernel<'_> {
     pub(super) fn native_source_pending(&self) -> bool {
         self.native_source
             .iter()
             .flatten()
             .any(|n| n.source.is_pending())
     }
-    /// Poll each admitted one-slot worker. Cancellation only completes after its
-    /// original pending operation is quiescent; its source owner keeps backing.
+
     pub(super) fn poll_native_source(&mut self) -> Result<(), String> {
-        for native in self.native_source.iter_mut().flatten() {
-            let ready = native.source.poll()?;
-            let completion = if let Some((request, bytes)) = ready {
-                let maximum = self
-                    .operations
-                    .iter()
-                    .find(|op| op.node == request.node && op.call == request.call)
-                    .ok_or("Body native completion lost its exact operation")?
-                    .binding
-                    .maximum_output_bytes;
-                let value = self
-                .scheduler
-                .store_host_value(bytes)
-                .map_err(|error| {
-                    format!(
-                        "Body native pending output for {:?}: {} bytes, admitted per-output maximum {maximum}: {error:?}",
-                        request.request,
-                        bytes.len()
-                    )
-                })?;
-                Some((
-                    request.node,
-                    request.request,
-                    HostCallOutcome {
-                        disposition: HostCallDisposition::Completed,
-                        output: Some(
-                            BoundedValueRef::new(value, maximum)
-                                .map_err(|e| format!("Body native pending bound: {e:?}"))?,
-                        ),
-                        failure: None,
-                    },
-                ))
-            } else if !native.source.is_pending() {
-                native.cancellation.take().map(|cancel| {
-                    (
-                        cancel.node,
-                        cancel.request,
-                        HostCallOutcome {
-                            disposition: HostCallDisposition::Cancelled,
-                            output: None,
-                            failure: None,
-                        },
-                    )
-                })
-            } else {
-                None
-            };
-            if let Some((node, request, outcome)) = completion {
-                self.scheduler
-                    .complete_host_call(node, request, outcome)
-                    .map_err(|e| format!("Body native pending completion: {e:?}"))?;
-            }
+        for route in self.native_source.iter_mut().flatten() {
+            route.poll(&mut self.scheduler, &self.operations)?;
         }
         Ok(())
     }
