@@ -22,24 +22,11 @@ impl BodyKernel<'_> {
         }
         let mut routes = Vec::with_capacity(projects.clone().count());
         for operation in projects {
-            let (partition, placement_id) = self
+            let partition = self
                 .partitions
                 .iter()
-                .find_map(|partition| {
-                    partition
-                        .placement_for_node(operation.node)
-                        .map(|placement| (partition, placement))
-                })
+                .find(|partition| partition.placement_for_node(operation.node).is_some())
                 .ok_or("Face contribution project call has no lowered placement")?;
-            let placement = plan
-                .plots
-                .iter()
-                .filter(|plot| plot.plan.plan_id == partition.plan_id)
-                .flat_map(|plot| &plot.plan.fragments)
-                .filter(|fragment| fragment.fragment_id == partition.fragment_id)
-                .flat_map(|fragment| &fragment.placements)
-                .find(|placement| &placement.placement_id == placement_id)
-                .ok_or("Face contribution placement is absent from the current Body Plan")?;
             let back = self
                 .scheduler
                 .drivers()
@@ -56,7 +43,6 @@ impl BodyKernel<'_> {
                     call: operation.call,
                     contract: &operation.contract_id,
                 },
-                placement,
                 back,
             )?);
         }

@@ -42,9 +42,22 @@ macro_rules! route_method {
 impl InstalledFaceRoute {
     pub(super) fn prepare(
         context: FaceContributionContext<'_>,
-        placement: &PlannedGear,
         back: &InstalledBack,
     ) -> Result<Self, String> {
+        let partition = context.partition;
+        let placement_id = partition
+            .placement_for_node(context.node)
+            .ok_or("Face contribution project call has no lowered placement")?;
+        let placement = context
+            .plan
+            .plots
+            .iter()
+            .filter(|plot| plot.plan.plan_id == partition.plan_id)
+            .flat_map(|plot| &plot.plan.fragments)
+            .filter(|fragment| fragment.fragment_id == partition.fragment_id)
+            .flat_map(|fragment| &fragment.placements)
+            .find(|placement| &placement.placement_id == placement_id)
+            .ok_or("Face contribution placement is absent from the current Body Plan")?;
         if placement.implementation_id.as_str()
             == conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_IMPLEMENTATION
         {
