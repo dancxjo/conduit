@@ -114,6 +114,10 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            ) || (id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+                && initial.conversation_context.is_some()
+            ) || matches!(
+                id,
                     | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION
@@ -364,6 +368,9 @@ impl StdHost {
             candidate_capabilities
                 .push(conduit_std_offers::audio_convert_pcm_reply_offer_ref().clone());
         }
+        candidate_capabilities.extend(initial.conversation_context.as_ref().map(|_| {
+            conduit_std_offers::body_conversation_context_std_offer()
+        }));
         initial.project_native(
             &config,
             &mut registry,
@@ -448,6 +455,7 @@ impl StdHost {
             host.playback = Some(selected);
             host._playback_memory = Some(lease);
         }
+        host.body_conversation_context = initial.conversation_context.take();
         initial.finish_native(&mut host)?;
         Ok(host)
     }

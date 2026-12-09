@@ -12,6 +12,7 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    pub(crate) conversation_context: Option<crate::BodyConversationContextSource>,
     #[cfg(target_os = "linux")]
     pub(crate) microphone: Option<super::microphone::InitialMicrophone>,
     #[cfg(all(

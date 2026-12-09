@@ -39,8 +39,30 @@ impl StdHost {
         recognizer: Option<crate::hosted_speech_recognition::WhisperSpeechAdapter>,
         speaker: Option<&crate::hosted_audio::HostedPlaybackSelection>,
     ) -> Result<Self, String> {
+        Self::from_selected_speech_input_image_for_body(
+            config, image, catalog, checked, recognizer, speaker, None,
+        )
+    }
+
+    pub fn from_selected_speech_input_image_for_body(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        recognizer: Option<crate::hosted_speech_recognition::WhisperSpeechAdapter>,
+        speaker: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        body: Option<&conduit_body::BodyId>,
+    ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
+        let conversation_context = if image.manifest.implementations.iter().any(|id| {
+            id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+        }) {
+            let body = body.ok_or("selected conversation context requires a retained Body owner")?;
+            Some(crate::BodyConversationContextSource::pending_in_image(body, &memory)?)
+        } else {
+            None
+        };
         let microphone =
             InitialMicrophone::stage_if_selected(&config, image, catalog, checked, &memory)?;
         let recognition = recognizer
@@ -76,6 +98,7 @@ impl StdHost {
                 #[cfg(feature = "native-model-backing")]
                 ollama,
                 recognition,
+                conversation_context,
                 playback,
                 memory: Some(memory),
                 ..InitialBases::default()
