@@ -131,3 +131,40 @@ fn later_partition_refusal_never_publishes_a_partial_wake() {
     assert!(owner.plan_workset_with_sources(&oversized).is_err());
     assert_eq!(owner.session.evidence(), &before);
 }
+
+#[test]
+fn resident_planning_retains_home_cord_and_patchbay_fore_bounds() {
+    let ambient =
+        crate::plot_source::parse(include_str!("../../../../plots/ambient-home/main.conduit"))
+            .unwrap()
+            .expand_named_for_authoring("ambient-resident")
+            .unwrap();
+    let cords = resident_cord_limits(&ambient).unwrap();
+    assert_eq!(cords.len(), 2);
+    assert!(cords.iter().all(|((_, port, _, _), limit)| {
+        limit.item_capacity == 1
+            && limit.byte_capacity
+                == match port.as_str() {
+                    "tick" => conduit_time::TICK_ENCODED_LEN,
+                    "observation" => conduit_semantic_catalog::AMBIENT_HOME_OBSERVATION_BYTES,
+                    _ => 0,
+                }
+    }));
+    assert!(patchbay_fore_limits(&ambient).is_empty());
+
+    let patchbay =
+        crate::plot_source::parse(include_str!("../../../../plots/patchbay/main.conduit"))
+            .unwrap()
+            .expand_named_for_authoring("patchbay")
+            .unwrap();
+    let boundaries = patchbay_fore_limits(&patchbay);
+    assert_eq!(boundaries.len(), 1);
+    let (port, limit) = boundaries.first_key_value().unwrap();
+    assert_eq!(port.direction, PortDirection::Input);
+    assert_eq!(port.front_port_id.as_str(), "interaction");
+    assert_eq!(limit.item_capacity, 1);
+    assert_eq!(
+        limit.byte_capacity,
+        conduit_face::MAX_FACE_INTERACTION_BYTES as u32
+    );
+}

@@ -180,12 +180,7 @@ impl Owner {
         let placements =
             conduit_planner::default_expanded_placements(&plot.expanded, &placement_hosts)
                 .map_err(debug)?;
-        let mut connection_queues =
-            conduit_std_host::ambient_home_observation::ambient_home_connection_limits(
-                &plot.expanded,
-            );
-        #[cfg(target_os = "linux")]
-        connection_queues.extend(conduit_std_host::environment_recording_history::environment_recording_history_connection_limits(&plot.expanded)?);
+        let mut connection_queues = resident_cord_limits(plot)?;
         for connection in &plot.expanded.connections {
             let has_kind = |gear_id, kind| {
                 plot.expanded
@@ -218,41 +213,7 @@ impl Owner {
                 );
             }
         }
-        let mut boundaries = BTreeMap::new();
-        let has_patchbay_owner = match plot.input_bindings.as_slice() {
-            [binding]
-                if binding.front_port_id.as_str() == "interaction"
-                    && binding.gear_port_id.as_str() == "interaction"
-                    && binding.track == ConnectionTrack::Payload =>
-            {
-                plot.expanded.gears.iter().any(|gear| {
-                    gear.gear_id == binding.gear_id
-                        && gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND
-                        && gear.kind_contract_revision.as_str()
-                            == patchbay_application::PATCHBAY_INTERACTION_REVISION
-                })
-            }
-            _ => false,
-        };
-        if has_patchbay_owner
-            && plot.front.inputs().iter().any(|port| {
-                port.port_id.as_str() == "interaction"
-                    && port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND
-                    && port.temporal == (conduit_core::PortTemporal::Flow { closes: true })
-            })
-        {
-            boundaries.insert(
-                conduit_planner::ForeBoundaryKey {
-                    direction: PortDirection::Input,
-                    front_port_id: port_id("interaction"),
-                    track: ConnectionTrack::Payload,
-                },
-                conduit_planner::ConnectionQueueLimits {
-                    item_capacity: 1,
-                    byte_capacity: conduit_face::MAX_FACE_INTERACTION_BYTES as u32,
-                },
-            );
-        }
+        let mut boundaries = patchbay_fore_limits(plot);
         if plot.expanded.source_document_id == super::continuing::alarm_output::reviewed_source_id()
         {
             boundaries.insert(
@@ -389,3 +350,61 @@ impl Owner {
 #[cfg(test)]
 #[path = "planning_tests.rs"]
 mod tests;
+
+/// Exact local Cord bounds already required by resident Host effects.
+pub(super) fn resident_cord_limits(
+    plot: &conduit_plot::ExpandedAuthoringPlot,
+) -> Result<
+    BTreeMap<conduit_planner::ConnectionEndpoints, conduit_planner::ConnectionQueueLimits>,
+    String,
+> {
+    let connection_queues =
+        conduit_std_host::ambient_home_observation::ambient_home_connection_limits(&plot.expanded);
+    #[cfg(target_os = "linux")]
+    let connection_queues = connection_queues.into_iter().chain(
+        conduit_std_host::environment_recording_history::environment_recording_history_connection_limits(&plot.expanded)?,
+    ).collect();
+    Ok(connection_queues)
+}
+
+/// Boundary shared by ordinary and cohort plans for the checked Patchbay route.
+pub(super) fn patchbay_fore_limits(
+    plot: &conduit_plot::ExpandedAuthoringPlot,
+) -> BTreeMap<conduit_planner::ForeBoundaryKey, conduit_planner::ConnectionQueueLimits> {
+    let mut boundaries = BTreeMap::new();
+    let has_patchbay_owner = match plot.input_bindings.as_slice() {
+        [binding]
+            if binding.front_port_id.as_str() == "interaction"
+                && binding.gear_port_id.as_str() == "interaction"
+                && binding.track == ConnectionTrack::Payload =>
+        {
+            plot.expanded.gears.iter().any(|gear| {
+                gear.gear_id == binding.gear_id
+                    && gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND
+                    && gear.kind_contract_revision.as_str()
+                        == patchbay_application::PATCHBAY_INTERACTION_REVISION
+            })
+        }
+        _ => false,
+    };
+    if has_patchbay_owner
+        && plot.front.inputs().iter().any(|port| {
+            port.port_id.as_str() == "interaction"
+                && port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND
+                && port.temporal == (conduit_core::PortTemporal::Flow { closes: true })
+        })
+    {
+        boundaries.insert(
+            conduit_planner::ForeBoundaryKey {
+                direction: PortDirection::Input,
+                front_port_id: port_id("interaction"),
+                track: ConnectionTrack::Payload,
+            },
+            conduit_planner::ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: conduit_face::MAX_FACE_INTERACTION_BYTES as u32,
+            },
+        );
+    }
+    boundaries
+}

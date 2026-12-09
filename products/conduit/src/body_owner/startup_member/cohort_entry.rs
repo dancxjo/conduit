@@ -307,7 +307,19 @@ impl Owner {
         let prepared = selection
             .plots
             .iter()
-            .map(PlotSelection::prepare)
+            .map(|selected| {
+                let retained = sources
+                    .iter()
+                    .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
+                    .ok_or("selected member Plot is absent from the retained workset")?;
+                let mut choice = selected.prepare()?;
+                let mut cord_limits = super::super::planning::resident_cord_limits(&retained.plot)?;
+                // Explicit selection continues to govern requested Cord bounds.
+                cord_limits.append(&mut choice.connection_limits);
+                choice.connection_limits = cord_limits;
+                let fore_limits = super::super::planning::patchbay_fore_limits(&retained.plot);
+                Ok::<_, String>((retained, choice, fore_limits))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let base = [
             BaseImplementationId::from("conduit.base/local@1"),
@@ -345,22 +357,17 @@ impl Owner {
             .flat_map(|item| item.protected_resource_grants.iter().cloned())
             .collect();
         let connection_bases = BTreeMap::new();
-        let fore_limits = BTreeMap::new();
         let choices = selection
             .plots
             .iter()
             .zip(&prepared)
-            .map(|(selected, plan)| {
-                let retained = sources
-                    .iter()
-                    .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
-                    .ok_or("selected member Plot is absent from the retained workset")?;
-                Ok(FragmentPlotSelection {
+            .map(
+                |(selected, (retained, plan, fore_limits))| FragmentPlotSelection {
                     source: &retained.source,
                     checked: &retained.plot,
                     placements: &plan.placements,
                     bases: &base,
-                    fore_limits: &fore_limits,
+                    fore_limits,
                     connection_limits: &plan.connection_limits,
                     options: PlanningOptions {
                         connection_bases: &connection_bases,
@@ -371,9 +378,9 @@ impl Owner {
                         protected_resource_grants: &protected,
                         line_offers: &plan.line_offers,
                     },
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                },
+            )
+            .collect::<Vec<_>>();
         self.prepare_fragment_workset(
             workset,
             &members,
