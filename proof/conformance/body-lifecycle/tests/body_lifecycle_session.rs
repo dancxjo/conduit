@@ -679,10 +679,18 @@ fn current_host_offers_require_exact_membership_and_are_reconciled_after_boot_lo
         body.evidence().clone(),
         &host(),
         &"boot/restarted".into(),
+        conduit_core::OfferGeneration(3),
     )
     .unwrap();
     offers.reconcile(resumed.evidence());
     assert!(offers.hosts().is_empty());
+    offers
+        .observe(
+            resumed.evidence(),
+            advertisement(host(), "boot/restarted".into(), 3),
+        )
+        .unwrap();
+    assert_eq!(offers.hosts().len(), 1);
 }
 
 #[test]
@@ -1024,7 +1032,13 @@ fn repeated_host_continuity_rolls_membership_history_into_exact_segments() {
     let mut archived_membership_events = 0usize;
     for cycle in 0..100 {
         let next_boot = BootId::from(format!("boot/continuity-{cycle}"));
-        let mut resumed = BodyLifecycleSession::resume_here(evidence, &host(), &next_boot).unwrap();
+        let mut resumed = BodyLifecycleSession::resume_here(
+            evidence,
+            &host(),
+            &next_boot,
+            conduit_core::OfferGeneration(1),
+        )
+        .unwrap();
         for segment in resumed.pending_archives() {
             segment.validate().unwrap();
             archived_membership_events += segment.membership_events.len();
@@ -1055,17 +1069,31 @@ fn fresh_boot_reconciles_lost_local_play_as_failure_and_retains_the_same_body() 
     let play = start(&mut body);
     let retained: BodyBiographyEvidence =
         serde_json::from_str(&serde_json::to_string(body.evidence()).unwrap()).unwrap();
-    assert!(BodyLifecycleSession::resume_here(retained.clone(), &host(), &boot()).is_err());
+    assert!(
+        BodyLifecycleSession::resume_here(
+            retained.clone(),
+            &host(),
+            &boot(),
+            conduit_core::OfferGeneration(1)
+        )
+        .is_err()
+    );
     assert!(
         BodyLifecycleSession::resume_here(
             retained.clone(),
             &"host/stranger".into(),
-            &"boot/fresh".into()
+            &"boot/fresh".into(),
+            conduit_core::OfferGeneration(1)
         )
         .is_err()
     );
-    let resumed =
-        BodyLifecycleSession::resume_here(retained, &host(), &"boot/fresh".into()).unwrap();
+    let resumed = BodyLifecycleSession::resume_here(
+        retained,
+        &host(),
+        &"boot/fresh".into(),
+        conduit_core::OfferGeneration(1),
+    )
+    .unwrap();
     assert_eq!(resumed.evidence().body_id, body.evidence().body_id);
     assert_eq!(resumed.evidence().body.state, BodyState::Lulled);
     assert!(resumed.realization().is_none());

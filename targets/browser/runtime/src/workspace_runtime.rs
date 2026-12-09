@@ -149,7 +149,7 @@ fn dispatch(request: Request) -> Result<Vec<u8>, Refusal> {
                 let body = if fulfilled {
                     BodyLifecycleSession::open(*evidence).map_err(debug)?
                 } else {
-                    BodyLifecycleSession::resume_here(*evidence, &host_id, &boot_id).map_err(debug)?
+                    BodyLifecycleSession::resume_here(*evidence, &host_id, &boot_id, advertisement.offer_generation).map_err(debug)?
                 };
                 let mut offers = CurrentHostOffers::new();
                 if !fulfilled {

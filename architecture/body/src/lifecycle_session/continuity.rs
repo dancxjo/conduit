@@ -1,6 +1,6 @@
 use crate::{BodyBiographyEvidence, BodyState, MembershipState, WakeLifecycle};
 use alloc::vec::Vec;
-use conduit_core::{bind_sign, BootId, HostId};
+use conduit_core::{BootId, HostId, OfferGeneration, bind_sign};
 
 use crate::{BodyLifecycleSession, BodyLifecycleSessionError};
 
@@ -13,6 +13,7 @@ impl BodyLifecycleSession {
         mut evidence: BodyBiographyEvidence,
         host: &HostId,
         boot: &BootId,
+        offer_generation: OfferGeneration,
     ) -> Result<Self, BodyLifecycleSessionError> {
         evidence
             .validate()
@@ -39,6 +40,7 @@ impl BodyLifecycleSession {
         let part_id = part.part_id.clone();
         let mut observed = prior.clone();
         observed.boot_id = boot.clone();
+        observed.offer_generation = offer_generation;
         observed.sequence = observed
             .sequence
             .checked_add(1)

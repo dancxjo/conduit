@@ -208,8 +208,13 @@ impl Owner {
             if !evidence.body.workset.plots().contains(&resident) {
                 return Err("checked source is not in the retained Body workset".into());
             }
-            BodyLifecycleSession::resume_here(evidence, &advertised.host_id, &advertised.boot_id)
-                .map_err(debug)?
+            BodyLifecycleSession::resume_here(
+                evidence,
+                &advertised.host_id,
+                &advertised.boot_id,
+                advertised.offer_generation,
+            )
+            .map_err(debug)?
         } else {
             let mut entropy = [0; 8];
             getrandom::fill(&mut entropy).map_err(|e| e.to_string())?;
@@ -308,9 +313,13 @@ impl Owner {
     /// Reattach a retained owner to the one fresh installed Host Boot.
     pub(super) fn resume(host: StdHost, retained: BodyBiographyEvidence) -> Result<Self, String> {
         let advertised = host.advertisement();
-        let session =
-            BodyLifecycleSession::resume_here(retained, &advertised.host_id, &advertised.boot_id)
-                .map_err(debug)?;
+        let session = BodyLifecycleSession::resume_here(
+            retained,
+            &advertised.host_id,
+            &advertised.boot_id,
+            advertised.offer_generation,
+        )
+        .map_err(debug)?;
         let resident = session.evidence().body.workset.plots().first().cloned();
         Ok(Self {
             host: OwnerHost::new(host),
