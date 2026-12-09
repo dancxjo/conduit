@@ -266,7 +266,7 @@ impl Owner {
             stopped: false,
         })
     }
-    pub(in crate::durable_host) fn prepare_cohort_workset(
+    pub(in crate::durable_host::owner) fn prepare_cohort_workset(
         &self,
         workset: &conduit_body::BodyWorkset,
         sources: &[super::super::super::retained_source::RetainedPlotSource],
