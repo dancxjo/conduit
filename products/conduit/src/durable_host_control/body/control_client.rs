@@ -47,6 +47,10 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         // Member preparation funds and lowers the selected fragment before
         // replying, just as local Body Start does.
         Request::StartupMember { command, .. } => match command.as_ref() {
+            // Resume rechecks retained custody and the current offer before
+            // replying. The signed challenge still owns its own expiry.
+            super::super::startup_member::Command::BeginResume { .. }
+            | super::super::startup_member::Command::Resume { .. } => Duration::from_secs(10),
             super::super::startup_member::Command::Prepare { .. }
             | super::super::startup_member::Command::PrepareFragments { .. } => {
                 Duration::from_secs(10)
