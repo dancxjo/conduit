@@ -47,6 +47,7 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
         control: &control,
         keyboard: None,
     };
+    host.preflight_cohort_owner_plan(&request, None).unwrap();
     let mut timer = ThreadTimer;
     let baseline = format!("{:?}", host.kernel_resources);
     let mut refused = host

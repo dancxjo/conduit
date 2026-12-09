@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 mod kernel_turn;
 mod owner;
 pub use kernel_turn::MemberKernelTurn;
+pub(crate) use owner::is_resident;
 mod storage;
 mod tcp;
 pub use tcp::SelectedMemberTcpConnection;

@@ -306,6 +306,29 @@ fn ambient_plan(
 }
 
 #[test]
+fn mixed_admission_budgets_ambient_as_an_ordinary_resident() {
+    let endpoint = "127.0.0.1:12345".parse().unwrap();
+    let (checked, image) = checked_image(endpoint);
+    let host = initialized_host(&checked, &image, endpoint, false);
+    let (wake, plan) = ambient_plan(&host, conduit_std_offers::AmbientFaceProjection::Home);
+    let control = crate::RunControl::default();
+    let before = host.prospective_body_play(&wake, &plan).unwrap();
+    let request = crate::body_execution::BodyRunRequest {
+        wake: &wake,
+        plan: &plan,
+        control: &control,
+        keyboard: None,
+    };
+    host.preflight_cohort_owner_plan(&request, None).unwrap();
+    assert_eq!(host.prospective_body_play(&wake, &plan).unwrap(), before);
+    assert!(
+        host.native_source_worker_inspection()
+            .unwrap()
+            .idle_backing_is_reserved
+    );
+}
+
+#[test]
 fn local_cohort_preflight_refuses_unfunded_ambient_driver_layout() {
     let endpoint = "127.0.0.1:12345".parse().unwrap();
     let (checked, image) = checked_image(endpoint);

@@ -210,7 +210,10 @@ impl StdHost {
     }
 }
 
-fn is_resident(scope: PreparedBodyFragment<'_>, fragment: &conduit_core::PlanFragment) -> bool {
+pub(crate) fn is_resident(
+    scope: PreparedBodyFragment<'_>,
+    fragment: &conduit_core::PlanFragment,
+) -> bool {
     scope
         .single_fragment_residents()
         .any(|part| core::ptr::eq(&part.plan.fragments[0], fragment))

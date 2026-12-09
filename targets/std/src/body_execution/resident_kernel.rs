@@ -30,6 +30,78 @@ pub struct ResidentKernelTerminal {
 }
 
 impl StdHost {
+    /// Check the selected local footprint without borrowing a provider,
+    /// consuming a Play sequence, or starting any participant.
+    pub fn preflight_cohort_owner_plan(
+        &self,
+        request: &BodyRunRequest<'_>,
+        interaction: Option<&BodyLiveForeQueue>,
+    ) -> Result<(), String> {
+        if self.image_identity().is_none() || request.plan.body_time_requirement.is_some() {
+            return self.preflight_local_cohort_driver_layout(&request.plan.plots);
+        }
+        let has_resident = request.plan.plots.iter().any(|plot| {
+            matches!(
+                plot.plan.fragments.as_slice(),
+                [fragment] if fragment.host_id == self.advertisement.host_id
+            )
+        });
+        if !has_resident {
+            return self.preflight_local_cohort_driver_layout(&request.plan.plots);
+        }
+        let play = self.prospective_body_play(request.wake, request.plan)?;
+        let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
+            request.wake,
+            request.plan,
+            &play,
+            &self.advertisement,
+        )
+        .map_err(|_| "cohort preflight requires the exact owner assignment")?;
+        let layout = TickPreparationLayout::prepare_resident_scope(
+            request,
+            scope,
+            &self.advertisement,
+            &self.kernel_resources,
+            &crate::ThreadTimer,
+            self.playback.as_ref(),
+            [
+                self.native_source.as_ref(),
+                self.native_source_compiler.as_ref(),
+            ],
+            interaction,
+        )?;
+        self.kernel_resources.preflight_image_shape(
+            scope
+                .local_fragments()
+                .flatten()
+                .map(|part| part.fragment()),
+        )?;
+        let mut bytes = layout
+            .peak_bytes
+            .checked_add(crate::selected_native_source::resident_source_return_bytes())
+            .ok_or("cohort owner backing overflow")?;
+        for fragment in scope
+            .local_fragments()
+            .flatten()
+            .map(|part| part.fragment())
+        {
+            if !crate::remote_member_preparation::is_resident(scope, fragment) {
+                let needed =
+                    crate::installed_std::preparation::ordinary_driver_preparation_bytes(fragment)
+                        .map_err(|error| {
+                            format!(
+                                "cohort owner fragment {}: {error}",
+                                fragment.fragment_id.as_str()
+                            )
+                        })?;
+                bytes = bytes
+                    .checked_add(needed)
+                    .ok_or("cohort owner backing overflow")?;
+            }
+        }
+        self.kernel_resources.preflight_image_heap(bytes)
+    }
+
     /// Prepare the local resident partitions of this Body Play from the exact
     /// installed Host. The ticket can be held across coordinator requests.
     /// Abort before Started, or drive to terminal and finish after Started.

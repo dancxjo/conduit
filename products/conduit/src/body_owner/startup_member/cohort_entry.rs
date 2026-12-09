@@ -37,7 +37,7 @@ pub(crate) struct CohortSelection {
     owner_audio_grants: Vec<conduit_core::AuthorityGrant>,
     plots: Vec<PlotSelection>,
     #[serde(default)]
-    body_time: Option<conduit_core::BodyTimeRequirement>,
+    pub(super) body_time: Option<conduit_core::BodyTimeRequirement>,
 }
 
 #[derive(Serialize, Deserialize)]

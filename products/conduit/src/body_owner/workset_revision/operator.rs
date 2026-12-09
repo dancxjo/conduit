@@ -94,11 +94,14 @@ impl Owner {
             .map(|entry| (&entry.source, &entry.plot))
             .collect::<Vec<_>>();
         if let Some(cohort) = cohort {
-            let prepared =
-                self.prepare_ready_workset_revision(root, &before, &sources, |owner, workset| {
-                    let partitions = owner.prepare_cohort_workset(workset, &selected, &cohort)?;
-                    owner.host.preflight_local_cohort_driver_layout(&partitions)
-                })?;
+            let prepared = self.prepare_ready_workset_revision(
+                root,
+                &before,
+                &sources,
+                |owner, workset, staged| {
+                    owner.preflight_cohort_workset(workset, &selected, &cohort, staged)
+                },
+            )?;
             self.publish_workset_revision(root, &before, prepared)?;
         } else {
             self.commit_ready_workset_revision(root, &before, &sources)?;

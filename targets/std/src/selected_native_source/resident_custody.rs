@@ -14,6 +14,10 @@ pub(crate) struct ResidentSourceReturn {
     lease: ImageMemoryLease,
 }
 
+pub(crate) fn resident_source_return_bytes() -> usize {
+    2 * NativeSourceReturnSlot::BACKING_BYTES + ImageMemoryLease::owned_backing_bytes()
+}
+
 impl StdHost {
     /// Keep the original providers and backing outside the Host borrow for the
     /// duration of resident preparation and execution. Reservations stay in
@@ -47,9 +51,9 @@ impl StdHost {
         if self.resident_source_custody.is_some() {
             return Err("Host already retains a resident preparation".into());
         }
-        let lease = self.kernel_resources.fund_tick_preparation(
-            2 * NativeSourceReturnSlot::BACKING_BYTES + ImageMemoryLease::owned_backing_bytes(),
-        )?;
+        let lease = self
+            .kernel_resources
+            .fund_tick_preparation(resident_source_return_bytes())?;
         let lease_witness = lease.clone();
         let retained = ResidentSourceReturn {
             slots: std::array::from_fn(|_| NativeSourceReturnSlot::new()),
