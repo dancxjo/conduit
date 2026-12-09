@@ -39,13 +39,15 @@ pub(super) fn attach(host: &mut StdHost) -> conduit_core::AuthorityGrant {
     host.selected_ryan_body_grant().unwrap()
 }
 
-pub(super) fn render(host: &mut StdHost, mut admitted: AdmittedRemoteFragment) {
+pub(super) fn render(host: &mut StdHost, mut admitted: AdmittedRemoteFragment, ordered: bool) {
     let track = ConnectionTrack::Payload;
     push_request(&mut admitted, 0, b"Reply with exactly: Pete is here.");
 
     let mut raw_audio = Vec::new();
     let mut clock = None;
     let mut frame = 0;
+    let mut completed = 0;
+    let mut at_boundary = 0;
     let mut calls = 0;
     let deadline = Instant::now() + Duration::from_secs(50);
     loop {
@@ -84,7 +86,24 @@ pub(super) fn render(host: &mut StdHost, mut admitted: AdmittedRemoteFragment) {
             .take_external_fore("results", track)
             .unwrap()
         {
-            let (header, payload) = PcmFrameHeader::decode_frame(&result.bytes).unwrap();
+            let bytes = if ordered {
+                match conduit_audio::PcmReplyEvent::decode(&result.bytes).unwrap() {
+                    conduit_audio::PcmReplyEvent::Frame { reply, encoded } => {
+                        assert_eq!(reply, completed);
+                        encoded
+                    }
+                    conduit_audio::PcmReplyEvent::Completed { reply } => {
+                        assert_eq!(reply, completed);
+                        assert!(frame > at_boundary);
+                        at_boundary = frame;
+                        completed += 1;
+                        continue;
+                    }
+                }
+            } else {
+                &result.bytes
+            };
+            let (header, payload) = PcmFrameHeader::decode_frame(bytes).unwrap();
             assert_eq!(
                 header.representation(),
                 PcmSampleRepresentation::Signed16LittleEndian
@@ -106,9 +125,10 @@ pub(super) fn render(host: &mut StdHost, mut admitted: AdmittedRemoteFragment) {
         }
     }
     assert_eq!(calls, 2);
+    assert_eq!(completed, if ordered { 2 } else { 0 });
     assert!(frame > 22050);
     assert!(raw_audio.iter().any(|&byte| byte != 0));
-    println!("thinking-to-voice model_calls={calls} frames={frame} rate_hz=22050 clock={clock:?}");
+    println!("thinking-to-voice model_calls={calls} completed_replies={completed} frames={frame} rate_hz=22050 clock={clock:?}");
     host.release_remote_fragment(admitted).unwrap();
     let path = std::env::var_os("PETE_THINKING_VOICE_PCM").unwrap();
     std::fs::write(path, raw_audio).unwrap();

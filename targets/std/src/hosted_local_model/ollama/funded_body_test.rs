@@ -109,6 +109,24 @@ enum ThinkingOutput {
     CheckedVoice,
 }
 
+#[cfg(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+fn checked_voice_output(output: &ThinkingOutput) -> bool {
+    *output == ThinkingOutput::CheckedVoice
+}
+
+#[cfg(not(all(
+    feature = "native-model-backing",
+    target_arch = "x86_64",
+    target_env = "gnu"
+)))]
+fn checked_voice_output(_: &ThinkingOutput) -> bool {
+    false
+}
+
 fn exercise_thinking(output: ThinkingOutput) {
     #[cfg(all(
         feature = "native-model-backing",
@@ -137,6 +155,7 @@ fn exercise_thinking(output: ThinkingOutput) {
         target_env = "gnu"
     )))]
     let funded_voice = false;
+    let ordered = checked_voice_output(&output);
     let commit_only = output == ThinkingOutput::Segment;
     let project_text = output != ThinkingOutput::Result;
     let name = std::env::var("PETE_OLLAMA_TEST_MODEL").unwrap();
@@ -249,7 +268,7 @@ fn exercise_thinking(output: ThinkingOutput) {
     } else {
         source
     };
-    let voiced_source;
+    let mut voiced_source;
     let source = if render_voice {
         conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
         voiced_source = source.replace("results: Text...| >>", "results: audio/pcm-frames@1...| >>")
@@ -258,6 +277,14 @@ fn exercise_thinking(output: ThinkingOutput) {
         speakable.text >> commit.generated
         commit.segments >> voice.text
         voice.audio >> results"#);
+        if ordered {
+            voiced_source = voiced_source
+                .replace("audio/pcm-frames@1", "audio/pcm-reply-event@1")
+                .replace("speech/commit-generated-replies", "speech/commit-reply-events")
+                .replace("speech/synthesize-stream", "speech/synthesize-reply-events")
+                .replace("maximum-output-bytes=705600, maximum-audio-millis=16000, maximum-segments=8",
+                         "maximum-output-bytes=176400, maximum-audio-millis=4000, maximum-segments=1, maximum-replies=2");
+        }
         voiced_source.as_str()
     } else {
         source
@@ -277,7 +304,9 @@ fn exercise_thinking(output: ThinkingOutput) {
     let advertisements = [host.advertisement().clone()];
     let choices = default_expanded_placements(&authored.expanded, &advertisements).unwrap();
     let track = ConnectionTrack::Payload;
-    let output_bytes = if render_voice {
+    let output_bytes = if ordered {
+        conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES
+    } else if render_voice {
         conduit_std_offers::RYAN_PCM_BLOCK_BYTES
     } else {
         4096
@@ -372,14 +401,14 @@ fn exercise_thinking(output: ThinkingOutput) {
                 "funded Ryan Body Play={} reserved={charged} preparation_requested={requested}",
                 admitted.identity().active_play_id.as_str(),
             );
-            thinking_voice::render(&mut host, admitted);
+            thinking_voice::render(&mut host, admitted, false);
             assert_eq!(memory.load(Ordering::Acquire), baseline);
             assert!(host.kernel_resources.is_idle());
         } else {
             let admitted = host
                 .prepare_fixture_remote_fragment(scope.fragment(), retention)
                 .unwrap();
-            thinking_voice::render(&mut host, admitted);
+            thinking_voice::render(&mut host, admitted, false);
         }
         return;
     }

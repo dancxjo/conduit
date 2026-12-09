@@ -1,7 +1,9 @@
 //! Configure the reviewed generation Back with its actual five provider pools.
 use super::*;
 use crate::hosted_local_model::{HostedLocalModelAdapter, OllamaLocalModelAdapter};
-use crate::image_initialization::model_proof_configuration::{add_ollama, add_ryan};
+use crate::image_initialization::model_proof_configuration::{
+    add_ollama, add_ryan_with_reply_events,
+};
 use conduit_host_make::*;
 
 pub(super) fn host(
@@ -30,7 +32,7 @@ pub(super) fn host(
     if voice {
         source.limits.heap_arena_bytes = 1536 * 1024 * 1024;
         source.limits.evidence_items = 32768;
-        add_ryan(&mut source);
+        add_ryan_with_reply_events(&mut source, true);
     }
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
@@ -75,7 +77,7 @@ pub(super) fn render_voice(host: &mut StdHost, scope: PreparedBodyFragment<'_>) 
         "ordinary checked voice Play={}",
         play.identity().active_play_id.as_str()
     );
-    thinking_voice::render(host, play);
+    thinking_voice::render(host, play, true);
     assert_eq!(memory.load(Ordering::Acquire), baseline);
     assert!(host.kernel_resources.is_idle());
 }

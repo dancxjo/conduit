@@ -58,6 +58,10 @@ pub(crate) fn add_ollama(
 }
 
 pub(crate) fn add_ryan(source: &mut HostConfiguration) {
+    add_ryan_with_reply_events(source, false);
+}
+
+pub(crate) fn add_ryan_with_reply_events(source: &mut HostConfiguration, ordered: bool) {
     use conduit_host_hosted::ryan_initialization::{
         RYAN_BASE_KIND, RYAN_CONTENT_BYTES, RYAN_PROVIDER_IMPLEMENTATION, RYAN_PROVIDER_POOL,
     };
@@ -108,12 +112,21 @@ pub(crate) fn add_ryan(source: &mut HostConfiguration) {
         slots: 1,
         bytes: RYAN_CONTENT_BYTES,
     });
-    let commit = conduit_std_offers::generated_reply_commit_offer();
-    for (kind, implementation) in [
+    let (voice, implementation, commit) = if ordered {
         (
-            conduit_std_offers::ryan_streaming_kind().kind_id,
-            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION.to_owned(),
-        ),
+            conduit_std_offers::ryan_reply_streaming_kind(),
+            conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION,
+            conduit_std_offers::generated_reply_events_commit_offer(),
+        )
+    } else {
+        (
+            conduit_std_offers::ryan_streaming_kind(),
+            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION,
+            conduit_std_offers::generated_reply_commit_offer(),
+        )
+    };
+    for (kind, implementation) in [
+        (voice.kind_id, implementation.to_owned()),
         (
             commit.kind_id,
             commit.implementation.implementation_id.as_str().to_owned(),
