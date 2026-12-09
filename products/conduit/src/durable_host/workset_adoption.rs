@@ -110,3 +110,99 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_body::{BodyBiographyEvidence, BodyState, ResidentPlot};
+    use conduit_body_make::{propose_checked_workset, CheckedWorksetCandidate};
+    use conduit_plot::{SourceCheckLimits, SourceCheckProjection, SourceCheckRequest};
+
+    #[test]
+    fn stopped_operator_adoption_refuses_substitution_and_reopens_same_body() {
+        const SOURCE: &str =
+            "plot gamma {\n show: face/text(\"Gamma\")\n \"third output\" >> show\n}";
+        let (root, old_owner) = owner::service_workset_fixture();
+        drop(old_owner);
+        let read_state = || {
+            let installation = read_installation(&root.join("installation.json")).unwrap();
+            let binding = installation.body_state.as_ref().unwrap();
+            let bytes = installation_read::read_checked_biography(binding).unwrap();
+            let evidence: BodyBiographyEvidence = serde_json::from_slice(&bytes).unwrap();
+            (installation, evidence)
+        };
+        let (installation, before) = read_state();
+        let host = |boot: &str| {
+            conduit_std_host::StdHost::new_with_config(StdHostConfig {
+                host_id: installation.host_id.as_str().into(),
+                boot_id: boot.into(),
+                offer_generation: OfferGeneration(1),
+            })
+        };
+        let mut compiler = SourceCheckProjection::new(
+            "operator-fixture",
+            1,
+            SOURCE,
+            crate::source_check_worker::standard_context().unwrap(),
+        )
+        .unwrap();
+        let report = compiler
+            .project(&SourceCheckRequest {
+                snapshot: compiler.snapshot().clone(),
+                context: compiler.context().clone(),
+                entry: "gamma".into(),
+                limits: SourceCheckLimits::default(),
+            })
+            .unwrap();
+        let gamma = ResidentPlot::new(
+            report.snapshot.source_document_id.as_str().into(),
+            report.candidate.checked_plot_id.as_deref().unwrap().into(),
+        );
+        let mut desired = before.body.workset.plots().to_vec();
+        desired.push(gamma);
+        let proposal = propose_checked_workset(
+            &before.body,
+            &before.body_id,
+            before.body.workload_revision,
+            desired,
+            Some(CheckedWorksetCandidate {
+                snapshot: &report.snapshot,
+                context: &report.context,
+                report: &report,
+            }),
+        )
+        .unwrap();
+        let approval = |source: &str| LocalWorksetApproval {
+            proposal: proposal.clone(),
+            source: Some(("operator-fixture".into(), 1, source.into())),
+        };
+        let substituted = SOURCE.replace("third output", "substituted output");
+        assert!(owner::adopt_stopped_workset(
+            &root,
+            host("boot/refused-workset"),
+            approval(&substituted)
+        )
+        .is_err());
+        assert_eq!(read_state().1, before);
+        owner::adopt_stopped_workset(&root, host("boot/approved-workset"), approval(SOURCE))
+            .unwrap();
+        let (_, adopted) = read_state();
+        assert_eq!(adopted.body_id, before.body_id);
+        assert_eq!(
+            adopted.body.workload_revision,
+            before.body.workload_revision + 1
+        );
+        assert_eq!(adopted.body.workset, proposal.proposed_workset);
+        assert_eq!(adopted.body.state, BodyState::Lulled);
+        assert!(owner::adopt_stopped_workset(
+            &root,
+            host("boot/replayed-workset"),
+            approval(SOURCE)
+        )
+        .is_err());
+        assert_eq!(read_state().1, adopted);
+        let reopened = owner::resume_service(host("boot/reopened-workset"), &root).unwrap();
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
