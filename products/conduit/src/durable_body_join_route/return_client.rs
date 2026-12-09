@@ -139,13 +139,20 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
-    let proof = super::super::membership::sign_return_challenge(
-        state,
-        prior,
-        actual,
-        &challenge,
-        current_time_millis()?,
-    )?;
+    // A freshly issued challenge can arrive slightly ahead of this Host's clock.
+    // Wait briefly, then apply the usual signing checks against the current time.
+    let now = current_time_millis()?;
+    if let Some(delay) =
+        challenge_clock_wait(now, challenge.issued_at_millis, candidate.expires_at_millis)
+    {
+        std::thread::sleep(delay);
+    }
+    let now = current_time_millis()?;
+    if now >= candidate.expires_at_millis {
+        return Err("member encounter expired".into());
+    }
+    let proof =
+        super::super::membership::sign_return_challenge(state, prior, actual, &challenge, now)?;
     send(
         &mut line,
         &MemberReturnFrame::Proof {
@@ -194,3 +201,31 @@ fn receive(line: &mut SecureWebSocketClientLine) -> Result<MemberReturnFrame, St
 #[cfg(test)]
 #[path = "return_client/tests.rs"]
 mod tests;
+
+fn challenge_clock_wait(now: u64, issued: u64, encounter_expiry: u64) -> Option<Duration> {
+    const MAX_WAIT_MILLIS: u64 = 100;
+    let delay = issued.checked_sub(now)?;
+    ((1..=MAX_WAIT_MILLIS).contains(&delay) && issued < encounter_expiry)
+        .then(|| Duration::from_millis(delay))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_return_challenge_waits_only_for_small_skew_inside_encounter() {
+        assert_eq!(
+            challenge_clock_wait(1_000, 1_043, 2_000),
+            Some(Duration::from_millis(43))
+        );
+        assert_eq!(
+            challenge_clock_wait(1_000, 1_100, 2_000),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(challenge_clock_wait(1_000, 1_101, 2_000), None);
+        assert_eq!(challenge_clock_wait(1_000, 1_043, 1_043), None);
+        assert_eq!(challenge_clock_wait(1_000, 1_000, 2_000), None);
+        assert_eq!(challenge_clock_wait(1_000, 999, 2_000), None);
+    }
+}
