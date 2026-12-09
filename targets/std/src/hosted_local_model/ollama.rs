@@ -406,7 +406,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             &self.offer.identity.architecture,
         ) else {
             return super::ollama_stream::empty(
-                conduit_ai::GeneratedTextFlowTerminal::InvalidChunk,
+                conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
             );
         };
         super::ollama_stream::generate(
@@ -443,7 +443,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
                 &self.offer.identity.architecture,
             ) else {
                 return LocalModelStreamStep::Terminal(super::ollama_stream::empty(
-                    conduit_ai::GeneratedTextFlowTerminal::InvalidChunk,
+                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
                 ));
             };
             match super::ollama_stream::Session::spawn(
