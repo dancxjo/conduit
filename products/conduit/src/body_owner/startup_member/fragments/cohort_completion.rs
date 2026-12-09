@@ -24,6 +24,11 @@ impl Owner {
             .local
             .as_mut()
             .and_then(|local| local.stop(&mut self.host).err());
+        if let Some(resident) = &mut cohort.resident {
+            if let Err(error) = resident.finish(&mut self.host) {
+                first_error.get_or_insert(error);
+            }
+        }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.cancel_fragments(&member.receipt) {
                 Ok(()) => ReleaseOutcome::Released,
@@ -50,6 +55,7 @@ impl Owner {
                 "last_observed_progress": cohort.last_observed_progress(),
                 "global_play": cohort.play(),
                 "members": cohort.release_receipts(),
+                "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
             }),
         )
     }
@@ -77,6 +83,9 @@ impl Owner {
         if let Some(local) = &mut cohort.local {
             local.release_completed(&mut self.host);
         }
+        if let Some(resident) = &mut cohort.resident {
+            let _ = resident.finish(&mut self.host);
+        }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.release_completed_fragments(&member.receipt) {
                 Ok(()) => ReleaseOutcome::Released,
@@ -88,6 +97,10 @@ impl Owner {
             .local
             .as_ref()
             .is_some_and(|local| local.release != ReleaseOutcome::Released)
+            || cohort
+                .resident
+                .as_ref()
+                .is_some_and(|resident| resident.release != ReleaseOutcome::Released)
             || cohort
                 .prepared
                 .iter()
@@ -128,6 +141,7 @@ fn terminal_receipt(
         "global_play": cohort.play,
         "progress": terminal,
         "members": cohort.release_receipts(),
+        "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
     })
 }
 

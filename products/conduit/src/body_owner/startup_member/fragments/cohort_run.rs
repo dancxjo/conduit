@@ -81,10 +81,11 @@ impl Owner {
         if let Some(stop_reason) = stop_reason {
             if now < cohort.run.deadline
                 && now < cohort.run.next_round
-                && cohort
-                    .prepared
-                    .iter()
-                    .any(|member| matches!(member.drive, DriveRound::Waiting))
+                && (cohort.resident.is_some()
+                    || cohort
+                        .prepared
+                        .iter()
+                        .any(|member| matches!(member.drive, DriveRound::Waiting)))
             {
                 return Ok(Turn::Waiting {
                     until: cohort.run.next_round.min(cohort.run.deadline),
@@ -104,6 +105,7 @@ impl Owner {
                     "stop_reason": stop_reason,
                     "global_play": cohort.play(),
                     "members": cohort.release_receipts(),
+                    "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
                 });
                 self.retain_execution(root, next, receipt)?;
                 cohort.run.phase = Phase::Released;
@@ -130,6 +132,20 @@ impl Owner {
                 cohort.run.next_round = until;
                 cohort.run.phase = phase;
                 return Ok(Turn::Waiting { until });
+            }
+            if let Some(resident) = &mut cohort.resident {
+                if !resident.drive_stop(&self.host)? {
+                    let now = Instant::now();
+                    if now >= cohort.run.deadline {
+                        return Err(
+                            "resident Stop still has pending work at the cohort deadline".into(),
+                        );
+                    }
+                    let until = (now + MEMBER_ROUND_INTERVAL).min(cohort.run.deadline);
+                    cohort.run.next_round = until;
+                    cohort.run.phase = phase;
+                    return Ok(Turn::Waiting { until });
+                }
             }
             self.cancel_committed_fragment_cohort(root, cohort, stop_reason)?;
             cohort.run.phase = Phase::Released;

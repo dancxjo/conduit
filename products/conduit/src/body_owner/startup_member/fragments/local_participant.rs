@@ -32,15 +32,20 @@ impl LocalParticipant {
         let expires_at_millis = crate::durable_host::current_time_millis()?
             .checked_add(maximum_millis)
             .ok_or("owner fragment deadline overflow")?;
-        Ok(Self {
-            prepared: host.prepare_owner_fragments(wake, plan, &mut ThreadTimer)?,
+        let prepared = host.prepare_owner_fragments(wake, plan, &mut ThreadTimer)?;
+        Ok(Self::from_prepared(prepared, expires_at_millis))
+    }
+
+    pub(super) fn from_prepared(prepared: PreparedMemberFragments, expires_at_millis: u64) -> Self {
+        Self {
+            prepared,
             active: None,
             #[cfg(unix)]
             sockets: SelectedTcpCords::default(),
             expires_at_millis,
             terminal_playback: None,
             release: ReleaseOutcome::Pending,
-        })
+        }
     }
 
     pub(super) fn receipt(&self) -> &MemberFragmentPreparationReceipt {

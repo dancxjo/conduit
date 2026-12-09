@@ -16,6 +16,9 @@ use cohort_drive::DriveRound;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
 use local_participant::LocalParticipant;
+#[path = "fragments/resident_participant.rs"]
+mod resident_participant;
+use resident_participant::{prepare_mixed_owner, release_unstarted_owner, ResidentParticipant};
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
@@ -79,6 +82,7 @@ pub(super) struct FragmentMemberCohort {
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
+    resident: Option<ResidentParticipant>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
@@ -141,7 +145,11 @@ impl Owner {
             return Err("fragment cohort requires a finite service deadline".into());
         }
         let run = cohort_run::FragmentRun::new(maximum_millis)?;
+        let expires_at_millis = crate::durable_host::current_time_millis()?
+            .checked_add(maximum_millis)
+            .ok_or("owner fragment deadline overflow")?;
         let mut hosts = BTreeSet::new();
+        let mut has_residents = false;
         let mut covered = 0;
         let mut total = 0;
         if include_owner {
@@ -150,6 +158,9 @@ impl Owner {
             let scope =
                 PreparedBodyFragment::prepare_for_host(&proposal.wake, &proposal.plan, &play, host)
                     .map_err(|_| "fragment cohort has no exact owner assignment")?;
+            has_residents = self.host.image_identity().is_some()
+                && proposal.plan.body_time_requirement.is_none()
+                && scope.single_fragment_residents().next().is_some();
             covered += scope.local_fragments().count();
             total = scope.body_fragment_count();
         }
@@ -175,19 +186,25 @@ impl Owner {
         for &selection in members {
             carriers.push((selection, Carrier::connect(self, selection)?));
         }
-        let local = if include_owner {
-            Some(LocalParticipant::prepare(
+        let (play, mut local, mut resident) = if has_residents {
+            let (play, local, resident) = prepare_mixed_owner(
+                &mut self.host,
+                &proposal.wake,
+                &proposal.plan,
+                expires_at_millis,
+            )?;
+            (play, local, Some(resident))
+        } else if include_owner {
+            let local = LocalParticipant::prepare(
                 &mut self.host,
                 &proposal.wake,
                 &proposal.plan,
                 maximum_millis,
-            )?)
+            )?;
+            (local.receipt().global_play.clone(), Some(local), None)
         } else {
-            None
+            (play, None, None)
         };
-        let play = local
-            .as_ref()
-            .map_or(play, |owner| owner.receipt().global_play.clone());
         let authenticate = carriers.iter_mut().try_for_each(|(selection, carrier)| {
             carrier.authenticate(
                 self,
@@ -199,9 +216,9 @@ impl Owner {
             )
         });
         if let Err(error) = authenticate {
-            if let Some(mut local) = local {
-                local.release_prepared(&mut self.host)?;
-            }
+            let cleanup =
+                release_unstarted_owner(&mut self.host, local.as_mut(), resident.as_mut());
+            cleanup?;
             return Err(error);
         }
         let mut cohort = FragmentMemberCohort {
@@ -212,6 +229,7 @@ impl Owner {
             run,
             prepared: Vec::with_capacity(members.len()),
             local,
+            resident,
             unacknowledged: None,
         };
         for (selection, carrier) in carriers {
@@ -241,7 +259,12 @@ impl Owner {
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
-        self.commit_prepared_fragment_members(root, &mut cohort.prepared, cohort.local.as_mut())?;
+        self.commit_prepared_fragment_members(
+            root,
+            &mut cohort.prepared,
+            cohort.local.as_mut(),
+            cohort.resident.as_mut(),
+        )?;
         self.publish_owner_cohort_conversation_context()
     }
 
@@ -270,12 +293,12 @@ impl Owner {
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
-        let host = cohort.local.is_some().then(|| self.host.current_mut());
-        let result = cohort.drive_exact_round(
-            host,
-            control,
-            None::<fn(&mut conduit_std_host::StdHost) -> Result<FragmentRunProgress, String>>,
-        )?;
+        let host =
+            (cohort.local.is_some() || cohort.resident.is_some()).then(|| self.host.current_mut());
+        let result = cohort.drive_exact_round(host, control)?;
+        if let Some(resident) = &cohort.resident {
+            resident.publish_faces(self)?;
+        }
         cohort.last_observed_progress = Some(result);
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
@@ -329,10 +352,12 @@ impl Owner {
             return Err("fragment Abort requires the exact unstarted cohort".into());
         }
         cohort.abort_started = true;
-        let mut first_error = cohort
-            .local
-            .as_mut()
-            .and_then(|local| local.release_prepared(&mut self.host).err());
+        let mut first_error = release_unstarted_owner(
+            &mut self.host,
+            cohort.local.as_mut(),
+            cohort.resident.as_mut(),
+        )
+        .err();
         for member in &mut cohort.prepared {
             member.release = match member.carrier.abort_fragments(&cohort.play) {
                 Ok(()) => cohort_completion::ReleaseOutcome::Released,
@@ -360,6 +385,7 @@ impl Owner {
         root: &Path,
         members: &mut [PreparedFragmentMember],
         mut local: Option<&mut LocalParticipant>,
+        mut resident: Option<&mut ResidentParticipant>,
     ) -> Result<(), String> {
         if self.host.is_playing() {
             return Err("member fragment Commit requires original owner Host custody".into());
@@ -385,10 +411,11 @@ impl Owner {
         if let Some(local) = &local {
             preparations.push((&owner_advertisement, local.receipt()));
         }
-        let (play, wake) = self.host.acknowledge_member_fragment_preparations(
+        let (play, wake) = self.host.acknowledge_fragment_and_resident_preparations(
             &proposal.wake,
             &proposal.plan,
             &preparations,
+            resident.as_ref().map(|resident| &resident.prepared),
         )?;
 
         let mut projected = self.session.clone();
@@ -408,7 +435,7 @@ impl Owner {
         }
         super::super::continuing::startup::retain_acknowledgment(self, root, play, wake)?;
 
-        if let Some(local) = &mut local {
+        if local.is_some() || resident.is_some() {
             let proposal = self
                 .session
                 .realization()
@@ -419,7 +446,12 @@ impl Owner {
                 &proposal.plan,
                 play,
             )?;
-            local.commit(&self.host, &proposal.plan, &startup)?;
+            if let Some(local) = &mut local {
+                local.commit(&self.host, &proposal.plan, &startup)?;
+            }
+            if let Some(resident) = &mut resident {
+                resident.commit(&startup)?;
+            }
         }
         let lengths = encode_all(members, self.session.evidence())?;
         let mut first_error = None;

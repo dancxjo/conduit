@@ -74,9 +74,8 @@ impl FragmentMemberCohort {
         &mut self,
         host: Option<&mut StdHost>,
         control: &RunControl,
-        resident: Option<impl FnOnce(&mut StdHost) -> Result<FragmentRunProgress, String>>,
     ) -> Result<FragmentRunProgress, String> {
-        if self.local.is_none() && resident.is_none() {
+        if self.local.is_none() && self.resident.is_none() {
             let mut progress = empty_progress();
             for member in &mut self.prepared {
                 merge(
@@ -97,8 +96,8 @@ impl FragmentMemberCohort {
         if let Some(local) = &mut self.local {
             merge(&mut local_progress, local.drive(host, control)?);
         }
-        if let Some(resident) = resident {
-            merge(&mut local_progress, resident(host)?);
+        if let Some(resident) = &mut self.resident {
+            merge(&mut local_progress, resident.drive(host)?);
         }
         for member in &mut self.prepared {
             member
