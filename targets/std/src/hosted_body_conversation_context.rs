@@ -84,7 +84,10 @@ impl BodyConversationContextSource {
             + std::mem::size_of::<Mutex<SourceState>>()
             + 2 * std::mem::size_of::<usize>()
             + crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes();
-        Ok(Self::pending_with_memory(body, Some(memory.reserve(bytes)?)))
+        Ok(Self::pending_with_memory(
+            body,
+            Some(memory.reserve(bytes)?),
+        ))
     }
 
     fn pending_with_memory(

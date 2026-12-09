@@ -55,11 +55,17 @@ impl StdHost {
     ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
-        let conversation_context = if image.manifest.implementations.iter().any(|id| {
-            id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-        }) {
-            let body = body.ok_or("selected conversation context requires a retained Body owner")?;
-            Some(crate::BodyConversationContextSource::pending_in_image(body, &memory)?)
+        let conversation_context = if image
+            .manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+        {
+            let body =
+                body.ok_or("selected conversation context requires a retained Body owner")?;
+            Some(crate::BodyConversationContextSource::pending_in_image(
+                body, &memory,
+            )?)
         } else {
             None
         };

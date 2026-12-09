@@ -359,23 +359,24 @@ impl Selection {
         }
         #[cfg(target_os = "linux")]
         if speech_input || model_selected {
-            let body = if image.manifest.implementations.iter().any(|id| {
-                id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-            }) {
-                let binding = _installed
-                    .and_then(|(_, installation)| installation.body_state.as_ref())
-                    .ok_or("selected conversation context requires a retained Body owner")?;
-                let bytes = super::super::installation_read::read_checked_biography(binding)?;
-                let biography: conduit_body::BodyBiographyEvidence =
-                    serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-                biography.validate().map_err(|error| format!("{error:?}"))?;
-                if biography.body_id.as_str() != binding.body_id {
-                    return Err("retained Body identity differs".into());
-                }
-                Some(biography.body_id)
-            } else {
-                None
-            };
+            let body =
+                if image.manifest.implementations.iter().any(|id| {
+                    id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+                }) {
+                    let binding = _installed
+                        .and_then(|(_, installation)| installation.body_state.as_ref())
+                        .ok_or("selected conversation context requires a retained Body owner")?;
+                    let bytes = super::super::installation_read::read_checked_biography(binding)?;
+                    let biography: conduit_body::BodyBiographyEvidence =
+                        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+                    biography.validate().map_err(|error| format!("{error:?}"))?;
+                    if biography.body_id.as_str() != binding.body_id {
+                        return Err("retained Body identity differs".into());
+                    }
+                    Some(biography.body_id)
+                } else {
+                    None
+                };
             return StdHost::from_selected_speech_input_image_for_body(
                 config,
                 image,
