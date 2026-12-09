@@ -188,8 +188,15 @@ fn prepare(
     preferences: Option<&conduit_std_host::hosted_region::RegionalPreferences>,
 ) -> Result<(TerminalFaceMask, HostedTerminalMaskExecution), String> {
     let admitted = face.actions.iter().any(|action| {
-        crate::durable_host::owner::is_clock_control_intent(&action.intent)
-            && action.availability.is_available()
+        action.availability.is_available()
+            && (crate::durable_host::owner::is_clock_control_intent(&action.intent)
+                || matches!(
+                    action.intent.as_str(),
+                    "conduit.intent/open-inspection@1"
+                        | "conduit.intent/open-body-overview@1"
+                        | "conduit.intent/open-plot-library@1"
+                )
+                || action.identity.starts_with("patchbay."))
     });
     let mask =
         TerminalFaceMask::prepare_for_viewer(face.clone(), COLUMNS, ROWS, admitted, preferences)
@@ -214,7 +221,17 @@ fn present(
         host.host_id.as_str(),
         host.boot_id.as_str(),
     );
-    if let Err(error) = status {
+    if let Err(error) = status.and_then(|()| {
+        if let Some(control) = mask.focused() {
+            let action = &mask.face().actions[control.action];
+            writeln!(
+                output,
+                "Focused control {} · {}",
+                action.identity, action.name
+            )?;
+        }
+        Ok(())
+    }) {
         let _ = execution.cancel();
         return Err(io_error(error));
     }
