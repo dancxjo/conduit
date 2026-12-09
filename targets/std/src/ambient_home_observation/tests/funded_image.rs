@@ -326,7 +326,7 @@ fn local_cohort_preflight_refuses_unfunded_ambient_driver_layout() {
 
 #[test]
 fn owned_ambient_operation_returns_the_original_image_backing() {
-    use crate::selected_native_source::InitializedNativeSource;
+    use crate::installed_std::body_kernel::native_source::prepare_owned;
     use conduit_kernel::{
         scheduler::HostCallRequest, BoundedValueRef, HostCallId, RequestId, ValueRef, ValueStorage,
     };
@@ -341,28 +341,41 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
     let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
     let mut stale = play.clone();
     stale.play_sequence += 1;
-    assert!(InitializedNativeSource::prepare_owned_body(
+    assert!(prepare_owned(
         &mut host.native_source,
         &host.base_registry,
         &host.advertisement,
-        fragment,
-        &lowered,
         (&wake, &plan, &stale),
+        &[fragment],
+        std::slice::from_ref(&lowered),
+    )
+    .is_err());
+    assert!(host.native_source.as_ref().unwrap().has_image_backing());
+    let mut wrong_partition = lowered.clone();
+    wrong_partition.identity.fragment_id = "different-fragment".into();
+    assert!(prepare_owned(
+        &mut host.native_source,
+        &host.base_registry,
+        &host.advertisement,
+        (&wake, &plan, &play),
+        &[fragment],
+        &[wrong_partition],
     )
     .is_err());
     assert!(host.native_source.as_ref().unwrap().has_image_backing());
     for sequence in play.play_sequence..=play.play_sequence + 1 {
         let play = conduit_body::BodyPlayIdentity::bind(&plan, sequence);
-        let mut owned = InitializedNativeSource::prepare_owned_body(
+        let mut owned = prepare_owned(
             &mut host.native_source,
             &host.base_registry,
             &host.advertisement,
-            fragment,
-            &lowered,
             (&wake, &plan, &play),
+            &[fragment],
+            std::slice::from_ref(&lowered),
         )
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .source;
         assert!(host.native_source.is_none());
         let mut values = conduit_kernel::HostedValueStore::new(1, 32, 32).unwrap();
         let input = conduit_time::encode_tick(0);
