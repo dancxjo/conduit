@@ -42,6 +42,8 @@ mod creche;
 #[cfg(test)]
 mod creche_tests;
 mod delegated;
+#[cfg(test)]
+pub(crate) use delegated::tests::{tick_partition, timer_host};
 mod execution;
 pub(crate) mod face_contribution;
 pub use face_contribution::{

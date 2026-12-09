@@ -11,7 +11,7 @@ mod operations;
 mod owner_acknowledgment;
 mod preparation;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub struct DelegatedBodyRequest<'a> {
     pub wake: &'a Wake,

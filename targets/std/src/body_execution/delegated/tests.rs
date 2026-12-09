@@ -9,7 +9,7 @@ use conduit_plot::{
     check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
     StartupCatalog,
 };
-fn timer_host(config: crate::StdHostConfig) -> StdHost {
+pub(crate) fn timer_host(config: crate::StdHostConfig) -> StdHost {
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let source = include_str!("../../../profiles/raspberry-pi-3-tick-workset.host.conduit");
@@ -33,7 +33,7 @@ fn timer_host(config: crate::StdHostConfig) -> StdHost {
     StdHost::from_selected_timer_image(config, &image, &catalog).unwrap()
 }
 
-fn tick_partition(host: &StdHost, label: &str) -> BodyPlotPlan {
+pub(crate) fn tick_partition(host: &StdHost, label: &str) -> BodyPlotPlan {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_time::install_tick_catalog(&mut startup, &mut profile).unwrap();
