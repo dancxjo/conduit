@@ -7,6 +7,26 @@ use conduit_plan_lowering::lowering::{
 };
 
 impl StdHost {
+    /// Check the local driver's measured layout before publishing an owner
+    /// workset. This reserves nothing and certifies no member Host or Line.
+    pub fn preflight_local_cohort_driver_layout(
+        &self,
+        plots: &[conduit_body::BodyPlotPlan],
+    ) -> Result<(), String> {
+        if !self.kernel_resources.has_image_bounds() {
+            return Ok(());
+        }
+        let local_fragments = plots.iter().flat_map(|plot| &plot.plan.fragments).filter(
+            |fragment| fragment.host_id == self.advertisement.host_id,
+        );
+        for fragment in local_fragments {
+            self.kernel_resources.preflight_image_shape([fragment])?;
+            crate::installed_std::preparation::ordinary_driver_preparation_bytes(fragment)
+                .map_err(|error| format!("cohort owner fragment {}: {error}", fragment.fragment_id.as_str()))?;
+        }
+        Ok(())
+    }
+
     fn has_image_ryan_provider(&self) -> bool {
         #[cfg(all(
             feature = "native-model-backing",

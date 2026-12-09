@@ -128,7 +128,7 @@ mod navigation_backs;
 mod pacing_backs;
 mod pattern_comparison_back;
 mod pcm_profile_conversion_back;
-mod preparation;
+pub(crate) mod preparation;
 mod prepared_host_calls;
 #[cfg(all(test, unix))]
 mod streaming_speech_tests;

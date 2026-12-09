@@ -152,7 +152,7 @@ pub(super) fn prepare_operations_with_native(
 /// Requested ordinary driver allocations, excluding the independently
 /// funded value store. Only Back families with measured layouts are accepted.
 #[allow(dead_code)] // Used by the selected remote IMAGE funding path in preparation.
-pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Result<usize, String> {
     if !fragment.states.is_empty() || !fragment.execution_fusions.is_empty() {
         return Err("ordinary driver backing requires unfused stateless operations".into());
     }

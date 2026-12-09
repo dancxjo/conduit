@@ -96,9 +96,8 @@ impl Owner {
         if let Some(cohort) = cohort {
             let prepared =
                 self.prepare_ready_workset_revision(root, &before, &sources, |owner, workset| {
-                    owner
-                        .prepare_cohort_workset(workset, &selected, &cohort)
-                        .map(drop)
+                    let partitions = owner.prepare_cohort_workset(workset, &selected, &cohort)?;
+                    owner.host.preflight_local_cohort_driver_layout(&partitions)
                 })?;
             self.publish_workset_revision(root, &before, prepared)?;
         } else {
