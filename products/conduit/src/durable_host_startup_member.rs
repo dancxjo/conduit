@@ -30,6 +30,27 @@ pub(crate) fn sign_startup_member_challenge(
     )
 }
 
+/// Export the selected member contact through the installed owner.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn export_member_contact(
+    state: &Path,
+    credential: &Path,
+    bind: std::net::SocketAddr,
+    url: &str,
+    certificate: &Path,
+    key: &Path,
+    authorize: bool,
+) -> Result<(), String> {
+    membership::export_member_contact(state, credential, bind, url, certificate, key, authorize)
+}
+pub(crate) fn install_member_contact(
+    state: &Path,
+    descriptor: &Path,
+    authorize: bool,
+) -> Result<(), String> {
+    membership::install_member_contact(state, descriptor, authorize)
+}
+
 /// Read the original membership and independent owner pin from one verified installation.
 pub(crate) fn current_joined_startup_peers(
     state_dir: &Path,
