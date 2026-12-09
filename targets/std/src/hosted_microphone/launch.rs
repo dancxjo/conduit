@@ -74,6 +74,10 @@ impl AlsaMicrophoneAdapter {
         ]);
         if let Some(duration) = duration {
             command.args(["--samples", &capture_frames(duration).to_string()]);
+        } else {
+            // Standing capture keeps a finite device buffer for temporary
+            // downstream pressure. Short periods make frames available promptly.
+            command.args(["--buffer-time", "1500000", "--period-time", "20000"]);
         }
         if funded {
             limit_capture(&mut command)?;
