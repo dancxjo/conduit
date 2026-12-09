@@ -1,6 +1,6 @@
 //! Owner lifecycle admission after complete authenticated member preparation.
 use super::{MemberFragmentPreparationReceipt, PreparedMemberFragments};
-use crate::{StdHost, TimerAdapter};
+use crate::{body_execution::resident_kernel::PreparedResidentKernel, StdHost, TimerAdapter};
 use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{bind_sign, FragmentId, HostAdvertisement, HostId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +49,18 @@ impl StdHost {
         plan: &BodyPlan,
         members: &[(&HostAdvertisement, &MemberFragmentPreparationReceipt)],
     ) -> Result<(BodyPlayIdentity, Wake), String> {
+        self.acknowledge_fragment_and_resident_preparations(wake, plan, members, None)
+    }
+
+    /// Resident custody is an actual local preparation. It is never inferred
+    /// from a remote receipt or from expected placements alone.
+    pub(crate) fn acknowledge_fragment_and_resident_preparations(
+        &mut self,
+        wake: &Wake,
+        plan: &BodyPlan,
+        members: &[(&HostAdvertisement, &MemberFragmentPreparationReceipt)],
+        resident: Option<&PreparedResidentKernel<'_>>,
+    ) -> Result<(BodyPlayIdentity, Wake), String> {
         plan.validate_for_borrowed(wake)
             .map_err(|error| format!("member owner Body Plan: {error:?}"))?;
         let play = BodyPlayIdentity::bind(plan, self.next_kernel_play_sequence);
@@ -56,6 +68,13 @@ impl StdHost {
             .next_kernel_play_sequence
             .checked_add(1)
             .ok_or("owner Body Play sequence exhausted")?;
+        let resident_scope = resident
+            .map(|resident| {
+                resident.require_prepared_for(self, plan, &play)?;
+                PreparedBodyFragment::prepare_for_host(wake, plan, &play, self.advertisement())
+                    .map_err(|_| "resident preparation has no current owner assignment".to_string())
+            })
+            .transpose()?;
         let expected = plan
             .plots
             .iter()
@@ -97,8 +116,19 @@ impl StdHost {
             }
         }
         for fragment in expected {
+            let key = (&fragment.host_id, &fragment.fragment_id);
+            if resident_scope.is_some_and(|scope| {
+                scope
+                    .single_fragment_residents()
+                    .any(|part| core::ptr::eq(&part.plan.fragments[0], fragment))
+            }) {
+                if covered.contains_key(&key) {
+                    return Err("resident and member preparations overlap on one fragment".into());
+                }
+                continue;
+            }
             let (current, prepared) = covered
-                .remove(&(&fragment.host_id, &fragment.fragment_id))
+                .remove(&key)
                 .ok_or("member preparations omit a planned fragment")?;
             if fragment.boot_id != current.boot_id
                 || fragment.offer_generation != current.offer_generation

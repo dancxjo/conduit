@@ -133,6 +133,24 @@ impl<'provider> PreparedResidentKernel<'provider> {
         self.release_reservations(host)
     }
 
+    pub(crate) fn require_prepared_for(
+        &self,
+        host: &StdHost,
+        plan: &BodyPlan,
+        play: &BodyPlayIdentity,
+    ) -> Result<(), String> {
+        host.kernel_resources
+            .require_input_memory_owner(&self.memory)?;
+        if self.committed
+            || self.kernel.is_none()
+            || self.reservations.is_empty()
+            || self.scope != PreparedStartupScope::new(plan, play)?
+        {
+            return Err("resident preparation differs from the pending Body Plan or Play".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn commit(&mut self, startup: &CommittedBodyStartup) -> Result<(), String> {
         if self.committed {
             return Err("resident kernel was already committed".into());

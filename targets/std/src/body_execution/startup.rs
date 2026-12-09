@@ -70,6 +70,7 @@ impl CommittedBodyStartup {
     }
 }
 /// Fixed exact comparison scope; not admission, authority or eligibility.
+#[derive(PartialEq, Eq)]
 pub(crate) struct PreparedStartupScope {
     plan: [u8; 32],
     body: [u8; 32],

@@ -6,7 +6,7 @@ use crate::{
     MemberKernelTurn, RunControl, StdHostConfig, ThreadTimer,
 };
 use conduit_body::{Body, BodyBiographyEvidence, BodyMembership, BodyPlan, BodyWorkset};
-use conduit_core::{bind_sign, OfferGeneration, TerminalDisposition};
+use conduit_core::{OfferGeneration, TerminalDisposition};
 use conduit_kernel::scheduler::SchedulerStatus;
 use std::time::{Duration, Instant};
 
@@ -87,20 +87,20 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
             .prepare_member_fragments(&wake, &plan, &play, None, &mut timer)
             .unwrap();
         assert_eq!(prepared_member.receipt().global_play, play);
-        let sign = |sequence| {
-            bind_sign(
-                &host.advertisement.host_id,
-                &host.advertisement.boot_id,
-                Some(&play.active_play_id),
-                sequence,
+        let coverage = [(remote.advertisement(), prepared_member.receipt())];
+        assert!(host
+            .acknowledge_member_fragment_preparations(&wake, &plan, &coverage)
+            .is_err());
+        assert_eq!(host.prospective_body_play(&wake, &plan).unwrap(), play);
+        let (acknowledged, started) = host
+            .acknowledge_fragment_and_resident_preparations(
+                &wake,
+                &plan,
+                &coverage,
+                Some(&resident),
             )
-            .sign_id
-        };
-        let started = wake
-            .body_plan_ready_borrowed(&plan, sign(0))
-            .unwrap()
-            .body_play_started_borrowed(&plan, &play, sign(1))
             .unwrap();
+        assert_eq!(acknowledged, play);
         let membership = BodyMembership::new(body.body_id.clone()).unwrap();
         let mut history =
             BodyBiographyEvidence::born(body, membership, "ambient-mixed-fixture".into()).unwrap();
