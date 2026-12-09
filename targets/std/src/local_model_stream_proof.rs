@@ -43,6 +43,13 @@ pub struct StreamProofReceipt {
     pub value_capacity_after: (usize, usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Chunks,
+    Sentences,
+    Replies,
+}
+
 struct Receiver {
     delivered: Arc<AtomicU64>,
     text: [u8; MAXIMUM_TEXT_BYTES],
@@ -50,27 +57,49 @@ struct Receiver {
     started: Instant,
     first: Option<u64>,
     last: u64,
-    sentences: bool,
+    mode: Output,
+    reply: u64,
+    segment: u32,
 }
 impl ExternalForeOutputAdapter for Receiver {
     fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
         if output.front_port_id.as_str() != "chunks" || output.track != ConnectionTrack::Payload {
             return Err("stream proof received an unexpected external Fore".into());
         }
+        let expected = self.delivered.load(Ordering::Relaxed);
         let (sequence, text) = match output.value_kind.as_str() {
-            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND if self.sentences => {
+            conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND if self.mode == Output::Replies => {
+                use conduit_tongues::CommittedReplySpeech;
+                let event = CommittedReplySpeech::decode(&output.bytes)
+                    .map_err(|error| format!("stream proof reply event: {error:?}"))?;
+                let text = match event {
+                    CommittedReplySpeech::Segment { reply, segment }
+                        if reply == self.reply && segment.sequence == self.segment =>
+                    {
+                        self.segment += 1;
+                        segment.text
+                    }
+                    CommittedReplySpeech::Completed { reply } if reply == self.reply => {
+                        self.reply += 1;
+                        self.segment = 0;
+                        String::new()
+                    }
+                    _ => return Err("stream proof reply boundary is out of order".into()),
+                };
+                (expected, text)
+            }
+            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND if self.mode == Output::Sentences => {
                 let segment = conduit_tongues::decode_speakable_segment(&output.bytes)
                     .map_err(|error| format!("stream proof sentence: {error:?}"))?;
                 (u64::from(segment.sequence), segment.text)
             }
-            conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND if !self.sentences => {
+            conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND if self.mode == Output::Chunks => {
                 let (sequence, text) = conduit_ai::view_generated_text_chunk(&output.bytes)
                     .map_err(|error| format!("stream proof chunk: {error:?}"))?;
                 (sequence, text.to_owned())
             }
             _ => return Err("stream proof received an unexpected value Kind".into()),
         };
-        let expected = self.delivered.load(Ordering::Relaxed);
         if output.sequence != expected || sequence != expected {
             return Err("stream proof output sequence is not contiguous".into());
         }
@@ -105,19 +134,31 @@ fn run_with_adapter(
     delivered: Arc<AtomicU64>,
     proof_class: &'static str,
 ) -> Result<StreamProofReceipt, String> {
-    run_with_selected_output(adapter, delivered, proof_class, false)
+    run_with_selected_output(adapter, delivered, proof_class, Output::Chunks)
 }
 
 fn run_with_selected_output(
     adapter: Box<dyn HostedLocalModelAdapter>,
     delivered: Arc<AtomicU64>,
     proof_class: &'static str,
-    sentences: bool,
+    mode: Output,
 ) -> Result<StreamProofReceipt, String> {
     let model_content_identity = adapter.offer().identity.model_content_identity.clone();
     let fresh = StdHost::new();
     let ad = fresh.advertisement();
-    let mut host = StdHost::new_with_local_model(
+    let extra = if mode == Output::Replies {
+        vec![
+            adapter
+                .offer()
+                .streaming_reply_offer()
+                .map_err(|error| format!("streaming reply offer: {error:?}"))?
+                .ok_or("stream proof needs a selected reply back")?,
+            conduit_std_offers::generated_streaming_replies_commit_offer(),
+        ]
+    } else {
+        Vec::new()
+    };
+    let mut host = StdHost::new_with_local_model_capabilities(
         StdHostConfig {
             host_id: ad.host_id.clone(),
             boot_id: ad.boot_id.clone(),
@@ -125,6 +166,7 @@ fn run_with_selected_output(
         },
         StdHostComposition::reference(),
         adapter,
+        extra,
     )?;
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
@@ -136,7 +178,7 @@ fn run_with_selected_output(
             conduit_core::kind_id(conduit_ai::GENERATION_REQUEST_VALUE_KIND),
         )
         .map_err(|e| e.to_string())?;
-    let (output_kind, projection) = if sentences {
+    let (output_kind, projection) = if mode == Output::Sentences {
         conduit_ai::install_model_text_catalog(&mut startup, &mut profiles)
             .map_err(|error| error.to_string())?;
         conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profiles)?;
@@ -148,6 +190,14 @@ fn run_with_selected_output(
  project.text >> commit.generated
  commit.segments >> chunks",
         )
+    } else if mode == Output::Replies {
+        conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profiles)?;
+        (
+            conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND,
+            "commit: speech/commit-streaming-replies
+ model.result >> commit.generated
+ commit.segments >> chunks",
+        )
     } else {
         (
             conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND,
@@ -157,11 +207,16 @@ fn run_with_selected_output(
     startup
         .insert_value_kind_alias("ProofChunk", conduit_core::kind_id(output_kind))
         .map_err(|error| error.to_string())?;
+    let (model_kind, input_flow) = if mode == Output::Replies {
+        (conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND, "...|")
+    } else {
+        (conduit_ai::LLM_STREAM_GENERATE_KIND, "")
+    };
     let source = format!("plot stream-proof (
- >> request: ProofRequest
+ >> request: ProofRequest{input_flow}
  chunks: ProofChunk...| >>
 ) {{
- model: llm/generate-stream(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = {MAXIMUM_TEXT_BYTES}, maximum-work-units = 4096, maximum-history-items = 0)
+ model: {model_kind}(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = {MAXIMUM_TEXT_BYTES}, maximum-work-units = 4096, maximum-history-items = 0)
  request >> model.request
  {projection}
 }}.
@@ -177,7 +232,7 @@ fn run_with_selected_output(
     let hosts = [host.advertisement().clone()];
     let choices = conduit_planner::default_expanded_placements(&authored.expanded, &hosts)
         .map_err(|e| e.to_string())?;
-    let capacity = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32;
+    let capacity = conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
     let boundaries = [
         (PortDirection::Input, "request"),
         (PortDirection::Output, "chunks"),
@@ -223,7 +278,7 @@ fn run_with_selected_output(
     let placement = fragment
         .placements
         .iter()
-        .find(|p| p.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND)
+        .find(|p| p.kind_id.as_str() == model_kind)
         .ok_or("stream proof has no exact streaming placement")?;
     let implementation_id = placement.implementation_id.as_str().to_owned();
     let mut receiver = Receiver {
@@ -233,19 +288,36 @@ fn run_with_selected_output(
         started: Instant::now(),
         first: None,
         last: 0,
-        sentences,
+        mode,
+        reply: 0,
+        segment: 0,
     };
-    let report = host.run_external_plot_to(
-        fragment.clone(),
-        &[ExternalForeInput {
-            front_port_id: "request".into(),
-            track: ConnectionTrack::Payload,
-            bytes: PROMPT.as_bytes().to_vec(),
-        }],
-        &mut receiver,
-        &mut Vec::new(),
-        &mut ThreadTimer,
-    )?;
+    let input = || ExternalForeInput {
+        front_port_id: "request".into(),
+        track: ConnectionTrack::Payload,
+        bytes: PROMPT.as_bytes().to_vec(),
+    };
+    let report = if mode == Output::Replies {
+        let report = host.run_external_plot_sequence_to(
+            fragment.clone(),
+            &[input(), input()],
+            &mut receiver,
+            &mut Vec::new(),
+            &mut ThreadTimer,
+        )?;
+        if receiver.reply != 2 {
+            return Err("stream proof did not deliver both reply completion markers".into());
+        }
+        report
+    } else {
+        host.run_external_plot_to(
+            fragment.clone(),
+            &[input()],
+            &mut receiver,
+            &mut Vec::new(),
+            &mut ThreadTimer,
+        )?
+    };
     let elapsed_us = receiver.started.elapsed().as_micros() as u64;
     let terminal = report
         .observations

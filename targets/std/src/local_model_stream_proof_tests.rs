@@ -126,10 +126,91 @@ fn committed_sentence_crosses_flow_fore_before_provider_terminal() {
         ],
         count.clone(),
     );
-    let receipt =
-        run_with_selected_output(Box::new(fake), count, "fenced-sentence-flow", true).unwrap();
+    let receipt = run_with_selected_output(
+        Box::new(fake),
+        count,
+        "fenced-sentence-flow",
+        Output::Sentences,
+    )
+    .unwrap();
     assert_eq!(receipt.generated_text, text);
     assert_eq!(receipt.chunk_count, 2);
+    assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
+}
+
+#[test]
+fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
+    struct TwoReplies {
+        provider: FakeIncremental,
+        reply: u64,
+        chunk: u64,
+    }
+    impl HostedLocalModelAdapter for TwoReplies {
+        fn offer(&self) -> &LocalModelOffer {
+            self.provider.offer()
+        }
+        fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
+            self.provider.current_pool_health()
+        }
+        fn execute(
+            &mut self,
+            placement: &conduit_core::PlannedGear,
+            input: &[u8],
+            output: &mut Vec<u8>,
+        ) -> LocalModelAdapterTerminal {
+            self.provider.execute(placement, input, output)
+        }
+        fn execute_stream_step(
+            &mut self,
+            placement: &conduit_core::PlannedGear,
+            input: &[u8],
+        ) -> LocalModelStreamStep {
+            assert_eq!(
+                placement.kind_id.as_str(),
+                conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+            );
+            assert_eq!(input, PROMPT.as_bytes());
+            assert!(self.reply < 2);
+            let first = "The creek is quiet. ";
+            let tail = "The trail is";
+            let text = match self.chunk {
+                0 => first,
+                1 => tail,
+                _ => {
+                    assert!(self.provider.delivered.load(Ordering::Relaxed) > self.reply * 3);
+                    self.reply += 1;
+                    self.chunk = 0;
+                    return LocalModelStreamStep::Terminal(
+                        GeneratedTextFlowEvidence::new(
+                            2,
+                            (first.len() + tail.len()) as u64,
+                            GeneratedTextFlowTerminal::Completed,
+                            false,
+                        )
+                        .unwrap(),
+                    );
+                }
+            };
+            let chunk = GeneratedTextChunk::new(self.chunk, text.into()).unwrap();
+            self.chunk += 1;
+            LocalModelStreamStep::Chunk(chunk)
+        }
+    }
+
+    let count = Arc::new(AtomicU64::new(0));
+    let fake = TwoReplies {
+        provider: provider(&[], count.clone()),
+        reply: 0,
+        chunk: 0,
+    };
+    let receipt =
+        run_with_selected_output(Box::new(fake), count, "fenced-reply-flow", Output::Replies)
+            .unwrap();
+    assert_eq!(receipt.chunk_count, 6);
+    assert_eq!(
+        receipt.generated_text,
+        "The creek is quiet. The trail is".repeat(2)
+    );
     assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
 }
 
