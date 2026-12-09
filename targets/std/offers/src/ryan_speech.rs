@@ -35,13 +35,17 @@ pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityO
     )
 }
 
+pub fn ryan_reply_streaming_kind() -> conduit_core::Kind {
+    conduit_tongues::speech_synthesize_reply_events_contract()
+}
+
 pub fn ryan_reply_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     let mut call = crate::espeak_streaming_host_call();
     call.contract_id = RYAN_REPLY_STREAM_OPERATION.into();
     call.maximum_input_bytes = conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32;
     ryan_offer(
         provider,
-        conduit_tongues::speech_synthesize_reply_events_contract(),
+        ryan_reply_streaming_kind(),
         RYAN_REPLY_STREAM_IMPLEMENTATION,
         RYAN_REPLY_STREAM_ARTIFACT,
         call,

@@ -95,7 +95,7 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
         ),
         voice_metadata(
             RYAN_REPLY_STREAM_IMPLEMENTATION,
-            conduit_tongues::speech_synthesize_reply_events_contract(),
+            ryan_reply_streaming_kind(),
             RYAN_REPLY_STREAM_OPERATION,
         ),
         commit_metadata(generated_reply_commit_offer()),
