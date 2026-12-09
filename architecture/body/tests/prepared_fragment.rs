@@ -182,3 +182,47 @@ fn ambiguous_sibling_refuses_even_when_anchor_is_unambiguous() {
     assert_eq!(cost.allocations, 0);
     assert_eq!(cost.reallocations, 0);
 }
+
+#[test]
+fn single_fragment_residents_preserve_order_and_exclude_split_plots() {
+    let split_owner = support::plan("middle", "host/local");
+    let split_member = support::plan("middle", "host/remote");
+    let split = seal_plan(
+        PlotIdentity {
+            source_document_id: split_owner.source_document_id.clone(),
+            checked_plot_id: split_owner.checked_plot_id.clone(),
+            expanded_plot_id: split_owner.fragments[0].expanded_plot_id.clone(),
+        },
+        vec![
+            split_owner.fragments[0].clone(),
+            split_member.fragments[0].clone(),
+        ],
+    );
+    let plots: Vec<_> = [
+        support::plan("first", "host/local"),
+        split,
+        support::plan("third", "host/local"),
+    ]
+    .into_iter()
+    .map(|plan| BodyPlotPlan {
+        plot: resident(&plan),
+        plan,
+    })
+    .collect();
+    let workset = BodyWorkset::from_plots(plots.iter().map(|part| part.plot.clone())).unwrap();
+    let body = Body::born_with_plots(workset, 1, "born".into()).unwrap();
+    let wake = body.wake(1, "woke".into()).unwrap().1;
+    let plan = BodyPlan::seal_with_masks(&wake, plots, Vec::new()).unwrap();
+    let play = BodyPlayIdentity::bind(&plan, 1);
+    let scope =
+        PreparedBodyFragment::prepare(&wake, &plan, &play, &plan.plots[0].plan.fragments[0])
+            .unwrap();
+    let (_, cost) = probe::observe(|| {
+        let mut residents = scope.single_fragment_residents();
+        assert!(core::ptr::eq(residents.next().unwrap(), &plan.plots[0]));
+        assert!(core::ptr::eq(residents.next().unwrap(), &plan.plots[2]));
+        assert!(residents.next().is_none());
+    });
+    assert_eq!(cost.requested_bytes, 0);
+    assert_eq!(scope.local_fragments().count(), 3);
+}

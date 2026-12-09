@@ -1,5 +1,5 @@
 //! Preparation-only containment evidence, never an execution or resource grant.
-use crate::{BodyPlan, BodyPlayIdentity, Wake};
+use crate::{BodyPlan, BodyPlayIdentity, BodyPlotPlan, Wake};
 use conduit_core::{HostAdvertisement, PlanFragment};
 
 /// Borrows immutable checked context. Constructing this witness may allocate
@@ -133,6 +133,20 @@ impl<'a> PreparedBodyFragment<'a> {
             })
         })
     }
+    /// Whole resident Plots eligible for a single-fragment kernel on this
+    /// incarnation. Split Plots and Mask chains remain in the fragment
+    /// inventory. Use a scope checked by `prepare_for_host` for admission.
+    pub fn single_fragment_residents(self) -> impl Iterator<Item = &'a BodyPlotPlan> + 'a {
+        self.plan.plots.iter().filter(move |part| {
+            matches!(
+                part.plan.fragments.as_slice(),
+                [fragment] if fragment.host_id == self.fragment.host_id
+                    && fragment.boot_id == self.fragment.boot_id
+                    && fragment.offer_generation == self.fragment.offer_generation
+            )
+        })
+    }
+
     fn plans(plan: &'a BodyPlan) -> impl Iterator<Item = &'a conduit_core::Plan> + 'a {
         plan.plots.iter().map(|plot| &plot.plan).chain(
             plan.mask_topologies
