@@ -37,6 +37,17 @@ pub(super) fn host(
     let catalog = conduit_workspace_make::catalog();
     let packages = conduit_workspace_make::package_set();
     let checked = check_host_configuration(source, &catalog, &packages).unwrap();
+    if let Some(output) = std::env::var_os("PETE_CHECKED_MODEL_HOST_SOURCE") {
+        use std::io::Write;
+        let canonical = canonical_host_configuration_conduit(checked.configuration()).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)
+            .unwrap()
+            .write_all(canonical.as_bytes())
+            .unwrap();
+    }
     let (image, _) = build_default_host_image(
         checked.profile().clone(),
         &catalog,
