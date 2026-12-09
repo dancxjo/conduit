@@ -41,6 +41,8 @@ pub(super) fn run(
     let mut sink = speaker
         .prepare_fixture_remote_fragment(fragment_for(speaker), retention)
         .unwrap();
+    let source_sign_capacity = source.kernel_signs().allocation_capacity();
+    let sink_sign_capacity = sink.kernel_signs().allocation_capacity();
     assert_ne!(source.identity().host_id, sink.identity().host_id);
     assert_eq!(source.sessions().len(), 2);
     assert_eq!(sink.sessions().len(), 2);
@@ -308,8 +310,24 @@ pub(super) fn run(
         sink.identity().active_play_id.as_str(),
         audio.metrics.frames_committed
     );
-    verify_remote_signs(&source, egress, capture_ingress, returned, clips, retention);
-    verify_remote_signs(&sink, capture_egress, ingress, clips, returned, retention);
+    verify_remote_signs(
+        &source,
+        egress,
+        capture_ingress,
+        returned,
+        clips,
+        retention,
+        source_sign_capacity,
+    );
+    verify_remote_signs(
+        &sink,
+        capture_egress,
+        ingress,
+        clips,
+        returned,
+        retention,
+        sink_sign_capacity,
+    );
     assert!(captured > u64::from(retention.event_items));
     let pcm_fore_signs = sink
         .kernel_signs()
@@ -347,6 +365,7 @@ fn verify_remote_signs(
     sent: u64,
     received: u64,
     reservation: conduit_std_host::RemoteSignRetention,
+    prepared_sign_capacity: usize,
 ) {
     use conduit_kernel::RemoteCordDirection::{Egress, Ingress};
     use KernelEventKind::*;
@@ -424,14 +443,14 @@ fn verify_remote_signs(
     let member_signs = 3 * sent + received + 2;
     assert_eq!(total, member_signs + local.values().sum::<u64>());
     assert!(events <= u64::from(reservation.event_items));
-    // Each lowered fragment has local Fores. Scheduler storage reserves the
-    // ordinary event bound for their shared remote-lifecycle identity table.
-    let identity_capacity = usize::from(reservation.event_items);
-    assert_eq!(signs.allocation_capacity(), identity_capacity * 2);
-    assert!(total <= identity_capacity as u64);
+    // The prepared capacity also includes Sign budgets from the admitted Backs.
+    assert_eq!(signs.allocation_capacity(), prepared_sign_capacity);
+    assert!(prepared_sign_capacity >= usize::from(reservation.event_items) * 2);
+    assert!(prepared_sign_capacity <= usize::from(u16::MAX) * 2);
+    assert!(total <= events);
     println!(
-        "Host {} retained {member_signs} selected-Line Signs and local Fore {local:?}, {total}/{identity_capacity} lifecycle identities and {events}/{} total Signs, gap {:?}",
-        play.identity().host_id.as_str(), reservation.event_items, signs.retention_gap(),
+        "Host {} retained {member_signs} selected-Line Signs and local Fore {local:?}, {total} lifecycle identities and {events} Signs with {prepared_sign_capacity} preallocated slots, gap {:?}",
+        play.identity().host_id.as_str(), signs.retention_gap(),
     );
 }
 
