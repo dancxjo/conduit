@@ -327,7 +327,12 @@ fn local_cohort_preflight_refuses_unfunded_ambient_driver_layout() {
 #[test]
 fn owned_ambient_operation_returns_the_original_image_backing() {
     use crate::selected_native_source::InitializedNativeSource;
-    let endpoint = "127.0.0.1:12345".parse().unwrap();
+    use conduit_kernel::{
+        scheduler::HostCallRequest, BoundedValueRef, HostCallId, RequestId, ValueRef, ValueStorage,
+    };
+    use std::time::{Duration, Instant};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
     let (checked, image) = checked_image(endpoint);
     let mut host = initialized_host(&checked, &image, endpoint, false);
     let (wake, plan) = ambient_plan(&host, conduit_std_offers::AmbientFaceProjection::Home);
@@ -348,7 +353,7 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
     assert!(host.native_source.as_ref().unwrap().has_image_backing());
     for sequence in play.play_sequence..=play.play_sequence + 1 {
         let play = conduit_body::BodyPlayIdentity::bind(&plan, sequence);
-        let owned = InitializedNativeSource::prepare_owned_body(
+        let mut owned = InitializedNativeSource::prepare_owned_body(
             &mut host.native_source,
             &host.base_registry,
             &host.advertisement,
@@ -359,8 +364,30 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
         .unwrap()
         .unwrap();
         assert!(host.native_source.is_none());
-        assert!(!owned.is_pending());
-        let owner = owned.release_owner();
+        let mut values = conduit_kernel::HostedValueStore::new(1, 32, 32).unwrap();
+        let input = conduit_time::encode_tick(0);
+        let value: ValueRef = values.store(&input).unwrap();
+        let request = HostCallRequest {
+            node: owned.node,
+            request: RequestId(0),
+            call: HostCallId(0),
+            input: BoundedValueRef::new(value, owned.input_bytes()).unwrap(),
+        };
+        assert_eq!(owned.read(request, &input).unwrap(), None);
+        let mut owned = match owned.try_release_owner() {
+            Ok(_) => panic!("pending worker returned before its lease drained"),
+            Err(owned) => owned,
+        };
+        owned.cancel();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while owned.is_pending() {
+            assert!(Instant::now() < deadline, "cancelled worker did not drain");
+            assert!(owned.poll().unwrap().is_none());
+            std::thread::yield_now();
+        }
+        let Ok(owner) = owned.try_release_owner() else {
+            panic!("drained provider did not return");
+        };
         assert!(owner.has_image_backing());
         host.native_source = Some(owner);
     }

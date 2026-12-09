@@ -329,10 +329,14 @@ impl<P: BorrowMut<NativeProvider>> NativeSourceOperation<P> {
 }
 
 impl NativeSourceOperation<InitializedNativeSource> {
-    #[allow(dead_code)] // Owned resident kernel preparation uses this custody seam.
-    pub(crate) fn release_owner(mut self) -> InitializedNativeSource {
-        self.quiesce();
-        self.provider.take().expect("native provider is retained")
+    /// Return the original provider after a caller-driven drain. Pending work
+    /// keeps its operation and lease so release never blocks a scheduler turn.
+    #[allow(dead_code, clippy::result_large_err)]
+    pub(crate) fn try_release_owner(mut self) -> Result<InitializedNativeSource, Self> {
+        if self.is_pending() {
+            return Err(self);
+        }
+        Ok(self.provider.take().expect("native provider is retained"))
     }
 }
 
