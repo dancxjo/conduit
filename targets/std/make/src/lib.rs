@@ -256,7 +256,7 @@ fn package_catalog() -> PackageCatalogContribution {
     ]);
     implementations.extend(ryan_initialization::operation_metadata());
     implementations.extend(microphone_initialization::operation_metadata());
-    implementations.extend([ollama_initialization::operation_metadata()]);
+    implementations.extend(ollama_initialization::operation_metadata());
     PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             ollama_initialization::catalog_entry(),

@@ -85,10 +85,16 @@ impl OllamaDiscovery {
         self,
         admitted_memory_mib: u32,
         expected_offer_sha256: &str,
+        reply_events: bool,
     ) -> Result<OllamaLocalModelAdapter, String> {
+        let profile = if reply_events {
+            LocalModelKindProfile::StreamGenerate
+        } else {
+            LocalModelKindProfile::GenerateFlow
+        };
         self.initialize_selected(
             admitted_memory_mib,
-            vec![LocalModelKindProfile::GenerateFlow],
+            vec![profile],
             Some(expected_offer_sha256),
         )
     }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{LlmDeterminismProfile, LlmImplementationControl, LlmTerminalOutcome, LlmWorkBounds};
 
 pub const LLM_GENERATE_KIND: &str = "llm/generate";
+pub const LLM_GENERATE_REPLY_EVENTS_KIND: &str = "llm/generate-reply-events";
 pub const LLM_STREAM_GENERATE_KIND: &str = "llm/generate-stream";
 pub const PROVIDER_LOSS_AS_RESULT_PARAMETER: &str = "provider-loss-as-result";
 pub const LLM_GENERATE_FLOW_KIND: &str = "llm/generate-flow";
@@ -190,6 +191,11 @@ pub fn llm_semantic_catalog() -> [LlmSemanticContract; MAXIMUM_LLM_CATALOG_KINDS
         contract(LLM_JUDGE_KIND, JUDGMENT_REQUEST, JUDGMENT_RESULT),
         present_contract(),
         stream_contract(),
+        flow_contract(
+            LLM_GENERATE_REPLY_EVENTS_KIND,
+            GENERATION_REQUEST_VALUE_KIND,
+            crate::GENERATED_REPLY_EVENT_VALUE_KIND,
+        ),
     ]
 }
 
@@ -228,8 +234,11 @@ pub fn generation_flow_fore_matches(
             && port.temporal == (PortTemporal::Flow { closes: true })
             && port.abnormal_kind.is_none()
     };
-    revision.as_str().strip_prefix("conduit.")
-        .and_then(|revision| revision.strip_suffix("@1")) == Some(LLM_GENERATE_FLOW_KIND)
+    revision
+        .as_str()
+        .strip_prefix("conduit.")
+        .and_then(|revision| revision.strip_suffix("@1"))
+        == Some(LLM_GENERATE_FLOW_KIND)
         && matches!(inputs, [port] if matches_port(
             port, "request", GENERATION_REQUEST_VALUE_KIND, PortDirection::Input,
         ))

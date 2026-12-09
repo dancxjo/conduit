@@ -189,6 +189,10 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             // allocations are separate from this ordinary driver layout.
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
             | conduit_std_offers::WHISPER_COMMITTED_CLIPS_IMPLEMENTATION => 0,
+            conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION => {
+                super::local_model_back::validate(placement)?;
+                super::local_model_back::REPLY_EVENTS_BACKING_BYTES
+            }
             conduit_ai::LOCAL_MODEL_IMPLEMENTATION
                 if placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND =>
             {

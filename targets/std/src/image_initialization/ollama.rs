@@ -66,8 +66,11 @@ impl InitialOllama {
         // Account for bounded inventory, discovery decoding and retained adapter
         // storage. The model's own memory is represented by its separate pool.
         let lease = memory.reserve(8 * 1024 * 1024 + ImageMemoryLease::owned_backing_bytes())?;
+        let reply_events = image.manifest.implementations.iter().any(|implementation| {
+            implementation == conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION
+        });
         let mut adapter = OllamaDiscovery::discover_at(text("endpoint")?, text("model")?)?
-            .initialize_reviewed_generation(memory_mib, digest)?;
+            .initialize_reviewed_generation(memory_mib, digest, reply_events)?;
         let resources = crate::hosted_local_model::resource_offers(&adapter.offer().limits);
         for resource in &resources {
             let mut selected = image.manifest.resource_budgets.iter().filter(|budget| {
@@ -85,10 +88,18 @@ impl InitialOllama {
                 return Err("selected Ollama budget differs from its initialized provider".into());
             }
         }
-        let capabilities = adapter
-            .offer()
-            .capability_offers()
-            .map_err(|error| format!("Ollama Back: {error:?}"))?;
+        let capabilities = if reply_events {
+            vec![adapter
+                .offer()
+                .streaming_reply_offer()
+                .map_err(|error| format!("Ollama streaming reply Back: {error:?}"))?
+                .ok_or("selected Ollama is missing its streaming reply offer")?]
+        } else {
+            adapter
+                .offer()
+                .capability_offers()
+                .map_err(|error| format!("Ollama Back: {error:?}"))?
+        };
         adapter._image_backing = Some(lease);
         Ok(Some(Self {
             entry: BaseProviderEntry {

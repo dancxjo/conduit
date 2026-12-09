@@ -1,0 +1,24 @@
+plot pete-streaming-conversation {
+    commit: speech/commit-streaming-replies
+    voice: speech/synthesize-reply-events(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=705600, maximum-audio-millis=16000, maximum-segments=8, maximum-replies=8)
+    convert: audio/convert-pcm-replies(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right")
+    speaker: audio/play-pcm-replies
+    capture: media/listen-microphone-pcm
+    endpoint: speech/endpoint-windows
+    recognize: speech/recognize-committed-clips(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
+    speech-text: speech/addressed-clip-to-text("Pete")
+    context: body/conversation-context
+    prompt: body/chat-prompt
+    model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 4096, maximum-work-units = 4096, maximum-history-items = 0)
+    "capture" >> capture.request
+    capture.pcm >> endpoint.frames
+    endpoint.clip >> recognize.clip
+    recognize.turns >> speech-text.message
+    speech-text.text >> prompt.message
+    context.context >> prompt.context
+    prompt.request >> model.request
+    model.result >> commit.generated
+    commit.segments >> voice.text
+    voice.audio >> convert.audio
+    convert.converted >> speaker.audio
+}

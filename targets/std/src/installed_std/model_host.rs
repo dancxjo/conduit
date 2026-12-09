@@ -100,7 +100,10 @@ pub(super) fn execute(
     {
         return Ok(ModelHostCompletion::Refused);
     }
-    if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+    if matches!(
+        placement.kind_id.as_str(),
+        conduit_ai::LLM_STREAM_GENERATE_KIND | conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+    ) {
         return Ok(match adapter.execute_stream_step(placement, input) {
             LocalModelStreamStep::Chunk(chunk) => {
                 match conduit_ai::encode_generated_text_chunk(&chunk) {

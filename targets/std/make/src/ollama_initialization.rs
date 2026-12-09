@@ -47,31 +47,43 @@ pub(super) fn catalog_entry() -> (String, BaseInitializationContract) {
     )
 }
 
-pub(super) fn operation_metadata() -> (String, ImplementationMetadata) {
-    let kind = conduit_ai::llm_contract(conduit_ai::LLM_GENERATE_FLOW_KIND)
-        .expect("installed generate-flow Kind")
-        .into_capability_contract();
-    let mut prerequisites = vec![
-        PrerequisiteNode::Base(OLLAMA_BASE_KIND.into()),
-        PrerequisiteNode::HostCall(conduit_ai::LOCAL_MODEL_OPERATION.into()),
-    ];
-    prerequisites.extend(
-        [
-            conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE,
-            conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE,
-            conduit_ai::LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
-            conduit_ai::LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
-            conduit_ai::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
-        ]
-        .map(|class| PrerequisiteNode::Resource(class.into())),
-    );
-    (
-        conduit_ai::LOCAL_MODEL_IMPLEMENTATION.into(),
-        ImplementationMetadata {
-            kind: kind.kind_id.as_str().into(),
-            contract_revision: kind.kind_contract_revision.as_str().into(),
-            targets: vec![crate::HOSTED_TARGET_ID.into()],
-            prerequisites,
-        },
-    )
+pub(super) fn operation_metadata() -> [(String, ImplementationMetadata); 2] {
+    [
+        (
+            conduit_ai::LLM_GENERATE_FLOW_KIND,
+            conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
+        ),
+        (
+            conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND,
+            conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION,
+        ),
+    ]
+    .map(|(kind, implementation)| {
+        let kind = conduit_ai::llm_contract(kind)
+            .expect("installed generate-flow Kind")
+            .into_capability_contract();
+        let mut prerequisites = vec![
+            PrerequisiteNode::Base(OLLAMA_BASE_KIND.into()),
+            PrerequisiteNode::HostCall(conduit_ai::LOCAL_MODEL_OPERATION.into()),
+        ];
+        prerequisites.extend(
+            [
+                conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE,
+                conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE,
+                conduit_ai::LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
+                conduit_ai::LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
+                conduit_ai::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+            ]
+            .map(|class| PrerequisiteNode::Resource(class.into())),
+        );
+        (
+            implementation.into(),
+            ImplementationMetadata {
+                kind: kind.kind_id.as_str().into(),
+                contract_revision: kind.kind_contract_revision.as_str().into(),
+                targets: vec![crate::HOSTED_TARGET_ID.into()],
+                prerequisites,
+            },
+        )
+    })
 }

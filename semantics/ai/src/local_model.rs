@@ -30,6 +30,7 @@ pub const LOCAL_MODEL_INFERENCE_SLOT_RESOURCE: &str =
 pub const LOCAL_MODEL_QUEUE_ITEM_RESOURCE: &str = "conduit.resource/local-model-queue-item@1";
 pub const LOCAL_MODEL_QUEUE_KIB_RESOURCE: &str = "conduit.resource/local-model-queue-kib@1";
 pub const LOCAL_MODEL_IMPLEMENTATION: &str = "std/local-open-weight-model@1";
+pub const LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION: &str = "std/local-open-weight-reply-events@1";
 pub const LOCAL_MODEL_EXECUTION_PROFILE: &str = "conduit.llm/local-model-hosted@1";
 pub const LOCAL_MODEL_ARTIFACT: &str = "conduit-std-host/local-model-adapter@1";
 pub const LOCAL_MODEL_CAPABILITY_PREFIX: &str = "local-model";
@@ -186,8 +187,24 @@ impl LocalModelOffer {
             .supported_profiles
             .iter()
             .copied()
-            .map(|profile| self.capability_offer(profile))
+            .map(|profile| {
+                self.capability_offer(
+                    profile.kind(),
+                    profile == LocalModelKindProfile::StreamGenerate,
+                )
+            })
             .collect())
+    }
+
+    /// Explicitly select the repeated reply Fore of an initialized streaming model.
+    pub fn streaming_reply_offer(
+        &self,
+    ) -> Result<Option<CapabilityOffer>, LocalModelOfferInvalidity> {
+        self.validate()?;
+        Ok(self
+            .supported_profiles
+            .contains(&LocalModelKindProfile::StreamGenerate)
+            .then(|| self.capability_offer(crate::LLM_GENERATE_REPLY_EVENTS_KIND, true)))
     }
 
     /// Check the advertised Kind and exact artifact without building an offer catalog.
@@ -202,21 +219,22 @@ impl LocalModelOffer {
             .and_then(|suffix| suffix.strip_prefix('/'));
         Ok(
             content == Some(self.identity.model_content_identity.as_str())
-                && self
-                    .supported_profiles
-                    .iter()
-                    .any(|profile| profile.kind() == kind),
+                && self.supported_profiles.iter().any(|profile| {
+                    profile.kind() == kind
+                        || (kind == crate::LLM_GENERATE_REPLY_EVENTS_KIND
+                            && *profile == LocalModelKindProfile::StreamGenerate)
+                }),
         )
     }
 
-    fn capability_offer(&self, profile: LocalModelKindProfile) -> CapabilityOffer {
-        let contract = llm_contract(profile.kind()).expect("local profiles name catalogued kinds");
+    fn capability_offer(&self, kind: &str, streaming: bool) -> CapabilityOffer {
+        let contract = llm_contract(kind).expect("local profiles name catalogued kinds");
         let operation = HostCallRequirement {
             contract_id: HostCallContractId::from(LOCAL_MODEL_OPERATION),
             target_kind: Some(contract.kind_id.clone()),
             maximum_in_flight: self.limits.maximum_in_flight,
             maximum_input_bytes: self.limits.work.maximum_input_bytes() as u32,
-            maximum_output_bytes: if profile == LocalModelKindProfile::StreamGenerate {
+            maximum_output_bytes: if streaming {
                 crate::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
             } else {
                 self.limits.work.maximum_output_bytes() as u32
@@ -252,10 +270,16 @@ impl LocalModelOffer {
             Back {
                 capability_id: CapabilityId::from(alloc::format!(
                     "{LOCAL_MODEL_CAPABILITY_PREFIX}/{}",
-                    profile.kind()
+                    kind
                 )),
                 execution_profile_id: ExecutionProfileId::from(LOCAL_MODEL_EXECUTION_PROFILE),
-                implementation_id: ImplementationId::from(LOCAL_MODEL_IMPLEMENTATION),
+                implementation_id: ImplementationId::from(
+                    if kind == crate::LLM_GENERATE_REPLY_EVENTS_KIND {
+                        LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION
+                    } else {
+                        LOCAL_MODEL_IMPLEMENTATION
+                    },
+                ),
                 artifact_id: ArtifactId::from(alloc::format!(
                     "{LOCAL_MODEL_ARTIFACT}/{}",
                     self.identity.model_content_identity
