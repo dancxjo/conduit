@@ -8,6 +8,7 @@ pub(crate) mod image_immediate;
 pub(crate) mod image_worker;
 mod installation;
 mod resident_custody;
+pub(crate) use resident_custody::ResidentSourceReturn;
 pub(crate) mod return_slot;
 mod selection;
 use definition::validate_definition;

@@ -26,10 +26,18 @@ impl NativeSourceReturnSlot {
     /// second operation cannot enter while the first holds this slot, even
     /// when its provider has not yet returned.
     pub(crate) fn require_available(&self) -> Result<(), String> {
-        if Arc::strong_count(&self.returned) != 1 || self.returned.lock().unwrap().is_some() {
+        if self.in_use() || self.has_returned() {
             return Err("native Source return slot already has custody".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn in_use(&self) -> bool {
+        Arc::strong_count(&self.returned) != 1
+    }
+
+    pub(crate) fn has_returned(&self) -> bool {
+        self.returned.lock().unwrap().is_some()
     }
 
     pub(crate) fn take_returned(&mut self) -> Option<InitializedNativeSource> {

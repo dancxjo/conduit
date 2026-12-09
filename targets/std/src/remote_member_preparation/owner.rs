@@ -109,7 +109,7 @@ impl StdHost {
         wake: &Wake,
         plan: &BodyPlan,
         members: &[(&HostAdvertisement, &MemberFragmentPreparationReceipt)],
-        resident: Option<&PreparedResidentKernel<'_>>,
+        resident: Option<&PreparedResidentKernel>,
     ) -> Result<(BodyPlayIdentity, Wake), String> {
         plan.validate_for_borrowed(wake)
             .map_err(|error| format!("member owner Body Plan: {error:?}"))?;

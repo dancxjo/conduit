@@ -49,119 +49,105 @@ fn ambient_and_member_advance_under_one_body_play_and_retire_on_stop() {
     };
     let mut timer = ThreadTimer;
     let baseline = format!("{:?}", host.kernel_resources);
-    let failure = host.with_prepared_resident_kernel(
-        &request,
-        &play,
-        &mut timer,
-        None,
-        true,
-        |host, resident, _timer| {
-            let prepared = format!("{:?}", host.kernel_resources);
-            assert_ne!(prepared, baseline);
-            assert!(resident.abort(&mut remote).is_err());
-            assert_eq!(format!("{:?}", host.kernel_resources), prepared);
-            Err::<(), _>("fixture member preparation refusal".into())
-        },
-    );
-    assert_eq!(failure, Err("fixture member preparation refusal".into()));
+    let mut refused = host
+        .prepare_resident_kernel(&request, &play, &mut timer, None, true)
+        .unwrap();
+    let prepared = format!("{:?}", host.kernel_resources);
+    assert_ne!(prepared, baseline);
+    assert!(host.native_source.is_none());
+    assert!(refused.abort(&mut remote).is_err());
+    assert_eq!(format!("{:?}", host.kernel_resources), prepared);
+    assert!(host
+        .prepare_resident_kernel(&request, &play, &mut timer, None, true)
+        .is_err());
+    refused.abort(&mut host).unwrap();
+    drop(refused);
     assert_eq!(format!("{:?}", host.kernel_resources), baseline);
-    host.with_prepared_resident_kernel(
-        &request,
-        &play,
-        &mut timer,
-        None,
-        true,
-        |host, resident, timer| {
-            assert!(resident
-                .advance(host, timer, &control, &mut None, &mut Some(&mut observer))
-                .is_err());
-            let mut prepared_member = remote
-                .prepare_member_fragments(&wake, &plan, &play, None, timer)
+    let mut resident = host
+        .prepare_resident_kernel(&request, &play, &mut timer, None, true)
+        .unwrap();
+    let host = &mut host;
+    let timer = &mut timer;
+    assert!(resident
+        .advance(host, timer, &control, &mut None, &mut Some(&mut observer))
+        .is_err());
+    let mut prepared_member = remote
+        .prepare_member_fragments(&wake, &plan, &play, None, timer)
+        .unwrap();
+    assert_eq!(prepared_member.receipt().global_play, play);
+    let coverage = [(remote.advertisement(), prepared_member.receipt())];
+    assert!(host
+        .acknowledge_member_fragment_preparations(&wake, &plan, &coverage)
+        .is_err());
+    assert_eq!(host.prospective_body_play(&wake, &plan).unwrap(), play);
+    let (acknowledged, started) = host
+        .acknowledge_fragment_and_resident_preparations(&wake, &plan, &coverage, Some(&resident))
+        .unwrap();
+    assert_eq!(acknowledged, play);
+    let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+    let mut history =
+        BodyBiographyEvidence::born(body, membership, "ambient-mixed-fixture".into()).unwrap();
+    let next = history.records.last().unwrap().sequence + 1;
+    history.append_wake(awake, started, next).unwrap();
+    let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
+    resident.commit(&startup).unwrap();
+    assert!(resident.abort(host).is_err());
+    let mut member = remote
+        .commit_member_fragment_preparation(&mut prepared_member, &plan, &startup)
+        .unwrap();
+    assert_eq!(member.len(), 1);
+    let member_play = member[0].identity().clone();
+    let mut member_progressed = false;
+    let mut member_cancelled = false;
+    start.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        // The original Host is usable each round while the kernel owns
+        // the resident reservation and borrows the scoped provider.
+        assert!(!host.kernel_resources.is_idle());
+        if !member_cancelled {
+            let status = member
+                .advance_member_kernel(&mut remote, &member_play, timer, &control)
                 .unwrap();
-            assert_eq!(prepared_member.receipt().global_play, play);
-            let coverage = [(remote.advertisement(), prepared_member.receipt())];
-            assert!(host
-                .acknowledge_member_fragment_preparations(&wake, &plan, &coverage)
-                .is_err());
-            assert_eq!(host.prospective_body_play(&wake, &plan).unwrap(), play);
-            let (acknowledged, started) = host
-                .acknowledge_fragment_and_resident_preparations(
-                    &wake,
-                    &plan,
-                    &coverage,
-                    Some(resident),
-                )
-                .unwrap();
-            assert_eq!(acknowledged, play);
-            let membership = BodyMembership::new(body.body_id.clone()).unwrap();
-            let mut history =
-                BodyBiographyEvidence::born(body, membership, "ambient-mixed-fixture".into())
-                    .unwrap();
-            let next = history.records.last().unwrap().sequence + 1;
-            history.append_wake(awake, started, next).unwrap();
-            let startup = CommittedBodyStartup::from_retained(&history, &plan, &play).unwrap();
-            resident.commit(&startup).unwrap();
-            assert!(resident.abort(host).is_err());
-            let mut member = remote
-                .commit_member_fragment_preparation(&mut prepared_member, &plan, &startup)
-                .unwrap();
-            assert_eq!(member.len(), 1);
-            let member_play = member[0].identity().clone();
-            let mut member_progressed = false;
-            let mut member_cancelled = false;
-            start.send(()).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(12);
-            loop {
-                // The original Host is usable each round while the kernel owns
-                // the resident reservation and borrows the scoped provider.
-                assert!(!host.kernel_resources.is_idle());
-                if !member_cancelled {
-                    let status = member
-                        .advance_member_kernel(&mut remote, &member_play, timer, &control)
-                        .unwrap();
-                    member_progressed |= matches!(
-                        status,
-                        MemberKernelTurn::HostWork
-                            | MemberKernelTurn::Scheduler(SchedulerStatus::Progress { .. })
-                    );
-                    member_cancelled = matches!(
-                        status,
-                        MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled)
-                    );
-                }
-                if resident
-                    .advance(host, timer, &control, &mut None, &mut Some(&mut observer))
-                    .unwrap()
-                {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "resident Source did not retire");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            assert!(member_progressed);
-            if !member_cancelled {
-                assert!(matches!(
-                    member
-                        .advance_member_kernel(&mut remote, &member_play, timer, &control)
-                        .unwrap(),
-                    MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled),
-                ));
-            }
-            remote
-                .release_committed_member_fragments(&mut member)
-                .unwrap();
-            assert!(remote.kernel_resources.is_idle());
-            let result = resident.finish(host, timer).unwrap();
-            assert!(matches!(
-                result.terminal,
-                TerminalDisposition::Cancelled { .. }
-            ));
-            assert!(result.failure.is_none());
-            assert!(result.cleanup_failure.is_none());
-            Ok(())
-        },
-    )
-    .unwrap();
+            member_progressed |= matches!(
+                status,
+                MemberKernelTurn::HostWork
+                    | MemberKernelTurn::Scheduler(SchedulerStatus::Progress { .. })
+            );
+            member_cancelled = matches!(
+                status,
+                MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled)
+            );
+        }
+        if resident
+            .advance(host, timer, &control, &mut None, &mut Some(&mut observer))
+            .unwrap()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "resident Source did not retire");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(member_progressed);
+    if !member_cancelled {
+        assert!(matches!(
+            member
+                .advance_member_kernel(&mut remote, &member_play, timer, &control)
+                .unwrap(),
+            MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled),
+        ));
+    }
+    remote
+        .release_committed_member_fragments(&mut member)
+        .unwrap();
+    assert!(remote.kernel_resources.is_idle());
+    let result = resident.finish(host, timer).unwrap();
+    assert!(matches!(
+        result.terminal,
+        TerminalDisposition::Cancelled { .. }
+    ));
+    assert!(result.failure.is_none());
+    assert!(result.cleanup_failure.is_none());
     assert!(observer.repeated);
     let current = observer.current.take().unwrap();
     assert_eq!(current.scope().body_play(), &play);

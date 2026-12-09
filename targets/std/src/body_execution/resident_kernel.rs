@@ -11,8 +11,9 @@ use crate::{
 use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 
 #[must_use = "retire or abort the original resident kernel before dropping its ticket"]
-pub struct PreparedResidentKernel<'provider> {
-    kernel: Option<BodyKernel<'provider>>,
+pub struct PreparedResidentKernel {
+    kernel: Option<BodyKernel<'static>>,
+    source_custody: Option<ImageMemoryLease>,
     execution: Option<BodyExecutionState<'static>>,
     scope: PreparedStartupScope,
     memory: ImageMemoryLease,
@@ -28,74 +29,50 @@ pub struct ResidentKernelTerminal {
 }
 
 impl StdHost {
-    /// Retain the original initialized providers for a coordinator scope.
-    /// Uncommitted preparation is automatically aborted when the scope exits.
-    /// A committed kernel requires Stop or completion and terminal release.
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_prepared_resident_kernel<R, T: TimerAdapter>(
+    /// Prepare the local resident partitions of this Body Play from the exact
+    /// installed Host. The ticket can be held across coordinator requests.
+    /// Abort before Started, or drive to terminal and finish after Started.
+    pub fn prepare_resident_kernel(
         &mut self,
         request: &BodyRunRequest<'_>,
         play: &BodyPlayIdentity,
-        timer: &mut T,
+        timer: &mut impl TimerAdapter,
         interaction: Option<&BodyLiveForeQueue>,
         has_face_observer: bool,
-        coordinate: impl FnOnce(
-            &mut Self,
-            &mut PreparedResidentKernel<'static>,
-            &mut T,
-        ) -> Result<R, String>,
-    ) -> Result<R, String> {
-        self.with_retained_resident_source_custody(
-            |host, sources, [ambient_return, compiler_return]| {
-                let [ambient, compiler] = sources;
-                let owners = [
-                    Some(NativeBodyOwner::Retained {
-                        source: ambient,
-                        returned: ambient_return,
-                    }),
-                    Some(NativeBodyOwner::Retained {
-                        source: compiler,
-                        returned: compiler_return,
-                    }),
-                ];
-                let mut resident = PreparedResidentKernel::prepare(
+    ) -> Result<PreparedResidentKernel, String> {
+        let (mut prepared, source_custody) = self.stage_resident_source_custody(
+            |host, [ambient, compiler], [ambient_return, compiler_return]| {
+                PreparedResidentKernel::prepare(
                     host,
                     request,
                     play,
-                    owners,
+                    [
+                        Some(NativeBodyOwner::Retained {
+                            source: ambient,
+                            returned: ambient_return,
+                        }),
+                        Some(NativeBodyOwner::Retained {
+                            source: compiler,
+                            returned: compiler_return,
+                        }),
+                    ],
                     timer,
                     interaction,
                     has_face_observer,
-                )?;
-                let outcome = coordinate(host, &mut resident, timer);
-                let abort = if resident.committed {
-                    Ok(())
-                } else {
-                    resident.abort(host)
-                };
-                if !resident.reservations.is_empty() {
-                    host.kernel_resources
-                        .quarantine_retirement(std::mem::take(&mut resident.reservations));
-                    return Err(match outcome {
-                        Ok(_) => {
-                            "resident coordinator returned with unreleased kernel custody".into()
-                        }
-                        Err(error) => format!("{error}. Resident kernel custody was not released"),
-                    });
-                }
-                abort?;
-                outcome
+                )
             },
-        )
+        )?;
+        prepared.source_custody = Some(source_custody);
+        Ok(prepared)
     }
 }
 
-impl<'provider> PreparedResidentKernel<'provider> {
-    pub(crate) fn prepare(
+impl PreparedResidentKernel {
+    fn prepare(
         host: &mut StdHost,
         request: &BodyRunRequest<'_>,
         play: &BodyPlayIdentity,
-        owners: [Option<NativeBodyOwner<'provider, '_>>; 2],
+        owners: [Option<NativeBodyOwner<'static, '_>>; 2],
         timer: &mut impl TimerAdapter,
         interaction: Option<&BodyLiveForeQueue>,
         has_face_observer: bool,
@@ -178,6 +155,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
         let execution = kernel.execution_state(None, None);
         Ok(Self {
             kernel: Some(kernel),
+            source_custody: None,
             execution: Some(execution),
             scope,
             memory,
@@ -326,6 +304,10 @@ impl<'provider> PreparedResidentKernel<'provider> {
         while let Some(reservation) = self.reservations.last() {
             host.kernel_resources.release_borrowed(reservation)?;
             self.reservations.pop();
+        }
+        if let Some(custody) = self.source_custody.as_ref() {
+            host.release_resident_source_custody(custody)?;
+            self.source_custody = None;
         }
         Ok(())
     }

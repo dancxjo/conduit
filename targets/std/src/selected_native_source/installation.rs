@@ -8,7 +8,10 @@ impl crate::StdHost {
         worker_bytes: Option<u32>,
     ) -> Result<(BaseRegistry, HostAdvertisement, KernelResourceLedger), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
-        if !self.kernel_resources.is_idle() || self.native_source.is_some() {
+        if !self.kernel_resources.is_idle()
+            || self.native_source.is_some()
+            || self.resident_source_custody.is_some()
+        {
             return Err("native Source installation requires an idle empty slot".into());
         }
         validate_definition(definition, &self.advertisement, worker_bytes)?;

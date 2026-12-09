@@ -6,7 +6,12 @@ use crate::StdHost;
 struct ResidentSourceCustody<'a> {
     host: &'a mut StdHost,
     sources: [Option<InitializedNativeSource>; 2],
-    retained: Option<([NativeSourceReturnSlot; 2], ImageMemoryLease)>,
+    retained: Option<ResidentSourceReturn>,
+}
+
+pub(crate) struct ResidentSourceReturn {
+    slots: [NativeSourceReturnSlot; 2],
+    lease: ImageMemoryLease,
 }
 
 impl StdHost {
@@ -31,28 +36,77 @@ impl StdHost {
         run(custody.host, [ambient.as_mut(), compiler.as_mut()])
     }
 
-    pub(crate) fn with_retained_resident_source_custody<R>(
+    pub(crate) fn stage_resident_source_custody<R>(
         &mut self,
         run: impl FnOnce(
             &mut StdHost,
             &mut [Option<InitializedNativeSource>; 2],
             &[NativeSourceReturnSlot; 2],
         ) -> Result<R, String>,
-    ) -> Result<R, String> {
+    ) -> Result<(R, ImageMemoryLease), String> {
+        if self.resident_source_custody.is_some() {
+            return Err("Host already retains a resident preparation".into());
+        }
         let lease = self.kernel_resources.fund_tick_preparation(
             2 * NativeSourceReturnSlot::BACKING_BYTES + ImageMemoryLease::owned_backing_bytes(),
         )?;
-        let retained = std::array::from_fn(|_| NativeSourceReturnSlot::new());
-        let mut custody = ResidentSourceCustody {
-            sources: [
-                self.native_source.take(),
-                self.native_source_compiler.take(),
-            ],
-            host: self,
-            retained: Some((retained, lease)),
+        let lease_witness = lease.clone();
+        let retained = ResidentSourceReturn {
+            slots: std::array::from_fn(|_| NativeSourceReturnSlot::new()),
+            lease,
         };
-        let (slots, _) = custody.retained.as_ref().expect("resident Source custody");
-        run(custody.host, &mut custody.sources, slots)
+        let result = {
+            let mut custody = ResidentSourceCustody {
+                sources: [
+                    self.native_source.take(),
+                    self.native_source_compiler.take(),
+                ],
+                host: self,
+                retained: Some(retained),
+            };
+            let retained = custody.retained.as_ref().expect("resident Source custody");
+            run(custody.host, &mut custody.sources, &retained.slots)
+        };
+        match result {
+            Ok(prepared) => Ok((prepared, lease_witness)),
+            Err(error) => {
+                self.release_resident_source_custody(&lease_witness)?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn release_resident_source_custody(
+        &mut self,
+        witness: &ImageMemoryLease,
+    ) -> Result<(), String> {
+        let retained = self
+            .resident_source_custody
+            .as_ref()
+            .filter(|retained| retained.lease.same_charge(witness))
+            .ok_or("resident Source return differs from the original Host custody")?;
+        let occupied = [
+            self.native_source.is_some(),
+            self.native_source_compiler.is_some(),
+        ];
+        for (occupied, slot) in occupied.into_iter().zip(&retained.slots) {
+            if slot.in_use() || (occupied && slot.has_returned()) {
+                return Err("resident Source return has outstanding or conflicting custody".into());
+            }
+        }
+        let mut retained = self
+            .resident_source_custody
+            .take()
+            .expect("checked resident custody");
+        for (destination, slot) in [&mut self.native_source, &mut self.native_source_compiler]
+            .into_iter()
+            .zip(&mut retained.slots)
+        {
+            if let Some(provider) = slot.take_returned() {
+                *destination = Some(provider);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -62,20 +116,12 @@ impl Drop for ResidentSourceCustody<'_> {
             self.host.native_source.is_none() && self.host.native_source_compiler.is_none(),
             "resident Source slots changed while original custody was retained"
         );
-        if let Some((slots, _)) = self.retained.as_mut() {
-            for (source, slot) in self.sources.iter_mut().zip(slots) {
-                if let Some(provider) = slot.take_returned() {
-                    assert!(
-                        source.is_none(),
-                        "resident Source custody changed before return"
-                    );
-                    *source = Some(provider);
-                }
-                assert!(
-                    slot.require_available().is_ok(),
-                    "resident Source escaped its scope"
-                );
-            }
+        if self.retained.is_some() {
+            assert!(
+                self.host.resident_source_custody.is_none(),
+                "resident return slots changed during staging"
+            );
+            self.host.resident_source_custody = self.retained.take();
         }
         self.host.native_source = self.sources[0].take();
         self.host.native_source_compiler = self.sources[1].take();
