@@ -57,6 +57,11 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
             super::super::startup_member::Command::PrepareFragments { .. } => {
                 Duration::from_secs(25)
             }
+            // Arming revalidates the selected member before binding its
+            // listener. Leave time for that check on installed hardware.
+            super::super::startup_member::Command::ArmFragmentCord { .. } => {
+                Duration::from_secs(10)
+            }
             // The selected TCP connection has its own checked 30 s ceiling.
             // Allow the local reply time after that bounded operation.
             super::super::startup_member::Command::PrepareFragmentCord { .. } => {
