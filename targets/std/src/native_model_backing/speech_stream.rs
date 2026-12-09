@@ -41,6 +41,11 @@ pub struct PreparedRyanStream {
     block: [u8; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
 }
 
+struct PendingSynthesis {
+    deadline: Instant,
+    identity: [u8; 32],
+}
+
 enum SpeechFrontend {
     Reference(RyanSpeechFrontend),
     Funded(super::supervisor::phonemizer::PreparedPhonemizer),
@@ -293,6 +298,18 @@ impl PreparedRyanStream {
         segment: &conduit_tongues::SpeakableSegment,
         cancelled: impl Fn() -> bool,
     ) -> Result<(), RyanStreamFailure> {
+        let work = self.launch_segment(segment, &cancelled)?;
+        while !self.poll_segment(&work, &cancelled)? {
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        Ok(())
+    }
+
+    fn launch_segment(
+        &mut self,
+        segment: &conduit_tongues::SpeakableSegment,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<PendingSynthesis, RyanStreamFailure> {
         let identity: [u8; 32] = Sha256::digest(segment.stream_identity.as_bytes()).into();
         if segment.sequence != self.segments
             || self.identity.is_some_and(|expected| expected != identity)
@@ -302,11 +319,13 @@ impl PreparedRyanStream {
         if self.segments >= self.maximum_segments {
             return Err(RyanStreamFailure::SegmentLimit);
         }
-        let start = Instant::now();
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(RyanStreamFailure::InvalidLimits)?;
         let mut tokens = [0; TOKEN_LIMIT];
         let length = match &mut self.frontend {
             SpeechFrontend::Funded(worker) => {
-                match worker.encode(&segment.text, &mut tokens, start + self.timeout, &cancelled) {
+                match worker.encode(&segment.text, &mut tokens, deadline, cancelled) {
                     Err(NativeBackingRefusal::Cancelled) => {
                         return Err(RyanStreamFailure::Cancelled)
                     }
@@ -322,30 +341,35 @@ impl PreparedRyanStream {
             return Err(RyanStreamFailure::Cancelled);
         }
         self.worker.begin(&tokens[..length])?;
-        loop {
-            if cancelled() {
-                return Err(RyanStreamFailure::Cancelled);
+        Ok(PendingSynthesis { deadline, identity })
+    }
+
+    fn poll_segment(
+        &mut self,
+        work: &PendingSynthesis,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<bool, RyanStreamFailure> {
+        if cancelled() {
+            return Err(RyanStreamFailure::Cancelled);
+        }
+        if Instant::now() >= work.deadline {
+            return Err(RyanStreamFailure::TimedOut);
+        }
+        match self
+            .worker
+            .poll_with_frame_limit(self.maximum_frames - self.frames)
+        {
+            Ok(false) => return Ok(false),
+            Ok(true) => {}
+            Err(NativeBackingRefusal::SpeechFrameLimit) => {
+                return Err(RyanStreamFailure::FrameLimit);
             }
-            if start.elapsed() >= self.timeout {
-                return Err(RyanStreamFailure::TimedOut);
-            }
-            match self
-                .worker
-                .poll_with_frame_limit(self.maximum_frames - self.frames)
-            {
-                Ok(true) => break,
-                Ok(false) => {}
-                Err(NativeBackingRefusal::SpeechFrameLimit) => {
-                    return Err(RyanStreamFailure::FrameLimit);
-                }
-                Err(error) => return Err(error.into()),
-            }
-            std::thread::sleep(Duration::from_micros(100));
+            Err(error) => return Err(error.into()),
         }
         self.frames += self.worker.pending_frames() as u64;
         self.segments += 1;
-        self.identity = Some(identity);
-        Ok(())
+        self.identity = Some(work.identity);
+        Ok(true)
     }
 }
 
