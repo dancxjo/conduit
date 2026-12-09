@@ -193,7 +193,7 @@ pub(super) fn verify(
                 &member.host_id,
                 &owner.host_id,
                 audio_bound,
-                conduit_audio::AUDIO_PCM_INFO_ID,
+                conduit_audio::PCM_REPLY_EVENT_VALUE_KIND,
             )
         } else {
             assert_eq!(selected_line.line_id, line_ids[1]);
