@@ -144,6 +144,58 @@ impl InstalledRemoteFragment {
 mod tests {
     use super::*;
     use crate::installed_std::{InstalledBack, MAX_NODES};
+    use conduit_kernel::ValueStorage;
+
+    #[test]
+    fn remote_egress_queue_does_not_borrow_its_producers_working_storage() {
+        let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        let (fragment, lowered) = exact
+            .plan
+            .fragments
+            .iter()
+            .find_map(|fragment| {
+                let lowered = lower_plan_fragment(fragment).unwrap();
+                lowered
+                    .remote_endpoints
+                    .iter()
+                    .any(|endpoint| endpoint.direction == RemoteCordDirection::Egress)
+                    .then_some((fragment, lowered))
+            })
+            .expect("source fragment has an admitted egress Cord");
+        let mut values = RemoteSchedulerStorage::prepare(
+            fragment,
+            &lowered,
+            RemoteSignRetention::default(),
+            None,
+        )
+        .unwrap()
+        .value_store()
+        .unwrap();
+
+        let ingress_free = lowered
+            .remote_endpoints
+            .iter()
+            .all(|endpoint| endpoint.direction == RemoteCordDirection::Egress);
+        assert!(ingress_free);
+        for cord in &lowered.cords {
+            let bytes = cord.spec.byte_capacity / u32::from(cord.spec.item_capacity);
+            for _ in 0..cord.spec.item_capacity {
+                values.store(&vec![0; bytes as usize]).unwrap();
+            }
+            let remainder = cord.spec.byte_capacity % u32::from(cord.spec.item_capacity);
+            assert_eq!(remainder, 0, "fixture uses equal-sized queue slots");
+        }
+        for placement in &fragment.placements {
+            let budget = preparation::back_budget(placement).unwrap();
+            let mut remaining = budget.value_bytes;
+            for _ in 0..budget.value_items {
+                let bytes = remaining.min(budget.maximum_value_bytes);
+                values.store(&vec![0; bytes as usize]).unwrap();
+                remaining -= bytes;
+            }
+            assert_eq!(remaining, 0);
+        }
+    }
 
     #[test]
     fn exact_scheduler_storage_includes_tables_during_installation() {
