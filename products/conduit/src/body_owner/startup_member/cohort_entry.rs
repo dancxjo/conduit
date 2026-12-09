@@ -271,12 +271,6 @@ impl Owner {
             &selection,
         )?;
         let owner = self.host.advertisement();
-        let includes_owner = partitions.iter().any(|plot| {
-            plot.plan
-                .fragments
-                .iter()
-                .any(|fragment| fragment.host_id == owner.host_id)
-        });
         match selection.body_time.clone() {
             Some(requirement) => self.session.propose_with_body_time(
                 partitions,
@@ -292,7 +286,7 @@ impl Owner {
         self.persist(root)?;
         let members: Vec<_> = selection.members.iter().collect();
         let cohort =
-            self.prepare_fragment_member_cohort(&members, maximum_millis, includes_owner)?;
+            self.prepare_fragment_member_cohort(&members, maximum_millis)?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),

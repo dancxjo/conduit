@@ -100,12 +100,27 @@ impl Owner {
         &mut self,
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
-        include_owner: bool,
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
             .realization()
             .ok_or("member Body proposal is absent")?;
+        let owner = self.host.advertisement();
+        let include_owner = proposal
+            .plan
+            .plots
+            .iter()
+            .map(|plot| &plot.plan)
+            .chain(
+                proposal
+                    .plan
+                    .mask_topologies
+                    .iter()
+                    .flat_map(|topology| &topology.chains)
+                    .map(|chain| &chain.plan),
+            )
+            .flat_map(|partition| &partition.fragments)
+            .any(|fragment| fragment.host_id == owner.host_id);
         if self.host.is_playing()
             || proposal.play.is_some()
             || members.len() + usize::from(include_owner) < 2
