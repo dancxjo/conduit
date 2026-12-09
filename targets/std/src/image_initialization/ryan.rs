@@ -108,6 +108,16 @@ mod tests {
     #[test]
     #[ignore = "requires reviewed Ryan assets and the native worker"]
     fn checked_image_initializes_exact_ryan_provider_on_original_ledger() {
+        exercise_selected_voice(false);
+    }
+
+    #[test]
+    #[ignore = "requires reviewed Ryan assets and native worker"]
+    fn checked_image_funds_two_ordered_ryan_replies() {
+        exercise_selected_voice(true);
+    }
+
+    fn exercise_selected_voice(ordered: bool) {
         #[derive(serde::Deserialize)]
         struct Assets {
             checkpoint: PathBuf,
@@ -130,8 +140,18 @@ mod tests {
         }
         identity.update(8u16.to_le_bytes());
         let digest = format!("{:x}", identity.finalize());
-        let kind = conduit_std_offers::ryan_streaming_kind();
-        let declaration = format!(
+        let (kind, implementation) = if ordered {
+            (
+                conduit_std_offers::ryan_reply_streaming_kind(),
+                conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION,
+            )
+        } else {
+            (
+                conduit_std_offers::ryan_streaming_kind(),
+                conduit_std_offers::RYAN_STREAM_IMPLEMENTATION,
+            )
+        };
+        let mut declaration = format!(
             r#"  base = {{kind: "speech/synthesizer", implementation: "std/ryan-native-provider@1", initialization: {{worker: {:?}, pronunciation_library: {:?}, config: {:?}, checkpoint: {:?}, runtime_library: {:?}, content_sha256: "{digest}", maximum_calls: 8}}}}
   capability = {{kind: "{}", pinned_implementation: "{}"}}
   need = {{id: "pool/ryan-native-voice", class: "conduit.resource/ryan-onnx-provider@1", slots: 1, bytes: 134217728}}
@@ -142,8 +162,14 @@ mod tests {
             assets.checkpoint,
             assets.runtime_library,
             kind.kind_id.as_str(),
-            conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            implementation
         );
+        if ordered {
+            declaration.push_str(
+                r#"  capability = {kind: "speech/commit-reply-events", pinned_implementation: "std/generated-reply-events-commit@1"}
+"#,
+            );
+        }
         let source = include_str!("../../profiles/raspberry-pi-3-tick-workset.host.conduit")
             .replace("aarch64", "x86_64")
             .replace(r#"machine: "raspberry-pi-3-model-b-plus-rev-1.3", board: "raspberry-pi-3-model-b-plus-rev-1.3""#, r#"machine: "computer""#)
@@ -191,16 +217,16 @@ mod tests {
             .implementation
             .implementation_id
             .as_str()
-            == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION));
+            == implementation));
         assert!(host.kernel_resources.is_idle());
         println!(
             "checked IMAGE {} initialized Ryan with an original ledger lease",
             image.manifest.image_id
         );
-        render_checked_body_voice(&mut host);
+        render_checked_body_voice(&mut host, ordered);
     }
 
-    fn render_checked_body_voice(host: &mut StdHost) {
+    fn render_checked_body_voice(host: &mut StdHost, ordered: bool) {
         use conduit_body::{
             Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
             ResidentPlot,
@@ -223,14 +249,27 @@ mod tests {
         let mut startup = StartupCatalog::new();
         let mut profiles = ProfileCatalog::new();
         conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
-        let source = r#"plot voice-test (
+        let source = if ordered {
+            r#"plot voice-test (
+                >> utterance: value/text...|
+                audio: audio/pcm-reply-event@1...| >>
+            ) {
+                commit: speech/commit-reply-events
+                voice: speech/synthesize-reply-events(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=88200, maximum-audio-millis=2000, maximum-segments=1, maximum-replies=2)
+                utterance >> commit.generated
+                commit.segments >> voice.text
+                voice.audio >> audio
+            }"#
+        } else {
+            r#"plot voice-test (
             >> utterance: speech/speakable-text@1...|
             audio: audio/pcm-frames@1...| >>
         ) {
             voice: speech/synthesize-stream(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=352800, maximum-audio-millis=8000, maximum-segments=1)
             utterance >> voice.text
             voice.audio >> audio
-        }"#;
+        }"#
+        };
         let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
         let expanded =
             expand_canonical_plot_for_authoring(&checked, "voice-test", &profiles).unwrap();
@@ -242,12 +281,20 @@ mod tests {
                 (
                     PortDirection::Input,
                     "utterance",
-                    conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32,
+                    if ordered {
+                        conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES as u32
+                    } else {
+                        conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32
+                    },
                 ),
                 (
                     PortDirection::Output,
                     "audio",
-                    conduit_std_offers::RYAN_PCM_BLOCK_BYTES,
+                    if ordered {
+                        conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES
+                    } else {
+                        conduit_std_offers::RYAN_PCM_BLOCK_BYTES
+                    },
                 ),
             ]
             .map(|(direction, port, byte_capacity)| {
@@ -304,13 +351,17 @@ mod tests {
         let memory = host.kernel_resources.image_memory_observer();
         let baseline = memory.load(Ordering::Acquire);
         let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
-        let text = conduit_tongues::encode_speakable_segment(&conduit_tongues::SpeakableSegment {
-            stream_identity: "stream/selected-image-voice".into(),
-            sequence: 0,
-            text: "Pete is speaking.".into(),
-            reason: conduit_tongues::SpeechCommitReason::FinalFlush,
-        })
-        .unwrap();
+        let text = if ordered {
+            b"Pete is here.".to_vec()
+        } else {
+            conduit_tongues::encode_speakable_segment(&conduit_tongues::SpeakableSegment {
+                stream_identity: "stream/selected-image-voice".into(),
+                sequence: 0,
+                text: "Pete is speaking.".into(),
+                reason: conduit_tongues::SpeechCommitReason::FinalFlush,
+            })
+            .unwrap()
+        };
         assert_eq!(
             admitted
                 .runtime_mut()
@@ -318,16 +369,27 @@ mod tests {
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence: 0 }
         );
-        admitted
-            .runtime_mut()
-            .close_external_fore("utterance", track)
-            .unwrap();
+        if !ordered {
+            admitted
+                .runtime_mut()
+                .close_external_fore("utterance", track)
+                .unwrap();
+        }
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut frames = 0;
         let mut nonzero = false;
+        let mut completed = 0;
+        let mut frames_at_boundary = 0;
         loop {
             let status = admitted.step().unwrap();
             if let Some(request) = admitted.next_host_request() {
+                if admitted
+                    .runtime_mut()
+                    .complete_portable_host_call(request)
+                    .unwrap()
+                {
+                    continue;
+                }
                 assert!(host
                     .complete_remote_voice_host_call(&mut admitted, request, || false)
                     .unwrap());
@@ -337,8 +399,42 @@ mod tests {
                 .take_external_fore("audio", track)
                 .unwrap()
             {
-                let (head, pcm) =
-                    conduit_audio::PcmFrameHeader::decode_frame(&audio.bytes).unwrap();
+                let encoded = if ordered {
+                    match conduit_audio::PcmReplyEvent::decode(&audio.bytes).unwrap() {
+                        conduit_audio::PcmReplyEvent::Frame { reply, encoded } => {
+                            assert_eq!(reply, completed);
+                            encoded
+                        }
+                        conduit_audio::PcmReplyEvent::Completed { reply } => {
+                            assert_eq!(reply, completed);
+                            assert!(frames > frames_at_boundary);
+                            frames_at_boundary = frames;
+                            completed += 1;
+                            if completed == 1 {
+                                assert_eq!(
+                                    admitted
+                                        .runtime_mut()
+                                        .admit_external_fore(
+                                            "utterance",
+                                            track,
+                                            1,
+                                            b"Conduit is speaking."
+                                        )
+                                        .unwrap(),
+                                    RemoteIngressOutcome::Accepted { sequence: 1 }
+                                );
+                                admitted
+                                    .runtime_mut()
+                                    .close_external_fore("utterance", track)
+                                    .unwrap();
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    &audio.bytes
+                };
+                let (head, pcm) = conduit_audio::PcmFrameHeader::decode_frame(encoded).unwrap();
                 assert_eq!(head.start_frame(), frames);
                 assert_eq!(head.sample_rate_hz(), 22_050);
                 assert!(!head.discontinuity());
@@ -351,6 +447,7 @@ mod tests {
             assert!(Instant::now() < deadline);
         }
         assert!(frames > 0 && nonzero);
+        assert_eq!(completed, if ordered { 2 } else { 0 });
         host.release_remote_fragment(admitted).unwrap();
         assert_eq!(memory.load(Ordering::Acquire), baseline);
         assert!(host.kernel_resources.is_idle());
