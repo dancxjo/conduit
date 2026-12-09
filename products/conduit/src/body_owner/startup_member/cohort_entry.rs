@@ -127,6 +127,11 @@ impl CohortSelection {
             .iter()
             .map(|plot| &plot.checked_plot_id)
             .collect::<BTreeSet<_>>();
+        if self.owner_audio_grants.iter().any(|grant| {
+            grant.contract_id.as_str() == conduit_std_offers::AMBIENT_HOME_SOURCE_AUTHORITY
+        }) {
+            return Err("select the Owner Ambient Home source explicitly".into());
+        }
         let audio_kinds = self
             .owner_audio_grants
             .iter()
