@@ -129,13 +129,14 @@ fn b_plus_linux_target() -> TargetDescriptor {
     target
 }
 
-fn aarch64_linux_target(label: &str, machine: &str) -> TargetDescriptor {
+fn aarch64_linux_target(label: &str, machine: &str, heap_arena_bytes: u64) -> TargetDescriptor {
     let mut target = b_plus_linux_target();
     target.label = label.into();
     target.machine = machine.into();
     target.board = Some(machine.into());
     target.architecture = "aarch64".into();
     target.os = Some("linux".into());
+    target.maxima.heap_arena_bytes = heap_arena_bytes;
     target.toolchain_identity =
         "rustc:1.98.1+aarch64-unknown-linux-gnu+gcc-aarch64-linux-gnu".into();
     target
@@ -152,10 +153,12 @@ impl HostMakePackage for RaspberryPiMakePackage {
                 aarch64_linux_target(
                     "Raspberry Pi 3 Model B+ rev 1.3 · Linux 64-bit",
                     "raspberry-pi-3-model-b-plus-rev-1.3",
+                    64 * 1024 * 1024,
                 ),
                 aarch64_linux_target(
                     "Raspberry Pi 5 Model B rev 1.1 (8 GB) · Linux 64-bit",
                     "raspberry-pi-5-model-b-rev-1.1-8gb",
+                    256 * 1024 * 1024,
                 ),
                 raspberry_pi_os_target(
                     "Raspberry Pi 4 Model B rev 1.5 (4 GB) · Raspberry Pi OS Bookworm 64-bit",
@@ -236,23 +239,24 @@ mod tests {
 
     #[test]
     fn aarch64_profiles_preserve_exact_board_and_finite_bounds() {
-        for (machine, source, key) in [
+        let MakeContribution::Anchor(anchor) = RaspberryPiMakePackage.contribution() else {
+            panic!("anchor");
+        };
+        for (source, key) in [
             (
-                "raspberry-pi-3-model-b-plus-rev-1.3",
                 include_str!(
                     "../../../std/profiles/raspberry-pi-3-model-b-plus-rev-1.3-aarch64-linux.host.conduit"
                 ),
                 PI3_AARCH64_TARGET,
             ),
             (
-                "raspberry-pi-5-model-b-rev-1.1-8gb",
                 include_str!(
                     "../../../std/profiles/raspberry-pi-5-model-b-rev-1.1-8gb-aarch64-linux.host.conduit"
                 ),
                 PI5_AARCH64_TARGET,
             ),
         ] {
-            let target = aarch64_linux_target("Linux", machine);
+            let target = anchor.targets.iter().find(|target| target.key() == key).unwrap();
             let profile = conduit_host_make::parse_host_configuration_conduit(source).unwrap();
             assert_eq!(target.key(), key);
             assert_eq!(profile.target.architecture, target.architecture);
