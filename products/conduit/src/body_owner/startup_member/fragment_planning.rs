@@ -24,6 +24,37 @@ impl Owner {
         body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
     ) -> Result<(), String> {
+        let partitions = self.prepare_fragment_member_partitions(
+            &self.session.evidence().body.workset,
+            members,
+            plots,
+            now_millis,
+        )?;
+        let owner = self.host.advertisement();
+        match body_time {
+            Some(requirement) => self.session.propose_with_body_time(
+                partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self
+                .session
+                .propose(partitions, &owner.host_id, &owner.boot_id),
+        }
+        .map_err(debug)?;
+        Ok(())
+    }
+
+    /// Check exact Sources and current placements without creating a Wake or
+    /// mutating the current Body. Admission can use this before publication.
+    pub(super) fn prepare_fragment_member_partitions(
+        &self,
+        workset: &BodyWorkset,
+        members: &[&StartupMemberSelection],
+        plots: &[FragmentPlotSelection<'_>],
+        now_millis: u64,
+    ) -> Result<Vec<BodyPlotPlan>, String> {
         self.require_workset_recovered()?;
         if self.host.is_playing() || self.session.realization().is_some() || members.len() < 2 {
             return Err(
@@ -48,7 +79,7 @@ impl Owner {
 
         let supplied = BodyWorkset::from_plots(plots.iter().map(|plot| resident(plot.checked)))
             .map_err(debug)?;
-        if supplied != self.session.evidence().body.workset {
+        if &supplied != workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
         let mut planned_hosts = BTreeSet::new();
@@ -110,20 +141,7 @@ impl Owner {
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected member set".into());
         }
-        let owner = self.host.advertisement();
-        match body_time {
-            Some(requirement) => self.session.propose_with_body_time(
-                partitions,
-                requirement,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-            None => self
-                .session
-                .propose(partitions, &owner.host_id, &owner.boot_id),
-        }
-        .map_err(debug)?;
-        Ok(())
+        Ok(partitions)
     }
 }
 
