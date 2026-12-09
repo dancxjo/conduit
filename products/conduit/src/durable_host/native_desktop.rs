@@ -24,6 +24,8 @@ mod input;
 mod preparation;
 #[path = "native_desktop/pump.rs"]
 mod pump;
+#[path = "native_desktop/transport.rs"]
+mod transport;
 
 struct Model {
     snapshot: Snapshot,
@@ -36,6 +38,7 @@ pub(super) struct NativeDesktop {
     // foreground Host exits. They never inherit a replacement Host's counter.
     carrier: Option<FundedNativeContext<NativeRoute>>,
     model: Option<FundedNativeContext<Model>>,
+    transport: FundedNativeContext<transport::Worker>,
     state: PathBuf,
     history: input::PointerHistory,
     input_sequence: u64,
@@ -54,7 +57,7 @@ pub(super) struct NativeDesktop {
     reported_failure: Option<[u8; 32]>,
 }
 impl NativeDesktop {
-    pub(super) fn new(state: &Path) -> Result<Self, String> {
+    pub(super) fn new(state: &Path, runtime: &mut DurableHostRuntime) -> Result<Self, String> {
         let installation = durable_host::read_installation(&state.join("installation.json"))?;
         if installation.body_state.is_some() || installation.joined_body_state.is_none() {
             return Err("native desktop requires one already-admitted joined Body and no locally owned Body".into());
@@ -66,7 +69,18 @@ impl NativeDesktop {
                 conduit_face::TemperatureDisplayUnit::Celsius => conduit_core::Unit::Celsius,
                 conduit_face::TemperatureDisplayUnit::Fahrenheit => conduit_core::Unit::Fahrenheit,
             });
+        let worker_bytes = transport::Worker::backing_bytes();
+        // SAFETY: the worker owns one fixed stack and two single-slot
+        // channels. Route and model payloads keep their original IMAGE guards.
+        let transport = unsafe {
+            runtime.presentation_host_mut()?.prepare_native_context(
+                worker_bytes,
+                worker_bytes,
+                transport::Worker::new,
+            )?
+        };
         Ok(Self {
+            transport,
             carrier: None,
             model: None,
             state: state.into(),
@@ -99,6 +113,10 @@ impl NativeDesktop {
             NativeInputRefusal,
         >,
     ) -> Result<(), String> {
+        if let Err(error) = self.advance_transport(runtime, output) {
+            self.retire_for_reconnect(runtime, output)?;
+            eprintln!("native desktop exchange refused:{error:.160}");
+        }
         self.release_expired_show(runtime, output)?;
         if !self.admitted && Instant::now() >= self.next_refresh {
             if let Err(error) = self.connect(runtime, output) {

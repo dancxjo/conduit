@@ -44,7 +44,7 @@ pub(super) fn run_if_selected(
                     trace.run(Phase::OwnedBody, || runtime.attach_owned_body(state_dir))?;
                 }
                 let mut desktop = if input_selected {
-                    Some(native_desktop::NativeDesktop::new(state_dir)?)
+                    Some(native_desktop::NativeDesktop::new(state_dir, &mut runtime)?)
                 } else {
                     None
                 };

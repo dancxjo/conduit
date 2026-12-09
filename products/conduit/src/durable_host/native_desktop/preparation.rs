@@ -30,15 +30,53 @@ impl NativeDesktop {
         self.capture_reading(runtime, output)?;
         self.available = false;
         self.pending_input_feedback = None;
-        self.carrier
-            .as_mut()
-            .ok_or("native carrier absent")?
-            .with_mut(NativeRoute::refresh)?;
-        // Release the prior Scene and model before funding their replacements.
-        // Keep scanout stable while the new Show is prepared and acknowledged.
-        self.retire_presentation(runtime, output)?;
-        self.present(runtime, output)
+        let carrier = self.carrier.take().ok_or("native carrier absent")?;
+        self.submit_transport(transport::Work::Refresh(carrier))
     }
+
+    fn submit_transport(&mut self, work: transport::Work) -> Result<(), String> {
+        let Some(refused) = self.transport.with_mut(|worker| worker.submit(work)) else {
+            return Ok(());
+        };
+        match refused {
+            transport::Work::Refresh(carrier) => self.carrier = Some(carrier),
+            transport::Work::Acknowledge(carrier, model) => {
+                self.carrier = Some(carrier);
+                self.model = Some(model);
+            }
+        }
+        Err("native presentation transport cannot accept an exchange".into())
+    }
+
+    pub(super) fn advance_transport(
+        &mut self,
+        runtime: &mut DurableHostRuntime,
+        output: &mut Scanout<'_>,
+    ) -> Result<(), String> {
+        match self.transport.with_mut(transport::Worker::poll)? {
+            None => Ok(()),
+            Some(transport::Completion::Refreshed(result, carrier)) => {
+                self.carrier = Some(carrier);
+                result?;
+                // Keep scanout stable while replacing the prior Scene and model.
+                self.retire_presentation(runtime, output)?;
+                self.present(runtime, output)
+            }
+            Some(transport::Completion::Acknowledged(result, carrier, model)) => {
+                self.carrier = Some(carrier);
+                self.model = Some(model);
+                self.available = result?;
+                if !self.available {
+                    return Err("native owner refused stale Face; no input or replay".into());
+                }
+                self.next_refresh = Instant::now() + Duration::from_secs(15);
+                self.reported_failure = None;
+                eprintln!("native desktop current Show acknowledged");
+                Ok(())
+            }
+        }
+    }
+
     fn present(
         &mut self,
         runtime: &mut DurableHostRuntime,
@@ -146,25 +184,11 @@ impl NativeDesktop {
                 Ok(())
             })
         })?;
-        let shown = model
-            .get()
-            .shown
-            .as_ref()
-            .ok_or("native Mask did not acknowledge scanout")?;
-        self.available = self
-            .carrier
-            .as_mut()
-            .ok_or("native carrier absent")?
-            .with_mut(|carrier| carrier.acknowledge(shown))?;
         self.input_fence = true;
         self.fence_reported = false;
-        self.next_refresh = Instant::now() + Duration::from_secs(15);
-        if !self.available {
-            return Err("native owner refused stale Face; no input or replay".into());
-        }
-        self.reported_failure = None;
-        eprintln!("native desktop current Show acknowledged");
-        Ok(())
+        let carrier = self.carrier.take().ok_or("native carrier absent")?;
+        let model = self.model.take().ok_or("native model absent")?;
+        self.submit_transport(transport::Work::Acknowledge(carrier, model))
     }
     fn capture_reading(
         &mut self,
