@@ -44,7 +44,7 @@ struct TcpMemberCord {
     cord: ProtectedMemberCord,
     workspace: MemberCordWorkspace,
     carrier: ProtectedTcpFrameCarrier<TcpStream>,
-    delivery: Option<crate::installed_std::RemoteIngressDeliveryEvidence>,
+    delivery: Option<u64>,
     #[cfg(unix)]
     pressured: Option<u64>,
 }
@@ -301,15 +301,18 @@ impl TcpMemberCord {
     ) -> Result<(), MemberCordRefusal> {
         let reply = match event {
             MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
-                self.delivery = Some(
-                    local
-                        .runtime()
-                        .retain_ingress_delivery_evidence(self.cord.endpoint(), sequence)?,
-                );
+                self.delivery = Some(sequence);
                 SessionMessage::Accepted { sequence }
             }
             MemberCordEvent::Ingress(RemoteIngressOutcome::Full { sequence }) => {
                 SessionMessage::Pressure { sequence }
+            }
+            MemberCordEvent::Delivered { sequence } => {
+                return local.runtime_mut().retire_confirmed_cord_delivery(
+                    self.cord.endpoint(),
+                    RemoteCordDirection::Egress,
+                    sequence,
+                );
             }
             _ => return Ok(()),
         };
@@ -320,15 +323,23 @@ impl TcpMemberCord {
         &mut self,
         local: &mut AdmittedRemoteFragment,
     ) -> Result<bool, MemberCordRefusal> {
-        let Some(evidence) = &self.delivery else {
+        let Some(sequence) = self.delivery else {
             return Ok(false);
         };
-        if !local.runtime().ingress_delivery_observed(evidence)? {
+        let endpoint = self.cord.endpoint();
+        if !local
+            .runtime()
+            .ordered_ingress_delivered(endpoint, sequence)?
+        {
             return Ok(false);
         }
-        let sequence = evidence.sequence;
         self.send(local, SessionMessage::Delivered { sequence })?;
         self.delivery = None;
+        local.runtime_mut().retire_confirmed_cord_delivery(
+            endpoint,
+            RemoteCordDirection::Ingress,
+            sequence,
+        )?;
         Ok(true)
     }
 

@@ -17,6 +17,82 @@ where
     D: StepBack<P>,
     S: ValueStorage,
 {
+    /// On ordered ingress the admitted watermark minus queued values is the
+    /// consumption watermark. A cancelled or coalescing queue cannot prove it.
+    pub fn ordered_ingress_consumed_before(
+        &self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+    ) -> Result<u64, SchedulerError> {
+        let index = usize::from(cord.0);
+        let spec = self
+            .cord_specs
+            .get(index)
+            .filter(|_| index < self.active_cords)
+            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
+        if self.cancelled
+            || spec.source != CordEndpoint::Remote(endpoint)
+            || spec.sink_local().is_none()
+            || spec.pressure_policy != AssignedPressurePolicy::PreserveOrder
+        {
+            return Err(SchedulerError::InvalidRemoteCordAccess);
+        }
+        let state = &self.cords[index];
+        state
+            .next_remote_sequence
+            .checked_sub(u64::from(state.len))
+            .ok_or(SchedulerError::RemoteSequenceRejected)
+    }
+
+    /// Reclaim only payload Signs through an exact confirmed delivery. The
+    /// original sequence stays current and the retention gap records the loss.
+    pub fn retire_confirmed_remote_delivery(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+        direction: crate::RemoteCordDirection,
+        sequence: u64,
+    ) -> Result<u16, SchedulerError> {
+        let before = sequence
+            .checked_add(1)
+            .ok_or(SchedulerError::RemoteSequenceRejected)?;
+        let result = match direction {
+            crate::RemoteCordDirection::Ingress => {
+                if before > self.ordered_ingress_consumed_before(endpoint, cord)? {
+                    return Err(SchedulerError::RemoteDeliveryRejected);
+                }
+                crate::local_fore_sign_storage::retire_ingress(
+                    &mut self.signs,
+                    endpoint,
+                    cord,
+                    before,
+                )
+            }
+            crate::RemoteCordDirection::Egress => {
+                let index = usize::from(cord.0);
+                let spec = self
+                    .cord_specs
+                    .get(index)
+                    .filter(|_| index < self.active_cords)
+                    .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
+                if self.cancelled
+                    || spec.sink != CordEndpoint::Remote(endpoint)
+                    || !matches!(spec.source, CordEndpoint::Local { .. })
+                    || before > self.cords[index].next_remote_sequence
+                {
+                    return Err(SchedulerError::RemoteDeliveryRejected);
+                }
+                crate::local_fore_sign_storage::retire_egress(
+                    &mut self.signs,
+                    endpoint,
+                    cord,
+                    before,
+                )
+            }
+        };
+        result.map_err(SchedulerError::Sign)
+    }
+
     /// Retire admitted evidence for a locally settled ingress. The Host
     /// must establish that this endpoint is a local Fore of the exact Plan.
     /// Remote Line evidence continues to follow its existing retention rules.

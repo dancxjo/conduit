@@ -92,6 +92,15 @@ fn scheduler_settlement_keeps_pending_pcm_and_reuses_the_same_sign_slots() {
             0
         );
         assert_eq!(
+            scheduler.retire_confirmed_remote_delivery(
+                endpoint,
+                cord,
+                crate::RemoteCordDirection::Ingress,
+                sequence,
+            ),
+            Err(SchedulerError::RemoteDeliveryRejected),
+        );
+        assert_eq!(
             scheduler
                 .admit_remote_input(endpoint, cord, sequence + 1, b"pcm!")
                 .unwrap(),
@@ -135,10 +144,21 @@ fn scheduler_settlement_keeps_pending_pcm_and_reuses_the_same_sign_slots() {
         ));
         assert_eq!(
             scheduler
-                .retire_settled_local_ingress(endpoint, cord)
+                .ordered_ingress_consumed_before(endpoint, cord)
                 .unwrap(),
-            1
+            sequence + 1,
         );
+        let retired = if sequence % 2 == 0 {
+            scheduler.retire_settled_local_ingress(endpoint, cord)
+        } else {
+            scheduler.retire_confirmed_remote_delivery(
+                endpoint,
+                cord,
+                crate::RemoteCordDirection::Ingress,
+                sequence,
+            )
+        };
+        assert_eq!(retired.unwrap(), 1);
     }
     scheduler.close_remote_input(endpoint, cord).unwrap();
     assert_eq!(

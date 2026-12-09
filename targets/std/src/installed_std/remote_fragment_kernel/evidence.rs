@@ -9,6 +9,43 @@ use conduit_plan_lowering::lowering::KernelIdentityMap;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 
 impl InstalledRemoteFragment {
+    pub(crate) fn ordered_ingress_delivered(
+        &self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+    ) -> Result<bool, MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, RemoteCordDirection::Ingress)
+            .map_err(MemberCordRefusal::Kernel)?;
+        self.scheduler
+            .ordered_ingress_consumed_before(endpoint, cord)
+            .map(|watermark| sequence < watermark)
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("observe ordered ingress delivery: {error:?}"))
+            })
+    }
+
+    pub(crate) fn retire_confirmed_cord_delivery(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        direction: RemoteCordDirection,
+        sequence: u64,
+    ) -> Result<(), MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, direction)
+            .map_err(MemberCordRefusal::Kernel)?;
+        let direction = match direction {
+            RemoteCordDirection::Ingress => conduit_kernel::RemoteCordDirection::Ingress,
+            RemoteCordDirection::Egress => conduit_kernel::RemoteCordDirection::Egress,
+        };
+        self.scheduler
+            .retire_confirmed_remote_delivery(endpoint, cord, direction, sequence)
+            .map(|_| ())
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("retire confirmed Cord delivery: {error:?}"))
+            })
+    }
+
     /// Exact Plan/fragment mapping used by this kernel. This is not a new identity.
     pub fn kernel_identity(&self) -> &KernelIdentityMap {
         &self.lowered.identity
