@@ -147,6 +147,8 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         provider: FakeIncremental,
         reply: u64,
         chunk: u64,
+        pending: Option<LocalModelStreamStep>,
+        pending_polls: u8,
     }
     impl HostedLocalModelAdapter for TwoReplies {
         fn offer(&self) -> &LocalModelOffer {
@@ -163,6 +165,28 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         ) -> LocalModelAdapterTerminal {
             self.provider.execute(placement, input, output)
         }
+        fn begin_stream_step(
+            &mut self,
+            placement: &conduit_core::PlannedGear,
+            input: &[u8],
+        ) -> Option<LocalModelStreamStep> {
+            assert!(
+                self.pending.is_none(),
+                "a second call replaced a pending chunk"
+            );
+            self.pending = Some(self.execute_stream_step(placement, input));
+            self.pending_polls = 0;
+            None
+        }
+
+        fn poll_stream_step(&mut self) -> Option<LocalModelStreamStep> {
+            if self.pending_polls == 0 {
+                self.pending_polls = 1;
+                return None;
+            }
+            self.pending.take()
+        }
+
         fn execute_stream_step(
             &mut self,
             placement: &conduit_core::PlannedGear,
@@ -203,6 +227,8 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         provider: provider(&[], count.clone()),
         reply: 0,
         chunk: 0,
+        pending: None,
+        pending_polls: 0,
     };
     let receipt =
         run_with_selected_output(Box::new(fake), count, "fenced-reply-flow", Output::Replies)
