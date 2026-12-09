@@ -67,7 +67,9 @@ pub use image::ImageBodyRunReport;
 use startup::StartupAcknowledgmentValue;
 pub use startup::{BodyStartedAcknowledgment, CommittedBodyStartup, StartupChimeCallReceipt};
 mod owner_identity;
-pub use owner_identity::{StartupOwnerChallenge, StartupOwnerIdentity};
+pub use owner_identity::{
+    StartupOwnerChallenge, StartupOwnerIdentity, MAXIMUM_STARTUP_EXECUTION_MILLIS,
+};
 mod member_return_workspace;
 pub use member_return_workspace::{
     CapturedMemberReturnFrame, MemberReturnFrame, MemberReturnFrameRefusal,

@@ -195,6 +195,7 @@ fn fixture_with_host(use_host: impl FnOnce(StdHost) -> StdHost, source: &str) ->
         )
         .into(),
         transport_binding_sha256: [17; 32],
+        execution_duration_millis: 45_000,
         federation: FederationChallenge {
             session_id: "pending".into(),
             line_id: "pending".into(),

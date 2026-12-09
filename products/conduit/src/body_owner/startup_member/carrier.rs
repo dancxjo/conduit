@@ -150,6 +150,7 @@ impl Carrier {
             credential_id: session.member.credential_id.clone(),
             member_offer_digest: self.offer_digest,
             transport_binding_sha256: self.transport_binding,
+            execution_duration_millis: maximum_millis,
             federation: FederationChallenge {
                 session_id: "pending".into(),
                 line_id: "pending".into(),
@@ -179,6 +180,7 @@ impl Carrier {
         if session_id != self.session_id
             || challenge.member_offer_digest != self.offer_digest
             || challenge.transport_binding_sha256 != self.transport_binding
+            || challenge.execution_duration_millis != maximum_millis
             || challenge.federation.maximum_frames
                 != u32::try_from(maximum_millis.div_ceil(25) + 16)
                     .map_err(|_| "startup frame budget overflow")?

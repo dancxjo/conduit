@@ -11,7 +11,12 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_committed(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+        )?;
         if self
             .fragments
             .as_ref()
@@ -35,7 +40,12 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        let expiry = authentication::validate_committed(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+        )?;
         if self
             .fragments
             .as_ref()
@@ -51,13 +61,7 @@ impl MemberRun {
             .ok_or("committed fragments are absent")?;
         #[cfg(unix)]
         {
-            let progress = drive_member_turn(
-                active,
-                host,
-                &receipt,
-                &self.control,
-                authenticated.federation.expires_at_millis,
-            )?;
+            let progress = drive_member_turn(active, host, &receipt, &self.control, expiry)?;
             Ok(Reply::FragmentRunProgress { receipt, progress })
         }
         #[cfg(not(unix))]

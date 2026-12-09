@@ -20,7 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const MAXIMUM_SERVICE_RUN_MILLIS: u64 = 900_000;
+pub(crate) const MAXIMUM_SERVICE_RUN_MILLIS: u64 =
+    conduit_std_host::body_execution::MAXIMUM_STARTUP_EXECUTION_MILLIS;
 // The installed kernel's finite inline scratch exceeds the platform default
 // worker stack. This is one service worker per owned Body Play, never a pool.
 const SERVICE_DEADLINE_REQUEST: &str = "owner/service-deadline";

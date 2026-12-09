@@ -14,6 +14,7 @@ mod image_return;
 
 const MAX_ID_BYTES: usize = 256;
 const MAX_AUTH_TTL_MILLIS: u64 = 30_000;
+pub const MAXIMUM_STARTUP_EXECUTION_MILLIS: u64 = 900_000;
 
 /// Original owner key custody, created only by explicit local preparation.
 /// There is no key accessor, cloning, serialization or arbitrary signing API.
@@ -36,6 +37,7 @@ pub struct StartupOwnerChallenge {
     pub credential_id: MembershipCredentialId,
     pub member_offer_digest: [u8; 32],
     pub transport_binding_sha256: [u8; 32],
+    pub execution_duration_millis: u64,
     pub federation: FederationChallenge,
 }
 
@@ -282,10 +284,37 @@ impl StartupOwnerChallenge {
     /// The expected owner must come from independent retained pin custody.
     /// The product separately checks current membership, offers and authority.
     pub fn validate(&self, owner: &FederationPeer, now_millis: u64) -> Result<(), String> {
+        self.validate_binding(owner)?;
+        let expires = self.federation.expires_at_millis;
+        if expires <= now_millis || expires - now_millis > MAX_AUTH_TTL_MILLIS {
+            return Err(
+                "startup authentication challenge expired or exceeds its time bound".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Return the signed execution deadline for an already committed Play.
+    pub fn validate_committed_execution(
+        &self,
+        owner: &FederationPeer,
+        now_millis: u64,
+    ) -> Result<u64, String> {
+        self.validate_binding(owner)?;
+        let deadline = self
+            .federation
+            .expires_at_millis
+            .checked_add(self.execution_duration_millis)
+            .ok_or("startup execution deadline overflow")?;
+        if deadline <= now_millis {
+            return Err("startup execution authorization expired".into());
+        }
+        Ok(deadline)
+    }
+
+    fn validate_binding(&self, owner: &FederationPeer) -> Result<(), String> {
         self.validate_shape()?;
         if &self.federation.responder != owner
-            || self.federation.expires_at_millis <= now_millis
-            || self.federation.expires_at_millis - now_millis > MAX_AUTH_TTL_MILLIS
             || !matches_hex_id(
                 self.federation.session_id.as_str(),
                 "startup/",
@@ -330,6 +359,7 @@ impl StartupOwnerChallenge {
             || f.initiator.verifying_key == [0; 32]
             || f.responder.verifying_key == [0; 32]
             || f.nonce == [0; 32]
+            || !(1..=MAXIMUM_STARTUP_EXECUTION_MILLIS).contains(&self.execution_duration_millis)
             || f.maximum_frames == 0
             || self.member_offer_digest == [0; 32]
             || self.transport_binding_sha256 == [0; 32]
@@ -341,7 +371,7 @@ impl StartupOwnerChallenge {
 
     fn scope_digest(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
-        put(&mut hash, "conduit/body-startup-owner-scope/v1");
+        put(&mut hash, "conduit/body-startup-owner-scope/v2");
         for value in [
             self.body_id.as_str(),
             self.wake_id.as_str(),
@@ -366,6 +396,7 @@ impl StartupOwnerChallenge {
         }
         hash.update(self.federation.nonce);
         hash.update(self.federation.expires_at_millis.to_le_bytes());
+        hash.update(self.execution_duration_millis.to_le_bytes());
         hash.update(u64::from(self.federation.maximum_frames).to_le_bytes());
         hash.finalize().into()
     }

@@ -160,6 +160,26 @@ pub(super) fn validate_current(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<(), String> {
+    let pinned = validate_current_peers(session, challenge, actual, root)?;
+    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
+}
+
+pub(super) fn validate_committed(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    root: &Path,
+) -> Result<u64, String> {
+    let pinned = validate_current_peers(session, challenge, actual, root)?;
+    challenge.validate_committed_execution(&pinned, crate::durable_host::current_time_millis()?)
+}
+
+fn validate_current_peers(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    root: &Path,
+) -> Result<conduit_body::FederationPeer, String> {
     let credential = crate::durable_host::current_joined_credential(root)?;
     let pinned = crate::durable_host::current_joined_owner_pin(root)?;
     let digest: [u8; 32] = sha2::Sha256::digest(
@@ -178,5 +198,5 @@ pub(super) fn validate_current(
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
+    Ok(pinned)
 }

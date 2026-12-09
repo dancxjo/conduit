@@ -57,6 +57,7 @@ fn fixture() -> (
         credential_id: serde_json::from_str("\"credential/owner-auth\"").unwrap(),
         member_offer_digest: [11; 32],
         transport_binding_sha256: [13; 32],
+        execution_duration_millis: 45_000,
         federation: FederationChallenge {
             session_id: "pending".into(),
             line_id: "pending".into(),
@@ -97,7 +98,7 @@ fn exact_startup_scope_authenticates_through_the_existing_federation_verifier() 
 #[test]
 fn changed_scope_receiver_transport_and_replay_basis_cannot_reuse_a_bound_challenge() {
     let (identity, challenge, _) = fixture();
-    for case in 0..12 {
+    for case in 0..13 {
         let mut changed = challenge.clone();
         match case {
             0 => changed.credential_id = serde_json::from_str("\"credential/other\"").unwrap(),
@@ -111,6 +112,7 @@ fn changed_scope_receiver_transport_and_replay_basis_cannot_reuse_a_bound_challe
             8 => changed.federation.maximum_frames += 1,
             9 => changed.federation.expires_at_millis += 1,
             10 => changed.federation.session_id = "startup/unrelated".into(),
+            11 => changed.execution_duration_millis += 1,
             _ => changed.federation.line_id = "startup-tls/unrelated".into(),
         }
         assert!(
@@ -127,4 +129,18 @@ fn changed_scope_receiver_transport_and_replay_basis_cannot_reuse_a_bound_challe
     .prepare_startup_owner_identity()
     .unwrap();
     assert!(other.sign_startup_challenge(&challenge, 1000).is_err());
+}
+
+#[test]
+fn committed_scope_uses_its_signed_execution_bound_after_startup() {
+    let (_, challenge, _) = fixture();
+    let owner = &challenge.federation.responder;
+    assert!(challenge.validate(owner, 20_000).is_err());
+    assert_eq!(
+        challenge.validate_committed_execution(owner, 20_000),
+        Ok(65_000)
+    );
+    assert!(challenge
+        .validate_committed_execution(owner, 65_000)
+        .is_err());
 }
