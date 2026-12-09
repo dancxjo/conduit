@@ -129,7 +129,7 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let pinned = validate_current(
+        validate_current(
             &current.session,
             &challenge,
             self.host.advertisement(),
@@ -156,11 +156,10 @@ pub(super) fn validate_current(
     challenge: &StartupOwnerChallenge,
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
-) -> Result<conduit_body::FederationPeer, String> {
+) -> Result<(), String> {
     let (credential, pinned) = crate::durable_host::current_joined_startup_peers(root)?;
     validate_current_peers(session, challenge, actual, &credential, &pinned)?;
-    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)?;
-    Ok(pinned)
+    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
 }
 
 pub(super) fn validate_committed(
