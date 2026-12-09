@@ -18,19 +18,27 @@ enum Phase {
 pub(super) struct FragmentRun {
     phase: Phase,
     deadline: Instant,
+    stop_at: Instant,
     next_round: Instant,
     next_cord: usize,
 }
 
 impl FragmentRun {
     pub(super) fn new(maximum_millis: u64) -> Result<Self, String> {
-        let now = Instant::now();
+        Self::starting_at(Instant::now(), Duration::from_millis(maximum_millis))
+    }
+
+    fn starting_at(now: Instant, budget: Duration) -> Result<Self, String> {
         let deadline = now
-            .checked_add(Duration::from_millis(maximum_millis))
+            .checked_add(budget)
             .ok_or("member cohort deadline overflow")?;
+        // Leave time inside the original grant to drain an outstanding Drive
+        // and settle custody before authentication and execution expire.
+        let stop_budget = (budget / 10).min(Duration::from_secs(1));
         Ok(Self {
             phase: Phase::Prepared,
             deadline,
+            stop_at: deadline - stop_budget,
             next_round: now,
             next_cord: 0,
         })
@@ -78,7 +86,7 @@ impl Owner {
         let now = Instant::now();
         let stop_reason = if control.stop_requested() {
             Some("operator")
-        } else if now >= cohort.run.deadline {
+        } else if now >= cohort.run.stop_at {
             Some("service-deadline")
         } else {
             None
@@ -203,7 +211,8 @@ impl Owner {
         cohort.run.phase = next;
         cohort.run.next_round = Instant::now()
             .checked_add(MEMBER_ROUND_INTERVAL)
-            .ok_or("member cohort round deadline overflow")?;
+            .ok_or("member cohort round deadline overflow")?
+            .min(cohort.run.stop_at);
         Ok(turn)
     }
 }
@@ -211,6 +220,18 @@ impl Owner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deadline_leaves_bounded_time_to_settle_the_original_grant() {
+        let now = Instant::now();
+        let long = FragmentRun::starting_at(now, Duration::from_secs(60)).unwrap();
+        assert_eq!(long.stop_at, now + Duration::from_secs(59));
+        assert_eq!(long.deadline(), now + Duration::from_secs(60));
+
+        let short = FragmentRun::starting_at(now, Duration::from_millis(200)).unwrap();
+        assert_eq!(short.stop_at, now + Duration::from_millis(180));
+        assert_eq!(short.deadline(), now + Duration::from_millis(200));
+    }
 
     #[test]
     fn proposed_member_run_has_one_absolute_deadline_and_never_replenishes_it() {
