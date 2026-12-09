@@ -160,7 +160,9 @@ pub(super) fn validate_current(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<(), String> {
-    let pinned = validate_current_peers(session, challenge, actual, root)?;
+    let credential = crate::durable_host::current_joined_credential(root)?;
+    let pinned = crate::durable_host::current_joined_owner_pin(root)?;
+    validate_current_peers(session, challenge, actual, &credential, &pinned)?;
     challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
 }
 
@@ -170,7 +172,8 @@ pub(super) fn validate_committed(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<u64, String> {
-    let pinned = validate_current_peers(session, challenge, actual, root)?;
+    let (credential, pinned) = crate::durable_host::current_joined_execution_peers(root)?;
+    validate_current_peers(session, challenge, actual, &credential, &pinned)?;
     challenge.validate_committed_execution(&pinned, crate::durable_host::current_time_millis()?)
 }
 
@@ -178,17 +181,16 @@ fn validate_current_peers(
     session: &Session,
     challenge: &StartupOwnerChallenge,
     actual: &conduit_core::HostAdvertisement,
-    root: &Path,
-) -> Result<conduit_body::FederationPeer, String> {
-    let credential = crate::durable_host::current_joined_credential(root)?;
-    let pinned = crate::durable_host::current_joined_owner_pin(root)?;
+    credential: &conduit_body::MembershipCredential,
+    pinned: &conduit_body::FederationPeer,
+) -> Result<(), String> {
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
     .into();
-    if session.member != credential
-        || session.owner != pinned
-        || challenge.federation.responder != pinned
+    if &session.member != credential
+        || &session.owner != pinned
+        || &challenge.federation.responder != pinned
         || challenge.member_offer_digest != digest
         || challenge.federation.initiator.host_id != actual.host_id
         || challenge.federation.initiator.boot_id != actual.boot_id
@@ -198,5 +200,5 @@ fn validate_current_peers(
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    Ok(pinned)
+    Ok(())
 }

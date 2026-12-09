@@ -64,3 +64,20 @@ pub(crate) fn current_joined_credential(
     let installation = read_installation(&state_dir.join("installation.json"))?;
     membership::load_joined_credential(state_dir, &installation)
 }
+
+/// Validate current membership and the independent owner pin for an initialized member.
+pub(crate) fn current_joined_execution_peers(
+    state_dir: &Path,
+) -> Result<
+    (
+        conduit_body::MembershipCredential,
+        conduit_body::FederationPeer,
+    ),
+    String,
+> {
+    let installation =
+        installation_read::read_member_execution(&state_dir.join("installation.json"))?;
+    let credential = membership::load_joined_credential(state_dir, &installation)?;
+    let owner = membership::selected_contact_for_credential(state_dir, &credential)?.owner;
+    Ok((credential, owner))
+}

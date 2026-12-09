@@ -70,15 +70,7 @@ fn read(
     explicit_todo_reselection: bool,
     explicit_configuration_reselection: bool,
 ) -> Result<Installation, String> {
-    let bytes = bounded_read(path, 64 * 1024)?;
-    let value: Installation =
-        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
-    if value.schema != INSTALL_SCHEMA
-        || value.host_id.is_empty()
-        || !valid_digest(&value.release_bundle_sha256)
-    {
-        return Err("installation state is invalid".into());
-    }
+    let value = read_document(path)?;
     if let Some(selection) = &value.selected_speech {
         if explicit_reselection {
             selection.validate_for_reselection()?;
@@ -117,6 +109,28 @@ fn read(
             return Err("retained body membership credential is invalid or stale".into());
         }
         membership::validate(binding, &value)?;
+    }
+    Ok(value)
+}
+
+/// Read the live membership basis for equipment already validated by this Boot.
+pub(super) fn read_member_execution(path: &Path) -> Result<Installation, String> {
+    let installation = read_document(path)?;
+    if installation.body_state.is_some() || installation.joined_body_state.is_none() {
+        return Err("installed Host no longer has exclusive joined membership".into());
+    }
+    Ok(installation)
+}
+
+fn read_document(path: &Path) -> Result<Installation, String> {
+    let bytes = bounded_read(path, 64 * 1024)?;
+    let value: Installation =
+        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
+    if value.schema != INSTALL_SCHEMA
+        || value.host_id.is_empty()
+        || !valid_digest(&value.release_bundle_sha256)
+    {
+        return Err("installation state is invalid".into());
     }
     Ok(value)
 }

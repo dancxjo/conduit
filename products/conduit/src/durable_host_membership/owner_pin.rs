@@ -70,6 +70,15 @@ pub(in crate::durable_host) fn selected_owner(state: &Path) -> Result<Federation
 }
 
 pub(in crate::durable_host) fn selected_contact(state: &Path) -> Result<MemberContact, String> {
+    let installation = read_installation(&state.join("installation.json"))?;
+    let credential = super::load_joined_credential(state, &installation)?;
+    selected_contact_for_credential(state, &credential)
+}
+
+pub(in crate::durable_host) fn selected_contact_for_credential(
+    state: &Path,
+    credential: &MembershipCredential,
+) -> Result<MemberContact, String> {
     let path = state.join(CONTACT_PATH);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_file() => (),
@@ -79,9 +88,7 @@ pub(in crate::durable_host) fn selected_contact(state: &Path) -> Result<MemberCo
     let contact: MemberContact =
         serde_json::from_slice(&bounded_read(&path, MAXIMUM_CONTACT_BYTES)?)
             .map_err(|_| "invalid retained member contact")?;
-    let installation = read_installation(&state.join("installation.json"))?;
-    let credential = super::load_joined_credential(state, &installation)?;
-    contact.validate(&credential)?;
+    contact.validate(credential)?;
     Ok(contact)
 }
 pub(in crate::durable_host) fn install_member_contact(
