@@ -10,6 +10,10 @@ use conduit_host_make::{
     parse_host_configuration_conduit, CheckedHostConfiguration,
 };
 use conduit_std_host::StdHost;
+use conduit_workspace_make::{
+    ollama_initialization::{OLLAMA_BASE_KIND, OLLAMA_PROVIDER_IMPLEMENTATION},
+    ryan_initialization::{CheckedRyanInitialization, RYAN_BASE_KIND, RYAN_PROVIDER_IMPLEMENTATION},
+};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -150,6 +154,14 @@ impl Selection {
             return Err(
                 "selected CPU, Crèche or compiler requires its exact canonical --image".into(),
             );
+        }
+        if self.host_image.is_none()
+            && checked.configuration().bases.iter().any(|base| {
+                base.initialization.is_some()
+                    && matches!(base.kind.as_str(), OLLAMA_BASE_KIND | RYAN_BASE_KIND)
+            })
+        {
+            return Err("selected model equipment requires its exact canonical --image".into());
         }
         if checked.configuration_id() != self.configuration_id {
             return Err("retained Host configuration identity changed".into());
@@ -305,6 +317,22 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
+                }
+                Some(OLLAMA_PROVIDER_IMPLEMENTATION | RYAN_PROVIDER_IMPLEMENTATION) => {
+                    if !cfg!(all(
+                        feature = "native-model-backing",
+                        target_os = "linux",
+                        target_arch = "x86_64",
+                        target_env = "gnu"
+                    )) {
+                        return Err(
+                            "selected model equipment requires native model backing on x86_64 GNU/Linux"
+                                .into(),
+                        );
+                    }
+                    if implementation == Some(RYAN_PROVIDER_IMPLEMENTATION) {
+                        CheckedRyanInitialization::from_configuration(&checked)?;
+                    }
                 }
                 Some(conduit_workspace_make::CPU_IMPLEMENTATION) => {
                     conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)?;
