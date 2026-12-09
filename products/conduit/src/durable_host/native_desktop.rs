@@ -118,7 +118,8 @@ impl NativeDesktop {
             eprintln!("native desktop exchange refused:{error:.160}");
         }
         self.release_expired_show(runtime, output)?;
-        if !self.admitted && Instant::now() >= self.next_refresh {
+        if !self.admitted && !self.transport.get().pending() && Instant::now() >= self.next_refresh
+        {
             if let Err(error) = self.connect(runtime, output) {
                 self.retire_for_reconnect(runtime, output)?;
                 let failure = Sha256::digest(error.as_bytes()).into();

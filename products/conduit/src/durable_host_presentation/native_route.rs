@@ -62,11 +62,35 @@ impl NativeRoute {
         state: &Path,
         actual: &HostAdvertisement,
     ) -> Result<Self, String> {
+        Self::connect_with_membership(state, actual, true)
+    }
+
+    pub(in crate::durable_host) fn check_connect_offer_extent(
+        actual: &HostAdvertisement,
+    ) -> Result<(), String> {
+        wire::bounded_json(actual).map(|_| ())
+    }
+
+    pub(in crate::durable_host) fn connect_current(
+        state: &Path,
+        actual: &HostAdvertisement,
+    ) -> Result<Self, String> {
+        Self::connect_with_membership(state, actual, false)
+    }
+
+    fn connect_with_membership(
+        state: &Path,
+        actual: &HostAdvertisement,
+        allow_return: bool,
+    ) -> Result<Self, String> {
         let contact = membership::selected_member_contact(state)?;
         let installation = durable_host::read_installation(&state.join("installation.json"))?;
         let mut credential = membership::load_joined_credential(state, &installation)?;
         if actual.host_id != credential.host_id {
             return Err("native member Host differs from retained membership".into());
+        }
+        if !allow_return && credential.boot_id != actual.boot_id {
+            return Err("native reconnect requires the current retained membership".into());
         }
         let mut raw = RawDocument::new();
         let (mut line, mut encounter) = resolve(&contact, &credential, &mut raw)?;

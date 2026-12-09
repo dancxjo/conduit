@@ -14,13 +14,37 @@ impl NativeDesktop {
         let actual = host.advertisement();
         let bytes =
             crate::durable_host::presentation::native_carrier_policy::managed_context_bytes()?;
-        // SAFETY: Root's scoped carrier policy covers all managed raw/metadata/
-        // inflater workspaces. TLS/SDL baseline remains independent and explicit.
-        let carrier = unsafe {
-            host.prepare_native_context(bytes, bytes, || NativeRoute::connect(&self.state, actual))
-        }?;
-        self.carrier = Some(carrier);
-        self.present(runtime, output)
+        let (credential, _) = durable_host::current_joined_execution_peers(&self.state)?;
+        if credential.boot_id != actual.boot_id {
+            // The original native Boot path can write a returned membership.
+            // Reconnect for a current Boot is read-only and uses the worker.
+            let carrier = unsafe {
+                host.prepare_native_context(bytes, bytes, || {
+                    NativeRoute::connect(&self.state, actual)
+                })
+            }?;
+            self.carrier = Some(carrier);
+            return self.present(runtime, output);
+        }
+        let scope_bytes = transport::ConnectScope::BACKING_BYTES
+            .checked_add(self.state.as_os_str().len())
+            .ok_or("native connect scope extent overflow")?;
+        // SAFETY: the offer is checked against the native 64 KiB envelope
+        // before taking a single typed snapshot. The scope's backing covers
+        // the captured operand and framing scratch until this exchange ends.
+        let scope = unsafe {
+            host.prepare_native_context(scope_bytes, scope_bytes, || {
+                NativeRoute::check_connect_offer_extent(actual)?;
+                Ok(transport::ConnectScope {
+                    state: self.state.clone(),
+                    advertisement: actual.clone(),
+                })
+            })?
+        };
+        // SAFETY: this uses the original managed carrier policy for all
+        // route metadata and preparse workspaces, independently of the scope.
+        let reservation = unsafe { host.prepare_native_context(bytes, bytes, || Ok(()))? };
+        self.submit_transport(transport::Work::Connect(scope, reservation))
     }
     pub(super) fn refresh(
         &mut self,
@@ -39,6 +63,7 @@ impl NativeDesktop {
             return Ok(());
         };
         match refused {
+            transport::Work::Connect(..) => {}
             transport::Work::Refresh(carrier) => self.carrier = Some(carrier),
             transport::Work::Acknowledge(carrier, model) => {
                 self.carrier = Some(carrier);
@@ -55,6 +80,10 @@ impl NativeDesktop {
     ) -> Result<(), String> {
         match self.transport.with_mut(transport::Worker::poll)? {
             None => Ok(()),
+            Some(transport::Completion::Connected(result)) => {
+                self.carrier = Some(result?);
+                self.present(runtime, output)
+            }
             Some(transport::Completion::Refreshed(result, carrier)) => {
                 self.carrier = Some(carrier);
                 result?;

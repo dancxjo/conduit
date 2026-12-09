@@ -156,7 +156,7 @@ pub(super) struct RawPlan<'a> {
     pub zlib_hex: &'a str,
 }
 
-fn bounded_json(value: &impl Serialize) -> Result<Vec<u8>, String> {
+pub(super) fn bounded_json(value: &impl Serialize) -> Result<Vec<u8>, String> {
     struct Bound(Vec<u8>);
     impl std::io::Write for Bound {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

@@ -8,12 +8,25 @@ use std::{
 type Route = FundedNativeContext<NativeRoute>;
 type DisplayModel = FundedNativeContext<Model>;
 
+pub(super) struct ConnectScope {
+    pub state: PathBuf,
+    pub advertisement: conduit_core::HostAdvertisement,
+}
+
+impl ConnectScope {
+    // Standalone temporary Root backing for the captured Host offer and
+    // path, distinct from the retained native route and TLS residence.
+    pub(super) const BACKING_BYTES: usize = 8 * 1024 * 1024;
+}
+
 pub(super) enum Work {
+    Connect(FundedNativeContext<ConnectScope>, FundedNativeContext<()>),
     Refresh(Route),
     Acknowledge(Route, DisplayModel),
 }
 
 pub(super) enum Completion {
+    Connected(Result<Route, String>),
     Refreshed(Result<(), String>, Route),
     Acknowledged(Result<bool, String>, Route, DisplayModel),
 }
@@ -44,6 +57,17 @@ impl Worker {
             .spawn(move || {
                 while let Ok(work) = receive.recv() {
                     let outcome = match work {
+                        Work::Connect(scope, reservation) => {
+                            // SAFETY: the foreground reserved the established
+                            // managed route extent before opening transport.
+                            let result = unsafe {
+                                reservation.try_replace(|()| {
+                                    let scope = scope.get();
+                                    NativeRoute::connect_current(&scope.state, &scope.advertisement)
+                                })
+                            };
+                            Completion::Connected(result)
+                        }
                         Work::Refresh(mut route) => {
                             Completion::Refreshed(route.with_mut(NativeRoute::refresh), route)
                         }
@@ -67,6 +91,10 @@ impl Worker {
             thread: Some(thread),
             pending: false,
         })
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.pending
     }
 
     pub(super) fn submit(&mut self, work: Work) -> Option<Work> {

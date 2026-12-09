@@ -15,6 +15,21 @@ impl<T> FundedNativeContext<T> {
         core::mem::size_of::<Self>() + ImageMemoryLease::owned_backing_bytes()
     }
 
+    /// Replace a staged context payload without transferring its original IMAGE
+    /// lease or borrowing a second Host counter.
+    ///
+    /// # Safety
+    /// The replacement and any overlap must fit the original reservation, and
+    /// the factory may not retain backing outside the returned context.
+    pub unsafe fn try_replace<U>(
+        self,
+        factory: impl FnOnce(T) -> Result<U, String>,
+    ) -> Result<FundedNativeContext<U>, String> {
+        let Self { value, _heap } = self;
+        let value = factory(value)?;
+        Ok(FundedNativeContext { value, _heap })
+    }
+
     pub fn get(&self) -> &T {
         &self.value
     }
