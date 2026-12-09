@@ -20,14 +20,8 @@ pub(super) struct PoolUsage {
 }
 
 impl PoolUsage {
-    pub(super) fn tick_clone_backing_bytes(&self) -> Option<usize> {
-        if self.compute.is_some() || !self.groups.is_empty() {
-            return None;
-        }
-        self.pool_id.0.len().checked_add(self.class_id.0.len())
-    }
-
-    pub(super) fn remote_clone_backing_bytes(&self) -> Option<usize> {
+    /// Heap backing for a staged reservation ledger with ordinary hosted pools.
+    pub(super) fn hosted_clone_backing_bytes(&self) -> Option<usize> {
         let bytes = self.pool_id.0.len().checked_add(self.class_id.0.len())?;
         let Some(compute) = &self.compute else {
             return self.groups.is_empty().then_some(bytes);

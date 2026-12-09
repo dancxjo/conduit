@@ -109,11 +109,13 @@ impl KernelResourceLedger {
             .len()
             .checked_mul(core::mem::size_of::<PoolUsage>())
             .ok_or("IMAGE pool backing overflow")?;
+        bytes = add(bytes, self.identity.0.as_str().len())?;
+        bytes = add(bytes, self.identity.1.as_str().len())?;
         for pool in &self.pools {
             bytes = add(
                 bytes,
-                pool.tick_clone_backing_bytes()
-                    .ok_or("IMAGE Tick cannot clone compute pools")?,
+                pool.hosted_clone_backing_bytes()
+                    .ok_or("IMAGE Tick cannot fund the selected compute pool clone")?,
             )?;
         }
         bytes = add(
