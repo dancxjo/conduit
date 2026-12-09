@@ -33,17 +33,17 @@ impl RemoteSchedulerStorage {
                 .ok_or("remote fragment Sign item budget overflow")?;
             maximum_value_bytes = maximum_value_bytes.max(budget.maximum_value_bytes);
         }
-        for endpoint in &lowered.remote_endpoints {
-            if endpoint.direction == RemoteCordDirection::Ingress {
-                let cord = exact_cord(lowered, endpoint.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or("remote ingress value item budget overflow")?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or("remote ingress value byte budget overflow")?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
+        // A queued value can coexist with a producer's current Host Call
+        // and a receiver's already dispatched call. Fund Cord storage once
+        // from the lowered Plan, including fragment-local Cords.
+        value_items = value_items
+            .checked_add(lowered.cord_value_slots)
+            .ok_or("remote fragment Cord value item budget overflow")?;
+        value_bytes = value_bytes
+            .checked_add(lowered.cord_value_bytes)
+            .ok_or("remote fragment Cord value byte budget overflow")?;
+        for cord in &lowered.cords {
+            maximum_value_bytes = maximum_value_bytes.max(cord.spec.byte_capacity);
         }
         Ok(Self {
             value_items: value_items.max(1),
@@ -116,6 +116,52 @@ impl InstalledRemoteFragment {
 mod tests {
     use super::*;
     use crate::installed_std::{InstalledBack, MAX_NODES};
+    use conduit_kernel::ValueStorage;
+
+    #[test]
+    fn fragment_local_queue_does_not_borrow_its_producers_working_storage() {
+        use conduit_plot::{
+            check_syntax_document, expand_canonical_plot, parse_syntax_document, ProfileCatalog,
+            StartupCatalog,
+        };
+        let mut startup = StartupCatalog::new();
+        let mut profile = ProfileCatalog::new();
+        conduit_time::install_time_every_catalog(&mut startup, &mut profile).unwrap();
+        conduit_semantic_catalog::install_tick_face_catalog(&mut startup, &mut profile).unwrap();
+        let source = include_str!("../../../../../plots/clock/main.conduit");
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let expanded = expand_canonical_plot(&checked, "clock-demo", &profile).unwrap();
+        let host = crate::StdHost::new();
+        let plan = host.plan_expanded_local(&expanded).unwrap();
+        let fragment = &plan.fragments[0];
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        assert!(lowered.remote_endpoints.is_empty());
+        assert!(lowered.cord_value_slots > 0 && lowered.cord_value_bytes > 0);
+        let mut values =
+            RemoteSchedulerStorage::prepare(fragment, &lowered, RemoteSignRetention::default())
+                .unwrap()
+                .value_store()
+                .unwrap();
+
+        for cord in &lowered.cords {
+            let bytes = cord.spec.byte_capacity / u32::from(cord.spec.item_capacity);
+            for _ in 0..cord.spec.item_capacity {
+                values.store(&vec![0; bytes as usize]).unwrap();
+            }
+            let remainder = cord.spec.byte_capacity % u32::from(cord.spec.item_capacity);
+            assert_eq!(remainder, 0, "fixture uses equal-sized queue slots");
+        }
+        for placement in &fragment.placements {
+            let budget = preparation::back_budget(placement).unwrap();
+            let mut remaining = budget.value_bytes;
+            for _ in 0..budget.value_items {
+                let bytes = remaining.min(budget.maximum_value_bytes);
+                values.store(&vec![0; bytes as usize]).unwrap();
+                remaining -= bytes;
+            }
+            assert_eq!(remaining, 0);
+        }
+    }
 
     #[test]
     fn exact_scheduler_storage_includes_tables_during_installation() {
