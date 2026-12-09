@@ -251,7 +251,7 @@ mod tests {
         conduit_tongues::install_speech_catalogs(&mut startup, &mut profiles).unwrap();
         let source = if ordered {
             r#"plot voice-test (
-                >> utterance: value/text...|
+                >> utterance: value/text...| <= 1024B
                 audio: audio/pcm-reply-event@1...| >>
             ) {
                 commit: speech/commit-reply-events
