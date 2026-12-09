@@ -27,10 +27,10 @@ pub(crate) fn run(
         .unwrap();
     let reply_out = endpoint(&source, RemoteCordDirection::Egress);
     let reply_in = endpoint(&robot, RemoteCordDirection::Ingress);
-    let clips_out = endpoint(&robot, RemoteCordDirection::Egress);
-    let clips_in = endpoint(&source, RemoteCordDirection::Ingress);
+    let pcm_out = endpoint(&robot, RemoteCordDirection::Egress);
+    let pcm_in = endpoint(&source, RemoteCordDirection::Ingress);
     let mut replies = connect(&mut source, reply_out, &mut robot, reply_in);
-    let mut uplink = connect(&mut robot, clips_out, &mut source, clips_in);
+    let mut uplink = connect(&mut robot, pcm_out, &mut source, pcm_in);
 
     let node_for = |part: &AdmittedRemoteFragment, host: &StdHost, kind: &str| {
         let gear = fragment_for(host)
@@ -43,6 +43,11 @@ pub(crate) fn run(
             .unwrap()
     };
     let model_node = node_for(&source, compute, conduit_ai::LLM_GENERATE_FLOW_KIND);
+    let recognizer_node = node_for(
+        &source,
+        compute,
+        conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND,
+    );
     let voice_node = node_for(
         &source,
         compute,
@@ -72,7 +77,7 @@ pub(crate) fn run(
 
     let mut episodes = Vec::with_capacity(2);
     let mut parallel_observed = false;
-    let mut clips = 0;
+    let mut pcm_blocks = 0;
     let mut blocks = 0;
     let mut before_second_reply = 0;
     let started = Instant::now();
@@ -81,7 +86,34 @@ pub(crate) fn run(
     let mut reported_episodes = 0;
     let mut longest_turn = Duration::ZERO;
     let mut last_turn = Instant::now();
-    let frames = loop {
+    let mut transfer_capture =
+        |compute: &mut StdHost,
+         robot: &mut AdmittedRemoteFragment,
+         source: &mut AdmittedRemoteFragment,
+         episodes: &mut Vec<conduit_chat::EpisodeRecord>| {
+            if transfer_pcm(
+                &mut uplink,
+                robot,
+                source,
+                pcm_out,
+                pcm_in,
+                pcm_blocks,
+                conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES,
+                |play| {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    compute.poll_fixture_committed_clip_call(play).unwrap();
+                    settle_background(compute, play, episodes);
+                    true
+                },
+            ) {
+                pcm_blocks += 1;
+            }
+        };
+    let (frames, clips) = loop {
+        let clips =
+            last_completion(&source, recognizer_node).map_or(0, |request| u64::from(request.0) + 1);
         if episodes.len() < 2 {
             before_second_reply = blocks;
         }
@@ -120,6 +152,7 @@ pub(crate) fn run(
                         "capture did not advance alongside the pending model call"
                     );
                     step_capture(speaker, &mut robot);
+                    transfer_capture(compute, &mut robot, &mut source, &mut episodes);
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 assert_eq!(pending_call(&source, model_node), Some(request));
@@ -132,29 +165,7 @@ pub(crate) fn run(
                 parallel_observed = true;
             }
         }
-        // Keep one utterance pending on the bounded uplink if the provider
-        // is still processing the previous turn.
-        if clips == episodes.len() as u64
-            && transfer_pcm(
-                &mut uplink,
-                &mut robot,
-                &mut source,
-                clips_out,
-                clips_in,
-                clips,
-                conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
-                |play| {
-                    if Instant::now() >= deadline {
-                        return false;
-                    }
-                    compute.poll_fixture_committed_clip_call(play).unwrap();
-                    settle_background(compute, play, &mut episodes);
-                    true
-                },
-            )
-        {
-            clips += 1;
-        }
+        transfer_capture(compute, &mut robot, &mut source, &mut episodes);
         let delivered_reply = transfer_pcm(
             &mut replies,
             &mut source,
@@ -195,7 +206,7 @@ pub(crate) fn run(
             assert_eq!(playback.metrics.underruns, 0);
             assert_eq!(playback.metrics.discontinuities, 0);
             assert!(playback.metrics.frames_committed > 0);
-            break playback.metrics.frames_committed;
+            break (playback.metrics.frames_committed, clips);
         }
         std::thread::sleep(Duration::from_millis(1));
     };
@@ -221,7 +232,7 @@ pub(crate) fn run(
     assert_eq!(source.step().unwrap(), SchedulerStatus::Cancelled);
     assert!(!process.exists(), "cancel must reap the replay provider");
     println!(
-        "Standing replay Plan {} ran {clips} clips and {blocks} acknowledged reply events, committed {frames} playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
+        "Standing replay Plan {} carried {pcm_blocks} PCM blocks for {clips} clips and {blocks} acknowledged reply events, committed {frames} playback frames and reaped its PCM provider on cancellation; longest fixture pump interval {longest_turn:?}",
         plan.plan_id.as_str()
     );
     speaker.release_remote_fragment(robot).unwrap();

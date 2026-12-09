@@ -12,7 +12,6 @@ pub(super) fn verify(
     compute: &mut StdHost,
     voice: AuthorityGrant,
 ) {
-    let member = compute.advertisement();
     let mut robot = StdHost::new_with_composition(
         StdHostConfig {
             host_id: "host/pete-robot-speaker-fixture".into(),
@@ -44,6 +43,17 @@ pub(super) fn verify(
             .standing_microphone_authority_grant("grant/pete-fixture/standing-capture")
             .unwrap()
     });
+    let endpoint_offer = conduit_std_offers::speech_endpoint_offer();
+    if microphone.is_some()
+        && !compute
+            .advertisement()
+            .capabilities
+            .iter()
+            .any(|offer| offer.capability_id == endpoint_offer.capability_id)
+    {
+        compute.install_fixture_speech_endpoint().unwrap();
+    }
+    let member = compute.advertisement();
     let ad = robot.advertisement();
     let selected = conduit_std_host::hosted_audio::HostedPlaybackSelection::deterministic_fixture(
         ad.boot_id.clone(),
@@ -77,22 +87,43 @@ pub(super) fn verify(
     let endpoint = gear(conduit_tongues::SPEECH_ENDPOINT_KIND);
     let recognizer = gear(conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND);
     assert_eq!(placement.by_gear[&recognizer].host_id, member.host_id);
-    let endpoint_offer = conduit_std_offers::speech_endpoint_offer();
-    placement.by_gear.insert(
-        endpoint.clone(),
-        conduit_planner::PlacementChoice {
-            host_id: owner.host_id.clone(),
-            capability_id: endpoint_offer.capability_id,
-        },
-    );
-    let recognition = member
-        .capabilities
-        .iter()
-        .find(|offer| offer.capability_id == placement.by_gear[&recognizer].capability_id)
-        .unwrap();
-    let capture_bound = (conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32)
-        .min(endpoint_offer.limits.max_queue_bytes)
-        .min(recognition.limits.max_queue_bytes);
+    let (uplink_source, uplink_sink, capture_bound, capture_kind) = if microphone.is_some() {
+        placement.by_gear.insert(
+            endpoint.clone(),
+            conduit_planner::PlacementChoice {
+                host_id: member.host_id.clone(),
+                capability_id: endpoint_offer.capability_id,
+            },
+        );
+        (
+            gear(conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND),
+            endpoint,
+            conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES,
+            conduit_audio::AUDIO_PCM_INFO_ID,
+        )
+    } else {
+        placement.by_gear.insert(
+            endpoint.clone(),
+            conduit_planner::PlacementChoice {
+                host_id: owner.host_id.clone(),
+                capability_id: endpoint_offer.capability_id,
+            },
+        );
+        let recognition = member
+            .capabilities
+            .iter()
+            .find(|offer| offer.capability_id == placement.by_gear[&recognizer].capability_id)
+            .unwrap();
+        let clip_bound = (conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32)
+            .min(endpoint_offer.limits.max_queue_bytes)
+            .min(recognition.limits.max_queue_bytes);
+        (
+            endpoint,
+            recognizer,
+            clip_bound,
+            conduit_audio::AUDIO_PCM_CLIP_INFO_ID,
+        )
+    };
     let audio_bound = conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES;
     let base = BaseImplementationId::from("fixture/pete-pcm-return@1");
     let mut line = process_owned_line_offer_with_limits(
@@ -128,7 +159,7 @@ pub(super) fn verify(
     uplink.contract.scope = conduit_core::LineScope::PointToPoint;
     let candidates = BTreeMap::from([
         ((ryan, convert), vec![line.line_id.clone()]),
-        ((endpoint, recognizer), vec![uplink.line_id.clone()]),
+        ((uplink_source, uplink_sink), vec![uplink.line_id.clone()]),
     ]);
     let line_ids = [line.line_id.clone(), uplink.line_id.clone()];
     let bases = [
@@ -197,12 +228,7 @@ pub(super) fn verify(
             )
         } else {
             assert_eq!(selected_line.line_id, line_ids[1]);
-            (
-                &owner.host_id,
-                &member.host_id,
-                capture_bound,
-                conduit_audio::AUDIO_PCM_CLIP_INFO_ID,
-            )
+            (&owner.host_id, &member.host_id, capture_bound, capture_kind)
         };
         assert_eq!(&selected_line.binding.source.host_id, source);
         assert_eq!(&selected_line.binding.sink.host_id, sink);
@@ -212,7 +238,13 @@ pub(super) fn verify(
     }
     if microphone.is_some() {
         body_scope::verify(&plan, &advertisements);
-        let clock = verify_standing_capture(&plan, &owner.host_id, capture_bound, audio_bound);
+        let clock = verify_standing_capture(
+            &plan,
+            &owner.host_id,
+            &member.host_id,
+            capture_bound,
+            audio_bound,
+        );
         if std::env::var_os("PETE_STANDING_CAPTURE_REPLAY").is_some() {
             whisper_reply_fixture::set_standing_clock(clock);
             execution::standing::run(compute, &mut robot, plot, &plan);
@@ -246,7 +278,8 @@ pub(super) fn verify(
 fn verify_standing_capture(
     plan: &conduit_core::Plan,
     host: &conduit_core::HostId,
-    clip_bound: u32,
+    compute: &conduit_core::HostId,
+    pcm_bound: u32,
     reply_bound: u32,
 ) -> u64 {
     use conduit_semantic_catalog::MICROPHONE_STANDING_PCM_SOURCE_KIND;
@@ -264,11 +297,32 @@ fn verify_standing_capture(
         .iter()
         .find(|gear| gear.kind_id.as_str() == MICROPHONE_STANDING_PCM_SOURCE_KIND)
         .unwrap();
-    let endpoint = fragment
+    let compute = plan
+        .fragments
+        .iter()
+        .find(|part| &part.host_id == compute)
+        .unwrap();
+    let endpoint = compute
         .placements
         .iter()
         .find(|gear| gear.kind_id.as_str() == conduit_tongues::SPEECH_ENDPOINT_KIND)
         .unwrap();
+    let recognizer = compute
+        .placements
+        .iter()
+        .find(|gear| {
+            gear.kind_id.as_str() == conduit_tongues::SPEECH_RECOGNIZE_COMMITTED_CLIPS_KIND
+        })
+        .unwrap();
+    let clip = compute
+        .connections
+        .iter()
+        .find(|cord| {
+            cord.source_placement_id == endpoint.placement_id
+                && cord.sink_placement_id == recognizer.placement_id
+        })
+        .unwrap();
+    assert!(clip.selected_line.is_none());
     assert_eq!(
         capture.implementation_id.as_str(),
         conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
@@ -282,7 +336,7 @@ fn verify_standing_capture(
                 && cord.sink_placement_id == endpoint.placement_id
         })
         .unwrap();
-    assert!(cord.selected_line.is_none());
+    assert!(cord.selected_line.is_some());
     assert_eq!(cord.item_capacity, 1);
     assert_eq!(
         cord.byte_capacity,
@@ -303,8 +357,8 @@ fn verify_standing_capture(
         conduit_std_offers::MICROPHONE_PCM_OPERATION
     );
     println!(
-        "Standing capture Plan {} lowers exact {} on {} with a one-block {}-byte local PCM Cord, {clip_bound}-byte clip uplink and {reply_bound}-byte reply Cord",
-        plan.plan_id.as_str(), call.contract_id.as_str(), host.as_str(), cord.byte_capacity,
+        "Standing capture Plan {} lowers exact {} on {} with a {pcm_bound}-byte PCM uplink, a {}-byte local clip Cord and {reply_bound}-byte reply Cord",
+        plan.plan_id.as_str(), call.contract_id.as_str(), host.as_str(), clip.byte_capacity,
     );
     u64::from(capture_node.0) + 1
 }
