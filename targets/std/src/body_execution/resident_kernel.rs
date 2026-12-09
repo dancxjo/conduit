@@ -2,10 +2,11 @@
 use super::{startup::PreparedStartupScope, *};
 use crate::{
     installed_std::body_kernel::{
-        funded::TickPreparationLayout, native_source::NativeBodySource, BodyExecutionState,
+        funded::TickPreparationLayout,
+        native_source::{NativeBodyOwner, NativeBodySource},
+        BodyExecutionState,
     },
     kernel_preparation::{ImageMemoryLease, KernelResourceReservation},
-    selected_native_source::InitializedNativeSource,
 };
 use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 
@@ -38,35 +39,54 @@ impl StdHost {
         timer: &mut T,
         interaction: Option<&BodyLiveForeQueue>,
         has_face_observer: bool,
-        coordinate: impl FnOnce(&mut Self, &mut PreparedResidentKernel<'_>, &mut T) -> Result<R, String>,
+        coordinate: impl FnOnce(
+            &mut Self,
+            &mut PreparedResidentKernel<'static>,
+            &mut T,
+        ) -> Result<R, String>,
     ) -> Result<R, String> {
-        self.with_resident_source_custody(|host, owners| {
-            let mut resident = PreparedResidentKernel::prepare(
-                host,
-                request,
-                play,
-                owners,
-                timer,
-                interaction,
-                has_face_observer,
-            )?;
-            let outcome = coordinate(host, &mut resident, timer);
-            let abort = if resident.committed {
-                Ok(())
-            } else {
-                resident.abort(host)
-            };
-            if !resident.reservations.is_empty() {
-                host.kernel_resources
-                    .quarantine_retirement(std::mem::take(&mut resident.reservations));
-                return Err(match outcome {
-                    Ok(_) => "resident coordinator returned with unreleased kernel custody".into(),
-                    Err(error) => format!("{error}. Resident kernel custody was not released"),
-                });
-            }
-            abort?;
-            outcome
-        })
+        self.with_retained_resident_source_custody(
+            |host, sources, [ambient_return, compiler_return]| {
+                let [ambient, compiler] = sources;
+                let owners = [
+                    Some(NativeBodyOwner::Retained {
+                        source: ambient,
+                        returned: ambient_return,
+                    }),
+                    Some(NativeBodyOwner::Retained {
+                        source: compiler,
+                        returned: compiler_return,
+                    }),
+                ];
+                let mut resident = PreparedResidentKernel::prepare(
+                    host,
+                    request,
+                    play,
+                    owners,
+                    timer,
+                    interaction,
+                    has_face_observer,
+                )?;
+                let outcome = coordinate(host, &mut resident, timer);
+                let abort = if resident.committed {
+                    Ok(())
+                } else {
+                    resident.abort(host)
+                };
+                if !resident.reservations.is_empty() {
+                    host.kernel_resources
+                        .quarantine_retirement(std::mem::take(&mut resident.reservations));
+                    return Err(match outcome {
+                        Ok(_) => {
+                            "resident coordinator returned with unreleased kernel custody".into()
+                        }
+                        Err(error) => format!("{error}. Resident kernel custody was not released"),
+                    });
+                }
+                abort?;
+                outcome
+            },
+        )
     }
 }
 
@@ -75,7 +95,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
         host: &mut StdHost,
         request: &BodyRunRequest<'_>,
         play: &BodyPlayIdentity,
-        owners: [Option<&'provider mut InitializedNativeSource>; 2],
+        owners: [Option<NativeBodyOwner<'provider, '_>>; 2],
         timer: &mut impl TimerAdapter,
         interaction: Option<&BodyLiveForeQueue>,
         has_face_observer: bool,
@@ -87,7 +107,6 @@ impl<'provider> PreparedResidentKernel<'provider> {
             &host.advertisement,
         )
         .map_err(|_| "resident preparation requires the exact current Body assignment")?;
-        let [ambient, compiler] = owners;
         let layout = TickPreparationLayout::prepare_resident_scope(
             request,
             scope,
@@ -95,7 +114,9 @@ impl<'provider> PreparedResidentKernel<'provider> {
             &host.kernel_resources,
             timer,
             host.playback.as_ref(),
-            [ambient.as_deref(), compiler.as_deref()],
+            owners
+                .each_ref()
+                .map(|owner| owner.as_ref().and_then(NativeBodyOwner::initialized)),
             interaction,
         )?;
         let memory = host
@@ -120,7 +141,7 @@ impl<'provider> PreparedResidentKernel<'provider> {
             &host.advertisement,
             host.playback.as_ref(),
             Some(NativeBodySource {
-                owners: [ambient, compiler],
+                owners,
                 registry: &host.base_registry,
                 host: &host.advertisement,
                 wake: request.wake,

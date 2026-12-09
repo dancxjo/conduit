@@ -1,5 +1,6 @@
 //! Shared ordinary Body runner with an optional exact supplied encounter owner.
 use super::*;
+use crate::installed_std::body_kernel::native_source::NativeBodyOwner;
 
 impl StdHost {
     #[allow(clippy::too_many_arguments)]
@@ -220,8 +221,10 @@ impl StdHost {
                 Some({
                     crate::installed_std::body_kernel::native_source::NativeBodySource {
                         owners: [
-                            self.native_source.as_mut(),
-                            self.native_source_compiler.as_mut(),
+                            self.native_source.as_mut().map(NativeBodyOwner::Borrowed),
+                            self.native_source_compiler
+                                .as_mut()
+                                .map(NativeBodyOwner::Borrowed),
                         ],
                         registry: &self.base_registry,
                         host: &self.advertisement,

@@ -12,6 +12,10 @@ pub(crate) struct NativeSourceReturnSlot {
 
 #[allow(dead_code)]
 impl NativeSourceReturnSlot {
+    pub(crate) const BACKING_BYTES: usize = core::mem::size_of::<
+        Mutex<Option<InitializedNativeSource>>,
+    >() + 2 * core::mem::size_of::<usize>();
+
     pub(crate) fn new() -> Self {
         Self {
             returned: Arc::new(Mutex::new(None)),
@@ -32,7 +36,7 @@ impl NativeSourceReturnSlot {
         self.returned.lock().unwrap().take()
     }
 
-    pub(super) fn retain(&self, owner: InitializedNativeSource) -> ReturningNativeSource {
+    pub(crate) fn retain(&self, owner: InitializedNativeSource) -> ReturningNativeSource {
         ReturningNativeSource {
             owner: Some(owner),
             returned: Arc::clone(&self.returned),

@@ -127,7 +127,21 @@ impl InitializedNativeSource {
             &conduit_body::BodyPlayIdentity,
         ),
     ) -> Result<Option<PreparedNativeSource<'a>>, String> {
-        self.prepare_scoped(
+        self.prepare_body_using(registry, host, fragment, lowered, context, |provider| {
+            provider
+        })
+    }
+
+    pub(crate) fn prepare_body_using<'a, P: BorrowMut<NativeProvider>>(
+        &'a mut self,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        context: (&Wake, &BodyPlan, &BodyPlayIdentity),
+        retain: impl FnOnce(&'a mut NativeProvider) -> P,
+    ) -> Result<Option<NativeSourceOperation<P>>, String> {
+        self.prepare_scoped_using(
             registry,
             host,
             fragment,
@@ -137,8 +151,10 @@ impl InitializedNativeSource {
                 plan: context.1,
                 play: context.2,
             },
+            retain,
         )
     }
+
     fn prepare_scoped<'a>(
         &'a mut self,
         registry: &BaseRegistry,
@@ -147,6 +163,18 @@ impl InitializedNativeSource {
         lowered: &LoweredPlanFragment,
         play: PlayScope<'_>,
     ) -> Result<Option<PreparedNativeSource<'a>>, String> {
+        self.prepare_scoped_using(registry, host, fragment, lowered, play, |provider| provider)
+    }
+
+    fn prepare_scoped_using<'a, P: BorrowMut<NativeProvider>>(
+        &'a mut self,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        play: PlayScope<'_>,
+        retain: impl FnOnce(&'a mut NativeProvider) -> P,
+    ) -> Result<Option<NativeSourceOperation<P>>, String> {
         let Some((node, operation)) = self.bind_scope(registry, host, fragment, lowered, play)?
         else {
             return Ok(None);
@@ -154,7 +182,7 @@ impl InitializedNativeSource {
         Ok(Some(NativeSourceOperation::new(
             node,
             operation,
-            &mut self.provider,
+            retain(&mut self.provider),
             self.definition.output_bytes as usize,
         )))
     }
@@ -191,7 +219,7 @@ impl InitializedNativeSource {
         })
     }
 
-    fn prepare_body_with_owner<P: BorrowMut<NativeProvider>>(
+    pub(crate) fn prepare_body_with_owner<P: BorrowMut<NativeProvider>>(
         slot: &mut Option<Self>,
         registry: &BaseRegistry,
         host: &HostAdvertisement,

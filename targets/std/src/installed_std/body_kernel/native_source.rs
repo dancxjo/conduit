@@ -1,5 +1,6 @@
 //! An actual retained immediate native owner beneath the ordinary Body kernel.
 use super::*;
+use crate::selected_native_source::return_slot::{NativeSourceReturnSlot, ReturningNativeSource};
 use crate::selected_native_source::{
     InitializedNativeSource, NativeProvider, NativeSourceOperation,
 };
@@ -9,14 +10,54 @@ use conduit_plan_lowering::lowering::LoweredPlanFragment;
 use std::borrow::BorrowMut;
 
 pub(crate) struct NativeBodySource<'owner, 'context> {
-    pub owners: [Option<&'owner mut InitializedNativeSource>; 2],
+    pub owners: [Option<NativeBodyOwner<'owner, 'context>>; 2],
     pub registry: &'context BaseRegistry,
     pub host: &'context HostAdvertisement,
     pub wake: &'context Wake,
     pub plan: &'context BodyPlan,
     pub play: &'context BodyPlayIdentity,
 }
-pub(super) type NativeSourceRoute<'a> = SourceRoute<&'a mut NativeProvider>;
+pub(crate) enum NativeBodyOwner<'owner, 'context> {
+    Borrowed(&'owner mut InitializedNativeSource),
+    Retained {
+        source: &'context mut Option<InitializedNativeSource>,
+        returned: &'context NativeSourceReturnSlot,
+    },
+}
+
+impl NativeBodyOwner<'_, '_> {
+    pub(crate) fn initialized(&self) -> Option<&InitializedNativeSource> {
+        match self {
+            Self::Borrowed(source) => Some(source),
+            Self::Retained { source, .. } => source.as_ref(),
+        }
+    }
+}
+
+pub(super) enum BodyNativeProvider<'a> {
+    Borrowed(&'a mut NativeProvider),
+    Retained(ReturningNativeSource),
+}
+
+impl Borrow<NativeProvider> for BodyNativeProvider<'_> {
+    fn borrow(&self) -> &NativeProvider {
+        match self {
+            Self::Borrowed(provider) => provider,
+            Self::Retained(provider) => provider.borrow(),
+        }
+    }
+}
+
+impl BorrowMut<NativeProvider> for BodyNativeProvider<'_> {
+    fn borrow_mut(&mut self) -> &mut NativeProvider {
+        match self {
+            Self::Borrowed(provider) => provider,
+            Self::Retained(provider) => provider.borrow_mut(),
+        }
+    }
+}
+
+pub(super) type NativeSourceRoute<'a> = SourceRoute<BodyNativeProvider<'a>>;
 
 pub(crate) struct SourceRoute<P: BorrowMut<NativeProvider>> {
     pub(crate) source: NativeSourceOperation<P>,
@@ -77,19 +118,42 @@ pub(super) fn prepare<'a>(
 }
 
 fn prepare_one<'a>(
-    owner: &'a mut InitializedNativeSource,
+    owner: NativeBodyOwner<'a, '_>,
     registry: &BaseRegistry,
     host: &HostAdvertisement,
     body: (&Wake, &BodyPlan, &BodyPlayIdentity),
     fragments: &[&PlanFragment],
     partitions: &[conduit_plan_lowering::lowering::LoweredPlanFragment],
 ) -> Result<Option<NativeSourceRoute<'a>>, String> {
-    let Some(selected) = select_route(owner, fragments, partitions)? else {
+    let Some(initialized) = owner.initialized() else {
         return Ok(None);
     };
-    let source = owner
-        .prepare_body(registry, host, selected.fragment, &selected.lowered, body)?
-        .ok_or("Body native owner lost its selected placement")?;
+    let Some(selected) = select_route(initialized, fragments, partitions)? else {
+        return Ok(None);
+    };
+    let source = match owner {
+        NativeBodyOwner::Borrowed(owner) => owner.prepare_body_using(
+            registry,
+            host,
+            selected.fragment,
+            &selected.lowered,
+            body,
+            BodyNativeProvider::Borrowed,
+        ),
+        NativeBodyOwner::Retained { source, returned } => {
+            returned.require_available()?;
+            InitializedNativeSource::prepare_body_with_owner(
+                source,
+                registry,
+                host,
+                selected.fragment,
+                &selected.lowered,
+                body,
+                |owner| BodyNativeProvider::Retained(returned.retain(owner)),
+            )
+        }
+    }?
+    .ok_or("Body native owner lost its selected placement")?;
     Ok(Some(selected.install(source)))
 }
 
