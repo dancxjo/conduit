@@ -432,6 +432,67 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
     );
 }
 
+#[test]
+fn retained_ambient_route_returns_its_provider_after_pending_work_drains() {
+    use crate::installed_std::body_kernel::native_source::prepare_returning;
+    use crate::selected_native_source::return_slot::NativeSourceReturnSlot;
+    use conduit_kernel::{
+        scheduler::HostCallRequest, BoundedValueRef, HostCallId, RequestId, ValueStorage,
+    };
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let (checked, image) = checked_image(endpoint);
+    let mut host = initialized_host(&checked, &image, endpoint, false);
+    let (wake, plan) = ambient_plan(&host, conduit_std_offers::AmbientFaceProjection::Home);
+    let play = host.prospective_body_play(&wake, &plan).unwrap();
+    let fragment = &plan.plots[0].plan.fragments[0];
+    let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+    let mut returned = NativeSourceReturnSlot::new();
+    for sequence in play.play_sequence..=play.play_sequence + 1 {
+        let play = conduit_body::BodyPlayIdentity::bind(&plan, sequence);
+        let mut operation = prepare_returning(
+            &mut host.native_source,
+            &returned,
+            &host.base_registry,
+            &host.advertisement,
+            (&wake, &plan, &play),
+            &[fragment],
+            std::slice::from_ref(&lowered),
+        )
+        .unwrap()
+        .unwrap()
+        .source;
+        let mut values = conduit_kernel::HostedValueStore::new(1, 32, 32).unwrap();
+        let input = conduit_time::encode_tick(0);
+        let value = values.store(&input).unwrap();
+        let request = HostCallRequest {
+            node: operation.node,
+            request: RequestId(0),
+            call: HostCallId(0),
+            input: BoundedValueRef::new(value, operation.input_bytes()).unwrap(),
+        };
+        assert_eq!(operation.read(request, &input).unwrap(), None);
+        assert!(operation.is_pending());
+        assert!(host.native_source.is_none());
+        assert!(returned.take_returned().is_none());
+        assert!(returned.require_available().is_err());
+
+        drop(operation);
+
+        assert!(returned.require_available().is_err());
+        let provider = returned.take_returned().unwrap();
+        assert!(provider.has_image_backing());
+        host.native_source = Some(provider);
+        returned.require_available().unwrap();
+    }
+    assert!(
+        host.native_source_worker_inspection()
+            .unwrap()
+            .idle_backing_is_reserved
+    );
+}
+
 struct Capture {
     control: crate::RunControl,
     current: Option<crate::body_execution::CommittedFaceContribution>,

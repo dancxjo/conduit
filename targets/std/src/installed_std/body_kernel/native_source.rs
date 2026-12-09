@@ -119,6 +119,38 @@ pub(crate) fn prepare_owned(
     Ok(Some(selected.install(source)))
 }
 
+#[allow(dead_code)]
+pub(crate) fn prepare_returning(
+    slot: &mut Option<InitializedNativeSource>,
+    returned: &crate::selected_native_source::return_slot::NativeSourceReturnSlot,
+    registry: &BaseRegistry,
+    host: &HostAdvertisement,
+    body: (&Wake, &BodyPlan, &BodyPlayIdentity),
+    fragments: &[&PlanFragment],
+    partitions: &[LoweredPlanFragment],
+) -> Result<
+    Option<SourceRoute<crate::selected_native_source::return_slot::ReturningNativeSource>>,
+    String,
+> {
+    let Some(owner) = slot.as_ref() else {
+        return Ok(None);
+    };
+    let Some(selected) = select_route(owner, fragments, partitions)? else {
+        return Ok(None);
+    };
+    let source = InitializedNativeSource::prepare_returning_body(
+        slot,
+        returned,
+        registry,
+        host,
+        selected.fragment,
+        &selected.lowered,
+        body,
+    )?
+    .ok_or("Body native owner lost its selected placement")?;
+    Ok(Some(selected.install(source)))
+}
+
 struct SelectedRoute<'a> {
     fragment: &'a PlanFragment,
     lowered: LoweredPlanFragment,
