@@ -272,15 +272,15 @@ impl NativeRoute {
             #[serde(borrow)]
             face: &'a RawValue,
             #[serde(borrow)]
-            grant: &'a RawValue,
+            grant: Option<&'a RawValue>,
         }
         let reply: Reply<'_> = serde_json::from_slice(self.raw.bytes())
             .map_err(|error| format!("native refresh envelope:{error}"))?;
         if reply.schema != "conduit.body/native-owner-return-refresh-response@1" {
             return Err("native refresh schema".into());
         }
-        let grant: Grant =
-            serde_json::from_str(reply.grant.get()).map_err(|error| error.to_string())?;
+        let grant = reply.grant.ok_or_else(|| refresh_refusal(reply.face))?;
+        let grant: Grant = serde_json::from_str(grant.get()).map_err(|error| error.to_string())?;
         validate_grant(&grant, &self.request)?;
         let face_offset = reply.face.get().as_ptr() as usize - self.raw.bytes().as_ptr() as usize;
         let face_len = reply.face.get().len();
@@ -401,3 +401,49 @@ struct Initial<'a> {
 #[cfg(test)]
 #[path = "native_route/tests.rs"]
 mod tests;
+
+fn refresh_refusal(face: &RawValue) -> String {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Refusal<'a> {
+        schema: &'a str,
+        outcome: &'a str,
+        code: &'a str,
+    }
+
+    match serde_json::from_str::<Refusal<'_>>(face.get()) {
+        Ok(refusal)
+            if refusal.schema == OWNER_FACE_RESPONSE_SCHEMA
+                && refusal.outcome == "refused"
+                && !refusal.code.is_empty()
+                && refusal.code.len() <= 256
+                && !refusal.code.chars().any(char::is_control) =>
+        {
+            format!("native Face refresh refused: {}", refusal.code)
+        }
+        _ => "native Face refresh omitted its required grant".into(),
+    }
+}
+
+#[cfg(test)]
+mod refresh_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn absent_refresh_grant_reports_only_a_typed_refusal() {
+        let refusal = serde_json::json!({
+            "schema": OWNER_FACE_RESPONSE_SCHEMA, "outcome": "refused", "code": "face-unavailable"
+        });
+        let raw = serde_json::value::to_raw_value(&refusal).unwrap();
+        assert_eq!(
+            refresh_refusal(&raw),
+            "native Face refresh refused: face-unavailable"
+        );
+        let malformed =
+            serde_json::value::to_raw_value(&serde_json::json!({"outcome":"snapshot"})).unwrap();
+        assert_eq!(
+            refresh_refusal(&malformed),
+            "native Face refresh omitted its required grant"
+        );
+    }
+}
