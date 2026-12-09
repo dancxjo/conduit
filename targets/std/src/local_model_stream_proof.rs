@@ -242,7 +242,11 @@ fn run_with_selected_output(
     let hosts = [host.advertisement().clone()];
     let choices = conduit_planner::default_expanded_placements(&authored.expanded, &hosts)
         .map_err(|e| e.to_string())?;
-    let capacity = conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
+    let capacity = if mode == Output::Replies {
+        conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32
+    } else {
+        conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
+    };
     let boundaries = [
         (PortDirection::Input, "request"),
         (PortDirection::Output, "chunks"),

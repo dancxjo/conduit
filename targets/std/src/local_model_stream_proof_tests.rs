@@ -121,8 +121,11 @@ fn committed_sentence_crosses_flow_fore_before_provider_terminal() {
     let text = "The creek is quiet. The trail is clear.";
     let fake = provider(
         &[
-            (0, "The creek is".into()),
-            (1, " quiet. The trail is clear.".into()),
+            (0, "The creek is quiet. ".into()),
+            (1, "The".into()),
+            (2, " trail".into()),
+            (3, " is".into()),
+            (4, " clear.".into()),
         ],
         count.clone(),
     );
@@ -171,27 +174,25 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
             );
             assert_eq!(input, PROMPT.as_bytes());
             assert!(self.reply < 2);
-            let first = "The creek is quiet. ";
-            let tail = "The trail is";
-            let text = match self.chunk {
-                0 => first,
-                1 => tail,
-                _ => {
-                    assert!(self.provider.delivered.load(Ordering::Relaxed) > self.reply * 3);
-                    self.reply += 1;
-                    self.chunk = 0;
-                    return LocalModelStreamStep::Terminal(
-                        GeneratedTextFlowEvidence::new(
-                            2,
-                            (first.len() + tail.len()) as u64,
-                            GeneratedTextFlowTerminal::Completed,
-                            false,
-                        )
-                        .unwrap(),
-                    );
-                }
+            let parts = ["The creek is quiet. ", "The", " trail", " is"];
+            let Some(text) = parts.get(self.chunk as usize) else {
+                assert!(
+                    self.provider.delivered.load(Ordering::Relaxed) > self.reply * 3,
+                    "the reply must emit committed speech before provider completion"
+                );
+                self.reply += 1;
+                self.chunk = 0;
+                return LocalModelStreamStep::Terminal(
+                    GeneratedTextFlowEvidence::new(
+                        parts.len() as u64,
+                        parts.iter().map(|delta| delta.len() as u64).sum(),
+                        GeneratedTextFlowTerminal::Completed,
+                        false,
+                    )
+                    .unwrap(),
+                );
             };
-            let chunk = GeneratedTextChunk::new(self.chunk, text.into()).unwrap();
+            let chunk = GeneratedTextChunk::new(self.chunk, (*text).into()).unwrap();
             self.chunk += 1;
             LocalModelStreamStep::Chunk(chunk)
         }
