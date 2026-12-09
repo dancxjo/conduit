@@ -1,7 +1,7 @@
 use super::selected_speaker::{PreparedAplayStart, SpeakerCheckFailure};
 use super::{
-    discover_alsa_playback, HostedPlaybackSelection, BUFFER_FRAMES, PERIOD_FRAMES, SAMPLE_RATE_HZ,
-    SOURCE_CLOCK_ID,
+    discover_alsa_playback, HostedPlaybackSelection, BUFFER_FRAMES, PERIOD_FRAMES,
+    REPLY_BUFFER_FRAMES, SAMPLE_RATE_HZ, SOURCE_CLOCK_ID,
 };
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
@@ -135,9 +135,15 @@ impl AlsaAplaySession {
         }
     }
 
-    pub(super) fn resolved_checked(selection: HostedPlaybackSelection) -> Result<Self, String> {
-        let prepared = Box::new(PreparedAplayStart::prepare(&selection)?);
+    pub(super) fn resolved_checked(
+        selection: HostedPlaybackSelection,
+        reply: bool,
+    ) -> Result<Self, String> {
+        let prepared = Box::new(PreparedAplayStart::prepare(&selection, reply)?);
         let mut session = Self::resolved(selection);
+        if reply {
+            session.metrics.buffer_frames = REPLY_BUFFER_FRAMES;
+        }
         session.prepared_start = Some(prepared);
         Ok(session)
     }
@@ -161,7 +167,11 @@ impl AlsaAplaySession {
             timing_class: "measured-hosted-best-effort",
             clock_correlation: "first-commit-monotonic-observed-no-hardware-timestamp-guarantee",
             controlled_staging_bytes: 0,
-            external_buffer_class: "configured-alsa-hw-1024-frames",
+            external_buffer_class: if self.metrics.buffer_frames == REPLY_BUFFER_FRAMES {
+                "configured-alsa-hw-24000-frames"
+            } else {
+                "configured-alsa-hw-1024-frames"
+            },
         }
     }
 

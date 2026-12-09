@@ -3,6 +3,13 @@ use super::*;
 use crate::hosted_process::layout::process_layout;
 use std::mem::size_of;
 pub(crate) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Result<usize, String> {
+    preparation_bytes_for_playback(selection, false)
+}
+
+pub(in crate::hosted_audio) fn preparation_bytes_for_playback(
+    selection: &HostedPlaybackSelection,
+    reply: bool,
+) -> Result<usize, String> {
     let endpoint = super::super::playback_identity::endpoint_len(selection, "std/alsa-output/")
         .ok_or("speaker endpoint overflow")?;
     let pool = super::super::playback_identity::endpoint_len(selection, "std/audio/alsa/")
@@ -53,7 +60,7 @@ pub(crate) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Result<u
     add((ARGUMENTS.len() + 1)
         .checked_mul(size_of::<OsString>())
         .ok_or("speaker argv overflow")?)?;
-    for value in ARGUMENTS {
+    for value in playback_arguments(reply) {
         add(value.len())?;
     }
     add(target)?;
@@ -67,9 +74,8 @@ pub(crate) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Result<u
     )?;
     let playback = process_layout(
         "/usr/bin/aplay".len(),
-        ARGUMENTS
-            .iter()
-            .map(|value| value.len())
+        playback_arguments(reply)
+            .map(str::len)
             .chain(std::iter::once(target)),
         0,
         4096,

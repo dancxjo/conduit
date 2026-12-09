@@ -20,7 +20,7 @@ fn selection() -> HostedPlaybackSelection {
 #[test]
 fn checked_session_prepares_alsa_launch_without_opening_pcm() {
     let selected = selection().with_executable_sha256("ab".repeat(32)).unwrap();
-    let session = AlsaAplaySession::resolved_checked(selected).unwrap();
+    let session = AlsaAplaySession::resolved_checked(selected, false).unwrap();
     assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
     assert!(session.child.is_none());
     assert!(session.stdin.is_none());
@@ -32,7 +32,7 @@ fn checked_session_prepares_alsa_launch_without_opening_pcm() {
 fn checked_stop_reaps_a_live_child_and_is_idempotent() {
     use std::os::unix::process::CommandExt;
     let picked = selection().with_executable_sha256("ab".repeat(32)).unwrap();
-    let mut session = AlsaAplaySession::resolved_checked(picked).unwrap();
+    let mut session = AlsaAplaySession::resolved_checked(picked, false).unwrap();
     let child = Command::new("/bin/sleep")
         .arg("10")
         .process_group(0)
@@ -134,7 +134,8 @@ fn reply_completion_reaps_child_and_flow_close_retires_session() {
     use conduit_audio::{PcmReplyEvent, PCM_REPLY_EVENT_PREFIX_BYTES};
 
     let picked = selection().with_executable_sha256("ab".repeat(32)).unwrap();
-    let mut session = AlsaAplaySession::resolved_checked(picked).unwrap();
+    let mut session = AlsaAplaySession::resolved_checked(picked, true).unwrap();
+    assert_eq!(session.metrics().buffer_frames, REPLY_BUFFER_FRAMES);
     session.child = Some(Command::new("/bin/true").spawn().unwrap());
     session.lifecycle = PlaybackLifecycle::FirstFrameCommitted;
     assert_eq!(

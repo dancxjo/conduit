@@ -309,7 +309,7 @@ pub(super) fn prepare_session(
     {
         return Err("planned audio/play resource is stale or differs from selection".to_string());
     }
-    crate::hosted_audio::PlaybackSession::resolved(selected.clone())
+    crate::hosted_audio::PlaybackSession::resolved(selected.clone(), reply(placement))
 }
 
 pub(super) fn execute(

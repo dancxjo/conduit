@@ -37,6 +37,7 @@ pub const SAMPLE_RATE_HZ: u32 = 48_000;
 pub const CHANNELS: u8 = 2;
 pub const PERIOD_FRAMES: u16 = conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_FRAMES;
 pub const BUFFER_FRAMES: u16 = conduit_semantic_catalog::AUDIO_PLAY_ALSA_BUFFER_FRAMES;
+const REPLY_BUFFER_FRAMES: u16 = 24_000;
 pub const SOURCE_CLOCK_ID: u64 = 1;
 pub const SPOKEN_QUEUE_FRAMES: u32 = 96_000;
 pub const SPOKEN_START_FRAMES: u32 = 60_000;
@@ -215,7 +216,7 @@ impl HostedPlaybackSelection {
         if !self.supports_continuous_playback() || !cfg!(conduit_prepared_process_layout) {
             return Err("standing playback needs a prepared direct speaker".into());
         }
-        startup_chime::layout::preparation_bytes(self)?
+        startup_chime::layout::preparation_bytes_for_playback(self, true)?
             .checked_add(core::mem::size_of::<selected_speaker::PreparedAplayStart>())
             .ok_or_else(|| "prepared standing speaker backing overflow".into())
     }
@@ -246,7 +247,32 @@ impl HostedPlaybackSelection {
         host_id: HostId,
     ) -> Option<RealizationAdvertisement> {
         let mut advertisement = self.continuous_realization_advertisement(host_id)?;
+        use conduit_semantic_catalog::*;
         advertisement.capability_id = CapabilityId::from("audio-play-pcm-replies");
+        for characteristic in &mut advertisement.characteristics {
+            match characteristic.definition.characteristic_id.as_str() {
+                AUDIO_BUFFER_FRAMES_CHARACTERISTIC => {
+                    *characteristic = count(
+                        AUDIO_BUFFER_FRAMES_CHARACTERISTIC,
+                        u64::from(REPLY_BUFFER_FRAMES),
+                    );
+                }
+                AUDIO_STARTUP_POLICY_CHARACTERISTIC => {
+                    *characteristic = label(
+                        AUDIO_STARTUP_POLICY_CHARACTERISTIC,
+                        "start-on-hardware-buffer-fill-or-reply-close",
+                    );
+                }
+                AUDIO_DRAIN_POLICY_CHARACTERISTIC => {
+                    *characteristic = label(
+                        AUDIO_DRAIN_POLICY_CHARACTERISTIC,
+                        "drain-on-reply-close-stop-on-cancel",
+                    );
+                }
+                _ => {}
+            }
+        }
+        advertisement.characteristics.sort();
         Some(advertisement)
     }
 
@@ -317,7 +343,10 @@ pub(crate) enum PlaybackSession {
 }
 
 impl PlaybackSession {
-    pub(crate) fn resolved(selection: HostedPlaybackSelection) -> Result<Self, String> {
+    pub(crate) fn resolved(
+        selection: HostedPlaybackSelection,
+        reply: bool,
+    ) -> Result<Self, String> {
         if selection.delivery_mode == PlaybackDeliveryMode::BoundedSpeech {
             return staged::StagedPlaybackSession::prepare(selection).map(Self::Staged);
         }
@@ -326,7 +355,7 @@ impl PlaybackSession {
             return Ok(Self::resolved_direct(selection));
         }
         if selection.executable_digest().is_some() && cfg!(conduit_prepared_process_layout) {
-            return AlsaAplaySession::resolved_checked(selection).map(Self::Alsa);
+            return AlsaAplaySession::resolved_checked(selection, reply).map(Self::Alsa);
         }
         Ok(Self::resolved_direct(selection))
     }

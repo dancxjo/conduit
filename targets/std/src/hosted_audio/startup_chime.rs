@@ -12,6 +12,19 @@ use conduit_kernel::{Failure, FailureCode, HostCallDisposition, HostCallOutcome}
 use std::{ffi::OsString, path::Path, time::Duration};
 pub(crate) mod layout;
 pub(crate) const PCM_BYTES: usize = conduit_synth::STARTUP_CHIME_FRAMES as usize * 4;
+const DIRECT_BUFFER_ARGUMENT: &str = "--buffer-size=1024";
+const REPLY_BUFFER_ARGUMENT: &str = "--buffer-size=24000";
+
+pub(super) fn playback_arguments(reply: bool) -> impl Iterator<Item = &'static str> {
+    ARGUMENTS.iter().copied().map(move |argument| {
+        if reply && argument == DIRECT_BUFFER_ARGUMENT {
+            REPLY_BUFFER_ARGUMENT
+        } else {
+            argument
+        }
+    })
+}
+
 pub(super) const ARGUMENTS: &[&str] = &[
     "--quiet",
     "--file-type=raw",
@@ -19,7 +32,7 @@ pub(super) const ARGUMENTS: &[&str] = &[
     "--rate=48000",
     "--channels=2",
     "--period-size=256",
-    "--buffer-size=1024",
+    DIRECT_BUFFER_ARGUMENT,
     "--disable-resample",
     "--disable-channels",
     "--disable-format",

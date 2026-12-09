@@ -101,10 +101,13 @@ pub(super) struct PreparedAplayStart {
 }
 
 impl PreparedAplayStart {
-    pub(super) fn prepare(selection: &HostedPlaybackSelection) -> Result<Self, String> {
+    pub(super) fn prepare(
+        selection: &HostedPlaybackSelection,
+        reply: bool,
+    ) -> Result<Self, String> {
         let speaker = PreparedSpeakerCheck::prepare(selection)?;
         let mut arguments = Vec::with_capacity(super::startup_chime::ARGUMENTS.len() + 1);
-        arguments.extend(super::startup_chime::ARGUMENTS.iter().map(OsString::from));
+        arguments.extend(super::startup_chime::playback_arguments(reply).map(OsString::from));
         arguments.push(selection.alsa_target().into());
         let command = PreparedProcess::prepare_funded(
             &ProcessRequest {
