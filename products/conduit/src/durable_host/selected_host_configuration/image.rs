@@ -200,7 +200,7 @@ impl Selection {
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
             ) && base.initialization.is_some()
         });
-        if model_selected && (ambient_selected || quantity_selected || self.requires_scanout()?) {
+        if model_selected && (quantity_selected || self.requires_scanout()?) {
             return Err("selected model equipment requires a headless speech IMAGE".into());
         }
         if quantity_selected {
@@ -281,6 +281,27 @@ impl Selection {
         if self.requires_scanout()? {
             return Err("selected scanout requires the native-display product feature and actual initialized output".into());
         }
+        #[cfg(target_os = "linux")]
+        let body = if image
+            .manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+        {
+            let binding = _installed
+                .and_then(|(_, installation)| installation.body_state.as_ref())
+                .ok_or("selected conversation context requires a retained Body owner")?;
+            let bytes = super::super::installation_read::read_checked_biography(binding)?;
+            let biography: conduit_body::BodyBiographyEvidence =
+                serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            biography.validate().map_err(|error| format!("{error:?}"))?;
+            if biography.body_id.as_str() != binding.body_id {
+                return Err("retained Body identity differs".into());
+            }
+            Some(biography.body_id)
+        } else {
+            None
+        };
         if ambient_selected {
             let cpu = cpu_selected
                 .then(|| {
@@ -354,29 +375,19 @@ impl Selection {
                     compiler,
                     cpu,
                     creche,
+                    #[cfg(target_os = "linux")]
+                    recognizer,
+                    #[cfg(not(target_os = "linux"))]
+                    recognizer: None,
+                    #[cfg(target_os = "linux")]
+                    body: body.as_ref(),
+                    #[cfg(not(target_os = "linux"))]
+                    body: None,
                 },
             );
         }
         #[cfg(target_os = "linux")]
         if speech_input || model_selected {
-            let body =
-                if image.manifest.implementations.iter().any(|id| {
-                    id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-                }) {
-                    let binding = _installed
-                        .and_then(|(_, installation)| installation.body_state.as_ref())
-                        .ok_or("selected conversation context requires a retained Body owner")?;
-                    let bytes = super::super::installation_read::read_checked_biography(binding)?;
-                    let biography: conduit_body::BodyBiographyEvidence =
-                        serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-                    biography.validate().map_err(|error| format!("{error:?}"))?;
-                    if biography.body_id.as_str() != binding.body_id {
-                        return Err("retained Body identity differs".into());
-                    }
-                    Some(biography.body_id)
-                } else {
-                    None
-                };
             return StdHost::from_selected_speech_input_image_for_body(
                 config,
                 image,

@@ -187,6 +187,46 @@ impl crate::StdHost {
     where
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
     {
+        unsafe {
+            Self::from_selected_ambient_owner_image_with_speech(
+                config,
+                image,
+                catalog,
+                checked,
+                playback,
+                grant,
+                prepare_deck,
+                compiler,
+                cpu,
+                creche,
+                None,
+                None,
+            )
+        }
+    }
+
+    /// Stage locally selected speech equipment and Ambient on the same ledger.
+    ///
+    /// # Safety
+    /// The Root must own the selected Sources and bound each worker factory.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn from_selected_ambient_owner_image_with_speech<F>(
+        config: crate::StdHostConfig,
+        image: &conduit_host_make::HostImage,
+        catalog: &conduit_host_make::MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        grant: conduit_core::AuthorityGrant,
+        prepare_deck: F,
+        compiler: Option<crate::ImageImmediateSource<'_>>,
+        cpu: Option<crate::SelectedCpuWorkspace>,
+        creche: Option<crate::ImageCrecheSlot<'_>>,
+        recognizer: Option<crate::hosted_speech_recognition::WhisperSpeechAdapter>,
+        body: Option<&conduit_body::BodyId>,
+    ) -> Result<Self, String>
+    where
+        F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
+    {
         use crate::{
             image_initialization::{prepare_playback_on, InitialBases},
             kernel_preparation::StagedImageMemory,
@@ -207,20 +247,17 @@ impl crate::StdHost {
                 prepare_playback_on(&config, image, catalog, checked, selected, &memory)
             })
             .transpose()?;
-        Self::from_selected_initial_bases(
-            config.clone(),
-            image,
-            catalog,
-            InitialBases {
-                worker: Some(worker),
-                compiler,
-                cpu,
-                creche,
-                playback,
-                memory: Some(memory),
-                ..InitialBases::default()
-            },
-        )
+        let mut initial = InitialBases {
+            worker: Some(worker),
+            compiler,
+            cpu,
+            creche,
+            playback,
+            ..InitialBases::default()
+        };
+        initial.stage_speech(&config, image, catalog, checked, &memory, recognizer, body)?;
+        initial.memory = Some(memory);
+        Self::from_selected_initial_bases(config.clone(), image, catalog, initial)
     }
 }
 

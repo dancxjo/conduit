@@ -55,6 +55,32 @@ impl StdHost {
     ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
+        let playback = speaker
+            .map(|selected| {
+                prepare_playback_on(&config, image, catalog, checked, selected, &memory)
+            })
+            .transpose()?;
+        let mut initial = InitialBases {
+            playback,
+            ..InitialBases::default()
+        };
+        initial.stage_speech(&config, image, catalog, checked, &memory, recognizer, body)?;
+        initial.memory = Some(memory);
+        Self::from_selected_initial_bases(config.clone(), image, catalog, initial)
+    }
+}
+
+impl InitialBases<'_> {
+    pub(crate) fn stage_speech(
+        &mut self,
+        config: &StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        memory: &StagedImageMemory<'_>,
+        recognizer: Option<crate::hosted_speech_recognition::WhisperSpeechAdapter>,
+        body: Option<&conduit_body::BodyId>,
+    ) -> Result<(), String> {
         let conversation_context = if image
             .manifest
             .implementations
@@ -64,52 +90,42 @@ impl StdHost {
             let body =
                 body.ok_or("selected conversation context requires a retained Body owner")?;
             Some(crate::BodyConversationContextSource::pending_in_image(
-                body, &memory,
+                body, memory,
             )?)
         } else {
             None
         };
         let microphone =
-            InitialMicrophone::stage_if_selected(&config, image, catalog, checked, &memory)?;
+            InitialMicrophone::stage_if_selected(config, image, catalog, checked, memory)?;
         let recognition = recognizer
-            .map(|adapter| InitialWhisper::prepare(&config, image, checked, adapter))
-            .transpose()?;
-        let playback = speaker
-            .map(|selected| {
-                prepare_playback_on(&config, image, catalog, checked, selected, &memory)
-            })
+            .map(|adapter| InitialWhisper::prepare(config, image, checked, adapter))
             .transpose()?;
         #[cfg(all(
             feature = "native-model-backing",
             target_arch = "x86_64",
             target_env = "gnu"
         ))]
-        let ryan = super::ryan::InitialRyan::stage_if_selected(&config, image, checked, &memory)?;
+        let ryan = super::ryan::InitialRyan::stage_if_selected(config, image, checked, memory)?;
         #[cfg(feature = "native-model-backing")]
         let ollama = super::ollama::InitialOllama::stage_if_selected(
-            &config, image, catalog, checked, &memory,
+            config, image, catalog, checked, memory,
         )?;
-        Self::from_selected_initial_bases(
-            config.clone(),
-            image,
-            catalog,
-            InitialBases {
-                microphone,
-                #[cfg(all(
-                    feature = "native-model-backing",
-                    target_arch = "x86_64",
-                    target_env = "gnu"
-                ))]
-                ryan,
-                #[cfg(feature = "native-model-backing")]
-                ollama,
-                recognition,
-                conversation_context,
-                playback,
-                memory: Some(memory),
-                ..InitialBases::default()
-            },
-        )
+        self.conversation_context = conversation_context;
+        self.microphone = microphone;
+        self.recognition = recognition;
+        #[cfg(all(
+            feature = "native-model-backing",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ))]
+        {
+            self.ryan = ryan;
+        }
+        #[cfg(feature = "native-model-backing")]
+        {
+            self.ollama = ollama;
+        }
+        Ok(())
     }
 }
 
