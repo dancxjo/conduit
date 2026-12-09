@@ -119,25 +119,50 @@ impl TickPreparationLayout {
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
+        Self::prepare_local_plots(
+            request,
+            &request.plan.plots,
+            host,
+            ledger,
+            timer,
+            has_output,
+            selected_playback,
+            native,
+            interaction,
+            residence,
+            inputs,
+        )
+    }
+
+    // The Body context supplies authority and identity. The selected resident
+    // partitions supply the kernel storage and Fore inventory.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_local_plots<T: TimerAdapter>(
+        request: &BodyRunRequest<'_>,
+        plots: &[conduit_body::BodyPlotPlan],
+        host: &HostAdvertisement,
+        ledger: &KernelResourceLedger,
+        timer: &T,
+        has_output: bool,
+        selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+        native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
+        interaction: Option<&BodyLiveForeQueue>,
+        residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
+        inputs: &[ExternalForeInput],
+    ) -> Result<Self, String> {
         if request.keyboard.is_some()
             || request.plan.body_time_requirement.is_some()
             || !request.plan.mask_topologies.is_empty()
-            || request.plan.plots.is_empty()
-            || request.plan.plots.len() > conduit_body::MAX_BODY_PLOTS
+            || plots.is_empty()
+            || plots.len() > conduit_body::MAX_BODY_PLOTS
         {
             return Err("selected IMAGE funded profile supports finite Tick/startup only".into());
         }
-        ledger.preflight_image_shape(
-            request
-                .plan
-                .plots
-                .iter()
-                .flat_map(|part| &part.plan.fragments),
-        )?;
+        ledger.preflight_image_shape(plots.iter().flat_map(|part| &part.plan.fragments))?;
         if let Some(queue) = interaction {
-            fore::validate_interaction(request, queue)?;
+            fore::validate_interaction(plots, request.control, queue)?;
         }
-        let first = &request.plan.plots[0].plan;
+        let first = &plots[0].plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
         let mut items = 0u16;
@@ -148,7 +173,7 @@ impl TickPreparationLayout {
         let mut tick_vectors = 0usize;
         let mut maximum_deliveries = 0u16;
         let mut fore_count = 0usize;
-        for (index, part) in request.plan.plots.iter().enumerate() {
+        for (index, part) in plots.iter().enumerate() {
             plans[index] = &part.plan;
             reservations[index] = (&part.plan, false);
             if part.plan.fragments.len() != 1 {
@@ -308,7 +333,7 @@ impl TickPreparationLayout {
                     .ok_or("Tick Fore count overflow")?;
             }
         }
-        let n = request.plan.plots.len();
+        let n = plots.len();
         let plans = &plans[..n];
         let lowered = lower_local_fragment_set_layout_from_plans(
             plans,
@@ -380,7 +405,7 @@ impl TickPreparationLayout {
         add(&mut peak, diagnostic::CAPACITY)?;
         add(&mut peak, diagnostic::CAPACITY)?;
         metadata(&mut peak, &lowered, n)?;
-        fore::backing(&mut peak, request, interaction, residence)?;
+        fore::backing(&mut peak, plots, interaction, residence)?;
         if let Some(selected) = residence {
             residence::prepare_bound(&mut peak, request, selected, inputs)?;
         }

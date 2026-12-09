@@ -17,18 +17,13 @@ pub(super) fn output_items(
 
 pub(super) fn backing(
     bytes: &mut usize,
-    request: &BodyRunRequest<'_>,
+    plots: &[conduit_body::BodyPlotPlan],
     interaction: Option<&BodyLiveForeQueue>,
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> Result<(), String> {
     use conduit_plan_lowering::lowering::LoweredForePort;
     let mut outputs = 0usize;
-    for port in request
-        .plan
-        .plots
-        .iter()
-        .flat_map(|p| &p.plan.fragments[0].fore_ports)
-    {
+    for port in plots.iter().flat_map(|p| &p.plan.fragments[0].fore_ports) {
         let mut descriptor = port
             .front_port_id
             .0
@@ -119,17 +114,14 @@ pub(super) fn backing(
 }
 
 pub(super) fn validate_interaction(
-    request: &BodyRunRequest<'_>,
+    plots: &[conduit_body::BodyPlotPlan],
+    control: &crate::RunControl,
     queue: &BodyLiveForeQueue,
 ) -> Result<(), String> {
-    let mut plans = request
-        .plan
-        .plots
+    let mut plans = plots
         .iter()
-        .filter(|part| queue.matches_plan(&part.plan, request.control));
-    let inputs = request
-        .plan
-        .plots
+        .filter(|part| queue.matches_plan(&part.plan, control));
+    let inputs = plots
         .iter()
         .flat_map(|part| &part.plan.fragments)
         .flat_map(|fragment| &fragment.fore_ports)
