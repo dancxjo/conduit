@@ -47,3 +47,18 @@ fn held_key_byte_view_checks_full_extent_without_reserved_enum_conversions() {
     assert!(held_key_bytes(&[0; 513]).is_err());
     assert!(held_key_bytes(&[2]).is_err());
 }
+
+#[test]
+fn consumer_scancode_has_no_keyboard_occurrence() {
+    let consumer = Scancode::from_i32(266).expect("SDL consumer scancode");
+    for transition in [KeyTransition::Pressed, KeyTransition::Released] {
+        assert_eq!(
+            translate_key(Some(consumer), Mod::NOMOD, transition),
+            Ok(None)
+        );
+    }
+    assert!(matches!(
+        translate_key(None, Mod::NOMOD, KeyTransition::Pressed),
+        Err(NativeInputRefusal::InvalidKey { scancode: None })
+    ));
+}
