@@ -4,7 +4,7 @@ use super::state;
 mod invited;
 #[path = "startup_member.rs"]
 mod startup_member;
-pub(crate) use startup_member::{CohortWorker, StartupSelection};
+pub(crate) use startup_member::{CohortSelection, CohortWorker, StartupSelection};
 #[path = "participants/mod.rs"]
 mod participants;
 use conduit_body::{
@@ -73,6 +73,8 @@ mod planning;
 mod runtime_face;
 #[path = "workset_revision.rs"]
 mod workset_revision;
+#[cfg(target_os = "linux")]
+pub(in crate::durable_host) use workset_revision::operator::adopt_stopped_workset;
 pub(crate) use direct_spoken_route::DirectSpokenStart;
 #[cfg(target_os = "linux")]
 pub(in crate::durable_host) use workset_revision::ambient_workset_migration::migrate_stopped_ambient_workset;

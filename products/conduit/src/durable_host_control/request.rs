@@ -329,6 +329,14 @@ pub(super) enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         authorize_startup_chime: Option<bool>,
     },
+    #[cfg(target_os = "linux")]
+    BodyAdoptWorkset {
+        protocol: u16,
+        token: Vec<u8>,
+        expected_boot_id: String,
+        expected_offer_generation: u64,
+        adoption: crate::durable_host::workset_adoption::WorksetAdoptionRequest,
+    },
     BodyStartRenewing {
         protocol: u16,
         token: Vec<u8>,
@@ -432,6 +440,8 @@ impl Request {
 
     pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
         match self {
+            #[cfg(target_os = "linux")]
+            Request::BodyAdoptWorkset { token, .. } => token,
             #[cfg(target_os = "linux")]
             Request::MemberRecordingBegin { token, .. }
             | Request::MemberRecordingPublish { token, .. }

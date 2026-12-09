@@ -29,6 +29,8 @@ pub(crate) struct CohortSelection {
     #[serde(default)]
     include_owner: bool,
     #[serde(default)]
+    authorize_owner_ryan: bool,
+    #[serde(default)]
     owner_audio_grants: Vec<conduit_core::AuthorityGrant>,
     plots: Vec<PlotSelection>,
     #[serde(default)]
@@ -109,7 +111,8 @@ impl CohortSelection {
             || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
             || self.members.len() + usize::from(self.include_owner) < 2
             || (self.include_owner && self.body_time.is_some())
-            || (!self.include_owner && !self.owner_audio_grants.is_empty())
+            || (!self.include_owner
+                && (!self.owner_audio_grants.is_empty() || self.authorize_owner_ryan))
             || self.owner_audio_grants.len() > 2
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
         {
@@ -235,6 +238,41 @@ impl Owner {
         super::super::state::require_execution_capacity_for(root, 2)?;
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
+        let partitions = self.prepare_cohort_workset(
+            &self.session.evidence().body.workset,
+            &sources,
+            &selection,
+        )?;
+        let owner = self.host.advertisement();
+        match selection.body_time.clone() {
+            Some(requirement) => self.session.propose_with_body_time(
+                partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self
+                .session
+                .propose(partitions, &owner.host_id, &owner.boot_id),
+        }
+        .map_err(debug)?;
+        self.persist(root)?;
+        let members: Vec<_> = selection.members.iter().collect();
+        let cohort =
+            self.prepare_fragment_member_cohort(&members, maximum_millis, selection.include_owner)?;
+        Ok(CohortWorker {
+            cohort,
+            control: RunControl::default(),
+            stopped: false,
+        })
+    }
+    pub(in crate::durable_host) fn prepare_cohort_workset(
+        &self,
+        workset: &conduit_body::BodyWorkset,
+        sources: &[super::super::super::retained_source::RetainedPlotSource],
+        selection: &CohortSelection,
+    ) -> Result<Vec<conduit_body::BodyPlotPlan>, String> {
+        selection.validate()?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
@@ -250,12 +288,28 @@ impl Owner {
                 conduit_std_host::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE,
             ),
         ];
-        let authority: Vec<_> = members
+        let mut authority: Vec<_> = members
             .iter()
             .flat_map(|item| item.authority_grants.iter())
             .chain(selection.owner_audio_grants.iter())
             .cloned()
             .collect();
+        if selection.authorize_owner_ryan {
+            #[cfg(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu",
+                feature = "native-model-backing",
+            ))]
+            authority.push(self.host.selected_ryan_body_grant()?);
+            #[cfg(not(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu",
+                feature = "native-model-backing",
+            )))]
+            return Err("owner Ryan authorization requires native model backing".into());
+        }
         let protected: Vec<_> = members
             .iter()
             .flat_map(|item| item.protected_resource_grants.iter().cloned())
@@ -290,20 +344,13 @@ impl Owner {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let now = crate::durable_host::current_time_millis()?;
-        if selection.include_owner {
-            self.plan_owner_and_member_workset(&members, &choices, now)?;
-        } else {
-            self.plan_fragment_member_workset(&members, &choices, selection.body_time, now)?;
-        }
-        self.persist(root)?;
-        let cohort =
-            self.prepare_fragment_member_cohort(&members, maximum_millis, selection.include_owner)?;
-        Ok(CohortWorker {
-            cohort,
-            control: RunControl::default(),
-            stopped: false,
-        })
+        self.prepare_fragment_workset(
+            workset,
+            &members,
+            &choices,
+            crate::durable_host::current_time_millis()?,
+            selection.include_owner,
+        )
     }
 }
 

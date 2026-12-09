@@ -308,6 +308,9 @@ pub(crate) struct InstalledTodoCheckpointOptions {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum BodyCommand {
+    /// Apply an explicitly approved checked workset proposal to the stopped, Lulled owner.
+    #[cfg(target_os = "linux")]
+    AdoptWorkset(crate::durable_host::workset_adoption::Args),
     /// Replace the reviewed legacy Ambient workset on its stopped, Lulled owner.
     #[cfg(target_os = "linux")]
     MigrateAmbientWorkset {

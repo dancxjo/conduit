@@ -20,7 +20,20 @@ pub(super) struct FragmentPlotSelection<'a> {
 }
 
 impl Owner {
-    fn matches_owner_audio_grant(&self, grant: &conduit_core::AuthorityGrant) -> bool {
+    fn matches_owner_grant(&self, grant: &conduit_core::AuthorityGrant) -> bool {
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu",
+            feature = "native-model-backing",
+        ))]
+        if self
+            .host
+            .selected_ryan_body_grant()
+            .is_ok_and(|current| current == *grant)
+        {
+            return true;
+        }
         let id = grant.grant_id.as_str();
         if id.is_empty() || id.len() > 128 {
             return false;
@@ -64,6 +77,37 @@ impl Owner {
         now_millis: u64,
         include_owner: bool,
     ) -> Result<(), String> {
+        let partitions = self.prepare_fragment_workset(
+            &self.session.evidence().body.workset,
+            members,
+            plots,
+            now_millis,
+            include_owner,
+        )?;
+        let owner = self.host.advertisement();
+        match body_time {
+            Some(requirement) => self.session.propose_with_body_time(
+                partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self
+                .session
+                .propose(partitions, &owner.host_id, &owner.boot_id),
+        }
+        .map_err(debug)?;
+        Ok(())
+    }
+
+    pub(super) fn prepare_fragment_workset(
+        &self,
+        workset: &BodyWorkset,
+        members: &[&StartupMemberSelection],
+        plots: &[FragmentPlotSelection<'_>],
+        now_millis: u64,
+        include_owner: bool,
+    ) -> Result<Vec<BodyPlotPlan>, String> {
         self.require_workset_recovered()?;
         let host_count = members.len() + usize::from(include_owner);
         if self.host.is_playing() || self.session.realization().is_some() || host_count < 2 {
@@ -94,14 +138,14 @@ impl Owner {
 
         let supplied = BodyWorkset::from_plots(plots.iter().map(|plot| resident(plot.checked)))
             .map_err(debug)?;
-        if supplied != self.session.evidence().body.workset {
+        if &supplied != workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
-                !((include_owner && self.matches_owner_audio_grant(grant))
+                !((include_owner && self.matches_owner_grant(grant))
                     || members
                         .iter()
                         .any(|member| member.authority_grants.contains(grant)))
@@ -183,19 +227,7 @@ impl Owner {
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected Host set".into());
         }
-        match body_time {
-            Some(requirement) => self.session.propose_with_body_time(
-                partitions,
-                requirement,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-            None => self
-                .session
-                .propose(partitions, &owner.host_id, &owner.boot_id),
-        }
-        .map_err(debug)?;
-        Ok(())
+        Ok(partitions)
     }
 }
 

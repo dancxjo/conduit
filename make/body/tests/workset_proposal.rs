@@ -280,3 +280,54 @@ fn malformed_descriptive_check_info_never_forms_a_checked_candidate() {
         );
     }
 }
+
+#[test]
+fn owner_recheck_rejects_stale_and_substituted_proposal_fields() {
+    use WorksetProposalRefusal as E;
+    let a = resident(&report("first"));
+    let checked = report("second");
+    let b = resident(&checked);
+    let current = body(&a, 1);
+    let proposal = propose_checked_workset(
+        &current,
+        &current.body_id,
+        current.workload_revision,
+        vec![a, b],
+        Some(candidate(&checked)),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&proposal).unwrap();
+    let decoded: BodyWorksetProposalInfoV1 = serde_json::from_slice(&bytes).unwrap();
+    decoded
+        .verify_current(&current, Some(candidate(&checked)))
+        .unwrap();
+    assert_eq!(
+        decoded.verify_current(&current, None),
+        Err(E::UncheckedPlot)
+    );
+
+    let mut stale = decoded.clone();
+    stale.expected_workload_revision += 1;
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleWorkset)
+    );
+    let mut stale = decoded.clone();
+    stale.candidate_source.as_mut().unwrap().snapshot.generation += 1;
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleSource)
+    );
+    let mut stale = decoded.clone();
+    stale.candidate_source.as_mut().unwrap().context.backs = "stale@1".into();
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleContext)
+    );
+    let mut forged = decoded;
+    forged.candidate_source.as_mut().unwrap().entry = "substituted".into();
+    assert_eq!(
+        forged.verify_current(&current, Some(candidate(&checked))),
+        Err(E::InvalidProposal)
+    );
+}

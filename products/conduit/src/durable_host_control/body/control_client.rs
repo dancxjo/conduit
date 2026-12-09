@@ -15,7 +15,7 @@ use super::{CONTROL_DEADLINE, TODO_ACTION_DEADLINE};
 pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, String> {
     let deadline = match &request {
         #[cfg(target_os = "linux")]
-        Request::Notebook { .. } => TODO_ACTION_DEADLINE,
+        Request::Notebook { .. } | Request::BodyAdoptWorkset { .. } => TODO_ACTION_DEADLINE,
         #[cfg(target_os = "linux")]
         Request::MemberRecordingPublish { maximum_millis, .. } => {
             Duration::from_millis((*maximum_millis).min(60_000)) + CONTROL_DEADLINE
@@ -134,6 +134,8 @@ fn remaining(deadline: Instant) -> Result<Duration, String> {
 
 fn clear_token(request: &mut Request) {
     match request {
+        #[cfg(target_os = "linux")]
+        Request::BodyAdoptWorkset { token, .. } => token.fill(0),
         #[cfg(all(test, feature = "member-return-prototype"))]
         Request::BodyMemberImageReturn { token, .. } => token.fill(0),
         #[cfg(target_os = "linux")]

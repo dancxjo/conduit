@@ -37,6 +37,9 @@ mod installation_read;
 pub(crate) use body_status::run as body_status;
 #[cfg(target_os = "linux")]
 mod ambient_owner_upgrade;
+#[cfg(target_os = "linux")]
+#[path = "durable_host/workset_adoption.rs"]
+pub(crate) mod workset_adoption;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn migrate_ambient_workset(
