@@ -16,13 +16,17 @@ impl StdHost {
         if !self.kernel_resources.has_image_bounds() {
             return Ok(());
         }
-        let local_fragments = plots.iter().flat_map(|plot| &plot.plan.fragments).filter(
-            |fragment| fragment.host_id == self.advertisement.host_id,
-        );
+        let local_fragments = plots
+            .iter()
+            .flat_map(|plot| &plot.plan.fragments)
+            .filter(|fragment| fragment.host_id == self.advertisement.host_id);
+        self.kernel_resources
+            .preflight_image_shape(local_fragments.clone())?;
         for fragment in local_fragments {
-            self.kernel_resources.preflight_image_shape([fragment])?;
             crate::installed_std::preparation::ordinary_driver_preparation_bytes(fragment)
-                .map_err(|error| format!("cohort owner fragment {}: {error}", fragment.fragment_id.as_str()))?;
+                .map_err(|error| {
+                    format!("cohort owner fragment {}: {error}", fragment.fragment_id.as_str())
+                })?;
         }
         Ok(())
     }
