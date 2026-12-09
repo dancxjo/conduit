@@ -174,6 +174,8 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
                 super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()
             }
+            // The value store funds literal bytes. The driver keeps only inline state.
+            conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION => 0,
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
