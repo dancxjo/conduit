@@ -157,6 +157,20 @@ with 7,680 frames accepted and the hardware pointer still at zero. Another
 24,000-frame start threshold had been reached. These are sample intervals.
 They leave synthesis and transport combined before the first queued observation.
 
+The selected reply playback Back passes `--buffer-size=24000` to
+`aplay`. At 48 kHz that is 500 ms of PCM capacity. The command does not
+set an explicit start delay, so the observed threshold also depends on
+ALSA device behavior. The first queued frames already followed terminal
+decode in this run. Changing only the playback buffer cannot establish
+pre-terminal delivery for that sample.
+
+For the next timing proof, correlate the first committed reply PCM block
+on Victus, the first accepted frame on Motherbrain, and the first
+advancing hardware pointer with the decoded Ollama terminal on the same
+reply and Play. This identifies which interval accounts for the delay.
+Use the existing playback report and provider observation paths to retain
+these facts without retaining prompts, replies, or microphone audio.
+
 ## Reply-aware renewal design
 
 The checked Plot should bound admission of addressed turns by the reply work
