@@ -12,9 +12,12 @@ mod fixture;
 mod native;
 
 fn standing_speaker() -> (StdHost, HostedPlaybackSelection) {
+    selected_speaker(conduit_std_offers::audio_continuous_play_alsa_offer())
+}
+
+fn selected_speaker(playback: conduit_core::CapabilityOffer) -> (StdHost, HostedPlaybackSelection) {
     let (config, selected, _, _) = fixture::equipment(FakePlaybackBehavior::Success, 67108864);
     let converter = conduit_std_offers::audio_convert_pcm_flow_offer();
-    let playback = conduit_std_offers::audio_continuous_play_alsa_offer();
     let declarations = [&converter, &playback]
         .map(|offer| {
             format!(
@@ -56,4 +59,5 @@ fn selected_speaker_image_advertises_standing_playback_and_pcm_conversion() {
         .any(|pool| pool.pool_id == selected.pool_id()));
 }
 
+mod observed_reply_playback;
 mod standing_playback;
