@@ -39,10 +39,12 @@ fi
         r#"  base = {{kind: "audio/microphone", implementation: "std/alsa-plug-microphone-clip@1", initialization: {{executable: {:?}, executable_sha256: "{digest}", card_id: "PeteFixture", base_identity: "alsa-card-65535", device: 7, capture_milliseconds: 1000, timeout_milliseconds: 3000}}}}
   capability = {{kind: "media/capture-microphone-clip", pinned_implementation: "std/alsa-plug-microphone-clip@1"}}
   capability = {{kind: "media/listen-microphone-pcm", pinned_implementation: "{standing}"}}
+  capability = {{kind: "media/capture-pcm-until-stop", pinned_implementation: "{stoppable}"}}
   need = {{id: "std/audio/alsa-input/alsa-card-65535/card-PeteFixture/device-7", class: "{MICROPHONE_CAPTURE_RESOURCE_CLASS}", slots: 1, bytes: 32000}}
 "#,
         provider,
-        standing = conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+        standing = conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION,
+        stoppable = conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
     );
     let source = include_str!("../../../profiles/raspberry-pi-3-tick-workset.host.conduit")
             .replace("aarch64", "x86_64")
@@ -97,12 +99,19 @@ fi
         standing.capability_id,
         conduit_std_offers::standing_microphone_pcm_offer().capability_id
     );
-    assert!(host
+    let stoppable = host
         .stoppable_microphone_authority_grant("grant/fixture-pcm")
-        .is_err());
+        .unwrap();
+    assert_ne!(stoppable, standing);
+    assert_eq!(
+        stoppable.host_call_contract_id.as_str(),
+        conduit_std_offers::START_MICROPHONE_PCM_OPERATION
+    );
     check_funded_capture(&mut host, &capture, &limits);
     fs::remove_file(&capture).unwrap();
     check_funded_body_pcm(&mut host, &capture);
+    fs::remove_file(&capture).unwrap();
+    check_autonomous_staged_stop(&mut host, &capture);
     fs::remove_file(&capture).unwrap();
     fs::remove_file(listing).unwrap();
     fs::write(provider, format!("{script}\n# changed executable\n")).unwrap();
@@ -163,12 +172,11 @@ fn check_funded_capture(host: &mut StdHost, capture: &std::path::Path, limits: &
     assert_eq!(memory.load(Ordering::Acquire), baseline);
     println!("reviewed standing capture returned {charged} bytes after cancellation");
 }
-fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
+fn prepare_pcm(host: &mut StdHost, autonomous: bool) -> crate::AdmittedRemoteFragment {
     use conduit_body::{
         Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, BodyWorkset, PreparedBodyFragment,
         ResidentPlot,
     };
-    use conduit_kernel::{scheduler::RemoteIngressOutcome, SignQuery};
     use conduit_planner::{
         default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
         ForeBoundaryKey, PlanningOptions,
@@ -177,21 +185,32 @@ fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
         check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
         ProfileCatalog, StartupCatalog,
     };
-    use std::{collections::BTreeMap, sync::atomic::Ordering, time::Instant};
+    use std::collections::BTreeMap;
 
     let mut startup = StartupCatalog::new();
     let mut profiles = ProfileCatalog::new();
     conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profiles).unwrap();
     conduit_semantic_catalog::install_microphone_clip_catalogs(&mut startup, &mut profiles)
         .unwrap();
-    let source = r#"plot microphone-proof (
+    let source = if autonomous {
+        r#"plot microphone-proof (
+            >> stop: Empty
+            audio: audio/pcm-frames@1...| >>
+        ) {
+            capture: media/capture-pcm-until-stop
+            stop >> capture.stop
+            capture.pcm >> audio
+        }."#
+    } else {
+        r#"plot microphone-proof (
             >> request: Text
             audio: audio/pcm-frames@1...| >>
         ) {
             capture: media/listen-microphone-pcm
             request >> capture.request
             capture.pcm >> audio
-        }"#;
+        }"#
+    };
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let expanded =
         expand_canonical_plot_for_authoring(&checked, "microphone-proof", &profiles).unwrap();
@@ -200,7 +219,11 @@ fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
     let track = ConnectionTrack::Payload;
     let boundaries = BTreeMap::from(
         [
-            (PortDirection::Input, "request", 16),
+            (
+                PortDirection::Input,
+                if autonomous { "stop" } else { "request" },
+                if autonomous { 1 } else { 16 },
+            ),
             (
                 PortDirection::Output,
                 "audio",
@@ -231,9 +254,12 @@ fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
             connection_byte_capacity: 4096,
-            authority_grants: &[host
-                .standing_microphone_authority_grant("grant/fixture-standing")
-                .unwrap()],
+            authority_grants: &[if autonomous {
+                host.stoppable_microphone_authority_grant("grant/fixture-stop")
+            } else {
+                host.standing_microphone_authority_grant("grant/fixture-standing")
+            }
+            .unwrap()],
             protected_resource_grants: &[],
             line_offers: &[],
         },
@@ -256,9 +282,16 @@ fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
     let scope =
         PreparedBodyFragment::prepare_for_host(&wake, &body_plan, &body_play, host.advertisement())
             .unwrap();
+    host.prepare_funded_remote_fragment(scope).unwrap()
+}
+
+fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
+    use conduit_kernel::{scheduler::RemoteIngressOutcome, SignQuery};
+    use std::{sync::atomic::Ordering, time::Instant};
+    let track = ConnectionTrack::Payload;
     let memory = host.kernel_resources.image_memory_observer();
     let baseline = memory.load(Ordering::Acquire);
-    let mut admitted = host.prepare_funded_remote_fragment(scope).unwrap();
+    let mut admitted = prepare_pcm(host, false);
     assert!(memory.load(Ordering::Acquire) - baseline > 128 * 1024 * 1024);
     assert!(!capture.exists());
     assert_eq!(
@@ -308,4 +341,61 @@ fn check_funded_body_pcm(host: &mut StdHost, capture: &std::path::Path) {
     assert_eq!(memory.load(Ordering::Acquire), baseline);
     assert!(host.kernel_resources.is_idle());
     println!("ordinary checked Body Play published {frames} funded microphone PCM frames");
+}
+
+fn check_autonomous_staged_stop(host: &mut StdHost, capture: &std::path::Path) {
+    use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+    use std::time::Instant;
+
+    let track = ConnectionTrack::Payload;
+    let mut play = prepare_pcm(host, true);
+    assert!(!capture.exists());
+    play.step().unwrap();
+    let start = play.next_host_request().unwrap();
+    assert_eq!(start.input.admitted_bytes, 0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let complete_next_block =
+        |host: &mut StdHost, play: &mut crate::AdmittedRemoteFragment, request| {
+            assert!(host
+                .complete_remote_microphone_host_call(play, request, || false)
+                .unwrap());
+            while !play.runtime_mut().poll_microphone_pcm(false).unwrap() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+    complete_next_block(host, &mut play, start);
+    play.step().unwrap();
+    let next = play.next_host_request().unwrap();
+    assert_ne!(next.call, start.call);
+    // The first block stays on the one-item Fore Cord while the provider
+    // stages the second. Stop must release capture without waiting for space.
+    complete_next_block(host, &mut play, next);
+    assert_eq!(
+        play.runtime_mut()
+            .admit_external_fore("stop", track, 0, &[])
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    play.step().unwrap();
+    let finish = play.next_host_request().unwrap();
+    assert_eq!(finish.call, next.call);
+    assert!(host
+        .complete_remote_microphone_host_call(&mut play, finish, || false)
+        .unwrap());
+    play.step().unwrap();
+    assert!(play.next_host_request().is_none());
+    assert!(play
+        .runtime_mut()
+        .take_external_fore("audio", track)
+        .unwrap()
+        .is_some());
+    assert!(play
+        .runtime_mut()
+        .take_external_fore("audio", track)
+        .unwrap()
+        .is_none());
+    assert_eq!(play.step().unwrap(), SchedulerStatus::Drained);
+    host.release_remote_fragment(play).unwrap();
+    assert!(host.kernel_resources.is_idle());
 }
