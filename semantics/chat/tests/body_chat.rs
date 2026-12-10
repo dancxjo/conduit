@@ -53,6 +53,11 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
     let first = state.request(b"What are you doing?").unwrap();
     let prompt = String::from_utf8(first.encoded_request).unwrap();
+    let instruction = serde_json::from_str::<serde_json::Value>(&prompt).unwrap();
+    let instruction = instruction["instruction"].as_str().unwrap();
+    assert!(instruction.contains("An active Play does not identify an activity."));
+    assert!(instruction.contains("only if a current fact explicitly identifies it."));
+    assert!(instruction.contains("If a fact is missing, say so."));
     assert!(prompt.contains("Roseau"));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));

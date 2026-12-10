@@ -322,7 +322,7 @@ impl BodyChatPromptState {
         let mut recent_history = self.history.clone();
         let (request_identity, encoded_request) = loop {
             let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
+            digest.update(b"conduit-body-chat-request-v2\0");
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
             for item in &recent_history {
@@ -333,7 +333,7 @@ impl BodyChatPromptState {
             let prompt = Prompt {
                 schema: "conduit.body/chat-prompt-value@2",
                 request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+                instruction: "Answer briefly as this Body using supplied facts. Execution describes Conduit lifecycle state. An active Play does not identify an activity. When asked what you are doing, you can say you are answering the current question. Report another current activity only if a current fact explicitly identifies it. History is past conversation. If a fact is missing, say so. Never claim an action occurred merely because it was requested.",
                 current_message: message.get(),
                 history: &recent_history,
                 body: &self.model_context,
