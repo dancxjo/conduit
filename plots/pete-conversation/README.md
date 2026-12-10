@@ -462,6 +462,9 @@ The successor-expiry fix has its own matched Victus and Pi 5 release pair
 from source `fab20cd2d8`. Both executable bundles and selected IMAGEs
 passed checksum verification. The owner checked the renewable Plot with
 zero diagnostics and accepted its IMAGE in a private installation.
+An upgrade rehearsal using a private copy of Victus's existing
+installation also preserved its Host and owned Body records. The
+live installation file matched its preflight checksum afterward.
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
