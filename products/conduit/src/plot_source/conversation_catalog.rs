@@ -114,6 +114,8 @@ mod tests {
         assert_eq!(expanded.name, "pete-renewable-conversation");
         for kind in [
             "flow/admit-finite",
+            "body/conversation-context-snapshot",
+            "body/chat-prompt-finite",
             "media/capture-pcm-until-stop",
             "audio/play-observed-pcm-replies",
         ] {

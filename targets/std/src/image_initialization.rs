@@ -114,6 +114,7 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                    | conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION
                     | conduit_std_offers::FLOW_ADMISSION_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
@@ -368,6 +369,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::body_chat_prompt_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::finite_body_chat_prompt_offer());
         }
         if manifest
             .implementations

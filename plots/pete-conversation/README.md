@@ -270,8 +270,7 @@ stopped even if the last reply drains concurrently.
 The development [renewal Source](renewable.conduit) places a two-item
 admission boundary before the prompt, routes exhaustion to capture stop,
 and exposes refusal and playback completion at its Fore. It selects
-a one-shot snapshot of the committed Body context. The prompt still
-needs an authored completion boundary because it consumes input
-closures while remaining available. A runtime proof must also
-account for the two observation Flows at the Fore before reporting
-a terminal Play.
+a one-shot snapshot of the committed Body context and a finite prompt
+that closes its request Flow after the connected inputs have closed
+and drained. A runtime proof must also account for the two observation
+Flows at the Fore before reporting a terminal Play.

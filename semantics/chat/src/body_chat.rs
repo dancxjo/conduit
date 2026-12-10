@@ -19,6 +19,7 @@ use crate::{
     BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatRole, BodyConversationalSummary,
 };
 
+pub const FINITE_BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt-finite";
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_SNAPSHOT_KIND: &str = "body/conversation-context-snapshot";
@@ -417,6 +418,14 @@ pub fn install_body_chat_catalog(
     profile
         .insert_kind(body_chat_prompt_semantic_contract())
         .map_err(|error| error.to_string())?;
+    let finite = finite_body_chat_prompt_semantic_contract();
+    startup.insert(KindSignature {
+        kind: finite.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(finite)
+        .map_err(|error| error.to_string())?;
     startup.insert(KindSignature {
         kind: BODY_CONVERSATION_CONTEXT_KIND.into(),
         startup_parameters: vec![],
@@ -458,6 +467,15 @@ pub fn body_chat_prompt_limits() -> CapabilityLimits {
 #[cfg(feature = "plot-catalog")]
 pub fn body_chat_prompt_semantic_contract() -> Kind {
     semantic_contract(body_chat_prompt_definition(), body_chat_prompt_limits())
+}
+
+/// Assemble requests until the connected inputs have closed and drained.
+#[cfg(feature = "plot-catalog")]
+pub fn finite_body_chat_prompt_semantic_contract() -> Kind {
+    let mut contract = body_chat_prompt_semantic_contract();
+    contract.kind_id = kind_id(FINITE_BODY_CHAT_PROMPT_KIND);
+    contract.kind_contract_revision = "conduit.body/chat-prompt-finite@1".into();
+    contract
 }
 
 #[cfg(feature = "plot-catalog")]

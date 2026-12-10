@@ -181,6 +181,7 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
             | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            | conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION
             // Context stores its token in the separately funded value store.
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION
@@ -260,7 +261,7 @@ pub(super) fn prepare_ordinary_operation(
     })?;
     let mut back = (factory.prepare)(placement, values)?;
     if let InstalledBack::BodyChatPrompt(prompt) = &mut back {
-        prompt.bind_outputs(fragment, placement);
+        prompt.bind_ports(fragment, placement);
     }
     Ok(back)
 }

@@ -4,6 +4,7 @@ use conduit_core::{
 };
 
 pub const BODY_CHAT_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-prompt@3";
+pub const FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION: &str = "std/body-chat-prompt-finite@1";
 pub const BODY_CHAT_PROMPT_STD_PROFILE: &str = "std/body-chat-prompt-kernel@1";
 pub const BODY_CHAT_PROMPT_STD_ARTIFACT: &str = "conduit-std-host/body-chat-prompt@3";
 pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1";
@@ -18,7 +19,26 @@ pub const BODY_CONVERSATION_CONTEXT_STD_ARTIFACT: &str =
 pub const BODY_CONVERSATION_CONTEXT_OPERATION: &str = "conduit.host/body-conversation-context@2";
 
 pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
-    let contract = conduit_chat::body_chat_prompt_semantic_contract();
+    body_chat_prompt_offer(
+        conduit_chat::body_chat_prompt_semantic_contract(),
+        "body-chat-prompt",
+        BODY_CHAT_PROMPT_STD_IMPLEMENTATION,
+    )
+}
+
+pub fn finite_body_chat_prompt_offer() -> CapabilityOffer {
+    body_chat_prompt_offer(
+        conduit_chat::finite_body_chat_prompt_semantic_contract(),
+        "body-chat-prompt-finite",
+        FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION,
+    )
+}
+
+fn body_chat_prompt_offer(
+    contract: conduit_core::Kind,
+    capability: &str,
+    implementation: &str,
+) -> CapabilityOffer {
     let target_kind = contract.kind_id.clone();
     let operation = |id, input, output| HostCallRequirement {
         contract_id: HostCallContractId::from(id),
@@ -30,9 +50,9 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
         contract,
         Back {
-            capability_id: CapabilityId::from("body-chat-prompt"),
+            capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(BODY_CHAT_PROMPT_STD_PROFILE),
-            implementation_id: ImplementationId::from(BODY_CHAT_PROMPT_STD_IMPLEMENTATION),
+            implementation_id: ImplementationId::from(implementation),
             artifact_id: ArtifactId::from(BODY_CHAT_PROMPT_STD_ARTIFACT),
             host_calls: vec![
                 operation(

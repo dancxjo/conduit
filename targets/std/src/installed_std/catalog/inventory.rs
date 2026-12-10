@@ -261,6 +261,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &EXTERNAL_WEBSOCKET_LISTENER_FACTORY,
     &HOUSE_PROMPT_FACTORY,
     &BODY_CHAT_PROMPT_FACTORY,
+    &super::super::body_chat_prompt_back::FINITE_FACTORY,
     &BODY_CONVERSATION_CONTEXT_FACTORY,
     &super::super::body_conversation_context_back::SNAPSHOT_FACTORY,
     &HTTP_CLIENT_FACTORY,

@@ -12,7 +12,7 @@ plot pete-renewable-conversation (
     speech-text: speech/addressed-clip-to-text("Pete")
     turns: flow/admit-finite(maximum-admitted = 2)
     context: body/conversation-context-snapshot
-    prompt: body/chat-prompt
+    prompt: body/chat-prompt-finite
     model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 4096, maximum-work-units = 4096, maximum-history-items = 0)
     "capture" >> capture.request
     capture.pcm >> endpoint.frames

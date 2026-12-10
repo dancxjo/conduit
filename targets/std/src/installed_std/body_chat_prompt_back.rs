@@ -12,6 +12,12 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static FINITE_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) struct BodyChatPromptBack {
     pending: Option<RequestId>,
     next_request: u32,
@@ -20,6 +26,7 @@ pub(super) struct BodyChatPromptBack {
     context_ready: bool,
     calls: [HostCallId; 3],
     closed: [bool; 3],
+    finite_inputs: Option<[bool; 3]>,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
@@ -108,7 +115,16 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 io.consume_closed(id)
                     .expect("observed Body Chat input closure");
                 self.closed[usize::from(port)] = true;
-                return StepOutcome::Progress;
+                return if self.finite_inputs.is_some_and(|connected| {
+                    connected
+                        .iter()
+                        .zip(self.closed)
+                        .all(|(&bound, closed)| !bound || closed)
+                }) {
+                    StepOutcome::Complete
+                } else {
+                    StepOutcome::Progress
+                };
             }
         }
         StepOutcome::Await
@@ -137,11 +153,25 @@ impl BodyChatPromptBack {
         }
     }
 
-    pub(super) fn bind_outputs(
+    pub(super) fn bind_ports(
         &mut self,
         fragment: &conduit_core::PlanFragment,
         placement: &PlannedGear,
     ) {
+        if self.finite_inputs.is_some() {
+            self.finite_inputs = Some(["message", "response", "context"].map(|port| {
+                fragment.connections.iter().any(|edge| {
+                    edge.sink_placement_id == placement.placement_id
+                        && edge.sink_port_id.as_str() == port
+                        && edge.track == conduit_core::ConnectionTrack::Payload
+                }) || fragment.fore_ports.iter().any(|fore| {
+                    fore.placement_id == placement.placement_id
+                        && fore.gear_port_id.as_str() == port
+                        && fore.direction == conduit_core::PortDirection::Input
+                        && fore.track == conduit_core::ConnectionTrack::Payload
+                })
+            }));
+        }
         self.routed_outputs = ["request", "human-message", "body-message"].map(|port| {
             fragment.connections.iter().any(|edge| {
                 edge.source_placement_id == placement.placement_id
@@ -204,7 +234,11 @@ impl BodyChatPromptHost {
 }
 
 fn selects_prompt(placement: &PlannedGear) -> bool {
-    placement.implementation_id.as_str() == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            | conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION
+    )
 }
 
 pub(super) fn retained_backing_bytes(fragment: &conduit_core::PlanFragment) -> usize {
@@ -235,8 +269,17 @@ pub(super) fn prepare_hosts(
         .collect()
 }
 
+fn is_finite(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION
+}
+
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_chat_prompt_std_offer();
+    let offer = if is_finite(placement) {
+        conduit_std_offers::finite_body_chat_prompt_offer()
+    } else {
+        conduit_std_offers::body_chat_prompt_std_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id.as_str()
@@ -288,6 +331,7 @@ fn prepare(
         context_ready: false,
         calls: [message?, response?, context?],
         closed: [false; 3],
+        finite_inputs: is_finite(placement).then_some([false; 3]),
     }))
 }
 
@@ -440,3 +484,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "body_chat_prompt_finite_tests.rs"]
+mod finite_tests;
