@@ -692,7 +692,8 @@ No human audibility or reply wording was recorded.
 
 Both Cords reached terminal state before the service deadline. The retained
 cohort progress still showed undrained kernels. The deadline released both
-participants and returned the Body to Lulled. The selected Plan includes two
+cohort members and the owner-resident participant, and returned the Body to
+Lulled. The timing verifier requires all three release records. The selected Plan includes two
 `Live` resident Plots and Pete's `SemanticCompletion` Plot. The owner folds
 drain across the whole cohort. The receipt identifies the outstanding
 cohort condition while leaving the individual open kernel unidentified.
