@@ -198,7 +198,7 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
             );
             assert_eq!(input, REPLY_PROMPT.as_bytes());
             assert!(self.reply < 2);
-            let parts = ["The creek is quiet. ", "The", " trail", " is"];
+            let parts = ["The creek is quiet. ", "The", " trail", LONG_TAIL];
             let Some(text) = parts.get(self.chunk as usize) else {
                 assert!(
                     self.provider.delivered.load(Ordering::Relaxed) > self.reply * 3,
@@ -222,6 +222,8 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         }
     }
 
+    const LONG_TAIL: &str = " runs beside the creek past three old footbridges and climbs gradually toward the small shelter at the edge of the woods";
+    assert!(2 * ("The creek is quiet. The trail".len() + LONG_TAIL.len()) > MAXIMUM_TEXT_BYTES);
     let count = Arc::new(AtomicU64::new(0));
     let fake = TwoReplies {
         provider: provider(&[], count.clone()),
@@ -239,7 +241,7 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
     assert!(completion <= receipt.last_delivery_us);
     assert_eq!(
         receipt.generated_text,
-        "The creek is quiet. The trail is".repeat(2)
+        format!("The creek is quiet. The trail{LONG_TAIL}").repeat(2)
     );
     assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
 }

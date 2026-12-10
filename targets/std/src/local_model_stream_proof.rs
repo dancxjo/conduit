@@ -20,6 +20,7 @@ use std::{
 };
 
 const MAXIMUM_TEXT_BYTES: usize = 256;
+const REPLY_PROOF_REQUESTS: usize = 2;
 const PROMPT: &str = "Reply in one short sentence: hello from Conduit.";
 const REPLY_PROMPT: &str =
     "Explain rain in exactly three short sentences. Begin with the sentence Rain falls.";
@@ -56,7 +57,7 @@ enum Output {
 
 struct Receiver {
     delivered: Arc<AtomicU64>,
-    text: [u8; MAXIMUM_TEXT_BYTES],
+    text: Box<[u8]>,
     length: usize,
     started: Instant,
     first: Option<u64>,
@@ -318,9 +319,14 @@ fn run_with_selected_output(
         .find(|p| p.kind_id.as_str() == model_kind)
         .ok_or("stream proof has no exact streaming placement")?;
     let implementation_id = placement.implementation_id.as_str().to_owned();
+    let request_count = if mode == Output::Replies {
+        REPLY_PROOF_REQUESTS
+    } else {
+        1
+    };
     let mut receiver = Receiver {
         delivered,
-        text: [0; MAXIMUM_TEXT_BYTES],
+        text: vec![0; request_count * MAXIMUM_TEXT_BYTES].into_boxed_slice(),
         length: 0,
         started: Instant::now(),
         first: None,
@@ -341,14 +347,15 @@ fn run_with_selected_output(
         .to_vec(),
     };
     let report = if mode == Output::Replies {
+        let inputs: [_; REPLY_PROOF_REQUESTS] = std::array::from_fn(|_| input());
         let report = host.run_external_plot_sequence_to(
             fragment.clone(),
-            &[input(), input()],
+            &inputs,
             &mut receiver,
             &mut Vec::new(),
             &mut ThreadTimer,
         )?;
-        if receiver.reply != 2 {
+        if receiver.reply != REPLY_PROOF_REQUESTS as u64 {
             return Err("stream proof did not deliver both reply completion markers".into());
         }
         report
