@@ -651,3 +651,11 @@ completion ordering test for #7285 and verify that #7290 retires the Sign
 only after the sink has consumed the value. Recheck the bounded remote
 placement and the stop-to-capture path on the resulting tree before
 replacing the staged pair.
+
+The current #7288 Candidate exhausts remote Sign items in the local
+authenticated fragment test. The staged Pete implementation separates
+the local Drive window (8 ms, at most 16 sweeps, no idle wait) from the
+remote window (96 ms, at most 64 sweeps). Its retained product test
+binary passed that authenticated fragment test on Victus. Carry the
+local and remote distinction into the refresh and exercise the remote
+window with its selected reservation and real transport.
