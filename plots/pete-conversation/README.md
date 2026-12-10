@@ -675,6 +675,24 @@ where the admitted provider remains available. If the selected Back
 itself is lost, exercise the checked abnormal path and re-admit a Play
 before the healthy response.
 
+Keep the sink's observation separate from the producer's terminal
+disposition. Today the PCM converter passes a completion marker unchanged,
+and playback reports `Drained` after the player drains or `Empty` when it
+received no frames. Those are successful observations. An interrupted
+reply needs its own observation even if the sink drains a previously
+accepted prefix. Count frames at the sink's acceptance boundary and
+keep that count distinct from frames proven audible. A failed drain or
+operator cancellation follows its existing terminal path.
+
+An ordered interruption must wait behind accepted PCM under the same
+byte and item limits as completion. Carry it through conversion without
+synthesizing a frame. The sink advances to the next reply only after the
+interruption is observed. Test refusal under a full completion Fore,
+delivery after capacity returns, rejection of a repeated terminal, and
+fresh reply playback. The existing pressure fix in #7285 concerns PCM
+emission. These interruption tests also need to cover the sink's
+observation Fore and the separately ordered terminal event.
+
 For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
 the existing 18-output package passed Conduit's evidence verifier as
 `diagnostic-incomplete`. Victus retains a verified copy in
