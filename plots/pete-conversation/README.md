@@ -547,6 +547,13 @@ exclude provider discovery and initialization. The proof verifies early
 delivery of model text to a speech-ready port. Ryan synthesis, the return
 Cord, and physical playback were outside this timing measurement.
 
+The selected Ryan Back synthesizes one committed segment into a bounded
+waveform and emits ordered PCM blocks from it as output capacity becomes
+available. The next committed segment can arrive while Ollama is still
+generating the reply. For the installed trial, distinguish the first
+committed segment, the first Ryan PCM block and Motherbrain's playback
+observation. Only the last measurement includes the return Cord and sink.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
