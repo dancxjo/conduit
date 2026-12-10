@@ -199,13 +199,17 @@ impl DurableHostRuntime {
             return Ok(());
         };
         if worker.progress(owner, root)? {
-            let deadline = match worker {
+            let can_renew = match worker {
                 OwnedRunWorker::General(worker) => worker.retained_clean_deadline(),
-                OwnedRunWorker::Cohort(worker) => worker.retained_clean_deadline(owner),
+                OwnedRunWorker::Cohort(worker) => self
+                    .body_renewal
+                    .as_ref()
+                    .and_then(|renewal| renewal.cohort.as_deref())
+                    .is_some_and(|selection| worker.retained_renewal_boundary(owner, selection)),
                 _ => false,
             };
             *running = None;
-            if let Some(renewal) = self.body_renewal.take().filter(|_| deadline) {
+            if let Some(renewal) = self.body_renewal.take().filter(|_| can_renew) {
                 let selection = renewal
                     .cohort
                     .map(|mut cohort| -> Result<_, String> {

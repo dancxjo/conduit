@@ -215,3 +215,12 @@ wait. It must not consume another PCM input or issue another drain. Closing
 the PCM Flow closes the observation Flow after any pending completion is
 delivered. The owner can consume normal checked completion evidence after
 release. The member Drive progress flags remain aggregate.
+
+A development cohort selection can now opt into renewal after semantic
+completion with `renew_after_completion`. It still needs a finite
+`--renewals` allowance and a fresh selected rendezvous for each successor.
+The owner requires the exact predecessor receipt, drained kernels, terminal
+Cords and confirmed participant releases. An operator stop or interrupted
+execution cannot authorize this path. Pete's live conversation Plot still
+needs to express its reply allowance and final drain as a checked
+completion condition.

@@ -1,4 +1,4 @@
-//! Require retained deadline and release evidence before readmission.
+//! Require retained terminal and release evidence before readmission.
 use super::{CohortSelection, CohortWorker, Owner};
 use conduit_body::BodyPlayIdentity;
 use serde_json::Value;
@@ -57,21 +57,38 @@ impl CohortSelection {
 }
 
 impl CohortWorker {
-    pub(crate) fn retained_clean_deadline(&self, owner: &Owner) -> bool {
+    pub(crate) fn retained_renewal_boundary(
+        &self,
+        owner: &Owner,
+        selection: &CohortSelection,
+    ) -> bool {
         !self.stopped
             && !self.control.stop_requested()
             && owner.session.realization().is_none()
-            && owner
-                .last_execution
-                .as_ref()
-                .is_some_and(|receipt| confirmed_deadline_release(receipt, self.cohort.play()))
+            && owner.last_execution.as_ref().is_some_and(|receipt| {
+                confirmed_renewal_release(
+                    receipt,
+                    self.cohort.play(),
+                    selection.renew_after_completion,
+                )
+            })
     }
 }
 
-fn confirmed_deadline_release(receipt: &Value, play: &BodyPlayIdentity) -> bool {
-    receipt["schema"] == "conduit.body/member-cohort-execution@1"
-        && receipt["disposition"] == "cancelled"
-        && receipt["stop_reason"] == "service-deadline"
+fn confirmed_renewal_release(
+    receipt: &Value,
+    play: &BodyPlayIdentity,
+    renew_after_completion: bool,
+) -> bool {
+    let deadline =
+        receipt["disposition"] == "cancelled" && receipt["stop_reason"] == "service-deadline";
+    let completion = renew_after_completion
+        && receipt["disposition"] == "terminal"
+        && receipt["stop_reason"].is_null()
+        && receipt["progress"]["kernels_drained"] == true
+        && receipt["progress"]["cords_terminal"] == true;
+    (deadline || completion)
+        && receipt["schema"] == "conduit.body/member-cohort-execution@1"
         && receipt["global_play"] == serde_json::json!(play)
         && receipt["members"].as_array().is_some_and(|members| {
             !members.is_empty() && members.iter().all(|member| member["release"] == "released")
@@ -100,13 +117,25 @@ mod tests {
         let successor =
             conduit_body::RunningHostRendezvousDescriptor::new(vec![candidate], [22; 32], now)
                 .unwrap();
-        let mut selection: CohortSelection = serde_json::from_value(json!({
+        let document = json!({
             "schema": "conduit.body/startup-member-cohort@1",
             "members": [member],
             "plots": [{"checked_plot_id": "plot/checked", "placements": [],
                 "lines": [], "queue_items": 1, "queue_bytes": 8}],
-        }))
-        .unwrap();
+        });
+        let mut selection: CohortSelection = serde_json::from_value(document.clone()).unwrap();
+        assert!(!selection.renew_after_completion);
+        assert!(serde_json::to_value(&selection)
+            .unwrap()
+            .get("renew_after_completion")
+            .is_none());
+        let mut requested = document;
+        requested["renew_after_completion"] = json!(true);
+        assert!(
+            serde_json::from_value::<CohortSelection>(requested)
+                .unwrap()
+                .renew_after_completion
+        );
         selection.members[0].rendezvous = first.clone();
         assert!(selection.validate_renewal_rendezvous(1).is_err());
         selection.renewal_rendezvous.push_back(vec![first]);
@@ -138,7 +167,28 @@ mod tests {
             "members": [{"release": "released"}],
             "resident": {"release": "released"},
         });
-        assert!(confirmed_deadline_release(&receipt, &play));
+        assert!(confirmed_renewal_release(&receipt, &play, false));
+        let mut completed = receipt.clone();
+        completed["disposition"] = json!("terminal");
+        completed["stop_reason"] = Value::Null;
+        completed["progress"] = json!({"kernels_drained": true, "cords_terminal": true});
+        assert!(!confirmed_renewal_release(&completed, &play, false));
+        assert!(confirmed_renewal_release(&completed, &play, true));
+        for field in ["kernels_drained", "cords_terminal"] {
+            let mut pending = completed.clone();
+            pending["progress"][field] = json!(false);
+            assert!(!confirmed_renewal_release(&pending, &play, true));
+        }
+        for (field, value) in [
+            ("stop_reason", json!("operator")),
+            ("disposition", json!("interrupted")),
+            ("members", json!([{"release": "unconfirmed"}])),
+            ("resident", json!({"release": "unknown"})),
+        ] {
+            let mut refusal = completed.clone();
+            refusal[field] = value;
+            assert!(!confirmed_renewal_release(&refusal, &play, true), "{field}");
+        }
         for (field, replacement) in [
             ("schema", json!("other")),
             ("disposition", json!("aborted-before-commit")),
@@ -150,7 +200,10 @@ mod tests {
         ] {
             let mut refusal = receipt.clone();
             refusal[field] = replacement;
-            assert!(!confirmed_deadline_release(&refusal, &play), "{field}");
+            assert!(
+                !confirmed_renewal_release(&refusal, &play, false),
+                "{field}"
+            );
         }
     }
 }
