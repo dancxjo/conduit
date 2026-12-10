@@ -639,6 +639,25 @@ advance past the same reply identity. Recovery should exercise loss
 both before and after the first committed segment and confirm that a
 later reply has a fresh identity.
 
+A reply occupies part of an open Flow. Its interruption therefore needs
+to travel with that reply's data and identity. The checked Fore's abnormal
+terminal still ends the Flow when the selected Back cannot continue. The
+Ollama stream decoder already distinguishes a missing provider close from
+completion. The streaming reply codec and PCM reply codec only carry data
+and completion today, so that distinction cannot reach playback in order.
+A change to either wire contract needs compatible checked endpoints before
+a Plan can admit the cross-Host Cord.
+
+The recovery proof needs two controlled disconnects on a private provider:
+one before any delta and one after a PCM frame has been consumed. Both
+must identify the failed reply without claiming a clean drain. The second
+must retain the consumed frame count, including when the terminal event
+waits for Cord capacity. Exercise cancellation separately while that
+terminal waits, then show a healthy response on a fresh reply identity
+where the admitted provider remains available. If the selected Back
+itself is lost, exercise the checked abnormal path and re-admit a Play
+before the healthy response.
+
 For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
 the existing 18-output package passed Conduit's evidence verifier as
 `diagnostic-incomplete`. Victus retains a verified copy in
