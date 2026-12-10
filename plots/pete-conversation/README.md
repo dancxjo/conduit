@@ -368,3 +368,12 @@ The exact renewable resident source tree also passed the Conduit Linux
 product type check on Victus with native model backing enabled. That
 check covers the installed capability selection and cohort planner code.
 It does not seal a new Host IMAGE or run the installed Workset.
+
+The renewable Victus and Motherbrain declarations passed the Host
+configuration checker in a silent fixture using the workspace catalog
+with the new drain and capture-start metadata supplied from the branch.
+The fixture IMAGE manifests contained all 18 explicit Victus pins
+and all 13 explicit Motherbrain pins. The serialized IMAGE fixtures
+and source checksums are retained in the Victus build scratch. These
+checks exercise declaration validation and manifest selection.
+Source-matched executable bundles and installed preflight remain open.
