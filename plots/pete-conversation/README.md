@@ -274,6 +274,12 @@ The Plot is eligible for normal completion only once its Cords close and
 drain. The owner must still confirm the entire cohort and its releases
 before it can renew.
 
+The native Conduit product passed all three cohort renewal tests on
+Victus. The expiry regression verifies that an expired selected
+rendezvous leaves retained Body truth unchanged. The companion tests
+cover confirmed terminal releases and selection of a distinct one-use
+rendezvous for the successor.
+
 The exact retained-receipt predicate and its existing unit test also ran
 in isolation on Victus. An explicitly enabled terminal receipt passed
 with drained kernels, terminal Cords, and confirmed releases. Operator
