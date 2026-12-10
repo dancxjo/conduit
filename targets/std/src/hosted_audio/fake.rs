@@ -113,14 +113,17 @@ impl FakePlaybackSession {
         Ok(())
     }
 
-    pub(crate) fn play_reply_event(&mut self, input: &[u8]) -> Result<(), PlaybackFailure> {
+    pub(crate) fn play_reply_event(
+        &mut self,
+        input: &[u8],
+    ) -> Result<Option<ReplyPlaybackCompletion>, PlaybackFailure> {
         use conduit_audio::PcmReplyEvent;
         if self.retired {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
         match PcmReplyEvent::decode(input).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                self.write_frame(encoded)
+                self.write_frame(encoded).map(|()| None)
             }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
@@ -138,7 +141,7 @@ impl FakePlaybackSession {
                 };
                 self.next_reply = next;
                 self.last_reply_completion = Some(completion);
-                Ok(())
+                Ok(Some(completion))
             }
             _ => Err(PlaybackFailure::DiscontinuousInput),
         }

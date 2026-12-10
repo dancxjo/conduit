@@ -154,7 +154,10 @@ fn reply_completion_reaps_child_and_flow_close_retires_session() {
     PcmReplyEvent::Completed { reply: 0 }
         .encode_into(&mut encoded)
         .unwrap();
-    session.play_reply_event(&encoded).unwrap();
+    assert_eq!(
+        session.play_reply_event(&encoded).unwrap(),
+        Some(ReplyPlaybackCompletion::Drained { reply: 0 }),
+    );
     assert!(session.child.is_none());
     assert!(!session.retired);
     assert_eq!(
@@ -168,7 +171,10 @@ fn reply_completion_reaps_child_and_flow_close_retires_session() {
     PcmReplyEvent::Completed { reply: 1 }
         .encode_into(&mut encoded)
         .unwrap();
-    session.play_reply_event(&encoded).unwrap();
+    assert_eq!(
+        session.play_reply_event(&encoded).unwrap(),
+        Some(ReplyPlaybackCompletion::Empty { reply: 1 }),
+    );
     assert_eq!(
         session.report().last_reply_completion,
         Some(ReplyPlaybackCompletion::Empty { reply: 1 }),

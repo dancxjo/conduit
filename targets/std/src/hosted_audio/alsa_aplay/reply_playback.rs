@@ -4,11 +4,14 @@ use super::{AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, ReplyPlaybackC
 use conduit_audio::PcmReplyEvent;
 
 impl AlsaAplaySession {
-    pub(crate) fn play_reply_event(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
+    pub(crate) fn play_reply_event(
+        &mut self,
+        encoded: &[u8],
+    ) -> Result<Option<ReplyPlaybackCompletion>, PlaybackFailure> {
         self.check_reply_session()?;
         match PcmReplyEvent::decode(encoded).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                self.write_frame(encoded)
+                self.write_frame(encoded).map(|()| None)
             }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
@@ -22,7 +25,7 @@ impl AlsaAplaySession {
                 };
                 self.next_reply = next;
                 self.last_reply_completion = Some(completion);
-                Ok(())
+                Ok(Some(completion))
             }
             _ => Err(PlaybackFailure::DiscontinuousInput),
         }

@@ -322,13 +322,17 @@ pub(super) fn execute(
             crate::hosted_audio::PlaybackSession::Alsa(session) if input == DRAIN_MARKER => {
                 session.finish_reply_playback()
             }
-            crate::hosted_audio::PlaybackSession::Alsa(session) => session.play_reply_event(input),
+            crate::hosted_audio::PlaybackSession::Alsa(session) => {
+                session.play_reply_event(input).map(|_| ())
+            }
             #[cfg(any(test, feature = "playback-fixture"))]
             crate::hosted_audio::PlaybackSession::Fake(session) if input == DRAIN_MARKER => {
                 session.finish_reply_playback()
             }
             #[cfg(any(test, feature = "playback-fixture"))]
-            crate::hosted_audio::PlaybackSession::Fake(session) => session.play_reply_event(input),
+            crate::hosted_audio::PlaybackSession::Fake(session) => {
+                session.play_reply_event(input).map(|_| ())
+            }
             _ => Err(crate::hosted_audio::PlaybackFailure::InvalidLifecycle),
         }
     } else if input == DRAIN_MARKER {
