@@ -336,6 +336,12 @@ pub(crate) enum BodyCommand {
         #[arg(long)]
         expected_index: Option<String>,
     },
+    /// Provision or apply a signed rename on a stopped installed owner.
+    #[cfg(target_os = "linux")]
+    RenameInstalled {
+        #[command(subcommand)]
+        command: crate::durable_host::owner::installed_rename::Command,
+    },
     /// Rename an existing environmental Body through its signed Root transaction.
     Rename(crate::body_rename::Args),
     /// Write, save and reopen the installed owner's bounded text notebook.
