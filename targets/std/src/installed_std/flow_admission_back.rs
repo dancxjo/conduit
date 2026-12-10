@@ -169,4 +169,138 @@ mod tests {
             Some(REFUSED)
         );
     }
+
+    #[test]
+    fn delivers_two_admissions_one_exhaustion_and_one_refusal_on_exact_cords() {
+        use conduit_kernel::{
+            scheduler::{CordCapacity, CordSpec, FixedScheduler, NodeSpec, SchedulerStatus},
+            CordEndpoint, CordId, FixedRoutes, FixedSignLog, FixedValueStore, KernelEvent, NodeId,
+            RemoteEndpointId, RouteRange, RouteTarget,
+        };
+
+        let node = NodeId(0);
+        let ingress = RemoteEndpointId(0);
+        let mut routes = FixedRoutes::<3, 3>::new(3);
+        for port in 0..3 {
+            let cord = CordId(port + 1);
+            let peer = RemoteEndpointId(port + 1);
+            routes
+                .install(
+                    node,
+                    PortId(port),
+                    RouteRange {
+                        start: port,
+                        len: 1,
+                    },
+                    &[RouteTarget {
+                        cord,
+                        sink: CordEndpoint::Remote(peer),
+                    }],
+                )
+                .unwrap();
+        }
+        routes.seal().unwrap();
+        let capacity = |slot_start| CordCapacity {
+            slot_start,
+            item_capacity: 1,
+            byte_capacity: 1,
+            pressure_policy: Default::default(),
+        };
+        let mut scheduler = FixedScheduler::<_, _, _, 1, 4, 3, 4, 3, 3>::new(
+            [NodeSpec {
+                input_cords: [Some(CordId(0)), None, None],
+                maximum_step_fuel: 8,
+            }],
+            [
+                CordSpec::remote_ingress(CordId(0), ingress, (node, OFFERED), capacity(0)),
+                CordSpec::remote_egress(
+                    CordId(1),
+                    (node, ADMITTED),
+                    RemoteEndpointId(1),
+                    capacity(1),
+                ),
+                CordSpec::remote_egress(
+                    CordId(2),
+                    (node, REFUSED),
+                    RemoteEndpointId(2),
+                    capacity(2),
+                ),
+                CordSpec::remote_egress(
+                    CordId(3),
+                    (node, EXHAUSTED),
+                    RemoteEndpointId(3),
+                    capacity(3),
+                ),
+            ],
+            routes,
+            [FlowAdmissionBack {
+                remaining: 2,
+                signal: CanonicalValue::new(&[]).unwrap(),
+            }],
+            FixedValueStore::<8, 8>::new(8).unwrap(),
+            FixedSignLog::<64>::new_with_remote_storage(
+                (64 * core::mem::size_of::<KernelEvent>()) as u32,
+                32,
+                conduit_kernel::remote_sign_storage_bytes(32).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let deliver =
+            |scheduler: &mut FixedScheduler<_, _, _, 1, 4, 3, 4, 3, 3>, cord, expected: &[u8]| {
+                let endpoint = RemoteEndpointId(cord);
+                let id = CordId(cord);
+                let offer = scheduler
+                    .remote_egress_offer(endpoint, id)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(scheduler.host_value(offer.value).unwrap(), expected);
+                scheduler
+                    .remote_egress_accept(endpoint, id, offer.sequence)
+                    .unwrap();
+                scheduler
+                    .remote_egress_delivered(endpoint, id, offer.sequence)
+                    .unwrap();
+            };
+
+        scheduler
+            .admit_remote_input(ingress, CordId(0), 0, &[b'a'])
+            .unwrap();
+        scheduler.step().unwrap();
+        scheduler
+            .admit_remote_input(ingress, CordId(0), 1, &[b'b'])
+            .unwrap();
+        scheduler.step().unwrap();
+        assert_eq!(scheduler.step().unwrap(), SchedulerStatus::Idle);
+        assert!(scheduler
+            .remote_egress_offer(RemoteEndpointId(3), CordId(3))
+            .unwrap()
+            .is_none());
+        deliver(&mut scheduler, 1, b"a");
+
+        scheduler.step().unwrap();
+        deliver(&mut scheduler, 1, b"b");
+        deliver(&mut scheduler, 3, b"");
+        scheduler
+            .admit_remote_input(ingress, CordId(0), 2, &[b'c'])
+            .unwrap();
+        scheduler.step().unwrap();
+        deliver(&mut scheduler, 2, b"");
+        assert!(scheduler
+            .remote_egress_offer(RemoteEndpointId(1), CordId(1))
+            .unwrap()
+            .is_none());
+        assert!(scheduler
+            .remote_egress_offer(RemoteEndpointId(3), CordId(3))
+            .unwrap()
+            .is_none());
+        scheduler.close_remote_input(ingress, CordId(0)).unwrap();
+        scheduler.step().unwrap();
+        for endpoint in 1..=3 {
+            assert!(scheduler
+                .remote_egress_terminal(RemoteEndpointId(endpoint), CordId(endpoint))
+                .unwrap());
+        }
+        assert_eq!(scheduler.step().unwrap(), SchedulerStatus::Drained);
+    }
 }
