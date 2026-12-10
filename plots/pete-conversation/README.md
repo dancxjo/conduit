@@ -129,3 +129,11 @@ with both participant releases unconfirmed. This reproduces a reply-limit
 failure on the diagnostic release while the earlier receipt remains
 ambiguous. A continuing conversation still needs a way to renew or refuse
 further reply work before exhausting that allowance.
+
+The configured Victus worker reserves eight synthesis calls. The checked
+streaming Plot allows four segments per reply and two replies per Play.
+Ryan preparation checks the product of these allowances against the worker
+reservation. A third reply at four segments would require twelve reserved
+calls. The 45-second renewal proof uses the existing eight-call reservation.
+A wall-clock deadline by itself does not bound how many replies arrive before
+the deadline.
