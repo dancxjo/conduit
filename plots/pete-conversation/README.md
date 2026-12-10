@@ -622,8 +622,32 @@ retained-installation upgrade and rollback rehearsals. Separate private
 Boots initialized Ollama and Ryan on Victus and Whisper on Motherbrain.
 Those Boots had no Body membership or PCM selection. The current Lulled
 biography also produced a new checked workset proposal. All 14 selected
-implementations are present in the staged IMAGEs. Live Return, current
-cohort approval, and a human-observed speech run remain open.
+implementations are present in the staged IMAGEs.
+
+The installed pair subsequently returned Motherbrain to its existing Part in
+Hamm Creek House. Conduit approved the live cohort and adopted the renewable
+Plot at workload revision 80 alongside Ambient and Patchbay. The first Start
+failed before capture because the transfer omitted a Cord selection. The
+interrupted receipt survived fresh-Boot recovery. Both Cord selections were
+verified byte for byte on both Hosts before retrying.
+
+The retry produced two distinct distributed Plays on the same Body and
+participant Boots, including one automatic successor. Both ended at their
+service deadlines with confirmed release of both participants. Motherbrain's
+mic ran during both Plays without a sampled overrun. The speaker stayed closed.
+
+A separate diagnostic Play used quieter acoustic prompts from Forebrain after
+a level check found clipping. Victus completed one Ollama generation request,
+and Motherbrain's USB playback pointer advanced while capture continued.
+Neither device reported a sampled overrun or underrun. The trial recorded one
+playback interval. The exact reply wording, two successive audible answers on
+one Play, and playback before the provider's terminal event remain unverified.
+The owner returned to Lulled with both participants released and both PCM
+devices closed.
+
+The private evidence archive is `pete-renewable-live.XcdEz7ht` on Motherbrain.
+Its checksum index SHA-256 is
+`c7d32e232707c43326ef646f2b7f7daf62410bef1044a863839783fba8a22bad`.
 
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
