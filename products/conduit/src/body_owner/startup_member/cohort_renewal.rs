@@ -101,6 +101,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
+    #[test]
+    fn expired_current_rendezvous_is_refused_before_cohort_proposal() {
+        let (root, mut owner) = super::super::super::super::service_workset_tests::fixture();
+        let member = super::super::super::tests::selected(&mut owner, &root);
+        let selection = serde_json::from_value(json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [member],
+            "plots": [{"checked_plot_id": "plot/checked", "placements": [],
+                "lines": [], "queue_items": 1, "queue_bytes": 8}],
+        }))
+        .unwrap();
+        let before = owner.truth();
+        let refusal = owner
+            .start_cohort_service_run(&root, 100, &selection)
+            .err()
+            .expect("expired rendezvous must be refused");
+        assert_eq!(refusal, "startup member rendezvous is invalid or expired");
+        assert_eq!(owner.truth(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn successor_consumes_an_explicit_distinct_rendezvous() {
         let (root, mut owner) = super::super::super::super::service_workset_tests::fixture();
@@ -125,10 +147,12 @@ mod tests {
         });
         let mut selection: CohortSelection = serde_json::from_value(document.clone()).unwrap();
         assert!(!selection.renew_after_completion);
-        assert!(serde_json::to_value(&selection)
-            .unwrap()
-            .get("renew_after_completion")
-            .is_none());
+        assert!(
+            serde_json::to_value(&selection)
+                .unwrap()
+                .get("renew_after_completion")
+                .is_none()
+        );
         let mut requested = document;
         requested["renew_after_completion"] = json!(true);
         assert!(

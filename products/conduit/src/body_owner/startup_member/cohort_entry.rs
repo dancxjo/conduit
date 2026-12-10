@@ -270,6 +270,13 @@ impl Owner {
         if !(1..=super::super::continuing::MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
             return Err("member cohort requires a finite service deadline".into());
         }
+        // A successor's rendezvous may have expired during the preceding Play.
+        // Validate it before retaining a proposal. Carrier connect rechecks it
+        // against the clock and current member immediately before use.
+        let now = crate::durable_host::current_time_millis()?;
+        for member in &selection.members {
+            member.validate(&member.member.host_advertisement, now)?;
+        }
         self.ensure_execution_retained(root)?;
         self.member_carrier_peer()?;
         super::super::state::require_execution_capacity_for(root, 2)?;
