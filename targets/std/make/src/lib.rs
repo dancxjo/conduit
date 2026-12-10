@@ -105,6 +105,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::audio_convert_pcm_flow_offer(),
             conduit_std_offers::audio_continuous_play_alsa_offer(),
             conduit_std_offers::audio_play_pcm_reply_alsa_offer(),
+            conduit_std_offers::audio_observed_reply_play_alsa_offer(),
             conduit_std_offers::audio_convert_pcm_reply_offer_ref().clone(),
             conduit_std_offers::whisper_committed_clips_offer(),
             conduit_std_offers::addressed_turn_to_text_std_offer(),
