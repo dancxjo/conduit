@@ -532,6 +532,8 @@ one before release and one after confirmed release. The staged cohort
 checks two free slots at each admission. A local continuing run instead
 checks the whole requested sequence before its first Play. For Pete's
 one-renewal trial, the rehearsed archive gives both cohort Plays room.
+The development branch now checks the remaining cohort sequence at each
+admission as well. This guard is newer than the staged release pair.
 
 An offline check matched all 14 renewable gear placements to the
 explicit Back pins in the sealed Host IMAGEs. The only cross-Host

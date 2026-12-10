@@ -278,8 +278,13 @@ impl Owner {
             member.validate(&member.member.host_advertisement, now)?;
         }
         self.ensure_execution_retained(root)?;
+        // Each Play can retain a terminal outcome before release and a
+        // second outcome after recording the participants' release.
+        super::super::state::require_execution_capacity_for(
+            root,
+            2 * (1 + selection.renewal_rendezvous.len()),
+        )?;
         self.member_carrier_peer()?;
-        super::super::state::require_execution_capacity_for(root, 2)?;
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
         let partitions = self.prepare_cohort_workset(

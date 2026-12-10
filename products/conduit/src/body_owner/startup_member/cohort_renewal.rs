@@ -123,6 +123,59 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cohort_refuses_before_proposal_when_only_the_first_play_fits() {
+        use super::super::super::super::super::state;
+        let (root, mut owner) = super::super::super::super::service_workset_tests::fixture();
+        let mut member = super::super::super::tests::selected(&mut owner, &root);
+        let biography = owner.session.evidence().clone();
+        let capacity = state::execution_history(&root).unwrap()["capacity"]
+            .as_u64()
+            .unwrap();
+        for ordinal in 0..capacity - 3 {
+            state::retain(
+                &root,
+                &biography,
+                Some(&json!({"test_receipt": ordinal})),
+                owner.admissions.as_ref(),
+            )
+            .unwrap();
+        }
+        state::require_execution_capacity_for(&root, 3).unwrap();
+
+        let now = crate::durable_host::current_time_millis().unwrap();
+        let mut candidate = member.rendezvous.candidates[0].clone();
+        candidate.expires_at_millis = now + 60_000;
+        member.rendezvous = conduit_body::RunningHostRendezvousDescriptor::new(
+            vec![candidate.clone()],
+            [21; 32],
+            now,
+        )
+        .unwrap();
+        let successor =
+            conduit_body::RunningHostRendezvousDescriptor::new(vec![candidate], [22; 32], now)
+                .unwrap();
+        let selection: CohortSelection = serde_json::from_value(json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [member],
+            "plots": [{"checked_plot_id": "plot/checked", "placements": [],
+                "lines": [], "queue_items": 1, "queue_bytes": 8}],
+            "renewal_rendezvous": [[successor]],
+        }))
+        .unwrap();
+
+        selection.validate_renewal_rendezvous(1).unwrap();
+        let before = owner.truth();
+        let refusal = owner
+            .start_cohort_service_run(&root, 100, &selection)
+            .err()
+            .expect("the requested cohort sequence exceeds the receipt budget");
+        assert_eq!(refusal, "execution custody capacity exhausted before Play");
+        assert_eq!(owner.truth(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn successor_consumes_an_explicit_distinct_rendezvous() {
         let (root, mut owner) = super::super::super::super::service_workset_tests::fixture();
