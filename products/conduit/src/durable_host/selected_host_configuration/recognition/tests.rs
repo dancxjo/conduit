@@ -83,7 +83,14 @@ fn checked_recognizer_is_exact_and_initializes_without_spawning_or_capture() {
     assert_eq!(ad.offer_generation, conduit_core::OfferGeneration(3));
     assert_eq!(ad.bases.len(), 1);
     assert_eq!(ad.bases[0].lifecycle, conduit_core::BaseLifecycle::Ready);
-    assert_eq!(ad.bases[0].capability_ids.len(), 1);
+    let mut expected = [
+        conduit_std_offers::whisper_clip_speech_offer().capability_id,
+        conduit_std_offers::whisper_windows_offer().capability_id,
+    ];
+    expected.sort();
+    let mut advertised = ad.bases[0].capability_ids.clone();
+    advertised.sort();
+    assert_eq!(advertised.as_slice(), &expected);
     assert!(ad.bases[0]
         .provider_instance_id
         .as_str()
