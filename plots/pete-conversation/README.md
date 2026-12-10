@@ -100,3 +100,9 @@ detail for exceeding the segment limit within one reply and exceeding the
 reply count for the Play. The receipt establishes the failing gear, while
 the specific exhausted limit remains unknown. Development source now
 distinguishes these two limits in remote failure receipts.
+
+The failing 90-second window contains three HTTP 200 Ollama generation
+entries and two Motherbrain playback intervals. Those counts are consistent
+with the Plot's two-reply allowance. The server journal entries carry no
+Conduit reply identity, so this observation leaves the precise limit
+unconfirmed.
