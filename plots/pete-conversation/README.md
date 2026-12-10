@@ -106,3 +106,17 @@ entries and two Motherbrain playback intervals. Those counts are consistent
 with the Plot's two-reply allowance. The server journal entries carry no
 Conduit reply identity, so this observation leaves the precise limit
 unconfirmed.
+
+On the matched `572055b74c` installed release, a controlled 45-second
+renewal trial produced advancing speaker output after a cue on both
+consecutive Plays. The predecessor stopped at its deadline and released both
+participants. A fresh Wake and Play ran on the same Body, Parts, and Boots.
+The operator Lulled that successor with a second renewal still available.
+Both releases were confirmed, there was no third Play in the next 48.130
+observed seconds, and both audio devices closed.
+
+Cue dispatch to advancing playback measured 7.138 and 4.932 seconds,
+including the 1.899-second playback fixture. A physical Motherbrain scanout
+was captured with microphone capture running, 285 ms after the display
+acknowledged a current Show. The raw scanout and timing logs remain in local
+proof output.
