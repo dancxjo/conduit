@@ -56,3 +56,15 @@ The subsequent stop request remained pending with the retained Body Awake.
 This trial establishes installed Part return and records the startup failure.
 Physical playback before the provider terminal, distributed renewal, and
 confirmed Lull after interruption still need live proof.
+
+Fresh-Boot recovery subsequently restored the same Body to Lulled and
+Motherbrain returned as the same Part. The interrupted execution receipt
+survived recovery. This verifies recovery of the retained Body. It does
+not establish a clean stop of the interrupted Play.
+
+The installed control client gives Body Start ten seconds to respond.
+Distributed cohort preparation runs inside that request, before the
+owner replies. In this trial the operator harness also closed the temporary
+carriers after the outcome became unknown. The interrupted receipt alone
+cannot distinguish a slow startup reply from the effect of closing those
+carriers. See [native startup deadline work](https://github.com/dancxjo/conduit/pull/7287).
