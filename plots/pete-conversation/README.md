@@ -539,6 +539,14 @@ Use the current converter input bound when preparing the return Cord.
 The 229-byte bound printed by the retained paced fixture applies to
 that fixture's smaller blocks.
 
+A separate, silent Victus proof exercised two replies through the
+installed streaming model Back with live Ollama. The first speakable
+segment reached the Plan's output at 628 ms and the first reply completion
+reached it at 1,093 ms. These timings include Plan/Play preparation and
+exclude provider discovery and initialization. The proof verifies early
+delivery of model text to a speech-ready port. Ryan synthesis, the return
+Cord, and physical playback were outside this timing measurement.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
