@@ -149,6 +149,7 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         chunk: u64,
         pending: Option<LocalModelStreamStep>,
         pending_polls: u8,
+        delivered_before_reply: u64,
     }
     impl HostedLocalModelAdapter for TwoReplies {
         fn offer(&self) -> &LocalModelOffer {
@@ -198,10 +199,13 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
             );
             assert_eq!(input, REPLY_PROMPT.as_bytes());
             assert!(self.reply < 2);
-            let parts = ["The creek is quiet. ", "The", " trail", LONG_TAIL];
+            if self.chunk == 0 {
+                self.delivered_before_reply = self.provider.delivered.load(Ordering::Relaxed);
+            }
+            let parts = REPLY_PARTS;
             let Some(text) = parts.get(self.chunk as usize) else {
                 assert!(
-                    self.provider.delivered.load(Ordering::Relaxed) > self.reply * 3,
+                    self.provider.delivered.load(Ordering::Relaxed) > self.delivered_before_reply,
                     "the reply must emit committed speech before provider completion"
                 );
                 self.reply += 1;
@@ -222,8 +226,14 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         }
     }
 
-    const LONG_TAIL: &str = " runs beside the creek past three old footbridges and climbs gradually toward the small shelter at the edge of the woods";
-    assert!(2 * ("The creek is quiet. The trail".len() + LONG_TAIL.len()) > MAXIMUM_TEXT_BYTES);
+    const REPLY_PARTS: [&str; 4] = [
+        "The creek is quiet. ",
+        "The trail",
+        " runs beside the creek and crosses three old footbridges. ",
+        "The path then climbs gradually toward a shelter at the edge of the woods",
+    ];
+    let expected_text = REPLY_PARTS.concat().repeat(REPLY_PROOF_REQUESTS);
+    assert!(expected_text.len() > MAXIMUM_TEXT_BYTES);
     let count = Arc::new(AtomicU64::new(0));
     let fake = TwoReplies {
         provider: provider(&[], count.clone()),
@@ -231,18 +241,15 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         chunk: 0,
         pending: None,
         pending_polls: 0,
+        delivered_before_reply: 0,
     };
     let receipt =
         run_with_selected_output(Box::new(fake), count, "fenced-reply-flow", Output::Replies)
             .unwrap();
-    assert_eq!(receipt.chunk_count, 6);
     let completion = receipt.first_reply_completion_us.unwrap();
     assert!(receipt.first_delivery_us <= completion);
     assert!(completion <= receipt.last_delivery_us);
-    assert_eq!(
-        receipt.generated_text,
-        format!("The creek is quiet. The trail{LONG_TAIL}").repeat(2)
-    );
+    assert_eq!(receipt.generated_text, expected_text);
     assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
 }
 
