@@ -701,6 +701,22 @@ The two-turn terminal timing evidence is retained in
 `pete-two-terminal-live.mVqvwnwN` on Motherbrain. Its checksum index SHA-256 is
 `b02ae2a0b655abb0fd11b164b0067ab58ecd992e50a2db8ee5be26be05502564`.
 
+On the production releases, Pete played a Ryan-cued reply before a
+45-second service deadline and again on the automatically admitted
+successor. Both Plays used the same Body and participant Boots. The
+microphone reopened on the successor after a 19.84-second gap between
+the last and first running samples. Explicit Lull stopped the successor
+with `stop_reason=operator` and both releases confirmed. The remaining
+selected renewal did not occur, and the Body stayed Lulled past the
+successor's nominal deadline. This trial used deadline-driven renewal.
+It provides no authority for one completed Plot to stop a Live sibling.
+See [#7095](https://github.com/dancxjo/conduit/issues/7095) for the
+related installed-owner continuation and explicit Lull contract.
+
+The private continuity evidence archive is
+`pete-deadline-successor.Y3dvVZ9V` on Motherbrain. Its checksum index
+SHA-256 is `dbcc23e061d8989cc56995a7302076f77408a3df50728af7c539c816002021d0`.
+
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
 events over loopback TCP using the 1,838-byte return Cord. The sink
