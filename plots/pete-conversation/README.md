@@ -475,6 +475,12 @@ because it had no retained Body. The actual Victus cache manifest
 matched its retained digest, and its policy was staged privately with
 the candidate release and configuration IDs. The retained-Body Boot
 must select that owner policy as well as Motherbrain's Mask policy.
+Separately, the sealed Victus executable completed a private provider
+Boot with the same checked Ryan and Ollama selections and a timer.
+That narrow IMAGE omits Ambient, membership, and audio equipment.
+The private status reported a current Boot on the candidate release
+with no Body. This proves native provider initialization without
+starting a conversation or opening physical audio.
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
