@@ -476,6 +476,15 @@ started a Boot. The remaining proof requires the installed pair to
 start, deliver replies over the authenticated Line, and renew on semantic
 completion with an operator Lull still able to stop it.
 
+Both Hosts also passed a private rollback rehearsal. The previous
+executable refused to install while the newer checked configuration
+was retained because it does not recognize the new Back pins. The
+candidate executable cleared that selection through `host service
+configure --clear` in the private state. The previous bundle and
+checked configuration then restored the original installation record
+apart from the private executable path. Motherbrain's original Mask
+cache policy also validated. Neither rollback started a Boot.
+
 ## Refreshing this candidate after shared fixes land
 
 The sealed pair remains tied to its recorded source. A trial with a later
