@@ -9,6 +9,9 @@ use conduit_kernel::{
 };
 use conduit_std_offers::{MICROPHONE_PCM_BLOCK_BYTES, MICROPHONE_PCM_BLOCK_FRAMES};
 
+pub(in crate::installed_std) const RESUME: u8 = 0;
+pub(in crate::installed_std) const FINISH: u8 = 1;
+
 pub(in crate::installed_std) struct PcmCapture {
     stream: MicrophonePcmStream,
     pub(in crate::installed_std) pending: Option<HostCallRequest>,
@@ -49,20 +52,34 @@ impl PcmCapture {
         &mut self,
         request: HostCallRequest,
     ) -> Result<(), String> {
-        let Some((previous, header)) = self.staged else {
-            return Err("microphone PCM has no block to acknowledge".into());
-        };
-        if self.pending.is_some()
-            || request.node != previous.node
-            || request.call != previous.call
-            || previous.request.0.checked_add(1) != Some(request.request.0)
-            || !self.stream.acknowledge(header)
-        {
+        let header = self.staged_successor(request)?;
+        if !self.stream.acknowledge(header) {
             return Err("microphone PCM continuation differs from the staged request".into());
         }
         self.staged = None;
         self.pending = Some(request);
         Ok(())
+    }
+
+    pub(in crate::installed_std) fn validate_finish(
+        &self,
+        request: HostCallRequest,
+    ) -> Result<(), String> {
+        self.staged_successor(request).map(|_| ())
+    }
+
+    fn staged_successor(&self, request: HostCallRequest) -> Result<PcmFrameHeader, String> {
+        let Some((previous, header)) = self.staged else {
+            return Err("microphone PCM has no staged block".into());
+        };
+        if self.pending.is_some()
+            || request.node != previous.node
+            || request.call != previous.call
+            || previous.request.0.checked_add(1) != Some(request.request.0)
+        {
+            return Err("microphone PCM command differs from the staged request".into());
+        }
+        Ok(header)
     }
 
     pub(in crate::installed_std) fn poll(

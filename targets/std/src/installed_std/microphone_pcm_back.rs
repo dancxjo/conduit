@@ -176,7 +176,7 @@ fn prepare(
 ) -> Result<InstalledBack, String> {
     budget(placement)?;
     let continuation = values
-        .store(&[0])
+        .store(&[super::microphone_host::pcm::RESUME])
         .map_err(|error| format!("store capture marker: {error:?}"))?;
     Ok(InstalledBack::MicrophonePcm(MicrophonePcmBack {
         continuation,

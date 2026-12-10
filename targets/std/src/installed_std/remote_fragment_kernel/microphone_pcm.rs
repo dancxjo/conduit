@@ -7,7 +7,7 @@ use conduit_std_offers::{
     CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION, MICROPHONE_PCM_BLOCK_BYTES,
     MICROPHONE_PCM_IMPLEMENTATION,
 };
-use microphone_host::pcm::PcmCapture;
+use microphone_host::pcm::{PcmCapture, FINISH, RESUME};
 
 impl InstalledRemoteFragment {
     pub(crate) fn retire_microphone_pcm(&mut self) -> Result<(), String> {
@@ -36,23 +36,40 @@ impl InstalledRemoteFragment {
             return Err("microphone PCM request is not dispatched by this fragment".into());
         }
         let work = self.host_request_view(request)?;
-        if self.microphone_pcm_capture.is_some() {
-            let exact_marker = work.input == [0];
-            let capture = self
-                .microphone_pcm_capture
-                .as_mut()
-                .expect("selected PCM capture");
-            if !exact_marker {
-                return Err("microphone PCM continuation marker is invalid".into());
-            }
-            capture.resume(request)?;
-            return Ok(true);
-        }
         let placement = self
             .placements
             .as_deref()
             .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("remote microphone PCM request has no exact placement")?;
+        if self.microphone_pcm_capture.is_some() {
+            let [command] = work.input else {
+                return Err("microphone PCM continuation marker is invalid".into());
+            };
+            let command = *command;
+            let stoppable = placement.kind_id.as_str()
+                == conduit_semantic_catalog::STOPPABLE_MICROPHONE_PCM_SOURCE_KIND;
+            let capture = self
+                .microphone_pcm_capture
+                .as_mut()
+                .expect("selected PCM capture");
+            match command {
+                RESUME => capture.resume(request)?,
+                FINISH if stoppable => {
+                    capture.validate_finish(request)?;
+                    self.retire_microphone_pcm()?;
+                    self.complete_host_call(
+                        request,
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Completed,
+                            output: None,
+                            failure: None,
+                        },
+                    )?;
+                }
+                _ => return Err("microphone PCM continuation marker is invalid".into()),
+            }
+            return Ok(true);
+        }
         let adapter = adapter.ok_or("microphone PCM has no initialized adapter")?;
         if request.request.0 != 0 || work.input != b"capture" {
             return Err("standing microphone requires the exact initial capture request".into());
