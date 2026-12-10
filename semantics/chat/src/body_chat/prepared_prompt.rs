@@ -30,6 +30,7 @@ impl Slot {
 
 pub struct PreparedBodyChatPrompt {
     context: Option<(ContextProjection, [u8; 32])>,
+    responder_name: Option<conduit_text::AddressName>,
     history: Box<[Slot]>,
     oldest: usize,
     length: usize,
@@ -48,10 +49,17 @@ impl PreparedBodyChatPrompt {
         history.resize_with(history_items, || Slot::EMPTY);
         Ok(Self {
             context: None,
+            responder_name: None,
             history: history.into_boxed_slice(),
             oldest: 0,
             length: 0,
         })
+    }
+
+    /// Retain the checked name once during preparation.
+    pub fn with_responder_name(mut self, name: conduit_text::AddressName) -> Self {
+        self.responder_name = Some(name);
+        self
     }
 
     pub fn replace_context(&mut self, encoded: &[u8]) -> Result<(), BodyChatRefusal> {
@@ -85,6 +93,7 @@ impl PreparedBodyChatPrompt {
         }
         let (_, length) = prompt_encoding::render(
             message,
+            self.responder_name.as_ref().map(|name| name.get().as_str()),
             &context.summary(),
             digest,
             &history[..self.length],

@@ -1,3 +1,4 @@
+mod responder;
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::PlannedGear;
 use conduit_kernel::{
@@ -253,19 +254,20 @@ pub(super) fn retained_backing_bytes(fragment: &conduit_core::PlanFragment) -> u
     fragment.placements.len() * core::mem::size_of::<Option<BodyChatPromptHost>>()
         + selected
             * (conduit_chat::PreparedBodyChatPrompt::history_backing_bytes()
-                + conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES)
+                + conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES
+                + conduit_text::MAX_ADDRESS_NAME_BYTES)
 }
 
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
-) -> Vec<Option<BodyChatPromptHost>> {
+) -> Result<Vec<Option<BodyChatPromptHost>>, String> {
     if !fragment.placements.iter().any(selects_prompt) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selects_prompt(placement).then(BodyChatPromptHost::new))
+        .map(responder::prepare_host)
         .collect()
 }
 

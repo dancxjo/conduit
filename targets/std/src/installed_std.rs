@@ -757,7 +757,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut speech_synthesis_hosts =
         speech_synthesis_host::prepare_hosts(fragment, speech_synthesis)?;
     let mut house_prompt_hosts = house_prompt_back::prepare_hosts(fragment);
-    let mut body_chat_prompt_hosts = body_chat_prompt_back::prepare_hosts(fragment);
+    let mut body_chat_prompt_hosts = body_chat_prompt_back::prepare_hosts(fragment)?;
     let mut recognized_turn_commit_hosts = recognized_turn_commit_back::prepare_hosts(fragment);
     let mut speech_window_hosts = speech_recognition_adapter_back::prepare_window_hosts(fragment);
     let mut speech_result_stream_hosts =

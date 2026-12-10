@@ -4,7 +4,7 @@ use conduit_core::{
 };
 
 pub const BODY_CHAT_PROMPT_STD_IMPLEMENTATION: &str = "std/body-chat-prompt@3";
-pub const FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION: &str = "std/body-chat-prompt-finite@1";
+pub const FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION: &str = "std/body-chat-prompt-finite@2";
 pub const BODY_CHAT_PROMPT_STD_PROFILE: &str = "std/body-chat-prompt-kernel@1";
 pub const BODY_CHAT_PROMPT_STD_ARTIFACT: &str = "conduit-std-host/body-chat-prompt@3";
 pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1";

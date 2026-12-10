@@ -95,7 +95,7 @@ mod tests {
             let scratch = output_buffer_sizes(&lowered);
             let worker_text = requires_worker_text(&lowered);
             let placements = retain_provider_placements(fragment, &lowered, worker_text);
-            let chat = body_chat_prompt_back::prepare_hosts(fragment);
+            let chat = body_chat_prompt_back::prepare_hosts(fragment).unwrap();
             let generated = generated_speech_commit_back::prepare_hosts(fragment).unwrap();
             let recognized = recognized_turn_commit_back::prepare_hosts(fragment);
             let windows = speech_recognition_adapter_back::prepare_window_hosts(fragment);

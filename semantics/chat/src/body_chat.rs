@@ -19,6 +19,9 @@ use crate::{
     BodyChatHistoryItem, BodyChatMessage, BodyChatRefusal, BodyChatRole, BodyConversationalSummary,
 };
 
+mod responder;
+pub use responder::RESPONDER_NAME_KEY;
+
 pub const FINITE_BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt-finite";
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
@@ -286,6 +289,7 @@ impl BodyChatPromptState {
         }
         let rendered = prompt_encoding::render(
             message.get(),
+            None,
             &self.model_context,
             &self.model_context_sha256,
             &history[..self.history.len()],
@@ -421,7 +425,7 @@ pub fn install_body_chat_catalog(
     let finite = finite_body_chat_prompt_semantic_contract();
     startup.insert(KindSignature {
         kind: finite.kind_id.as_str().into(),
-        startup_parameters: vec![],
+        startup_parameters: vec![responder::startup_parameter()],
     })?;
     profile
         .insert_kind(finite)
@@ -474,7 +478,8 @@ pub fn body_chat_prompt_semantic_contract() -> Kind {
 pub fn finite_body_chat_prompt_semantic_contract() -> Kind {
     let mut contract = body_chat_prompt_semantic_contract();
     contract.kind_id = kind_id(FINITE_BODY_CHAT_PROMPT_KIND);
-    contract.kind_contract_revision = "conduit.body/chat-prompt-finite@1".into();
+    contract.kind_contract_revision = "conduit.body/chat-prompt-finite@2".into();
+    responder::configure(&mut contract);
     contract
 }
 

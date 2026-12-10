@@ -113,6 +113,15 @@ mod tests {
         let authored = source.expand_entry_for_authoring().unwrap();
         let expanded = &authored.expanded;
         assert_eq!(expanded.name, "pete-renewable-conversation");
+        let prompt = expanded
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == "body/chat-prompt-finite")
+            .unwrap();
+        assert!(prompt.configuration.iter().any(|entry| {
+            entry.key.as_str() == "responder-name"
+                && entry.value == conduit_core::ConfigurationValue::Text("Pete".into())
+        }));
         assert!(authored.output_bindings.is_empty());
         for kind in [
             "flow/admit-finite",

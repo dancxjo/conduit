@@ -600,31 +600,21 @@ and 312 ms at the 95th percentile. That probe did not run the Cord or
 speaker. Measure actual sustained Cord delivery alongside ALSA underruns
 to identify whether a playback gap starts before the sink.
 
-The Plot currently selects `Pete` as its spoken address. The shared Body
-chat prompt receives the Body display name and asks the model to answer
-as the Body. A separate conversational identity needs an explicit typed
-input to the prompt so a Plot can supply its own reply name while retaining
-the Body's current state. Renaming the Body alone leaves the authored
-address unchanged. A trial should distinguish asking Pete's name from
-asking the Body's name, and verify address filtering independently.
+The renewable Plot selects `Pete` as both its spoken address and
+its configured responder name. The finite chat prompt carries the responder
+beside the Body snapshot under the existing 4,096-byte prompt bound. Changing
+the responder changes the request identity. A prompt without a responder
+still speaks as the Body and retains its original encoding. The currently
+staged release predates the revised finite prompt contract.
 
-The existing address Gear already takes checked Text. Use an authored
-responder name for the prompt as well, with the existing Body-voice prompt
-remaining available for Plots that speak for the Body. Keep the responder
-as data beside the Body snapshot. Include it in the request digest and
-the existing prompt byte charge. History fitting must preserve both
-names, and a reply must carry no authority to act on behalf of either.
-The renderer is shared by the bounded reference and prepared Host paths.
-Those paths should agree on prompt bytes, request identity and refusal.
-
-A first proof should expand the Plot with distinct responder and Body
-names. Hold the message and Body snapshot fixed and change only the
-responder to verify the digest changes. Cover a quoted or multibyte name
-and a prompt at the byte bound. Then exercise three separate spoken
-cases against the pinned model: Pete's name, the Body's name, and an
-utterance addressed to someone else. The third case should produce no
-model Host Call. Body-name addressing, if selected later, can be an
-authored address policy independent of which name the reply uses.
+The checked Plot test verifies the configured name. The prompt test
+verifies distinct responder and Body names, quoted multibyte text, and
+distinct request identities. A direct pinned Gemma3 diagnostic answered
+`Pete` to the responder question and `Hamm Creek House` to the Body
+question. For the live trial, repeat both questions and verify that an
+utterance addressed elsewhere starts no model Host Call. Body-name
+addressing can be an authored address policy independent of the name
+the reply uses.
 
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply

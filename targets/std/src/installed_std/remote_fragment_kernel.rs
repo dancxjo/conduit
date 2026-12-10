@@ -251,7 +251,7 @@ impl InstalledRemoteFragment {
             super::speech_recognition_adapter_back::prepare_result_hosts(fragment);
         let generated_speech_commit_hosts =
             super::generated_speech_commit_back::prepare_hosts(fragment)?;
-        let body_chat_prompt_hosts = super::body_chat_prompt_back::prepare_hosts(fragment);
+        let body_chat_prompt_hosts = super::body_chat_prompt_back::prepare_hosts(fragment)?;
         let vision_tracker = if fragment.placements.iter().any(|placement| {
             placement.implementation_id.as_str()
                 == conduit_std_offers::LOCAL_VISION_TRACK_IMPLEMENTATION
