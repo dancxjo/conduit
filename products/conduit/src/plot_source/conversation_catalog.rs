@@ -17,7 +17,7 @@ pub(super) fn install(
         conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
         Vec::new(),
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| format!("finite admission Text envelope: {error:?}"))?;
     conduit_semantic_catalog::install_flow_admission_kind(&addressed_text, startup, profiles)?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;

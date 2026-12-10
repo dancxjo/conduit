@@ -32,7 +32,7 @@ pub fn flow_admission_contract(item: &CheckedValueContract) -> Result<Kind, &'st
     Ok(Kind {
         startup_parameters: vec![FrontStartupParameter {
             name: FLOW_ADMISSION_LIMIT_KEY.into(),
-            value_type: kind_id("value/u64"),
+            value_type: kind_id(conduit_core::COUNT_INFO_ID),
             has_default: false,
         }],
         shorthand: None,
@@ -98,7 +98,7 @@ pub fn install_flow_admission_kind(
         kind: FLOW_ADMISSION_KIND.into(),
         startup_parameters: vec![conduit_plot::StartupParameterSignature {
             name: FLOW_ADMISSION_LIMIT_KEY.into(),
-            value_type: "U64".into(),
+            value_type: "Count".into(),
             default: None,
         }],
     })?;
