@@ -590,6 +590,15 @@ observable Sign retention gap. The third utterance added 8,359 playback
 frames on the same Plays, with the exact third reply drain receipt.
 These results cover the fixture's loopback Lines and deterministic sink.
 
+Provider recovery has a separate boundary. The ordered whole-result
+generation kind can opt into a typed provider-loss result. The staged
+streaming reply kind reports provider loss as a failed Host Call, and
+semantic renewal requires drained kernels, terminal Cords, and confirmed
+release. The quiet-tail fixture proves resumed speech after silence.
+It does not exercise recovery after a model failure. A streaming
+recovery proof must preserve any already delivered PCM and distinguish
+the interrupted reply from clean completion before another turn plays.
+
 For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
 the existing 18-output package passed Conduit's evidence verifier as
 `diagnostic-incomplete`. Victus retains a verified copy in
