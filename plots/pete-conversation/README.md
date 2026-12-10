@@ -598,6 +598,14 @@ release. The quiet-tail fixture proves resumed speech after silence.
 It does not exercise recovery after a model failure. A streaming
 recovery proof must preserve any already delivered PCM and distinguish
 the interrupted reply from clean completion before another turn plays.
+Today the ordered model, committed speech, and PCM reply events each
+encode only data and successful completion. An explicit interrupted
+reply would need an ordered terminal disposition at each of those
+boundaries. The speech committer could then discard unfinished text,
+the sink could account for PCM it already accepted, and both could
+advance past the same reply identity. Recovery should exercise loss
+both before and after the first committed segment and confirm that a
+later reply has a fresh identity.
 
 For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
 the existing 18-output package passed Conduit's evidence verifier as
