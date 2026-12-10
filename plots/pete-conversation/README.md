@@ -458,6 +458,16 @@ its policy rebound to the candidate release and configuration. The command
 loaded and validated the cache offline. The live installation and mask
 policy remained byte-identical, and the preflight created no Boot.
 
+The successor-expiry fix has its own matched Victus and Pi 5 release pair
+from source `fab20cd2d8`. Both executable bundles and selected IMAGEs
+passed checksum verification. The owner checked the renewable Plot with
+zero diagnostics and accepted its IMAGE in a private installation.
+Motherbrain's private joined-state rehearsal preserved its Host and Body
+record and accepted the rebound Picture Frame cache. Neither installation
+started a Boot. The remaining proof requires the installed pair to
+start, deliver replies over the authenticated Line, and renew on semantic
+completion with an operator Lull still able to stop it.
+
 ## Refreshing this candidate after shared fixes land
 
 The sealed pair remains tied to its recorded source. A trial with a later
