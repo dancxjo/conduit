@@ -403,3 +403,7 @@ mod tests {
         assert!(receipt.test_host_request().is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "microphone_pcm_stop_cord_test.rs"]
+mod stop_cord_test;
