@@ -671,6 +671,27 @@ The private two-reply evidence archive is `pete-two-reply-live.GFwgdp8v`
 on Motherbrain. Its checksum index SHA-256 is
 `1db62ec9d5e4fad59624202ca480ccc4ee70822c757e38944c2504f325866ff3`.
 
+A subsequent proof-only Victus build timestamped the decoded Ollama terminal
+record for two distinct provider exchanges on one installed Wake and Play.
+The matched Ryan cues used Forebrain's 75 percent speaker setting. Motherbrain
+first advanced its USB playback pointer 432–461 ms after terminal decode
+for the house reply and 313–342 ms after decode for the name reply. The
+observed clock-offset interval was 3.12 ms wide. These are physical
+playback bounds for the two tested replies. The proof retained the owner
+Start acknowledgment separately from a prior Play's acknowledgment timeout.
+No human audibility or reply wording was recorded.
+
+Both Cords reached terminal state before the service deadline. The retained
+cohort progress still showed undrained kernels. The deadline released both
+participants and returned the Body to Lulled. The selected Plan includes two
+`Live` resident Plots and Pete's `SemanticCompletion` Plot. The owner folds
+drain across the whole cohort. The receipt identifies the outstanding
+cohort condition while leaving the individual open kernel unidentified.
+
+The two-turn terminal timing evidence is retained in
+`pete-two-terminal-live.mVqvwnwN` on Motherbrain. Its checksum index SHA-256 is
+`b02ae2a0b655abb0fd11b164b0067ab58ecd992e50a2db8ee5be26be05502564`.
+
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
 events over loopback TCP using the 1,838-byte return Cord. The sink
