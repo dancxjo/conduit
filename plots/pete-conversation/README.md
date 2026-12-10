@@ -515,6 +515,16 @@ The cohort preflight plans the proposed workset in a staged session.
 Successful adoption leaves the Body Lulled. Starting the new Play
 is a separate operation with its own current cohort selection.
 
+The native cohort preflight requires two free execution receipt slots.
+Victus had one free slot in the retained Hamm Creek House snapshot.
+The staged release's `conduit body archive-execution` command previewed
+and transferred the oldest 32 receipts on a private copy of that state.
+The rehearsal verified the archive checksum and receipt order, preserved
+the latest receipt, and left 33 slots free. The live files matched their
+original checksums afterward. During cutover, preview the transfer against
+the stopped owner's current state and approve the index from that preview
+before starting the new owner.
+
 An offline check matched all 14 renewable gear placements to the
 explicit Back pins in the sealed Host IMAGEs. The only cross-Host
 Cords in that placement carry admitted text from Motherbrain to
