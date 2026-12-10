@@ -487,6 +487,11 @@ assets and worker. Its deterministic sink consumed the speech output
 without accessing a physical speaker. The fixture used authored
 inputs and ran for 50.62 seconds. It does not establish timing or
 delivery on the installed candidate pair.
+The same retained test executable also passed the reviewed PCM fixture
+on Victus. One Play ran endpointing, Whisper, Gemma, and Ryan and
+drained the reply to the deterministic sink. The inputs were two
+checksummed prerecorded clips. No physical capture or playback was
+selected.
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
