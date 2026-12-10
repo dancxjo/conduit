@@ -491,6 +491,7 @@ pub struct StepIo<const PORTS: usize> {
     compact_f32_output: Option<(PortId, CompactF32Layout)>,
     discards: [Option<ValueRef>; PORTS],
     host_completion: Option<(RequestId, HostCallOutcome)>,
+    cancellable_host_call: Option<RequestId>,
     consumed_host_completion: bool,
     host_request: Option<(RequestId, HostCallId, BoundedValueRef)>,
     host_cancellation: Option<RequestId>,
@@ -724,6 +725,11 @@ impl<const PORTS: usize> StepIo<PORTS> {
         Ok(())
     }
 
+    /// The current node's dispatched request, while it can still be cancelled.
+    pub const fn cancellable_host_call(&self) -> Option<RequestId> {
+        self.cancellable_host_call
+    }
+
     pub fn cancel_host_call(&mut self, request: RequestId) -> Result<(), SchedulerError> {
         self.consume_fuel(1)?;
         if self.host_cancellation.is_some() {
@@ -836,6 +842,11 @@ impl StepIo<1> {
             compact_f32_output: None,
             discards: [None],
             host_completion,
+            cancellable_host_call: pending
+                .filter(|call| {
+                    call.dispatched && call.completion.is_none() && !call.cancellation_requested
+                })
+                .map(|call| call.request.request),
             consumed_host_completion: false,
             host_request: None,
             host_cancellation: None,

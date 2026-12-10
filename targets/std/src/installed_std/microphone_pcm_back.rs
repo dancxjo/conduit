@@ -59,10 +59,18 @@ pub(super) fn validate_output_capacity(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopPhase {
+    Open,
+    Requested,
+    Cancelling,
+    Finishing,
+}
+
 pub(super) struct MicrophonePcmBack {
     continuation: ValueRef,
     finish: Option<ValueRef>,
-    stopping: bool,
+    stop: StopPhase,
     pending: Option<RequestId>,
     complete: bool,
 }
@@ -72,10 +80,11 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
         if self.complete {
             return StepOutcome::Complete;
         }
-        let stop_now = self.finish.is_some() && io.input(PortId(1)).is_some();
+        let stop_now =
+            self.finish.is_some() && self.stop == StopPhase::Open && io.input(PortId(1)).is_some();
         if stop_now {
             io.consume(PortId(1)).expect("present capture stop");
-            self.stopping = true;
+            self.stop = StopPhase::Requested;
             if self.pending.is_none() {
                 if io.input(PortId(0)).is_some() {
                     io.consume(PortId(0)).expect("present capture request");
@@ -93,13 +102,17 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     if output.admitted_bytes != MICROPHONE_PCM_BLOCK_BYTES {
                         return fail(FailureCode::HostCallFailed);
                     }
-                    let marker = if self.stopping {
-                        self.finish.expect("prepared capture finish marker")
-                    } else {
+                    if self.stop == StopPhase::Finishing {
+                        return fail(FailureCode::HostCallFailed);
+                    }
+                    let marker = if self.stop == StopPhase::Open {
                         if !io.output_ready_for(PortId(0), output.value.byte_len) {
                             return StepOutcome::Await;
                         }
                         self.continuation
+                    } else {
+                        self.stop = StopPhase::Finishing;
+                        self.finish.expect("prepared capture finish marker")
                     };
                     let continuation =
                         BoundedValueRef::new(marker, 1).expect("prepared capture marker");
@@ -108,7 +121,7 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     };
                     io.consume_host_completion()
                         .expect("observed capture completion");
-                    if !self.stopping {
+                    if self.stop == StopPhase::Open {
                         io.send(PortId(0), output.value).expect("ready PCM output");
                     }
                     io.request_host_call(next, HostCallId(0), continuation)
@@ -116,7 +129,11 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     self.pending = Some(next);
                     StepOutcome::Progress
                 }
-                (HostCallDisposition::Completed, None, None) => {
+                (HostCallDisposition::Completed, None, None)
+                | (HostCallDisposition::Cancelled, None, None)
+                    if outcome.disposition == HostCallDisposition::Completed
+                        || self.stop == StopPhase::Cancelling =>
+                {
                     io.consume_host_completion().expect("observed capture end");
                     self.pending = None;
                     self.complete = true;
@@ -128,7 +145,13 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                 _ => fail(FailureCode::HostCallFailed),
             };
         }
-        if self.pending.is_some() {
+        if let Some(request) = self.pending {
+            if self.stop == StopPhase::Requested && io.cancellable_host_call() == Some(request) {
+                io.cancel_host_call(request)
+                    .expect("dispatched capture stop");
+                self.stop = StopPhase::Cancelling;
+                return StepOutcome::Progress;
+            }
             return if stop_now {
                 StepOutcome::Progress
             } else {
@@ -150,7 +173,7 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
     }
 
     fn accepts_input_while_host_call_pending(&self) -> bool {
-        self.finish.is_some() && !self.stopping
+        self.finish.is_some() && self.stop == StopPhase::Open
     }
 
     fn retains_host_call_input(&self, _: RequestId, value: ValueRef) -> bool {
@@ -233,7 +256,7 @@ fn prepare(
     Ok(InstalledBack::MicrophonePcm(MicrophonePcmBack {
         continuation,
         finish,
-        stopping: false,
+        stop: StopPhase::Open,
         pending: None,
         complete: false,
     }))
@@ -254,7 +277,7 @@ mod tests {
                 byte_len: 1,
             },
             finish: None,
-            stopping: false,
+            stop: StopPhase::Open,
             pending: Some(request),
             complete: false,
         };
@@ -295,7 +318,7 @@ mod tests {
         let mut back = MicrophonePcmBack {
             continuation: reference(1, 1),
             finish: Some(finish),
-            stopping: false,
+            stop: StopPhase::Open,
             pending: Some(request),
             complete: false,
         };
@@ -331,5 +354,52 @@ mod tests {
                 .map(|(request, _, input)| (request, input.value)),
             Some((RequestId(4), finish))
         );
+    }
+
+    #[test]
+    fn dispatched_capture_stop_waits_for_its_cancellation_receipt() {
+        let request = RequestId(3);
+        let reference = |slot, byte_len| ValueRef {
+            slot,
+            generation: 1,
+            byte_len,
+        };
+        let mut back = MicrophonePcmBack {
+            continuation: reference(1, 1),
+            finish: Some(reference(2, 1)),
+            stop: StopPhase::Open,
+            pending: Some(request),
+            complete: false,
+        };
+        let mut stop = StepIo::test_frame(
+            [None, Some(reference(3, 0))],
+            [false; 2],
+            [None; 2],
+            None,
+            4,
+        )
+        .test_with_cancellable_host_call(request);
+        let input = StepInputBytes::test_frame([None; 2], None);
+        assert_eq!(back.step(&mut stop, &input), StepOutcome::Progress);
+        assert_eq!(stop.test_host_cancellation(), Some(request));
+        assert!(!back.complete);
+
+        let mut receipt = StepIo::test_frame(
+            [None; 2],
+            [false; 2],
+            [None; 2],
+            Some((
+                request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Cancelled,
+                    output: None,
+                    failure: None,
+                },
+            )),
+            4,
+        );
+        assert_eq!(back.step(&mut receipt, &input), StepOutcome::Complete);
+        assert!(receipt.test_host_completion_consumed());
+        assert!(receipt.test_host_request().is_none());
     }
 }

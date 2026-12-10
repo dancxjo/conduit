@@ -27,6 +27,7 @@ impl<const PORTS: usize> StepIo<PORTS> {
             compact_f32_output: None,
             discards: [None; PORTS],
             host_completion,
+            cancellable_host_call: None,
             consumed_host_completion: false,
             host_request: None,
             host_cancellation: None,
@@ -42,6 +43,11 @@ impl<const PORTS: usize> StepIo<PORTS> {
             .input_abnormal
             .get_mut(usize::from(port.0))
             .expect("test input port") = Some(terminal);
+        self
+    }
+
+    pub fn test_with_cancellable_host_call(mut self, request: RequestId) -> Self {
+        self.cancellable_host_call = Some(request);
         self
     }
 
