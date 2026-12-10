@@ -423,3 +423,20 @@ checkpoint, and configuration reproduced the selected content identity
 with its eight-call limit. The selected Ollama model appeared in the local
 inventory. These checks read equipment metadata and retained files without
 opening a PCM stream, starting a provider worker, or requesting generation.
+
+## Refreshing this candidate after shared fixes land
+
+The sealed pair remains tied to its recorded source. A trial with a later
+tree needs a fresh matched pair and new IMAGEs. The development branch
+includes earlier variants of several generic fixes now under review.
+A merge preview against the current PR heads identified overlapping edits
+in the speech pressure tests (#7285), scheduler storage (#7286), member
+fragment drive (#7288), and acknowledged Cord delivery (#7290).
+The bounded startup deadline change (#7287) merged in the preview.
+
+During the refresh, use the reviewed shared implementation and check the
+Pete-specific behavior at each overlap. In particular, retain the reply
+completion ordering test for #7285 and verify that #7290 retires the Sign
+only after the sink has consumed the value. Recheck the bounded remote
+placement and the stop-to-capture path on the resulting tree before
+replacing the staged pair.
