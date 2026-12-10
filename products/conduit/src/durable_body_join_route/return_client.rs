@@ -210,7 +210,7 @@ fn challenge_clock_wait(now: u64, issued: u64, encounter_expiry: u64) -> Option<
 }
 
 #[cfg(test)]
-mod tests {
+mod challenge_clock_tests {
     use super::*;
 
     #[test]
