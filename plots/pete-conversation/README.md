@@ -78,3 +78,17 @@ left both participant releases unconfirmed, so the successor gate sent
 no second cue. Motherbrain's capture reported XRUN. Stopping its display
 service closed both audio devices. This run narrows the failure to
 execution before the service deadline.
+
+With 45-second Plays, the same two-Host candidate completed two automatic
+renewals. Three distinct Plays kept the same Body, Parts, and Boots. The
+first two ended at their service deadlines with both participant releases
+confirmed. The operator then Lulled the third Play with both releases
+confirmed, and the retained Body stayed Lulled for over 53 observed seconds.
+
+Motherbrain playback advanced after cues on the first and third Plays.
+The trial's cue gate missed the first successor, so there was no controlled
+reply on the middle Play. The observed cue-dispatch-to-playback intervals
+were 7.273 and 4.989 seconds. They include sending and playing a 1.899-second
+Forebrain fixture and do not measure the pause after a human stops speaking.
+The 90-second Back exhaustion and physical playback before Ollama finishes
+remain open.
