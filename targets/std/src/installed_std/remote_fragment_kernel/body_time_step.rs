@@ -33,14 +33,25 @@ impl InstalledRemoteFragment {
         self.scheduler.step().map_err(|error| {
             let placement = super::super::fusion::step_failure_node(&error, &self.scheduler)
                 .and_then(|node| self.lowered.identity.placement_for_node(node));
-            match placement {
-                Some(placement) => {
+            let gear = placement.and_then(|id| {
+                self.provider_placements()
+                    .iter()
+                    .find(|gear| &gear.placement_id == id)
+            });
+            match (placement, gear) {
+                (Some(placement), Some(gear)) => format!(
+                    "step remote std fragment: {error:?}; placement={}; logical-gear={}; kind={}",
+                    placement.as_str(),
+                    gear.gear_id.as_str(),
+                    gear.kind_id.as_str(),
+                ),
+                (Some(placement), None) => {
                     format!(
                         "step remote std fragment: {error:?}; placement={}",
                         placement.as_str()
                     )
                 }
-                None => format!("step remote std fragment: {error:?}"),
+                (None, _) => format!("step remote std fragment: {error:?}"),
             }
         })
     }
