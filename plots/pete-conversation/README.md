@@ -69,6 +69,15 @@ carriers after the outcome became unknown. The interrupted receipt alone
 cannot distinguish a slow startup reply from the effect of closing those
 carriers. See [native startup deadline work](https://github.com/dancxjo/conduit/pull/7287).
 
+A later installed trial retained `control-outcome-unknown` from the Start
+client, then read the first Play as active on the owner. The next owner
+snapshot retained that same Play's service-deadline receipt and identified
+the intentional retry as a distinct Play. The three original evidence
+hashes and exact identities were checked independently. After an unknown
+Start, query the current owner and retain the observed disposition before
+another Start. The member-operation deadlines in #7287 leave the outer
+Body Start acknowledgment independently bounded to ten seconds.
+
 A subsequent trial preserved the temporary carriers until Lull could be
 verified. Body Start acknowledged the 90-second request, Motherbrain opened
 capture, and its speaker advanced after the first Forebrain cue. About
