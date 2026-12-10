@@ -280,6 +280,13 @@ rendezvous leaves retained Body truth unchanged. The companion tests
 cover confirmed terminal releases and selection of a distinct one-use
 rendezvous for the successor.
 
+Four owner renewal fixtures passed on the same native product test
+binary. A service deadline renewed once on the same Boot, and an
+explicit Lull withdrew renewal when the deadline already owned the stop
+slot. The maintenance Lull and standing-contact cases also passed.
+These local owner fixtures leave distributed semantic completion and
+operator Lull to the installed two-Host trial.
+
 The exact retained-receipt predicate and its existing unit test also ran
 in isolation on Victus. An explicitly enabled terminal receipt passed
 with drained kernels, terminal Cords, and confirmed releases. Operator
