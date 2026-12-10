@@ -34,7 +34,10 @@ impl crate::StdHost {
         if adapter.implementation_id()
             == conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
         {
-            capabilities.push(conduit_std_offers::standing_microphone_pcm_offer());
+            capabilities.extend([
+                conduit_std_offers::standing_microphone_pcm_offer(),
+                conduit_std_offers::stoppable_microphone_pcm_offer(),
+            ]);
         }
         let observation = adapter.observation();
         let base_id = conduit_core::HostBaseId::from(observation.base_identity.clone());
@@ -85,12 +88,32 @@ impl crate::StdHost {
         &self,
         grant_id: &str,
     ) -> Result<conduit_core::AuthorityGrant, String> {
-        let expected = conduit_std_offers::standing_microphone_pcm_offer();
+        self.pcm_capture_authority_grant(
+            grant_id,
+            conduit_std_offers::standing_microphone_pcm_offer(),
+        )
+    }
+
+    pub fn stoppable_microphone_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.pcm_capture_authority_grant(
+            grant_id,
+            conduit_std_offers::stoppable_microphone_pcm_offer(),
+        )
+    }
+
+    fn pcm_capture_authority_grant(
+        &self,
+        grant_id: &str,
+        expected: conduit_core::CapabilityOffer,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
         let [requirement] = expected.authority_requirements.as_slice() else {
-            return Err("standing microphone capability has no exact authority contract".into());
+            return Err("microphone PCM capability has no exact authority contract".into());
         };
         if !self.advertisement.capabilities.contains(&expected) {
-            return Err("std Host has no selected standing microphone resource".into());
+            return Err("std Host has no selected microphone PCM capability".into());
         }
         Ok(conduit_core::authority_grant(
             grant_id,

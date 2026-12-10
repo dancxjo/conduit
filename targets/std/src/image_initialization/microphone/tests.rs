@@ -90,6 +90,16 @@ fi
             .boot_id,
         config.boot_id
     );
+    let standing = host
+        .standing_microphone_authority_grant("grant/fixture-pcm")
+        .unwrap();
+    assert_eq!(
+        standing.capability_id,
+        conduit_std_offers::standing_microphone_pcm_offer().capability_id
+    );
+    assert!(host
+        .stoppable_microphone_authority_grant("grant/fixture-pcm")
+        .is_err());
     check_funded_capture(&mut host, &capture, &limits);
     fs::remove_file(&capture).unwrap();
     check_funded_body_pcm(&mut host, &capture);

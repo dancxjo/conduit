@@ -66,14 +66,35 @@ impl Owner {
         if id.is_empty() || id.len() > 128 {
             return false;
         }
-        let selected = if grant.capability_id
-            == conduit_std_offers::standing_microphone_pcm_offer().capability_id
+        let audio_grant = match self
+            .host
+            .advertisement()
+            .capabilities
+            .iter()
+            .find(|capability| capability.capability_id == grant.capability_id)
+            .map(|capability| capability.implementation.implementation_id.as_str())
         {
-            self.host.standing_microphone_authority_grant(id)
-        } else {
-            self.host.playback_authority_grant(id)
+            Some(conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION) => {
+                self.host.standing_microphone_authority_grant(id)
+            }
+            Some(conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION) => {
+                self.host.stoppable_microphone_authority_grant(id)
+            }
+            Some(conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION) => {
+                self.host.playback_authority_grant(id)
+            }
+            Some(conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION) => {
+                self.host.continuous_playback_authority_grant(id)
+            }
+            Some(conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION) => {
+                self.host.reply_playback_authority_grant(id)
+            }
+            Some(conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION) => {
+                self.host.observed_reply_playback_authority_grant(id)
+            }
+            _ => return false,
         };
-        selected.is_ok_and(|current| current == *grant)
+        audio_grant.is_ok_and(|current| current == *grant)
     }
 
     #[cfg(test)]
