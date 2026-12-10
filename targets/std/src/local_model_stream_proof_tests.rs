@@ -107,10 +107,12 @@ fn provider(chunks: &[(u64, String)], delivered: Arc<AtomicU64>) -> FakeIncremen
 #[test]
 fn incremental_chunks_cross_flow_fore_before_provider_terminal() {
     let count = Arc::new(AtomicU64::new(0));
-    let fake = provider(&[(0, "Hello ".into()), (1, "body.".into())], count.clone());
+    let chunks: Vec<_> = (0..12).map(|sequence| (sequence, "x".into())).collect();
+    let fake = provider(&chunks, count.clone());
     let receipt = run_with_adapter(Box::new(fake), count, "named-fake-incremental").unwrap();
-    assert_eq!(receipt.generated_text, "Hello body.");
-    assert_eq!(receipt.chunk_count, 2);
+    assert_eq!(receipt.generated_text, "x".repeat(chunks.len()));
+    assert_eq!(receipt.chunk_count, chunks.len() as u64);
+    assert!(receipt.value_capacity_before.0 < conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize);
     assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
     assert!(receipt.first_delivery_us <= receipt.last_delivery_us);
     assert!(!receipt.terminal_sign_id.is_empty());
@@ -250,6 +252,7 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
     assert!(receipt.first_delivery_us <= completion);
     assert!(completion <= receipt.last_delivery_us);
     assert_eq!(receipt.generated_text, expected_text);
+    assert!(receipt.value_capacity_before.0 < conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize);
     assert_eq!(receipt.value_capacity_before, receipt.value_capacity_after);
 }
 

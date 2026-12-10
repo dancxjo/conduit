@@ -284,34 +284,43 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let kind = placement.kind_id.as_str();
     let replies = kind == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND;
     let streaming = replies || kind == conduit_ai::LLM_STREAM_GENERATE_KIND;
+    let (value_items, value_bytes, maximum_value_bytes) = if streaming {
+        // The input is retained across polls. The scheduler holds at most one
+        // Host Call result while this Back publishes it, and reply mode stages
+        // a separate envelope before that result is released. Cords account
+        // for any values delivered downstream.
+        let chunk = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32;
+        let envelope = if replies {
+            conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32
+        } else {
+            0
+        };
+        let bytes = maximum_input_bytes
+            .checked_add(chunk)
+            .and_then(|bytes| bytes.checked_add(envelope))
+            .ok_or("local-model streaming value budget overflow")?;
+        (
+            2 + u16::from(replies),
+            bytes,
+            maximum_input_bytes.max(chunk).max(envelope),
+        )
+    } else {
+        (
+            1,
+            maximum_output_bytes,
+            maximum_input_bytes.max(maximum_output_bytes),
+        )
+    };
     Ok(BackBudget {
-        value_items: if streaming {
-            conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u16
-        } else {
-            1
-        },
-        value_bytes: if streaming {
-            maximum_output_bytes.saturating_add(
-                (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u32).saturating_mul(128),
-            )
-        } else {
-            maximum_output_bytes
-        },
+        value_items,
+        value_bytes,
         host_requests: if streaming {
             conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize + 1
         } else {
             1
         },
         sign_items: 32,
-        maximum_value_bytes: maximum_input_bytes.max(if streaming {
-            if replies {
-                conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32
-            } else {
-                conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
-            }
-        } else {
-            maximum_output_bytes
-        }),
+        maximum_value_bytes,
     })
 }
 
