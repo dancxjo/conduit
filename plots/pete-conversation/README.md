@@ -68,3 +68,13 @@ owner replies. In this trial the operator harness also closed the temporary
 carriers after the outcome became unknown. The interrupted receipt alone
 cannot distinguish a slow startup reply from the effect of closing those
 carriers. See [native startup deadline work](https://github.com/dancxjo/conduit/pull/7287).
+
+A subsequent trial preserved the temporary carriers until Lull could be
+verified. Body Start acknowledged the 90-second request, Motherbrain opened
+capture, and its speaker advanced after the first Forebrain cue. About
+67 seconds after the first observed Awake state, the owner recorded a
+remote Back failure with `WorkBudgetExhausted` (detail 1). The receipt
+left both participant releases unconfirmed, so the successor gate sent
+no second cue. Motherbrain's capture reported XRUN. Stopping its display
+service closed both audio devices. This run narrows the failure to
+execution before the service deadline.
