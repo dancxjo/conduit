@@ -604,8 +604,7 @@ The renewable Plot selects `Pete` as both its spoken address and
 its configured responder name. The finite chat prompt carries the responder
 beside the Body snapshot under the existing 4,096-byte prompt bound. Changing
 the responder changes the request identity. A prompt without a responder
-still speaks as the Body and retains its original encoding. The currently
-staged release predates the revised finite prompt contract.
+still speaks as the Body and retains its original encoding.
 
 The checked Plot test verifies the configured name. The prompt test
 verifies distinct responder and Body names, quoted multibyte text, and
@@ -615,6 +614,16 @@ question. For the live trial, repeat both questions and verify that an
 utterance addressed elsewhere starts no model Host Call. Body-name
 addressing can be an authored address policy independent of the name
 the reply uses.
+
+A development pair from source `3de54f5f69` checked the same named-responder
+Plot on Victus and Motherbrain and emitted byte-identical Cord diagrams.
+Both source-matched IMAGEs passed private `--no-start` configuration and
+retained-installation upgrade and rollback rehearsals. Separate private
+Boots initialized Ollama and Ryan on Victus and Whisper on Motherbrain.
+Those Boots had no Body membership or PCM selection. The current Lulled
+biography also produced a new checked workset proposal. All 14 selected
+implementations are present in the staged IMAGEs. Live Return, current
+cohort approval, and a human-observed speech run remain open.
 
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
