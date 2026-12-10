@@ -18,8 +18,8 @@ pub(crate) struct ProposeArgs {
     source_generation: Option<u64>,
     #[arg(long, requires = "source")]
     entry: Option<String>,
-    /// Remove one resident Plot selected by its exact checked identity.
-    #[arg(long, conflicts_with = "source")]
+    /// Remove one resident Plot by checked identity, optionally while adding a Source.
+    #[arg(long)]
     remove_checked_plot: Option<String>,
 }
 
@@ -39,15 +39,14 @@ pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
         return Err("proposal requires the original retained Body".into());
     }
     let mut proposed = evidence.body.workset.plots().to_vec();
-    let report = if let Some(checked) = args.remove_checked_plot {
+    if let Some(checked) = args.remove_checked_plot {
         let prior_count = proposed.len();
         proposed.retain(|plot| plot.checked_plot_id.as_str() != checked);
         if prior_count - proposed.len() != 1 {
             return Err("removal must select exactly one retained checked Plot".into());
         }
-        None
-    } else {
-        let path = args.source.ok_or("missing selected Source")?;
+    }
+    let report = if let Some(path) = args.source {
         let source = String::from_utf8(bounded_read(
             &path,
             conduit_plot::MAXIMUM_PLOT_SOURCE_BYTES as u64,
@@ -69,6 +68,8 @@ pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
             checked.into(),
         ));
         Some(report)
+    } else {
+        None
     };
     let proposal = conduit_body_make::propose_checked_workset(
         &evidence.body,
@@ -317,9 +318,46 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
     use conduit_body::{BodyBiographyEvidence, BodyState, ResidentPlot};
     use conduit_body_make::{propose_checked_workset, CheckedWorksetCandidate};
     use conduit_plot::{SourceCheckLimits, SourceCheckProjection, SourceCheckRequest};
+
+    #[test]
+    fn replacement_proposal_accepts_a_checked_removal_and_new_source() {
+        let cli = crate::cli::Cli::try_parse_from([
+            "conduit",
+            "body",
+            "propose-workset",
+            "--state-dir",
+            "state",
+            "--remove-checked-plot",
+            "previous-checked-plot",
+            "--source",
+            "replacement.conduit",
+            "--source-owner",
+            "operator",
+            "--source-generation",
+            "1",
+            "--entry",
+            "replacement",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::Body {
+            command: Some(crate::cli::BodyCommand::ProposeWorkset(args)),
+        }) = cli.command
+        else {
+            panic!("expected a workset proposal")
+        };
+        assert_eq!(
+            args.remove_checked_plot.as_deref(),
+            Some("previous-checked-plot")
+        );
+        assert_eq!(
+            args.source.as_deref(),
+            Some(Path::new("replacement.conduit"))
+        );
+    }
 
     #[test]
     fn stopped_operator_adoption_refuses_substitution_and_reopens_same_body() {
