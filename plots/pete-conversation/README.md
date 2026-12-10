@@ -481,6 +481,12 @@ That narrow IMAGE omits Ambient, membership, and audio equipment.
 The private status reported a current Boot on the candidate release
 with no Body. This proves native provider initialization without
 starting a conversation or opening physical audio.
+A retained development test executable separately passed the real
+Gemma-to-Ryan conversation fixture on Victus with the selected Ryan
+assets and worker. Its deterministic sink consumed the speech output
+without accessing a physical speaker. The fixture used authored
+inputs and ran for 50.62 seconds. It does not establish timing or
+delivery on the installed candidate pair.
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
