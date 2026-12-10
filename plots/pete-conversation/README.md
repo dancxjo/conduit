@@ -287,6 +287,11 @@ slot. The maintenance Lull and standing-contact cases also passed.
 These local owner fixtures leave distributed semantic completion and
 operator Lull to the installed two-Host trial.
 
+Ten native cohort and member Drive fixtures passed on that same binary.
+They cover continued local progress while a member reply is pending,
+bounded sweeps, refusal to retransmit an uncertain Drive, and leaving
+an undrained resident's release unconfirmed at a deadline.
+
 The exact retained-receipt predicate and its existing unit test also ran
 in isolation on Victus. An explicitly enabled terminal receipt passed
 with drained kernels, terminal Cords, and confirmed releases. Operator
