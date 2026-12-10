@@ -17,6 +17,7 @@ fn input_is_serialized_and_close_requests_exact_drain() {
         },
         maximum_input_bytes: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         reply: false,
+        observed: false,
         draining: false,
         closed: false,
     };
@@ -93,6 +94,7 @@ fn continuous_playback_steps_past_finite_limits_and_drains() {
         },
         maximum_input_bytes: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         reply: false,
+        observed: false,
         draining: false,
         closed: false,
     };
