@@ -450,6 +450,11 @@ with its eight-call limit. The selected Ollama model appeared in the local
 inventory. These checks read equipment metadata and retained files without
 opening a PCM stream, starting a provider worker, or requesting generation.
 
+The three native checked-recognizer tests passed on Victus. The
+initialization fixture verified both advertised Whisper capabilities
+without spawning the worker or opening capture. The refusal fixtures
+covered changed, missing, foreign, and invalid selections.
+
 The Pi 5 candidate also passed a private joined-state upgrade preflight.
 The install preserved the retained Motherbrain Host and joined Body
 record. After selecting the candidate IMAGE, `host service
