@@ -115,6 +115,8 @@ impl StdHost {
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
                     | conduit_std_offers::FINITE_BODY_CHAT_PROMPT_IMPLEMENTATION
+                    | conduit_std_offers::EMPTY_FLOW_DRAIN_IMPLEMENTATION
+                    | conduit_std_offers::PLAYBACK_COMPLETION_DRAIN_IMPLEMENTATION
                     | conduit_std_offers::FLOW_ADMISSION_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
@@ -355,6 +357,18 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::model_result_flow_to_text_std_offer());
+        }
+        for offer in [
+            conduit_std_offers::empty_flow_drain_offer(),
+            conduit_std_offers::playback_completion_drain_offer(),
+        ] {
+            if manifest
+                .implementations
+                .iter()
+                .any(|id| id == offer.implementation.implementation_id.as_str())
+            {
+                candidate_capabilities.push(offer);
+            }
         }
         if manifest
             .implementations

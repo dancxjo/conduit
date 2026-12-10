@@ -174,6 +174,7 @@ pub(super) enum InstalledBack {
     FlowJoinByKey(Box<FlowJoinByKeyBack>),
     FlowGateScalar(FlowGateScalarBack),
     FlowAdmission(super::flow_admission_back::FlowAdmissionBack),
+    FlowDrain(super::flow_drain_back::FlowDrainBack),
     FlowFirst(FlowFirstBack),
     KeyEventTee(KeyEventTeeBack),
     InputKeymap(InputSemanticBack),

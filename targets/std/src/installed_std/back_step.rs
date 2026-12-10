@@ -312,6 +312,7 @@ installed_step_dispatch!(
     FlowZip,
     FlowGateScalar,
     FlowAdmission,
+    FlowDrain,
     FlowFirst,
     KeyEventTee,
     InputKeymap,

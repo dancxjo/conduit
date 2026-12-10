@@ -289,6 +289,8 @@ mod flow_join_by_key;
 pub use flow_join_by_key::*;
 mod flow_state;
 pub use flow_state::*;
+mod flow_drain;
+pub use flow_drain::*;
 mod flow_first;
 pub use flow_first::*;
 mod logic;

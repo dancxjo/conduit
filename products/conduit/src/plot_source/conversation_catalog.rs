@@ -18,6 +18,7 @@ pub(super) fn install(
         Vec::new(),
     )
     .map_err(|error| format!("finite admission Text envelope: {error:?}"))?;
+    conduit_semantic_catalog::install_flow_drain_kinds(startup, profiles)?;
     conduit_semantic_catalog::install_flow_admission_kind(&addressed_text, startup, profiles)?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;
@@ -112,8 +113,11 @@ mod tests {
         let authored = source.expand_entry_for_authoring().unwrap();
         let expanded = &authored.expanded;
         assert_eq!(expanded.name, "pete-renewable-conversation");
+        assert!(authored.output_bindings.is_empty());
         for kind in [
             "flow/admit-finite",
+            "flow/drain-empty",
+            "audio/drain-reply-playback-completions",
             "body/conversation-context-snapshot",
             "body/chat-prompt-finite",
             "media/capture-pcm-until-stop",

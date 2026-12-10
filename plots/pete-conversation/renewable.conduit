@@ -1,7 +1,6 @@
-plot pete-renewable-conversation (
-    refused: Empty...| >>
-    playback: ReplyPlaybackCompletion...| <= 9B >>
-) {
+plot pete-renewable-conversation {
+    refused: flow/drain-empty
+    playback: audio/drain-reply-playback-completions
     commit: speech/commit-streaming-replies
     voice: speech/synthesize-reply-events(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)}, maximum-output-bytes=705600, maximum-audio-millis=16000, maximum-segments=4, maximum-replies=2)
     convert: audio/convert-pcm-replies(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right")
@@ -20,12 +19,12 @@ plot pete-renewable-conversation (
     speech-text.text >> turns.offered
     turns.admitted >> prompt.message
     turns.exhausted >> capture.stop
-    turns.refused >> refused
+    turns.refused >> refused.values
     context.context >> prompt.context
     prompt.request >> model.request
     model.result >> commit.generated
     commit.segments >> voice.text
     voice.audio >> convert.audio
     convert.converted >> speaker.audio
-    speaker.completion >> playback
+    speaker.completion >> playback.values
 }.

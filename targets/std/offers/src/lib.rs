@@ -20,6 +20,8 @@ mod ambient_home_observation;
 pub use ambient_home_observation::*;
 mod flow_admission;
 pub use flow_admission::*;
+mod flow_drain;
+pub use flow_drain::*;
 mod flow_coalesce_finite;
 pub use flow_coalesce_finite::*;
 mod current_sample_finite;

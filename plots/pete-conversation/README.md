@@ -354,3 +354,12 @@ Fores were retained. This used process-owned Line descriptions and
 fixture Host facts. It establishes the placement and queue shape for a
 two-Host Plan. Installed authenticated delivery and receipt consumers
 still require their own proof.
+
+The renewable resident Source now connects both receipts to ordinary
+typed Flow drains. The latest two-fragment fixture Plan seals with
+14 gears, 14 internal Cords and no external Fore bindings. The drain
+Back consumes each receipt in order and completes on normal input
+closure. The existing speaker fixture still exercises the exported
+receipt value. The resident drain does not itself publish a durable
+receipt. Retained cohort evidence still needs the existing observation
+or playback-report path to surface those facts.

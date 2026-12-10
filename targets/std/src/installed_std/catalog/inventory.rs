@@ -146,6 +146,8 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &STATE_SELECT_SCALAR_FACTORY,
     &CURRENT_SAMPLE_FACTORY,
     &super::super::current_sample_finite_back::FACTORY,
+    &super::super::flow_drain_back::EMPTY_FACTORY,
+    &super::super::flow_drain_back::PLAYBACK_FACTORY,
     &super::super::flow_admission_back::FACTORY,
     &super::super::flow_coalesce_finite_back::FACTORY,
     &COMBINE_LATEST_FACTORY,
