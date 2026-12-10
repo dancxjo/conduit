@@ -539,13 +539,17 @@ Use the current converter input bound when preparing the return Cord.
 The 229-byte bound printed by the retained paced fixture applies to
 that fixture's smaller blocks.
 
-A separate, silent Victus proof exercised two replies through the
-installed streaming model Back with live Ollama. The first speakable
-segment reached the Plan's output at 628 ms and the first reply completion
-reached it at 1,093 ms. These timings include Plan/Play preparation and
-exclude provider discovery and initialization. The proof verifies early
-delivery of model text to a speech-ready port. Ryan synthesis, the return
-Cord, and physical playback were outside this timing measurement.
+Three silent Victus runs each exercised two replies through the
+installed streaming model Back using the same live Ollama model digest.
+The first speakable segment reached the Plan's output in 628–653 ms,
+458–465 ms before the first reply completion. All three runs delivered
+eight ordered events and preserved their reserved value capacity. These
+timings include Plan/Play preparation and exclude provider discovery,
+initialization, Ryan synthesis, the return Cord, and playback.
+
+The staged endpoint retains 400 ms of audio before speech onset and
+normally waits for 800 ms of quiet before closing an utterance. Measure
+that wait independently of Whisper and the model-to-speaker path.
 
 The selected Ryan Back synthesizes one committed segment into a bounded
 waveform and emits ordered PCM blocks from it as output capacity becomes
