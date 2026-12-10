@@ -133,6 +133,9 @@ pub(super) fn finish_stream_step(
             conduit_ai::GeneratedTextFlowTerminal::ProviderLost => {
                 ModelHostCompletion::ProviderLost
             }
+            conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted => {
+                ModelHostCompletion::ResponseBoundExceeded
+            }
             _ => ModelHostCompletion::Failed,
         },
     }
@@ -241,6 +244,21 @@ mod tests {
         let cancelled = ModelHostCompletion::Cancelled.outcome(None);
         let completed = ModelHostCompletion::Output.outcome(None);
         let overflow = ModelHostCompletion::ResponseBoundExceeded.outcome(None);
+        let stream_overflow = finish_stream_step(
+            LocalModelStreamStep::Terminal(
+                conduit_ai::GeneratedTextFlowEvidence::new(
+                    1,
+                    4,
+                    conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted,
+                    false,
+                )
+                .unwrap(),
+            ),
+            &mut Vec::new(),
+        )
+        .outcome(None);
+        assert_eq!(stream_overflow.disposition, HostCallDisposition::Failed);
+        assert_eq!(stream_overflow.failure, overflow.failure);
         assert_eq!(timeout.disposition, HostCallDisposition::Failed);
         assert_eq!(timeout.failure.unwrap().detail, 56);
         assert_ne!(timeout.failure, lost.failure);
