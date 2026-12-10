@@ -493,6 +493,14 @@ drained the reply to the deterministic sink. The inputs were two
 checksummed prerecorded clips. No physical capture or playback was
 selected.
 
+The live Lulled workset still retains Ambient, Patchbay, and
+`pete-streaming-conversation`. A read-only proposal check on Victus
+accepted `pete-renewable-conversation` and separately identified the
+exact checked streaming Plot for removal. Both proposals were based on
+the same Body revision, and the before and after workset matched.
+Neither proposal was adopted. The replacement command change is under
+test and is newer than the staged release pair.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
