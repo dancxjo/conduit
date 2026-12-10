@@ -768,6 +768,33 @@ The control archive is `pete-operator/control-proof.0qgT1cia` on
 Motherbrain. Its checksum index SHA-256 is
 `80ebdc316e180da82fa799bf6f804358894ec3507fe37da2bd8d1c4ebaffe464`.
 
+Recovered same-Host timings for the successful instrumented A76 Play
+show Whisper launch to transcript of 2.09 and 1.98 seconds, with first
+speaker progress 7.00–7.03 and 6.46–6.49 seconds after the house and
+name cues ended. An extra recognition call remains unattributed. It
+finished about 391 ms before the name endpoint commit. The name cue
+queued for 1.08 ms. The missing post-trial clock sample leaves
+cross-Host transit timing unverified for this run.
+
+The prompt-free operator entrance also reached its 120-second service
+deadline. After readiness, 396 consecutive running samples covered
+98.94 seconds with both capture pointers advancing. The speaker
+stayed closed. Both members and the resident released from the same
+Play with the owner invocation unchanged, then the route retired.
+
+The supplemental archives on Motherbrain are `pete-a76-successful-latency.0iWje5ot`
+and `pete-operator/deadline-control-proof.2VFB1x8J`. Their respective
+checksum index SHA-256 values are
+`41d8db40aa47df96875203308c6be3dff84568dae8b5ad9d850211fa3440d694`
+and `381004a961188c754bb99fee4428c8c0ffba16b5221f4163ca66e1c1efc01726`.
+The existing Conduit evidence verifier accepted the compact installed
+control package `pete-installed-control-package.IaF31CEF` with
+manifest SHA-256
+`795593df9e4caf92fb738a195e1a4cae398e948fe1e43cde0f8d05107e012655`.
+This private package is scoped to installed speech drain, operator
+Lull and deadline release. The public real-model Patchbay journey and
+publication remain open under #6875.
+
 On the production releases, Pete played a Ryan-cued reply before a
 45-second service deadline and again on the automatically admitted
 successor. Both Plays used the same Body and participant Boots. The
