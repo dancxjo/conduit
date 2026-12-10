@@ -41,3 +41,18 @@ The cohort selection supplies one `renewal_rendezvous` array entry per
 successor. Each entry lists a fresh one-use rendezvous descriptor for every
 member in the original order. The owner still checks the current membership,
 offer, authority, and Cords before preparing the successor.
+
+The December 9 renewal candidate `308c85826a` passed offline release and
+configuration checks on Victus and Motherbrain. Both installed builds used
+that source, and Motherbrain returned as its existing Part on the new owner
+Boot while the Body was Lulled. The deployed trial supplied two fresh
+successor descriptors through the normal Body Start entrance.
+
+The initial cohort timed out before the test cue. The control client reported
+`control-outcome-unknown`, and the owner retained an interrupted execution
+with `startup control reply outcome unknown` and two unconfirmed participant
+releases. The microphone and speaker were closed at the post-trial check.
+The subsequent stop request remained pending with the retained Body Awake.
+This trial establishes installed Part return and records the startup failure.
+Physical playback before the provider terminal, distributed renewal, and
+confirmed Lull after interruption still need live proof.
