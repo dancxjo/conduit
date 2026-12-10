@@ -134,10 +134,30 @@ pub(super) fn step_failure(
     fragment: &PlanFragment,
     lowered: &LoweredPlanFragment,
 ) -> String {
+    let node = step_failure_node(&error, scheduler);
+    let placement = node
+        .and_then(|node| lowered.nodes.iter().find(|n| n.node == node))
+        .and_then(|node| {
+            fragment
+                .placements
+                .iter()
+                .find(|p| p.placement_id == node.placement_id)
+        });
+    match placement {
+        Some(placement) => format!("installed kernel step: {error:?}; logical-gear={} placement={} source-document={} source-span={:?}",
+            placement.gear_id.as_str(), placement.placement_id.as_str(), fragment.source_document_id.as_str(), placement.source_span),
+        None => format!("installed kernel step: {error:?}; plan={} fragment={} source-document={}", fragment.plan_id.as_str(), fragment.fragment_id.as_str(), fragment.source_document_id.as_str()),
+    }
+}
+
+pub(super) fn step_failure_node(
+    error: &conduit_kernel::scheduler::SchedulerError,
+    scheduler: &super::InstalledScheduler,
+) -> Option<conduit_kernel::NodeId> {
     // Correlate only an exact retained failure or suspension, never the last
     // unrelated Step when a capacity refusal prevented its start Sign.
-    let node = scheduler.debug_suspension().map(|s| s.node).or_else(|| {
-        let kind = match &error {
+    scheduler.debug_suspension().map(|s| s.node).or_else(|| {
+        let kind = match error {
             conduit_kernel::scheduler::SchedulerError::BackFailed(_) => {
                 Some(conduit_kernel::KernelEventKind::BackFailed)
             }
@@ -152,18 +172,5 @@ pub(super) fn step_failure(
             .filter(|event| event.kind == kind)
             .last()
             .map(|event| event.node)
-    });
-    let placement = node
-        .and_then(|node| lowered.nodes.iter().find(|n| n.node == node))
-        .and_then(|node| {
-            fragment
-                .placements
-                .iter()
-                .find(|p| p.placement_id == node.placement_id)
-        });
-    match placement {
-        Some(placement) => format!("installed kernel step: {error:?}; logical-gear={} placement={} source-document={} source-span={:?}",
-            placement.gear_id.as_str(), placement.placement_id.as_str(), fragment.source_document_id.as_str(), placement.source_span),
-        None => format!("installed kernel step: {error:?}; plan={} fragment={} source-document={}", fragment.plan_id.as_str(), fragment.fragment_id.as_str(), fragment.source_document_id.as_str()),
-    }
+    })
 }

@@ -30,8 +30,18 @@ impl InstalledRemoteFragment {
     }
 
     fn step_kernel(&mut self) -> Result<SchedulerStatus, String> {
-        self.scheduler
-            .step()
-            .map_err(|error| format!("step remote std fragment: {error:?}"))
+        self.scheduler.step().map_err(|error| {
+            let placement = super::super::fusion::step_failure_node(&error, &self.scheduler)
+                .and_then(|node| self.lowered.identity.placement_for_node(node));
+            match placement {
+                Some(placement) => {
+                    format!(
+                        "step remote std fragment: {error:?}; placement={}",
+                        placement.as_str()
+                    )
+                }
+                None => format!("step remote std fragment: {error:?}"),
+            }
+        })
     }
 }
