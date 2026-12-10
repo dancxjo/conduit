@@ -498,8 +498,9 @@ The live Lulled workset still retains Ambient, Patchbay, and
 accepted `pete-renewable-conversation` and separately identified the
 exact checked streaming Plot for removal. Both proposals were based on
 the same Body revision, and the before and after workset matched.
-Neither proposal was adopted. The replacement command change is under
-test and is newer than the staged release pair.
+Neither proposal was adopted. The replacement command passed its
+argument regression and the existing stopped-owner adoption tests
+on Victus. The command change is newer than the staged release pair.
 
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
