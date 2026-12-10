@@ -16,6 +16,7 @@ pub enum RyanStreamFailure {
     Cancelled,
     TimedOut,
     SegmentLimit,
+    ReplyLimit,
     FrameLimit,
     Provider(NativeBackingRefusal),
 }
@@ -242,7 +243,7 @@ impl PreparedRyanStream {
             return Err(RyanStreamFailure::InvalidInput);
         }
         if self.next_reply >= self.maximum_replies {
-            return Err(RyanStreamFailure::SegmentLimit);
+            return Err(RyanStreamFailure::ReplyLimit);
         }
         self.pending_synthesis = Some(self.launch_segment(&segment, &cancelled)?);
         Ok(true)
@@ -282,7 +283,7 @@ impl PreparedRyanStream {
             return Err(RyanStreamFailure::InvalidInput);
         }
         if self.next_reply >= self.maximum_replies {
-            return Err(RyanStreamFailure::SegmentLimit);
+            return Err(RyanStreamFailure::ReplyLimit);
         }
         match event {
             CommittedReplySpeech::Segment { reply, segment } if reply == self.next_reply => {

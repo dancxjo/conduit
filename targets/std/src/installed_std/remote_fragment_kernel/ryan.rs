@@ -109,6 +109,11 @@ fn complete_result(
                     FailureCode::WorkBudgetExhausted,
                     3,
                 ),
+                RyanStreamFailure::ReplyLimit => (
+                    HostCallDisposition::Failed,
+                    FailureCode::WorkBudgetExhausted,
+                    4,
+                ),
                 RyanStreamFailure::TimedOut => {
                     (HostCallDisposition::Failed, FailureCode::HostCallFailed, 1)
                 }

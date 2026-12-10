@@ -92,3 +92,11 @@ were 7.273 and 4.989 seconds. They include sending and playing a 1.899-second
 Forebrain fixture and do not measure the pause after a human stops speaking.
 The 90-second Back exhaustion and physical playback before Ollama finishes
 remain open.
+
+Recomputing placement identities from the accepted 90-second cohort selection
+matched the failure to `pete-streaming-conversation/voice`, the native Ryan
+reply-event Back on Victus. That installed build reported the same failure
+detail for exceeding the segment limit within one reply and exceeding the
+reply count for the Play. The receipt establishes the failing gear, while
+the specific exhausted limit remains unknown. Development source now
+distinguishes these two limits in remote failure receipts.
