@@ -35,3 +35,9 @@ decoded Ollama terminal record on the same Wake and Play. The current
 installed proof covers one finite distributed Play. Continuous service also
 needs verified distributed Play renewal with explicit Lull respected. See
 [the retained local renewal precedent](https://github.com/dancxjo/conduit/issues/7095).
+
+A renewal trial uses `body start --startup-member` with `--renewals`.
+The cohort selection supplies one `renewal_rendezvous` array entry per
+successor. Each entry lists a fresh one-use rendezvous descriptor for every
+member in the original order. The owner still checks the current membership,
+offer, authority, and Cords before preparing the successor.

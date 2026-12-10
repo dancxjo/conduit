@@ -9,7 +9,7 @@ use conduit_planner::{
     ConnectionEndpoints, ConnectionQueueLimits, PlacementChoice, PlacementChoices, PlanningOptions,
 };
 use conduit_std_host::{RunControl, RunControlRequestId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 const MAXIMUM_SELECTION_BYTES: u64 =
     conduit_std_host::body_execution::STARTUP_MEMBER_HOST_OBSERVATION_BYTES as u64;
@@ -26,6 +26,9 @@ pub(crate) enum StartupSelection {
 pub(crate) struct CohortSelection {
     schema: String,
     members: Vec<StartupMemberSelection>,
+    // One set of one-use descriptors per successor, in the same member order.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    renewal_rendezvous: VecDeque<Vec<conduit_body::RunningHostRendezvousDescriptor>>,
     // An older cohort document may assert its expected placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     include_owner: Option<bool>,

@@ -208,7 +208,14 @@ impl DurableHostRuntime {
             if let Some(renewal) = self.body_renewal.take().filter(|_| deadline) {
                 let selection = renewal
                     .cohort
-                    .map(|cohort| crate::durable_host::owner::StartupSelection::Cohort(*cohort));
+                    .map(|mut cohort| -> Result<_, String> {
+                        cohort.select_successor_rendezvous()?;
+                        Ok(crate::durable_host::owner::StartupSelection::Cohort(
+                            *cohort,
+                        ))
+                    })
+                    .transpose()?;
+
                 if let Err(error) = self.start_owned_body_selected(
                     renewal.maximum_millis,
                     None,
@@ -302,6 +309,7 @@ impl DurableHostRuntime {
                     owner.start_member_service_run(root, maximum_millis, *selection)?,
                 ),
                 StartupSelection::Cohort(selection) => {
+                    selection.validate_renewal_rendezvous(renewals)?;
                     let worker =
                         owner.start_cohort_service_run(root, maximum_millis, &selection)?;
                     self.body_renewal = (renewals > 0).then(|| BodyRenewal {
@@ -447,6 +455,7 @@ pub(crate) fn start_owned_body(
             token,
             maximum_millis,
             renewals,
+            startup_member,
         }
     };
     match call(state_dir, request)? {

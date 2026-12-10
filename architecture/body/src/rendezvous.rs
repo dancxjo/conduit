@@ -203,6 +203,11 @@ impl RunningHostRendezvousDescriptor {
         Ok(())
     }
 
+    /// Compare one-use session identity without exposing either secret.
+    pub fn same_session(&self, other: &Self) -> bool {
+        self.session_secret == other.session_secret
+    }
+
     /// Copy the one-use transport capability into an exact attempt buffer.
     /// The caller must zero the returned buffer when the attempt terminates.
     pub fn copy_session_secret_for_attempt(&self) -> [u8; 32] {
