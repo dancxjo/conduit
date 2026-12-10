@@ -424,6 +424,14 @@ with its eight-call limit. The selected Ollama model appeared in the local
 inventory. These checks read equipment metadata and retained files without
 opening a PCM stream, starting a provider worker, or requesting generation.
 
+The Pi 5 candidate also passed a private joined-state upgrade preflight.
+The install preserved the retained Motherbrain Host and joined Body
+record. After selecting the candidate IMAGE, `host service
+configure-mask-cache` accepted the existing Picture Frame cache with
+its policy rebound to the candidate release and configuration. The command
+loaded and validated the cache offline. The live installation and mask
+policy remained byte-identical, and the preflight created no Boot.
+
 ## Refreshing this candidate after shared fixes land
 
 The sealed pair remains tied to its recorded source. A trial with a later
