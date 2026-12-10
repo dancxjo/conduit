@@ -183,3 +183,13 @@ Retain the related Play, Plan, reply, and release facts for the
 and the [durable Patchbay proof](https://github.com/dancxjo/conduit/issues/6875).
 The [installed renewal precedent](https://github.com/dancxjo/conduit/issues/7095)
 covers the separate deadline continuation.
+
+The installed scalar `flow/gate` consumes data while disabled and is
+therefore unsuitable as the sole turn-admission boundary. The design needs
+an observable outcome for every offered addressed turn. A synthetic
+two-reply design model checks that pressure does not consume a reservation,
+a third offer cannot start generation, a stale or duplicate receipt cannot
+advance a reservation, and confirmed drain alone does not override missing
+participant release, missing successor authority, or operator Lull. These
+are design checks. The ordinary Plot and installed cohort still need to
+enact those cases through the kernel.
