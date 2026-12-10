@@ -702,6 +702,31 @@ The two-turn terminal timing evidence is retained in
 `pete-two-terminal-live.mVqvwnwN` on Motherbrain. Its checksum index SHA-256 is
 `b02ae2a0b655abb0fd11b164b0067ab58ecd992e50a2db8ee5be26be05502564`.
 
+A proof-only owner and Pi member build measured two more matched Ryan
+cues in one installed Play at the same Forebrain gain. Cue end to first
+USB speaker progress was 8.73–8.76 seconds for the house cue and
+9.51–9.54 seconds for the name cue. The endpoint committed after
+0.71 and 0.64 seconds. Whisper preparation took about 0.61 seconds per
+cue, including provider verification and input staging. Launch to
+transcript took 3.71 and 3.59 seconds. Transcript to Victus input was
+61–68 and 111–118 ms. An earlier clip was still in recognition after
+the name cue committed and the name cue waited another 1.41 seconds
+before preparation. Both members and the resident participant released
+at the deadline. Start was acknowledged. Human audibility and spoken
+wording remain unverified.
+
+A subsequent quiet Pi CLI comparison with the same Tiny.en model and
+synthetic cues reduced the six-run median from 3.466 seconds to
+1.937 seconds with the CPU-tuned Cortex-A76 provider. Each provider
+preserved the exact addressed words on all six trials. One tuned house
+trial took 4.465 seconds. The tuned provider stayed offline. Both
+production releases were restored and Motherbrain returned as its
+existing Part while the Body remained Lulled.
+
+The combined timing and offline comparison archive is
+`pete-pi-recognition-latency.f8gr75zi` on Motherbrain. Its checksum index
+SHA-256 is `050676c7dd96c6c1862e452e57f47d153bea0d45ac58e680c5deb18aab911af4`.
+
 On the production releases, Pete played a Ryan-cued reply before a
 45-second service deadline and again on the automatically admitted
 successor. Both Plays used the same Body and participant Boots. The
