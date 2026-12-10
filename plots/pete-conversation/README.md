@@ -795,6 +795,27 @@ This private package is scoped to installed speech drain, operator
 Lull and deadline release. The public real-model Patchbay journey and
 publication remain open under #6875.
 
+A separate installed trial held capture open through two replies in
+one Play. The checked Plot raised both turn admission and reply
+limits to three while keeping `turns.exhausted` connected to
+`capture.stop`. Its first Start refused before either PCM device
+opened because three replies at four segments each exceeded Ryan's
+attached eight-call reservation. The checked twelve-call owner IMAGE
+required a new provider identity covering the same model assets and
+the larger call limit.
+
+With that IMAGE selected, one capture process consumed microphone
+frames during both speaker intervals. The measured overlap was
+1.937 seconds and 0.510 seconds. Both replies drained without XRUN,
+and explicit Lull released both members and the resident from the
+same Play. Human audibility and wording were unobserved. The
+two-turn workset, eight-call Ryan configuration, and A76 member
+configuration were restored and verified Lulled.
+
+The trial and restoration archive is `pete-duplex-both-replies.OuO0PAAV` on
+Motherbrain. Its checksum index SHA-256 is
+`ada3c83a8a8367759806c641627b2d1910eec5a97587ac7be39d394aa2e0e86e`.
+
 On the production releases, Pete played a Ryan-cued reply before a
 45-second service deadline and again on the automatically admitted
 successor. Both Plays used the same Body and participant Boots. The
