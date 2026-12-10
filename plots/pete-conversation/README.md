@@ -700,3 +700,28 @@ remote window (96 ms, at most 64 sweeps). Its retained product test
 binary passed that authenticated fragment test on Victus. Carry the
 local and remote distinction into the refresh and exercise the remote
 window with its selected reservation and real transport.
+
+## Pressure evidence for the cadence soak
+
+[#6878](https://github.com/dancxjo/conduit/issues/6878) needs to distinguish
+a replaced pending value from a missed attention deadline and an evicted
+trace entry. The kernel knows when the selected Cord's queue replaces its
+newest pending value. That decision occurs in local routing, single remote
+ingress, and atomic remote fan-out. The current route and ingress events
+describe the incoming value. Patchbay's activity aggregation counts how
+many observations it grouped for display.
+
+Use the committed queue replacement as the observation boundary for every
+Plot. A replacement observation needs the exact Cord and enough identity
+to distinguish the replaced value from its successor. A refused write or
+a blocked fan-out produces no replacement observation. Any mandatory Sign
+storage must be included in preflight before queue mutation. If bounded
+diagnostic evidence evicts an observation, Patchbay should show the gap
+under its existing retention rules. Measure missed attention deadlines
+against the Plot's declared cadence separately.
+
+The existing coalescing tests cover local mixed-policy fan-out and remote
+ingress pressure. Extend that proof to assert the recorded replacement on
+each committed branch and zero replacements on a refused fan-out. Keep
+confirmed-delivery Sign retirement and this new evidence distinct when
+checking the shared scheduler changes in #7290.
