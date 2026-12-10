@@ -137,3 +137,16 @@ reservation. A third reply at four segments would require twelve reserved
 calls. The 45-second renewal proof uses the existing eight-call reservation.
 A wall-clock deadline by itself does not bound how many replies arrive before
 the deadline.
+
+An instrumented Victus owner measured the Ollama terminal decode directly
+during one installed short-cue Play. Motherbrain stayed on the matched
+diagnostic release. Conduit decoded the terminal while the speaker was
+still prepared at hardware pointer zero. The first observed advancing
+speaker sample followed the decode by 319–323 ms, with a 3.29 ms clock
+offset envelope. The Body then Lulled with both participant releases
+confirmed. This short reply did not exhibit physical playback before
+terminal decode. The earlier Victus PCM-file result remains separate.
+
+The proof-only observer emitted the completion event, process ID, and
+timestamp. It emitted no prompt or generated text. The patch SHA-256 is
+`49e2ad4eb53f2b9300d2887c969582726577b3d3c0bf4b7612049a6f8342c73a`.
