@@ -23,7 +23,7 @@ const MAXIMUM_TEXT_BYTES: usize = 256;
 const REPLY_PROOF_REQUESTS: usize = 2;
 const PROMPT: &str = "Reply in one short sentence: hello from Conduit.";
 const REPLY_PROMPT: &str =
-    "Explain rain in exactly three short sentences. Begin with the sentence Rain falls.";
+    "Repeat exactly these three sentences, with no other text: Rain falls. Clouds drift. Creeks rise.";
 
 #[derive(Debug, Serialize)]
 pub struct StreamProofReceipt {

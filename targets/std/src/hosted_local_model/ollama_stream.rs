@@ -1,6 +1,7 @@
 //! Bounded incremental Ollama generation below the portable text Flow.
 
 use super::StreamingChunkDisposition;
+use conduit_ai::GeneratedTextFlowTerminal;
 use serde::Deserialize;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -12,6 +13,19 @@ struct GenerateChunk {
     response: String,
     #[serde(default)]
     done: bool,
+    done_reason: Option<String>,
+}
+
+impl GenerateChunk {
+    fn terminal(&self) -> Option<GeneratedTextFlowTerminal> {
+        self.done.then(|| {
+            if self.done_reason.as_deref() == Some("length") {
+                GeneratedTextFlowTerminal::OutputBoundExhausted
+            } else {
+                GeneratedTextFlowTerminal::Completed
+            }
+        })
+    }
 }
 
 pub(super) fn generate(
@@ -52,7 +66,7 @@ pub(super) struct Session {
     line: Vec<u8>,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
-    done_after_chunk: bool,
+    terminal_after_chunk: Option<GeneratedTextFlowTerminal>,
 }
 
 impl Session {
@@ -112,7 +126,7 @@ impl Session {
             line: Vec::with_capacity(MAXIMUM_LINE_BYTES),
             flow,
             finished: false,
-            done_after_chunk: false,
+            terminal_after_chunk: None,
         })
     }
 
@@ -150,7 +164,7 @@ impl Session {
         if self.finished {
             return Some(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
-        if self.done_after_chunk {
+        if let Some(terminal) = self.terminal_after_chunk {
             let status = if blocking {
                 self.child.wait().map(Some)
             } else {
@@ -158,9 +172,7 @@ impl Session {
             };
             return match status {
                 Ok(None) => None,
-                Ok(Some(status)) if status.success() => {
-                    Some(Step::Terminal(self.finish(Terminal::Completed)))
-                }
+                Ok(Some(status)) if status.success() => Some(Step::Terminal(self.finish(terminal))),
                 _ => Some(Step::Terminal(self.finish(Terminal::ProviderLost))),
             };
         }
@@ -170,7 +182,7 @@ impl Session {
             Ok(None) => return None,
             Err(terminal) => return Some(Step::Terminal(self.finish(terminal))),
         };
-        self.done_after_chunk = response.done;
+        self.terminal_after_chunk = response.terminal();
         if response.response.is_empty() {
             return None;
         }
@@ -302,7 +314,6 @@ fn decode(
     let Some(mut flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
         return empty(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted);
     };
-    let mut saw_done = false;
     for line in reader.lines() {
         let Ok(line) = line else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
@@ -313,6 +324,7 @@ fn decode(
         let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
         };
+        let terminal = response.terminal();
         if !response.response.is_empty() {
             let Ok(chunk) =
                 conduit_ai::GeneratedTextChunk::new(flow.next_sequence(), response.response)
@@ -332,16 +344,11 @@ fn decode(
                 }
             }
         }
-        if response.done {
-            saw_done = true;
-            break;
+        if let Some(terminal) = terminal {
+            return flow.finish(terminal);
         }
     }
-    flow.finish(if saw_done {
-        conduit_ai::GeneratedTextFlowTerminal::Completed
-    } else {
-        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-    })
+    flow.finish(GeneratedTextFlowTerminal::ProviderLost)
 }
 
 #[cfg(test)]
@@ -375,6 +382,24 @@ mod tests {
         );
         assert_eq!(*evidence.generated_bytes(), 27);
         assert!(!*evidence.retained_private_text());
+    }
+
+    #[test]
+    fn token_limit_preserves_delivered_text_and_reports_bound_exhaustion() {
+        let input = concat!(
+            "{\"response\":\"Rain falls. \",\"done\":false}\n",
+            "{\"response\":\"Clouds\",\"done\":true,\"done_reason\":\"length\"}\n",
+        );
+        let mut text = String::new();
+        let evidence = decode(Cursor::new(input), 64, &mut |chunk| {
+            text.push_str(chunk.text().as_str());
+            StreamingChunkDisposition::Accepted
+        });
+        assert_eq!(text, "Rain falls. Clouds");
+        assert_eq!(
+            *evidence.terminal(),
+            GeneratedTextFlowTerminal::OutputBoundExhausted
+        );
     }
 
     #[test]
