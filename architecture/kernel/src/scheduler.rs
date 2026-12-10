@@ -842,11 +842,7 @@ impl StepIo<1> {
             compact_f32_output: None,
             discards: [None],
             host_completion,
-            cancellable_host_call: pending
-                .filter(|call| {
-                    call.dispatched && call.completion.is_none() && !call.cancellation_requested
-                })
-                .map(|call| call.request.request),
+            cancellable_host_call: None,
             consumed_host_completion: false,
             host_request: None,
             host_cancellation: None,
@@ -2142,6 +2138,11 @@ where
             compact_f32_output: self.compact_f32_output_binding(node),
             discards: [None; PORTS],
             host_completion,
+            cancellable_host_call: pending
+                .filter(|call| {
+                    call.dispatched && call.completion.is_none() && !call.cancellation_requested
+                })
+                .map(|call| call.request.request),
             consumed_host_completion: false,
             host_request: None,
             host_cancellation: None,
