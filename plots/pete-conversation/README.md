@@ -385,3 +385,11 @@ bundle was sealed with the exact source identity and its executable
 matched the checked binary byte for byte. The new selected Host IMAGE
 and the matching Pi 5 executable bundle still need to be prepared
 before installed preflight.
+
+The same source-matched release build produced the workspace Make
+catalog used to generate the Victus and Pi 5 Host IMAGEs. Both IMAGEs
+passed checksum verification. The sealed Victus executable accepted its
+IMAGE and Host declaration in a fresh private `--no-start` installation.
+No Boot was created. The standalone `xtask` build ran out of disk space,
+so IMAGE generation used a focused driver linked to the already-built
+Make libraries. The Pi 5 executable and native startup proof remain open.
