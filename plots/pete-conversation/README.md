@@ -274,6 +274,14 @@ The Plot is eligible for normal completion only once its Cords close and
 drain. The owner must still confirm the entire cohort and its releases
 before it can renew.
 
+The exact retained-receipt predicate and its existing unit test also ran
+in isolation on Victus. An explicitly enabled terminal receipt passed
+with drained kernels, terminal Cords, and confirmed releases. Operator
+stop, interruption, a mismatched Play, and incomplete release evidence
+were refused by the test cases. This checks receipt eligibility. The
+race between a live distributed completion and an operator Lull still
+needs a cohort-level trial.
+
 Before an audible trial, exercise both capture stop states with a fenced
 provider. Close once with a dispatched capture request and once with
 PCM blocked on the output. Verify one resource release, the declared
