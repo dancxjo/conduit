@@ -318,6 +318,7 @@ fn prepare_runtime_with_composition(
             process_id: std::process::id(),
             body_id: current_body_id(&installation).map(str::to_owned),
             planning_observations: None,
+            advertisement: None,
             release_bundle_sha256: installation.release_bundle_sha256.clone(),
         })
     })?;

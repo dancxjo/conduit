@@ -151,6 +151,8 @@ struct RuntimeStatus {
     body_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     planning_observations: Option<crate::durable_host_control::PlanningObservations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advertisement: Option<conduit_core::HostAdvertisement>,
 }
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
@@ -671,6 +673,7 @@ fn observe_current_runtime(
     // generation, just as the live Body owns the current post-Birth identity.
     status.offer_generation = advertisement.offer_generation.0;
     status.planning_observations = truth.planning_observations;
+    status.advertisement = Some(truth.advertisement);
     Ok(Some(status))
 }
 
