@@ -1,0 +1,37 @@
+# Pete conversation
+
+[The streaming Plot](streaming.conduit) connects microphone capture, speech
+recognition, addressed Body chat, streaming generation, and ordered speech
+playback. The Plot leaves equipment and Host selection to the Plan. In Hamm
+Creek House, Motherbrain captured and played speech while Victus ran
+recognition, Ollama, and Ryan synthesis.
+
+## December 9 development proof
+
+The following results use development source `d88231a6bd`.
+
+- The installed two-Host Play answered two addressed cues. Motherbrain
+  captured for 53 seconds, including during both replies, with zero sampled
+  ALSA underruns or overruns. It acknowledged three new display Shows during
+  that capture window. Playback began after both Ollama request-completion
+  journal entries.
+- A separate, instrumented Victus fixture ran live Ollama streaming and the
+  native Ryan worker in one checked Play. The first Ryan PCM blocks arrived
+  408 and 412 ms before Conduit decoded Ollama's terminal record. Both replies
+  completed with 108,544 contiguous frames on one PCM clock. The sink was a
+  local PCM file.
+- An offline playback proof converted a verified Ryan waveform to 48 kHz
+  stereo. Separate conversion tests preserved the PCM clock across ordered
+  reply boundaries.
+
+The fixture and raw captures remain outside Git. The SHA-256 of the streaming
+proof log is
+`0e0e33e8a4f77d9f2b7b9efa8d69fe7351000d7f56582d0985452ecc35eeebfc`.
+
+## Remaining live proof
+
+Time Motherbrain's first advancing playback sample against the directly
+decoded Ollama terminal record on the same Wake and Play. The current
+installed proof covers one finite distributed Play. Continuous service also
+needs verified distributed Play renewal with explicit Lull respected. See
+[the retained local renewal precedent](https://github.com/dancxjo/conduit/issues/7095).
