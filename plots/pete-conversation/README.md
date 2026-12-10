@@ -620,6 +620,15 @@ started a Boot. The remaining proof requires the installed pair to
 start, deliver replies over the authenticated Line, and renew on semantic
 completion with an operator Lull still able to stop it.
 
+For the live trial, keep the owner's `conduit body status --json`
+observations for the first Play, its terminal receipt, the distinct
+successor, and Lull. A clean terminal receipt includes kernel drain,
+terminal Cords and participant release. An operator stop has its own
+cancelled receipt and last observed progress. The staged owner attaches
+playback reports for its local fragment only. Its remote member release
+entry identifies preparation and release, so collect Motherbrain's
+playback evidence separately from the owner receipt.
+
 The same sealed Pi 5 executable separately completed a private Boot
 on Motherbrain with the checked Whisper selection and timer. Both
 USB PCM directions remained closed. This verifies native recognizer
