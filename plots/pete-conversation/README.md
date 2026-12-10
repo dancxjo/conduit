@@ -342,3 +342,15 @@ without emitting audio frames. The admission, cancellation, snapshot,
 and finite-prompt tests also passed in the same build. These are silent
 fixture results. The installed two-Host Plot still needs the selected
 observation consumers and a full renewal proof.
+
+A second silent Victus fixture sealed the renewable Source as two
+fragments. Capture, recognition, turn admission, conversion, and playback
+were assigned to the member fixture. Context, prompting, generation,
+reply commitment, and synthesis were assigned to the owner fixture.
+Only admitted Text and Ryan PCM reply events crossed the two exact
+fixture Lines. Each crossing used its value envelope and a one-item
+Cord. The stop feedback stayed on the capture fragment. Both observation
+Fores were retained. This used process-owned Line descriptions and
+fixture Host facts. It establishes the placement and queue shape for a
+two-Host Plan. Installed authenticated delivery and receipt consumers
+still require their own proof.
