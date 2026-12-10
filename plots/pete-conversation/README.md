@@ -779,3 +779,28 @@ ingress pressure. Extend that proof to assert the recorded replacement on
 each committed branch and zero replacements on a refused fan-out. Keep
 confirmed-delivery Sign retirement and this new evidence distinct when
 checking the shared scheduler changes in #7290.
+
+## Time across Hosts
+
+The current Linux operator sampling path includes the kernel Boot in its
+clock basis. Motherbrain and Victus have distinct Linux Boot bases.
+[Cross-Host recall](https://github.com/dancxjo/conduit/issues/6879) also
+needs an admitted relation. The retrieval window currently omits a foreign
+basis as `clock_mismatch`, preserving its saved timestamp.
+
+Body time already carries Host and Boot identity, correlation generation,
+uncertainty and a validity horizon. To use that evidence in retrieval,
+bind the acquisition clock and scale explicitly to the correlation's
+local clock. An equal clock label or equal numeric counter cannot supply
+that binding. Project a comparison interval on the common Body basis
+with the relation's uncertainty and rounding error. Keep the original
+timestamp and relation provenance in the selected evidence. If the
+relation cannot cover the sample, retain an omission and its cause.
+
+The proof needs same-domain recall as a control, an admitted foreign
+sample whose uncertainty interval fits the requested window, and refusals
+for an unbound, expired or reset clock. It must also exercise an interval
+that crosses the retrieval window boundary and preserve its uncertainty
+in the model input. Distinct live Linux Boots establish the acquisition
+environment. They do not establish a Body clock relation or a transferred
+recall.
