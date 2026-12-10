@@ -581,14 +581,14 @@ the Body's current state. Renaming the Body alone leaves the authored
 address unchanged. A trial should distinguish asking Pete's name from
 asking the Body's name, and verify address filtering independently.
 
-The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
-Its two local kernels acknowledged three clip uplinks and 299 reply
-blocks over loopback TCP, and the deterministic sink consumed 64,645
-playback frames. The compiled fixture paced 6,000 quiet blocks over
-120.89 seconds with zero new clips and observable trace eviction.
-The third utterance produced another 7,245 playback frames on the same
-Plays. The working Source now specifies a longer quiet tail. The result
-applies to the retained executable and its loopback Lines.
+The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
+Its two local kernels acknowledged three clip uplinks and 39 reply
+events over loopback TCP using the 1,838-byte return Cord. The sink
+drained 66,874 playback frames. It processed 4,500 quiet blocks at the
+40 ms capture cadence over 180.68 seconds, with zero new clips and an
+observable Sign retention gap. The third utterance added 8,359 playback
+frames on the same Plays, with the exact third reply drain receipt.
+These results cover the fixture's loopback Lines and deterministic sink.
 
 For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
 the existing 18-output package passed Conduit's evidence verifier as

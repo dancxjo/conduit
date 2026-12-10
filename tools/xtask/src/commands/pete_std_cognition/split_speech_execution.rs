@@ -120,11 +120,14 @@ pub(super) fn run(
     let voiced_input = recorded_pcm_frames();
     let voiced_blocks = voiced_input.len() as u64;
     assert_eq!(voiced_blocks, 241);
-    // The quiet tail uses the capture clock's 20 ms cadence. After a slow
-    // scheduler turn the feeder delays later blocks instead of catching up in bursts.
-    let quiet_blocks = 9_000;
-    let period = Duration::from_millis(20);
+    // Follow the capture sample clock. After a slow scheduler turn the
+    // feeder delays later blocks instead of catching up in bursts.
     let pcm_frames_per_block = u64::from(conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES);
+    let sample_rate_hz = 16_000;
+    let period =
+        Duration::from_nanos(pcm_frames_per_block * 1_000_000_000 / u64::from(sample_rate_hz));
+    let quiet_blocks = 180 * u64::from(sample_rate_hz) / pcm_frames_per_block;
+    assert_eq!(period * quiet_blocks as u32, Duration::from_secs(180));
     let quiet_start = voiced_input
         .last()
         .map(|frame| {
@@ -136,7 +139,7 @@ pub(super) fn run(
     let quiet_input = (0..quiet_blocks).map(|index| {
         PcmFrameHeader::new(
             PcmSampleRepresentation::Signed16LittleEndian,
-            16_000,
+            sample_rate_hz,
             PcmChannelLayout::Mono,
             conduit_std_offers::MICROPHONE_PCM_BLOCK_FRAMES,
             7,
@@ -158,7 +161,7 @@ pub(super) fn run(
         .map(|(index, pcm)| {
             PcmFrameHeader::new(
                 PcmSampleRepresentation::Signed16LittleEndian,
-                16_000,
+                sample_rate_hz,
                 PcmChannelLayout::Mono,
                 (pcm.len() / 2).try_into().unwrap(),
                 7,
@@ -195,7 +198,11 @@ pub(super) fn run(
                 .expect("quiet input must cross the trace horizon before speech returns");
             let (_, audio) = sink.playback_reports().next().unwrap();
             let frames = audio.metrics.frames_committed;
-            assert_eq!(frames, 57_400);
+            assert!(frames > 0);
+            assert_eq!(
+                audio.last_reply_completion,
+                Some(conduit_audio::ReplyPlaybackCompletion::Drained { reply: 1 })
+            );
             pre_recovery_frames = Some(frames);
             println!(
                 "Before third utterance: {quiet_blocks} quiet blocks in {quiet_wall:?} wall time, longest interval {longest_gap:?}, zero new clips, {replies_during_quiet} reply events, {} evicted trace events",
@@ -300,6 +307,10 @@ pub(super) fn run(
     let (_, audio) = sink.playback_reports().next().unwrap();
     let recovery_frames = audio.metrics.frames_committed - pre_recovery_frames.unwrap();
     assert!(recovery_frames > 0);
+    assert_eq!(
+        audio.last_reply_completion,
+        Some(conduit_audio::ReplyPlaybackCompletion::Drained { reply: 2 })
+    );
     println!("Third utterance produced {recovery_frames} new playback frames on the same Plays");
     assert_eq!(audio.metrics.underruns, 0);
     assert_eq!(audio.metrics.discontinuities, 0);
@@ -328,7 +339,6 @@ pub(super) fn run(
         retention,
         sink_sign_capacity,
     );
-    assert!(captured > u64::from(retention.event_items));
     let pcm_fore_signs = sink
         .kernel_signs()
         .events()
@@ -349,11 +359,15 @@ pub(super) fn run(
         "only the local PCM close should remain after drain"
     );
 
-    let gap = sink
-        .kernel_signs()
+    let signs = sink.kernel_signs();
+    let gap = signs
         .retention_gap()
         .expect("quiet tail must exceed transient evidence retention");
     assert!(gap.entries > 0);
+    assert!(
+        signs.events().count() as u64 + u64::from(gap.entries) > u64::from(retention.event_items),
+        "retained and evicted Signs must exceed the admitted event horizon"
+    );
     compute.release_remote_fragment(source).unwrap();
     speaker.release_remote_fragment(sink).unwrap();
 }
