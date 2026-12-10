@@ -547,6 +547,13 @@ eight ordered events and preserved their reserved value capacity. These
 timings include Plan/Play preparation and exclude provider discovery,
 initialization, Ryan synthesis, the return Cord, and playback.
 
+The separate spoken-history fixture passed three model-and-Ryan turns
+in a single Play. From each submitted text turn to the first PCM frame
+at the deterministic sink it measured 11.36 s, 15.51 s, and 19.89 s.
+It drained 98,639 frames in all. These are timings for the history
+fixture and its live model requests. The installed conversation uses
+the resident streaming Source and needs its own end-to-end measurement.
+
 The staged endpoint retains 400 ms of audio before speech onset and
 normally waits for 800 ms of quiet before closing an utterance. Measure
 that wait independently of Whisper and the model-to-speaker path.

@@ -6,6 +6,10 @@ use conduit_std_host::AdmittedRemoteFragment;
 #[path = "parallel_plot_fixture.rs"]
 pub(super) mod parallel_plot_fixture;
 
+#[path = "spoken_fixture_drive.rs"]
+mod drive;
+use drive::settle_with_generation_mode;
+
 pub(super) fn execute(
     host: &mut StdHost,
     authoring: &conduit_plot::ExpandedAuthoringPlot,
@@ -57,19 +61,34 @@ pub(super) fn execute(
         }
         .encode()
         .unwrap();
+        let submitted_at = std::time::Instant::now();
         assert_eq!(
             play.admit_external_fore("frames", payload, sequence, &frame)
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence }
         );
-        settle(host, &mut play, &mut episodes);
+        let mut first_pcm = None;
+        settle_with_generation_mode(host, &mut play, &mut episodes, false, |play| {
+            if first_pcm.is_none()
+                && play
+                    .playback_reports()
+                    .next()
+                    .is_some_and(|(_, report)| report.metrics.frames_committed > prior_frames)
+            {
+                first_pcm = Some(submitted_at.elapsed());
+            }
+        });
+        let first_pcm = first_pcm.expect("turn must deliver PCM to the deterministic sink");
         assert_eq!(episodes.len(), revision as usize);
         let (_, playback) = play
             .playback_reports()
             .next()
             .expect("one admitted speaker");
         let frames = playback.metrics.frames_committed;
-        println!("Turn {revision} committed {frames} total playback frames");
+        println!(
+            "Turn {revision} committed its first PCM to the fixture sink after {} us, {frames} total playback frames",
+            first_pcm.as_micros()
+        );
         {
             assert!(
                 frames > prior_frames,
@@ -189,7 +208,7 @@ fn settle_with_whisper_dispatch(
     play: &mut AdmittedRemoteFragment,
     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
 ) -> (SchedulerStatus, bool) {
-    settle_with_generation_mode(host, play, episodes, false)
+    settle_with_generation_mode(host, play, episodes, false, |_| {})
 }
 
 pub(super) fn settle_background(
@@ -197,77 +216,7 @@ pub(super) fn settle_background(
     play: &mut AdmittedRemoteFragment,
     episodes: &mut Vec<conduit_chat::EpisodeRecord>,
 ) -> SchedulerStatus {
-    settle_with_generation_mode(host, play, episodes, true).0
-}
-
-fn settle_with_generation_mode(
-    host: &mut StdHost,
-    play: &mut AdmittedRemoteFragment,
-    episodes: &mut Vec<conduit_chat::EpisodeRecord>,
-    background: bool,
-) -> (SchedulerStatus, bool) {
-    let mut whisper_dispatched = false;
-    for _ in 0..12_000 {
-        let mut transferred = background && host.poll_fixture_background_generation(play).unwrap();
-        if let Some(request) = play.next_host_request() {
-            let began_whisper = host
-                .begin_fixture_committed_clip_call(play, request)
-                .unwrap();
-            whisper_dispatched |= began_whisper;
-            let handled = began_whisper
-                || (background
-                    && host
-                        .begin_fixture_background_generation(play, request)
-                        .unwrap())
-                || play.complete_portable_host_call(request).unwrap()
-                || (play.playback_reports().next().is_some()
-                    && play.complete_fixture_audio_host_call(request).unwrap())
-                || host
-                    .complete_remote_voice_host_call(play, request, || false)
-                    .unwrap();
-            assert!(
-                handled,
-                "unhandled fixture Host Call {}",
-                play.host_request_view(request)
-                    .unwrap()
-                    .contract_id
-                    .as_str()
-            );
-            transferred = true;
-        }
-        for port in ["episodes", "checkpoints"] {
-            while let Some(value) = play
-                .take_external_fore(port, ConnectionTrack::Payload)
-                .unwrap()
-            {
-                if port == "episodes" {
-                    episodes.push(conduit_chat::EpisodeRecord::decode(&value.bytes).unwrap());
-                }
-                transferred = true;
-            }
-        }
-        let status = play.step().unwrap_or_else(|error| {
-            let failed = play
-                .kernel_signs()
-                .events()
-                .filter(|event| event.kind == conduit_kernel::KernelEventKind::BackFailed)
-                .last();
-            let placement = failed.and_then(|event| {
-                play.kernel_identity()
-                    .placements
-                    .iter()
-                    .find(|(node, _)| *node == event.node)
-            });
-            panic!(
-                "fixture Play {} failed at {placement:?}, Sign {failed:?}: {error}",
-                play.identity().active_play_id.as_str()
-            );
-        });
-        if !transferred && !matches!(status, SchedulerStatus::Progress { .. }) {
-            return (status, whisper_dispatched);
-        }
-    }
-    panic!("Pete fixture exceeded its bounded step count");
+    settle_with_generation_mode(host, play, episodes, true, |_| {}).0
 }
 
 pub(super) fn execute_whisper_clips(
@@ -308,7 +257,9 @@ pub(super) fn execute_whisper_clips(
             .unwrap(),
         RemoteIngressOutcome::Full { sequence: 2 }
     );
-    println!("Clip 1 admitted while clip 0 recognition was pending; clip 2 refused at the one-item boundary");
+    println!(
+        "Clip 1 admitted while clip 0 recognition was pending; clip 2 refused at the one-item boundary"
+    );
     parallel_plot_fixture::run(host, play.identity().active_play_id.as_str(), "Whisper");
     assert!(episodes.is_empty());
 
@@ -333,7 +284,10 @@ pub(super) fn execute_whisper_clips(
                 assert_eq!(episodes[sequence].observation().identity(), expected_sign);
                 assert!(episodes[sequence].response().is_some());
                 prior_frames = report.metrics.frames_committed;
-                println!("Whisper observation {expected_sign} reached episode {} and playback at {prior_frames} frames", sequence + 1);
+                println!(
+                    "Whisper observation {expected_sign} reached episode {} and playback at {prior_frames} frames",
+                    sequence + 1
+                );
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));

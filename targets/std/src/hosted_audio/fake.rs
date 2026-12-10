@@ -58,12 +58,20 @@ impl FakePlaybackSession {
     }
 
     pub(crate) fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
+        self.write_frame_with_limit(encoded, PERIOD_FRAMES)
+    }
+
+    fn write_frame_with_limit(
+        &mut self,
+        encoded: &[u8],
+        maximum_frames: u16,
+    ) -> Result<(), PlaybackFailure> {
         let (header, payload) =
             PcmFrameHeader::decode_frame(encoded).map_err(|_| PlaybackFailure::InvalidPcm)?;
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SAMPLE_RATE_HZ
             || header.layout != PcmChannelLayout::StereoLeftRight
-            || header.frame_count > PERIOD_FRAMES
+            || header.frame_count > maximum_frames
             || header.clock_id != SOURCE_CLOCK_ID
         {
             return Err(PlaybackFailure::InvalidPcm);
@@ -122,9 +130,12 @@ impl FakePlaybackSession {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
         match PcmReplyEvent::decode(input).map_err(|_| PlaybackFailure::InvalidPcm)? {
-            PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                self.write_frame(encoded).map(|()| None)
-            }
+            PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => self
+                .write_frame_with_limit(
+                    encoded,
+                    conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES,
+                )
+                .map(|()| None),
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
                     .checked_add(1)
