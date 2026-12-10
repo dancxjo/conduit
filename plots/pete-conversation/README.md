@@ -522,6 +522,13 @@ Victus and reply PCM from Victus to Motherbrain. The check uses
 Host roles and selected implementations. Current offers, authority,
 and authenticated Lines must still be selected at admission.
 
+The selected Ryan reply-event Back and PCM converter agree on a
+1,838-byte maximum audio event. This covers 900 mono signed-16
+samples, the 29-byte PCM header, and the 9-byte reply-event prefix.
+Use the current converter input bound when preparing the return Cord.
+The 229-byte bound printed by the retained paced fixture applies to
+that fixture's smaller blocks.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
