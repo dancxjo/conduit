@@ -29,10 +29,15 @@ impl HostedLocalModelAdapter for FakeIncremental {
     }
     fn execute_stream_step(
         &mut self,
-        _: &conduit_core::PlannedGear,
+        placement: &conduit_core::PlannedGear,
         input: &[u8],
     ) -> LocalModelStreamStep {
-        assert_eq!(input, PROMPT.as_bytes());
+        let expected_prompt = if placement.kind_id.as_str() == LLM_GENERATE_REPLY_EVENTS_KIND {
+            REPLY_PROMPT
+        } else {
+            PROMPT
+        };
+        assert_eq!(input, expected_prompt.as_bytes());
         if let Some(chunk) = self.chunks.pop_front() {
             return LocalModelStreamStep::Chunk(chunk);
         }
@@ -294,6 +299,25 @@ fn loss_after_chunks_preserves_incremental_delivery_and_refuses_success() {
     assert!(error.contains("54"), "{error}");
     assert!(count.load(Ordering::Relaxed) > 0);
 }
+#[test]
+fn ordered_provider_loss_preserves_committed_speech_without_completing_reply() {
+    let count = Arc::new(AtomicU64::new(0));
+    let mut fake = provider(
+        &[(0, "The creek is quiet. ".into()), (1, "The trail".into())],
+        count.clone(),
+    );
+    fake.lost = true;
+    let error = run_with_selected_output(
+        Box::new(fake),
+        count.clone(),
+        "fenced-reply-loss",
+        Output::Replies,
+    )
+    .unwrap_err();
+    assert!(error.contains("54"), "{error}");
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+
 #[test]
 fn cancelled_provider_stream_is_distinct_from_loss_or_completed_flow() {
     let count = Arc::new(AtomicU64::new(0));
