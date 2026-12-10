@@ -507,6 +507,14 @@ replaces the exact checked streaming Plot with the renewable Source.
 The proposed workset matched the independently checked add and removal
 results. The live workset was read again and was unchanged.
 
+The staged Victus release already supports adopting that proposal
+through the running owner's local control entrance. It checks the
+exact current Boot and offer generation, the reviewed proposal and
+cohort digests, and the independently selected renewable Source.
+The cohort preflight plans the proposed workset in a staged session.
+Successful adoption leaves the Body Lulled. Starting the new Play
+is a separate operation with its own current cohort selection.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
