@@ -206,3 +206,12 @@ drain must remain distinct and cannot satisfy the completion condition.
 The existing cohort terminal path can retain completion and confirm
 release. Its renewal policy still requires an admitted reason for a new
 Play after semantic completion.
+
+The portable audio completion value has a fixed nine-byte encoding for the
+reply sequence and the drained or empty disposition. A checked playback
+output would emit it only after successful reply completion. If the output
+Cord is full, the Back must hold the original Host Call completion and
+wait. It must not consume another PCM input or issue another drain. Closing
+the PCM Flow closes the observation Flow after any pending completion is
+delivered. The owner can consume normal checked completion evidence after
+release. The member Drive progress flags remain aggregate.
