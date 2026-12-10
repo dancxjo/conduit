@@ -525,6 +525,14 @@ original checksums afterward. During cutover, preview the transfer against
 the stopped owner's current state and approve the index from that preview
 before starting the new owner.
 
+The installed start entrance permits up to 96 additional Plays. A
+distributed cohort also needs a distinct selected rendezvous for each
+successor. A clean cohort completion can retain two execution outcomes,
+one before release and one after confirmed release. The staged cohort
+checks two free slots at each admission. A local continuing run instead
+checks the whole requested sequence before its first Play. For Pete's
+one-renewal trial, the rehearsed archive gives both cohort Plays room.
+
 An offline check matched all 14 renewable gear placements to the
 explicit Back pins in the sealed Host IMAGEs. The only cross-Host
 Cords in that placement carry admitted text from Motherbrain to
