@@ -501,6 +501,11 @@ the same Body revision, and the before and after workset matched.
 Neither proposal was adopted. The replacement command passed its
 argument regression and the existing stopped-owner adoption tests
 on Victus. The command change is newer than the staged release pair.
+The rebuilt Victus CLI then generated one checked replacement proposal
+from the live Lulled revision. It retains Ambient and Patchbay and
+replaces the exact checked streaming Plot with the renewable Source.
+The proposed workset matched the independently checked add and removal
+results. The live workset was read again and was unchanged.
 
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
