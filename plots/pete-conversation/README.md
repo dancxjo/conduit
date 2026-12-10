@@ -562,6 +562,14 @@ The staged reply player requests a 24,000-frame ALSA buffer and a
 respectively. They describe configured capacity and period. Measure
 audible onset and XRUNs in the same run before changing the buffer.
 
+The Plot currently selects `Pete` as its spoken address. The shared Body
+chat prompt receives the Body display name and asks the model to answer
+as the Body. A separate conversational identity needs an explicit typed
+input to the prompt so a Plot can supply its own reply name while retaining
+the Body's current state. Renaming the Body alone leaves the authored
+address unchanged. A trial should distinguish asking Pete's name from
+asking the Body's name, and verify address filtering independently.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
