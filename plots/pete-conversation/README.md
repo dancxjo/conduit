@@ -377,3 +377,11 @@ and all 13 explicit Motherbrain pins. The serialized IMAGE fixtures
 and source checksums are retained in the Victus build scratch. These
 checks exercise declaration validation and manifest selection.
 Source-matched executable bundles and installed preflight remain open.
+
+Victus built the optimized Linux owner executable with native model and
+display backing from the renewable branch. The public `conduit check`
+returned no diagnostics for the retained renewable Plot. The installer
+bundle was sealed with the exact source identity and its executable
+matched the checked binary byte for byte. The new selected Host IMAGE
+and the matching Pi 5 executable bundle still need to be prepared
+before installed preflight.
