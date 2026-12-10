@@ -70,6 +70,7 @@ enum StopPhase {
 pub(super) struct MicrophonePcmBack {
     continuation: ValueRef,
     finish: Option<ValueRef>,
+    start: Option<(HostCallId, ValueRef)>,
     stop: StopPhase,
     pending: Option<RequestId>,
     complete: bool,
@@ -80,15 +81,17 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
         if self.complete {
             return StepOutcome::Complete;
         }
+        let stop_port = if self.start.is_some() {
+            PortId(0)
+        } else {
+            PortId(1)
+        };
         let stop_now =
-            self.finish.is_some() && self.stop == StopPhase::Open && io.input(PortId(1)).is_some();
+            self.finish.is_some() && self.stop == StopPhase::Open && io.input(stop_port).is_some();
         if stop_now {
-            io.consume(PortId(1)).expect("present capture stop");
+            io.consume(stop_port).expect("present capture stop");
             self.stop = StopPhase::Requested;
             if self.pending.is_none() {
-                if io.input(PortId(0)).is_some() {
-                    io.consume(PortId(0)).expect("present capture request");
-                }
                 self.complete = true;
                 return StepOutcome::Complete;
             }
@@ -158,15 +161,23 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                 StepOutcome::Await
             };
         }
-        let Some(value) = io.input(PortId(0)) else {
-            return StepOutcome::Await;
+        let (call, input) = if let Some((call, token)) = self.start {
+            (
+                call,
+                BoundedValueRef::new(token, 0).expect("prepared empty capture token"),
+            )
+        } else {
+            let Some(value) = io.input(PortId(0)) else {
+                return StepOutcome::Await;
+            };
+            let Ok(input) = BoundedValueRef::new(value, 16) else {
+                return fail(FailureCode::InvalidInput);
+            };
+            io.consume(PortId(0)).expect("present capture request");
+            (HostCallId(0), input)
         };
-        let Ok(input) = BoundedValueRef::new(value, 16) else {
-            return fail(FailureCode::InvalidInput);
-        };
-        io.consume(PortId(0)).expect("present capture request");
         let request = RequestId(0);
-        io.request_host_call(request, HostCallId(0), input)
+        io.request_host_call(request, call, input)
             .expect("admitted capture request");
         self.pending = Some(request);
         StepOutcome::Progress
@@ -177,7 +188,9 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
     }
 
     fn retains_host_call_input(&self, _: RequestId, value: ValueRef) -> bool {
-        value == self.continuation || self.finish == Some(value)
+        value == self.continuation
+            || self.finish == Some(value)
+            || self.start.is_some_and(|(_, token)| value == token)
     }
 
     fn cancel(&mut self) {
@@ -226,7 +239,7 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         return Err("planned microphone PCM capture does not match std installation".into());
     }
     Ok(BackBudget {
-        value_items: 4 + if stopping { 2 } else { 0 },
+        value_items: 4 + if stopping { 3 } else { 0 },
         value_bytes: 17 + u32::from(stopping) + 2 * MICROPHONE_PCM_BLOCK_BYTES,
         host_requests: 1,
         sign_items: 16,
@@ -253,9 +266,27 @@ fn prepare(
     } else {
         None
     };
+    let start = if finish.is_some() {
+        let call = placement
+            .host_calls
+            .iter()
+            .position(|call| {
+                call.contract_id.as_str() == conduit_std_offers::START_MICROPHONE_PCM_OPERATION
+            })
+            .ok_or("stoppable capture has no admitted start call")?;
+        Some((
+            HostCallId(call as u16),
+            values
+                .store(&[])
+                .map_err(|error| format!("store capture start token: {error:?}"))?,
+        ))
+    } else {
+        None
+    };
     Ok(InstalledBack::MicrophonePcm(MicrophonePcmBack {
         continuation,
         finish,
+        start,
         stop: StopPhase::Open,
         pending: None,
         complete: false,
@@ -277,6 +308,7 @@ mod tests {
                 byte_len: 1,
             },
             finish: None,
+            start: None,
             stop: StopPhase::Open,
             pending: Some(request),
             complete: false,
@@ -318,6 +350,7 @@ mod tests {
         let mut back = MicrophonePcmBack {
             continuation: reference(1, 1),
             finish: Some(finish),
+            start: None,
             stop: StopPhase::Open,
             pending: Some(request),
             complete: false,
@@ -367,6 +400,7 @@ mod tests {
         let mut back = MicrophonePcmBack {
             continuation: reference(1, 1),
             finish: Some(reference(2, 1)),
+            start: None,
             stop: StopPhase::Open,
             pending: Some(request),
             complete: false,

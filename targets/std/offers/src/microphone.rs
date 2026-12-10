@@ -58,6 +58,7 @@ pub fn converted_microphone_clip_offer() -> CapabilityOffer {
 pub const MICROPHONE_PCM_IMPLEMENTATION: &str = "std/alsa-plug-microphone-pcm@3";
 pub const STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION: &str =
     "std/alsa-plug-microphone-pcm-until-stop@1";
+pub const START_MICROPHONE_PCM_OPERATION: &str = "conduit.host/start-microphone-pcm@1";
 pub const MICROPHONE_PCM_OPERATION: &str = "conduit.host/capture-microphone-pcm@3";
 // Forty milliseconds per block at the selected 16 kHz capture format.
 pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 640;
@@ -91,6 +92,27 @@ fn pcm_offer(kind: conduit_core::Kind, capability: &str, implementation: &str) -
     let clip = converted_microphone_clip_offer();
     let operation = HostCallContractId::from(MICROPHONE_PCM_OPERATION);
     let pcm = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
+    let autonomous = implementation == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
+    let mut host_calls = vec![HostCallRequirement {
+        contract_id: operation.clone(),
+        target_kind: Some(pcm.clone()),
+        maximum_in_flight: 1,
+        maximum_input_bytes: if autonomous { 1 } else { 16 },
+        maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+    }];
+    let open = if autonomous {
+        let start = HostCallContractId::from(START_MICROPHONE_PCM_OPERATION);
+        host_calls.push(HostCallRequirement {
+            contract_id: start.clone(),
+            target_kind: Some(pcm.clone()),
+            maximum_in_flight: 1,
+            maximum_input_bytes: 0,
+            maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+        });
+        start
+    } else {
+        operation
+    };
     BackOfferBuilder::new(
         kind,
         Back {
@@ -98,17 +120,11 @@ fn pcm_offer(kind: conduit_core::Kind, capability: &str, implementation: &str) -
             execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono-p640@1".into(),
             implementation_id: implementation.into(),
             artifact_id: "conduit-std-host/alsa-plug-microphone-pcm@3".into(),
-            host_calls: vec![HostCallRequirement {
-                contract_id: operation.clone(),
-                target_kind: Some(pcm.clone()),
-                maximum_in_flight: 1,
-                maximum_input_bytes: 16,
-                maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
-            }],
+            host_calls,
             resource_requirements: clip.resource_requirements,
             authority_requirements: vec![AuthorityRequirement {
                 contract_id: AuthorityContractId::from(MICROPHONE_CAPTURE_AUTHORITY),
-                host_call_contract_id: operation,
+                host_call_contract_id: open,
                 subject_kind: pcm,
             }],
         },

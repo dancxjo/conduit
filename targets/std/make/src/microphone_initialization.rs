@@ -66,15 +66,20 @@ pub(super) fn operation_metadata() -> [(String, conduit_host_make::Implementatio
                 kind: capability.kind_id.as_str().into(),
                 contract_revision: capability.kind_contract_revision.as_str().into(),
                 targets: offer().target_patterns,
-                prerequisites: vec![
+                prerequisites: [
                     PrerequisiteNode::Base(ALSA_MICROPHONE_BASE_KIND.into()),
                     PrerequisiteNode::Resource(
                         conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS.into(),
                     ),
-                    PrerequisiteNode::HostCall(
-                        capability.host_calls[0].contract_id.as_str().into(),
-                    ),
-                ],
+                ]
+                .into_iter()
+                .chain(
+                    capability
+                        .host_calls
+                        .iter()
+                        .map(|call| PrerequisiteNode::HostCall(call.contract_id.as_str().into())),
+                )
+                .collect(),
             },
         )
     })

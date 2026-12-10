@@ -12,9 +12,8 @@ use conduit_kernel::{
 #[test]
 fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
     let node = NodeId(0);
-    let start = RemoteEndpointId(0);
-    let stop = RemoteEndpointId(1);
-    let pcm = RemoteEndpointId(2);
+    let stop = RemoteEndpointId(0);
+    let pcm = RemoteEndpointId(1);
     let mut routes = FixedRoutes::<1, 1>::new(2);
     routes
         .install(
@@ -22,19 +21,29 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
             PortId(0),
             RouteRange { start: 0, len: 1 },
             &[RouteTarget {
-                cord: CordId(2),
+                cord: CordId(1),
                 sink: CordEndpoint::Remote(pcm),
             }],
         )
         .unwrap();
     routes.seal().unwrap();
-    let mut calls = FixedHostCallBindings::<1>::new(1);
+    let mut calls = FixedHostCallBindings::<2>::new(2);
     calls
         .install(
             node,
             HostCallBinding {
                 call: HostCallId(0),
-                maximum_input_bytes: 16,
+                maximum_input_bytes: 1,
+                maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+            },
+        )
+        .unwrap();
+    calls
+        .install(
+            node,
+            HostCallBinding {
+                call: HostCallId(1),
+                maximum_input_bytes: 0,
                 maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
             },
         )
@@ -43,25 +52,25 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
     let mut values = FixedValueStore::<8, 64>::new(64).unwrap();
     let continuation = values.store(&[0]).unwrap();
     let finish = Some(values.store(&[1]).unwrap());
+    let start = Some((HostCallId(1), values.store(&[]).unwrap()));
     let capacity = |slot_start, byte_capacity| CordCapacity {
         slot_start,
         item_capacity: 1,
         byte_capacity,
         pressure_policy: Default::default(),
     };
-    let mut scheduler = FixedScheduler::<_, _, _, 1, 3, 2, 3, 1, 1, 1, 1>::new_with_host_calls(
+    let mut scheduler = FixedScheduler::<_, _, _, 1, 2, 2, 2, 1, 1, 2, 1>::new_with_host_calls(
         [NodeSpec {
-            input_cords: [Some(CordId(0)), Some(CordId(1))],
+            input_cords: [Some(CordId(0)), None],
             maximum_step_fuel: 8,
         }],
         [
-            CordSpec::remote_ingress(CordId(0), start, (node, PortId(0)), capacity(0, 16)),
-            CordSpec::remote_ingress(CordId(1), stop, (node, PortId(1)), capacity(1, 1)),
+            CordSpec::remote_ingress(CordId(0), stop, (node, PortId(0)), capacity(0, 1)),
             CordSpec::remote_egress(
-                CordId(2),
+                CordId(1),
                 (node, PortId(0)),
                 pcm,
-                capacity(2, MICROPHONE_PCM_BLOCK_BYTES),
+                capacity(1, MICROPHONE_PCM_BLOCK_BYTES),
             ),
         ],
         routes,
@@ -69,6 +78,7 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
         [MicrophonePcmBack {
             continuation,
             finish,
+            start,
             stop: StopPhase::Open,
             pending: None,
             complete: false,
@@ -83,13 +93,12 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
     )
     .unwrap();
 
-    scheduler
-        .admit_remote_input(start, CordId(0), 0, b"capture")
-        .unwrap();
     scheduler.step().unwrap();
     let request = scheduler.next_host_request().unwrap();
+    assert_eq!(request.call, HostCallId(1));
+    assert_eq!(request.input.admitted_bytes, 0);
     scheduler
-        .admit_remote_input(stop, CordId(1), 0, &[])
+        .admit_remote_input(stop, CordId(0), 0, &[])
         .unwrap();
     scheduler.step().unwrap();
     let cancellation = scheduler.next_host_cancellation().unwrap();
@@ -97,7 +106,7 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
         (cancellation.node, cancellation.call, cancellation.request),
         (node, request.call, request.request)
     );
-    assert!(!scheduler.remote_egress_terminal(pcm, CordId(2)).unwrap());
+    assert!(!scheduler.remote_egress_terminal(pcm, CordId(1)).unwrap());
 
     scheduler
         .complete_host_call(
@@ -113,7 +122,7 @@ fn authored_stop_cancels_an_exact_dispatched_capture_and_closes_pcm() {
     scheduler.step().unwrap();
     assert_eq!(
         scheduler
-            .remote_egress_terminal_disposition(pcm, CordId(2))
+            .remote_egress_terminal_disposition(pcm, CordId(1))
             .unwrap(),
         Some(RemoteTerminalDisposition::NormalClose)
     );

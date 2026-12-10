@@ -323,3 +323,10 @@ the feedback Cord. A proof must cover stop before the first read is
 returned, stop while PCM is staged, and operator Lull. The standing
 request-driven capture Kind remains available for Plots that need an
 authored start trigger.
+
+The renewable Source now selects that zero-input start. A silent Victus
+fixture Plan sealed with all 12 internal Cords and both Fore outputs
+using the new offer. Kernel tests dispatched the zero-input call and
+verified that the authored stop closed the PCM Cord after the exact
+cancellation receipt. Provider execution and the installed cohort's
+observation consumers still need proof.

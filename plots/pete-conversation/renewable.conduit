@@ -14,7 +14,6 @@ plot pete-renewable-conversation (
     context: body/conversation-context-snapshot
     prompt: body/chat-prompt-finite
     model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 4096, maximum-work-units = 4096, maximum-history-items = 0)
-    "capture" >> capture.request
     capture.pcm >> endpoint.frames
     endpoint.clip >> recognize.clip
     recognize.turns >> speech-text.message

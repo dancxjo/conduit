@@ -5,7 +5,8 @@ use crate::hosted_microphone::AlsaMicrophoneAdapter;
 use conduit_kernel::scheduler::HostCallCancellation;
 use conduit_std_offers::{
     is_microphone_pcm_implementation, CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION,
-    MICROPHONE_PCM_BLOCK_BYTES, STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION,
+    MICROPHONE_PCM_BLOCK_BYTES, START_MICROPHONE_PCM_OPERATION,
+    STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION,
 };
 use microphone_host::pcm::{PcmCapture, FINISH, RESUME};
 
@@ -41,21 +42,30 @@ impl InstalledRemoteFragment {
             .as_deref()
             .and_then(|placements| placements.get(usize::from(request.node.0)))
             .ok_or("remote microphone PCM request has no exact placement")?;
+        let autonomous =
+            placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
+        let start_call = work.contract_id.as_str() == START_MICROPHONE_PCM_OPERATION;
         if self.microphone_pcm_capture.is_some() {
+            if start_call {
+                return Err("microphone capture is already open".into());
+            }
             let [command] = work.input else {
                 return Err("microphone PCM continuation marker is invalid".into());
             };
             let command = *command;
-            let stoppable =
-                placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
+            let start = placement
+                .host_calls
+                .iter()
+                .position(|call| call.contract_id.as_str() == START_MICROPHONE_PCM_OPERATION)
+                .map(|index| conduit_kernel::HostCallId(index as u16));
             let capture = self
                 .microphone_pcm_capture
                 .as_mut()
                 .expect("selected PCM capture");
             match command {
-                RESUME => capture.resume(request)?,
-                FINISH if stoppable => {
-                    capture.validate_finish(request)?;
+                RESUME => capture.resume(request, start)?,
+                FINISH if autonomous => {
+                    capture.validate_finish(request, start)?;
                     self.retire_microphone_pcm()?;
                     self.complete_host_call(
                         request,
@@ -71,8 +81,13 @@ impl InstalledRemoteFragment {
             return Ok(true);
         }
         let adapter = adapter.ok_or("microphone PCM has no initialized adapter")?;
-        if request.request.0 != 0 || work.input != b"capture" {
-            return Err("standing microphone requires the exact initial capture request".into());
+        let valid_start = if autonomous {
+            start_call && work.input.is_empty()
+        } else {
+            !start_call && work.input == b"capture"
+        };
+        if request.request.0 != 0 || !valid_start {
+            return Err("microphone requires the exact initial capture request".into());
         }
         let [resource] = placement.resources.as_slice() else {
             return Err("microphone PCM requires one selected resource".into());
@@ -127,7 +142,10 @@ impl InstalledRemoteFragment {
                 operation.node == cancellation.node && operation.call == cancellation.call
             })
             .ok_or("standing microphone cancellation has no exact selector")?;
-        if operation.contract_id.as_str() != conduit_std_offers::MICROPHONE_PCM_OPERATION {
+        if !matches!(
+            operation.contract_id.as_str(),
+            conduit_std_offers::MICROPHONE_PCM_OPERATION | START_MICROPHONE_PCM_OPERATION
+        ) {
             return Ok(false);
         }
         let requested = self

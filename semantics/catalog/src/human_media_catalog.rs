@@ -165,13 +165,13 @@ pub fn stoppable_microphone_pcm_semantic_contract() -> Kind {
     let mut contract = microphone_standing_pcm_semantic_contract();
     contract.kind_id = kind_id(STOPPABLE_MICROPHONE_PCM_SOURCE_KIND);
     contract.kind_contract_revision = KindIdentity::from("conduit.media/capture-pcm-until-stop@1");
-    contract.inputs.push(PortDescriptor {
+    contract.inputs = vec![PortDescriptor {
         port_id: port_id("stop"),
         value_kind: kind_id(conduit_core::EMPTY_INFO_ID),
         direction: PortDirection::Input,
         temporal: PortTemporal::Value,
         abnormal_kind: None,
-    });
+    }];
     contract
 }
 
@@ -315,7 +315,6 @@ mod tests {
                 pcm: PcmFrames...| >>
             ) {
                 microphone: media/capture-pcm-until-stop
-                \"capture\" >> microphone.request
                 stop >> microphone.stop
                 microphone.pcm >> pcm
             }.",
@@ -330,9 +329,9 @@ mod tests {
             .iter()
             .find(|gear| gear.kind_id.as_str() == STOPPABLE_MICROPHONE_PCM_SOURCE_KIND)
             .unwrap();
-        assert_eq!(microphone.inputs[1].port_id.as_str(), "stop");
+        assert_eq!(microphone.inputs[0].port_id.as_str(), "stop");
         assert_eq!(
-            microphone.inputs[1].value_kind.as_str(),
+            microphone.inputs[0].value_kind.as_str(),
             conduit_core::EMPTY_INFO_ID
         );
         assert_eq!(

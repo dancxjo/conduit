@@ -5,7 +5,7 @@ use crate::hosted_microphone::{
 use crate::installed_std::InstalledScheduler;
 use conduit_audio::PcmFrameHeader;
 use conduit_kernel::{
-    scheduler::HostCallRequest, BoundedValueRef, HostCallDisposition, HostCallOutcome,
+    scheduler::HostCallRequest, BoundedValueRef, HostCallDisposition, HostCallId, HostCallOutcome,
 };
 use conduit_std_offers::{MICROPHONE_PCM_BLOCK_BYTES, MICROPHONE_PCM_BLOCK_FRAMES};
 
@@ -51,8 +51,9 @@ impl PcmCapture {
     pub(in crate::installed_std) fn resume(
         &mut self,
         request: HostCallRequest,
+        start: Option<HostCallId>,
     ) -> Result<(), String> {
-        let header = self.staged_successor(request)?;
+        let header = self.staged_successor(request, start)?;
         if !self.stream.acknowledge(header) {
             return Err("microphone PCM continuation differs from the staged request".into());
         }
@@ -64,17 +65,23 @@ impl PcmCapture {
     pub(in crate::installed_std) fn validate_finish(
         &self,
         request: HostCallRequest,
+        start: Option<HostCallId>,
     ) -> Result<(), String> {
-        self.staged_successor(request).map(|_| ())
+        self.staged_successor(request, start).map(|_| ())
     }
 
-    fn staged_successor(&self, request: HostCallRequest) -> Result<PcmFrameHeader, String> {
+    fn staged_successor(
+        &self,
+        request: HostCallRequest,
+        start: Option<HostCallId>,
+    ) -> Result<PcmFrameHeader, String> {
         let Some((previous, header)) = self.staged else {
             return Err("microphone PCM has no staged block".into());
         };
         if self.pending.is_some()
             || request.node != previous.node
-            || request.call != previous.call
+            || (request.call != previous.call
+                && !(previous.request.0 == 0 && start == Some(previous.call)))
             || previous.request.0.checked_add(1) != Some(request.request.0)
         {
             return Err("microphone PCM command differs from the staged request".into());
