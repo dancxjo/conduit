@@ -608,6 +608,24 @@ the Body's current state. Renaming the Body alone leaves the authored
 address unchanged. A trial should distinguish asking Pete's name from
 asking the Body's name, and verify address filtering independently.
 
+The existing address Gear already takes checked Text. Use an authored
+responder name for the prompt as well, with the existing Body-voice prompt
+remaining available for Plots that speak for the Body. Keep the responder
+as data beside the Body snapshot. Include it in the request digest and
+the existing prompt byte charge. History fitting must preserve both
+names, and a reply must carry no authority to act on behalf of either.
+The renderer is shared by the bounded reference and prepared Host paths.
+Those paths should agree on prompt bytes, request identity and refusal.
+
+A first proof should expand the Plot with distinct responder and Body
+names. Hold the message and Body snapshot fixed and change only the
+responder to verify the digest changes. Cover a quoted or multibyte name
+and a prompt at the byte bound. Then exercise three separate spoken
+cases against the pinned model: Pete's name, the Body's name, and an
+utterance addressed to someone else. The third case should produce no
+model Host Call. Body-name addressing, if selected later, can be an
+authored address policy independent of which name the reply uses.
+
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
 events over loopback TCP using the 1,838-byte return Cord. The sink
