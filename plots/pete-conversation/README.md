@@ -274,3 +274,25 @@ a one-shot snapshot of the committed Body context and a finite prompt
 that closes its request Flow after the connected inputs have closed
 and drained. A runtime proof must also account for the two observation
 Flows at the Fore before reporting a terminal Play.
+
+### Delivering the terminal observations
+
+The installed cohort currently supplies external Fore limits only for
+the resident Patchbay interaction input. The authoring planner requires
+one exact queue limit for every bound external Fore. As written, the
+renewable Source's refusal and playback outputs therefore have no
+admitted consumer in that cohort entrance. The member Drive turn steps
+the kernel and advances selected inter-member Cords. An aggregate
+`kernels_drained` or `cords_terminal` flag cannot carry either receipt.
+
+A silent foreground proof can attach an explicit observer to both
+checked outputs using the existing external Fore delivery API. Bound
+each output Cord to one item, with room for the exact nine-byte playback
+receipt. The observer must accept each value and let both Cords become
+terminal. The matching installed cohort needs selected observation
+consumers as well. A retained record must identify the predecessor Play,
+Fore port and delivery sequence, and preserve the playback reply and
+disposition. The refusal pulse carries no transcript. A full observation
+Cord must keep completion pending until that exact value is delivered.
+This follows the existing Fore and Cord ownership rules and leaves the
+ordinary Drive progress flags unchanged.
