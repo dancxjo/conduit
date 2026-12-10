@@ -492,6 +492,16 @@ on Victus. One Play ran endpointing, Whisper, Gemma, and Ryan and
 drained the reply to the deterministic sink. The inputs were two
 checksummed prerecorded clips. No physical capture or playback was
 selected.
+
+The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
+Its two local kernels acknowledged three clip uplinks and 299 reply
+blocks over loopback TCP, and the deterministic sink consumed 64,645
+playback frames. The compiled fixture paced 6,000 quiet blocks over
+120.89 seconds with zero new clips and observable trace eviction.
+The third utterance produced another 7,245 playback frames on the same
+Plays. The working Source now specifies a longer quiet tail. The result
+applies to the retained executable and its loopback Lines.
+
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
