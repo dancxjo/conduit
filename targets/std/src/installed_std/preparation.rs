@@ -185,6 +185,7 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             // Inline driver state only. Provider, Language and transport
             // allocations are separate from this ordinary driver layout.
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION

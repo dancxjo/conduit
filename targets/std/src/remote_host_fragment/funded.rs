@@ -64,6 +64,7 @@ impl StdHost {
                 placement.implementation_id.as_str(),
                 conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             )
         });
         let Some(placement) = placements.next() else {

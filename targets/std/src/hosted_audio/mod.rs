@@ -243,6 +243,16 @@ impl HostedPlaybackSelection {
         Some(advertisement)
     }
 
+    pub fn observed_reply_realization_advertisement(
+        &self,
+        host_id: HostId,
+    ) -> Option<RealizationAdvertisement> {
+        let mut advertisement = self.reply_realization_advertisement(host_id)?;
+        advertisement.capability_id =
+            CapabilityId::from(conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_CAPABILITY);
+        Some(advertisement)
+    }
+
     pub fn reply_realization_advertisement(
         &self,
         host_id: HostId,

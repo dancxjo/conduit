@@ -88,7 +88,20 @@ impl InstalledRemoteFragment {
             .find(|(node, _)| *node == request.node)
             .map(|(_, session)| session)
             .ok_or("remote audio/play has no exact prepared session")?;
-        let outcome = audio_play_back::execute(session, operation.contract_id.as_str(), input);
+        let (mut outcome, completion) =
+            audio_play_back::execute(session, operation.contract_id.as_str(), input);
+        if let Some(bytes) = completion {
+            let value = self
+                .scheduler
+                .store_host_value(&bytes)
+                .map_err(|error| format!("store remote reply playback completion: {error:?}"))?;
+            outcome.output = Some(
+                conduit_kernel::BoundedValueRef::new(value, operation.binding.maximum_output_bytes)
+                    .map_err(|error| {
+                        format!("bound remote reply playback completion: {error:?}")
+                    })?,
+            );
+        }
         self.complete_host_call(request, outcome)?;
         Ok(true)
     }

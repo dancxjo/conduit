@@ -158,6 +158,9 @@ pub fn audio_continuous_play_alsa_offer() -> CapabilityOffer {
 }
 
 pub const AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION: &str = "std/kernel-alsa-pcm-replies@1";
+pub const AUDIO_OBSERVED_REPLY_PLAY_CAPABILITY: &str = "audio-play-observed-pcm-replies";
+pub const AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION: &str = "std/kernel-alsa-observed-pcm-replies@1";
+pub const AUDIO_OBSERVED_REPLY_PLAY_OPERATION: &str = "conduit.host/alsa-observed-pcm-reply-play@1";
 pub const AUDIO_PLAY_PCM_REPLY_OPERATION: &str = "conduit.host/alsa-pcm-reply-play@1";
 pub const AUDIO_PLAY_PCM_REPLY_INPUT_BYTES: u32 =
     conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_BLOCK_BYTES;
@@ -166,10 +169,15 @@ enum PlaybackContract {
     Finite,
     Continuous,
     Reply,
+    ObservedReply,
 }
 
 pub fn audio_play_pcm_reply_alsa_offer() -> CapabilityOffer {
     playback_offer(PlaybackContract::Reply)
+}
+
+pub fn audio_observed_reply_play_alsa_offer() -> CapabilityOffer {
+    playback_offer(PlaybackContract::ObservedReply)
 }
 
 fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
@@ -192,10 +200,25 @@ fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
             "audio-play-pcm-replies",
             AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION,
         ),
+        PlaybackContract::ObservedReply => (
+            conduit_semantic_catalog::audio_observed_reply_play_contract(),
+            conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_REVISION,
+            AUDIO_OBSERVED_REPLY_PLAY_CAPABILITY,
+            AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
+        ),
     };
-    let (operation, input_kind, input_bytes) = if matches!(mode, PlaybackContract::Reply) {
+    let observes_reply = matches!(mode, PlaybackContract::ObservedReply);
+    let plays_replies = matches!(
+        mode,
+        PlaybackContract::Reply | PlaybackContract::ObservedReply
+    );
+    let (operation, input_kind, input_bytes) = if plays_replies {
         (
-            AUDIO_PLAY_PCM_REPLY_OPERATION,
+            if observes_reply {
+                AUDIO_OBSERVED_REPLY_PLAY_OPERATION
+            } else {
+                AUDIO_PLAY_PCM_REPLY_OPERATION
+            },
             conduit_audio::PCM_REPLY_EVENT_VALUE_KIND,
             AUDIO_PLAY_PCM_REPLY_INPUT_BYTES,
         )
@@ -211,7 +234,9 @@ fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
         revision,
         identity(
             capability,
-            if matches!(mode, PlaybackContract::Reply) {
+            if observes_reply {
+                "std/alsa-hw-s16le-48000-stereo-p2048-observed-replies@1"
+            } else if plays_replies {
                 "std/alsa-hw-s16le-48000-stereo-p2048-replies@1"
             } else {
                 AUDIO_PLAY_ALSA_HW_PROFILE
@@ -224,7 +249,11 @@ fn playback_offer(mode: PlaybackContract) -> CapabilityOffer {
             target_kind: Some(kind_id(input_kind)),
             maximum_in_flight: 1,
             maximum_input_bytes: input_bytes,
-            maximum_output_bytes: 0,
+            maximum_output_bytes: if observes_reply {
+                conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32
+            } else {
+                0
+            },
         }],
         vec![resource_requirement(AUDIO_PLAYBACK_RESOURCE_CLASS, 1)],
         vec![AuthorityRequirement {

@@ -37,6 +37,8 @@ impl crate::StdHost {
         let mut realizations = vec![selected.realization_advertisement(host.host_id.clone())];
         realizations.extend(selected.continuous_realization_advertisement(host.host_id.clone()));
         realizations.extend(selected.reply_realization_advertisement(host.host_id.clone()));
+        realizations
+            .extend(selected.observed_reply_realization_advertisement(host.host_id.clone()));
         realizations.retain(|realization| {
             host.capabilities
                 .iter()
@@ -106,6 +108,7 @@ impl HostedPlaybackSelection {
             capabilities.push(conduit_std_offers::audio_continuous_play_alsa_offer());
             if cfg!(conduit_prepared_process_layout) {
                 capabilities.push(conduit_std_offers::audio_play_pcm_reply_alsa_offer());
+                capabilities.push(conduit_std_offers::audio_observed_reply_play_alsa_offer());
             }
             capabilities.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
         }
@@ -289,6 +292,9 @@ mod tests {
             assert_eq!(realization.boot_id, grant.boot_id);
             assert_eq!(grant.capability_id, reply.capability_id);
             expected.push(reply.capability_id);
+            expected.push(conduit_core::CapabilityId::from(
+                conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_CAPABILITY,
+            ));
         }
         expected.sort();
         assert_eq!(base.capability_ids, expected);

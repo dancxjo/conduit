@@ -136,6 +136,7 @@ impl StdHost {
                         conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
                             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
                             | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
                     ))
         };
         if !manifest.target.starts_with("std/")

@@ -2273,7 +2273,18 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .ok_or_else(|| {
                         "audio/play request has no exact admitted session".to_string()
                     })?;
-                let outcome = audio_play_back::execute(session, contract.as_str(), input);
+                let (mut outcome, completion) =
+                    audio_play_back::execute(session, contract.as_str(), input);
+                if let Some(bytes) = completion {
+                    let value = scheduler
+                        .store_host_value(&bytes)
+                        .map_err(|error| format!("store reply playback completion: {error:?}"))?;
+                    outcome.output = Some(
+                        BoundedValueRef::new(value, bytes.len() as u32).map_err(|error| {
+                            format!("bound reply playback completion: {error:?}")
+                        })?,
+                    );
+                }
                 host_calls.record(request)?;
                 scheduler
                     .complete_host_call(request.node, request.request, outcome)

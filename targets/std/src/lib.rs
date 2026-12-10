@@ -1688,6 +1688,16 @@ impl StdHost {
         )
     }
 
+    pub fn observed_reply_playback_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.playback_authority_grant_for(
+            grant_id,
+            conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
+        )
+    }
+
     fn playback_authority_grant_for(
         &self,
         grant_id: &str,

@@ -117,6 +117,27 @@ pub fn audio_play_pcm_reply_contract() -> StandardKindContract {
     contract
 }
 
+pub const AUDIO_OBSERVED_REPLY_PLAY_KIND: &str = "audio/play-observed-pcm-replies";
+pub const AUDIO_OBSERVED_REPLY_PLAY_REVISION: &str =
+    "conduit.std/audio-play-observed-pcm-replies@1";
+
+pub fn audio_observed_reply_play_contract() -> StandardKindContract {
+    let mut contract = audio_play_pcm_reply_contract();
+    contract.kind_id = kind_id(AUDIO_OBSERVED_REPLY_PLAY_KIND);
+    contract.plain_name = "Play and observe PCM replies".into();
+    contract.summary =
+        "Play PCM replies and emit the outcome of each successful reply completion.".into();
+    let mut completion = port(
+        "completion",
+        conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND,
+        PortDirection::Output,
+    );
+    completion.temporal = PortTemporal::Flow { closes: true };
+    contract.outputs.push(completion);
+    contract.example = "speaker: audio/play-observed-pcm-replies".into();
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

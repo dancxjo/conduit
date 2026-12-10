@@ -187,6 +187,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 implementation.as_str(),
                 conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             ) {
                 prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
             }
@@ -217,6 +218,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 implementation.as_str(),
                 conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             ) {
                 targets = playback_initialization::offer().target_patterns;
             }

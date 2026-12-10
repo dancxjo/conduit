@@ -130,6 +130,10 @@ impl crate::StdHost {
                 advertisement
                     .capabilities
                     .push(conduit_std_offers::audio_play_pcm_reply_alsa_offer());
+                #[cfg(any(test, feature = "playback-fixture"))]
+                advertisement
+                    .capabilities
+                    .push(conduit_std_offers::audio_observed_reply_play_alsa_offer());
             }
             advertisement.resources.push(conduit_core::resource_offer(
                 pool.as_str(),

@@ -27,15 +27,32 @@ pub(super) static REPLY_AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static OBSERVED_REPLY_AUDIO_PLAY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) fn supports_call(contract: &str) -> bool {
     matches!(
         contract,
-        HOST_CALL | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION
+        HOST_CALL
+            | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION
     )
 }
 
 fn reply(placement: &PlannedGear) -> bool {
-    placement.implementation_id.as_str() == conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+    )
+}
+
+fn observed(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
 }
 
 pub(super) fn supports(placement: &PlannedGear) -> bool {
@@ -44,6 +61,7 @@ pub(super) fn supports(placement: &PlannedGear) -> bool {
         conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONTINUOUS_PLAY_ALSA_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_PCM_REPLY_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
     )
 }
 
@@ -60,6 +78,7 @@ pub(super) struct AudioPlayBack {
     drain_marker: ValueRef,
     maximum_input_bytes: u32,
     reply: bool,
+    observed: bool,
     draining: bool,
     closed: bool,
 }
@@ -77,8 +96,22 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             if let Some(failure) = outcome.failure {
                 return StepOutcome::Fail(failure);
             }
-            if outcome.disposition != HostCallDisposition::Completed || outcome.output.is_some() {
+            if outcome.disposition != HostCallDisposition::Completed {
                 return step_fail(61);
+            }
+            if let Some(output) = outcome.output {
+                if !self.observed
+                    || self.draining
+                    || output.admitted_bytes
+                        != conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32
+                {
+                    return step_fail(61);
+                }
+                if !io.output_ready_for(PortId(0), output.admitted_bytes) {
+                    return StepOutcome::Await;
+                }
+                io.send(PortId(0), output.value)
+                    .expect("ready playback completion output");
             }
             io.consume_host_completion()
                 .expect("observed audio playback completion");
@@ -190,8 +223,8 @@ impl AudioPlayBack {}
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     Ok(BackBudget {
-        value_items: 1,
-        value_bytes: DRAIN_MARKER.len() as u32,
+        value_items: 1 + u16::from(observed(placement)),
+        value_bytes: DRAIN_MARKER.len() as u32 + placement.host_calls[0].maximum_output_bytes,
         host_requests: if continuous(placement) {
             1
         } else {
@@ -223,13 +256,16 @@ fn prepare(
         drain_marker,
         maximum_input_bytes: placement.host_calls[0].maximum_input_bytes,
         reply: reply(placement),
+        observed: observed(placement),
         draining: false,
         closed: false,
     }))
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = if reply(placement) {
+    let offer = if observed(placement) {
+        conduit_std_offers::audio_observed_reply_play_alsa_offer()
+    } else if reply(placement) {
         conduit_std_offers::audio_play_pcm_reply_alsa_offer()
     } else if continuous(placement) {
         conduit_std_offers::audio_continuous_play_alsa_offer()
@@ -291,7 +327,11 @@ pub(super) fn prepare_session(
     let selected = selected.ok_or_else(|| {
         "planned audio/play has no exact selected hosted playback resource".to_string()
     })?;
-    let realization = if reply(placement) {
+    let realization = if observed(placement) {
+        selected
+            .observed_reply_realization_advertisement(placement.host_id.clone())
+            .ok_or("selected observed reply playback has no realization")?
+    } else if reply(placement) {
         selected
             .reply_realization_advertisement(placement.host_id.clone())
             .ok_or("reply playback requires the direct selected speaker route")?
@@ -316,37 +356,42 @@ pub(super) fn execute(
     session: &mut crate::hosted_audio::PlaybackSession,
     contract: &str,
     input: &[u8],
-) -> conduit_kernel::HostCallOutcome {
-    let result = if contract == conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION {
+) -> (
+    conduit_kernel::HostCallOutcome,
+    Option<[u8; conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES]>,
+) {
+    let observed = contract == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION;
+    let result = if observed || contract == conduit_std_offers::AUDIO_PLAY_PCM_REPLY_OPERATION {
         match session {
             crate::hosted_audio::PlaybackSession::Alsa(session) if input == DRAIN_MARKER => {
-                session.finish_reply_playback()
+                session.finish_reply_playback().map(|()| None)
             }
-            crate::hosted_audio::PlaybackSession::Alsa(session) => {
-                session.play_reply_event(input).map(|_| ())
-            }
+            crate::hosted_audio::PlaybackSession::Alsa(session) => session.play_reply_event(input),
             #[cfg(any(test, feature = "playback-fixture"))]
             crate::hosted_audio::PlaybackSession::Fake(session) if input == DRAIN_MARKER => {
-                session.finish_reply_playback()
+                session.finish_reply_playback().map(|()| None)
             }
             #[cfg(any(test, feature = "playback-fixture"))]
-            crate::hosted_audio::PlaybackSession::Fake(session) => {
-                session.play_reply_event(input).map(|_| ())
-            }
+            crate::hosted_audio::PlaybackSession::Fake(session) => session.play_reply_event(input),
             _ => Err(crate::hosted_audio::PlaybackFailure::InvalidLifecycle),
         }
     } else if input == DRAIN_MARKER {
-        session.drain()
+        session.drain().map(|()| None)
     } else {
-        session.write_frame(input)
+        session.write_frame(input).map(|()| None)
     };
     match result {
-        Ok(()) => conduit_kernel::HostCallOutcome {
-            disposition: HostCallDisposition::Completed,
-            output: None,
-            failure: None,
-        },
-        Err(error) => failure_outcome(error),
+        Ok(completion) => (
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: None,
+                failure: None,
+            },
+            completion
+                .filter(|_| observed)
+                .map(|completion| completion.encode()),
+        ),
+        Err(error) => (failure_outcome(error), None),
     }
 }
 
@@ -433,3 +478,7 @@ fn failure_outcome(error: crate::hosted_audio::PlaybackFailure) -> conduit_kerne
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "audio_play_back_observation_tests.rs"]
+mod observation_tests;
