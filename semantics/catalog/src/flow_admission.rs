@@ -66,14 +66,6 @@ pub fn flow_admission_contract(item: &CheckedValueContract) -> Result<Kind, &'st
                 location: FrontValueLocation::Output(port_id("admitted")),
                 contract: item.clone(),
             },
-            FrontValueContract {
-                location: FrontValueLocation::Output(port_id("refused")),
-                contract: empty.clone(),
-            },
-            FrontValueContract {
-                location: FrontValueLocation::Output(port_id("exhausted")),
-                contract: empty,
-            },
         ])],
         limits: CapabilityLimits {
             max_active_instances: 8,

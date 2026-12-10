@@ -100,9 +100,13 @@ fn portable_value_bounds(owner: &str, kind: &str) -> Option<(u64, u64)> {
         return Some((bytes, bytes));
     }
     match kind {
+        conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+            if owner == crate::AUDIO_OBSERVED_REPLY_PLAY_KIND =>
+        {
+            Some((0, u64::from(crate::AUDIO_PLAY_REPLY_ALSA_BLOCK_BYTES)))
+        }
         conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND => {
-            let bytes = conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u64;
-            Some((bytes, bytes))
+            Some((0, conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u64))
         }
         conduit_face::FACE_COMPOSITION_KIND => {
             Some((0, conduit_face::MAX_FACE_COMPOSITION_BYTES as u64))

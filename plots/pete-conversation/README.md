@@ -296,3 +296,12 @@ disposition. The refusal pulse carries no transcript. A full observation
 Cord must keep completion pending until that exact value is delivered.
 This follows the existing Fore and Cord ownership rules and leaves the
 ordinary Drive progress flags unchanged.
+
+An offline Victus Plan check with the hosted Back definitions and fixture
+resources reached the startup graph. The exact `turns.exhausted` to
+`capture.stop` Cord closes a runtime feedback loop, and the planner
+currently refuses it as `CyclicStartupDependencies`. Capture starts
+from `request`. Its `stop` input can arrive only after capture has
+produced data. The Plan needs to express that distinction using an
+exact checked contract before this Source can run. The authored stop
+Cord remains part of the candidate.
