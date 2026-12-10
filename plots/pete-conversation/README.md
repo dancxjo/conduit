@@ -598,6 +598,11 @@ drained 66,874 playback frames. It processed 4,500 quiet blocks at the
 observable Sign retention gap. The third utterance added 8,359 playback
 frames on the same Plays, with the exact third reply drain receipt.
 These results cover the fixture's loopback Lines and deterministic sink.
+An instrumented rerun timed all 39 transfers from the offer through the
+consumption acknowledgment. It averaged 816 microseconds and reached
+1,894 microseconds at maximum. The full rerun finished in 249.01 seconds
+against its 250-second bound. The transfer timings exclude synthesis and
+use loopback TCP, so they provide a local baseline for the Wi-Fi trial.
 
 Provider recovery has a separate boundary. The ordered whole-result
 generation kind can opt into a typed provider-loss result. The staged

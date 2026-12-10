@@ -1,5 +1,6 @@
 //! Framed test transport on the local loopback interface.
-use conduit_kernel::RemoteEndpointId;
+use conduit_kernel::{scheduler::RemoteIngressOutcome, RemoteEndpointId};
+use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_std_host::AdmittedRemoteFragment;
 use conduit_wire::{decode_session_frame, SessionMessage};
 use std::{
@@ -108,5 +109,123 @@ impl FixtureLink {
         let message = decoded.message;
         receiver.machine_mut().admit_inbound(decoded).unwrap();
         message
+    }
+}
+
+pub(super) fn endpoint(
+    play: &AdmittedRemoteFragment,
+    direction: RemoteCordDirection,
+) -> RemoteEndpointId {
+    play.sessions()
+        .iter()
+        .find(|session| session.direction == direction)
+        .unwrap()
+        .endpoint
+}
+
+pub(super) fn connect(
+    sender: &mut AdmittedRemoteFragment,
+    egress: RemoteEndpointId,
+    receiver: &mut AdmittedRemoteFragment,
+    ingress: RemoteEndpointId,
+) -> FixtureLink {
+    let frame_bytes = sender
+        .sessions()
+        .get(egress)
+        .unwrap()
+        .binding()
+        .attachment
+        .limits
+        .maximum_frame_bytes as usize;
+    let mut wire = FixtureLink::connect_loopback(frame_bytes);
+    wire.forward(sender, egress, receiver, ingress, None);
+    wire.reverse(receiver, ingress, sender, egress, None);
+    wire.forward(
+        sender,
+        egress,
+        receiver,
+        ingress,
+        Some(SessionMessage::Ready),
+    );
+    wire.reverse(
+        receiver,
+        ingress,
+        sender,
+        egress,
+        Some(SessionMessage::Ready),
+    );
+    wire
+}
+
+pub(super) fn close_cord(
+    wire: &mut FixtureLink,
+    sender: &mut AdmittedRemoteFragment,
+    egress: RemoteEndpointId,
+    receiver: &mut AdmittedRemoteFragment,
+    ingress: RemoteEndpointId,
+    final_sequence: u64,
+) {
+    let terminal = SessionMessage::InputClosed { final_sequence };
+    assert_eq!(
+        wire.forward(sender, egress, receiver, ingress, Some(terminal)),
+        terminal
+    );
+    receiver.close_ingress(ingress).unwrap();
+}
+
+pub(super) fn transfer_pcm(
+    wire: &mut FixtureLink,
+    source: &mut AdmittedRemoteFragment,
+    sink: &mut AdmittedRemoteFragment,
+    egress: RemoteEndpointId,
+    ingress: RemoteEndpointId,
+    expected_sequence: u64,
+    bound: u32,
+    advance: impl FnMut(&mut AdmittedRemoteFragment) -> bool,
+) -> bool {
+    let Some(value) = source.next_egress(egress).unwrap() else {
+        return false;
+    };
+    assert_eq!(value.sequence, expected_sequence);
+    assert!(value.bytes.len() <= bound as usize);
+    let offered = SessionMessage::Offered {
+        sequence: value.sequence,
+        payload: &value.bytes,
+    };
+    let SessionMessage::Offered { sequence, payload } =
+        wire.forward(source, egress, sink, ingress, Some(offered))
+    else {
+        panic!("expected encoded PCM offer");
+    };
+    match sink.admit_ingress(ingress, sequence, payload).unwrap() {
+        RemoteIngressOutcome::Accepted { sequence } if sequence == value.sequence => {
+            let accepted = SessionMessage::Accepted { sequence };
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(accepted)),
+                accepted
+            );
+            source.accept_egress(&value).unwrap();
+            assert!(
+                sink.drive_fixture_ingress_delivery(ingress, sequence, advance)
+                    .unwrap(),
+                "receiver must consume this PCM block before delivery acknowledgement"
+            );
+            let delivered = SessionMessage::Delivered { sequence };
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(delivered)),
+                delivered
+            );
+            source.deliver_egress(&value).unwrap();
+            true
+        }
+        RemoteIngressOutcome::Full { sequence } if sequence == value.sequence => {
+            let pressure = SessionMessage::Pressure { sequence };
+            assert_eq!(
+                wire.reverse(sink, ingress, source, egress, Some(pressure)),
+                pressure
+            );
+            false
+        }
+        other => panic!("unexpected PCM admission {other:?}"),
     }
 }
