@@ -535,6 +535,14 @@ one-renewal trial, the rehearsed archive gives both cohort Plays room.
 The development branch now checks the remaining cohort sequence at each
 admission as well. This guard is newer than the staged release pair.
 
+Renewal preserves the Body and uses the newly committed Plan and Play to
+publish a fresh conversation context snapshot. The renewable Source
+wires no response feedback into its prompt and no checkpoint between
+Plays. The prompt can carry admitted human messages within one Play.
+The renewal trial proves continued service on the same Body.
+[Autobiographical recall across longer histories](https://github.com/dancxjo/conduit/issues/6876)
+requires its own retained, selected history evidence.
+
 An offline check matched all 14 renewable gear placements to the
 explicit Back pins in the sealed Host IMAGEs. The only cross-Host
 Cords in that placement carry admitted text from Motherbrain to
