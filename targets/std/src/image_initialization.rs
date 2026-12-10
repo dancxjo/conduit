@@ -114,6 +114,7 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                    | conduit_std_offers::FLOW_ADMISSION_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
@@ -122,7 +123,7 @@ impl StdHost {
                     | conduit_std_offers::ADDRESSED_TURN_TO_TEXT_IMPLEMENTATION
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
-            ) || (id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+            ) || (conduit_std_offers::is_body_conversation_context_implementation(id)
                 && initial.conversation_context.is_some())
                 || projection_face.as_ref().is_some_and(|base| {
                     base.capabilities
@@ -383,12 +384,12 @@ impl StdHost {
             candidate_capabilities
                 .push(conduit_std_offers::audio_convert_pcm_reply_offer_ref().clone());
         }
-        candidate_capabilities.extend(
-            initial
-                .conversation_context
-                .as_ref()
-                .map(|_| conduit_std_offers::body_conversation_context_std_offer()),
-        );
+        if initial.conversation_context.is_some() {
+            candidate_capabilities.extend([
+                conduit_std_offers::body_conversation_context_std_offer(),
+                conduit_std_offers::body_conversation_context_snapshot_offer(),
+            ]);
+        }
         initial.project_native(
             &config,
             &mut registry,

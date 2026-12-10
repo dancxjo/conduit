@@ -21,6 +21,7 @@ use crate::{
 
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
+pub const BODY_CONVERSATION_CONTEXT_SNAPSHOT_KIND: &str = "body/conversation-context-snapshot";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
 pub const BODY_CHAT_PROMPT_REVISION: &str = "conduit.body/chat-prompt@3";
 pub const BODY_CHAT_PLOT_KIND: &str = "body-chat";
@@ -423,6 +424,14 @@ pub fn install_body_chat_catalog(
     profile
         .insert_kind(body_conversation_context_semantic_contract())
         .map_err(|error| error.to_string())?;
+    let snapshot = body_conversation_context_snapshot_semantic_contract();
+    startup.insert(KindSignature {
+        kind: snapshot.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(snapshot)
+        .map_err(|error| error.to_string())?;
     startup.insert(KindSignature {
         kind: BODY_CHAT_PLOT_KIND.into(),
         startup_parameters: vec![],
@@ -461,6 +470,14 @@ pub fn body_conversation_context_semantic_contract() -> Kind {
             max_queue_bytes: MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
         },
     )
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn body_conversation_context_snapshot_semantic_contract() -> Kind {
+    let mut contract = body_conversation_context_semantic_contract();
+    contract.kind_id = kind_id(BODY_CONVERSATION_CONTEXT_SNAPSHOT_KIND);
+    contract.kind_contract_revision = "conduit.body/conversation-context-snapshot@1".into();
+    contract
 }
 
 #[cfg(feature = "plot-catalog")]

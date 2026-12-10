@@ -10,6 +10,8 @@ pub const BODY_CHAT_MESSAGE_OPERATION: &str = "conduit.host/body-chat-message@1"
 pub const BODY_CHAT_RESPONSE_OPERATION: &str = "conduit.host/body-chat-response@1";
 pub const BODY_CHAT_CONTEXT_OPERATION: &str = "conduit.host/body-chat-context@1";
 pub const BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION: &str = "std/body-conversation-context@2";
+pub const BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION: &str =
+    "std/body-conversation-context-snapshot@1";
 pub const BODY_CONVERSATION_CONTEXT_STD_PROFILE: &str = "std/body-conversation-context-kernel@1";
 pub const BODY_CONVERSATION_CONTEXT_STD_ARTIFACT: &str =
     "conduit-std-host/body-conversation-context@2";
@@ -57,14 +59,41 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
 }
 
 pub fn body_conversation_context_std_offer() -> CapabilityOffer {
-    let contract = conduit_chat::body_conversation_context_semantic_contract();
+    body_context_offer(
+        conduit_chat::body_conversation_context_semantic_contract(),
+        "body-conversation-context",
+        BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION,
+    )
+}
+
+pub fn body_conversation_context_snapshot_offer() -> CapabilityOffer {
+    body_context_offer(
+        conduit_chat::body_conversation_context_snapshot_semantic_contract(),
+        "body-conversation-context-snapshot",
+        BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION,
+    )
+}
+
+pub fn is_body_conversation_context_implementation(id: &str) -> bool {
+    matches!(
+        id,
+        BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+            | BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION
+    )
+}
+
+fn body_context_offer(
+    contract: conduit_core::Kind,
+    capability: &str,
+    implementation: &str,
+) -> CapabilityOffer {
     let target_kind = contract.kind_id.clone();
     BackOfferBuilder::new(
         contract,
         Back {
-            capability_id: CapabilityId::from("body-conversation-context"),
+            capability_id: CapabilityId::from(capability),
             execution_profile_id: ExecutionProfileId::from(BODY_CONVERSATION_CONTEXT_STD_PROFILE),
-            implementation_id: ImplementationId::from(BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION),
+            implementation_id: ImplementationId::from(implementation),
             artifact_id: ArtifactId::from(BODY_CONVERSATION_CONTEXT_STD_ARTIFACT),
             host_calls: vec![HostCallRequirement {
                 contract_id: HostCallContractId::from(BODY_CONVERSATION_CONTEXT_OPERATION),

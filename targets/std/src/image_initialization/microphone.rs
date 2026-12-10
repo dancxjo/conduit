@@ -85,7 +85,7 @@ impl InitialBases<'_> {
             .manifest
             .implementations
             .iter()
-            .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+            .any(|id| conduit_std_offers::is_body_conversation_context_implementation(id))
         {
             let body =
                 body.ok_or("selected conversation context requires a retained Body owner")?;

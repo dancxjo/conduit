@@ -12,10 +12,17 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static SNAPSHOT_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) struct BodyConversationContextBack {
     token: Option<ValueRef>,
     pending: bool,
     next_request: u32,
+    snapshot: bool,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for BodyConversationContextBack {
@@ -35,8 +42,17 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyConversationContextBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
+                    }
+                    if self.snapshot {
+                        io.consume_host_completion()
+                            .expect("observed Body context snapshot");
+                        io.send(PortId(0), output.value)
+                            .expect("ready Body context snapshot");
+                        self.token = None;
+                        self.pending = false;
+                        return StepOutcome::Complete;
                     }
                     let request = RequestId(self.next_request);
                     let Some(next) = self.next_request.checked_add(1) else {
@@ -179,8 +195,17 @@ impl<'a> BodyConversationContextHost<'a> {
     }
 }
 
+fn is_snapshot(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::BODY_CONVERSATION_CONTEXT_SNAPSHOT_IMPLEMENTATION
+}
+
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_conversation_context_std_offer();
+    let offer = if is_snapshot(placement) {
+        conduit_std_offers::body_conversation_context_snapshot_offer()
+    } else {
+        conduit_std_offers::body_conversation_context_std_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id.as_str()
@@ -220,6 +245,7 @@ fn prepare(
             token: Some(token),
             pending: false,
             next_request: 0,
+            snapshot: is_snapshot(placement),
         },
     ))
 }
@@ -242,6 +268,7 @@ mod tests {
             token: Some(value(0)),
             pending: false,
             next_request: 0,
+            snapshot: false,
         };
         let mut io = StepIo::test_frame([None], [false], [Some(12)], None, 8);
         assert_eq!(
@@ -277,5 +304,39 @@ mod tests {
             io.test_host_request().map(|request| request.0),
             Some(RequestId(1))
         );
+    }
+
+    #[test]
+    fn snapshot_waits_for_output_space_and_completes_without_rearming() {
+        let mut operation = BodyConversationContextBack {
+            token: Some(value(0)),
+            pending: true,
+            next_request: 1,
+            snapshot: true,
+        };
+        let outcome = HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: Some(BoundedValueRef::new(value(12), 12).unwrap()),
+            failure: None,
+        };
+        let frame = |capacity| {
+            StepIo::test_frame(
+                [None],
+                [false],
+                [capacity],
+                Some((RequestId(0), outcome)),
+                8,
+            )
+        };
+        let input = StepInputBytes::test_frame([None], None);
+        let mut blocked = frame(None);
+        assert_eq!(operation.step(&mut blocked, &input), StepOutcome::Await);
+        assert!(!blocked.test_host_completion_consumed());
+
+        let mut ready = frame(Some(12));
+        assert_eq!(operation.step(&mut ready, &input), StepOutcome::Complete);
+        assert_eq!(ready.test_output(PortId(0)), Some(value(12)));
+        assert!(ready.test_host_completion_consumed());
+        assert!(ready.test_host_request().is_none());
     }
 }

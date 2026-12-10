@@ -286,7 +286,7 @@ impl Selection {
             .manifest
             .implementations
             .iter()
-            .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+            .any(|id| conduit_std_offers::is_body_conversation_context_implementation(id))
         {
             let binding = _installed
                 .and_then(|(_, installation)| installation.body_state.as_ref())

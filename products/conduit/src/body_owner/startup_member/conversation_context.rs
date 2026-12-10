@@ -10,9 +10,12 @@ impl Owner {
         let retained = super::super::super::retained_source::workset(root)?;
         let needs_context = retained.as_ref().is_some_and(|sources| {
             sources.iter().any(|source| {
-                source.plot.expanded.gears.iter().any(|gear| {
-                    gear.kind_id.as_str() == conduit_chat::BODY_CONVERSATION_CONTEXT_KIND
-                })
+                source
+                    .plot
+                    .expanded
+                    .gears
+                    .iter()
+                    .any(|gear| is_context_kind(gear.kind_id.as_str()))
             })
         });
         if needs_context {
@@ -31,9 +34,10 @@ impl Owner {
         let selected = realization.plan.plots.iter().any(|partition| {
             partition.plan.fragments.iter().any(|fragment| {
                 &fragment.host_id == owner
-                    && fragment.placements.iter().any(|gear| {
-                        gear.kind_id.as_str() == conduit_chat::BODY_CONVERSATION_CONTEXT_KIND
-                    })
+                    && fragment
+                        .placements
+                        .iter()
+                        .any(|gear| is_context_kind(gear.kind_id.as_str()))
             })
         });
         if !selected {
@@ -63,4 +67,12 @@ impl Owner {
             .map_err(|error| format!("publish committed Body context: {error:?}"))?;
         Ok(())
     }
+}
+
+fn is_context_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        conduit_chat::BODY_CONVERSATION_CONTEXT_KIND
+            | conduit_chat::BODY_CONVERSATION_CONTEXT_SNAPSHOT_KIND
+    )
 }

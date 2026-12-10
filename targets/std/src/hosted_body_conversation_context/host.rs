@@ -36,15 +36,24 @@ impl crate::StdHost {
         &mut self,
         source: BodyConversationContextSource,
     ) -> Result<(), String> {
-        let offer = conduit_std_offers::body_conversation_context_std_offer();
-        let newly_offered = !self
-            .advertisement
-            .capabilities
-            .iter()
-            .any(|installed| installed.capability_id == offer.capability_id);
-        let refresh = if newly_offered {
+        let missing: Vec<_> = [
+            conduit_std_offers::body_conversation_context_std_offer(),
+            conduit_std_offers::body_conversation_context_snapshot_offer(),
+        ]
+        .into_iter()
+        .filter(|offer| {
+            !self
+                .advertisement
+                .capabilities
+                .iter()
+                .any(|installed| installed.capability_id == offer.capability_id)
+        })
+        .collect();
+        let refresh = if missing.is_empty() {
+            None
+        } else {
             let mut next = self.advertisement.clone();
-            next.capabilities.push(offer);
+            next.capabilities.extend(missing);
             next.capabilities
                 .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
             next.offer_generation = conduit_core::OfferGeneration(
@@ -63,8 +72,6 @@ impl crate::StdHost {
                 backing,
             )?;
             Some((next, ledger))
-        } else {
-            None
         };
         if let Some((advertisement, ledger)) = refresh {
             self.advance_retained_spoken_offer_generation(advertisement.offer_generation)?;
