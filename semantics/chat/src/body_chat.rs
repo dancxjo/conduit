@@ -333,7 +333,7 @@ impl BodyChatPromptState {
             let prompt = Prompt {
                 schema: "conduit.body/chat-prompt-value@2",
                 request_identity: &request_identity,
-                instruction: "Answer briefly as this Body using supplied facts. Execution describes Conduit lifecycle state. An active Play does not identify an activity. When asked what you are doing, you can say you are answering the current question. Report another current activity only if a current fact explicitly identifies it. History is past conversation. If a fact is missing, say so. Never claim an action occurred merely because it was requested.",
+                instruction: "Answer briefly as this Body using supplied facts. The execution field describes Conduit lifecycle only: playing means a Play is active; planned or idle means no Play is active. An active Play does not identify an activity. When asked what you are doing, you can say you are answering the current question. Report another current activity only if a current fact explicitly identifies it. History is past conversation. If a fact is missing, say so. Never claim an action occurred merely because it was requested.",
                 current_message: message.get(),
                 history: &recent_history,
                 body: &self.model_context,
