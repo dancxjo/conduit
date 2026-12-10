@@ -170,8 +170,8 @@ drain. Ollama's terminal record, Ryan's last frame, and the speaker's drain
 are different observations. The owner can then use the existing renewal
 lifecycle with an explicit completion reason and a fresh authorized
 rendezvous. The proof must distinguish this boundary from a service deadline,
-an operator Lull, and a failure with uncertain releases. The current
-cohort path renews only after a confirmed deadline cancellation.
+an operator Lull, and a failure with uncertain releases. Deadline renewal remains a separate path based on the retained deadline
+cancellation.
 
 A first acceptance case sends three separated addressed cues with two
 reply reservations per Play. It checks that the first two finish in order,
@@ -196,7 +196,7 @@ enact those cases through the kernel.
 
 The existing reply playback Back already waits for a successful ALSA drain
 before advancing its reply sequence when a playback process exists. An
-empty reply advances the sequence without opening a process. The current
+empty reply advances the sequence without opening a process. The deployed
 kind is a sink and its Host Call success carries no result value. A Plot
 therefore cannot distinguish drained audio from an empty completed reply
 through this Fore. To use this boundary for renewal, the checked
@@ -208,8 +208,9 @@ release. Its renewal policy still requires an admitted reason for a new
 Play after semantic completion.
 
 The portable audio completion value has a fixed nine-byte encoding for the
-reply sequence and the drained or empty disposition. A checked playback
-output would emit it only after successful reply completion. If the output
+reply sequence and the drained or empty disposition. The opt-in
+`audio/play-observed-pcm-replies` Kind exposes it on `completion` after
+successful reply completion. If the output
 Cord is full, the Back must hold the original Host Call completion and
 wait. It must not consume another PCM input or issue another drain. Closing
 the PCM Flow closes the observation Flow after any pending completion is
@@ -230,3 +231,38 @@ closing brace. The owner now refuses completion-triggered renewal for a
 workset with no checked semantic completion Plot, before proposing a
 Wake. A qualifying Plot still does not make the whole cohort terminal
 until its original participants have drained their kernels and Cords.
+
+### Closing capture at the turn limit
+
+The current streaming Source uses `media/listen-microphone-pcm`. Its
+only input opens capture, and the installed Back rejects a Plan fragment
+with semantic completion. Changing the closing brace to `}.` alone
+therefore cannot make the streaming Plot renew. Closing a downstream
+Cord alone also cannot establish that the selected capture has stopped.
+
+The required capture contract is a bounded PCM Flow whose producer can
+close normally on an authored stop or demand boundary. The closing
+authority belongs to the Plot that opened that capture. The selected
+Back must finish the exact capture through Host Calls before it closes
+its output. Today's capture cancellation requires a matching dispatched
+request and reports `Cancelled`. A capture may still own the device
+while a PCM result is waiting on its output Cord. A normal close needs
+a way to release that capture in either state, using the same resource
+selection, while preserving the disposition of the pending PCM result.
+
+For Pete, the second admitted addressed turn closes further reply
+admission and requests capture closure. Model generation, synthesis
+and playback for the two admitted turns continue through their existing
+Cords. The final exact `Drained` or `Empty` completion accounts for the
+last reservation. A pending capture close, output blocked by pressure,
+a terminal failure and operator Lull each keep their existing semantics.
+The Plot is eligible for normal completion only once its Cords close and
+drain. The owner must still confirm the entire cohort and its releases
+before it can renew.
+
+Before an audible trial, exercise both capture stop states with a fenced
+provider. Close once with a dispatched capture request and once with
+PCM blocked on the output. Verify one resource release, the declared
+PCM disposition, no new capture request after close, and continued
+drain of already admitted reply work. A paired Lull case must stay
+stopped even if the last reply drains concurrently.
