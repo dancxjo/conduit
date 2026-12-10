@@ -551,8 +551,11 @@ The selected Ryan Back synthesizes one committed segment into a bounded
 waveform and emits ordered PCM blocks from it as output capacity becomes
 available. The next committed segment can arrive while Ollama is still
 generating the reply. For the installed trial, distinguish the first
-committed segment, the first Ryan PCM block and Motherbrain's playback
-observation. Only the last measurement includes the return Cord and sink.
+committed segment, the first Ryan PCM block, and the first frame accepted
+by Motherbrain's playback Back. The reply completion port reports
+`Drained` after the selected ALSA player drains, or `Empty` for a reply
+with no playback. A drain observation measures completion. Audible onset
+requires a separate physical observation.
 
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
