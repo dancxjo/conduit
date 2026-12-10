@@ -89,6 +89,12 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     self.pending = Some(next);
                     StepOutcome::Progress
                 }
+                (HostCallDisposition::Completed, None, None) => {
+                    io.consume_host_completion().expect("observed capture end");
+                    self.pending = None;
+                    self.complete = true;
+                    StepOutcome::Complete
+                }
                 (_, _, Some(failure)) => StepOutcome::Fail(failure),
                 (HostCallDisposition::Denied, _, _) => fail(FailureCode::HostCallDenied),
                 (HostCallDisposition::Cancelled, _, _) => fail(FailureCode::Cancelled),
@@ -177,4 +183,47 @@ fn prepare(
         pending: None,
         complete: false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::HostCallOutcome;
+
+    #[test]
+    fn provider_end_completes_capture_without_another_call() {
+        let request = RequestId(3);
+        let mut back = MicrophonePcmBack {
+            continuation: ValueRef {
+                slot: 1,
+                generation: 1,
+                byte_len: 1,
+            },
+            pending: Some(request),
+            complete: false,
+        };
+        let mut io = StepIo::test_frame(
+            [None],
+            [false],
+            [None],
+            Some((
+                request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: None,
+                    failure: None,
+                },
+            )),
+            1,
+        );
+
+        assert_eq!(
+            back.step(&mut io, &StepInputBytes::test_frame([None], None)),
+            StepOutcome::Complete
+        );
+        assert!(io.test_host_completion_consumed());
+        assert!(io.test_host_request().is_none());
+        assert_eq!(back.pending, None);
+        assert!(back.complete);
+    }
 }
