@@ -156,3 +156,30 @@ with 7,680 frames accepted and the hardware pointer still at zero. Another
 104 ms elapsed before the first advancing sample, which showed the configured
 24,000-frame start threshold had been reached. These are sample intervals.
 They leave synthesis and transport combined before the first queued observation.
+
+## Reply-aware renewal design
+
+The checked Plot should bound admission of addressed turns by the reply work
+the Plan can fund. A turn reserves a reply before model generation starts.
+Backpressure keeps a later turn bounded at its declared input. The Plot
+also needs an explicit disposition for an offered turn it cannot retain
+before the handoff.
+
+After the last admitted reply, completion must include downstream playback
+drain. Ollama's terminal record, Ryan's last frame, and the speaker's drain
+are different observations. The owner can then use the existing renewal
+lifecycle with an explicit completion reason and a fresh authorized
+rendezvous. The proof must distinguish this boundary from a service deadline,
+an operator Lull, and a failure with uncertain releases. The current
+cohort path renews only after a confirmed deadline cancellation.
+
+A first acceptance case sends three separated addressed cues with two
+reply reservations per Play. It checks that the first two finish in order,
+the third receives an explicit bounded disposition or runs in the fresh
+Play, and neither Ollama nor Ryan starts unreserved work. A saturated
+Cord and a Lull during the final drain exercise the same boundaries.
+Retain the related Play, Plan, reply, and release facts for the
+[long-running cadence proof](https://github.com/dancxjo/conduit/issues/6878)
+and the [durable Patchbay proof](https://github.com/dancxjo/conduit/issues/6875).
+The [installed renewal precedent](https://github.com/dancxjo/conduit/issues/7095)
+covers the separate deadline continuation.
