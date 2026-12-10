@@ -557,6 +557,11 @@ by Motherbrain's playback Back. The reply completion port reports
 with no playback. A drain observation measures completion. Audible onset
 requires a separate physical observation.
 
+The staged reply player requests a 24,000-frame ALSA buffer and a
+256-frame period at 48 kHz. Those are 500 ms and about 5.3 ms of audio
+respectively. They describe configured capacity and period. Measure
+audible onset and XRUNs in the same run before changing the buffer.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
