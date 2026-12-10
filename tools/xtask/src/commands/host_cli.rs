@@ -162,6 +162,9 @@ pub(super) enum HostCommand {
         /// Prove one bounded incremental generation Flow without structured presenters.
         #[arg(long, conflicts_with_all = ["orifina_presenter", "journey_documentary"])]
         stream: bool,
+        /// Prove ordered sentence commits and completion markers on one continuing Play.
+        #[arg(long, requires = "stream")]
+        reply_events: bool,
         /// Run the fixed-policy Orifina comparison over one exact Workspace tutorial state.
         #[arg(long)]
         orifina_presenter: bool,

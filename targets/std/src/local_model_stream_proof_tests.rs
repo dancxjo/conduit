@@ -196,7 +196,7 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
                 placement.kind_id.as_str(),
                 conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
             );
-            assert_eq!(input, PROMPT.as_bytes());
+            assert_eq!(input, REPLY_PROMPT.as_bytes());
             assert!(self.reply < 2);
             let parts = ["The creek is quiet. ", "The", " trail", " is"];
             let Some(text) = parts.get(self.chunk as usize) else {
@@ -234,6 +234,9 @@ fn ordered_sentence_flow_completes_two_provider_replies_in_one_play() {
         run_with_selected_output(Box::new(fake), count, "fenced-reply-flow", Output::Replies)
             .unwrap();
     assert_eq!(receipt.chunk_count, 6);
+    let completion = receipt.first_reply_completion_us.unwrap();
+    assert!(receipt.first_delivery_us <= completion);
+    assert!(completion <= receipt.last_delivery_us);
     assert_eq!(
         receipt.generated_text,
         "The creek is quiet. The trail is".repeat(2)

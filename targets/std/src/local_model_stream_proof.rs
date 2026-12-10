@@ -21,6 +21,8 @@ use std::{
 
 const MAXIMUM_TEXT_BYTES: usize = 256;
 const PROMPT: &str = "Reply in one short sentence: hello from Conduit.";
+const REPLY_PROMPT: &str =
+    "Explain rain in exactly three short sentences. Begin with the sentence Rain falls.";
 
 #[derive(Debug, Serialize)]
 pub struct StreamProofReceipt {
@@ -37,6 +39,8 @@ pub struct StreamProofReceipt {
     pub text_sha256: String,
     pub first_delivery_us: u64,
     pub last_delivery_us: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_reply_completion_us: Option<u64>,
     pub elapsed_us: u64,
     pub timing_scope: &'static str,
     pub value_capacity_before: (usize, usize),
@@ -60,6 +64,7 @@ struct Receiver {
     mode: Output,
     reply: u64,
     segment: u32,
+    first_reply_completion: Option<u64>,
 }
 impl ExternalForeOutputAdapter for Receiver {
     fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
@@ -80,6 +85,13 @@ impl ExternalForeOutputAdapter for Receiver {
                         segment.text
                     }
                     CommittedReplySpeech::Completed { reply } if reply == self.reply => {
+                        if self.segment == 0 {
+                            return Err(
+                                "stream proof reply completed without a spoken segment".into()
+                            );
+                        }
+                        self.first_reply_completion
+                            .get_or_insert_with(|| self.started.elapsed().as_micros() as u64);
                         self.reply += 1;
                         self.segment = 0;
                         String::new()
@@ -126,6 +138,17 @@ pub fn run(adapter: OllamaLocalModelAdapter) -> Result<StreamProofReceipt, Strin
         Box::new(adapter),
         Arc::new(AtomicU64::new(0)),
         "ollama-stream-kernel-plan-play",
+    )
+}
+
+/// Observe live reply commits through the installed streaming Back and the
+/// ordinary speech committer, without allocating a physical speech provider.
+pub fn run_replies(adapter: OllamaLocalModelAdapter) -> Result<StreamProofReceipt, String> {
+    run_with_selected_output(
+        Box::new(adapter),
+        Arc::new(AtomicU64::new(0)),
+        "ollama-reply-events-kernel-plan-play",
+        Output::Replies,
     )
 }
 
@@ -305,11 +328,17 @@ fn run_with_selected_output(
         mode,
         reply: 0,
         segment: 0,
+        first_reply_completion: None,
     };
     let input = || ExternalForeInput {
         front_port_id: "request".into(),
         track: ConnectionTrack::Payload,
-        bytes: PROMPT.as_bytes().to_vec(),
+        bytes: match mode {
+            Output::Replies => REPLY_PROMPT,
+            _ => PROMPT,
+        }
+        .as_bytes()
+        .to_vec(),
     };
     let report = if mode == Output::Replies {
         let report = host.run_external_plot_sequence_to(
@@ -369,6 +398,7 @@ fn run_with_selected_output(
         generated_text: text,
         first_delivery_us: receiver.first.ok_or("stream proof produced no chunks")?,
         last_delivery_us: receiver.last,
+        first_reply_completion_us: receiver.first_reply_completion,
         elapsed_us,
         timing_scope:
             "Plan/Play including preparation; excludes provider discovery and initialization",

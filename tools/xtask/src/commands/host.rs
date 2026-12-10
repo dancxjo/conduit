@@ -318,12 +318,19 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
             ollama_endpoint,
             admitted_memory_mib,
             stream,
+            reply_events,
             orifina_presenter,
             journey_documentary,
             speech,
         } => {
             if stream {
-                host_local_model::prove_stream(&model, &ollama_endpoint, admitted_memory_mib, opts)
+                host_local_model::prove_stream(
+                    &model,
+                    &ollama_endpoint,
+                    admitted_memory_mib,
+                    reply_events,
+                    opts,
+                )
             } else {
                 host_local_model::prove(
                     &model,

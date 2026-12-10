@@ -373,6 +373,7 @@ pub(super) fn prove_stream(
     model: &str,
     endpoint: &str,
     memory_mib: u32,
+    reply_events: bool,
     opts: &GlobalOpts,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if opts.dry_run {
@@ -390,7 +391,11 @@ pub(super) fn prove_stream(
     let adapter = OllamaDiscovery::discover_at(endpoint, model)?
         .initialize(memory_mib, vec![LocalModelKindProfile::StreamGenerate])?;
     let initialization_us = initialized.elapsed().as_micros() as u64;
-    let receipt = conduit_std_host::local_model_stream_proof::run(adapter)?;
+    let receipt = if reply_events {
+        conduit_std_host::local_model_stream_proof::run_replies(adapter)?
+    } else {
+        conduit_std_host::local_model_stream_proof::run(adapter)?
+    };
     if opts.json {
         println!(
             "{}",
