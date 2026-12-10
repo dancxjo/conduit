@@ -150,3 +150,9 @@ terminal decode. The earlier Victus PCM-file result remains separate.
 The proof-only observer emitted the completion event, process ID, and
 timestamp. It emitted no prompt or generated text. The patch SHA-256 is
 `49e2ad4eb53f2b9300d2887c969582726577b3d3c0bf4b7612049a6f8342c73a`.
+
+The same timing run first sampled queued ALSA audio 215–219 ms after decode,
+with 7,680 frames accepted and the hardware pointer still at zero. Another
+104 ms elapsed before the first advancing sample, which showed the configured
+24,000-frame start threshold had been reached. These are sample intervals.
+They leave synthesis and transport combined before the first queued observation.
