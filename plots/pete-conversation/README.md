@@ -470,6 +470,11 @@ zero diagnostics and accepted its IMAGE in a private installation.
 An upgrade rehearsal using a private copy of Victus's existing
 installation also preserved its Host and owned Body records. The
 live installation file matched its preflight checksum afterward.
+The isolated, unjoined owner could not initialize the Ambient cache
+because it had no retained Body. The actual Victus cache manifest
+matched its retained digest, and its policy was staged privately with
+the candidate release and configuration IDs. The retained-Body Boot
+must select that owner policy as well as Motherbrain's Mask policy.
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
