@@ -200,6 +200,7 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 super::local_model_back::validate(placement)?;
                 0
             }
+            conduit_std_offers::FLOW_ADMISSION_IMPLEMENTATION => 0,
             conduit_std_offers::MODEL_RESULT_TO_TEXT_STD_IMPLEMENTATION
                 if placement.kind_id.as_str() == conduit_ai::MODEL_RESULT_FLOW_TO_TEXT_KIND => 0,
             conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION

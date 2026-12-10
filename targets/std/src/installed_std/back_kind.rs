@@ -173,6 +173,7 @@ pub(super) enum InstalledBack {
     BodyEach(Box<conduit_composite::KernelEachBack>),
     FlowJoinByKey(Box<FlowJoinByKeyBack>),
     FlowGateScalar(FlowGateScalarBack),
+    FlowAdmission(super::flow_admission_back::FlowAdmissionBack),
     FlowFirst(FlowFirstBack),
     KeyEventTee(KeyEventTeeBack),
     InputKeymap(InputSemanticBack),

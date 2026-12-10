@@ -311,6 +311,7 @@ installed_step_dispatch!(
     TodoCheckpointRead,
     FlowZip,
     FlowGateScalar,
+    FlowAdmission,
     FlowFirst,
     KeyEventTee,
     InputKeymap,
