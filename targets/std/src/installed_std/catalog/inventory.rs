@@ -83,6 +83,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &MICROPHONE_CLIP_FACTORY,
     &CONVERTED_MICROPHONE_CLIP_FACTORY,
     &super::super::microphone_pcm_back::FACTORY,
+    &super::super::microphone_pcm_back::STOPPABLE_FACTORY,
     &ADDRESS_DETECT_FACTORY,
     &RECOGNITION_TEXT_FACTORY,
     &super::super::recognition_text_back::ADDRESSED_FACTORY,

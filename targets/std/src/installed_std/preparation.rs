@@ -205,7 +205,8 @@ pub(crate) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
                 if placement.kind_id.as_str() == conduit_tongues::SPEECH_REPLY_COMMIT_KIND => 0,
             // Inline drivers retain their provider backing independently.
-            conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION => {
+            conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION => {
                 super::microphone_pcm_back::validate_output_capacity(fragment, placement)?;
                 0
             }

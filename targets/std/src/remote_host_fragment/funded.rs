@@ -143,8 +143,9 @@ impl StdHost {
         }
         let playback_bytes = self.funded_standing_playback_bytes(fragment)?;
         let mut microphones = fragment.placements.iter().filter(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::MICROPHONE_PCM_IMPLEMENTATION
+            conduit_std_offers::is_microphone_pcm_implementation(
+                placement.implementation_id.as_str(),
+            )
         });
         let microphone = microphones.next();
         if microphones.next().is_some() {

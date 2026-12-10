@@ -56,6 +56,8 @@ pub fn converted_microphone_clip_offer() -> CapabilityOffer {
 }
 
 pub const MICROPHONE_PCM_IMPLEMENTATION: &str = "std/alsa-plug-microphone-pcm@3";
+pub const STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION: &str =
+    "std/alsa-plug-microphone-pcm-until-stop@1";
 pub const MICROPHONE_PCM_OPERATION: &str = "conduit.host/capture-microphone-pcm@3";
 // Forty milliseconds per block at the selected 16 kHz capture format.
 pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 640;
@@ -66,10 +68,26 @@ pub fn standing_microphone_pcm_offer() -> CapabilityOffer {
     pcm_offer(
         conduit_semantic_catalog::microphone_standing_pcm_semantic_contract(),
         "audio-listen-alsa-plug-microphone-pcm",
+        MICROPHONE_PCM_IMPLEMENTATION,
     )
 }
 
-fn pcm_offer(kind: conduit_core::Kind, capability: &str) -> CapabilityOffer {
+pub fn stoppable_microphone_pcm_offer() -> CapabilityOffer {
+    pcm_offer(
+        conduit_semantic_catalog::stoppable_microphone_pcm_semantic_contract(),
+        "audio-capture-alsa-plug-microphone-pcm-until-stop",
+        STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION,
+    )
+}
+
+pub fn is_microphone_pcm_implementation(implementation: &str) -> bool {
+    matches!(
+        implementation,
+        MICROPHONE_PCM_IMPLEMENTATION | STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
+    )
+}
+
+fn pcm_offer(kind: conduit_core::Kind, capability: &str, implementation: &str) -> CapabilityOffer {
     let clip = converted_microphone_clip_offer();
     let operation = HostCallContractId::from(MICROPHONE_PCM_OPERATION);
     let pcm = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
@@ -78,7 +96,7 @@ fn pcm_offer(kind: conduit_core::Kind, capability: &str) -> CapabilityOffer {
         Back {
             capability_id: capability.into(),
             execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono-p640@1".into(),
-            implementation_id: MICROPHONE_PCM_IMPLEMENTATION.into(),
+            implementation_id: implementation.into(),
             artifact_id: "conduit-std-host/alsa-plug-microphone-pcm@3".into(),
             host_calls: vec![HostCallRequirement {
                 contract_id: operation.clone(),

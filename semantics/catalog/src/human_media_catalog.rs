@@ -167,7 +167,7 @@ pub fn stoppable_microphone_pcm_semantic_contract() -> Kind {
     contract.kind_contract_revision = KindIdentity::from("conduit.media/capture-pcm-until-stop@1");
     contract.inputs.push(PortDescriptor {
         port_id: port_id("stop"),
-        value_kind: kind_id(conduit_core::UNIT_INFO_ID),
+        value_kind: kind_id(conduit_core::EMPTY_INFO_ID),
         direction: PortDirection::Input,
         temporal: PortTemporal::Value,
         abnormal_kind: None,
@@ -311,7 +311,7 @@ mod tests {
         crate::install_sound_catalogs(&mut startup, &mut profile).unwrap();
         let document = conduit_plot::parse_syntax_document(
             "plot capture (
-                >> stop: Unit
+                >> stop: Empty
                 pcm: PcmFrames...| >>
             ) {
                 microphone: media/capture-pcm-until-stop
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(microphone.inputs[1].port_id.as_str(), "stop");
         assert_eq!(
             microphone.inputs[1].value_kind.as_str(),
-            conduit_core::UNIT_INFO_ID
+            conduit_core::EMPTY_INFO_ID
         );
         assert_eq!(
             microphone.outputs[0].temporal,

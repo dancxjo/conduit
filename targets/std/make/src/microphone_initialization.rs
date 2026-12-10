@@ -51,12 +51,13 @@ pub(super) fn converted_offer() -> ImplementationOffer {
     offer
 }
 
-pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 3] {
+pub(super) fn operation_metadata() -> [(String, conduit_host_make::ImplementationMetadata); 4] {
     use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
     [
         conduit_std_offers::microphone_clip_offer(),
         conduit_std_offers::converted_microphone_clip_offer(),
         conduit_std_offers::standing_microphone_pcm_offer(),
+        conduit_std_offers::stoppable_microphone_pcm_offer(),
     ]
     .map(|capability| {
         (

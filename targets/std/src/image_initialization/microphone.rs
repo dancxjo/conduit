@@ -253,10 +253,14 @@ impl InitialMicrophone {
         };
         let mut capabilities: Vec<_> = [adapter.offer()].into_iter().filter(selected).collect();
         if format == AlsaMicrophoneFormat::AlsaPlug {
-            let standing = conduit_std_offers::standing_microphone_pcm_offer();
-            if selected(&standing) {
-                capabilities.push(standing);
-            }
+            capabilities.extend(
+                [
+                    conduit_std_offers::standing_microphone_pcm_offer(),
+                    conduit_std_offers::stoppable_microphone_pcm_offer(),
+                ]
+                .into_iter()
+                .filter(selected),
+            );
         }
         Ok(Self {
             entry: BaseProviderEntry {

@@ -4,8 +4,8 @@ use super::*;
 use crate::hosted_microphone::AlsaMicrophoneAdapter;
 use conduit_kernel::scheduler::HostCallCancellation;
 use conduit_std_offers::{
-    CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION, MICROPHONE_PCM_BLOCK_BYTES,
-    MICROPHONE_PCM_IMPLEMENTATION,
+    is_microphone_pcm_implementation, CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION,
+    MICROPHONE_PCM_BLOCK_BYTES, STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION,
 };
 use microphone_host::pcm::{PcmCapture, FINISH, RESUME};
 
@@ -46,8 +46,8 @@ impl InstalledRemoteFragment {
                 return Err("microphone PCM continuation marker is invalid".into());
             };
             let command = *command;
-            let stoppable = placement.kind_id.as_str()
-                == conduit_semantic_catalog::STOPPABLE_MICROPHONE_PCM_SOURCE_KIND;
+            let stoppable =
+                placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
             let capture = self
                 .microphone_pcm_capture
                 .as_mut()
@@ -78,7 +78,7 @@ impl InstalledRemoteFragment {
             return Err("microphone PCM requires one selected resource".into());
         };
         if resource.pool_id != adapter.resource_pool_id()
-            || placement.implementation_id.as_str() != MICROPHONE_PCM_IMPLEMENTATION
+            || !is_microphone_pcm_implementation(placement.implementation_id.as_str())
             || work.maximum_output_bytes != MICROPHONE_PCM_BLOCK_BYTES
         {
             return Err("microphone PCM differs from the exact planned provider".into());
