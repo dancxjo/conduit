@@ -727,6 +727,28 @@ The combined timing and offline comparison archive is
 `pete-pi-recognition-latency.f8gr75zi` on Motherbrain. Its checksum index
 SHA-256 is `050676c7dd96c6c1862e452e57f47d153bea0d45ac58e680c5deb18aab911af4`.
 
+The A76 recognizer was subsequently qualified on Motherbrain for the
+two matched Ryan cues at 75 percent Forebrain gain. Two distinct
+speaker processes reached ALSA DRAINING on one instrumented Play and
+again on one production-source Play. The production run also observed
+stdin EOF for each exact speaker PID. Neither PCM device showed XRUN in
+these two runs. The service deadline released both members and the
+resident participant. Capture and playback closed, and the Body returned
+to Lulled. The checked production A76 configuration remained selected.
+Human audibility and reply wording were unobserved.
+
+An earlier A76 trial reached first speaker progress for the house
+reply before a speaker underrun interrupted the Play. Capture then
+stopped advancing during the name cue, before any new endpoint commit
+or recognition launch. Recovery required restarting the owner and the
+interrupted Play receipt left both member releases unconfirmed. The
+later successful trials establish clean playback in their runs.
+Deterministic release after a speaker fault remains open.
+
+The passing two-cue archive is `pete-a76-two-cue-drain.zShIUqky` on
+Motherbrain. Its checksum index SHA-256 is
+`5b9265f632ef86a1e0133f62250faa109d55fd4dc2341eb1d11957ad43c7d7fe`.
+
 On the production releases, Pete played a Ryan-cued reply before a
 45-second service deadline and again on the automatically admitted
 successor. Both Plays used the same Body and participant Boots. The
