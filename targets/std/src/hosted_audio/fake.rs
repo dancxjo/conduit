@@ -1,6 +1,6 @@
 use super::{
     HostedPlaybackSelection, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
-    PERIOD_FRAMES, SAMPLE_RATE_HZ, SOURCE_CLOCK_ID,
+    ReplyPlaybackCompletion, PERIOD_FRAMES, SAMPLE_RATE_HZ, SOURCE_CLOCK_ID,
 };
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
@@ -26,6 +26,8 @@ pub(crate) struct FakePlaybackSession {
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
     next_reply: u64,
+    retired: bool,
+    last_reply_completion: Option<ReplyPlaybackCompletion>,
 }
 
 impl FakePlaybackSession {
@@ -50,6 +52,8 @@ impl FakePlaybackSession {
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
             next_reply: 0,
+            retired: false,
+            last_reply_completion: None,
         }
     }
 
@@ -111,6 +115,9 @@ impl FakePlaybackSession {
 
     pub(crate) fn play_reply_event(&mut self, input: &[u8]) -> Result<(), PlaybackFailure> {
         use conduit_audio::PcmReplyEvent;
+        if self.retired {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
         match PcmReplyEvent::decode(input).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
                 self.write_frame(encoded)
@@ -119,13 +126,18 @@ impl FakePlaybackSession {
                 let next = reply
                     .checked_add(1)
                     .ok_or(PlaybackFailure::InvalidLifecycle)?;
-                if matches!(
-                    self.lifecycle,
-                    PlaybackLifecycle::FirstFrameCommitted | PlaybackLifecycle::Active
-                ) {
-                    self.drain()?;
-                }
+                let completion = match self.lifecycle {
+                    PlaybackLifecycle::FirstFrameCommitted | PlaybackLifecycle::Active => {
+                        self.drain()?;
+                        ReplyPlaybackCompletion::Drained { reply }
+                    }
+                    PlaybackLifecycle::ResolvedAvailable | PlaybackLifecycle::StoppedClosed => {
+                        ReplyPlaybackCompletion::Empty { reply }
+                    }
+                    _ => return Err(PlaybackFailure::InvalidLifecycle),
+                };
                 self.next_reply = next;
+                self.last_reply_completion = Some(completion);
                 Ok(())
             }
             _ => Err(PlaybackFailure::DiscontinuousInput),
@@ -159,6 +171,7 @@ impl FakePlaybackSession {
     }
 
     pub(crate) fn stop(&mut self) -> Result<(), PlaybackFailure> {
+        self.retired = true;
         if self.behavior == FakePlaybackBehavior::CloseFailure {
             self.lifecycle = PlaybackLifecycle::Failed;
             return Err(PlaybackFailure::CloseFailed);
@@ -178,6 +191,7 @@ impl FakePlaybackSession {
             alsa_target: self.selection.alsa_target(),
             lifecycle: self.lifecycle,
             metrics: self.metrics,
+            last_reply_completion: self.last_reply_completion,
             committed_pcm_sha256: format!("{:x}", self.committed_pcm.clone().finalize()),
             timing_class: "deterministic-fixture-not-live-device",
             clock_correlation: "fixture-exact",
@@ -238,6 +252,34 @@ mod tests {
             PERIOD_FRAMES as usize * channels * bytes_per_sample
         ])
         .unwrap()
+    }
+
+    #[test]
+    fn failed_drain_does_not_publish_reply_completion() {
+        use conduit_audio::{PcmReplyEvent, PCM_REPLY_EVENT_PREFIX_BYTES};
+
+        let mut session = FakePlaybackSession::new(selection(), FakePlaybackBehavior::DrainFailure);
+        session
+            .write_frame(&frame(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                SAMPLE_RATE_HZ,
+                PcmChannelLayout::StereoLeftRight,
+            ))
+            .unwrap();
+        let mut event = [0; PCM_REPLY_EVENT_PREFIX_BYTES];
+        PcmReplyEvent::Completed { reply: 0 }
+            .encode_into(&mut event)
+            .unwrap();
+        assert_eq!(
+            session.play_reply_event(&event),
+            Err(PlaybackFailure::DrainFailed)
+        );
+        assert_eq!(session.report().last_reply_completion, None);
+        assert_eq!(
+            session.play_reply_event(&event),
+            Err(PlaybackFailure::InvalidLifecycle)
+        );
+        assert_eq!(session.report().last_reply_completion, None);
     }
 
     #[test]

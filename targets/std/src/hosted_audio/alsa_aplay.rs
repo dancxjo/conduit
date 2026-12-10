@@ -65,6 +65,13 @@ pub struct PlaybackMetrics {
     pub buffer_frames: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "disposition", rename_all = "kebab-case")]
+pub enum ReplyPlaybackCompletion {
+    Drained { reply: u64 },
+    Empty { reply: u64 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackReport {
     pub backend: &'static str,
@@ -72,6 +79,7 @@ pub struct PlaybackReport {
     pub alsa_target: String,
     pub lifecycle: PlaybackLifecycle,
     pub metrics: PlaybackMetrics,
+    pub last_reply_completion: Option<ReplyPlaybackCompletion>,
     /// Exact PCM bytes accepted by this selected sink's successful writes.
     pub committed_pcm_sha256: String,
     pub timing_class: &'static str,
@@ -105,6 +113,7 @@ pub struct AlsaAplaySession {
     prepared_start: Option<Box<PreparedAplayStart>>,
     retired: bool,
     next_reply: u64,
+    last_reply_completion: Option<ReplyPlaybackCompletion>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
@@ -123,6 +132,7 @@ impl AlsaAplaySession {
             prepared_start: None,
             retired: false,
             next_reply: 0,
+            last_reply_completion: None,
             child: None,
             stdin: None,
             stderr: None,
@@ -163,6 +173,7 @@ impl AlsaAplaySession {
             alsa_target: self.selection.alsa_target(),
             lifecycle: self.lifecycle,
             metrics: self.metrics,
+            last_reply_completion: self.last_reply_completion,
             committed_pcm_sha256: format!("{:x}", self.committed_pcm.clone().finalize()),
             timing_class: "measured-hosted-best-effort",
             clock_correlation: "first-commit-monotonic-observed-no-hardware-timestamp-guarantee",

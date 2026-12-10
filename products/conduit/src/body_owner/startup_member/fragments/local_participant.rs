@@ -193,6 +193,7 @@ impl LocalParticipant {
                                 "lifecycle": format!("{:?}", report.lifecycle),
                                 "blocks_committed": metrics.blocks_committed,
                                 "frames_committed": metrics.frames_committed,
+                                "last_reply_completion": report.last_reply_completion,
                                 "discontinuities": metrics.discontinuities,
                                 "underruns": metrics.underruns,
                                 "first_commit_micros": metrics.first_commit_micros,

@@ -1,6 +1,6 @@
 //! Drain a checked speaker between replies, independently of Flow closure.
 
-use super::{AlsaAplaySession, PlaybackFailure, PlaybackLifecycle};
+use super::{AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, ReplyPlaybackCompletion};
 use conduit_audio::PcmReplyEvent;
 
 impl AlsaAplaySession {
@@ -14,10 +14,14 @@ impl AlsaAplaySession {
                 let next = reply
                     .checked_add(1)
                     .ok_or(PlaybackFailure::InvalidLifecycle)?;
-                if self.child.is_some() {
+                let completion = if self.child.is_some() {
                     self.drain()?;
-                }
+                    ReplyPlaybackCompletion::Drained { reply }
+                } else {
+                    ReplyPlaybackCompletion::Empty { reply }
+                };
                 self.next_reply = next;
+                self.last_reply_completion = Some(completion);
                 Ok(())
             }
             _ => Err(PlaybackFailure::DiscontinuousInput),

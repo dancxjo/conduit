@@ -157,6 +157,22 @@ fn reply_completion_reaps_child_and_flow_close_retires_session() {
     session.play_reply_event(&encoded).unwrap();
     assert!(session.child.is_none());
     assert!(!session.retired);
+    assert_eq!(
+        session.report().last_reply_completion,
+        Some(ReplyPlaybackCompletion::Drained { reply: 0 }),
+    );
+    assert_eq!(
+        session.play_reply_event(&encoded),
+        Err(PlaybackFailure::DiscontinuousInput),
+    );
+    PcmReplyEvent::Completed { reply: 1 }
+        .encode_into(&mut encoded)
+        .unwrap();
+    session.play_reply_event(&encoded).unwrap();
+    assert_eq!(
+        session.report().last_reply_completion,
+        Some(ReplyPlaybackCompletion::Empty { reply: 1 }),
+    );
     session.finish_reply_playback().unwrap();
     assert!(session.retired);
 }
