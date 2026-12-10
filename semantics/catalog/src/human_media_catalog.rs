@@ -157,6 +157,24 @@ pub fn microphone_standing_pcm_semantic_contract() -> Kind {
     contract
 }
 
+pub const STOPPABLE_MICROPHONE_PCM_SOURCE_KIND: &str = "media/capture-pcm-until-stop";
+
+/// A single capture with an explicit normal stop. The PCM Flow closes after
+/// the capture has ended. PCM already admitted to a Cord remains deliverable.
+pub fn stoppable_microphone_pcm_semantic_contract() -> Kind {
+    let mut contract = microphone_standing_pcm_semantic_contract();
+    contract.kind_id = kind_id(STOPPABLE_MICROPHONE_PCM_SOURCE_KIND);
+    contract.kind_contract_revision = KindIdentity::from("conduit.media/capture-pcm-until-stop@1");
+    contract.inputs.push(PortDescriptor {
+        port_id: port_id("stop"),
+        value_kind: kind_id(conduit_core::UNIT_INFO_ID),
+        direction: PortDirection::Input,
+        temporal: PortTemporal::Value,
+        abnormal_kind: None,
+    });
+    contract
+}
+
 #[cfg(feature = "plot-catalog")]
 pub fn install_microphone_clip_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
@@ -167,6 +185,7 @@ pub fn install_microphone_clip_catalogs(
     for contract in [
         microphone_clip_source_semantic_contract(),
         microphone_standing_pcm_semantic_contract(),
+        stoppable_microphone_pcm_semantic_contract(),
     ] {
         startup.insert(KindSignature {
             kind: contract.kind_id.as_str().into(),
@@ -280,6 +299,45 @@ mod tests {
         assert_eq!(
             microphone.outputs[0].value_kind.as_str(),
             conduit_audio::AUDIO_PCM_CLIP_INFO_ID
+        );
+    }
+
+    #[test]
+    fn stoppable_microphone_checks_with_an_authored_stop_and_closing_pcm() {
+        let mut startup = conduit_plot::StartupCatalog::new();
+        let mut profile = conduit_plot::ProfileCatalog::new();
+        conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+        install_microphone_clip_catalogs(&mut startup, &mut profile).unwrap();
+        crate::install_sound_catalogs(&mut startup, &mut profile).unwrap();
+        let document = conduit_plot::parse_syntax_document(
+            "plot capture (
+                >> stop: Unit
+                pcm: PcmFrames...| >>
+            ) {
+                microphone: media/capture-pcm-until-stop
+                \"capture\" >> microphone.request
+                stop >> microphone.stop
+                microphone.pcm >> pcm
+            }.",
+        );
+        let checked = conduit_plot::check_syntax_document(&document, &startup).unwrap();
+        let expanded =
+            conduit_plot::expand_canonical_plot_for_authoring(&checked, "capture", &profile)
+                .unwrap();
+        let microphone = expanded
+            .expanded
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == STOPPABLE_MICROPHONE_PCM_SOURCE_KIND)
+            .unwrap();
+        assert_eq!(microphone.inputs[1].port_id.as_str(), "stop");
+        assert_eq!(
+            microphone.inputs[1].value_kind.as_str(),
+            conduit_core::UNIT_INFO_ID
+        );
+        assert_eq!(
+            microphone.outputs[0].temporal,
+            PortTemporal::Flow { closes: true }
         );
     }
 }
