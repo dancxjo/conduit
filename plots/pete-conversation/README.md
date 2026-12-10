@@ -392,4 +392,11 @@ passed checksum verification. The sealed Victus executable accepted its
 IMAGE and Host declaration in a fresh private `--no-start` installation.
 No Boot was created. The standalone `xtask` build ran out of disk space,
 so IMAGE generation used a focused driver linked to the already-built
-Make libraries. The Pi 5 executable and native startup proof remain open.
+Make libraries.
+
+Victus subsequently sealed the matching Linux AArch64 release for
+Motherbrain's Pi 5. On Motherbrain, the executable, Pi 5 manifest,
+Host declaration, and IMAGE passed checksum verification. The candidate
+accepted the declaration and IMAGE in a private `--no-start`
+installation. Native startup, authenticated Line delivery, and a live
+renewal remain to be verified.
