@@ -280,6 +280,14 @@ impl Owner {
             &sources,
             selection,
         )?;
+        if selection.renew_after_completion
+            && !partitions.iter().any(|plot| {
+                plot.plan.completion_policy
+                    == conduit_core::PlanCompletionPolicy::SemanticCompletion
+            })
+        {
+            return Err("completion renewal requires a checked semantic completion Plot".into());
+        }
         let owner = self.host.advertisement();
         match selection.body_time.clone() {
             Some(requirement) => self.session.propose_with_body_time(

@@ -224,3 +224,9 @@ Cords and confirmed participant releases. An operator stop or interrupted
 execution cannot authorize this path. Pete's live conversation Plot still
 needs to express its reply allowance and final drain as a checked
 completion condition.
+
+The checked Source marks semantic completion with `}.` at the Plot's
+closing brace. The owner now refuses completion-triggered renewal for a
+workset with no checked semantic completion Plot, before proposing a
+Wake. A qualifying Plot still does not make the whole cohort terminal
+until its original participants have drained their kernels and Cords.
