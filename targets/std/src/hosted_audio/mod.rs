@@ -14,6 +14,7 @@ mod executable_identity;
 mod fake;
 mod playback_identity;
 mod proof;
+mod reply_frame_progress;
 mod selected_identity;
 mod selected_speaker;
 mod staged;
@@ -26,6 +27,7 @@ pub use alsa_aplay::{
     AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
 };
 pub use conduit_audio::ReplyPlaybackCompletion;
+pub use reply_frame_progress::ReplyFrameProgress;
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 

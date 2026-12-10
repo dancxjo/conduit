@@ -11,7 +11,14 @@ impl AlsaAplaySession {
         self.check_reply_session()?;
         match PcmReplyEvent::decode(encoded).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                self.write_frame(encoded).map(|()| None)
+                let before = self.metrics.frames_committed;
+                self.write_frame(encoded)?;
+                super::super::reply_frame_progress::record(
+                    &mut self.reply_frame_progress,
+                    reply,
+                    self.metrics.frames_committed - before,
+                );
+                Ok(None)
             }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
@@ -23,6 +30,11 @@ impl AlsaAplaySession {
                 } else {
                     ReplyPlaybackCompletion::Empty { reply }
                 };
+                super::super::reply_frame_progress::record(
+                    &mut self.reply_frame_progress,
+                    reply,
+                    0,
+                );
                 self.next_reply = next;
                 self.last_reply_completion = Some(completion);
                 Ok(Some(completion))

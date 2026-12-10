@@ -28,6 +28,7 @@ pub(crate) struct FakePlaybackSession {
     next_reply: u64,
     retired: bool,
     last_reply_completion: Option<ReplyPlaybackCompletion>,
+    reply_frame_progress: Option<super::ReplyFrameProgress>,
 }
 
 impl FakePlaybackSession {
@@ -54,6 +55,7 @@ impl FakePlaybackSession {
             next_reply: 0,
             retired: false,
             last_reply_completion: None,
+            reply_frame_progress: None,
         }
     }
 
@@ -130,12 +132,19 @@ impl FakePlaybackSession {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
         match PcmReplyEvent::decode(input).map_err(|_| PlaybackFailure::InvalidPcm)? {
-            PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => self
-                .write_frame_with_limit(
+            PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
+                let before = self.metrics.frames_committed;
+                self.write_frame_with_limit(
                     encoded,
                     conduit_semantic_catalog::AUDIO_PLAY_REPLY_ALSA_MAXIMUM_FRAMES,
-                )
-                .map(|()| None),
+                )?;
+                super::reply_frame_progress::record(
+                    &mut self.reply_frame_progress,
+                    reply,
+                    self.metrics.frames_committed - before,
+                );
+                Ok(None)
+            }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
                     .checked_add(1)
@@ -150,6 +159,7 @@ impl FakePlaybackSession {
                     }
                     _ => return Err(PlaybackFailure::InvalidLifecycle),
                 };
+                super::reply_frame_progress::record(&mut self.reply_frame_progress, reply, 0);
                 self.next_reply = next;
                 self.last_reply_completion = Some(completion);
                 Ok(Some(completion))
@@ -206,6 +216,7 @@ impl FakePlaybackSession {
             lifecycle: self.lifecycle,
             metrics: self.metrics,
             last_reply_completion: self.last_reply_completion,
+            reply_frame_progress: self.reply_frame_progress,
             committed_pcm_sha256: format!("{:x}", self.committed_pcm.clone().finalize()),
             timing_class: "deterministic-fixture-not-live-device",
             clock_correlation: "fixture-exact",
@@ -307,6 +318,13 @@ mod tests {
                 u64::from(PERIOD_FRAMES)
             );
             assert_eq!(session.report().last_reply_completion, None);
+            assert_eq!(
+                session.report().reply_frame_progress,
+                Some(super::super::ReplyFrameProgress {
+                    reply: 0,
+                    frames_committed: u64::from(PERIOD_FRAMES),
+                })
+            );
             assert_eq!(
                 session.play_reply_event(&terminal),
                 Err(PlaybackFailure::InvalidLifecycle)

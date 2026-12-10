@@ -194,6 +194,7 @@ impl LocalParticipant {
                                 "blocks_committed": metrics.blocks_committed,
                                 "frames_committed": metrics.frames_committed,
                                 "last_reply_completion": report.last_reply_completion,
+                                "reply_frame_progress": report.reply_frame_progress,
                                 "discontinuities": metrics.discontinuities,
                                 "underruns": metrics.underruns,
                                 "first_commit_micros": metrics.first_commit_micros,
