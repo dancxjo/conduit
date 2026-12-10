@@ -502,6 +502,13 @@ The third utterance produced another 7,245 playback frames on the same
 Plays. The working Source now specifies a longer quiet tail. The result
 applies to the retained executable and its loopback Lines.
 
+For the separate [recorded recall follow-up](https://github.com/dancxjo/conduit/issues/6875),
+the existing 18-output package passed Conduit's evidence verifier as
+`diagnostic-incomplete`. Victus retains a verified copy in
+`~/.local/state/pete-recorded-recall.K7x5e6kl`. Its manifest digest is
+`c0321fad51cb7de7b7505977676ce4bbef2dd6fcd4bd22967b0a0fc2710c978e`.
+The package remains local and the live Patchbay journey is still open.
+
 Motherbrain's private joined-state rehearsal preserved its Host and Body
 record and accepted the rebound Picture Frame cache. Neither installation
 started a Boot. The remaining proof requires the installed pair to
