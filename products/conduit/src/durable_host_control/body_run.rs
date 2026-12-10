@@ -12,6 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) struct BodyRenewal {
+    maximum_millis: u64,
+    remaining: u16,
+    cohort: Option<Box<crate::durable_host::owner::CohortSelection>>,
+}
+
 pub(super) enum OwnedRunWorker {
     Notebook(Box<crate::durable_host::owner::NotebookWaitingWorker>),
     General(crate::durable_host::owner::RunWorker),
@@ -193,20 +199,24 @@ impl DurableHostRuntime {
             return Ok(());
         };
         if worker.progress(owner, root)? {
-            let deadline = matches!(worker, OwnedRunWorker::General(worker)
-                if worker.retained_clean_deadline());
+            let deadline = match worker {
+                OwnedRunWorker::General(worker) => worker.retained_clean_deadline(),
+                OwnedRunWorker::Cohort(worker) => worker.retained_clean_deadline(owner),
+                _ => false,
+            };
             *running = None;
-            if let Some((maximum_millis, remaining)) = self.body_renewal.take() {
-                if deadline {
-                    if let Err(error) = self.start_owned_body_selected(
-                        maximum_millis,
-                        None,
-                        None,
-                        remaining - 1,
-                        false,
-                    ) {
-                        eprintln!("Body Play renewal refused: {error}");
-                    }
+            if let Some(renewal) = self.body_renewal.take().filter(|_| deadline) {
+                let selection = renewal
+                    .cohort
+                    .map(|cohort| crate::durable_host::owner::StartupSelection::Cohort(*cohort));
+                if let Err(error) = self.start_owned_body_selected(
+                    renewal.maximum_millis,
+                    None,
+                    selection,
+                    renewal.remaining - 1,
+                    false,
+                ) {
+                    eprintln!("Body Play renewal refused: {error}");
                 }
             }
         }
@@ -234,11 +244,14 @@ impl DurableHostRuntime {
         {
             return Err("startup chime authorization requires a single local Wake".into());
         }
-        if renewals > 96 || (renewals > 0 && (startup_member.is_some() || todo_new_list.is_some()))
+        if renewals > 96
+            || (renewals > 0
+                && (matches!(
+                    &startup_member,
+                    Some(crate::durable_host::owner::StartupSelection::Single(_))
+                ) || todo_new_list.is_some()))
         {
-            return Err(
-                "renewal requires a local service run and at most 96 additional Plays".into(),
-            );
+            return Err("renewal requires a general local run or a member cohort and at most 96 additional Plays".into());
         }
         if startup_member.is_some() && todo_new_list.is_some() {
             return Err("member startup cannot mutate the retained workset".into());
@@ -288,9 +301,16 @@ impl DurableHostRuntime {
                 StartupSelection::Single(selection) => OwnedRunWorker::General(
                     owner.start_member_service_run(root, maximum_millis, *selection)?,
                 ),
-                StartupSelection::Cohort(selection) => OwnedRunWorker::Cohort(Box::new(
-                    owner.start_cohort_service_run(root, maximum_millis, selection)?,
-                )),
+                StartupSelection::Cohort(selection) => {
+                    let worker =
+                        owner.start_cohort_service_run(root, maximum_millis, &selection)?;
+                    self.body_renewal = (renewals > 0).then(|| BodyRenewal {
+                        maximum_millis,
+                        remaining: renewals,
+                        cohort: Some(Box::new(selection)),
+                    });
+                    OwnedRunWorker::Cohort(Box::new(worker))
+                }
             });
             return Ok(());
         }
@@ -342,7 +362,11 @@ impl DurableHostRuntime {
                 current.offer_generation,
             )?;
         }
-        self.body_renewal = (renewals > 0).then_some((maximum_millis, renewals));
+        self.body_renewal = (renewals > 0).then_some(BodyRenewal {
+            maximum_millis,
+            remaining: renewals,
+            cohort: None,
+        });
         Ok(())
     }
 

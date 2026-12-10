@@ -256,7 +256,7 @@ impl Owner {
         &mut self,
         root: &Path,
         maximum_millis: u64,
-        selection: CohortSelection,
+        selection: &CohortSelection,
     ) -> Result<CohortWorker, String> {
         if !cfg!(unix) {
             return Err("installed member cohort requires a native Unix Host".into());
@@ -273,7 +273,7 @@ impl Owner {
         let partitions = self.prepare_cohort_workset(
             &self.session.evidence().body.workset,
             &sources,
-            &selection,
+            selection,
         )?;
         let owner = self.host.advertisement();
         match selection.body_time.clone() {
@@ -399,6 +399,18 @@ impl Owner {
 }
 
 impl CohortWorker {
+    pub(crate) fn retained_clean_deadline(&self, owner: &Owner) -> bool {
+        !self.stopped
+            && !self.control.stop_requested()
+            && owner.session.realization().is_none()
+            && owner.last_execution.as_ref().is_some_and(|receipt| {
+                receipt["schema"] == "conduit.body/member-cohort-execution@1"
+                    && receipt["disposition"] == "cancelled"
+                    && receipt["stop_reason"] == "service-deadline"
+                    && receipt["global_play"] == serde_json::json!(self.cohort.play())
+            })
+    }
+
     pub(crate) fn request_lull(&self) -> Result<(), String> {
         let request = RunControlRequestId::new("owner/member-cohort-stop")?;
         self.control
