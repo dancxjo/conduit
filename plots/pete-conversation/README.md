@@ -363,3 +363,8 @@ closure. The existing speaker fixture still exercises the exported
 receipt value. The resident drain does not itself publish a durable
 receipt. Retained cohort evidence still needs the existing observation
 or playback-report path to surface those facts.
+
+The exact renewable resident source tree also passed the Conduit Linux
+product type check on Victus with native model backing enabled. That
+check covers the installed capability selection and cohort planner code.
+It does not seal a new Host IMAGE or run the installed Workset.
