@@ -749,6 +749,25 @@ The passing two-cue archive is `pete-a76-two-cue-drain.zShIUqky` on
 Motherbrain. Its checksum index SHA-256 is
 `5b9265f632ef86a1e0133f62250faa109d55fd4dc2341eb1d11957ad43c7d7fe`.
 
+The retained Motherbrain configuration also passed a prompt-free
+operator Wake and Lull. Run `~/.local/state/pete-operator/pete wake`
+on Motherbrain and leave it in the foreground. After it reports
+`Listening`, run `~/.local/state/pete-operator/pete lull` in a second
+terminal. This is the local operator wrapper for Hamm Creek House. It
+uses a fresh pinned rendezvous and a bounded 120-second Play.
+
+Keep the rendezvous alive through release. In an earlier trial the
+wrapper stopped its rendezvous process on returning from Wake. Lull
+then left the Play interrupted with both member releases unconfirmed.
+With the foreground wrapper, the later prompt-free trial confirmed
+both member releases and resident release for the same Play. It closed
+both PCM devices, retired the rendezvous and temporary credentials, and
+left the checked A76 configuration selected.
+
+The control archive is `pete-operator/control-proof.0qgT1cia` on
+Motherbrain. Its checksum index SHA-256 is
+`80ebdc316e180da82fa799bf6f804358894ec3507fe37da2bd8d1c4ebaffe464`.
+
 On the production releases, Pete played a Ryan-cued reply before a
 45-second service deadline and again on the automatically admitted
 successor. Both Plays used the same Body and participant Boots. The
