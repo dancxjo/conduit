@@ -120,3 +120,12 @@ including the 1.899-second playback fixture. A physical Motherbrain scanout
 was captured with microphone capture running, 285 ms after the display
 acknowledged a current Show. The raw scanout and timing logs remain in local
 proof output.
+
+A controlled 90-second trial on the matched diagnostic release spaced three
+short cues within one Wake. The first two produced advancing speaker output.
+The third returned `WorkBudgetExhausted` detail 4 at the same Ryan placement,
+identifying the per-Play reply allowance. The owner retained the interruption
+with both participant releases unconfirmed. This reproduces a reply-limit
+failure on the diagnostic release while the earlier receipt remains
+ambiguous. A continuing conversation still needs a way to renew or refuse
+further reply work before exhausting that allowance.
