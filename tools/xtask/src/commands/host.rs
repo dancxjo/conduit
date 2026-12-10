@@ -88,6 +88,7 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
             whisper_threads,
             whisper_timeout_seconds,
             authorize_capture,
+            expected_address,
         } => host_microphone::prove(
             host_microphone::MicrophoneWhisperRequest {
                 arecord_executable,
@@ -103,6 +104,7 @@ pub fn run(args: HostArgs, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::
                 whisper_threads,
                 whisper_timeout_seconds,
                 authorize_capture,
+                expected_address,
             },
             opts,
         ),

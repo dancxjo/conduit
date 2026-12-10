@@ -240,6 +240,9 @@ pub(super) enum HostCommand {
         whisper_timeout_seconds: u64,
         #[arg(long)]
         authorize_capture: bool,
+        /// Report whether the transcript addresses this name without emitting any text.
+        #[arg(long)]
+        expected_address: Option<String>,
     },
 }
 

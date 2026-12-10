@@ -22,6 +22,7 @@ pub(super) struct MicrophoneWhisperRequest {
     pub whisper_threads: u8,
     pub whisper_timeout_seconds: u64,
     pub authorize_capture: bool,
+    pub expected_address: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -31,6 +32,8 @@ struct Report {
     dry_run: bool,
     effects_performed: bool,
     capture_authorized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    explicit_address_matched: Option<bool>,
     receipt: Option<conduit_std_host::microphone_whisper_proof::MicrophoneWhisperProofReceipt>,
 }
 
@@ -47,6 +50,7 @@ pub(super) fn prove(
                 dry_run: true,
                 effects_performed: false,
                 capture_authorized: request.authorize_capture,
+                explicit_address_matched: None,
                 receipt: None,
             },
             opts,
@@ -97,17 +101,36 @@ pub(super) fn prove(
             threads: request.whisper_threads,
             timeout: Duration::from_secs(request.whisper_timeout_seconds),
         })?;
-    let receipt = conduit_std_host::microphone_whisper_proof::run(
-        StdHostConfig {
-            host_id: conduit_core::HostId::from("host/microphone-whisper-proof"),
-            boot_id: conduit_core::BootId::from("boot/microphone-whisper-proof"),
-            offer_generation: conduit_core::OfferGeneration(1),
-        },
-        StdHostComposition::reference(),
-        microphone,
-        whisper,
-        &language,
-    )?;
+    let config = StdHostConfig {
+        host_id: conduit_core::HostId::from("host/microphone-whisper-proof"),
+        boot_id: conduit_core::BootId::from("boot/microphone-whisper-proof"),
+        offer_generation: conduit_core::OfferGeneration(1),
+    };
+    let composition = StdHostComposition::reference();
+    let (receipt, explicit_address_matched) = match request.expected_address.as_deref() {
+        Some(name) => {
+            let (receipt, transcript) =
+                conduit_std_host::microphone_whisper_proof::run_with_transcript(
+                    config,
+                    composition,
+                    microphone,
+                    whisper,
+                    &language,
+                )?;
+            let matched = conduit_text::explicit_utterance_for_name(name, &transcript).is_some();
+            (receipt, Some(matched))
+        }
+        None => (
+            conduit_std_host::microphone_whisper_proof::run(
+                config,
+                composition,
+                microphone,
+                whisper,
+                &language,
+            )?,
+            None,
+        ),
+    };
     emit(
         Report {
             schema: "conduit.tools/xtask/microphone-whisper-plan-play-proof@1",
@@ -115,6 +138,7 @@ pub(super) fn prove(
             dry_run: false,
             effects_performed: true,
             capture_authorized: true,
+            explicit_address_matched,
             receipt: Some(receipt),
         },
         opts,
@@ -139,6 +163,10 @@ fn validate(request: &MicrophoneWhisperRequest) -> Result<(), Box<dyn std::error
     if request.whisper_timeout_seconds == 0 || request.whisper_timeout_seconds > 120 {
         return Err("Whisper timeout must be between 1 and 120 seconds".into());
     }
+    if let Some(name) = &request.expected_address {
+        conduit_text::validate_address_name(name)
+            .map_err(|_| "expected address must be a valid explicit address name")?;
+    }
     Ok(())
 }
 
@@ -146,6 +174,9 @@ fn emit(report: Report, opts: &GlobalOpts) -> Result<(), Box<dyn std::error::Err
     if opts.json {
         println!("{}", serde_json::to_string(&report)?);
     } else if !opts.quiet {
+        if let Some(matched) = report.explicit_address_matched {
+            println!("Explicit address matched: {matched}");
+        }
         if let Some(receipt) = report.receipt {
             println!(
                 "MICROPHONE WHISPER PLAN/PLAY PROVED: plan={} play={} captured-bytes={}",
