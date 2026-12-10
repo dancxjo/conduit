@@ -330,3 +330,15 @@ using the new offer. Kernel tests dispatched the zero-input call and
 verified that the authored stop closed the PCM Cord after the exact
 cancellation receipt. Provider execution and the installed cohort's
 observation consumers still need proof.
+
+The Victus hosted library tests now execute these boundaries with
+fixture providers. The checked microphone IMAGE opened the synthetic
+provider through the empty start call, staged a second PCM block behind
+a full one-item Fore Cord, and accepted stop without waiting for space.
+The first block remained deliverable. The second block did not escape,
+the PCM Flow drained, and the Host resource ledger returned to idle.
+The checked speaker fixture delivered an exact `Empty` reply receipt
+without emitting audio frames. The admission, cancellation, snapshot,
+and finite-prompt tests also passed in the same build. These are silent
+fixture results. The installed two-Host Plot still needs the selected
+observation consumers and a full renewal proof.
