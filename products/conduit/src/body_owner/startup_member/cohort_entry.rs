@@ -398,19 +398,10 @@ impl Owner {
     }
 }
 
-impl CohortWorker {
-    pub(crate) fn retained_clean_deadline(&self, owner: &Owner) -> bool {
-        !self.stopped
-            && !self.control.stop_requested()
-            && owner.session.realization().is_none()
-            && owner.last_execution.as_ref().is_some_and(|receipt| {
-                receipt["schema"] == "conduit.body/member-cohort-execution@1"
-                    && receipt["disposition"] == "cancelled"
-                    && receipt["stop_reason"] == "service-deadline"
-                    && receipt["global_play"] == serde_json::json!(self.cohort.play())
-            })
-    }
+#[path = "cohort_renewal.rs"]
+mod cohort_renewal;
 
+impl CohortWorker {
     pub(crate) fn request_lull(&self) -> Result<(), String> {
         let request = RunControlRequestId::new("owner/member-cohort-stop")?;
         self.control
