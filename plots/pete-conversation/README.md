@@ -400,3 +400,12 @@ Host declaration, and IMAGE passed checksum verification. The candidate
 accepted the declaration and IMAGE in a private `--no-start`
 installation. Native startup, authenticated Line delivery, and a live
 renewal remain to be verified.
+
+A quiet equipment check confirmed that Motherbrain's selected USB card
+and interface expose both device-zero PCM directions. Its selected ALSA
+utilities and Whisper executable, language coverage, and checkpoint
+matched the configured digests. On Victus, the Ryan worker, libraries,
+checkpoint, and configuration reproduced the selected content identity
+with its eight-call limit. The selected Ollama model appeared in the local
+inventory. These checks read equipment metadata and retained files without
+opening a PCM stream, starting a provider worker, or requesting generation.
