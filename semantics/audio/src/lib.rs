@@ -62,6 +62,8 @@ mod clip_frame_flow;
 mod exact_quantity_projection;
 mod pcm_clip;
 mod pcm_reply_event;
+mod reply_playback_completion;
+pub use reply_playback_completion::*;
 pub use pcm_reply_event::*;
 pub use clip_frame_flow::*;
 mod sampled_signal_mapping;

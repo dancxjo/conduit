@@ -24,8 +24,8 @@ pub(crate) use fake::FakePlaybackBehavior;
 
 pub use alsa_aplay::{
     AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
-    ReplyPlaybackCompletion,
 };
+pub use conduit_audio::ReplyPlaybackCompletion;
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 

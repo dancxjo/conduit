@@ -3,7 +3,9 @@ use super::{
     discover_alsa_playback, HostedPlaybackSelection, BUFFER_FRAMES, PERIOD_FRAMES,
     REPLY_BUFFER_FRAMES, SAMPLE_RATE_HZ, SOURCE_CLOCK_ID,
 };
-use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+use conduit_audio::{
+    PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, ReplyPlaybackCompletion,
+};
 use sha2::{Digest, Sha256};
 
 use std::io::{Read, Write};
@@ -63,13 +65,6 @@ pub struct PlaybackMetrics {
     pub total_write_micros: u64,
     pub period_frames: u16,
     pub buffer_frames: u16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "disposition", rename_all = "kebab-case")]
-pub enum ReplyPlaybackCompletion {
-    Drained { reply: u64 },
-    Empty { reply: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
