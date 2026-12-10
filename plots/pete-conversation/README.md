@@ -515,6 +515,13 @@ The cohort preflight plans the proposed workset in a staged session.
 Successful adoption leaves the Body Lulled. Starting the new Play
 is a separate operation with its own current cohort selection.
 
+An offline check matched all 14 renewable gear placements to the
+explicit Back pins in the sealed Host IMAGEs. The only cross-Host
+Cords in that placement carry admitted text from Motherbrain to
+Victus and reply PCM from Victus to Motherbrain. The check uses
+Host roles and selected implementations. Current offers, authority,
+and authenticated Lines must still be selected at admission.
+
 The retained two-Host PCM fixture passed in 186.19 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 299 reply
 blocks over loopback TCP, and the deterministic sink consumed 64,645
