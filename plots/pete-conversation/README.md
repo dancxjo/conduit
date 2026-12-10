@@ -193,3 +193,16 @@ advance a reservation, and confirmed drain alone does not override missing
 participant release, missing successor authority, or operator Lull. These
 are design checks. The ordinary Plot and installed cohort still need to
 enact those cases through the kernel.
+
+The existing reply playback Back already waits for a successful ALSA drain
+before advancing its reply sequence when a playback process exists. An
+empty reply advances the sequence without opening a process. The current
+kind is a sink and its Host Call success carries no result value. A Plot
+therefore cannot distinguish drained audio from an empty completed reply
+through this Fore. To use this boundary for renewal, the checked
+conversation needs a reply completion observation that distinguishes
+those cases and carries the exact reply identity. A failed or cancelled
+drain must remain distinct and cannot satisfy the completion condition.
+The existing cohort terminal path can retain completion and confirm
+release. Its renewal policy still requires an admitted reason for a new
+Play after semantic completion.
