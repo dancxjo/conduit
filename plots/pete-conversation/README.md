@@ -649,6 +649,28 @@ The private evidence archive is `pete-renewable-live.XcdEz7ht` on Motherbrain.
 Its checksum index SHA-256 is
 `c7d32e232707c43326ef646f2b7f7daf62410bef1044a863839783fba8a22bad`.
 
+A matched-level acoustic comparison found that Ryan preserved the explicit
+`Pete` address where eSpeak dropped it, with both stimuli within 0.11 dB at
+the microphone and zero clipped samples. The bounded Conduit microphone
+proof also accepted the Ryan address without retaining transcript text.
+Forebrain's internal sink was subsequently raised in steps to 75 percent.
+The calibration cue measured −15.25 dBFS active RMS with zero clipped samples.
+
+With two separate Ryan questions, one installed Play accepted two Ollama
+requests and Motherbrain showed two advancing USB playback intervals. The
+microphone remained active during the first reply and had closed by the
+second, consistent with the two-turn limit. The first advancing samples
+were observed 7.18 and 9.22 seconds after the corresponding cue files
+finished playing. Neither acoustic invocation was retained as room audio.
+The exact reply words and human listening confirmation remain open.
+The service deadline cancelled the Play with both participants released.
+The owner returned to Lulled and both PCM devices closed. This run leaves
+semantic drain and completion-triggered renewal unverified.
+
+The private two-reply evidence archive is `pete-two-reply-live.GFwgdp8v`
+on Motherbrain. Its checksum index SHA-256 is
+`1db62ec9d5e4fad59624202ca480ccc4ee70822c757e38944c2504f325866ff3`.
+
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
 events over loopback TCP using the 1,838-byte return Cord. The sink
