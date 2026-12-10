@@ -9,6 +9,28 @@ pub(super) fn assert_replay(harness: &common::Harness, report: &conduit_std_host
         report,
     )
     .unwrap();
+    let mut mismatched = report.clone();
+    mismatched
+        .kernel
+        .as_mut()
+        .unwrap()
+        .debug_history
+        .as_mut()
+        .unwrap()
+        .execution
+        .play[0] ^= 1;
+    let error = super::pete_replay::snapshot(
+        &harness.fragment,
+        &harness.authoring,
+        &common::context(),
+        &mismatched,
+    )
+    .err()
+    .expect("a replay cannot use another Play's debugger history");
+    assert_eq!(
+        error,
+        "debug history differs from the selected Body, Plan, or Play"
+    );
     let timeline = snapshot.timeline.as_ref().unwrap();
     assert!(timeline.gap.is_none());
     assert_eq!(timeline.evicted_events, 0);
