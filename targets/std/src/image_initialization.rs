@@ -357,6 +357,13 @@ impl StdHost {
         if manifest
             .implementations
             .iter()
+            .any(|id| id == conduit_std_offers::FLOW_ADMISSION_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::flow_admission_text_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
             .any(|id| id == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::body_chat_prompt_std_offer());

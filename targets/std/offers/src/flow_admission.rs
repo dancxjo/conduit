@@ -23,3 +23,13 @@ pub fn flow_admission_offer(item: &CheckedValueContract) -> Result<CapabilityOff
     )
     .build())
 }
+
+pub fn flow_admission_text_offer() -> CapabilityOffer {
+    let text = CheckedValueContract::new(
+        conduit_core::kind_id(conduit_text::TEXT_VALUE_KIND),
+        conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
+        Vec::new(),
+    )
+    .expect("addressed text has a finite envelope");
+    flow_admission_offer(&text).expect("addressed text supports finite admission")
+}

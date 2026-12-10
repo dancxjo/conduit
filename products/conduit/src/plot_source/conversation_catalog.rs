@@ -12,6 +12,13 @@ pub(super) fn install(
     conduit_tongues::install_speech_synthesis_catalog(startup, profiles)?;
     conduit_tongues::install_speech_commit_catalog(startup, profiles)?;
     conduit_chat::install_body_chat_catalog(startup, profiles)?;
+    let addressed_text = conduit_core::CheckedValueContract::new(
+        conduit_core::kind_id(conduit_text::TEXT_VALUE_KIND),
+        conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u32,
+        Vec::new(),
+    )
+    .map_err(|error| error.to_string())?;
+    conduit_semantic_catalog::install_flow_admission_kind(&addressed_text, startup, profiles)?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;
     // The existing sound catalog also owns push-to-talk capture.
@@ -93,6 +100,34 @@ mod tests {
                 "missing {kind}"
             );
         }
+    }
+
+    #[test]
+    fn renewable_pete_places_turn_admission_before_generation() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/pete-conversation/renewable.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        let expanded = &authored.expanded;
+        assert_eq!(expanded.name, "pete-renewable-conversation");
+        for kind in [
+            "flow/admit-finite",
+            "media/capture-pcm-until-stop",
+            "audio/play-observed-pcm-replies",
+        ] {
+            assert!(expanded
+                .gears
+                .iter()
+                .any(|gear| gear.kind_id.as_str() == kind));
+        }
+        assert!(expanded.connections.iter().any(|cord| {
+            cord.source_port_id.as_str() == "exhausted" && cord.sink_port_id.as_str() == "stop"
+        }));
+        assert!(expanded.connections.iter().any(|cord| {
+            cord.source_port_id.as_str() == "admitted" && cord.sink_port_id.as_str() == "message"
+        }));
     }
 
     #[test]

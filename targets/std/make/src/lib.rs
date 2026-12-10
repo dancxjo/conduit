@@ -101,6 +101,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::speech_endpoint_offer(),
             conduit_std_offers::model_result_flow_to_text_std_offer(),
             conduit_std_offers::body_chat_prompt_std_offer(),
+            conduit_std_offers::flow_admission_text_offer(),
             conduit_std_offers::body_conversation_context_std_offer(),
             conduit_std_offers::audio_convert_pcm_flow_offer(),
             conduit_std_offers::audio_continuous_play_alsa_offer(),
