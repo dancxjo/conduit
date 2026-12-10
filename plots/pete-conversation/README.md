@@ -305,3 +305,21 @@ from `request`. Its `stop` input can arrive only after capture has
 produced data. The Plan needs to express that distinction using an
 exact checked contract before this Source can run. The authored stop
 Cord remains part of the candidate.
+
+The existing planner already recognizes a selected zero-input Host Call
+that produces the Kind's output as an independent startup source. On
+Victus, changing only that call bound in a diagnostic fixture let the
+Plan seal with all 13 internal Cords and both bounded Fore outputs.
+The diagnostic did not execute. The real capture operation still takes
+a request payload, so the changed fixture does not describe it.
+
+For an installed renewable Plot, the checked capture placement can
+declare a bounded start operation with zero input bytes. Starting that
+operation requires the selected microphone grant and resource. It
+creates one capture for the Play. Continuation and stop act only on
+that exact capture. The first read can therefore start independently
+of the authored stop input, and the existing startup rule can admit
+the feedback Cord. A proof must cover stop before the first read is
+returned, stop while PCM is staged, and operator Lull. The standing
+request-driven capture Kind remains available for Plots that need an
+authored start trigger.
