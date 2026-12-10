@@ -832,6 +832,22 @@ The private continuity evidence archive is
 `pete-deadline-successor.Y3dvVZ9V` on Motherbrain. Its checksum index
 SHA-256 is `dbcc23e061d8989cc56995a7302076f77408a3df50728af7c539c816002021d0`.
 
+The installed Motherbrain supervisor also renewed a ten-minute Play with
+the 4B model and full Whisper context. Four earlier Plays lost the carrier
+roughly 180 seconds after rendezvous creation. The supervisor derived a
+660-second rendezvous budget from the 600-second Play, allowing time for
+preparation and release. The old Play reached its service deadline, released
+both members and the resident, and the supervisor opened a successor with
+advancing microphone frames.
+
+On that successor, an addressed question reached Ollama and the reply drained
+through the Motherbrain speaker with capture still running. First speaker
+progress was 11.7 seconds after the cue ended. A shorter cue produced no
+Ollama dispatch or speaker progress. This trial established deadline renewal
+and physical PCM drain. Human audibility and turn-count renewal remain open.
+The Motherbrain archive is `pete-oakesworth.wu50gVOL`. Its checksum index
+SHA-256 is `c3c3368480bb7f4ca0e804f693bcdf199e0ed7a35856a93e25b3884c2be2df71`.
+
 The rebuilt two-Host PCM fixture passed in 240.55 seconds on Victus.
 Its two local kernels acknowledged three clip uplinks and 39 reply
 events over loopback TCP using the 1,838-byte return Cord. The sink
