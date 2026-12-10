@@ -523,6 +523,12 @@ started a Boot. The remaining proof requires the installed pair to
 start, deliver replies over the authenticated Line, and renew on semantic
 completion with an operator Lull still able to stop it.
 
+The same sealed Pi 5 executable separately completed a private Boot
+on Motherbrain with the checked Whisper selection and timer. Both
+USB PCM directions remained closed. This verifies native recognizer
+initialization on AArch64. The private IMAGE excluded the display,
+capture, playback, and joined-state path.
+
 Both Hosts also passed a private rollback rehearsal. The previous
 executable refused to install while the newer checked configuration
 was retained because it does not recognize the new Back pins. The
