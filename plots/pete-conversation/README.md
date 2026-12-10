@@ -573,6 +573,15 @@ The staged reply player requests a 24,000-frame ALSA buffer and a
 respectively. They describe configured capacity and period. Measure
 audible onset and XRUNs in the same run before changing the buffer.
 
+The staged return Cord keeps one protected transfer in flight. Acceptance
+retains that transfer. A delivery acknowledgment after consumption
+clears it so the next PCM value can be sent. One full 900-frame Ryan block
+carries about 41 ms of audio. A silent Victus-to-Motherbrain SSH probe
+using the same encoded block size measured a 66 ms median acknowledgment
+and 312 ms at the 95th percentile. That probe did not run the Cord or
+speaker. Measure actual sustained Cord delivery alongside ALSA underruns
+to identify whether a playback gap starts before the sink.
+
 The Plot currently selects `Pete` as its spoken address. The shared Body
 chat prompt receives the Body display name and asks the model to answer
 as the Body. A separate conversational identity needs an explicit typed
