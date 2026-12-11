@@ -40,7 +40,12 @@ pub struct CommittedTcpMemberCord {
     transport: TcpMemberCord,
 }
 
+#[cfg(unix)]
+mod pcm_wire_probe;
+
 struct TcpMemberCord {
+    #[cfg(unix)]
+    wire_probe: Option<pcm_wire_probe::WireProbe>,
     cord: ProtectedMemberCord,
     workspace: MemberCordWorkspace,
     carrier: ProtectedTcpFrameCarrier<TcpStream>,
@@ -85,6 +90,16 @@ impl PreparedMemberCord {
                 workspace,
                 carrier,
                 delivery: None,
+                #[cfg(unix)]
+                wire_probe: local
+                    .sessions()
+                    .get(endpoint)
+                    .filter(|session| {
+                        session.direction == RemoteCordDirection::Egress
+                            && session.binding().value_kind.as_str()
+                                == conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+                    })
+                    .map(|_| pcm_wire_probe::WireProbe::new()),
                 #[cfg(unix)]
                 pressured: None,
             },
@@ -140,7 +155,21 @@ impl PreparedTcpMemberCord {
         }
         let active = machine.is_active();
         let direction = session.direction;
+        let sequence = machine.checkpoint().next_sequence;
+        let probe_time = self
+            .transport
+            .wire_probe
+            .as_mut()
+            .filter(|_| sequence < 256)
+            .map(|probe| {
+                let now = std::time::Instant::now();
+                probe.sweep(now);
+                now
+            });
         if let Some(event) = self.transport.poll_receive(local, timeout_millis)? {
+            if let (Some(probe), Some(start)) = (&mut self.transport.wire_probe, probe_time) {
+                probe.received(event, start);
+            }
             if let MemberCordEvent::Pressure { sequence } = event {
                 self.transport.pressured = Some(sequence);
             }
@@ -151,7 +180,11 @@ impl PreparedTcpMemberCord {
             return Ok(Turn::Pressured { sequence });
         }
         if active && direction == RemoteCordDirection::Egress {
+            let send_start = probe_time.map(|_| std::time::Instant::now());
             if self.transport.send_next(local)? {
+                if let (Some(probe), Some(start)) = (&mut self.transport.wire_probe, send_start) {
+                    probe.offered(sequence, start);
+                }
                 return Ok(Turn::Offered);
             }
             if self.transport.advance_input_terminal(local)? {

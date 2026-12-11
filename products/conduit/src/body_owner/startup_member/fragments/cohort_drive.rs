@@ -1,11 +1,12 @@
 //! At most one unanswered Drive per carrier during an owner-participating round.
 use super::{FragmentMemberCohort, FragmentRunProgress};
 use conduit_std_host::{RunControl, StdHost};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
 pub(super) enum DriveRound {
     Ready,
-    Waiting,
+    Waiting(Instant),
     Answered(FragmentRunProgress),
 }
 
@@ -13,7 +14,7 @@ impl DriveRound {
     pub(super) fn send(&mut self, send: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         if matches!(self, Self::Ready) {
             // Fence retransmission even when an error follows a partial send.
-            *self = Self::Waiting;
+            *self = Self::Waiting(Instant::now());
             send()?;
         }
         Ok(())
@@ -22,13 +23,14 @@ impl DriveRound {
     pub(super) fn poll(
         &mut self,
         poll: impl FnOnce() -> Result<Option<FragmentRunProgress>, String>,
-    ) -> Result<(), String> {
-        if matches!(self, Self::Waiting) {
+    ) -> Result<Option<Duration>, String> {
+        if let Self::Waiting(sent_at) = *self {
             if let Some(progress) = poll()? {
                 *self = Self::Answered(progress);
+                return Ok(Some(sent_at.elapsed()));
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -100,9 +102,16 @@ impl FragmentMemberCohort {
             merge(&mut local_progress, resident.drive(host)?);
         }
         for member in &mut self.prepared {
-            member
+            if let Some(elapsed) = member
                 .drive
-                .poll(|| member.carrier.poll_fragment_drive(&member.receipt))?;
+                .poll(|| member.carrier.poll_fragment_drive(&member.receipt))?
+            {
+                self.run.observe_drive_answer(
+                    self.play.active_play_id.as_str(),
+                    member.selection.member.credential.part_id.as_str(),
+                    elapsed,
+                );
+            }
         }
         let (progress, answered) = fold_round(
             local_progress,

@@ -21,6 +21,7 @@ pub(super) struct FragmentRun {
     stop_at: Instant,
     next_round: Instant,
     next_cord: usize,
+    slow_drive_observations: u8,
 }
 
 impl FragmentRun {
@@ -41,11 +42,28 @@ impl FragmentRun {
             stop_at: deadline - stop_budget,
             next_round: now,
             next_cord: 0,
+            slow_drive_observations: 0,
         })
     }
 
     pub(super) fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    pub(super) fn observe_drive_answer(&mut self, play: &str, part: &str, elapsed: Duration) {
+        const MINIMUM_SLOW_ANSWER: Duration = Duration::from_millis(120);
+        const MAXIMUM_OBSERVATIONS: u8 = 128;
+        if elapsed < MINIMUM_SLOW_ANSWER || self.slow_drive_observations >= MAXIMUM_OBSERVATIONS {
+            return;
+        }
+        if let Ok(stamp) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            self.slow_drive_observations += 1;
+            eprintln!(
+                "conduit-proof member-drive stage=slow-answer play={play} part={part} elapsed_us={} answer_epoch_us={}",
+                elapsed.as_micros(),
+                stamp.as_micros()
+            );
+        }
     }
 
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {
@@ -98,7 +116,7 @@ impl Owner {
                     || cohort
                         .prepared
                         .iter()
-                        .any(|member| matches!(member.drive, DriveRound::Waiting)))
+                        .any(|member| matches!(member.drive, DriveRound::Waiting(_))))
             {
                 return Ok(Turn::Waiting {
                     until: cohort.run.next_round.min(cohort.run.deadline),
@@ -135,7 +153,7 @@ impl Owner {
             if cohort
                 .prepared
                 .iter()
-                .any(|member| matches!(member.drive, DriveRound::Waiting))
+                .any(|member| matches!(member.drive, DriveRound::Waiting(_)))
             {
                 let now = Instant::now();
                 if now >= cohort.run.deadline {
