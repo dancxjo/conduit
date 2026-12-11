@@ -279,6 +279,20 @@ mod tests {
             .unwrap();
         assert_eq!(ryan.worker, PathBuf::from("/voice/worker"));
         assert_eq!(ryan.maximum_calls, 8);
+        assert_eq!(ryan.private_backing_bytes, RYAN_DEFAULT_PRIVATE_BYTES);
+        let funded_source = source
+            .replace(RYAN_PROVIDER_IMPLEMENTATION, FUNDED_RYAN_PROVIDER_IMPLEMENTATION)
+            .replace("maximum_calls: 8", "maximum_calls: 8, private_backing_bytes: 369098752");
+        let funded = checked(&funded_source).unwrap();
+        let selection = CheckedRyanInitialization::from_configuration(&funded)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selection.implementation, FUNDED_RYAN_PROVIDER_IMPLEMENTATION);
+        assert_eq!(selection.private_backing_bytes, RYAN_MAXIMUM_PRIVATE_BYTES);
+        assert_ne!(valid.configuration_id(), funded.configuration_id());
+        assert!(checked(&funded_source.replace("369098752", "369098753")).is_err());
+        assert!(checked(&funded_source.replace(", private_backing_bytes: 369098752", "")).is_err());
+
         let canonical = canonical_host_configuration_conduit(valid.configuration()).unwrap();
         assert_eq!(
             checked(&canonical).unwrap().configuration_id(),
