@@ -128,3 +128,65 @@ fn stale_authority_boot_cannot_publish_a_proposal() {
     );
     assert_eq!(session.evidence(), &before);
 }
+
+#[test]
+fn fresh_boot_archives_membership_before_reconciling_awake_at_record_capacity() {
+    let (mut session, partition, host, boot) = fixture();
+    session.propose(vec![partition], &host, &boot).unwrap();
+    let mut evidence = session.evidence().clone();
+    let body_id = evidence.body_id.clone();
+    let part = evidence.membership.parts[0].part_id.clone();
+    let current = evidence.membership.parts[0].current.clone().unwrap();
+    while evidence.records.len() < 62 {
+        let mut membership = evidence.membership.clone();
+        let next = evidence.records.last().unwrap().sequence + 1;
+        let left = membership
+            .observe_offline(
+                &body_id,
+                membership.revision,
+                &part,
+                &boot,
+                format!("leave-{next}").into(),
+            )
+            .unwrap();
+        let mut returned = current.clone();
+        returned.sequence = next + 1;
+        let joined = membership
+            .observe_present(
+                &body_id,
+                membership.revision,
+                &part,
+                returned,
+                format!("return-{next}").into(),
+            )
+            .unwrap();
+        evidence
+            .append_membership_events(membership, &[(left, next), (joined, next + 1)])
+            .unwrap();
+    }
+    assert_eq!(evidence.records.len(), 62);
+    let new_boot = BootId::from("boot/recovered");
+    let recovered =
+        BodyLifecycleSession::resume_here(evidence, &host, &new_boot).unwrap();
+
+    assert_eq!(recovered.evidence().body_id, body_id);
+    assert_eq!(
+        recovered.evidence().body.state,
+        conduit_body::BodyState::Lulled
+    );
+    assert!(recovered.realization().is_none());
+    assert_eq!(recovered.pending_archives().len(), 1);
+    assert_eq!(recovered.pending_archives()[0].membership_events.len(), 60);
+    assert_eq!(
+        recovered.evidence().wakes[0].lifecycle,
+        conduit_body::WakeLifecycle::Failed
+    );
+    assert_eq!(
+        recovered.evidence().membership.parts[0]
+            .current
+            .as_ref()
+            .unwrap()
+            .boot_id,
+        new_boot
+    );
+}

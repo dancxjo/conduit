@@ -54,6 +54,14 @@ impl BodyLifecycleSession {
             })
             .count()
             .saturating_add(2);
+        // Fresh-Boot recovery may append a failed Wake event and its retained Lull
+        // after restoring membership. Reserve their biography slots together.
+        let wake_records = if matches!(&evidence.body.state, BodyState::Awake { .. }) {
+            2
+        } else {
+            0
+        };
+        let biography_additions = membership_changes.saturating_add(wake_records);
         let mut pending_archives = Vec::new();
         if evidence
             .membership
@@ -61,7 +69,7 @@ impl BodyLifecycleSession {
             .len()
             .saturating_add(membership_changes)
             > crate::MAX_MEMBERSHIP_EVENTS
-            || evidence.records.len().saturating_add(membership_changes)
+            || evidence.records.len().saturating_add(biography_additions)
                 > crate::MAX_BODY_BIOGRAPHY_RECORDS
         {
             let segment = evidence
