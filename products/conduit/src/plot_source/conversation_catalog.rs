@@ -65,6 +65,37 @@ mod tests {
     }
 
     #[test]
+    fn installed_catalog_expands_both_shipped_episode_memory_loops() {
+        for (source, compose) in [
+            (
+                include_str!("../../../../plots/episode-loop/main.conduit"),
+                "body/episode-compose",
+            ),
+            (
+                include_str!("../../../../plots/experience-episode-loop/main.conduit"),
+                "body/episode-compose-experience",
+            ),
+        ] {
+            let program = super::super::parse(source).unwrap();
+            let form = program.expand_entry_for_authoring().unwrap();
+            for kind in [
+                compose,
+                "body/episode-memory",
+                "body/episode-retain",
+                "llm/generate-flow",
+            ] {
+                assert!(
+                    form.expanded
+                        .gears
+                        .iter()
+                        .any(|gear| gear.kind_id.as_str() == kind),
+                    "missing {kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn conversation_registration_does_not_accept_an_unknown_provider_kind() {
         let source =
             super::super::parse("plot unknown { model: ollama/ambient-generate }.").unwrap();
