@@ -224,8 +224,20 @@ impl Carrier {
             .map_err(|_| "startup Drive poll timeout unavailable")?;
         match self.receive_reply() {
             Ok(reply) => checked_drive_reply(reply, receipt).map(Some),
-            Err(ReceiveError::Waiting) => Ok(None),
-            Err(_) => Err("startup Drive outcome unknown".into()),
+            Err(error) => {
+                let cause = match error {
+                    ReceiveError::WorkspaceShared => "workspace shared",
+                    ReceiveError::WorkspacePoisoned => "workspace poisoned",
+                    ReceiveError::Carrier(error) => {
+                        return Err(format!("startup Drive outcome unknown: carrier {error:?}"));
+                    }
+                    ReceiveError::Preflight => "reply preflight",
+                    ReceiveError::Decode => "reply decode",
+                    ReceiveError::Envelope => "reply envelope",
+                    ReceiveError::Waiting => return Ok(None),
+                };
+                Err(format!("startup Drive outcome unknown: {cause}"))
+            }
         }
     }
 

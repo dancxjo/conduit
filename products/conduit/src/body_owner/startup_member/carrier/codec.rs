@@ -102,23 +102,23 @@ impl Carrier {
     }
     pub(super) fn receive_reply(&mut self) -> Result<Reply, ReceiveError> {
         let workspace = Arc::get_mut(&mut self.workspace)
-            .ok_or(ReceiveError::Unknown)?
+            .ok_or(ReceiveError::WorkspaceShared)?
             .get_mut()
-            .map_err(|_| ReceiveError::Unknown)?;
+            .map_err(|_| ReceiveError::WorkspacePoisoned)?;
         let count = match self.line.receive_binary(workspace.read_buffer()) {
             Ok(count) => count,
             Err(conduit_std_host::secure_websocket::SecureWebSocketError::Transport(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut,
             )) => return Err(ReceiveError::Waiting),
-            Err(_) => return Err(ReceiveError::Unknown),
+            Err(error) => return Err(ReceiveError::Carrier(error)),
         };
         let bytes = &workspace.read_buffer()[..count];
         crate::durable_host_control::startup_member::preflight::reply(bytes)
-            .map_err(|_| ReceiveError::Malformed)?;
+            .map_err(|_| ReceiveError::Preflight)?;
         let response: Response =
-            serde_json::from_slice(bytes).map_err(|_| ReceiveError::Malformed)?;
+            serde_json::from_slice(bytes).map_err(|_| ReceiveError::Decode)?;
         if response.kind != "startup-member" || response.protocol != 1 {
-            return Err(ReceiveError::Malformed);
+            return Err(ReceiveError::Envelope);
         }
         Ok(response.reply)
     }

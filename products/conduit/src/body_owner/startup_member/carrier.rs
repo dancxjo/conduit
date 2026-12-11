@@ -32,8 +32,12 @@ pub(super) struct Carrier {
 }
 enum ReceiveError {
     Waiting,
-    Unknown,
-    Malformed,
+    WorkspaceShared,
+    WorkspacePoisoned,
+    Carrier(conduit_std_host::secure_websocket::SecureWebSocketError),
+    Preflight,
+    Decode,
+    Envelope,
 }
 
 #[derive(Serialize)]
