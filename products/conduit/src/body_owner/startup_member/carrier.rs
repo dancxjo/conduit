@@ -28,6 +28,11 @@ pub(super) fn startup_timing(phase: &str, started: Instant) {
     );
 }
 
+pub(super) enum DriveReply {
+    Progress(crate::durable_host_control::startup_member::FragmentRunProgress),
+    Refused(String),
+}
+
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
     session_id: [u8; 32],

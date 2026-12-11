@@ -12,7 +12,20 @@ use std::{
 
 #[test]
 fn pinned_carrier_polls_without_resent_drive_while_reply_is_held() {
-    let root = std::env::temp_dir().join(format!("conduit-held-drive-{}", std::process::id()));
+    verify_held_drive_reply(false);
+}
+
+#[test]
+fn pinned_carrier_delivers_original_drive_refusal_without_resending() {
+    verify_held_drive_reply(true);
+}
+
+fn verify_held_drive_reply(refuse: bool) {
+    const REFUSAL: &str = "fixture drive refused";
+    let root = std::env::temp_dir().join(format!(
+        "conduit-held-drive-{}-{refuse}",
+        std::process::id()
+    ));
     fs::create_dir(&root).unwrap();
     let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let certificate = root.join("certificate.pem");
@@ -67,6 +80,11 @@ fn pinned_carrier_polls_without_resent_drive_while_reply_is_held() {
             }
             received.send(()).unwrap();
             gate.recv_timeout(deadline).unwrap();
+            if refuse {
+                return Ok(Reply::Refused {
+                    code: REFUSAL.into(),
+                });
+            }
             Ok(Reply::FragmentRunProgress {
                 receipt: Box::new(expected),
                 progress: FragmentRunProgress {
@@ -122,8 +140,14 @@ fn pinned_carrier_polls_without_resent_drive_while_reply_is_held() {
     let until = Instant::now() + deadline;
     loop {
         assert!(Instant::now() < until, "original Drive reply was lost");
-        if let Some(progress) = carrier.poll_fragment_drive(&receipt).unwrap() {
-            assert!(progress.progressed && !progress.kernels_drained);
+        if let Some(reply) = carrier.poll_fragment_drive(&receipt).unwrap() {
+            match (refuse, reply) {
+                (true, DriveReply::Refused(code)) => assert_eq!(code, REFUSAL),
+                (false, DriveReply::Progress(progress)) => {
+                    assert!(progress.progressed && !progress.kernels_drained);
+                }
+                _ => panic!("the carrier changed the original Drive reply disposition"),
+            }
             break;
         }
     }

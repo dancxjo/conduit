@@ -1,4 +1,5 @@
 //! At most one unanswered Drive per carrier while the owner participates.
+use super::super::carrier::DriveReply;
 use super::{FragmentMemberCohort, FragmentRunProgress};
 use conduit_std_host::{RunControl, StdHost};
 use std::time::{Duration, Instant};
@@ -8,6 +9,7 @@ pub(super) enum DriveRound {
     Ready,
     Waiting(Instant),
     Answered(FragmentRunProgress),
+    Refused,
 }
 
 impl DriveRound {
@@ -22,16 +24,38 @@ impl DriveRound {
 
     pub(super) fn poll(
         &mut self,
-        poll: impl FnOnce() -> Result<Option<FragmentRunProgress>, String>,
+        poll: impl FnOnce() -> Result<Option<DriveReply>, String>,
     ) -> Result<Option<Duration>, String> {
         if let Self::Waiting(sent_at) = *self {
-            if let Some(progress) = poll()? {
-                *self = Self::Answered(progress);
-                return Ok(Some(sent_at.elapsed()));
+            match poll()? {
+                Some(DriveReply::Progress(progress)) => {
+                    *self = Self::Answered(progress);
+                    return Ok(Some(sent_at.elapsed()));
+                }
+                Some(DriveReply::Refused(code)) => {
+                    *self = Self::Refused;
+                    return Err(format!("member refused to drive fragments: {code}"));
+                }
+                None => {}
             }
         }
         Ok(None)
     }
+    pub(super) fn refused(&self) -> bool {
+        matches!(self, Self::Refused)
+    }
+
+    pub(super) fn settle_for_stop(
+        &mut self,
+        poll: impl FnOnce() -> Result<Option<DriveReply>, String>,
+    ) -> Result<bool, String> {
+        match self.poll(poll) {
+            Ok(_) => Ok(!matches!(self, Self::Waiting(_))),
+            Err(_) if self.refused() => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
     fn recycle_nonterminal_answer(&mut self) {
         if matches!(self, Self::Answered(progress) if !progress.kernels_drained || !progress.cords_terminal)
         {
@@ -136,6 +160,48 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+
+    #[test]
+    fn refusal_settles_the_drive_without_progress_or_resend() {
+        let mut round = DriveRound::Ready;
+        round.send(|| Ok(())).unwrap();
+        assert_eq!(
+            round.poll(|| Ok(Some(DriveReply::Refused("provider failed".into())))),
+            Err("member refused to drive fragments: provider failed".into())
+        );
+        assert!(matches!(round, DriveRound::Refused));
+        round.recycle_nonterminal_answer();
+        round.send(|| panic!("a refused Drive cannot be resent")).unwrap();
+        let (progress, answered) = fold_round(empty_progress(), [round].into_iter());
+        assert!(!answered && !progress.kernels_drained && !progress.cords_terminal);
+    }
+
+    #[test]
+    fn unknown_receive_outcome_keeps_the_original_drive_outstanding() {
+        let mut round = DriveRound::Ready;
+        round.send(|| Ok(())).unwrap();
+        assert!(round.poll(|| Err("carrier receive outcome unknown".into())).is_err());
+        assert!(matches!(round, DriveRound::Waiting(_)));
+        round.send(|| panic!("an unanswered Drive cannot be resent")).unwrap();
+    }
+
+    #[test]
+    fn explicit_stop_requires_settled_replies_from_every_original_drive() {
+        let mut outstanding = DriveRound::Ready;
+        outstanding.send(|| Ok(())).unwrap();
+        assert_eq!(outstanding.settle_for_stop(|| Ok(None)), Ok(false));
+        assert!(outstanding.settle_for_stop(|| Err("carrier outcome unknown".into())).is_err());
+        assert!(matches!(outstanding, DriveRound::Waiting(_)));
+        assert_eq!(
+            outstanding.settle_for_stop(|| Ok(Some(DriveReply::Refused("refused".into())))),
+            Ok(true)
+        );
+        assert_eq!(
+            outstanding.settle_for_stop(|| panic!("settled Drive must not be read again")),
+            Ok(true)
+        );
+    }
+
     #[test]
     fn delayed_member_allows_repeated_local_progress_without_duplicate_drive() {
         let mut remote = [DriveRound::Ready; 2];
@@ -156,13 +222,13 @@ mod tests {
             remote[0]
                 .poll(|| {
                     fast_polls.set(fast_polls.get() + 1);
-                    Ok(Some(empty_progress()))
+                    Ok(Some(DriveReply::Progress(empty_progress())))
                 })
                 .unwrap();
             remote[1]
                 .poll(|| {
                     delayed_polls.set(delayed_polls.get() + 1);
-                    Ok((turn == 4).then(empty_progress))
+                    Ok((turn == 4).then(|| DriveReply::Progress(empty_progress())))
                 })
                 .unwrap();
             let local = FragmentRunProgress {
@@ -205,10 +271,10 @@ mod tests {
             })
             .unwrap();
             fast.poll(|| {
-                Ok(Some(FragmentRunProgress {
+                Ok(Some(DriveReply::Progress(FragmentRunProgress {
                     kernels_drained: false,
                     ..empty_progress()
-                }))
+                })))
             })
             .unwrap();
             assert!(!fold_round(empty_progress(), [fast, slow].into_iter()).1);
@@ -220,11 +286,13 @@ mod tests {
         assert_eq!((fast_sends, slow_sends), (3, 1));
 
         fast.send(|| Ok(())).unwrap();
-        fast.poll(|| Ok(Some(empty_progress()))).unwrap();
+        fast.poll(|| Ok(Some(DriveReply::Progress(empty_progress()))))
+            .unwrap();
         fast.recycle_nonterminal_answer();
         fast.send(|| panic!("a terminal member must retain its final receipt"))
             .unwrap();
-        slow.poll(|| Ok(Some(empty_progress()))).unwrap();
+        slow.poll(|| Ok(Some(DriveReply::Progress(empty_progress()))))
+            .unwrap();
         let (combined, all_answered) = fold_round(empty_progress(), [fast, slow].into_iter());
         assert!(all_answered && combined.kernels_drained && combined.cords_terminal);
     }

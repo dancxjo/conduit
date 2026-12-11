@@ -70,6 +70,31 @@ impl FragmentMemberCohort {
         result
     }
 
+    pub(in crate::durable_host::owner::controller::startup_member) fn has_verified_drive_refusal(&self) -> bool {
+        self.prepared.iter().any(|member| member.drive.refused())
+    }
+
+    pub(in crate::durable_host::owner::controller::startup_member) fn settle_interrupted_drives(
+        &mut self,
+        owner: &Owner,
+    ) -> Result<bool, String> {
+        owner.require_committed_fragment_cohort(self)?;
+        if Instant::now() >= self.run.deadline() {
+            return Err("interrupted cohort reached its original deadline before Stop".into());
+        }
+        if self.resident.as_ref().is_some_and(|resident| resident.release != ReleaseOutcome::Released) {
+            return Err("interrupted resident release is unconfirmed".into());
+        }
+        let mut settled = true;
+        for member in &mut self.prepared {
+            settled &= member.drive.settle_for_stop(|| member.carrier.poll_fragment_drive(&member.receipt))?;
+        }
+        if Instant::now() >= self.run.deadline() {
+            return Err("interrupted cohort reached its original deadline before Cancel".into());
+        }
+        Ok(settled)
+    }
+
     pub(in crate::durable_host::owner::controller::startup_member) fn resident_receipt(
         &self,
     ) -> Option<serde_json::Value> {

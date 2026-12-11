@@ -11,7 +11,7 @@ pub(super) enum ReleaseOutcome {
 }
 
 impl Owner {
-    pub(super) fn cancel_committed_fragment_cohort(
+    pub(in super::super) fn cancel_committed_fragment_cohort(
         &mut self,
         root: &Path,
         cohort: &mut FragmentMemberCohort,

@@ -218,14 +218,14 @@ impl Carrier {
     pub(in super::super) fn poll_fragment_drive(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
-    ) -> Result<Option<crate::durable_host_control::startup_member::FragmentRunProgress>, String>
-    {
+    ) -> Result<Option<DriveReply>, String> {
         // The existing carrier keeps partial frames across timeouts.
         self.line
             .set_read_timeout(Some(Duration::from_millis(1)))
             .map_err(|_| "startup Drive poll timeout unavailable")?;
         match self.receive_reply() {
-            Ok(reply) => checked_drive_reply(reply, receipt).map(Some),
+            Ok(Reply::Refused { code }) => Ok(Some(DriveReply::Refused(code))),
+            Ok(reply) => checked_drive_reply(reply, receipt).map(DriveReply::Progress).map(Some),
             Err(error) => {
                 let cause = match error {
                     ReceiveError::WorkspaceShared => "workspace shared",
