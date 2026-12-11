@@ -140,6 +140,7 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     conduit_semantic_catalog::install_navigation_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut profiles)?;
     conversation_catalog::install(&mut startup, &mut profiles)?;
+    conduit_chat::install_episode_loop_catalog(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_education_catalogs(&mut startup, &mut profiles)?;
     conduit_chat::install_messaging_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_generalized_input_catalogs(&mut startup, &mut profiles)?;
