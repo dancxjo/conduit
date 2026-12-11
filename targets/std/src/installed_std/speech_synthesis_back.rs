@@ -40,7 +40,10 @@ pub(super) static DETERMINISTIC_STREAMING_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) mod cord_probe;
+
 pub(super) struct SpeechSynthesisBack {
+    probe: Option<Box<cord_probe::CordProbe>>,
     continuation: ValueRef,
     pending: Option<RequestId>,
     next_request: u32,
@@ -70,7 +73,11 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                         && output.admitted_bytes == self.maximum_block_bytes
                         && output.value.byte_len <= self.maximum_block_bytes =>
                 {
-                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
+                    let ready = io.output_ready_for(PortId(0), output.value.byte_len);
+                    if let Some(probe) = &mut self.probe {
+                        probe.observe(request.0, output.value.byte_len, ready);
+                    }
+                    if !ready {
                         return StepOutcome::Await;
                     }
                     if self.reply_event_output
@@ -463,6 +470,7 @@ fn prepare(
         continuation,
         pending: None,
         next_request: 0,
+        probe: reply_event_output(placement).then(|| cord_probe::CordProbe::prepare("synthesis")),
         emitted_blocks: 0,
         maximum_blocks: maximum_blocks(placement)?,
         maximum_block_bytes: maximum_block_bytes(placement),
