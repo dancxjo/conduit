@@ -2025,9 +2025,16 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             protocol,
             maximum_millis,
             renewals,
+            startup_member,
             ..
         } if protocol == PROTOCOL && renewals > 0 => runtime
-            .start_owned_body_selected(maximum_millis, None, None, renewals, false)
+            .start_owned_body_selected(
+                maximum_millis,
+                None,
+                startup_member.map(|s| *s),
+                renewals,
+                false,
+            )
             .map(|()| Response::BodyRunRequested {
                 protocol: PROTOCOL,
                 maximum_millis,
