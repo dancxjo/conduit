@@ -4,7 +4,8 @@
 use super::{carrier::Carrier, Owner, StartupMemberSelection};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
-use conduit_plan_lowering::lowering::RemoteCordDirection;
+#[path = "fragments/cord_endpoints.rs"]
+mod cord_endpoints;
 use conduit_std_host::MemberFragmentPreparationReceipt;
 
 #[path = "fragments/cohort_completion.rs"]
@@ -207,54 +208,18 @@ impl Owner {
         let Some((plot_plan, connection)) = selected else {
             return Ok(false);
         };
-        let local = |direction| {
-            let mut exact = None;
-            for (member_index, member) in cohort.prepared.iter().enumerate() {
-                self.require_current_native_member(&member.selection.member)?;
-                let scope = PreparedBodyFragment::prepare_for_host(
-                    &proposal.wake,
-                    &proposal.plan,
-                    &cohort.play,
-                    &member.selection.member.host_advertisement,
-                )
-                .map_err(|_| "fragment Cord host no longer matches the proposal")?;
-                for slot in scope.local_fragments().flatten() {
-                    let fragment = slot.fragment();
-                    if &fragment.plan_id != plot_plan {
-                        continue;
-                    }
-                    let selected = fragment.connections.iter().any(|cord| {
-                        &cord.connection_id == connection
-                            && cord.selected_line.as_ref().is_some_and(|line| {
-                                let endpoint = match direction {
-                                    RemoteCordDirection::Egress => &line.binding.source,
-                                    RemoteCordDirection::Ingress => &line.binding.sink,
-                                };
-                                endpoint.host_id == fragment.host_id
-                                    && endpoint.boot_id == fragment.boot_id
-                            })
-                    });
-                    if !selected {
-                        continue;
-                    }
-                    let receipt = member
-                        .receipt
-                        .fragments
-                        .iter()
-                        .find(|receipt| {
-                            receipt.fragment_id == fragment.fragment_id
-                                && receipt.play.plan_id == fragment.plan_id
-                        })
-                        .ok_or("member receipt omitted the exact Cord endpoint")?;
-                    if exact.replace((member_index, receipt.clone())).is_some() {
-                        return Err("member Cord endpoint appears more than once".into());
-                    }
-                }
-            }
-            exact.ok_or_else(|| "member Cord endpoint is absent".to_string())
-        };
-        let (source_index, source) = local(RemoteCordDirection::Egress)?;
-        let (sink_index, sink) = local(RemoteCordDirection::Ingress)?;
+        let participants = cohort.prepared.iter().map(|member| {
+            self.require_current_native_member(&member.selection.member)?;
+            Ok((&member.selection.member.host_advertisement, &member.receipt))
+        });
+        let ((source_index, source), (sink_index, sink)) = cord_endpoints::resolve(
+            &proposal.wake,
+            &proposal.plan,
+            &cohort.play,
+            plot_plan,
+            connection,
+            participants,
+        )?;
         if source_index == sink_index {
             return Err("protected Cord requires two independently prepared members".into());
         }
