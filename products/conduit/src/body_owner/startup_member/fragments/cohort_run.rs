@@ -21,7 +21,8 @@ pub(super) struct FragmentRun {
     stop_at: Instant,
     next_round: Instant,
     next_cord: usize,
-    slow_drive_observations: u8,
+    slow_drive_observations: u16,
+    drive_round_ordinal: u64,
 }
 
 impl FragmentRun {
@@ -43,6 +44,7 @@ impl FragmentRun {
             next_round: now,
             next_cord: 0,
             slow_drive_observations: 0,
+            drive_round_ordinal: 0,
         })
     }
 
@@ -52,18 +54,27 @@ impl FragmentRun {
 
     pub(super) fn observe_drive_answer(&mut self, play: &str, part: &str, elapsed: Duration) {
         const MINIMUM_SLOW_ANSWER: Duration = Duration::from_millis(120);
-        const MAXIMUM_OBSERVATIONS: u8 = 128;
-        if elapsed < MINIMUM_SLOW_ANSWER || self.slow_drive_observations >= MAXIMUM_OBSERVATIONS {
+        const MAXIMUM_OBSERVATIONS: u16 = 256;
+        const SAMPLE_EVERY_ROUNDS: u64 = 4;
+        if !self.drive_round_ordinal.is_multiple_of(SAMPLE_EVERY_ROUNDS)
+            || elapsed < MINIMUM_SLOW_ANSWER
+            || self.slow_drive_observations >= MAXIMUM_OBSERVATIONS
+        {
             return;
         }
         if let Ok(stamp) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             self.slow_drive_observations += 1;
             eprintln!(
-                "conduit-proof member-drive stage=slow-answer play={play} part={part} elapsed_us={} answer_epoch_us={}",
+                "conduit-proof member-drive stage=slow-answer play={play} part={part} round={} elapsed_us={} answer_epoch_us={}",
+                self.drive_round_ordinal,
                 elapsed.as_micros(),
                 stamp.as_micros()
             );
         }
+    }
+
+    pub(super) fn observed_drive_round_complete(&mut self) {
+        self.drive_round_ordinal = self.drive_round_ordinal.saturating_add(1);
     }
 
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {

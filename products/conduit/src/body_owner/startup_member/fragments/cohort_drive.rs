@@ -118,6 +118,7 @@ impl FragmentMemberCohort {
             self.prepared.iter().map(|member| member.drive),
         );
         if answered {
+            self.run.observed_drive_round_complete();
             for member in &mut self.prepared {
                 member.drive = DriveRound::Ready;
             }
