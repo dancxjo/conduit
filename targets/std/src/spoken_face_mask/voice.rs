@@ -208,3 +208,29 @@ fn human_leaf(identity: &str) -> String {
         .unwrap_or(identity)
         .replace(['-', '_'], " ")
 }
+
+/// Only the selected civil clock's local-time property supplies the minute.
+pub(super) fn civil_minute(face: &Face, clause: &FaceUtteranceClause) -> String {
+    use chrono::{NaiveTime, Timelike};
+    let time = match &clause.provenance {
+        FaceUtteranceProvenance::Property(source) => face.properties.get(*source.index() as usize),
+        _ => None,
+    }
+    .and_then(|property| match &property.value {
+        FacePropertyValue::Text(value) if property.name == "local-time" => {
+            NaiveTime::parse_from_str(value, "%H:%M:%S").ok()
+        }
+        _ => None,
+    });
+    match time {
+        Some(time) => {
+            let (pm, hour) = time.hour12();
+            format!(
+                "It is {hour}:{:02} {}.",
+                time.minute(),
+                if pm { "PM" } else { "AM" }
+            )
+        }
+        None => "The current time is unavailable.".into(),
+    }
+}
