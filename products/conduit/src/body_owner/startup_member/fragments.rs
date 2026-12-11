@@ -186,6 +186,13 @@ impl Owner {
         if covered != total {
             return Err("fragment cohort does not cover the exact Body assignment".into());
         }
+        // Fixed owner buffers must be admitted before local kernels. The initial
+        // observation is scratch space reused by sequential handshakes.
+        let mut observation = self.host.prepare_startup_member_host_observation()?;
+        let workspaces = members
+            .iter()
+            .map(|_| self.host.prepare_startup_member_control_workspace())
+            .collect::<Result<Vec<_>, _>>()?;
         let mut carriers = Vec::with_capacity(members.len());
         let (play, mut local, mut resident) = if has_residents {
             let (play, local, resident) = prepare_mixed_owner(
@@ -209,20 +216,26 @@ impl Owner {
         };
         // Local preparation can outlast the initial authenticated transport read.
         // Complete each member handshake before opening the next connection.
-        let authenticate = members.iter().try_for_each(|&selection| {
-            let mut carrier = Carrier::connect(self, selection)?;
-            carrier.authenticate(
-                self,
-                selection,
-                &proposal.wake,
-                &proposal.plan,
-                &play,
-                maximum_millis,
-                conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS,
-            )?;
-            carriers.push((selection, carrier));
-            Ok::<(), String>(())
-        });
+        let authenticate =
+            members
+                .iter()
+                .zip(workspaces)
+                .try_for_each(|(&selection, workspace)| {
+                    let mut carrier =
+                        Carrier::connect_prepared(self, selection, workspace, &mut observation)?;
+                    carrier.authenticate(
+                        self,
+                        selection,
+                        &proposal.wake,
+                        &proposal.plan,
+                        &play,
+                        maximum_millis,
+                        conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS,
+                    )?;
+                    carriers.push((selection, carrier));
+                    Ok::<(), String>(())
+                });
+        drop(observation);
         if let Err(error) = authenticate {
             let cleanup =
                 release_unstarted_owner(&mut self.host, local.as_mut(), resident.as_mut());

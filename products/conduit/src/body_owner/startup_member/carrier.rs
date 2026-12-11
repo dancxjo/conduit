@@ -5,7 +5,7 @@ use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, Federation
 use conduit_std_host::{
     body_execution::{
         DelegatedBodyPreparationReceipt, DelegatedBodyTerminalReceipt,
-        StartupMemberControlWorkspace, StartupOwnerChallenge,
+        StartupMemberControlWorkspace, StartupMemberHostObservation, StartupOwnerChallenge,
     },
     secure_websocket::SecureWebSocketClientLine,
     MemberFragmentPreparationReceipt, RunControl, RunControlRequestId,
@@ -69,17 +69,22 @@ impl Carrier {
         owner: &Owner,
         selection: &StartupMemberSelection,
     ) -> Result<Box<Self>, String> {
+        let workspace = owner.host.prepare_startup_member_control_workspace()?;
+        let mut observation = owner.host.prepare_startup_member_host_observation()?;
+        Self::connect_prepared(owner, selection, workspace, &mut observation)
+    }
+
+    pub(super) fn connect_prepared(
+        owner: &Owner,
+        selection: &StartupMemberSelection,
+        workspace: StartupMemberControlWorkspace,
+        observation: &mut StartupMemberHostObservation,
+    ) -> Result<Box<Self>, String> {
         owner.require_current_native_member(&selection.member)?;
         selection.validate(
             &selection.member.host_advertisement,
             crate::durable_host::current_time_millis()?,
         )?;
-        // This reserves new buffers before creating or sending on a carrier.
-        let workspace = owner
-            .host
-            .prepare_startup_member_control_workspace()?
-            .into_shared();
-        let mut observation = owner.host.prepare_startup_member_host_observation()?;
         let candidate = selection
             .rendezvous
             .candidates
@@ -110,7 +115,7 @@ impl Carrier {
             transport_binding: candidate.authentication.transport_binding_sha256,
             deadline_request: Some(RunControlRequestId::new("owner/member-deadline")?),
             timeout: Duration::from_millis(u64::from(candidate.attempt_timeout_millis)),
-            workspace,
+            workspace: workspace.into_shared(),
         });
         carrier.offer_digest = carrier.hello(
             &mut selection.rendezvous.copy_session_secret_for_attempt(),
