@@ -226,7 +226,12 @@ impl PreparedNativeSpeech {
             .pcm
             .poll_with_frame_limit(&mut worker.input, &mut worker.output, remaining_frames)
             .map_err(|error| super::classify(&mut worker.child, error));
-        if result.is_err() {
+        if let Err(error) = &result {
+            eprintln!(
+                "conduit Ryan waveform failure pid={} call={} refusal={error:?}",
+                worker.child.id(),
+                self.next.saturating_sub(1)
+            );
             let _ = self.unload();
         }
         result

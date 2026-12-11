@@ -260,6 +260,12 @@ impl PreparedRyanStream {
                 None
             }
             Ok(true) => Some(self.write_prepared_block().and_then(|length| {
+                if self.segments == 1 && length.is_some() {
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                    if let Ok(stamp) = stamp {
+                        eprintln!("conduit-proof stream-order stage=ryan-first-pcm reply={} epoch_ns={}", self.next_reply, stamp.as_nanos());
+                    }
+                }
                 let length = length.ok_or(RyanStreamFailure::InvalidInput)?;
                 Ok(PcmReplyEvent::Frame {
                     reply: self.next_reply,

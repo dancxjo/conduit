@@ -318,16 +318,26 @@ fn terminate_worker(
 }
 
 fn classify(child: &mut Child, fallback: NativeBackingRefusal) -> NativeBackingRefusal {
-    if !matches!(fallback, NativeBackingRefusal::Io) {
+    if !matches!(
+        fallback,
+        NativeBackingRefusal::Io | NativeBackingRefusal::ProviderLost
+    ) {
         return fallback;
     }
     use std::os::unix::process::ExitStatusExt;
-    match child.try_wait() {
-        Ok(Some(status)) if status.signal() == Some(libc::SIGSYS) => {
-            NativeBackingRefusal::ExecutionBoundary
-        }
-        Ok(Some(_)) => NativeBackingRefusal::ProviderLost,
-        _ => fallback,
+    let Ok(Some(status)) = child.try_wait() else {
+        return fallback;
+    };
+    eprintln!(
+        "conduit native model worker exit pid={} code={:?} signal={:?} transport={fallback:?}",
+        child.id(),
+        status.code(),
+        status.signal()
+    );
+    if status.signal() == Some(libc::SIGSYS) {
+        NativeBackingRefusal::ExecutionBoundary
+    } else {
+        NativeBackingRefusal::ProviderLost
     }
 }
 

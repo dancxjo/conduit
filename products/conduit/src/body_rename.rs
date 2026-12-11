@@ -110,7 +110,7 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(250));
     }
 }
-fn read_key(path: &Path) -> Result<[u8; 32], String> {
+pub(crate) fn read_key(path: &Path) -> Result<[u8; 32], String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .map_err(|_| "open rename key file")?

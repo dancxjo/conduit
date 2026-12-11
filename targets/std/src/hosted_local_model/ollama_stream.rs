@@ -183,6 +183,12 @@ impl Session {
             Err(terminal) => return Some(Step::Terminal(self.finish(terminal))),
         };
         self.terminal_after_chunk = response.terminal();
+        if self.terminal_after_chunk.is_some() {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            if let Ok(stamp) = stamp {
+                eprintln!("conduit-proof stream-order stage=ollama-terminal-decoded exchange_pid={} epoch_ns={}", self.child.id(), stamp.as_nanos());
+            }
+        }
         if response.response.is_empty() {
             return None;
         }

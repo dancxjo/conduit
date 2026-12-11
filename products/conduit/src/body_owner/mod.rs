@@ -6,6 +6,8 @@ pub(crate) use controller::published_todo_test_fixture;
 pub(crate) use controller::service_workset_tests::{
     fill_to_last_execution_slot, fixture as service_workset_fixture,
 };
+#[cfg(target_os = "linux")]
+pub(crate) mod installed_rename;
 mod image;
 mod native_observation;
 mod retained_source;

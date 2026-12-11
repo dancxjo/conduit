@@ -187,9 +187,6 @@ impl Owner {
             return Err("fragment cohort does not cover the exact Body assignment".into());
         }
         let mut carriers = Vec::with_capacity(members.len());
-        for &selection in members {
-            carriers.push((selection, Carrier::connect(self, selection)?));
-        }
         let (play, mut local, mut resident) = if has_residents {
             let (play, local, resident) = prepare_mixed_owner(
                 &mut self.host,
@@ -210,7 +207,10 @@ impl Owner {
         } else {
             (play, None, None)
         };
-        let authenticate = carriers.iter_mut().try_for_each(|(selection, carrier)| {
+        // Local preparation can outlast the initial authenticated transport read.
+        // Complete each member handshake before opening the next connection.
+        let authenticate = members.iter().try_for_each(|&selection| {
+            let mut carrier = Carrier::connect(self, selection)?;
             carrier.authenticate(
                 self,
                 selection,
@@ -219,7 +219,9 @@ impl Owner {
                 &play,
                 maximum_millis,
                 conduit_std_host::body_execution::STARTUP_COHORT_ROUND_MILLIS,
-            )
+            )?;
+            carriers.push((selection, carrier));
+            Ok::<(), String>(())
         });
         if let Err(error) = authenticate {
             let cleanup =

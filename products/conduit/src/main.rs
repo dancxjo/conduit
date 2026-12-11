@@ -310,6 +310,8 @@ fn main() {
         Some(cli::Command::Body { command: Some(cli::BodyCommand::AdoptWorkset(args)) }) => durable_host::workset_adoption::run(args),
         #[cfg(target_os = "linux")]
         Some(cli::Command::Body { command: Some(cli::BodyCommand::ProposeWorkset(args)) }) => durable_host::workset_adoption::propose(args),
+        #[cfg(target_os = "linux")]
+        Some(cli::Command::Body { command: Some(cli::BodyCommand::RenameInstalled { command }) }) => durable_host::owner::installed_rename::run(command),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::Rename(args)) }) => body_rename::run(args),
         Some(cli::Command::Body { command: None }) => {
             current_state_dir().and_then(|state_dir| durable_host::body_status(&state_dir, false))
