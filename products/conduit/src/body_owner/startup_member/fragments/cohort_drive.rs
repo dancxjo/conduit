@@ -1,4 +1,4 @@
-//! At most one unanswered Drive per carrier during an owner-participating round.
+//! At most one unanswered Drive per carrier while the owner participates.
 use super::{FragmentMemberCohort, FragmentRunProgress};
 use conduit_std_host::{RunControl, StdHost};
 use std::time::{Duration, Instant};
@@ -32,6 +32,12 @@ impl DriveRound {
         }
         Ok(None)
     }
+    fn recycle_nonterminal_answer(&mut self) {
+        if matches!(self, Self::Answered(progress) if !progress.kernels_drained || !progress.cords_terminal)
+        {
+            *self = Self::Ready;
+        }
+    }
 }
 
 pub(super) fn empty_progress() -> FragmentRunProgress {
@@ -54,7 +60,7 @@ pub(super) fn fold_round(
     mut progress: FragmentRunProgress,
     rounds: impl Iterator<Item = DriveRound>,
 ) -> (FragmentRunProgress, bool) {
-    // See every receipt before recycling any carrier for a new Drive.
+    // Terminal evidence requires a drained receipt from every participant.
     let mut all_answered = true;
     for round in rounds {
         match round {
@@ -113,15 +119,13 @@ impl FragmentMemberCohort {
                 );
             }
         }
-        let (progress, answered) = fold_round(
+        let (progress, _) = fold_round(
             local_progress,
             self.prepared.iter().map(|member| member.drive),
         );
-        if answered {
-            self.run.observed_drive_round_complete();
-            for member in &mut self.prepared {
-                member.drive = DriveRound::Ready;
-            }
+        self.run.advance_drive_probe_turn();
+        for member in &mut self.prepared {
+            member.drive.recycle_nonterminal_answer();
         }
         Ok(progress)
     }
@@ -181,6 +185,48 @@ mod tests {
             ),
             (2, 1, 4, 4)
         );
+    }
+
+    #[test]
+    fn answered_member_advances_while_another_waits_without_resending_waiting_drive() {
+        let mut fast = DriveRound::Ready;
+        let mut slow = DriveRound::Ready;
+        let mut slow_sends = 0;
+        slow.send(|| {
+            slow_sends += 1;
+            Ok(())
+        })
+        .unwrap();
+        let mut fast_sends = 0;
+        for _ in 0..3 {
+            fast.send(|| {
+                fast_sends += 1;
+                Ok(())
+            })
+            .unwrap();
+            fast.poll(|| {
+                Ok(Some(FragmentRunProgress {
+                    kernels_drained: false,
+                    ..empty_progress()
+                }))
+            })
+            .unwrap();
+            assert!(!fold_round(empty_progress(), [fast, slow].into_iter()).1);
+            fast.recycle_nonterminal_answer();
+            slow.recycle_nonterminal_answer();
+            slow.send(|| panic!("an unanswered Drive must not be resent"))
+                .unwrap();
+        }
+        assert_eq!((fast_sends, slow_sends), (3, 1));
+
+        fast.send(|| Ok(())).unwrap();
+        fast.poll(|| Ok(Some(empty_progress()))).unwrap();
+        fast.recycle_nonterminal_answer();
+        fast.send(|| panic!("a terminal member must retain its final receipt"))
+            .unwrap();
+        slow.poll(|| Ok(Some(empty_progress()))).unwrap();
+        let (combined, all_answered) = fold_round(empty_progress(), [fast, slow].into_iter());
+        assert!(all_answered && combined.kernels_drained && combined.cords_terminal);
     }
 
     #[test]

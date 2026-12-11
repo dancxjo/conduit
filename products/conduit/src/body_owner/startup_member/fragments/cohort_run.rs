@@ -22,7 +22,7 @@ pub(super) struct FragmentRun {
     next_round: Instant,
     next_cord: usize,
     slow_drive_observations: u16,
-    drive_round_ordinal: u64,
+    drive_probe_turn: u64,
 }
 
 impl FragmentRun {
@@ -44,7 +44,7 @@ impl FragmentRun {
             next_round: now,
             next_cord: 0,
             slow_drive_observations: 0,
-            drive_round_ordinal: 0,
+            drive_probe_turn: 0,
         })
     }
 
@@ -55,8 +55,8 @@ impl FragmentRun {
     pub(super) fn observe_drive_answer(&mut self, play: &str, part: &str, elapsed: Duration) {
         const MINIMUM_SLOW_ANSWER: Duration = Duration::from_millis(120);
         const MAXIMUM_OBSERVATIONS: u16 = 256;
-        const SAMPLE_EVERY_ROUNDS: u64 = 4;
-        if !self.drive_round_ordinal.is_multiple_of(SAMPLE_EVERY_ROUNDS)
+        const SAMPLE_EVERY_TURNS: u64 = 4;
+        if !self.drive_probe_turn.is_multiple_of(SAMPLE_EVERY_TURNS)
             || elapsed < MINIMUM_SLOW_ANSWER
             || self.slow_drive_observations >= MAXIMUM_OBSERVATIONS
         {
@@ -65,16 +65,16 @@ impl FragmentRun {
         if let Ok(stamp) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             self.slow_drive_observations += 1;
             eprintln!(
-                "conduit-proof member-drive stage=slow-answer play={play} part={part} round={} elapsed_us={} answer_epoch_us={}",
-                self.drive_round_ordinal,
+                "conduit-proof member-drive stage=slow-answer play={play} part={part} owner_turn={} elapsed_us={} answer_epoch_us={}",
+                self.drive_probe_turn,
                 elapsed.as_micros(),
                 stamp.as_micros()
             );
         }
     }
 
-    pub(super) fn observed_drive_round_complete(&mut self) {
-        self.drive_round_ordinal = self.drive_round_ordinal.saturating_add(1);
+    pub(super) fn advance_drive_probe_turn(&mut self) {
+        self.drive_probe_turn = self.drive_probe_turn.saturating_add(1);
     }
 
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {
