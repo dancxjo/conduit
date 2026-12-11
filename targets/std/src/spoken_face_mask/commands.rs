@@ -87,6 +87,8 @@ impl SpokenFaceSession {
                 self.begin_cursor_clauses(selection.speech);
             }
             ReaderCommand::ReadAll
+            | ReaderCommand::ReadCurrentTime
+            | ReaderCommand::ReadRole(_)
             | ReaderCommand::ReadCurrentItems
             | ReaderCommand::Next
             | ReaderCommand::Previous
@@ -99,7 +101,17 @@ impl SpokenFaceSession {
             | ReaderCommand::PreviousRole(_)
             | ReaderCommand::FocusSubject(_)
             | ReaderCommand::FocusAction(_) => {
+                let time_requested = command == ReaderCommand::ReadCurrentTime;
                 let reading_command = match command {
+                    ReaderCommand::ReadCurrentTime => FaceReadingCommand::ReadRoleProperty(
+                        FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
+                        conduit_face::FaceDisclosureLevel::Primary,
+                        "local-time".into(),
+                    ),
+                    ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
+                        role,
+                        conduit_face::FaceDisclosureLevel::Primary,
+                    ),
                     ReaderCommand::ReadAll => FaceReadingCommand::ReadAll,
                     ReaderCommand::ReadCurrentItems => FaceReadingCommand::ReadRoleAtDisclosure(
                         FaceRole::Item,
@@ -129,6 +141,8 @@ impl SpokenFaceSession {
                         | FaceReadingCommand::PreviousAction
                         | FaceReadingCommand::PreviousRole(_)
                 );
+                let reading_role =
+                    matches!(&reading_command, FaceReadingCommand::ReadRoleWording(_, _));
                 let reading_current_items = matches!(
                     reading_command,
                     FaceReadingCommand::ReadRoleAtDisclosure(
@@ -149,13 +163,21 @@ impl SpokenFaceSession {
                 if outcome.at_boundary {
                     self.begin_message(if reading_current_items {
                         "No current items.".into()
+                    } else if time_requested {
+                        "The current time is unavailable.".into()
+                    } else if reading_role {
+                        "No matching current subject.".into()
                     } else if moving_backward {
                         "No previous matching item. Focus unchanged.".into()
                     } else {
                         "No next matching item. Focus unchanged.".into()
                     });
                 } else {
-                    self.begin_cursor_clauses(ProjectionSpeech::Exact);
+                    self.begin_cursor_clauses(if time_requested {
+                        ProjectionSpeech::CivilMinute
+                    } else {
+                        ProjectionSpeech::Exact
+                    });
                 }
             }
             ReaderCommand::Stop => {

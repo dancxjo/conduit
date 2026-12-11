@@ -8,6 +8,20 @@ use patchbay_hosted::HostedPatchbayAdapter;
 use std::sync::Arc;
 
 #[test]
+fn current_reading_survives_face_refresh_within_one_encounter() {
+    assert!(accepts_refreshed_face("What time is it?", true));
+    assert!(!accepts_refreshed_face("What time is it?", false));
+    for line in [
+        "repeat",
+        "activate",
+        "What did I tell you?",
+        "edit value yes",
+    ] {
+        assert!(!accepts_refreshed_face(line, true));
+    }
+}
+
+#[test]
 fn read_current_items_is_a_generic_spoken_command() {
     let advertisement = StdHost::new().advertisement().clone();
     let door = ZeroBodyFrontDoor::from_model(
@@ -26,6 +40,23 @@ fn read_current_items_is_a_generic_spoken_command() {
     let (face, show) =
         super::super::present(&draft, &basis, &mut execution, &mut Vec::new()).unwrap();
     let reader = SpokenFaceSession::new(face.clone(), show).unwrap();
+    assert_eq!(
+        parse_command("read the clock", &reader, &face),
+        Ok(ReaderCommand::ReadRole(FaceRole::Semantic(kind_id(
+            "time/civil-observation"
+        ))))
+    );
+    for request in [
+        "What time is it?",
+        "What time is it now?",
+        "What is the current time?",
+    ] {
+        assert_eq!(
+            parse_command(request, &reader, &face),
+            Ok(ReaderCommand::ReadCurrentTime)
+        );
+    }
+    assert!(parse_command("What time is it in the document?", &reader, &face).is_err());
     assert_eq!(
         parse_command("read remaining", &reader, &face),
         Ok(ReaderCommand::ReadItemPage)

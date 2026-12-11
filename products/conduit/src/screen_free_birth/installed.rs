@@ -348,9 +348,10 @@ fn run_body(
             return Err("installed owner changed Body identity".into());
         }
         if current != face || host != advertisement {
-            // The line was entered while the previous Face was on offer. Even
-            // a bare `activate` must never be reinterpreted after refreshing
-            // the reader's focus and Show against a different owner state.
+            let accept = super::input::accepts_refreshed_face(
+                &line,
+                host == advertisement && current.basis.wake_id == face.basis.wake_id,
+            );
             execution.close_without_input().map_err(debug_error)?;
             face = current;
             advertisement = host;
@@ -362,11 +363,11 @@ fn run_body(
             wardrobe = None;
             writeln!(
                 output,
-                "Owner Face or Host Boot changed. Face revision {} is current. Read-only help and read all use the new Face; actions must be chosen again.",
+                "Owner Face or Host Boot changed. Face revision {} is current. Actions must be chosen again.",
                 face.revision
             )
                 .map_err(|error| error.to_string())?;
-            if line != "read all" && line != "help" {
+            if !accept {
                 writeln!(
                     output,
                     "Refused the pending command because it named an older Face."
