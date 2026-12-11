@@ -166,11 +166,17 @@ pub(super) fn prepare_mixed_owner(
     ),
     String,
 > {
+    let complement_started = std::time::Instant::now();
     let (play, complement) = host.prepare_owner_fragment_complement(wake, plan)?;
+    super::super::carrier::startup_timing("owner-complement-prepare", complement_started);
     let mut local =
         complement.map(|prepared| LocalParticipant::from_prepared(prepared, expires_at_millis));
+    let resident_started = std::time::Instant::now();
     match ResidentParticipant::prepare(host, wake, plan, &play, sources) {
-        Ok(resident) => Ok((play, local, resident)),
+        Ok(resident) => {
+            super::super::carrier::startup_timing("resident-prepare", resident_started);
+            Ok((play, local, resident))
+        }
         Err(error) => {
             release_unstarted_owner(host, local.as_mut(), None)?;
             Err(error)

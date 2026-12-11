@@ -21,6 +21,13 @@ mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
 
+pub(super) fn startup_timing(phase: &str, started: Instant) {
+    eprintln!(
+        "conduit-proof cohort-startup phase={phase} elapsed_us={}",
+        started.elapsed().as_micros()
+    );
+}
+
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
     session_id: [u8; 32],
@@ -96,6 +103,7 @@ impl Carrier {
             .find(|c| c.candidate_id == selection.candidate_id)
             .ok_or("selected startup candidate is absent")?;
         let address = crate::durable_host::routed_join::route_address(&candidate.reachability)?;
+        let connect_started = Instant::now();
         let line = SecureWebSocketClientLine::connect_pinned(
             address,
             &candidate.reachability,
@@ -105,6 +113,7 @@ impl Carrier {
             conduit_std_host::body_execution::STARTUP_MEMBER_HOST_OBSERVATION_BYTES as u32,
         )
         .map_err(|_| "startup member authenticated connection failed")?;
+        startup_timing("secure-connect", connect_started);
         let mut session_id = [0; 32];
         getrandom::fill(&mut session_id).map_err(|_| "startup session randomness unavailable")?;
         if session_id == [0; 32] {
@@ -121,11 +130,13 @@ impl Carrier {
             timeout: Duration::from_millis(u64::from(candidate.attempt_timeout_millis)),
             workspace: workspace.into_shared(),
         });
+        let hello_started = Instant::now();
         carrier.offer_digest = carrier.hello(
             &mut selection.rendezvous.copy_session_secret_for_attempt(),
             &selection.member.host_advertisement,
             observation.buffer(),
         )?;
+        startup_timing("member-hello", hello_started);
         carrier
             .line
             .restrict_message_bound(
@@ -145,6 +156,7 @@ impl Carrier {
         maximum_millis: u64,
         round_millis: u64,
     ) -> Result<(), String> {
+        let authentication_started = Instant::now();
         let now = crate::durable_host::current_time_millis()?;
         let session = Session {
             id: self.session_id,
@@ -219,6 +231,7 @@ impl Carrier {
                 session_id,
                 member_offer_digest,
             } if session_id == self.session_id && member_offer_digest == self.offer_digest => {
+                startup_timing("member-authenticate", authentication_started);
                 Ok(())
             }
             _ => Err("startup original owner resume was refused".into()),

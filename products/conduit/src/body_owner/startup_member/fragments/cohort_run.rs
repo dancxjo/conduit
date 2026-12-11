@@ -201,11 +201,18 @@ impl Owner {
         cohort.run.phase = Phase::Uncertain;
         let (next, turn) = match phase {
             Phase::Prepared => {
+                let started = Instant::now();
                 if self.prepare_next_fragment_cohort_cord(root, cohort, cohort.run.next_cord)? {
+                    eprintln!(
+                        "conduit-proof cohort-startup phase=prepare-cord ordinal={} elapsed_us={}",
+                        cohort.run.next_cord,
+                        started.elapsed().as_micros()
+                    );
                     cohort.run.next_cord += 1;
                     (Phase::Prepared, Turn::PreparedCord)
                 } else {
                     self.commit_fragment_member_cohort(root, cohort)?;
+                    super::super::carrier::startup_timing("cohort-commit", started);
                     (Phase::CordStartup, Turn::Started)
                 }
             }

@@ -69,6 +69,7 @@ impl Carrier {
         play: &BodyPlayIdentity,
         actual: &HostAdvertisement,
     ) -> Result<MemberFragmentPreparationReceipt, String> {
+        let started = std::time::Instant::now();
         self.send_command(&FragmentCommand::Prepare {
             session_id: self.session_id,
             wake,
@@ -83,6 +84,7 @@ impl Carrier {
                     && receipt.offer_generation == actual.offer_generation
                     && !receipt.fragments.is_empty() =>
             {
+                startup_timing("member-prepare", started);
                 Ok(*receipt)
             }
             Reply::Refused { code } => Err(format!("member refused fragment preparation: {code}")),
