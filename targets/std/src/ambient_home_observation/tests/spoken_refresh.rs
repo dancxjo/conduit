@@ -99,7 +99,10 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                 .unwrap();
             assert_eq!(readout.face_id, face.identity.as_str());
             assert_eq!(readout.show_id, show.show_id.as_str());
-            assert_eq!(readout.clauses, [wording.text.clone()]);
+            assert_eq!(
+                readout.clauses.as_slice(),
+                std::slice::from_ref(&wording.text)
+            );
             reader
                 .command(face, show, ReaderCommand::ReadCurrentTime, sequence + 1)
                 .unwrap();
