@@ -90,14 +90,28 @@ impl Owner {
             .admissions
             .clone()
             .ok_or("member return has no admission custody")?;
-        if manager
+        let mut part_receipts = manager
             .receipts
             .iter()
             .rev()
-            .find(|receipt| receipt.credential.part_id == credential.part_id)
-            .is_none_or(|receipt| receipt.credential != *credential)
-        {
-            return Err("member return credential is stale or unknown".into());
+            .filter(|receipt| receipt.credential.part_id == credential.part_id);
+        let latest = part_receipts
+            .next()
+            .ok_or("member return credential is stale or unknown")?;
+        if latest.credential != *credential {
+            // A lost completion can leave the member exactly one receipt
+            // behind. A fresh Boot must still prove the same continuity key
+            // and satisfy ordinary detached Part eligibility below.
+            let recoverable = self.session.evidence().body.state == conduit_body::BodyState::Lulled
+                && latest.credential.host_id == credential.host_id
+                && latest.credential.boot_id != advertisement.boot_id
+                && credential.boot_id != advertisement.boot_id
+                && part_receipts
+                    .next()
+                    .is_some_and(|receipt| receipt.credential == *credential);
+            if !recoverable {
+                return Err("member return credential is stale or unknown".into());
+            }
         }
         let mut nonce = [0; 32];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
