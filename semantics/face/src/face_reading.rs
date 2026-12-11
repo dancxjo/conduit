@@ -18,6 +18,7 @@ pub enum FaceReadingCommand {
     /// Read only subjects matching an exact semantic role and disclosure.
     ReadRoleAtDisclosure(FaceRole, FaceDisclosureLevel),
     ReadRoleWording(FaceRole, FaceDisclosureLevel),
+    ReadRoleProperty(FaceRole, FaceDisclosureLevel, String),
     Next,
     Previous,
     Repeat,
@@ -60,8 +61,13 @@ pub struct FaceReadingRefresh {
     pub interrupted: bool,
 }
 
-/// A cursor and a finite pending selection, never a second copy of Face truth.
-/// The retained plan is the existing provenance-bearing aural projection.
+#[derive(Debug)]
+enum RoleClause {
+    Subject,
+    Wording,
+    Property(String),
+}
+
 #[derive(Debug)]
 enum PendingReading {
     Projected(VecDeque<usize>),
@@ -71,12 +77,14 @@ enum PendingReading {
     },
     Filtered {
         next: usize,
-        wording: bool,
+        clause: RoleClause,
         role: FaceRole,
         level: FaceDisclosureLevel,
     },
 }
 
+/// A cursor and a finite pending selection, never a second copy of Face truth.
+/// The retained plan is the existing provenance-bearing aural projection.
 #[derive(Debug)]
 pub struct FaceReadingCursor {
     plan: FaceUtterancePlan,
@@ -157,7 +165,6 @@ impl FaceReadingCursor {
         };
         let interrupted = self.pending.take().is_some();
         let mut at_boundary = false;
-        let wording = matches!(command, FaceReadingCommand::ReadRoleWording(_, _));
         match command {
             FaceReadingCommand::ReadAll => {
                 self.pending = Some(PendingReading::Range {
@@ -165,18 +172,15 @@ impl FaceReadingCursor {
                     end: self.plan.clauses.len(),
                 });
             }
-            FaceReadingCommand::ReadRoleWording(role, level)
-            | FaceReadingCommand::ReadRoleAtDisclosure(role, level) => {
-                if let Some(next) = self.next_matching(current_face, 0, &role, level, wording) {
-                    self.pending = Some(PendingReading::Filtered {
-                        next,
-                        role,
-                        level,
-                        wording,
-                    });
-                } else {
-                    at_boundary = true;
-                }
+            FaceReadingCommand::ReadRoleAtDisclosure(role, level) => {
+                at_boundary = !self.select_role(current_face, role, level, RoleClause::Subject);
+            }
+            FaceReadingCommand::ReadRoleWording(role, level) => {
+                at_boundary = !self.select_role(current_face, role, level, RoleClause::Wording);
+            }
+            FaceReadingCommand::ReadRoleProperty(role, level, property) => {
+                at_boundary =
+                    !self.select_role(current_face, role, level, RoleClause::Property(property));
             }
             FaceReadingCommand::Next => {
                 if self.focus + 1 == self.plan.clauses.len() {
@@ -297,16 +301,16 @@ impl FaceReadingCursor {
                 next,
                 role,
                 level,
-                wording,
+                clause,
             } => {
-                let Some(found) = self.next_matching(current_face, next, &role, level, wording)
+                let Some(found) = self.next_matching(current_face, next, &role, level, &clause)
                 else {
                     return Ok(None);
                 };
                 if found + 1 < self.plan.clauses.len() {
                     self.pending = Some(PendingReading::Filtered {
                         next: found + 1,
-                        wording,
+                        clause,
                         role,
                         level,
                     });
@@ -360,22 +364,52 @@ impl FaceReadingCursor {
         Ok(())
     }
 
+    fn select_role(
+        &mut self,
+        face: &Face,
+        role: FaceRole,
+        level: FaceDisclosureLevel,
+        clause: RoleClause,
+    ) -> bool {
+        let Some(next) = self.next_matching(face, 0, &role, level, &clause) else {
+            return false;
+        };
+        self.pending = Some(PendingReading::Filtered {
+            next,
+            role,
+            level,
+            clause,
+        });
+        true
+    }
+
     fn next_matching(
         &self,
         face: &Face,
         from: usize,
         role: &FaceRole,
         level: FaceDisclosureLevel,
-        wording: bool,
+        clause: &RoleClause,
     ) -> Option<usize> {
         (from..self.plan.clauses.len()).find(|index| {
-            let subject_id = match (&self.plan.clauses[*index].provenance, wording) {
-                (FaceUtteranceProvenance::Subject(source), false) => source.identity(),
-                (FaceUtteranceProvenance::Text(source), true) => {
+            let subject_id = match (&self.plan.clauses[*index].provenance, clause) {
+                (FaceUtteranceProvenance::Subject(source), RoleClause::Subject) => {
+                    source.identity()
+                }
+                (FaceUtteranceProvenance::Text(source), RoleClause::Wording) => {
                     let Some(text) = face.text.get(*source.index() as usize) else {
                         return false;
                     };
                     &text.subject
+                }
+                (FaceUtteranceProvenance::Property(source), RoleClause::Property(name)) => {
+                    let Some(property) = face.properties.get(*source.index() as usize) else {
+                        return false;
+                    };
+                    if &property.name != name {
+                        return false;
+                    }
+                    &property.subject
                 }
                 _ => return false,
             };

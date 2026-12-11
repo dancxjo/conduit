@@ -19,6 +19,7 @@ pub struct ReaderProjection {
 pub enum ProjectionSpeech {
     Exact,
     Graph,
+    CivilMinute,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,7 @@ pub enum ReaderCommand {
     ReadCurrentItems,
     /// Speak primary clauses of the requested role on the acknowledged Face.
     ReadRole(FaceRole),
+    ReadCurrentTime,
     /// Begin a finite page of primary items from the current Face.
     ReadItemPage,
     /// Continue that exact Face selection; refuse after a revision change.
@@ -62,14 +64,19 @@ impl ReaderCommand {
     /// questions continue through the Body's offered conversation action.
     pub fn requested_reading(text: &str) -> Option<Self> {
         let request = text.trim().trim_end_matches(['?', '.']);
-        ["read the clock", "what time is it", "what time is it now"]
-            .iter()
-            .any(|phrase| request.eq_ignore_ascii_case(phrase))
-            .then(|| {
-                Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
-                    "time/civil-observation",
-                )))
-            })
+        if request.eq_ignore_ascii_case("read the clock") {
+            return Some(Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
+                "time/civil-observation",
+            ))));
+        }
+        [
+            "what time is it",
+            "what time is it now",
+            "what is the current time",
+        ]
+        .iter()
+        .any(|phrase| request.eq_ignore_ascii_case(phrase))
+        .then_some(Self::ReadCurrentTime)
     }
 }
 
