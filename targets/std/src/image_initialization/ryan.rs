@@ -5,7 +5,7 @@ use crate::{
     native_model_backing::ryan_provider::RyanBodyProvider,
 };
 use conduit_host_hosted::ryan_initialization::{
-    CheckedRyanInitialization, RYAN_BASE_KIND, RYAN_PROVIDER_IMPLEMENTATION,
+    CheckedRyanInitialization, RYAN_BASE_KIND,
 };
 
 pub(crate) struct InitialRyan {
@@ -50,7 +50,7 @@ impl InitialRyan {
             .manifest
             .base_selections
             .iter()
-            .find(|base| base.kind == RYAN_BASE_KIND && base.driver == RYAN_PROVIDER_IMPLEMENTATION)
+            .find(|base| base.kind == RYAN_BASE_KIND && base.driver == selection.implementation)
             .ok_or("selected IMAGE has no exact Ryan Base")?;
         let selected_voice = |implementation: &str| {
             image
@@ -87,7 +87,7 @@ impl InitialRyan {
             base_id: base.id.as_str().into(),
             provider_instance_id: instance_id,
             provider_generation: config.offer_generation.0,
-            implementation_id: RYAN_PROVIDER_IMPLEMENTATION.into(),
+            implementation_id: base.driver.as_str().into(),
             mechanism_family: RYAN_BASE_KIND.into(),
             enforcement_class: BaseEnforcementClass::Cooperative,
             lifecycle: BaseLifecycle::Ready,

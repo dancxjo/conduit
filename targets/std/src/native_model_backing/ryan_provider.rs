@@ -51,6 +51,7 @@ impl RyanBodyProvider {
             grant_id,
             reviewed_identity,
             maximum_calls,
+            256 * 1024 * 1024,
             false,
         )
     }
@@ -78,6 +79,7 @@ impl RyanBodyProvider {
             grant_id,
             reviewed_identity,
             maximum_calls,
+            256 * 1024 * 1024,
             true,
         )
     }
@@ -93,6 +95,7 @@ impl RyanBodyProvider {
         grant_id: &str,
         reviewed_identity: Option<[u8; 32]>,
         maximum_calls: u16,
+        private_backing_bytes: u64,
         reply_events: bool,
     ) -> Result<Self, String> {
         let resource = super::ryan_local::load_checkpoint(checkpoint)?;
@@ -108,7 +111,7 @@ impl RyanBodyProvider {
                 maximum_calls,
             },
             NativeBackingGrant {
-                maximum_private_bytes: 256 * 1024 * 1024,
+                maximum_private_bytes: private_backing_bytes,
                 maximum_fixed_mapping_bytes: 512 * 1024 * 1024,
             },
             grant_id,
@@ -249,6 +252,7 @@ impl RyanBodyProvider {
             "grant/installed-ryan",
             Some(digest),
             selection.maximum_calls,
+            selection.private_backing_bytes,
             reply_events,
         )
     }

@@ -12,7 +12,7 @@ use conduit_host_make::{
 use conduit_std_host::StdHost;
 use conduit_workspace_make::{
     ollama_initialization::{OLLAMA_BASE_KIND, OLLAMA_PROVIDER_IMPLEMENTATION},
-    ryan_initialization::{CheckedRyanInitialization, RYAN_BASE_KIND, RYAN_PROVIDER_IMPLEMENTATION},
+    ryan_initialization::{CheckedRyanInitialization, FUNDED_RYAN_PROVIDER_IMPLEMENTATION, RYAN_BASE_KIND, RYAN_PROVIDER_IMPLEMENTATION},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -318,7 +318,7 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
                 }
-                Some(OLLAMA_PROVIDER_IMPLEMENTATION | RYAN_PROVIDER_IMPLEMENTATION) => {
+                Some(OLLAMA_PROVIDER_IMPLEMENTATION | RYAN_PROVIDER_IMPLEMENTATION | FUNDED_RYAN_PROVIDER_IMPLEMENTATION) => {
                     if !cfg!(all(
                         feature = "native-model-backing",
                         target_os = "linux",
@@ -330,7 +330,7 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                                 .into(),
                         );
                     }
-                    if implementation == Some(RYAN_PROVIDER_IMPLEMENTATION) {
+                    if matches!(implementation, Some(RYAN_PROVIDER_IMPLEMENTATION | FUNDED_RYAN_PROVIDER_IMPLEMENTATION)) {
                         CheckedRyanInitialization::from_configuration(&checked)?;
                     }
                 }

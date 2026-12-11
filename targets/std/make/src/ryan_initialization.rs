@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 pub const RYAN_BASE_KIND: &str = "speech/synthesizer";
 pub const RYAN_PROVIDER_IMPLEMENTATION: &str = "std/ryan-native-provider@1";
+pub const FUNDED_RYAN_PROVIDER_IMPLEMENTATION: &str = "std/ryan-native-provider@2";
+pub const RYAN_DEFAULT_PRIVATE_BYTES: u64 = 256 * 1024 * 1024;
+pub const RYAN_MAXIMUM_PRIVATE_BYTES: u64 = 352 * 1024 * 1024;
 pub const RYAN_PROVIDER_POOL: &str = "pool/ryan-native-voice";
 pub const RYAN_CONTENT_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -41,6 +44,30 @@ fn contract() -> BaseInitializationContract {
 
 pub(super) fn catalog_entry() -> (String, BaseInitializationContract) {
     (RYAN_PROVIDER_IMPLEMENTATION.into(), contract())
+}
+
+pub(super) fn funded_catalog_entry() -> (String, BaseInitializationContract) {
+    (FUNDED_RYAN_PROVIDER_IMPLEMENTATION.into(), funded_contract())
+}
+
+fn funded_contract() -> BaseInitializationContract {
+    let mut contract = contract();
+    contract.fields.push(KindConfigurationField {
+        key: "private_backing_bytes".into(),
+        default_value: ConfigurationValue::U64(RYAN_DEFAULT_PRIVATE_BYTES),
+        rule: KindConfigurationRule::U64Range {
+            minimum: RYAN_DEFAULT_PRIVATE_BYTES,
+            maximum: RYAN_MAXIMUM_PRIVATE_BYTES,
+        },
+    });
+    contract
+}
+
+pub(super) fn funded_offer() -> ImplementationOffer {
+    let mut offer = offer();
+    offer.implementation_id = FUNDED_RYAN_PROVIDER_IMPLEMENTATION.into();
+    offer.implementation_revision = 2;
+    offer
 }
 
 pub(super) fn offer() -> ImplementationOffer {
@@ -113,6 +140,8 @@ pub struct CheckedRyanInitialization {
     pub runtime_library: String,
     pub content_sha256: String,
     pub maximum_calls: u16,
+    pub private_backing_bytes: u64,
+    pub implementation: String,
 }
 
 impl CheckedRyanInitialization {
@@ -138,16 +167,25 @@ impl CheckedRyanInitialization {
             || configuration.target.os.as_deref() != Some("linux")
             || configuration.target.architecture != "x86_64"
             || !checked.resolved_bases().iter().any(|(kind, driver)| {
-                kind == RYAN_BASE_KIND && driver == RYAN_PROVIDER_IMPLEMENTATION
+                kind == RYAN_BASE_KIND && matches!(driver.as_str(), RYAN_PROVIDER_IMPLEMENTATION | FUNDED_RYAN_PROVIDER_IMPLEMENTATION)
             })
         {
             return Err("Ryan requires one exact x86_64 Linux provider Base".into());
         }
+        let implementation = checked.resolved_bases().iter()
+            .find(|(kind, _)| kind == RYAN_BASE_KIND)
+            .map(|(_, driver)| driver.as_str())
+            .ok_or("Ryan Base has no selected implementation")?;
+        let initialization_contract = if implementation == FUNDED_RYAN_PROVIDER_IMPLEMENTATION {
+            funded_contract()
+        } else {
+            contract()
+        };
         let values = base
             .initialization
             .as_ref()
             .ok_or("Ryan requires checked artifact initialization")?
-            .checked_values(&contract())?;
+            .checked_values(&initialization_contract)?;
         let text = |key| match values.get(key) {
             Some(ConfigurationValue::Text(value)) => Ok(value.as_str()),
             _ => Err(format!("Ryan initialization is missing {key}")),
@@ -198,6 +236,11 @@ impl CheckedRyanInitialization {
             runtime_library: text("runtime_library")?.into(),
             content_sha256: content_sha256.into(),
             maximum_calls,
+            private_backing_bytes: match values.get("private_backing_bytes") {
+                Some(ConfigurationValue::U64(bytes)) => *bytes,
+                _ => RYAN_DEFAULT_PRIVATE_BYTES,
+            },
+            implementation: implementation.into(),
         }))
     }
 }

@@ -325,6 +325,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::contract(),
             ),
             ryan_initialization::catalog_entry(),
+            ryan_initialization::funded_catalog_entry(),
             (
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
                 recognition_initialization::whisper_initialization_contract(),
@@ -448,6 +449,7 @@ impl HostMakePackage for HostedMakePackage {
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
                 ryan_initialization::offer(),
+                ryan_initialization::funded_offer(),
                 microphone_initialization::offer(),
                 ollama_initialization::offer(),
                 microphone_initialization::converted_offer(),
