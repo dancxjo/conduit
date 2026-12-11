@@ -81,6 +81,31 @@ impl<S: BorrowMut<TcpStream>> ProtectedTcpFrameCarrier<S> {
         Self { stream, timeout }
     }
 
+    /// Milliseconds since the kernel last received TCP data on this socket.
+    /// This can include a subsequent packet and is not a frame timestamp.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn last_tcp_data_age_ms(&mut self) -> Option<u32> {
+        use std::os::fd::AsRawFd;
+        let mut info = std::mem::MaybeUninit::<libc::tcp_info>::zeroed();
+        let mut len = std::mem::size_of::<libc::tcp_info>() as libc::socklen_t;
+        // The kernel writes at most len bytes into this zeroed output.
+        let status = unsafe {
+            libc::getsockopt(
+                self.stream.borrow_mut().as_raw_fd(),
+                libc::IPPROTO_TCP,
+                libc::TCP_INFO,
+                info.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        if status != 0
+            || (len as usize) < std::mem::offset_of!(libc::tcp_info, tcpi_last_data_recv) + 4
+        {
+            return None;
+        }
+        Some(unsafe { info.assume_init() }.tcpi_last_data_recv)
+    }
+
     /// Observe socket readiness without waiting, consuming bytes, or
     /// changing its mode. EOF is ready so the framed read reports the loss.
     #[cfg(unix)]

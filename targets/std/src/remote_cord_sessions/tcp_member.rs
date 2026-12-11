@@ -40,7 +40,15 @@ pub struct CommittedTcpMemberCord {
     transport: TcpMemberCord,
 }
 
+#[cfg(target_os = "linux")]
+struct ReceiveTiming {
+    previous: std::time::Instant,
+    last_empty: Option<std::time::Instant>,
+}
+
 struct TcpMemberCord {
+    #[cfg(target_os = "linux")]
+    receive_timing: Option<ReceiveTiming>,
     cord: ProtectedMemberCord,
     workspace: MemberCordWorkspace,
     carrier: ProtectedTcpFrameCarrier<TcpStream>,
@@ -85,6 +93,19 @@ impl PreparedMemberCord {
                 workspace,
                 carrier,
                 delivery: None,
+                #[cfg(target_os = "linux")]
+                receive_timing: local
+                    .sessions()
+                    .get(endpoint)
+                    .filter(|session| {
+                        session.direction == RemoteCordDirection::Ingress
+                            && session.binding().value_kind.as_str()
+                                == conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+                    })
+                    .map(|_| ReceiveTiming {
+                        previous: std::time::Instant::now(),
+                        last_empty: None,
+                    }),
                 #[cfg(unix)]
                 pressured: None,
             },
@@ -140,12 +161,58 @@ impl PreparedTcpMemberCord {
         }
         let active = machine.is_active();
         let direction = session.direction;
+        #[cfg(target_os = "linux")]
+        let times = self
+            .transport
+            .receive_timing
+            .as_mut()
+            .filter(|_| machine.checkpoint().next_sequence < 256)
+            .map(|probe| {
+                let now = std::time::Instant::now();
+                (
+                    now,
+                    std::mem::replace(&mut probe.previous, now),
+                    probe.last_empty,
+                )
+            });
         if let Some(event) = self.transport.poll_receive(local, timeout_millis)? {
             if let MemberCordEvent::Pressure { sequence } = event {
                 self.transport.pressured = Some(sequence);
             }
+            #[cfg(target_os = "linux")]
+            let read_end = times.map(|_| std::time::Instant::now());
             self.transport.report_ingress(local, event)?;
+            #[cfg(target_os = "linux")]
+            if let (
+                Some((start, previous, empty)),
+                Some(end),
+                MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }),
+            ) = (times, read_end, event)
+            {
+                let sent = std::time::Instant::now();
+                let wall = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_micros();
+                let age = self
+                    .transport
+                    .carrier
+                    .last_tcp_data_age_ms()
+                    .map(i64::from)
+                    .unwrap_or(-1);
+                let empty_us = empty
+                    .map(|t| start.duration_since(t).as_micros() as i64)
+                    .unwrap_or(-1);
+                eprintln!("pete-pcm-ingress seq={sequence} accept_sent_wall_us={wall} sweep_gap_us={} since_empty_us={empty_us} receive_apply_us={} report_us={} last_tcp_data_age_ms={age}",
+                    start.duration_since(previous).as_micros(), end.duration_since(start).as_micros(), sent.duration_since(end).as_micros());
+            }
             return Ok(Turn::Received(event));
+        }
+        #[cfg(target_os = "linux")]
+        if times.is_some() {
+            if let Some(probe) = &mut self.transport.receive_timing {
+                probe.last_empty = Some(std::time::Instant::now());
+            }
         }
         if let Some(sequence) = self.transport.pressured {
             return Ok(Turn::Pressured { sequence });
