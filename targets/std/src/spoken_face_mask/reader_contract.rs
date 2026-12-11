@@ -30,6 +30,8 @@ pub enum ReaderCommand {
     ReadProjection(Box<ReaderProjection>),
     /// Read the currently primary Item subjects without selected-detail spill.
     ReadCurrentItems,
+    /// Speak primary clauses of the requested role on the acknowledged Face.
+    ReadRole(FaceRole),
     /// Begin a finite page of primary items from the current Face.
     ReadItemPage,
     /// Continue that exact Face selection; refuse after a revision change.
@@ -53,6 +55,22 @@ pub enum ReaderCommand {
         value: Vec<u8>,
     },
     Activate,
+}
+
+impl ReaderCommand {
+    /// Resolve an explicit English request for a semantic reading. Other
+    /// questions continue through the Body's offered conversation action.
+    pub fn requested_reading(text: &str) -> Option<Self> {
+        let request = text.trim().trim_end_matches(['?', '.']);
+        ["read the clock", "what time is it", "what time is it now"]
+            .iter()
+            .any(|phrase| request.eq_ignore_ascii_case(phrase))
+            .then(|| {
+                Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
+                    "time/civil-observation",
+                )))
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

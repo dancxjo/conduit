@@ -87,6 +87,7 @@ impl SpokenFaceSession {
                 self.begin_cursor_clauses(selection.speech);
             }
             ReaderCommand::ReadAll
+            | ReaderCommand::ReadRole(_)
             | ReaderCommand::ReadCurrentItems
             | ReaderCommand::Next
             | ReaderCommand::Previous
@@ -100,6 +101,10 @@ impl SpokenFaceSession {
             | ReaderCommand::FocusSubject(_)
             | ReaderCommand::FocusAction(_) => {
                 let reading_command = match command {
+                    ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
+                        role,
+                        conduit_face::FaceDisclosureLevel::Primary,
+                    ),
                     ReaderCommand::ReadAll => FaceReadingCommand::ReadAll,
                     ReaderCommand::ReadCurrentItems => FaceReadingCommand::ReadRoleAtDisclosure(
                         FaceRole::Item,
@@ -129,6 +134,8 @@ impl SpokenFaceSession {
                         | FaceReadingCommand::PreviousAction
                         | FaceReadingCommand::PreviousRole(_)
                 );
+                let reading_role =
+                    matches!(&reading_command, FaceReadingCommand::ReadRoleWording(_, _));
                 let reading_current_items = matches!(
                     reading_command,
                     FaceReadingCommand::ReadRoleAtDisclosure(
@@ -149,6 +156,8 @@ impl SpokenFaceSession {
                 if outcome.at_boundary {
                     self.begin_message(if reading_current_items {
                         "No current items.".into()
+                    } else if reading_role {
+                        "No matching current subject.".into()
                     } else if moving_backward {
                         "No previous matching item. Focus unchanged.".into()
                     } else {

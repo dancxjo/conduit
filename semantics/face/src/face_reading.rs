@@ -17,6 +17,7 @@ pub enum FaceReadingCommand {
     ReadAll,
     /// Read only subjects matching an exact semantic role and disclosure.
     ReadRoleAtDisclosure(FaceRole, FaceDisclosureLevel),
+    ReadRoleWording(FaceRole, FaceDisclosureLevel),
     Next,
     Previous,
     Repeat,
@@ -70,6 +71,7 @@ enum PendingReading {
     },
     Filtered {
         next: usize,
+        wording: bool,
         role: FaceRole,
         level: FaceDisclosureLevel,
     },
@@ -155,6 +157,7 @@ impl FaceReadingCursor {
         };
         let interrupted = self.pending.take().is_some();
         let mut at_boundary = false;
+        let wording = matches!(command, FaceReadingCommand::ReadRoleWording(_, _));
         match command {
             FaceReadingCommand::ReadAll => {
                 self.pending = Some(PendingReading::Range {
@@ -162,9 +165,15 @@ impl FaceReadingCursor {
                     end: self.plan.clauses.len(),
                 });
             }
-            FaceReadingCommand::ReadRoleAtDisclosure(role, level) => {
-                if let Some(next) = self.next_matching(current_face, 0, &role, level) {
-                    self.pending = Some(PendingReading::Filtered { next, role, level });
+            FaceReadingCommand::ReadRoleWording(role, level)
+            | FaceReadingCommand::ReadRoleAtDisclosure(role, level) => {
+                if let Some(next) = self.next_matching(current_face, 0, &role, level, wording) {
+                    self.pending = Some(PendingReading::Filtered {
+                        next,
+                        role,
+                        level,
+                        wording,
+                    });
                 } else {
                     at_boundary = true;
                 }
@@ -284,13 +293,20 @@ impl FaceReadingCursor {
                 });
                 next
             }
-            PendingReading::Filtered { next, role, level } => {
-                let Some(found) = self.next_matching(current_face, next, &role, level) else {
+            PendingReading::Filtered {
+                next,
+                role,
+                level,
+                wording,
+            } => {
+                let Some(found) = self.next_matching(current_face, next, &role, level, wording)
+                else {
                     return Ok(None);
                 };
                 if found + 1 < self.plan.clauses.len() {
                     self.pending = Some(PendingReading::Filtered {
                         next: found + 1,
+                        wording,
                         role,
                         level,
                     });
@@ -350,17 +366,24 @@ impl FaceReadingCursor {
         from: usize,
         role: &FaceRole,
         level: FaceDisclosureLevel,
+        wording: bool,
     ) -> Option<usize> {
         (from..self.plan.clauses.len()).find(|index| {
-            let FaceUtteranceProvenance::Subject(source) = &self.plan.clauses[*index].provenance
-            else {
-                return false;
+            let subject_id = match (&self.plan.clauses[*index].provenance, wording) {
+                (FaceUtteranceProvenance::Subject(source), false) => source.identity(),
+                (FaceUtteranceProvenance::Text(source), true) => {
+                    let Some(text) = face.text.get(*source.index() as usize) else {
+                        return false;
+                    };
+                    &text.subject
+                }
+                _ => return false,
             };
             face.subjects
                 .iter()
-                .any(|subject| subject.identity == *source.identity() && &subject.role == role)
+                .any(|subject| subject.identity == *subject_id && &subject.role == role)
                 && face.disclosures.iter().any(|disclosure| {
-                    disclosure.subject == *source.identity() && disclosure.level == level
+                    disclosure.subject == *subject_id && disclosure.level == level
                 })
         })
     }
