@@ -11,7 +11,16 @@ impl AlsaAplaySession {
         self.check_reply_session()?;
         match PcmReplyEvent::decode(encoded).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                self.write_frame(encoded).map(|()| None)
+                let invoked = std::time::Instant::now();
+                let gap = self.last_commit.map(|last| invoked.duration_since(last));
+                self.write_frame(encoded).map(|()| None).inspect_err(|failure| {
+                    eprintln!(
+                        "conduit-proof playback-end stage=member-write-failure reply={reply} failure={failure:?} gap_before_write_us={:?} write_call_us={} metrics={:?}",
+                        gap.map(|elapsed| elapsed.as_micros()),
+                        invoked.elapsed().as_micros(),
+                        self.metrics
+                    );
+                })
             }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
