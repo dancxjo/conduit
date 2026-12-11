@@ -16,11 +16,14 @@ impl BodyLiveForeQueue {
         let [fragment] = plan.fragments.as_slice() else {
             return Err("FaceInteraction ingress requires one local fragment".into());
         };
-        let [port] = fragment.fore_ports.as_slice() else {
+        let mut inputs = fragment
+            .fore_ports
+            .iter()
+            .filter(|port| port.direction == PortDirection::Input);
+        let (Some(port), None) = (inputs.next(), inputs.next()) else {
             return Err("FaceInteraction ingress requires one exact input Fore".into());
         };
-        if port.direction != PortDirection::Input
-            || port.track != ConnectionTrack::Payload
+        if port.track != ConnectionTrack::Payload
             || port.front_port_id.as_str() != "interaction"
             || port.gear_port_id.as_str() != "interaction"
             || &port.placement_id != owner
@@ -98,3 +101,6 @@ impl BodyLiveForeQueue {
         .try_fold(0usize, usize::checked_add)
     }
 }
+
+#[cfg(test)]
+mod tests;
