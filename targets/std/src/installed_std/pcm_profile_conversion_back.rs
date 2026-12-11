@@ -54,7 +54,10 @@ fn flow(placement: &PlannedGear) -> bool {
             == conduit_std_offers::AUDIO_CONVERT_PCM_FLOW_IMPLEMENTATION
 }
 
+use super::speech_synthesis_back::cord_probe::CordProbe;
+
 pub(super) struct PcmProfileConversionBack {
+    probe: Option<Box<CordProbe>>,
     work: Option<super::audio_stream_budget::AudioStreamBudget>,
     pending: Option<RequestId>,
     maximum_input_bytes: u32,
@@ -78,7 +81,11 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
+                    let ready = io.output_ready_for(PortId(0), output.value.byte_len);
+                    if let Some(probe) = &mut self.probe {
+                        probe.observe(request.0, output.value.byte_len, ready);
+                    }
+                    if !ready {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -360,6 +367,7 @@ fn prepare(
     validate(placement)?;
     Ok(InstalledBack::PcmProfileConversion(
         PcmProfileConversionBack {
+            probe: reply(placement).then(|| CordProbe::prepare("conversion")),
             work: if flow(placement) {
                 None
             } else {
