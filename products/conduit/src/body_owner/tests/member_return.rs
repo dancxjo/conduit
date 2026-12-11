@@ -59,6 +59,66 @@ fn member_return_commits_once_and_replays_only_the_exact_signed_outcome() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
+fn member_return_recovers_lost_receipt_after_owner_and_member_restart() {
+    let (mut owner, root) = owner_fixture();
+    let (prior, key, mut offer) = admit_with_key(&mut owner, &root, "host/return-recovery");
+    owner.member_leave(&root, &prior).unwrap();
+    offer.boot_id = "boot/recovery/2".into();
+    let challenge = owner.begin_member_return(&prior, &offer).unwrap();
+    let lost_proof = prove(&challenge, &key);
+    owner.complete_member_return(&root, &lost_proof).unwrap();
+
+    offer.boot_id = "boot/recovery/3".into();
+    owner.pending_member_return = None;
+    assert!(owner
+        .begin_member_return(&prior, &offer)
+        .unwrap_err()
+        .contains("CandidateNotEligible"));
+    drop(owner);
+    let retained = state::load(&root).unwrap().unwrap();
+    let manager = state::admissions(&root, &retained.body_id).unwrap();
+    let mut owner = Owner::resume(host("boot/recovery-owner/restarted"), retained).unwrap();
+    owner.admissions = manager;
+    owner.persist(&root).unwrap();
+    assert!(owner.complete_member_return(&root, &lost_proof).is_err());
+
+    let mut unknown = prior.clone();
+    unknown.issued_at_millis += 1;
+    assert!(owner.begin_member_return(&unknown, &offer).is_err());
+    let challenge = owner.begin_member_return(&prior, &offer).unwrap();
+    assert_ne!(challenge.nonce, lost_proof.nonce);
+    let valid = prove(&challenge, &key);
+    let mut invalid = valid.clone();
+    invalid.signature[0] ^= 1;
+    let before = owner.session.evidence().clone();
+    assert!(owner.complete_member_return(&root, &invalid).is_err());
+    assert_eq!(owner.session.evidence(), &before);
+
+    let recovered = owner.complete_member_return(&root, &valid).unwrap();
+    assert_eq!(recovered.part_id, prior.part_id);
+    assert_eq!(recovered.host_id, prior.host_id);
+    assert_eq!(recovered.boot_id, offer.boot_id);
+    assert_eq!(
+        state::admissions(&root, &prior.body_id)
+            .unwrap()
+            .unwrap()
+            .receipts
+            .last()
+            .unwrap()
+            .credential,
+        recovered
+    );
+    owner.member_leave(&root, &recovered).unwrap();
+    owner.pending_member_return = None;
+    offer.boot_id = "boot/recovery/4".into();
+    assert_eq!(
+        owner.begin_member_return(&prior, &offer).unwrap_err(),
+        "member return credential is stale or unknown"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn member_return_persistence_failure_neither_attaches_nor_delivers_a_receipt() {
     let (mut owner, root) = owner_fixture();
     let (prior, key, offer) = admit_with_key(&mut owner, &root, "host/return-fault");
