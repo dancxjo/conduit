@@ -194,8 +194,11 @@ impl PreparedRyanStream {
         use conduit_tongues::CommittedReplySpeech;
         let reply = self.next_reply;
         let result = if input == [0] && self.pending.is_some() {
-            self.advance(input, cancelled)
-                .map(|length| length.map(|length| (length, false)))
+            let next = self.advance(input, cancelled);
+            if matches!(next, Ok(None)) {
+                self.observe_reply_progress("segment-pcm-acknowledged", self.segments.saturating_sub(1));
+            }
+            next.map(|length| length.map(|length| (length, false)))
         } else {
             CommittedReplySpeech::decode(input)
                 .map_err(|_| RyanStreamFailure::InvalidInput)
@@ -252,6 +255,7 @@ impl PreparedRyanStream {
         if self.next_reply >= self.maximum_replies {
             return Err(RyanStreamFailure::ReplyLimit);
         }
+        self.observe_reply_progress("segment-dispatch", segment.sequence);
         self.pending_synthesis = Some(self.launch_segment(&segment, &cancelled)?);
         Ok(true)
     }
@@ -278,6 +282,7 @@ impl PreparedRyanStream {
                     }
                 }
                 let length = length.ok_or(RyanStreamFailure::InvalidInput)?;
+                self.observe_reply_progress("segment-first-pcm", self.segments.saturating_sub(1));
                 Ok(PcmReplyEvent::Frame {
                     reply: self.next_reply,
                     encoded: &self.block[..length],
@@ -313,6 +318,7 @@ impl PreparedRyanStream {
                     .ok_or(RyanStreamFailure::InvalidInput)?;
                 let maximum_reply_bytes = u32::try_from(self.maximum_frames * 2)
                     .map_err(|_| RyanStreamFailure::InvalidLimits)?;
+                self.observe_reply_progress("reply-reset-requested", self.segments);
                 self.worker.begin_reply(maximum_reply_bytes)?;
                 self.next_reply = next;
                 self.segments = 0;
@@ -321,6 +327,16 @@ impl PreparedRyanStream {
                 Ok(None)
             }
             _ => Err(RyanStreamFailure::InvalidInput),
+        }
+    }
+
+    fn observe_reply_progress(&self, stage: &str, segment: u32) {
+        if let Ok(stamp) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            eprintln!(
+                "conduit-proof playback-end stage={stage} reply={} segment={segment} epoch_ns={}",
+                self.next_reply,
+                stamp.as_nanos()
+            );
         }
     }
 
