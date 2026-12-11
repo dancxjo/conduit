@@ -84,6 +84,11 @@ impl FaceInteractionLedger {
         Ok(())
     }
 
+    /// Correlate the next operation with the exact interaction admitted at ingress.
+    pub fn front(&self) -> Option<&FaceInteraction> {
+        self.queued.front()
+    }
+
     pub fn finish_front(
         &mut self,
         disposition: FaceInteractionDisposition,
