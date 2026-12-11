@@ -1,4 +1,5 @@
 //! Temporary installed-owner timing witness for one bounded acoustic trial.
+use std::io::{Cursor, Write};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Copy)]
@@ -15,6 +16,7 @@ pub(in super::super) struct CordProbe {
     epoch_us: u128,
     blocks: [Option<Block>; 256],
     used: usize,
+    flushed: usize,
 }
 
 impl CordProbe {
@@ -28,6 +30,7 @@ impl CordProbe {
                 .as_micros(),
             blocks: [None; 256],
             used: 0,
+            flushed: 0,
         })
     }
 
@@ -53,14 +56,34 @@ impl CordProbe {
         });
         if ready {
             block.ready_us = Some(now);
+            if self.used - self.flushed == 8 {
+                self.flush_receipt();
+            }
+        }
+    }
+
+    fn flush_receipt(&mut self) {
+        let mut batch = [0u8; 2048];
+        let mut writer = Cursor::new(&mut batch[..]);
+        for ordinal in self.flushed..self.used {
+            let Some(block) = self.blocks[ordinal] else {
+                return;
+            };
+            if writeln!(writer, "conduit-proof pcm-cord stage={} ordinal={ordinal} request={} bytes={} first_epoch_us={} ready_epoch_us={:?}", self.stage, block.request, block.bytes, self.epoch_us + u128::from(block.seen_us), block.ready_us.map(|n| self.epoch_us + u128::from(n))).is_err() {
+                return;
+            }
+        }
+        let written = writer.position() as usize;
+        if written > 0 {
+            // Diagnostics must never retry or change the disposition of a Step.
+            self.flushed = self.used;
+            let _ = std::io::stderr().lock().write_all(&batch[..written]);
         }
     }
 }
 
 impl Drop for CordProbe {
     fn drop(&mut self) {
-        for (ordinal, block) in self.blocks[..self.used].iter().flatten().enumerate() {
-            eprintln!("conduit-proof pcm-cord stage={} ordinal={ordinal} request={} bytes={} first_epoch_us={} ready_epoch_us={:?}", self.stage, block.request, block.bytes, self.epoch_us + u128::from(block.seen_us), block.ready_us.map(|n| self.epoch_us + u128::from(n)));
-        }
+        self.flush_receipt();
     }
 }
