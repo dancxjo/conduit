@@ -11,6 +11,26 @@ pub(super) enum ReleaseOutcome {
     Unknown,
 }
 
+impl FragmentMemberCohort {
+    pub(in crate::durable_host::owner::controller::startup_member) fn matches_member_releases(
+        &self,
+        recorded: &serde_json::Value,
+    ) -> bool {
+        !self.prepared.is_empty()
+            && recorded.as_array().is_some_and(|members| {
+                members.len() == self.prepared.len()
+                    && members
+                        .iter()
+                        .zip(&self.prepared)
+                        .all(|(actual, expected)| {
+                            expected.release == ReleaseOutcome::Released
+                                && actual["release"] == "released"
+                                && actual["preparation"] == serde_json::json!(expected.receipt)
+                        })
+            })
+    }
+}
+
 impl Owner {
     /// Resume cleanup only when the original synchronous Drive returned a refusal.
     pub(in crate::durable_host::owner::controller::startup_member) fn cancel_after_drive_refusal(
