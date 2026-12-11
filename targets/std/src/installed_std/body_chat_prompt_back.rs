@@ -40,7 +40,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("ready Body Chat prompt output");
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
+                        self.emit_human = true;
                     } else {
                         if !io.output_ready_for(PortId(2), output.value.byte_len) {
                             return StepOutcome::Await;
@@ -112,6 +112,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
 
     fn retains_host_call_input(&self, _request: RequestId, value: ValueRef) -> bool {
         self.queued_human == Some(value)
+    }
+
+    fn step_committed(&mut self) {
+        if self.emit_human {
+            self.queued_human = None;
+            self.emit_human = false;
+        }
     }
 
     fn cancel(&mut self) {
@@ -306,6 +313,19 @@ mod tests {
         assert_eq!(io.test_output(PortId(0)), Some(prompt));
         assert_eq!(io.test_output(PortId(1)), Some(human));
         assert!(back.pending.is_none());
+        // During commit the scheduler asks whether the completed call's
+        // input reference transfers to the outgoing human message.
+        assert!(StepBack::<3>::retains_host_call_input(
+            &back,
+            RequestId(3),
+            human
+        ));
+        StepBack::<3>::step_committed(&mut back);
+        assert!(!StepBack::<3>::retains_host_call_input(
+            &back,
+            RequestId(3),
+            human
+        ));
     }
 
     #[test]
