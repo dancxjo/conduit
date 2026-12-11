@@ -202,9 +202,17 @@ impl PcmProfileConversionHost {
         }
         match event {
             PcmReplyEvent::Frame { encoded, .. } => self.convert_frame(encoded, prefix, output),
-            PcmReplyEvent::Completed { .. } => {
+            PcmReplyEvent::Completed { reply } => {
                 output.clear();
                 output.extend_from_slice(prefix);
+                if let Ok(stamp) =
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                {
+                    eprintln!(
+                        "conduit-proof playback-end stage=owner-converted-completion reply={reply} epoch_ns={}",
+                        stamp.as_nanos()
+                    );
+                }
                 Ok(())
             }
         }
