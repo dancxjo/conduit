@@ -20,6 +20,10 @@ use std::{
 mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
+pub(super) use fragments::DriveReply;
+#[cfg(test)]
+#[path = "carrier/drive_tests.rs"]
+mod drive_tests;
 
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
@@ -339,7 +343,7 @@ impl Carrier {
                                     _ => {
                                         return Err(
                                             "startup cancellation terminal reply differs".into()
-                                        )
+                                        );
                                     }
                                 }
                             }

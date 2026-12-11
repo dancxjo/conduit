@@ -3,6 +3,11 @@
 
 use super::*;
 
+pub(in super::super) enum DriveReply {
+    Progress(crate::durable_host_control::startup_member::FragmentRunProgress),
+    Refused(String),
+}
+
 #[derive(Serialize)]
 #[serde(tag = "operation")]
 pub(super) enum FragmentCommand<'a> {
@@ -186,7 +191,7 @@ impl Carrier {
     pub(in super::super) fn drive_fragments(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
-    ) -> Result<crate::durable_host_control::startup_member::FragmentRunProgress, String> {
+    ) -> Result<DriveReply, String> {
         self.send_command(&FragmentCommand::Drive {
             session_id: self.session_id,
             receipt,
@@ -195,7 +200,8 @@ impl Carrier {
             Reply::FragmentRunProgress {
                 receipt: actual,
                 progress,
-            } if actual.as_ref() == receipt => Ok(progress),
+            } if actual.as_ref() == receipt => Ok(DriveReply::Progress(progress)),
+            Reply::Refused { code } => Ok(DriveReply::Refused(code)),
             _ => {
                 Err("startup execution progress differs from the committed fragment receipt".into())
             }

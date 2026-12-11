@@ -66,6 +66,7 @@ pub(super) struct FragmentMemberCohort {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
+    drive_refused: bool,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     unacknowledged: Option<(Box<Carrier>, String)>,
@@ -145,6 +146,7 @@ impl Owner {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
+            drive_refused: false,
             run,
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
@@ -323,7 +325,13 @@ impl Owner {
             pressured: false,
         };
         for member in &mut cohort.prepared {
-            let progress = member.carrier.drive_fragments(&member.receipt)?;
+            let progress = match member.carrier.drive_fragments(&member.receipt)? {
+                super::carrier::DriveReply::Progress(progress) => progress,
+                super::carrier::DriveReply::Refused(code) => {
+                    cohort.drive_refused = true;
+                    return Err(format!("member refused to drive fragments: {code}"));
+                }
+            };
             result.progressed |= progress.progressed;
             result.kernels_drained &= progress.kernels_drained;
             result.cords_terminal &= progress.cords_terminal;

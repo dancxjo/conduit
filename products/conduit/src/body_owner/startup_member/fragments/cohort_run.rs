@@ -35,6 +35,10 @@ impl FragmentRun {
         })
     }
 
+    pub(super) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {
         if now >= self.deadline {
             return Err("member cohort deadline expired with original custody retained".into());

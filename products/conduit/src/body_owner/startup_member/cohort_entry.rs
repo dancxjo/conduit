@@ -259,7 +259,24 @@ impl CohortWorker {
 
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         if self.stopped {
-            let _ = owner.ensure_execution_retained(root);
+            if owner.ensure_execution_retained(root).is_err() {
+                return Ok(false);
+            }
+            if self.control.stop_requested() {
+                if owner.session.realization().is_none()
+                    && owner.last_execution.as_ref().is_some_and(|receipt| {
+                        receipt["disposition"] == "cancelled"
+                            && receipt["global_play"] == serde_json::json!(self.cohort.play())
+                    })
+                {
+                    return Ok(true);
+                }
+                let result = owner.cancel_after_drive_refusal(root, &mut self.cohort);
+                if owner.execution_persistence_pending {
+                    return Ok(false);
+                }
+                return result;
+            }
             return Ok(false);
         }
         match owner.advance_fragment_cohort_run(root, &mut self.cohort, &self.control) {

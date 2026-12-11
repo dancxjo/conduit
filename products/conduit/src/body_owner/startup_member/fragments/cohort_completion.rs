@@ -1,5 +1,6 @@
 //! Retain the terminal cohort before releasing any original member.
 use super::*;
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -11,6 +12,68 @@ pub(super) enum ReleaseOutcome {
 }
 
 impl Owner {
+    /// Resume cleanup only when the original synchronous Drive returned a refusal.
+    pub(in crate::durable_host::owner::controller::startup_member) fn cancel_after_drive_refusal(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<bool, String> {
+        if !cohort.drive_refused || Instant::now() >= cohort.run.deadline() {
+            return Ok(false);
+        }
+        self.require_committed_fragment_cohort(cohort)?;
+        self.ensure_execution_retained(root)?;
+        super::super::super::state::require_execution_capacity_for(root, 1)?;
+        let Some(mut receipt) = self.last_execution.clone().filter(|receipt| {
+            receipt["schema"] == "conduit.body/member-cohort-execution@1"
+                && receipt["disposition"] == "interrupted"
+                && receipt["global_play"] == serde_json::json!(cohort.play)
+        }) else {
+            return Ok(false);
+        };
+
+        let mut lulled = self.session.clone();
+        let authority = self.host.advertisement();
+        lulled
+            .lull(&authority.host_id, &authority.boot_id, Some(&cohort.play))
+            .map_err(super::super::debug)?;
+
+        // An unknown Cancel outcome must not authorize a second attempt.
+        cohort.drive_refused = false;
+        let mut failure = None;
+        for member in &mut cohort.prepared {
+            if Instant::now() >= cohort.run.deadline() {
+                failure
+                    .get_or_insert_with(|| "member cohort deadline expired during Cancel".into());
+                break;
+            }
+            member.release = match member.carrier.cancel_fragments(&member.receipt) {
+                Ok(()) => ReleaseOutcome::Released,
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    ReleaseOutcome::Unknown
+                }
+            };
+        }
+        receipt["members"] = serde_json::json!(cohort
+            .prepared
+            .iter()
+            .map(|member| {
+                serde_json::json!({"preparation": member.receipt, "release": member.release})
+            })
+            .collect::<Vec<_>>());
+        if let Some(error) = failure {
+            receipt["member_stop_failure"] = serde_json::json!(error);
+            self.retain_execution(root, self.session.clone(), receipt)?;
+            return Ok(false);
+        }
+
+        receipt["disposition"] = serde_json::json!("cancelled");
+        receipt["stop_reason"] = serde_json::json!("operator");
+        self.retain_execution(root, lulled, receipt)?;
+        Ok(true)
+    }
+
     pub(in crate::durable_host::owner::controller::startup_member) fn finish_fragment_cohort(
         &mut self,
         root: &Path,
