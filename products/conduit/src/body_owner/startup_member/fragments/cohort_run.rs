@@ -17,6 +17,7 @@ enum Phase {
 pub(super) struct FragmentRun {
     phase: Phase,
     deadline: Instant,
+    stop_at: Instant,
     next_round: Instant,
     next_cord: usize,
 }
@@ -24,12 +25,14 @@ pub(super) struct FragmentRun {
 impl FragmentRun {
     pub(super) fn new(maximum_millis: u64) -> Result<Self, String> {
         let now = Instant::now();
+        let budget = Duration::from_millis(maximum_millis);
         let deadline = now
-            .checked_add(Duration::from_millis(maximum_millis))
+            .checked_add(budget)
             .ok_or("member cohort deadline overflow")?;
         Ok(Self {
             phase: Phase::Prepared,
             deadline,
+            stop_at: deadline - (budget / 10).min(Duration::from_secs(1)),
             next_round: now,
             next_cord: 0,
         })
@@ -37,6 +40,10 @@ impl FragmentRun {
 
     pub(super) fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    fn stop_window_open(&self, now: Instant) -> bool {
+        self.stop_at <= now && now < self.deadline
     }
 
     fn ready_at(&self, now: Instant) -> Result<Option<Instant>, String> {
@@ -77,7 +84,24 @@ impl Owner {
         if control.stop_requested() {
             return Err("member cohort stop requested; original custody retained".into());
         }
-        if let Some(until) = cohort.run.ready_at(Instant::now())? {
+        let now = Instant::now();
+        if cohort.run.stop_window_open(now) {
+            match phase {
+                Phase::Prepared => {
+                    return Err("member cohort reached the stop window before Commit; original preparation custody retained".into());
+                }
+                Phase::CordStartup | Phase::Execution => {
+                    cohort.run.phase = Phase::Uncertain;
+                    if self.cancel_at_fragment_deadline(root, cohort)? {
+                        cohort.run.phase = Phase::Released;
+                        return Ok(Turn::Released);
+                    }
+                    return Err("member deadline release is unconfirmed".into());
+                }
+                _ => {}
+            }
+        }
+        if let Some(until) = cohort.run.ready_at(now)? {
             return Ok(Turn::Waiting { until });
         }
 
@@ -141,6 +165,10 @@ mod tests {
         run.next_round = start + MEMBER_ROUND_INTERVAL;
         assert_eq!(run.ready_at(later).unwrap(), Some(run.next_round));
         assert_eq!(run.ready_at(run.next_round).unwrap(), None);
+        assert_eq!(run.deadline - run.stop_at, Duration::from_millis(10));
+        assert!(!run.stop_window_open(run.stop_at - Duration::from_nanos(1)));
+        assert!(run.stop_window_open(run.stop_at));
+        assert!(!run.stop_window_open(run.deadline));
         assert!(run.ready_at(run.deadline).is_err());
     }
 }

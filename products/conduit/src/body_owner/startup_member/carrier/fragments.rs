@@ -247,7 +247,9 @@ impl Carrier {
     pub(in super::super) fn cancel_fragments(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
+        deadline: Instant,
     ) -> Result<(), String> {
+        self.line.tighten_io_deadline(deadline);
         self.send_command(&FragmentCommand::Cancel {
             session_id: self.session_id,
             receipt,

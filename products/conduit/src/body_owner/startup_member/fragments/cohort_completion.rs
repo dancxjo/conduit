@@ -21,10 +21,7 @@ impl Owner {
         if !cohort.drive_refused || Instant::now() >= cohort.run.deadline() {
             return Ok(false);
         }
-        self.require_committed_fragment_cohort(cohort)?;
-        self.ensure_execution_retained(root)?;
-        super::super::super::state::require_execution_capacity_for(root, 1)?;
-        let Some(mut receipt) = self.last_execution.clone().filter(|receipt| {
+        let Some(receipt) = self.last_execution.clone().filter(|receipt| {
             receipt["schema"] == "conduit.body/member-cohort-execution@1"
                 && receipt["disposition"] == "interrupted"
                 && receipt["global_play"] == serde_json::json!(cohort.play)
@@ -32,6 +29,32 @@ impl Owner {
             return Ok(false);
         };
 
+        self.cancel_committed_fragment_cohort(root, cohort, receipt, "operator")
+    }
+
+    pub(super) fn cancel_at_fragment_deadline(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<bool, String> {
+        let receipt = serde_json::json!({
+            "schema": "conduit.body/member-cohort-execution@1",
+            "disposition": "interrupted",
+            "global_play": cohort.play,
+        });
+        self.cancel_committed_fragment_cohort(root, cohort, receipt, "service-deadline")
+    }
+
+    fn cancel_committed_fragment_cohort(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort,
+        mut receipt: serde_json::Value,
+        stop_reason: &'static str,
+    ) -> Result<bool, String> {
+        self.require_committed_fragment_cohort(cohort)?;
+        self.ensure_execution_retained(root)?;
+        super::super::super::state::require_execution_capacity_for(root, 1)?;
         let mut lulled = self.session.clone();
         let authority = self.host.advertisement();
         lulled
@@ -41,13 +64,14 @@ impl Owner {
         // An unknown Cancel outcome must not authorize a second attempt.
         cohort.drive_refused = false;
         let mut failure = None;
+        let deadline = cohort.run.deadline();
         for member in &mut cohort.prepared {
             if Instant::now() >= cohort.run.deadline() {
                 failure
                     .get_or_insert_with(|| "member cohort deadline expired during Cancel".into());
                 break;
             }
-            member.release = match member.carrier.cancel_fragments(&member.receipt) {
+            member.release = match member.carrier.cancel_fragments(&member.receipt, deadline) {
                 Ok(()) => ReleaseOutcome::Released,
                 Err(error) => {
                     failure.get_or_insert(error);
@@ -69,7 +93,7 @@ impl Owner {
         }
 
         receipt["disposition"] = serde_json::json!("cancelled");
-        receipt["stop_reason"] = serde_json::json!("operator");
+        receipt["stop_reason"] = serde_json::json!(stop_reason);
         self.retain_execution(root, lulled, receipt)?;
         Ok(true)
     }

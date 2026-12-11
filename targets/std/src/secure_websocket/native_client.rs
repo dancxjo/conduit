@@ -102,6 +102,7 @@ pub(super) struct ClientTcpStream {
     fence: Option<Fence>,
     read_timeout: Cell<Option<Duration>>,
     write_timeout: Option<Duration>,
+    io_deadline: Option<Instant>,
 }
 impl ClientTcpStream {
     fn new(stream: TcpStream, timeout: Duration, budget: Option<NativeClientIoBudget>) -> Self {
@@ -113,12 +114,19 @@ impl ClientTcpStream {
             }),
             read_timeout: Cell::new(Some(timeout)),
             write_timeout: Some(timeout),
+            io_deadline: None,
         }
     }
     pub(super) fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.stream.set_read_timeout(timeout)?;
         self.read_timeout.set(timeout);
         Ok(())
+    }
+    fn tighten_io_deadline(&mut self, deadline: Instant) {
+        self.io_deadline = Some(
+            self.io_deadline
+                .map_or(deadline, |prior| prior.min(deadline)),
+        );
     }
     fn refuse(&mut self, why: NativeClientIoRefusal) -> std::io::Error {
         if let Some(fence) = self.fence.as_mut() {
@@ -135,8 +143,24 @@ impl ClientTcpStream {
         )
     }
     fn allowance(&mut self, read: bool) -> std::io::Result<(usize, Option<Duration>)> {
+        let configured = if read {
+            self.read_timeout.get()
+        } else {
+            self.write_timeout
+        };
+        let now = Instant::now();
+        let timeout = match self.io_deadline {
+            Some(deadline) if deadline <= now => {
+                return Err(self.refuse(NativeClientIoRefusal::Deadline))
+            }
+            Some(deadline) => {
+                let remaining = deadline.duration_since(now);
+                Some(configured.map_or(remaining, |prior| prior.min(remaining)))
+            }
+            None => None,
+        };
         let Some(fence) = self.fence.as_ref() else {
-            return Ok((usize::MAX, None));
+            return Ok((usize::MAX, timeout));
         };
         let reason = if let Some(failed) = fence.failed {
             Some(failed)
@@ -171,17 +195,16 @@ impl ClientTcpStream {
         if remaining.is_zero() {
             return Err(self.refuse(NativeClientIoRefusal::Deadline));
         }
-        let configured = if read {
-            self.read_timeout.get()
-        } else {
-            self.write_timeout
-        };
+        let limit = timeout.or(configured);
         Ok((
             bytes,
-            Some(configured.map_or(remaining, |prior| prior.min(remaining))),
+            Some(limit.map_or(remaining, |prior| prior.min(remaining))),
         ))
     }
     fn after_io(&mut self, read: bool, bytes: usize) -> std::io::Result<()> {
+        if self.io_deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(self.refuse(NativeClientIoRefusal::Deadline));
+        }
         if let Some(fence) = self.fence.as_mut() {
             if read {
                 fence.budget.read_bytes -= bytes;
@@ -226,6 +249,9 @@ impl Write for ClientTcpStream {
     fn flush(&mut self) -> std::io::Result<()> {
         // TCP flush has no wire work; it must still observe terminal/deadline
         // state, without spending a nonexistent write or replenishing budgets.
+        if self.io_deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(self.refuse(NativeClientIoRefusal::Deadline));
+        }
         if let Some(fence) = self.fence.as_ref() {
             if let Some(reason) = fence.failed {
                 return Err(self.refuse(reason));
@@ -373,6 +399,10 @@ impl SecureWebSocketClientLine {
             .sock
             .set_read_timeout(timeout)
             .map_err(|e| SecureWebSocketError::Transport(e.kind()))
+    }
+    /// Narrow the remaining socket I/O window for the original connection.
+    pub fn tighten_io_deadline(&mut self, deadline: Instant) {
+        self.socket.get_mut().sock.tighten_io_deadline(deadline);
     }
     pub fn close(&mut self) -> Result<(), SecureWebSocketError> {
         close(&mut self.socket)
