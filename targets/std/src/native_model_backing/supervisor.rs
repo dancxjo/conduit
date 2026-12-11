@@ -355,16 +355,44 @@ impl Drop for AdmissionChild {
     }
 }
 fn classify(child: &mut Child, fallback: NativeBackingRefusal) -> NativeBackingRefusal {
-    if !matches!(fallback, NativeBackingRefusal::Io) {
+    if !matches!(
+        fallback,
+        NativeBackingRefusal::Io | NativeBackingRefusal::ProviderLost
+    ) {
         return fallback;
     }
     use std::os::unix::process::ExitStatusExt;
-    match child.try_wait() {
-        Ok(Some(status)) if status.signal() == Some(libc::SIGSYS) => {
+    let Ok(Some(status)) = child.try_wait() else {
+        return fallback;
+    };
+    eprintln!(
+        "conduit native model worker exit pid={} code={:?} signal={:?} transport={fallback:?}",
+        child.id(),
+        status.code(),
+        status.signal()
+    );
+    if status.signal() == Some(libc::SIGSYS) {
+        NativeBackingRefusal::ExecutionBoundary
+    } else {
+        NativeBackingRefusal::ProviderLost
+    }
+}
+
+#[cfg(test)]
+mod worker_exit_tests {
+    use super::*;
+
+    #[test]
+    fn eof_preserves_the_worker_execution_boundary_failure() {
+        let mut worker = std::process::Command::new("sh")
+            .args(["-c", "kill -SYS $$"])
+            .spawn()
+            .unwrap();
+        worker.wait().unwrap();
+        assert_eq!(
+            classify(&mut worker, NativeBackingRefusal::ProviderLost),
             NativeBackingRefusal::ExecutionBoundary
-        }
-        Ok(Some(_)) => NativeBackingRefusal::ProviderLost,
-        _ => fallback,
+        );
     }
 }
 
