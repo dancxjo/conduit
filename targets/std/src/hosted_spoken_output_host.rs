@@ -243,20 +243,20 @@ impl crate::StdHost {
                 .capabilities
                 .retain(|offer| offer.kind_id != streaming.kind_id);
             advertisement.capabilities.push(streaming);
-            let selected = adapter.offer();
+            let selected = (!adapter.is_ryan()).then(|| adapter.offer());
             // Explicit provider attachment replaces the default realization of
             // this kind, including the deterministic test-composition offer.
             advertisement
                 .capabilities
-                .retain(|offer| offer.kind_id != selected.kind_id);
+                .retain(|offer| offer.kind_id.as_str() != conduit_tongues::SPEECH_SYNTHESIZE_KIND);
             selected
         } else {
-            conduit_std_offers::deterministic_speech_offer()
+            Some(conduit_std_offers::deterministic_speech_offer())
         };
-        advertisement.capabilities.extend([
-            speech,
-            conduit_std_offers::audio_convert_pcm_profile_offer(),
-        ]);
+        advertisement.capabilities.extend(speech);
+        advertisement
+            .capabilities
+            .push(conduit_std_offers::audio_convert_pcm_profile_offer());
         advertisement
             .capabilities
             .extend(conduit_std_offers::spoken_mask_offers());

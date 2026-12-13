@@ -125,3 +125,25 @@ The model must already be installed; the command does not download one.
 This proves local incremental execution, not body membership, protected
 cross-host delivery, shared-Face composition, model quality or a latency
 guarantee. Speech synthesis and physical playback remain separate operations.
+
+## Ryan in the installed screen-free encounter
+
+On a Linux owner with an available ALSA speaker and an installed Piper Python
+runtime, explicitly select Ryan for the encounter:
+
+```sh
+conduit body screen-free --state-dir OWNER_STATE --speak \
+  --speaker-card CARD --speaker-device DEVICE \
+  --ryan-python /absolute/path/to/python \
+  --ryan-runtime /absolute/path/to/piper-runtime
+```
+
+Use the resolved interpreter file and a runtime directory containing the
+`piper` package, its dependencies, `en_US-ryan-medium.onnx`, and
+`en_US-ryan-medium.onnx.json`. Conduit binds the runtime files and model to the
+Ryan streaming Back and checks the 22,050 Hz model configuration. The selected
+speaker and bounded WAV capture receive PCM through the ordinary spoken Mask
+Play. The encounter takes text commands.
+
+In Patchbay, `read graph` and `inspect graph cadence` use readable speech.
+Ask for `inspect exact graph cadence` when you need the identifiers.
