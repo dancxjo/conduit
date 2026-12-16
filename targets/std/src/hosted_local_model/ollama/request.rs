@@ -9,19 +9,7 @@ impl OllamaLocalModelAdapter {
         maximum_tokens: u64,
         structured: bool,
     ) -> Result<GenerateResponse, LocalModelAdapterTerminal> {
-        let mut request = json!({
-            "model": self.model_name,
-            "prompt": input,
-            "think": false,
-            "stream": false,
-            "keep_alive": "5m",
-            "options": { "num_predict": maximum_tokens, "temperature": 0 }
-        });
-        if let Some(context) = conduit_ai::decode_generation_context(input)
-            .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?
-        {
-            apply_generation_context(&mut request, &self.offer.identity.architecture, &context);
-        }
+        let mut request = self.generation_request(input, maximum_tokens, false)?;
         if structured {
             request["format"] = json!("json");
         }
@@ -38,6 +26,28 @@ impl OllamaLocalModelAdapter {
             return Err(LocalModelAdapterTerminal::InvalidStructuredResult);
         }
         Ok(response)
+    }
+
+    pub(super) fn generation_request(
+        &self,
+        input: &str,
+        maximum_tokens: u64,
+        stream: bool,
+    ) -> Result<serde_json::Value, LocalModelAdapterTerminal> {
+        let mut request = json!({
+            "model": self.model_name,
+            "prompt": input,
+            "think": false,
+            "stream": stream,
+            "keep_alive": "5m",
+            "options": { "num_predict": maximum_tokens, "temperature": 0 }
+        });
+        if let Some(context) = conduit_ai::decode_generation_context(input)
+            .map_err(|_| LocalModelAdapterTerminal::InvalidStructuredResult)?
+        {
+            apply_generation_context(&mut request, &self.offer.identity.architecture, &context);
+        }
+        Ok(request)
     }
 
     pub(super) fn embed(&self, input: &str) -> Result<EmbedResponse, LocalModelAdapterTerminal> {

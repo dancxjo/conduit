@@ -431,12 +431,14 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             .checked_div(8)
             .unwrap_or(1)
             .clamp(1, 512);
+        let body = match self.stream_request(input, maximum_tokens) {
+            Ok(body) => body,
+            Err(evidence) => return evidence,
+        };
         super::ollama_stream::generate(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
-            &self.model_name,
-            input,
-            maximum_tokens,
+            body,
             maximum_output_bytes,
             sink,
         )

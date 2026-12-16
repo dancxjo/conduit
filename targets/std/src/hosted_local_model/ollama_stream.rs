@@ -2,7 +2,6 @@
 
 use super::StreamingChunkDisposition;
 use serde::Deserialize;
-use serde_json::json;
 #[cfg(test)]
 use std::io::BufRead;
 use std::io::BufReader;
@@ -27,21 +26,13 @@ struct GenerateChunk {
 pub(super) fn generate(
     endpoint: &str,
     timeout_seconds: &str,
-    model_name: &str,
-    input: &str,
-    maximum_tokens: u64,
+    body: Vec<u8>,
     maximum_output_bytes: u64,
     sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
-    let Ok(mut session) = Session::spawn(
-        endpoint,
-        timeout_seconds,
-        model_name,
-        input,
-        maximum_tokens,
-        maximum_output_bytes,
-    ) else {
-        return empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
+    let mut session = match Session::spawn(endpoint, timeout_seconds, body, maximum_output_bytes) {
+        Ok(session) => session,
+        Err(evidence) => return evidence,
     };
     loop {
         match session.next() {
@@ -78,22 +69,9 @@ impl Session {
     pub(super) fn spawn(
         endpoint: &str,
         timeout_seconds: &str,
-        model_name: &str,
-        input: &str,
-        maximum_tokens: u64,
+        body: Vec<u8>,
         maximum_output_bytes: u64,
     ) -> Result<Self, conduit_ai::GeneratedTextFlowEvidence> {
-        let request = json!({
-            "model": model_name,
-            "prompt": input,
-            "stream": true,
-            "think": false,
-            "keep_alive": "5m",
-            "options": { "num_predict": maximum_tokens }
-        });
-        let Ok(body) = serde_json::to_vec(&request) else {
-            return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
-        };
         let url = format!("{endpoint}/api/generate");
         let mut command = Command::new("curl");
         command.args([

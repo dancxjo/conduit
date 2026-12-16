@@ -23,6 +23,18 @@ impl ActiveStream {
 }
 
 impl OllamaLocalModelAdapter {
+    pub(super) fn stream_request(
+        &self,
+        input: &str,
+        maximum_tokens: u64,
+    ) -> Result<Vec<u8>, GeneratedTextFlowEvidence> {
+        let lost = || empty(GeneratedTextFlowTerminal::ProviderLost);
+        let request = self
+            .generation_request(input, maximum_tokens, true)
+            .map_err(|_| lost())?;
+        serde_json::to_vec(&request).map_err(|_| lost())
+    }
+
     pub(super) fn ensure_stream(
         &mut self,
         placement: &PlannedGear,
@@ -47,12 +59,11 @@ impl OllamaLocalModelAdapter {
             .unwrap_or(self.offer.limits.work.maximum_output_bytes())
             .min(self.offer.limits.work.maximum_output_bytes());
         let maximum_tokens = (maximum_output_bytes / 8).clamp(1, 512);
+        let body = self.stream_request(input, maximum_tokens)?;
         let session = Session::spawn(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
-            &self.model_name,
-            input,
-            maximum_tokens,
+            body,
             maximum_output_bytes,
         )?;
         self.active_stream = Some(ActiveStream {
@@ -121,11 +132,19 @@ mod tests {
         let mut selected = placement();
         selected.kind_id = conduit_ai::LLM_STREAM_GENERATE_KIND.into();
 
-        assert_eq!(adapter.begin_stream_step(&selected, b"fixture"), None);
+        adapter.offer.identity.architecture = "gemma3".into();
+        let instruction = "Use the observation only.";
+        let data = r#"{"observed":"Copper Kite","recalled":[]}"#;
+        let input = conduit_ai::encode_generation_context(instruction, data).unwrap();
+        assert_eq!(adapter.begin_stream_step(&selected, &input), None);
         let wire_request = server.request();
         let (_, payload) = wire_request.split_once("\r\n\r\n").unwrap();
         let request: serde_json::Value = serde_json::from_str(payload).unwrap();
-        assert_eq!(request["prompt"], "fixture");
+        assert_eq!(
+            request["prompt"],
+            format!("{instruction}\n\nEvidence:\n{data}")
+        );
+        assert!(request.get("system").is_none());
         assert_eq!(request["stream"], true);
         assert_eq!(request["think"], false);
         assert_eq!(adapter.poll_stream_step(), None);
