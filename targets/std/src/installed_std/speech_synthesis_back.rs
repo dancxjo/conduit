@@ -8,6 +8,11 @@ use conduit_kernel::{
     ValueRef, ValueStorage,
 };
 
+pub(super) static RYAN_STREAM_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::RYAN_STREAM_IMPLEMENTATION,
+    budget,
+    prepare,
+};
 pub(super) static ESPEAK_STREAM_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION,
     budget,
@@ -217,7 +222,8 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
             conduit_std_offers::deterministic_streaming_speech_offer()
         }
         conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION
-        | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION => {
+        | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
+        | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION => {
             let [resource] = placement.resources.as_slice() else {
                 return Err("planned speech provider resource is missing".into());
             };
@@ -226,6 +232,10 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
                 .as_ref()
                 .ok_or("planned speech provider content is missing")?;
             if placement.implementation_id.as_str()
+                == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            {
+                conduit_std_offers::ryan_streaming_offer(content.contract.clone())
+            } else if placement.implementation_id.as_str()
                 == conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
             {
                 conduit_std_offers::espeak_streaming_offer(content.contract.clone())
@@ -261,9 +271,10 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
         placement.implementation_id.as_str(),
         conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
+            | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
     ) {
         let resource = &placement.resources[0];
-        if resource.class_id.as_str() != conduit_std_offers::ESPEAK_SPEECH_RESOURCE_CLASS
+        if resource.class_id != offer.resource_requirements[0].class_id
             || resource.units != 1
             || placement.authority.len() != 1
         {

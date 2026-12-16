@@ -133,30 +133,44 @@ impl SelectedPlayback {
         if matches.next().is_some() {
             return Err("selected speaker observation is ambiguous".into());
         }
-        let voice = options.speech_voice.as_deref().unwrap_or("en-us");
-        let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(
-            options
-                .speech_language_coverage
-                .as_ref()
-                .ok_or("speech needs Language coverage")?,
-        )
-        .map_err(|error| error.to_string())?;
-        let discovery = EspeakDiscovery::inspect(
-            options
-                .speech_executable
+        let (discovery, voice) = if let Some(runtime) = &options.ryan_runtime {
+            let python = options
+                .ryan_python
                 .as_deref()
-                .ok_or("speech executable is required")?,
-            options
-                .speech_data
-                .as_deref()
-                .ok_or("speech data is required")?,
-            voice,
-            &options.speech_engine,
-        )
-        .map_err(|error| format!("selected speech provider refused: {error:?}"))?;
-        let discovery = discovery
-            .declare_language_coverage(coverage)
-            .map_err(|error| format!("selected speech Language coverage refused: {error:?}"))?;
+                .ok_or("Ryan needs its Python interpreter")?;
+            let discovery =
+                EspeakDiscovery::inspect_ryan(python, runtime).map_err(|e| e.to_string())?;
+            let discovery = discovery
+                .declare_ryan_english()
+                .map_err(|e| e.to_string())?;
+            (discovery, "en-US-ryan-medium".to_owned())
+        } else {
+            let voice = options.speech_voice.as_deref().unwrap_or("en-us");
+            let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(
+                options
+                    .speech_language_coverage
+                    .as_ref()
+                    .ok_or("speech needs Language coverage")?,
+            )
+            .map_err(|error| error.to_string())?;
+            let discovery = EspeakDiscovery::inspect(
+                options
+                    .speech_executable
+                    .as_deref()
+                    .ok_or("speech executable is required")?,
+                options
+                    .speech_data
+                    .as_deref()
+                    .ok_or("speech data is required")?,
+                voice,
+                &options.speech_engine,
+            )
+            .map_err(|error| format!("selected speech provider refused: {error:?}"))?;
+            let discovery = discovery
+                .declare_language_coverage(coverage)
+                .map_err(|error| format!("selected speech Language coverage refused: {error:?}"))?;
+            (discovery, voice.to_owned())
+        };
         let config = StdHostConfig {
             host_id: advertisement.host_id.clone(),
             boot_id: advertisement.boot_id.clone(),
@@ -209,7 +223,7 @@ impl SelectedPlayback {
             config,
             selection,
             authorization,
-            voice: voice.into(),
+            voice,
             host: Arc::new(Mutex::new(host)),
             remaining_plays: Arc::new(AtomicU16::new(PLAYS_PER_ENCOUNTER as u16)),
         })
