@@ -25,8 +25,7 @@ pub(super) fn assert_replay(harness: &common::Harness, report: &conduit_std_host
         &common::context(),
         &mismatched,
     )
-    .err()
-    .expect("a replay cannot use another Play's debugger history");
+    .expect_err("a replay cannot use another Play's debugger history");
     assert_eq!(
         error,
         "debug history differs from the selected Body, Plan, or Play"
