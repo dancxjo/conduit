@@ -112,7 +112,10 @@ impl SpeechRecognitionContract {
 fn recognition_requires_language(kind: &KindId) -> bool {
     matches!(
         kind.as_str(),
-        SPEECH_RECOGNIZE_KIND | SPEECH_RECOGNIZE_CLIP_KIND | crate::STREAMING_SPEECH_RECOGNIZE_KIND
+        SPEECH_RECOGNIZE_KIND
+            | SPEECH_RECOGNIZE_CLIP_KIND
+            | SPEECH_RECOGNIZE_WINDOWS_KIND
+            | crate::STREAMING_SPEECH_RECOGNIZE_KIND
     )
 }
 
@@ -230,6 +233,25 @@ pub fn speech_clip_recognition_contract() -> SpeechRecognitionContract {
     }
 }
 
+/// Recognize successive, already delimited clips without closing between turns.
+pub const SPEECH_RECOGNIZE_WINDOWS_KIND: &str = "speech/recognize-windows";
+pub const MAXIMUM_RECOGNITION_WINDOWS: u16 = 32;
+
+pub fn speech_window_flow_recognition_contract() -> SpeechRecognitionContract {
+    let mut contract = speech_clip_recognition_contract();
+    contract.kind_id = kind_id(SPEECH_RECOGNIZE_WINDOWS_KIND);
+    contract.kind_contract_revision = KindIdentity::from("conduit.speech/recognize-windows@1");
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.outputs = vec![PortDescriptor {
+        port_id: port_id("events"),
+        value_kind: kind_id(crate::RECOGNITION_EVENT_VALUE_KIND),
+        direction: PortDirection::Output,
+        temporal: PortTemporal::Flow { closes: true },
+        abnormal_kind: None,
+    }];
+    contract
+}
+
 pub fn speech_recognition_to_text_contract() -> SpeechRecognitionContract {
     SpeechRecognitionContract {
         kind_id: kind_id(SPEECH_RECOGNITION_TO_TEXT_KIND),
@@ -262,6 +284,7 @@ pub fn install_speech_recognition_catalog(
     for contract in [
         speech_recognition_contract(),
         speech_clip_recognition_contract(),
+        speech_window_flow_recognition_contract(),
         speech_recognition_to_text_contract(),
         streaming_speech_recognition_contract(),
         committed_recognition_turn_contract(),

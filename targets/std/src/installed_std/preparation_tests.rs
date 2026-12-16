@@ -245,3 +245,82 @@ fn remote_driver_footprint_matches_recurring_and_finite_tick_preparation() {
         assert_eq!(probe.finish_bytes(), expected);
     }
 }
+
+#[test]
+fn endpoint_fragment_funds_exact_driver_backing_before_preparation() {
+    use conduit_core::{port_id, ConnectionTrack, PortDirection};
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    use std::collections::BTreeMap;
+
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
+    startup
+        .insert_value_kind_alias("PcmClip", conduit_audio::AUDIO_PCM_CLIP_INFO_ID.into())
+        .unwrap();
+    let source = r#"plot endpoint (
+        >> pcm: PcmFrames...|
+        clips: PcmClip...| >>
+    ) {
+        detect: speech/endpoint-windows
+        pcm >> detect.frames
+        detect.clip >> clips
+    }"#;
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "endpoint", &profile).unwrap();
+    let host = crate::StdHost::new();
+    let advertisements = [host.advertisement().clone()];
+    let choices =
+        conduit_planner::default_expanded_placements(&authored.expanded, &advertisements).unwrap();
+    let capacity = super::speech_endpoint_back::CLIP_BYTES as u32;
+    let boundaries = BTreeMap::from(
+        [
+            (PortDirection::Input, "pcm", 669),
+            (PortDirection::Output, "clips", capacity),
+        ]
+        .map(|(direction, port, byte_capacity)| {
+            (
+                ForeBoundaryKey {
+                    direction,
+                    front_port_id: port_id(port),
+                    track: ConnectionTrack::Payload,
+                },
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            )
+        }),
+    );
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &authored,
+        &advertisements,
+        &choices,
+        &["conduit.base/local@1".into()],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: capacity,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    let [fragment] = plan.fragments.as_slice() else {
+        panic!("expected one selected endpoint fragment");
+    };
+    let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+    let play =
+        conduit_core::bind_active_play(&fragment.plan_id, &fragment.host_id, &fragment.boot_id, 1);
+    let mut values = HostedValueStore::new(32, 64, 2048).unwrap();
+    let probe = crate::allocation_probe::begin();
+    let expected = ordinary_driver_preparation_bytes(fragment).unwrap();
+    assert_eq!(probe.finish_bytes(), 0);
+    let probe = crate::allocation_probe::begin();
+    let _drivers = prepare_operations(fragment, &lowered, &mut values, &play, None, None).unwrap();
+    assert_eq!(probe.finish_bytes(), expected);
+}

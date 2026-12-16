@@ -7,14 +7,13 @@ pub(crate) struct InitialWhisper {
     pub(super) adapter: WhisperSpeechAdapter,
 }
 impl InitialWhisper {
-    #[cfg(any(test, all(target_os = "linux", feature = "linux-display")))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,
         checked: &conduit_host_make::CheckedHostConfiguration,
-        adapter: WhisperSpeechAdapter,
+        mut adapter: WhisperSpeechAdapter,
     ) -> Result<Self, String> {
-        let implementation = conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION;
         let bases = image
             .manifest
             .base_selections
@@ -29,7 +28,6 @@ impl InitialWhisper {
             .collect::<Vec<_>>();
         if image.manifest.source_configuration_id.as_deref() != Some(checked.configuration_id())
             || bases.len() != 1
-            || bases[0].driver != implementation
             || !checked
                 .configuration()
                 .bases
@@ -47,6 +45,21 @@ impl InitialWhisper {
                     .into(),
             );
         }
+        let implementation = match bases[0].driver.as_str() {
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION => {
+                conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+            }
+            #[cfg(target_os = "linux")]
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => {
+                let limit = core::num::NonZeroU64::new(budgets[0].bytes)
+                    .ok_or("selected Whisper process has a zero address-space budget")?;
+                adapter
+                    .bind_process_address_space_limit(limit)
+                    .map_err(|error| format!("selected Whisper process budget: {error}"))?;
+                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            }
+            _ => return Err("selected IMAGE recognition driver is unsupported".into()),
+        };
         let initialization = checked
             .configuration()
             .bases
@@ -67,7 +80,11 @@ impl InitialWhisper {
                 .and_then(serde_json::Value::as_u64)
         };
         let discovery = adapter.discovery();
-        let offer = adapter.clip_offer();
+        let offer = if implementation == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION {
+            adapter.windows_offer()
+        } else {
+            adapter.clip_offer()
+        };
         use sha2::{Digest, Sha256};
         let coverage = offer
             .realization_properties
@@ -117,6 +134,27 @@ mod tests {
     };
     #[test]
     fn actual_initialized_recognizer_enters_original_image_registry_without_capture_or_spawn() {
+        prove_recognizer_image(
+            "speech/recognize-clip",
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
+            1,
+        );
+    }
+
+    #[test]
+    fn checked_window_recognizer_enters_its_funded_headless_image_without_launch() {
+        prove_recognizer_image(
+            conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND,
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION,
+            512 * 1024 * 1024,
+        );
+    }
+
+    fn prove_recognizer_image(
+        recognition_kind: &str,
+        recognition_driver: &str,
+        process_bytes: u64,
+    ) {
         let root = std::env::temp_dir().join(format!(
             "conduit-initial-whisper-{}-{}",
             std::process::id(),
@@ -154,13 +192,10 @@ mod tests {
                 .replace("clock/monotonic", "timer/monotonic"),
         )
         .unwrap();
-        configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
+        configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(recognition_driver.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
         for (kind, implementation) in [
             ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
-            (
-                "speech/recognize-clip",
-                conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
-            ),
+            (recognition_kind, recognition_driver),
         ] {
             configuration.capabilities.push(CapabilityIntent {
                 kind: kind.into(),
@@ -178,7 +213,7 @@ mod tests {
                 id: "speech/whisper".into(),
                 class: conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS.into(),
                 slots: 1,
-                bytes: 1,
+                bytes: process_bytes,
             },
         ]);
         let catalog = conduit_workspace_make::catalog();
@@ -213,18 +248,27 @@ mod tests {
             .initialize(WhisperLimits::clip_recognition(2, Duration::from_secs(2)))
             .unwrap();
         assert!(InitialWhisper::prepare(&config, &image, &checked, changed).is_err());
-        let initial = InitialWhisper::prepare(&config, &image, &checked, wrong).unwrap();
-        let identity = initial.adapter.provider_identity();
-        let mut host = StdHost::from_selected_initial_bases(
-            config,
-            &image,
-            &catalog,
-            InitialBases {
-                recognition: Some(initial),
-                ..InitialBases::default()
-            },
-        )
-        .unwrap();
+        let identity = wrong.provider_identity();
+        let mut host = if recognition_driver == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION {
+            let host = StdHost::from_selected_timer_and_recognizer_image(
+                config, &image, &catalog, &checked, wrong,
+            )
+            .unwrap();
+            assert!(host.kernel_resources.has_image_bounds());
+            host
+        } else {
+            let initial = InitialWhisper::prepare(&config, &image, &checked, wrong).unwrap();
+            StdHost::from_selected_initial_bases(
+                config,
+                &image,
+                &catalog,
+                InitialBases {
+                    recognition: Some(initial),
+                    ..InitialBases::default()
+                },
+            )
+            .unwrap()
+        };
         assert_eq!(host.advertisement.offer_generation, OfferGeneration(1));
         assert_eq!(host.base_registry.entries().len(), 2);
         assert_eq!(
@@ -236,6 +280,10 @@ mod tests {
         );
         assert!(host.microphone.is_none());
         assert_eq!(host.advertisement.capabilities.len(), 2);
+        assert!(host.advertisement.capabilities.iter().any(|offer| {
+            offer.kind_id.as_str() == recognition_kind
+                && offer.implementation.implementation_id.as_str() == recognition_driver
+        }));
         assert!(host
             .attach_whisper_clip_recognizer(adapter())
             .unwrap_err()

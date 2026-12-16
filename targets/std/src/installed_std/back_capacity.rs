@@ -51,6 +51,7 @@ impl InstalledBack {
             Self::NativeSpeech(_) => {
                 core::mem::size_of::<conduit_speech::kernel::NativeSpeechBack>()
             }
+            Self::SpeechEndpoint(back) => back.allocation_capacity(),
             Self::AudioRenderDemand(operation) => operation.allocation_capacity(),
             Self::AudioPlay(_) => 0,
             Self::AudioTone(_) => 0,

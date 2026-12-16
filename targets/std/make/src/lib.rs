@@ -98,6 +98,8 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),
             conduit_std_offers::whisper_clip_speech_offer(),
+            conduit_std_offers::whisper_windows_offer(),
+            conduit_std_offers::speech_endpoint_offer(),
             conduit_std_offers::ambient_home_source_offer()
                 .expect("shipped Ambient Home observation descriptor"),
             conduit_std_offers::resident_ambient_home_face_offer()
@@ -286,6 +288,10 @@ fn package_catalog() -> PackageCatalogContribution {
                 recognition_initialization::whisper_initialization_contract(),
             ),
             (
+                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION.into(),
+                recognition_initialization::whisper_initialization_contract(),
+            ),
+            (
                 conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.into(),
                 playback_initialization::contract(),
             ),
@@ -403,6 +409,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                recognition_initialization::windows_offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),

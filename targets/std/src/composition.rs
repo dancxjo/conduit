@@ -266,6 +266,7 @@ pub(super) fn build_advertisement(
     }
     if composition.native_speech {
         capabilities.push(conduit_speech::kernel::offer());
+        capabilities.push(conduit_std_offers::speech_endpoint_offer());
         capabilities.extend(
             conduit_speech::ipa_constructors::IpaConstructor::ALL
                 .map(conduit_speech::ipa_constructors::offer),

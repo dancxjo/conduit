@@ -31,10 +31,18 @@ pub fn whisper_initialization_contract() -> BaseInitializationContract {
 }
 
 pub(super) fn offer() -> ImplementationOffer {
+    recognizer_offer(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION, 2)
+}
+
+pub(super) fn windows_offer() -> ImplementationOffer {
+    recognizer_offer(conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION, 1)
+}
+
+fn recognizer_offer(implementation: &str, revision: u32) -> ImplementationOffer {
     ImplementationOffer {
         base_kind: "speech/recognizer".into(),
-        implementation_id: conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
-        implementation_revision: 2,
+        implementation_id: implementation.into(),
+        implementation_revision: revision,
         target_patterns: vec![
             "std/x86_64/computer".into(),
             "std/aarch64/raspberry-pi-3-model-b-plus-rev-1.3".into(),

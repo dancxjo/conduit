@@ -257,7 +257,7 @@ impl InitialBases<'_> {
                     .map(|pool| pool.class_id.as_str().to_owned()),
             );
             _kinds.insert("speech/recognizer".into());
-            _drivers.insert(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into());
+            _drivers.insert(recognition.entry.implementation_id.as_str().to_owned());
         }
         #[cfg(all(target_os = "linux", feature = "linux-display"))]
         if let Some(native) = &self.native_mask {

@@ -128,3 +128,23 @@ fn recognition_attachment_refuses_active_reservations_and_duplicates_without_mut
     drop(host);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn remote_window_attachment_offers_only_the_selected_recognition_realization() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 99\n");
+    let provider = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let offered = provider.windows_offer();
+    let mut host = crate::StdHost::new();
+    assert!(!host.advertisement().capabilities.contains(&offered));
+
+    host.attach_remote_whisper_windows(provider).unwrap();
+    assert!(host.advertisement().capabilities.contains(&offered));
+    assert!(!host.advertisement().capabilities.iter().any(|offer| {
+        offer.implementation.implementation_id.as_str()
+            == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+    }));
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}

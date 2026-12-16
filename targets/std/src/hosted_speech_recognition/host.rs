@@ -4,6 +4,25 @@ impl crate::StdHost {
         &mut self,
         adapter: super::WhisperSpeechAdapter,
     ) -> Result<(), String> {
+        let offer = adapter.clip_offer();
+        self.attach_recognizer(adapter, offer, "std/speech-recognition/whisper-clip")
+    }
+
+    /// Attach a provider for successive window requests on remote fragments.
+    pub fn attach_remote_whisper_windows(
+        &mut self,
+        adapter: super::WhisperSpeechAdapter,
+    ) -> Result<(), String> {
+        let offer = adapter.windows_offer();
+        self.attach_recognizer(adapter, offer, "std/speech-recognition/whisper-windows")
+    }
+
+    fn attach_recognizer(
+        &mut self,
+        adapter: super::WhisperSpeechAdapter,
+        offer: conduit_core::CapabilityOffer,
+        base: &str,
+    ) -> Result<(), String> {
         self.kernel_resources.require_reference_reconfiguration()?;
         if !self.kernel_resources.is_idle() {
             return Err("recognizer cannot replace active Host reservations".into());
@@ -25,18 +44,18 @@ impl crate::StdHost {
             .0
             .checked_add(1)
             .ok_or("std Host offer generation exhausted")?;
-        let base_id = conduit_core::HostBaseId::from("std/speech-recognition/whisper-clip");
+        let base_id = conduit_core::HostBaseId::from(base);
         let mut registry = self.base_registry.clone();
         registry
             .register(conduit_core::BaseProviderEntry {
                 base_id: base_id.clone(),
                 provider_instance_id: adapter.provider_identity().into(),
                 provider_generation: next,
-                implementation_id: conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
+                implementation_id: offer.implementation.implementation_id.clone(),
                 mechanism_family: "std.base/whisper-process@1".into(),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
-                capabilities: vec![adapter.clip_offer()],
+                capabilities: vec![offer],
                 resources: vec![conduit_core::resource_offer(
                     "std/whisper-process",
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,

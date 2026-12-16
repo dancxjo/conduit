@@ -224,6 +224,7 @@ pub fn install_speech_recognition_adapters(
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     for kind in [
+        crate::speech_endpoint_contract(),
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
     ] {
@@ -264,7 +265,26 @@ pub fn recognition_result_to_terminal_event(
 ) -> Result<Vec<u8>, RecognitionAdapterRefusal> {
     let result = decode_speech_recognition_result(encoded_result)
         .map_err(|_| RecognitionAdapterRefusal::InvalidResult)?;
-    let event = match result {
+    let event = event_from_recognition_result(result);
+    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+}
+
+/// Emit one committed event for a recognized window. Silence carries no event
+/// because closing this Flow is the responsibility of the complete capture.
+pub fn encode_window_event(
+    result: crate::SpeechRecognitionResult,
+) -> Result<Option<Vec<u8>>, RecognitionAdapterRefusal> {
+    let event = event_from_recognition_result(result);
+    if matches!(event, RecognitionEvent::Completed) {
+        return Ok(None);
+    }
+    encode_recognition_event(&event)
+        .map(Some)
+        .map_err(|_| RecognitionAdapterRefusal::Encoding)
+}
+
+fn event_from_recognition_result(result: crate::SpeechRecognitionResult) -> RecognitionEvent {
+    match result {
         crate::SpeechRecognitionResult::Recognized(result) => {
             let text = result.text().get().clone();
             let mut identity = Sha256::new();
@@ -282,8 +302,7 @@ pub fn recognition_result_to_terminal_event(
             }
         }
         crate::SpeechRecognitionResult::NoSpeech(_) => RecognitionEvent::Completed,
-    };
-    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+    }
 }
 
 fn port(
@@ -370,6 +389,60 @@ mod tests {
         .unwrap();
         assert_eq!(event, speaking::StreamEvent::Completed);
         assert!(crate::committed_user_message(&event).unwrap().is_none());
+    }
+
+    #[test]
+    fn successive_windows_can_feed_the_ordinary_committed_message_fore() {
+        let mut startup = StartupCatalog::new();
+        let mut profile = ProfileCatalog::new();
+        crate::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
+        let source = r#"plot utterances (
+            >> audio: PcmFrames...|
+            turns: ChatMessage...| >>
+        ) {
+            endpoints: speech/endpoint-windows
+            recognize: speech/recognize-windows(language-request = {
+                language: "language/english",
+                variety: none(empty),
+                variety_policy: language_sufficient(empty)
+            })
+            commit: speech/commit-recognized-turn
+
+            audio >> endpoints.frames
+            endpoints.clip >> recognize.clip
+            recognize.events >> commit.events
+            commit.message >> turns
+        }"#;
+        let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+        let authoring =
+            conduit_plot::expand_canonical_plot_for_authoring(&checked, "utterances", &profile)
+                .unwrap();
+        assert_eq!(authoring.expanded.gears.len(), 3);
+        assert_eq!(authoring.expanded.connections.len(), 2);
+    }
+
+    #[test]
+    fn silent_window_keeps_later_recognition_commits_available() {
+        let utterance = |clock_window| {
+            crate::recognized_result(
+                [clock_window; 32],
+                320,
+                "fixture/provider@1".into(),
+                "What time is it?".into(),
+            )
+            .unwrap()
+        };
+        let silence = crate::no_speech_result([2; 32], 320, "fixture/provider@1".into()).unwrap();
+        assert!(encode_window_event(silence).unwrap().is_none());
+        let messages = [utterance(1), utterance(3)].map(|result| {
+            let wire = encode_window_event(result).unwrap().unwrap();
+            let event = crate::decode_recognition_event(&wire).unwrap();
+            crate::committed_user_message(&event).unwrap().unwrap()
+        });
+        assert_ne!(messages[0].turn_identity, messages[1].turn_identity);
+        assert!(messages
+            .iter()
+            .all(|message| message.text == "What time is it?"));
     }
 
     #[test]
