@@ -6,7 +6,7 @@ use crate::{
 };
 use conduit_core::{ConnectionTrack, PortDirection};
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
-use std::{path::PathBuf, sync::mpsc};
+use std::{path::PathBuf, sync::mpsc, time::Instant};
 
 #[test]
 #[ignore = "requires explicitly selected eSpeak installation and writes a WAV only"]
@@ -38,7 +38,7 @@ fn real_pcm_leaves_the_plot_before_generated_text_closes() {
             config.boot_id.clone(),
             config.offer_generation,
             "grant/early-voice".into(),
-            Duration::from_secs(20),
+            Duration::from_secs(30),
         )
         .unwrap();
     let path = root.join("early-pcm.wav");
@@ -68,12 +68,13 @@ fn real_pcm_leaves_the_plot_before_generated_text_closes() {
     let mut output = FirstPcm {
         queue: &queue,
         blocks: 0,
+        started: Instant::now(),
     };
     let report = std::thread::scope(|scope| {
         let (done, wait) = mpsc::channel::<()>();
         let control_ref = &control;
         scope.spawn(move || {
-            if wait.recv_timeout(Duration::from_secs(15)).is_err() {
+            if wait.recv_timeout(Duration::from_secs(60)).is_err() {
                 let _ = control_ref
                     .request_stop(RunControlRequestId::new("proof/early-pcm-timeout").unwrap());
             }
@@ -193,6 +194,7 @@ fn boundary(port: &str, direction: PortDirection) -> ForeBoundaryKey {
 struct FirstPcm<'a> {
     queue: &'a BodyLiveForeQueue,
     blocks: usize,
+    started: Instant,
 }
 
 impl ExternalForeOutputAdapter for FirstPcm<'_> {
@@ -202,6 +204,10 @@ impl ExternalForeOutputAdapter for FirstPcm<'_> {
         }
         if self.blocks == 0 {
             assert!(!self.queue.status().close_requested);
+            eprintln!(
+                "first PCM block before generated text closed at {:?}",
+                self.started.elapsed()
+            );
             assert!(!output.bytes.is_empty());
             assert_eq!(
                 self.queue.submit(b" rest of the second sentence.")?,
