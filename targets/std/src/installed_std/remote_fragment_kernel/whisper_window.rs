@@ -45,8 +45,7 @@ impl InstalledRemoteFragment {
             None => WhisperWindowWorker::prepare(adapter, language, capacity)?,
         };
         self.whisper_window_worker = Some(worker);
-        self.whisper_window_output =
-            Vec::with_capacity(conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES);
+        self.whisper_window_output = vec![0; conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES];
         Ok(())
     }
 
@@ -126,17 +125,9 @@ impl InstalledRemoteFragment {
                 pending.operation.as_mut().expect("Whisper launch finished"),
                 false,
                 |transcript| {
-                    let event = conduit_tongues::encode_window_event(transcript.into_result()?)
-                        .map_err(|_| WhisperFailure::OutputOverflow)?;
-                    output.clear();
-                    let Some(event) = event else {
-                        return Ok(false);
-                    };
-                    if event.len() > output.capacity() {
-                        return Err(WhisperFailure::OutputOverflow);
-                    }
-                    output.extend_from_slice(&event);
-                    Ok(true)
+                    conduit_tongues::write_window_event(transcript.into_result()?, output)
+                        .map(|length| length.unwrap_or(0))
+                        .map_err(|_| WhisperFailure::OutputOverflow)
                 },
             ),
             None => Err(WhisperFailure::MissingProvider),
@@ -185,21 +176,21 @@ impl InstalledRemoteFragment {
     fn finish_whisper_window(
         &mut self,
         request: HostCallRequest,
-        event: Result<bool, WhisperFailure>,
+        event: Result<usize, WhisperFailure>,
     ) -> Result<(), String> {
-        let has_output = match event {
-            Ok(has_output) => has_output,
+        let length = match event {
+            Ok(length) => length,
             Err(error) => {
                 return self
                     .complete_host_call(request, whisper_speech_back::failure_outcome(error));
             }
         };
         let maximum_output_bytes = self.host_request_view(request)?.maximum_output_bytes;
-        let output = has_output
+        let output = (length != 0)
             .then(|| {
                 let value = self
                     .scheduler
-                    .store_host_value(&self.whisper_window_output)
+                    .store_host_value(&self.whisper_window_output[..length])
                     .map_err(|error| format!("store Whisper window event: {error:?}"))?;
                 BoundedValueRef::new(value, maximum_output_bytes)
                     .map_err(|error| format!("bound Whisper window event: {error:?}"))
