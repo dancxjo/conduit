@@ -31,6 +31,7 @@ impl CommittedMemberFragments {
             return Err("member kernel turn belongs to another Host incarnation".into());
         }
         if control.stop_requested() {
+            part.retire_finite_microphone();
             part.runtime_mut().cancel()?;
             return Ok(MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled));
         }
@@ -40,7 +41,9 @@ impl CommittedMemberFragments {
             Err(refusal) => return Err(format!("member kernel clock: {refusal:?}")),
         };
         if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
-            if !part.runtime_mut().cancel_member_deadline(cancellation)? {
+            if !part.runtime_mut().cancel_member_deadline(cancellation)?
+                && !part.cancel_finite_microphone_pull(cancellation)?
+            {
                 return Err(
                     "member kernel has no installed cancellation provider for this call".into(),
                 );
@@ -49,6 +52,7 @@ impl CommittedMemberFragments {
         }
         if part.runtime_mut().poll_member_deadline(timer)?
             || host.poll_remote_body_conversation_context(part)?
+            || host.poll_remote_finite_microphone(part, || control.stop_requested())?
         {
             return Ok(MemberKernelTurn::HostWork);
         }

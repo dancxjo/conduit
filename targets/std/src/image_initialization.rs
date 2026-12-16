@@ -20,6 +20,7 @@ mod environment_recording_history;
 pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
+mod finite_microphone;
 mod initial_bases;
 mod playback;
 mod quantity_face;
@@ -320,7 +321,8 @@ impl StdHost {
                         || has_native
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
-                        || initial.has_body_residence(),
+                        || initial.has_body_residence()
+                        || initial.microphone.is_some(),
                 },
             },
         )
