@@ -224,6 +224,7 @@ pub fn install_speech_recognition_adapters(
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     for kind in [
+        crate::speech_endpoint_contract(),
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
     ] {
