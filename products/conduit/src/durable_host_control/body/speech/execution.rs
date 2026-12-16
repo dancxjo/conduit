@@ -171,7 +171,7 @@ fn selected_committed_delivery<'a>(
     Ok(delivery.bytes.as_slice())
 }
 
-pub(super) fn selected_commit_fore(
+pub(crate) fn selected_commit_fore(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<&PlannedForePort, SpeechFailure> {
     let mut outputs = fragment.fore_ports.iter().filter(|port| {

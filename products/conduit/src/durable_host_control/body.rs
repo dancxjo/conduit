@@ -62,6 +62,7 @@ pub(super) mod owner_spoken;
 mod owner_spoken_playback;
 #[path = "body/speech.rs"]
 pub(super) mod speech;
+pub(crate) use speech::selected_commit_fore;
 #[cfg(any(unix, windows))]
 pub(super) use control_client::call;
 

@@ -91,6 +91,7 @@ pub(crate) fn has_remote_mask_action(face: &Face) -> bool {
 pub(crate) mod alarm;
 #[path = "durable_host_control/body.rs"]
 mod body;
+pub(crate) use body::selected_commit_fore;
 #[path = "durable_host_control/body_birth.rs"]
 mod body_birth;
 #[path = "durable_host_control/body_run.rs"]

@@ -17,6 +17,8 @@ mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
+#[path = "fragments/committed_turn.rs"]
+mod committed_turn;
 #[path = "fragments/resident_participant.rs"]
 mod resident_participant;
 use local_participant::LocalParticipant;
@@ -171,6 +173,9 @@ impl Owner {
         let mut local =
             prepared_local.map(|ticket| LocalParticipant::from_prepared(ticket, expires_at_millis));
         let preparation = (|| {
+            if let Some(participant) = &mut local {
+                participant.prepare_turn(&proposal.wake, &proposal.plan, &self.host)?;
+            }
             let mut carriers = Vec::with_capacity(members.len());
             for &selection in members {
                 let mut carrier = Carrier::connect(self, selection)?;

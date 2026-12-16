@@ -1,5 +1,5 @@
 //! Affine fragment and selected socket custody on the coordinating Host.
-use super::cohort_completion::ReleaseOutcome;
+use super::{cohort_completion::ReleaseOutcome, committed_turn::CommittedTurn};
 #[cfg(unix)]
 use crate::durable_host_control::startup_member::{
     drive_member_turn, SelectedTcpCords, TcpPreparation,
@@ -15,6 +15,7 @@ use std::path::Path;
 pub(super) struct LocalParticipant {
     prepared: PreparedMemberFragments,
     active: Option<CommittedMemberFragments>,
+    turn: Option<CommittedTurn>,
     #[cfg(unix)]
     sockets: SelectedTcpCords,
     expires_at_millis: u64,
@@ -26,11 +27,22 @@ impl LocalParticipant {
         Self {
             prepared,
             active: None,
+            turn: None,
             #[cfg(unix)]
             sockets: SelectedTcpCords::default(),
             expires_at_millis,
             release: ReleaseOutcome::Pending,
         }
+    }
+
+    pub(super) fn prepare_turn(
+        &mut self,
+        wake: &Wake,
+        plan: &BodyPlan,
+        host: &StdHost,
+    ) -> Result<(), String> {
+        self.turn = CommittedTurn::prepare(wake, plan, host.advertisement(), self.receipt())?;
+        Ok(())
     }
 
     pub(super) fn receipt(&self) -> &MemberFragmentPreparationReceipt {
@@ -114,13 +126,17 @@ impl LocalParticipant {
                 .active
                 .as_mut()
                 .ok_or("owner fragments are not committed")?;
-            drive_member_turn(
+            let mut progress = drive_member_turn(
                 active,
                 host,
                 self.prepared.receipt(),
                 control,
                 self.expires_at_millis,
-            )
+            )?;
+            if let Some(turn) = &mut self.turn {
+                progress.progressed |= turn.poll(active)?;
+            }
+            Ok(progress)
         }
         #[cfg(not(unix))]
         {

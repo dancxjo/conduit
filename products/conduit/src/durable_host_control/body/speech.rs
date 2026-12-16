@@ -17,12 +17,13 @@ mod execution;
 #[path = "speech/input.rs"]
 mod input;
 use execution::{play_selected, ReadingScope};
+pub(crate) use execution::selected_commit_fore;
 
 #[cfg(all(test, unix))]
 #[path = "speech/tests.rs"]
 mod tests;
 
-pub(super) enum SpeechFailure {
+pub(crate) enum SpeechFailure {
     Refused(String),
     Cancelled(String),
     PlayRefused(String),
@@ -53,7 +54,7 @@ impl SpeechFailure {
         }
     }
 
-    pub(super) fn detail(self) -> String {
+    pub(crate) fn detail(self) -> String {
         match self {
             Self::Refused(detail)
             | Self::Cancelled(detail)
