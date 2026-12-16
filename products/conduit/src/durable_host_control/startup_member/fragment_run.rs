@@ -116,7 +116,9 @@ fn drive_sweeps(
     let mut progress = sweep()?;
     let mut made_progress = progress.progressed;
     for _ in 1..MAXIMUM_SWEEPS {
-        if (progress.kernels_drained && progress.cords_terminal) || !within_budget() {
+        // Extra sweeps service protected Cords. Preserve one owner-driven
+        // turn when no live Cord can settle the evidence from another sweep.
+        if progress.cords_terminal || !within_budget() {
             break;
         }
         if !progress.progressed {
@@ -238,6 +240,25 @@ mod tests {
         .unwrap();
         assert_eq!((sweeps, waits), (3, 1));
         assert!(observed.progressed && observed.kernels_drained && observed.cords_terminal);
+    }
+
+    #[test]
+    fn drive_yields_to_owner_when_cords_are_terminal_and_kernel_is_live() {
+        let mut sweeps = 0;
+        let observed = drive_sweeps(
+            || true,
+            || {
+                sweeps += 1;
+                Ok(FragmentRunProgress {
+                    cords_terminal: true,
+                    ..progress(true, false)
+                })
+            },
+            || panic!("terminal Cords need no idle wait"),
+        )
+        .unwrap();
+        assert_eq!(sweeps, 1);
+        assert!(observed.cords_terminal && !observed.kernels_drained);
     }
 
     #[test]
