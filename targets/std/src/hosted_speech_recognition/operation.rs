@@ -326,7 +326,7 @@ impl WhisperSpeechAdapter {
                                 ) as u64
                         })
                 {
-                    return Err(WhisperFailure::OutputOverflow);
+                    return Err(WhisperFailure::TranscriptOverflow);
                 }
             }
             return Err(WhisperFailure::ProviderLost);

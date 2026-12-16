@@ -61,11 +61,11 @@ pub(super) fn read_transcript<'a>(
     let maximum = extent - 1;
     let output = output
         .get_mut(..extent)
-        .ok_or(WhisperFailure::OutputOverflow)?;
+        .ok_or(WhisperFailure::TranscriptOverflow)?;
     let mut file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
     let metadata = file.metadata().map_err(|_| WhisperFailure::ReadFailed)?;
     if !metadata.is_file() || metadata.len() > maximum as u64 {
-        return Err(WhisperFailure::OutputOverflow);
+        return Err(WhisperFailure::TranscriptOverflow);
     }
     let mut length = 0;
     loop {
@@ -76,7 +76,7 @@ pub(super) fn read_transcript<'a>(
             Err(_) => return Err(WhisperFailure::ReadFailed),
         }
         if length > maximum {
-            return Err(WhisperFailure::OutputOverflow);
+            return Err(WhisperFailure::TranscriptOverflow);
         }
     }
     std::str::from_utf8(&output[..length]).map_err(|_| WhisperFailure::ReadFailed)
@@ -144,7 +144,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             read_transcript(&text, 256, &mut [0; TRANSCRIPT_READ_BYTES]),
-            Err(WhisperFailure::OutputOverflow)
+            Err(WhisperFailure::TranscriptOverflow)
         );
         fs::remove_dir_all(root).unwrap();
     }

@@ -97,6 +97,22 @@ printf 'Rosehip House, status\n' > "${out}.txt"
 }
 
 #[test]
+fn excess_provider_diagnostics_refuse_without_a_transcript_receipt() {
+    let (root, executable, model) =
+        fixture("#!/bin/sh\ndd if=/dev/zero bs=1024 count=9 status=none >&2\n");
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    assert_eq!(
+        adapter.recognize(&pcm(&[1]), &english(), || false),
+        Err(WhisperFailure::DiagnosticOverflow)
+    );
+    assert!(adapter.take_receipt().is_none());
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn timeout_kills_provider_and_missing_output_is_failure() {
     let (root, executable, model) = fixture("#!/bin/sh\nsleep 2\n");
     let mut adapter = discover(&executable, &model)

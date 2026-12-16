@@ -53,7 +53,7 @@ impl Diagnostics {
                 Err(_) => return Err(WhisperFailure::ReadFailed),
             }
             if self.bytes > MAXIMUM_DIAGNOSTIC_BYTES {
-                return Err(WhisperFailure::OutputOverflow);
+                return Err(WhisperFailure::DiagnosticOverflow);
             }
         }
         Ok(None)
@@ -80,7 +80,7 @@ impl Diagnostics {
                 )
                 .map_err(|_| WhisperFailure::ReadFailed)? as usize;
                 if count > MAXIMUM_DIAGNOSTIC_BYTES {
-                    return Err(WhisperFailure::OutputOverflow);
+                    return Err(WhisperFailure::DiagnosticOverflow);
                 }
                 Ok(count)
             })

@@ -152,6 +152,16 @@ pub(super) fn failure_outcome(
             FailureCode::WorkBudgetExhausted,
             5,
         ),
+        Whisper::TranscriptOverflow => (
+            HostCallDisposition::Failed,
+            FailureCode::WorkBudgetExhausted,
+            11,
+        ),
+        Whisper::DiagnosticOverflow => (
+            HostCallDisposition::Failed,
+            FailureCode::WorkBudgetExhausted,
+            12,
+        ),
         _ => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 6),
     };
     HostCallOutcome {

@@ -80,6 +80,8 @@ pub enum WhisperFailure {
     ProviderChanged,
     ReadFailed,
     OutputOverflow,
+    TranscriptOverflow,
+    DiagnosticOverflow,
     Timeout,
     Cancelled,
 }
@@ -396,7 +398,7 @@ impl WhisperSpeechAdapter {
         complete: impl FnOnce(WhisperTranscript<'_>) -> Result<T, WhisperFailure>,
     ) -> Result<T, WhisperFailure> {
         if transcript.len() > self.limits.maximum_text_bytes as usize {
-            return Err(WhisperFailure::OutputOverflow);
+            return Err(WhisperFailure::TranscriptOverflow);
         }
         if let Some(capture) = &self.evidence_text {
             let mut bytes = capture.0.lock().map_err(|_| WhisperFailure::ReadFailed)?;
