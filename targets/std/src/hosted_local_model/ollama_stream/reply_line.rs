@@ -103,6 +103,25 @@ mod tests {
         assert_eq!(framing.read(&mut source).unwrap(), LineState::Disconnected);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn idle_unix_stream_returns_pending_then_yields_the_exact_line() {
+        use std::{io::Write, os::unix::net::UnixStream};
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut reader = BufReader::new(reader);
+        let mut framing = ReplyLine::new(8);
+        assert_eq!(framing.read(&mut reader).unwrap(), LineState::Pending);
+        writer.write_all(b"fold").unwrap();
+        assert_eq!(framing.read(&mut reader).unwrap(), LineState::Pending);
+        writer.write_all(b"ed\n").unwrap();
+        assert_eq!(framing.read(&mut reader).unwrap(), LineState::Complete);
+        assert_eq!(framing.bytes(), b"folded\n");
+        framing.clear();
+        drop(writer);
+        assert_eq!(framing.read(&mut reader).unwrap(), LineState::Disconnected);
+    }
+
     #[test]
     fn distinguishes_oversize_and_truncated_lines_without_growth() {
         let mut framing = ReplyLine::new(4);

@@ -10,6 +10,8 @@ use std::io::{BufReader, Write};
 mod reply_line;
 use reply_line::{LineState, ReplyLine};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::task::Poll;
+use std::time::Duration;
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
 
@@ -125,6 +127,11 @@ impl Session {
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         };
+        if crate::hosted_process::prepare_pipe(&stdout).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
+        }
         let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -143,71 +150,65 @@ impl Session {
     }
 
     pub(super) fn next(&mut self) -> Step {
+        loop {
+            if let Poll::Ready(step) = self.poll_next() {
+                return step;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn poll_next(&mut self) -> Poll<Step> {
+        use conduit_ai::GeneratedTextFlowTerminal as Terminal;
         if self.finished {
-            return Step::Terminal(
-                self.flow
-                    .finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-            );
+            return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
         if self.done_after_chunk {
-            let status = self.child.wait();
-            return Step::Terminal(self.finish(if status.is_ok_and(|status| status.success()) {
-                conduit_ai::GeneratedTextFlowTerminal::Completed
+            return self.poll_exit();
+        }
+
+        match self.reply_line.read(&mut self.reader) {
+            Ok(LineState::Complete) => {}
+            Ok(LineState::Pending) => return Poll::Pending,
+            Ok(LineState::BoundExceeded) => {
+                return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+            }
+            Ok(LineState::Disconnected) | Err(_) => {
+                return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
+            }
+        }
+        let response = serde_json::from_slice::<GenerateChunk>(self.reply_line.bytes());
+        self.reply_line.clear();
+        let Ok(response) = response else {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
+        };
+        self.done_after_chunk = response.done;
+        if response.response.is_empty() {
+            return if response.done {
+                self.poll_exit()
             } else {
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-            }));
-        }
-        loop {
-            match self.reply_line.read(&mut self.reader) {
-                Ok(LineState::Complete) => {}
-                Ok(LineState::BoundExceeded) => {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
-                }
-                // This entrance uses a blocking child pipe. A later polling
-                // entrance can retain Pending without completing a Host Call.
-                Ok(LineState::Pending | LineState::Disconnected) | Err(_) => {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                    );
-                }
-            }
-            let response = serde_json::from_slice::<GenerateChunk>(self.reply_line.bytes());
-            self.reply_line.clear();
-            let Ok(response) = response else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
+                Poll::Pending
             };
-            if !response.response.is_empty() {
-                let Ok(chunk) = conduit_ai::GeneratedTextChunk::new(
-                    self.flow.next_sequence(),
-                    response.response,
-                ) else {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
-                };
-                if self.flow.admit(&chunk).is_err() {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
-                }
-                self.done_after_chunk = response.done;
-                return Step::Chunk(chunk);
-            }
-            if response.done {
-                let status = self.child.wait();
-                return Step::Terminal(self.finish(
-                    if status.is_ok_and(|status| status.success()) {
-                        conduit_ai::GeneratedTextFlowTerminal::Completed
-                    } else {
-                        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                    },
-                ));
-            }
         }
+        let Ok(chunk) =
+            conduit_ai::GeneratedTextChunk::new(self.flow.next_sequence(), response.response)
+        else {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+        };
+        if self.flow.admit(&chunk).is_err() {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+        }
+        Poll::Ready(Step::Chunk(chunk))
+    }
+
+    fn poll_exit(&mut self) -> Poll<Step> {
+        use conduit_ai::GeneratedTextFlowTerminal as Terminal;
+        let terminal = match self.child.try_wait() {
+            Ok(None) => return Poll::Pending,
+            Ok(Some(status)) if status.success() => Terminal::Completed,
+            Ok(Some(_)) | Err(_) => Terminal::ProviderLost,
+        };
+        Poll::Ready(Step::Terminal(self.finish(terminal)))
     }
 
     pub(super) fn finish(
