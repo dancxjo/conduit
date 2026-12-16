@@ -129,9 +129,11 @@ impl Owner {
             return Err("fragment cohort does not cover the exact Body assignment".into());
         }
         let mut carriers = Vec::with_capacity(members.len());
+        // An independently selected Host can prepare its challenge while the
+        // owner contacts the next Host. Prepare stays after every Resume ACK.
         for &selection in members {
             let mut carrier = Carrier::connect(self, selection)?;
-            carrier.authenticate(
+            carrier.begin_authentication(
                 self,
                 selection,
                 &proposal.wake,
@@ -140,6 +142,9 @@ impl Owner {
                 maximum_millis,
             )?;
             carriers.push((selection, carrier));
+        }
+        for (selection, carrier) in &mut carriers {
+            carrier.finish_authentication(self, selection, maximum_millis)?;
         }
         let mut cohort = FragmentMemberCohort {
             play: play.clone(),
