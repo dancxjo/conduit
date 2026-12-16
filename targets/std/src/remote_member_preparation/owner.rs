@@ -1,6 +1,6 @@
 //! Owner lifecycle admission after complete authenticated member preparation.
 use super::{MemberFragmentPreparationReceipt, PreparedMemberFragments};
-use crate::{StdHost, TimerAdapter};
+use crate::{body_execution::PreparedResidentKernel, StdHost, TimerAdapter};
 use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{bind_sign, FragmentId, HostAdvertisement, HostId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +99,18 @@ impl StdHost {
         plan: &BodyPlan,
         members: &[(&HostAdvertisement, &MemberFragmentPreparationReceipt)],
     ) -> Result<(BodyPlayIdentity, Wake), String> {
+        self.acknowledge_fragment_and_resident_preparations(wake, plan, members, None)
+    }
+
+    /// Resident custody is an actual local preparation. It is never inferred
+    /// from a remote receipt or from expected placements alone.
+    pub fn acknowledge_fragment_and_resident_preparations(
+        &mut self,
+        wake: &Wake,
+        plan: &BodyPlan,
+        members: &[(&HostAdvertisement, &MemberFragmentPreparationReceipt)],
+        resident: Option<&PreparedResidentKernel>,
+    ) -> Result<(BodyPlayIdentity, Wake), String> {
         plan.validate_for_borrowed(wake)
             .map_err(|error| format!("member owner Body Plan: {error:?}"))?;
         let play = BodyPlayIdentity::bind(plan, self.next_kernel_play_sequence);
@@ -106,6 +118,13 @@ impl StdHost {
             .next_kernel_play_sequence
             .checked_add(1)
             .ok_or("owner Body Play sequence exhausted")?;
+        let resident_scope = resident
+            .map(|resident| {
+                resident.require_prepared_for(self, plan, &play)?;
+                PreparedBodyFragment::prepare_for_host(wake, plan, &play, self.advertisement())
+                    .map_err(|_| "resident preparation has no current owner assignment".to_string())
+            })
+            .transpose()?;
         let expected = plan
             .plots
             .iter()
@@ -120,7 +139,7 @@ impl StdHost {
         let count = expected.clone().count();
         let mut covered = BTreeMap::<(&HostId, &FragmentId), _>::new();
         let mut hosts = BTreeSet::new();
-        if members.is_empty() || members.len() > count {
+        if (members.is_empty() && resident_scope.is_none()) || members.len() > count {
             return Err("member preparation coverage does not match Body Plan".into());
         }
         for (current, receipt) in members {
@@ -147,8 +166,15 @@ impl StdHost {
             }
         }
         for fragment in expected {
+            let key = (&fragment.host_id, &fragment.fragment_id);
+            if resident_scope.is_some_and(|scope| is_resident(scope, fragment)) {
+                if covered.contains_key(&key) {
+                    return Err("resident and member preparations overlap on one fragment".into());
+                }
+                continue;
+            }
             let (current, prepared) = covered
-                .remove(&(&fragment.host_id, &fragment.fragment_id))
+                .remove(&key)
                 .ok_or("member preparations omit a planned fragment")?;
             if fragment.boot_id != current.boot_id
                 || fragment.offer_generation != current.offer_generation
@@ -193,7 +219,7 @@ fn is_resident(scope: PreparedBodyFragment<'_>, fragment: &conduit_core::PlanFra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use conduit_body::{Body, BodyPlotPlan, ResidentPlot};
+    use conduit_body::{Body, BodyBiographyEvidence, BodyMembership, BodyPlotPlan, ResidentPlot};
     use conduit_core::BaseImplementationId;
     use conduit_planner::{default_placements, plan_with_options, PlanningOptions};
 
@@ -234,7 +260,7 @@ mod tests {
             "sign/owner-tick-born".into(),
         )
         .unwrap();
-        let (_, wake) = body.wake(2, "sign/owner-tick-wake".into()).unwrap();
+        let (awake, wake) = body.clone().wake(2, "sign/owner-tick-wake".into()).unwrap();
         let plan = BodyPlan::seal(
             &wake,
             vec![BodyPlotPlan {
@@ -274,5 +300,48 @@ mod tests {
             "the local resident belongs only to its resident kernel"
         );
         assert_eq!(play, host.prospective_body_play(&wake, &plan).unwrap());
+
+        let control = crate::RunControl::default();
+        let request = crate::body_execution::BodyRunRequest {
+            wake: &wake,
+            plan: &plan,
+            control: &control,
+            keyboard: None,
+        };
+        let mut timer = crate::ThreadTimer;
+        let mut resident = host
+            .prepare_resident_kernel(&request, &play, &mut timer, None, false)
+            .unwrap();
+        assert!(host
+            .acknowledge_member_fragment_preparations(&wake, &plan, &[])
+            .is_err());
+        let (started_play, started_wake) = host
+            .acknowledge_fragment_and_resident_preparations(&wake, &plan, &[], Some(&resident))
+            .unwrap();
+        assert_eq!(started_play, play);
+        let membership = BodyMembership::new(body.body_id.clone()).unwrap();
+        let mut history = BodyBiographyEvidence::born(body, membership, "clock".into()).unwrap();
+        let sequence = history.records.last().unwrap().sequence + 1;
+        history.append_wake(awake, started_wake, sequence).unwrap();
+        let startup =
+            crate::body_execution::CommittedBodyStartup::from_retained(&history, &plan, &play)
+                .unwrap();
+        resident.commit(&startup).unwrap();
+        for _ in 0..128 {
+            if resident
+                .advance(&host, &mut timer, &control, &mut None, &mut None)
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let terminal = resident.finish(&mut host, &mut timer).unwrap();
+        assert!(terminal.failure.is_none(), "{:?}", terminal.failure);
+        assert!(
+            terminal.cleanup_failure.is_none(),
+            "{:?}",
+            terminal.cleanup_failure
+        );
+        assert!(host.resident_source_custody.is_none());
     }
 }
