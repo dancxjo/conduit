@@ -11,33 +11,11 @@ pub(super) fn collect(
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<(ExitStatus, BoundedRead, BoundedRead), MicrophoneFailure> {
     let result = (|| {
-        let mut output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        let mut diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        nonblocking(&output)?;
-        nonblocking(&diagnostics)?;
-        let mut audio = Pipe::new(output_limit);
-        let mut diagnostic = Pipe::new(diagnostic_limit);
-        let mut status = None;
+        let mut pipes =
+            CapturePipes::attach(child, output_limit, diagnostic_limit, started, timeout)?;
         loop {
-            if cancelled() {
-                return Err(MicrophoneFailure::Cancelled);
-            }
-            if started.elapsed() >= timeout {
-                return Err(MicrophoneFailure::Timeout);
-            }
-            // One bounded read from each pipe per poll: a noisy writer cannot
-            // starve the cancellation or deadline checks.
-            audio.poll(&mut output)?;
-            diagnostic.poll(&mut diagnostics)?;
-            if status.is_none() {
-                status = child
-                    .try_wait()
-                    .map_err(|_| MicrophoneFailure::ProviderLost)?;
-            }
-            if let Some(status) = status {
-                if audio.eof && diagnostic.eof {
-                    return Ok((status, audio.value, diagnostic.value));
-                }
+            if let Some(status) = pipes.poll(&mut cancelled)? {
+                return Ok((status, pipes.audio.value, pipes.diagnostic.value));
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -46,6 +24,69 @@ pub(super) fn collect(
         stop(child);
     }
     result
+}
+
+struct CapturePipes<'a> {
+    child: &'a mut Child,
+    output: std::process::ChildStdout,
+    diagnostics: std::process::ChildStderr,
+    audio: Pipe,
+    diagnostic: Pipe,
+    status: Option<ExitStatus>,
+    started: Instant,
+    timeout: Duration,
+}
+
+impl<'a> CapturePipes<'a> {
+    fn attach(
+        child: &'a mut Child,
+        output_limit: usize,
+        diagnostic_limit: usize,
+        started: Instant,
+        timeout: Duration,
+    ) -> Result<Self, MicrophoneFailure> {
+        let output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+        let diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+        nonblocking(&output)?;
+        nonblocking(&diagnostics)?;
+        Ok(Self {
+            child,
+            output,
+            diagnostics,
+            audio: Pipe::new(output_limit),
+            diagnostic: Pipe::new(diagnostic_limit),
+            status: None,
+            started,
+            timeout,
+        })
+    }
+
+    fn poll(
+        &mut self,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Result<Option<ExitStatus>, MicrophoneFailure> {
+        if cancelled() {
+            return Err(MicrophoneFailure::Cancelled);
+        }
+        if self.started.elapsed() >= self.timeout {
+            return Err(MicrophoneFailure::Timeout);
+        }
+        // At most one read per pipe keeps cancellation and timeout observable
+        // even when the provider keeps writing after the caller starts polling.
+        self.audio.poll(&mut self.output)?;
+        self.diagnostic.poll(&mut self.diagnostics)?;
+        if self.status.is_none() {
+            self.status = self
+                .child
+                .try_wait()
+                .map_err(|_| MicrophoneFailure::ProviderLost)?;
+        }
+        if self.audio.eof && self.diagnostic.eof {
+            Ok(self.status)
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 struct Pipe {
