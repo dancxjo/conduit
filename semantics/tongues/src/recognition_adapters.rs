@@ -283,6 +283,23 @@ pub fn encode_window_event(
         .map_err(|_| RecognitionAdapterRefusal::Encoding)
 }
 
+/// Encode into a caller's admitted storage. The returned extent is the only
+/// published value. Silence and encoding failure publish no bytes.
+pub fn write_window_event(
+    result: crate::SpeechRecognitionResult,
+    output: &mut [u8],
+) -> Result<Option<usize>, RecognitionAdapterRefusal> {
+    let event = event_from_recognition_result(result);
+    if matches!(event, RecognitionEvent::Completed) {
+        return Ok(None);
+    }
+    let capacity = output.len().min(crate::MAXIMUM_RECOGNITION_EVENT_BYTES);
+    let mut remaining = &mut output[..capacity];
+    serde_json::to_writer(&mut remaining, &event)
+        .map_err(|_| RecognitionAdapterRefusal::Encoding)?;
+    Ok(Some(capacity - remaining.len()))
+}
+
 fn event_from_recognition_result(result: crate::SpeechRecognitionResult) -> RecognitionEvent {
     match result {
         crate::SpeechRecognitionResult::Recognized(result) => {
@@ -439,6 +456,30 @@ mod tests {
         assert!(messages
             .iter()
             .all(|message| message.text == "What time is it?"));
+    }
+
+    #[test]
+    fn window_encoding_into_admitted_storage_matches_the_canonical_event() {
+        let recognized = crate::recognized_result(
+            [1; 32],
+            320,
+            "fixture/provider@1".into(),
+            "What time is it?".into(),
+        )
+        .unwrap();
+        let expected = encode_window_event(recognized.clone()).unwrap().unwrap();
+        let mut output = vec![0; expected.len()];
+        let length = write_window_event(recognized.clone(), &mut output)
+            .unwrap()
+            .unwrap();
+        assert_eq!(length, expected.len());
+        assert_eq!(output, expected);
+        assert!(matches!(
+            write_window_event(recognized, &mut output[..length - 1]),
+            Err(RecognitionAdapterRefusal::Encoding)
+        ));
+        let silence = crate::no_speech_result([2; 32], 320, "fixture/provider@1".into()).unwrap();
+        assert!(write_window_event(silence, &mut []).unwrap().is_none());
     }
 
     #[test]
