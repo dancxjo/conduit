@@ -32,6 +32,8 @@ impl CommittedMemberFragments {
         }
         if control.stop_requested() {
             part.retire_finite_microphone();
+            part.runtime_mut()
+                .cancel_member_model_stream(host.local_model.as_deref_mut());
             part.runtime_mut().cancel()?;
             return Ok(MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled));
         }
@@ -44,6 +46,10 @@ impl CommittedMemberFragments {
             if !part.runtime_mut().cancel_member_deadline(cancellation)?
                 && !part.runtime_mut().cancel_whisper_window(cancellation)?
                 && !part.cancel_finite_microphone_pull(cancellation)?
+                && !part.runtime_mut().cancel_pending_member_model_stream(
+                    cancellation,
+                    host.local_model.as_deref_mut(),
+                )?
             {
                 return Err(
                     "member kernel has no installed cancellation provider for this call".into(),
@@ -53,6 +59,11 @@ impl CommittedMemberFragments {
         }
         if part.runtime_mut().poll_member_deadline(timer)?
             || host.poll_remote_body_conversation_context(part)?
+            || part
+                .runtime_mut()
+                .poll_member_model_stream(host.local_model.as_deref_mut(), || {
+                    control.stop_requested()
+                })?
             || part
                 .runtime_mut()
                 .poll_whisper_window(host.speech_recognition.as_mut())?
@@ -69,6 +80,11 @@ impl CommittedMemberFragments {
                 || host.complete_remote_microphone_host_call(part, request, || {
                     control.stop_requested()
                 })?
+                || part.runtime_mut().begin_member_model_stream(
+                    request,
+                    host.local_model.as_deref_mut(),
+                    || control.stop_requested(),
+                )?
                 || host
                     .complete_remote_voice_host_call(part, request, || control.stop_requested())?
             {
