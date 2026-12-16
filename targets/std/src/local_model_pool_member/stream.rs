@@ -7,6 +7,38 @@ impl AdmittedLocalModelPoolMember {
     pub fn is_streaming_generation(&self) -> bool {
         self.placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND
     }
+
+    pub fn stream_is_active(&self) -> bool {
+        self.stream_active
+    }
+
+    pub fn retain_undelivered_chunk(
+        &mut self,
+        chunk: conduit_ai::GeneratedTextChunk,
+    ) -> Result<(), String> {
+        if !self.stream_active || self.undelivered_chunk.is_some() {
+            return Err("pool stream already owns an undelivered chunk or has ended".into());
+        }
+        self.undelivered_chunk = Some(chunk);
+        Ok(())
+    }
+
+    pub fn undelivered_chunk(&self) -> Option<&conduit_ai::GeneratedTextChunk> {
+        self.undelivered_chunk.as_ref()
+    }
+
+    pub fn acknowledge_stream_chunk(&mut self, sequence: u64) -> Result<(), String> {
+        if self
+            .undelivered_chunk
+            .as_ref()
+            .map(|chunk| *chunk.sequence())
+            != Some(sequence)
+        {
+            return Err("pool stream acknowledgment changed the retained chunk".into());
+        }
+        self.undelivered_chunk = None;
+        Ok(())
+    }
 }
 
 impl StdHost {
@@ -46,8 +78,8 @@ impl StdHost {
         &mut self,
         member: &mut AdmittedLocalModelPoolMember,
     ) -> Result<Option<LocalModelStreamStep>, String> {
-        if !member.stream_active {
-            return Err("pool stream is not active".into());
+        if !member.stream_active || member.undelivered_chunk.is_some() {
+            return Err("pool stream is inactive or awaiting delivery".into());
         }
         let step = self.local_model.as_mut().map_or_else(
             || Some(provider_lost()),
@@ -57,6 +89,7 @@ impl StdHost {
     }
 
     pub fn cancel_local_model_pool_stream(&mut self, member: &mut AdmittedLocalModelPoolMember) {
+        member.undelivered_chunk = None;
         if core::mem::take(&mut member.stream_active) {
             if let Some(adapter) = self.local_model.as_mut() {
                 adapter.cancel_selected_stream(&member.placement.placement_id);

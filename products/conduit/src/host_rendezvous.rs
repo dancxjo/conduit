@@ -455,9 +455,28 @@ fn run_session_with_join(
     line.enter_retained_idle()?;
     let mut membership_retained = false;
     let mut body_context_installed = false;
-    let mut remote_prepared = None;
+    let mut remote_prepared: Option<conduit_core::ActivePlayIdentity> = None;
+    let mut pool_member = false;
+    let mut poll_stream = false;
     loop {
-        match receive_joined(line)? {
+        let ingress = if poll_stream {
+            let Some(frame) = line.poll_receive(Duration::from_millis(25))? else {
+                let active = remote_prepared.as_ref().expect("retained pool member");
+                let exchange = crate::durable_host_control::poll_pool_stream(
+                    state_dir,
+                    active.active_play_id.as_str(),
+                )?;
+                for response in exchange.responses {
+                    line.send(&response)?;
+                }
+                poll_stream = exchange.active;
+                continue;
+            };
+            decode_joined(frame)?
+        } else {
+            receive_joined(line)?
+        };
+        match ingress {
             JoinedIngress::Control(Ingress::Admitted {
                 protocol,
                 credential,
@@ -553,6 +572,15 @@ fn run_session_with_join(
                 if remote_prepared.is_some() {
                     return Err("joined Host Line already owns one remote play".into());
                 }
+                let streamed = plan.fragments.iter()
+                    .flat_map(|fragment| &fragment.shared_pools)
+                    .find(|pool| pool.pool_id == selection.pool_id)
+                    .is_some_and(|pool| pool.member_front.outputs().iter().any(|port| {
+                        port.value_kind.as_str() == conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND
+                    }));
+                if streamed && !line.supports_interruptible_exchange() {
+                    return Err("streamed pool requires an interruptible joined Line".into());
+                }
                 let preparation = crate::durable_host_control::prepare_pool_member(
                     state_dir,
                     &truth.advertisement,
@@ -569,6 +597,7 @@ fn run_session_with_join(
                     },
                 )?;
                 remote_prepared = Some(preparation.identity);
+                pool_member = streamed;
             }
             JoinedIngress::Frame(frame) if remote_prepared.is_some() => {
                 exchange_joined_frame(
@@ -577,6 +606,7 @@ fn run_session_with_join(
                     remote_prepared.as_ref().expect("guarded remote identity"),
                     &frame,
                 )?;
+                poll_stream = pool_member;
             }
             JoinedIngress::Control(Ingress::ReleaseRemote { protocol })
                 if protocol == PROTOCOL && remote_prepared.is_some() =>
@@ -584,6 +614,8 @@ fn run_session_with_join(
                 crate::durable_host_control::release_remote(state_dir)?;
                 send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
                 remote_prepared = None;
+                pool_member = false;
+                poll_stream = false;
             }
             JoinedIngress::Control(Ingress::Close { protocol }) if protocol == PROTOCOL => {
                 if remote_prepared.is_some() {
@@ -684,7 +716,10 @@ enum JoinedIngress {
 }
 
 fn receive_joined(line: &mut impl RendezvousLine) -> Result<JoinedIngress, String> {
-    let mut bytes = line.receive()?;
+    decode_joined(line.receive()?)
+}
+
+fn decode_joined(mut bytes: Vec<u8>) -> Result<JoinedIngress, String> {
     if bytes.starts_with(b"CNDS") {
         return Ok(JoinedIngress::Frame(bytes));
     }

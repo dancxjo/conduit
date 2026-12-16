@@ -388,6 +388,11 @@ pub(super) enum Request {
         selection: PoolSelectionEvidence,
         consumer_placement_id: PlacementId,
     },
+    PollPoolStream {
+        protocol: u16,
+        token: Vec<u8>,
+        active_play_id: String,
+    },
     ExchangeRemote {
         protocol: u16,
         token: Vec<u8>,
@@ -486,6 +491,7 @@ impl Request {
             | Request::StartupMember { token, .. }
             | Request::PrepareRemote { token, .. }
             | Request::PreparePoolMember { token, .. }
+            | Request::PollPoolStream { token, .. }
             | Request::ExchangeRemote { token, .. }
             | Request::ReleaseRemote { token, .. }
             | Request::InspectWorkerText { token, .. }
