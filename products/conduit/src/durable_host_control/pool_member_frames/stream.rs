@@ -93,14 +93,7 @@ fn publish(
         }
         Some(LocalModelStreamStep::Terminal(evidence)) => match evidence.terminal() {
             GeneratedTextFlowTerminal::Completed => {
-                let output = output_session(member.sessions_mut())?;
-                let final_sequence = output.machine().next_sequence();
-                responses.push(pool_member_response(
-                    output,
-                    SessionMessage::InputClosed { final_sequence },
-                )?);
-                complete(output, responses)?;
-                complete_closed_input(member.sessions_mut(), responses)
+                complete_stream_output(member.sessions_mut(), responses)
             }
             GeneratedTextFlowTerminal::Cancelled => abort(
                 member.sessions_mut(),
@@ -153,6 +146,20 @@ fn offer_retained(
         },
     )?);
     Ok(())
+}
+
+pub(super) fn complete_stream_output(
+    sessions: &mut PoolMemberSessions,
+    responses: &mut Vec<Vec<u8>>,
+) -> Result<(), String> {
+    let output = output_session(sessions)?;
+    let final_sequence = output.machine().next_sequence();
+    responses.push(pool_member_response(
+        output,
+        SessionMessage::InputClosed { final_sequence },
+    )?);
+    complete(output, responses)?;
+    complete_closed_input(sessions, responses)
 }
 
 pub(super) fn complete_closed_input(
