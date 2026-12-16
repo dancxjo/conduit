@@ -67,6 +67,7 @@ mod microphone;
 mod output_storage;
 mod runtime_storage;
 mod scheduler_storage;
+mod streaming_model;
 mod timer;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
@@ -81,6 +82,7 @@ pub struct InstalledRemoteFragment {
     sessions: RemoteCordSessions,
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
+    model_stream: streaming_model::StreamWork,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -139,6 +141,7 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
         let whisper_languages =
             super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
@@ -209,6 +212,7 @@ impl InstalledRemoteFragment {
             sessions,
             text_output_buffer: Vec::with_capacity(text_output_bytes),
             model_output_buffer: Vec::with_capacity(model_output_bytes),
+            model_stream: streaming_model::StreamWork::default(),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
