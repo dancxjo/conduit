@@ -4,8 +4,13 @@ use super::{
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
-use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer};
-use conduit_planner::{PlacementChoice, PlacementChoices, PlanningOptions};
+use conduit_core::{
+    CapabilityId, CheckedPlotId, ConnectionTrack, GearId, HostId, LineId, LineOffer, PortDirection,
+    PortId,
+};
+use conduit_planner::{
+    ConnectionQueueLimits, ForeBoundaryKey, PlacementChoice, PlacementChoices, PlanningOptions,
+};
 use conduit_std_host::{RunControl, RunControlRequestId};
 use std::collections::BTreeSet;
 
@@ -36,6 +41,18 @@ struct PlotSelection {
     checked_plot_id: CheckedPlotId,
     placements: Vec<SelectedPlacement>,
     lines: Vec<SelectedLine>,
+    queue_items: u16,
+    queue_bytes: u32,
+    #[serde(default)]
+    fore: Vec<SelectedFore>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedFore {
+    direction: PortDirection,
+    port: PortId,
+    track: ConnectionTrack,
     queue_items: u16,
     queue_bytes: u32,
 }
@@ -119,6 +136,7 @@ struct PlotChoices {
     placements: PlacementChoices,
     line_candidates: BTreeMap<(GearId, GearId), Vec<LineId>>,
     line_offers: Vec<LineOffer>,
+    fore_limits: BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 }
 
 impl PlotSelection {
@@ -157,12 +175,31 @@ impl PlotSelection {
         if self.queue_items == 0 || self.queue_bytes == 0 {
             return Err("startup member Plot requires finite nonzero queue bounds".into());
         }
+        let mut fore_limits = BTreeMap::new();
+        for binding in &self.fore {
+            let key = ForeBoundaryKey {
+                direction: binding.direction,
+                front_port_id: binding.port.clone(),
+                track: binding.track,
+            };
+            let limits = ConnectionQueueLimits {
+                item_capacity: binding.queue_items,
+                byte_capacity: binding.queue_bytes,
+            };
+            if limits.item_capacity == 0
+                || limits.byte_capacity == 0
+                || fore_limits.insert(key, limits).is_some()
+            {
+                return Err("startup member Plot requires unique nonzero Fore queue bounds".into());
+            }
+        }
         Ok(PlotChoices {
             placements: PlacementChoices {
                 by_gear: placements,
             },
             line_candidates,
             line_offers: line_offers.into_values().collect(),
+            fore_limits,
         })
     }
 }
@@ -243,7 +280,6 @@ impl Owner {
             .flat_map(|item| item.protected_resource_grants.iter().cloned())
             .collect();
         let connection_bases = BTreeMap::new();
-        let fore_limits = BTreeMap::new();
         let mut choices = Vec::with_capacity(prepared.len());
         let mut choices_iter = prepared.iter();
         let mut append = |selected: &PlotSelection, source, checked, mask| {
@@ -256,7 +292,7 @@ impl Owner {
                 checked,
                 placements: &plan.placements,
                 bases: &base,
-                fore_limits: &fore_limits,
+                fore_limits: &plan.fore_limits,
                 options: PlanningOptions {
                     connection_bases: &connection_bases,
                     line_candidates: &plan.line_candidates,
@@ -343,6 +379,42 @@ impl CohortWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cohort_selection_preserves_distinct_payload_and_close_fore_bounds() {
+        let mut plot: PlotSelection = serde_json::from_value(serde_json::json!({
+            "checked_plot_id": "plot/checked",
+            "placements": [],
+            "lines": [],
+            "queue_items": 1,
+            "queue_bytes": 8,
+            "fore": [
+                {"direction": "Output", "port": "turn", "track": "payload", "queue_items": 2, "queue_bytes": 4096},
+                {"direction": "Output", "port": "turn", "track": "normal-close", "queue_items": 1, "queue_bytes": 1}
+            ]
+        }))
+        .unwrap();
+        let key = |track| ForeBoundaryKey {
+            direction: PortDirection::Output,
+            front_port_id: "turn".into(),
+            track,
+        };
+        let prepared = plot.prepare().unwrap();
+        assert_eq!(
+            prepared.fore_limits[&key(ConnectionTrack::Payload)].byte_capacity,
+            4096
+        );
+        assert_eq!(
+            prepared.fore_limits[&key(ConnectionTrack::NormalClose)].byte_capacity,
+            1
+        );
+
+        plot.fore[1].track = ConnectionTrack::Payload;
+        assert!(plot.prepare().is_err());
+        plot.fore[1].track = ConnectionTrack::NormalClose;
+        plot.fore[1].queue_bytes = 0;
+        assert!(plot.prepare().is_err());
+    }
 
     #[test]
     fn cohort_selection_preserves_exact_gear_host_and_back_choices() {
