@@ -7,6 +7,7 @@ pub(super) fn install(
     profiles: &mut ProfileCatalog,
 ) -> Result<(), String> {
     conduit_tongues::install_speech_recognition_catalog(startup, profiles)?;
+    conduit_face::install_spoken_mask_catalog(startup, profiles)?;
     // The sound catalog owns audio/play; do not install it a second time.
     conduit_tongues::install_speech_synthesis_catalog(startup, profiles)?;
     conduit_tongues::install_speech_commit_catalog(startup, profiles)?;
@@ -21,6 +22,32 @@ pub(super) fn install(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_catalog_admits_the_shipped_generative_spoken_mask_as_an_ordinary_form() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/spoken-generative-mask/main.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let form = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(form.expanded.name, "spoken-generative");
+        conduit_face::MaskPlot::admit(&form).unwrap();
+        for kind in [
+            "face/adapt-generative-request",
+            "face/retain-generated-validation",
+            "speech/synthesize",
+            "face/artifact-acknowledged-show",
+        ] {
+            assert!(
+                form.expanded
+                    .gears
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == kind),
+                "missing {kind}"
+            );
+        }
+    }
+
     #[test]
     fn public_catalog_checks_and_expands_the_body_chat_face() {
         let source =
