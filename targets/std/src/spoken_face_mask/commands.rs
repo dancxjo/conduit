@@ -154,22 +154,15 @@ impl SpokenFaceSession {
             | ReaderCommand::PreviousRole(_)
             | ReaderCommand::FocusSubject(_)
             | ReaderCommand::FocusAction(_) => {
-                let speech = match command {
-                    ReaderCommand::ReadCurrentTime => ProjectionSpeech::CivilMinute,
-                    ReaderCommand::ReadBodyName => ProjectionSpeech::BodyName,
-                    _ => ProjectionSpeech::Exact,
-                };
+                let property = voice::direct_property_selection(&command);
+                let speech = property
+                    .as_ref()
+                    .map_or(ProjectionSpeech::Exact, |(_, speech, _)| *speech);
+                let unavailable = property.as_ref().map(|(_, _, unavailable)| *unavailable);
                 let reading_command = match command {
-                    ReaderCommand::ReadCurrentTime => FaceReadingCommand::ReadRoleProperty(
-                        FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
-                        conduit_face::FaceDisclosureLevel::Primary,
-                        "local-time".into(),
-                    ),
-                    ReaderCommand::ReadBodyName => FaceReadingCommand::ReadRoleProperty(
-                        FaceRole::Body,
-                        conduit_face::FaceDisclosureLevel::Primary,
-                        "canonical-name".into(),
-                    ),
+                    ReaderCommand::ReadCurrentTime | ReaderCommand::ReadBodyName => {
+                        property.expect("direct property command is selected").0
+                    }
                     ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
                         role,
                         conduit_face::FaceDisclosureLevel::Primary,
@@ -225,10 +218,8 @@ impl SpokenFaceSession {
                 if outcome.at_boundary {
                     self.begin_message(if reading_current_items {
                         "No current items.".into()
-                    } else if speech == ProjectionSpeech::CivilMinute {
-                        "The current time is unavailable.".into()
-                    } else if speech == ProjectionSpeech::BodyName {
-                        "My name is unavailable.".into()
+                    } else if let Some(unavailable) = unavailable {
+                        unavailable.into()
                     } else if reading_role {
                         "No matching current subject.".into()
                     } else if moving_backward {

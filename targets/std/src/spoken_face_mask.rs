@@ -24,7 +24,7 @@ pub use batch::*;
 mod graph_voice;
 mod voice;
 use voice::voice_clauses;
-pub use voice::{mechanical_face_clauses, primary_face_clauses};
+pub use voice::{direct_property_wording, mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
 mod commands;
 mod committed_chat;

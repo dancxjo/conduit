@@ -82,6 +82,22 @@ impl DirectSpokenMaskPreparation {
         })
     }
 
+    /// Prepare one mechanical property reading for the same ordinary Mask.
+    /// The caller supplies the selected command, never arbitrary wording.
+    pub fn select_property_reading(
+        mut self,
+        command: &crate::spoken_face_mask::ReaderCommand,
+    ) -> Result<Self, String> {
+        let wording = crate::spoken_face_mask::direct_property_wording(&self.face, command)
+            .map_err(|error| format!("select direct Mask reading: {error:?}"))?
+            .ok_or("direct Mask reading does not select a Face property")?;
+        if wording.is_empty() || wording.len() > MAX_OPENING_BYTES {
+            return Err("selected direct Mask property exceeds its wording bound".into());
+        }
+        self.wording = std::collections::VecDeque::from([wording.into_bytes()]);
+        Ok(self)
+    }
+
     /// Only the opaque, internally source-selected Mask preparation calls this.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_checked_template_opening(

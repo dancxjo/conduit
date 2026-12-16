@@ -16,6 +16,57 @@ pub fn primary_face_clauses(face: &Face) -> Result<Vec<String>, SpokenFaceRefusa
     Ok(super::select_spoken_outline(face)?.clauses)
 }
 
+/// Select the same attested property as the interactive reader before an
+/// ordinary direct Mask has produced its Show.
+pub fn direct_property_wording(
+    face: &Face,
+    command: &ReaderCommand,
+) -> Result<Option<String>, SpokenFaceRefusal> {
+    let Some((reading, speech, unavailable)) = direct_property_selection(command) else {
+        return Ok(None);
+    };
+    let mut cursor = FaceReadingCursor::new(face).map_err(reading_refusal)?;
+    let selected = cursor.command(face, reading).map_err(reading_refusal)?;
+    if selected.at_boundary {
+        return Ok(Some(unavailable.into()));
+    }
+    let clause = cursor.focused_clause();
+    Ok(Some(match speech {
+        ProjectionSpeech::CivilMinute => civil_minute(face, clause),
+        ProjectionSpeech::BodyName => body_name(face, clause),
+        _ => return Err(SpokenFaceRefusal::InvalidValue),
+    }))
+}
+
+pub(super) fn direct_property_selection(
+    command: &ReaderCommand,
+) -> Option<(FaceReadingCommand, ProjectionSpeech, &'static str)> {
+    let (role, property, speech, unavailable) = match command {
+        ReaderCommand::ReadCurrentTime => (
+            FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
+            "local-time",
+            ProjectionSpeech::CivilMinute,
+            "The current time is unavailable.",
+        ),
+        ReaderCommand::ReadBodyName => (
+            FaceRole::Body,
+            "canonical-name",
+            ProjectionSpeech::BodyName,
+            "My name is unavailable.",
+        ),
+        _ => return None,
+    };
+    Some((
+        FaceReadingCommand::ReadRoleProperty(
+            role,
+            conduit_face::FaceDisclosureLevel::Primary,
+            property.into(),
+        ),
+        speech,
+        unavailable,
+    ))
+}
+
 /// Keep the common Face's reading order and exact provenance; only the spoken
 /// phrasing changes. Unknown semantic roles remain readable as their human
 /// leaf name, while the full identity stays inspectable in the Face.
