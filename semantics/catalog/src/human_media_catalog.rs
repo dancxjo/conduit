@@ -184,23 +184,6 @@ pub fn stoppable_microphone_pcm_semantic_contract() -> Kind {
     contract
 }
 
-/// One explicitly requested finite microphone capture, as clocked PCM blocks.
-pub fn microphone_pcm_source_semantic_contract() -> Kind {
-    let mut contract = microphone_clip_source_semantic_contract();
-    contract.kind_id = kind_id(MICROPHONE_PCM_SOURCE_KIND);
-    contract.kind_contract_revision = KindIdentity::from(MICROPHONE_PCM_SOURCE_REVISION);
-    contract.outputs = vec![PortDescriptor {
-        port_id: port_id("pcm"),
-        value_kind: kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
-        direction: PortDirection::Output,
-        temporal: PortTemporal::Flow { closes: true },
-        abnormal_kind: None,
-    }];
-    contract.limits.max_queue_bytes =
-        conduit_audio::MAXIMUM_PCM_FRAME_BYTES + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
-    contract
-}
-
 #[cfg(feature = "plot-catalog")]
 pub fn install_microphone_clip_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
