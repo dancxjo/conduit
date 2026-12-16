@@ -27,6 +27,7 @@ use voice::voice_clauses;
 pub use voice::{mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
 mod commands;
+mod committed_chat;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{
