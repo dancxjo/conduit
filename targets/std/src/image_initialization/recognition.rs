@@ -121,7 +121,11 @@ impl InitialWhisper {
     }
 }
 
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(
+    test,
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod tests {
     use super::*;
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
@@ -187,9 +191,14 @@ mod tests {
         use sha2::{Digest, Sha256};
         let coverage_sha = format!("{:x}", Sha256::digest(&encoded));
         let discovery = discovery.declare_language_coverage(coverage).unwrap();
+        #[cfg(target_arch = "x86_64")]
+        let profile = include_str!("../../profiles/linux-computer.host.conduit");
+        #[cfg(target_arch = "aarch64")]
+        let profile = include_str!(
+            "../../profiles/raspberry-pi-5-model-b-rev-1.1-8gb-aarch64-linux.host.conduit"
+        );
         let mut configuration = parse_host_configuration_conduit(
-            &include_str!("../../profiles/linux-computer.host.conduit")
-                .replace("clock/monotonic", "timer/monotonic"),
+            &profile.replace("clock/monotonic", "timer/monotonic"),
         )
         .unwrap();
         configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(recognition_driver.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
