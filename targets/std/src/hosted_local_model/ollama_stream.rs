@@ -1,10 +1,19 @@
 //! Bounded incremental Ollama generation below the portable text Flow.
 
 use super::StreamingChunkDisposition;
+use conduit_ai::GeneratedTextFlowTerminal as Terminal;
 use serde::Deserialize;
-use serde_json::json;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdout, Command, Stdio};
+#[cfg(test)]
+use std::io::BufRead;
+use std::io::BufReader;
+
+mod reply_line;
+mod request_body;
+use reply_line::{LineState, ReplyLine};
+use request_body::RequestBody;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::task::Poll;
+use std::time::Duration;
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
 
@@ -13,26 +22,29 @@ struct GenerateChunk {
     response: String,
     #[serde(default)]
     done: bool,
+    done_reason: Option<String>,
+}
+
+impl GenerateChunk {
+    fn terminal(&self) -> Option<Terminal> {
+        self.done.then_some(match self.done_reason.as_deref() {
+            Some("length") => Terminal::OutputBoundExhausted,
+            Some("stop") | None => Terminal::Completed,
+            Some(_) => Terminal::ProviderLost,
+        })
+    }
 }
 
 pub(super) fn generate(
     endpoint: &str,
     timeout_seconds: &str,
-    model_name: &str,
-    input: &str,
-    maximum_tokens: u64,
+    body: Vec<u8>,
     maximum_output_bytes: u64,
     sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
-    let Ok(mut session) = Session::spawn(
-        endpoint,
-        timeout_seconds,
-        model_name,
-        input,
-        maximum_tokens,
-        maximum_output_bytes,
-    ) else {
-        return empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
+    let mut session = match Session::spawn(endpoint, timeout_seconds, body, maximum_output_bytes) {
+        Ok(session) => session,
+        Err(evidence) => return evidence,
     };
     loop {
         match session.next() {
@@ -57,31 +69,21 @@ pub(super) enum Step {
 
 pub(super) struct Session {
     child: Child,
+    request: Option<RequestBody<ChildStdin>>,
     reader: BufReader<ChildStdout>,
+    reply_line: ReplyLine,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
-    done_after_chunk: bool,
+    terminal_after_chunk: Option<Terminal>,
 }
 
 impl Session {
     pub(super) fn spawn(
         endpoint: &str,
         timeout_seconds: &str,
-        model_name: &str,
-        input: &str,
-        maximum_tokens: u64,
+        body: Vec<u8>,
         maximum_output_bytes: u64,
     ) -> Result<Self, conduit_ai::GeneratedTextFlowEvidence> {
-        let request = json!({
-            "model": model_name,
-            "prompt": input,
-            "stream": true,
-            "keep_alive": "5m",
-            "options": { "num_predict": maximum_tokens }
-        });
-        let Ok(body) = serde_json::to_vec(&request) else {
-            return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
-        };
         let url = format!("{endpoint}/api/generate");
         let mut command = Command::new("curl");
         command.args([
@@ -104,21 +106,23 @@ impl Session {
         let Ok(mut child) = command.spawn() else {
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         };
-        if child
-            .stdin
-            .take()
-            .and_then(|mut stdin| stdin.write_all(&body).ok())
-            .is_none()
-        {
+        let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
-        }
+        };
         let Some(stdout) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         };
+        if crate::hosted_process::prepare_pipe(&stdin).is_err()
+            || crate::hosted_process::prepare_pipe(&stdout).is_err()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
+        }
         let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -128,80 +132,83 @@ impl Session {
         };
         Ok(Self {
             child,
+            request: Some(RequestBody::new(stdin, body)),
             reader: BufReader::new(stdout),
+            reply_line: ReplyLine::new(MAXIMUM_LINE_BYTES),
             flow,
             finished: false,
-            done_after_chunk: false,
+            terminal_after_chunk: None,
         })
     }
 
     pub(super) fn next(&mut self) -> Step {
-        if self.finished {
-            return Step::Terminal(
-                self.flow
-                    .finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-            );
-        }
-        if self.done_after_chunk {
-            let status = self.child.wait();
-            return Step::Terminal(self.finish(if status.is_ok_and(|status| status.success()) {
-                conduit_ai::GeneratedTextFlowTerminal::Completed
-            } else {
-                conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-            }));
-        }
         loop {
-            let mut line = String::new();
-            let read = self
-                .reader
-                .by_ref()
-                .take((MAXIMUM_LINE_BYTES + 1) as u64)
-                .read_line(&mut line);
-            let Ok(read) = read else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
-            };
-            if read == 0 || read > MAXIMUM_LINE_BYTES || !line.ends_with('\n') {
-                return Step::Terminal(self.finish(if read > MAXIMUM_LINE_BYTES {
-                    conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted
-                } else {
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                }));
+            if let Poll::Ready(step) = self.poll_next() {
+                return step;
             }
-            let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
-            };
-            if !response.response.is_empty() {
-                let Ok(chunk) = conduit_ai::GeneratedTextChunk::new(
-                    self.flow.next_sequence(),
-                    response.response,
-                ) else {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
-                };
-                if self.flow.admit(&chunk).is_err() {
-                    return Step::Terminal(
-                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
-                    );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    pub(super) fn poll_next(&mut self) -> Poll<Step> {
+        if self.finished {
+            return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
+        }
+        if let Some(request) = &mut self.request {
+            match request.poll_write() {
+                Ok(Poll::Ready(())) => self.request = None,
+                Ok(Poll::Pending) => return Poll::Pending,
+                Err(_) => {
+                    return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
                 }
-                self.done_after_chunk = response.done;
-                return Step::Chunk(chunk);
-            }
-            if response.done {
-                let status = self.child.wait();
-                return Step::Terminal(self.finish(
-                    if status.is_ok_and(|status| status.success()) {
-                        conduit_ai::GeneratedTextFlowTerminal::Completed
-                    } else {
-                        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                    },
-                ));
             }
         }
+        if let Some(terminal) = self.terminal_after_chunk {
+            return self.poll_exit(terminal);
+        }
+
+        match self.reply_line.read(&mut self.reader) {
+            Ok(LineState::Complete) => {}
+            Ok(LineState::Pending) => return Poll::Pending,
+            Ok(LineState::BoundExceeded) => {
+                return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+            }
+            Ok(LineState::Disconnected) | Err(_) => {
+                return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
+            }
+        }
+        let response = serde_json::from_slice::<GenerateChunk>(self.reply_line.bytes());
+        self.reply_line.clear();
+        let Ok(response) = response else {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
+        };
+        self.terminal_after_chunk = response.terminal();
+        if response.response.is_empty() {
+            return match self.terminal_after_chunk {
+                Some(terminal) => self.poll_exit(terminal),
+                None => Poll::Pending,
+            };
+        }
+        let Ok(chunk) =
+            conduit_ai::GeneratedTextChunk::new(self.flow.next_sequence(), response.response)
+        else {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+        };
+        if self.flow.admit(&chunk).is_err() {
+            return Poll::Ready(Step::Terminal(self.finish(Terminal::OutputBoundExhausted)));
+        }
+        Poll::Ready(Step::Chunk(chunk))
+    }
+
+    fn poll_exit(&mut self, expected: Terminal) -> Poll<Step> {
+        let terminal = match self.child.try_wait() {
+            Ok(None) => return Poll::Pending,
+            Ok(Some(status)) if status.success() => expected,
+            Ok(Some(_)) => Terminal::ProviderLost,
+            Err(_) => return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost))),
+        };
+        self.finished = true;
+        Poll::Ready(Step::Terminal(self.flow.finish(terminal)))
     }
 
     pub(super) fn finish(
@@ -242,7 +249,7 @@ fn decode(
     let Some(mut flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
         return empty(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted);
     };
-    let mut saw_done = false;
+    let mut terminal = Terminal::ProviderLost;
     for line in reader.lines() {
         let Ok(line) = line else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
@@ -253,6 +260,7 @@ fn decode(
         let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
         };
+        let response_terminal = response.terminal();
         if !response.response.is_empty() {
             let Ok(chunk) =
                 conduit_ai::GeneratedTextChunk::new(flow.next_sequence(), response.response)
@@ -272,16 +280,12 @@ fn decode(
                 }
             }
         }
-        if response.done {
-            saw_done = true;
+        if let Some(response_terminal) = response_terminal {
+            terminal = response_terminal;
             break;
         }
     }
-    flow.finish(if saw_done {
-        conduit_ai::GeneratedTextFlowTerminal::Completed
-    } else {
-        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-    })
+    flow.finish(terminal)
 }
 
 #[cfg(test)]
@@ -315,6 +319,26 @@ mod tests {
         );
         assert_eq!(*evidence.generated_bytes(), 27);
         assert!(!*evidence.retained_private_text());
+    }
+
+    #[test]
+    fn provider_token_limit_retains_visible_prefix_and_reports_exhaustion() {
+        for (body, expected_prefix) in [
+            (r#"{"response":"","done":true,"done_reason":"length"}"#, ""),
+            (
+                r#"{"response":"partial","done":true,"done_reason":"length"}"#,
+                "partial",
+            ),
+        ] {
+            let mut visible = String::new();
+            let evidence = decode(Cursor::new(body), 64, &mut |chunk| {
+                visible.push_str(chunk.text().as_str());
+                StreamingChunkDisposition::Accepted
+            });
+            assert_eq!(visible, expected_prefix);
+            assert_eq!(*evidence.generated_bytes(), expected_prefix.len() as u64);
+            assert_eq!(*evidence.terminal(), Terminal::OutputBoundExhausted);
+        }
     }
 
     #[test]
