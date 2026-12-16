@@ -172,6 +172,10 @@ fn check_fragment_member_plan(include_owner: bool) {
             &second.member.host_advertisement
         },
     ];
+    let expected_hosts: std::collections::BTreeSet<_> = advertisements
+        .iter()
+        .map(|advertisement| advertisement.host_id.clone())
+        .collect();
     let expected = owner.session.evidence().body.workset.clone();
     let sources = super::super::super::retained_source::workset(&root)
         .unwrap()
@@ -253,11 +257,7 @@ fn check_fragment_member_plan(include_owner: bool) {
         .plots
         .iter()
         .flat_map(|plot| &plot.plan.fragments)
-        .map(|fragment| &fragment.host_id)
-        .collect();
-    let expected_hosts: std::collections::BTreeSet<_> = advertisements
-        .iter()
-        .map(|advertisement| &advertisement.host_id)
+        .map(|fragment| fragment.host_id.clone())
         .collect();
     assert_eq!(assigned, expected_hosts);
 
