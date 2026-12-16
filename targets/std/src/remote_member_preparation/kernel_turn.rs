@@ -32,6 +32,7 @@ impl CommittedMemberFragments {
         }
         if control.stop_requested() {
             part.retire_finite_microphone();
+            part.runtime_mut().stop_presenter(host.local_model.as_deref_mut());
             part.runtime_mut()
                 .cancel_member_model_stream(host.local_model.as_deref_mut());
             part.runtime_mut().cancel()?;
@@ -48,6 +49,7 @@ impl CommittedMemberFragments {
                 && !part.cancel_finite_microphone_pull(cancellation)?
                 && !part.runtime_mut().cancel_playback_host_call(cancellation)?
                 && !part.runtime_mut().cancel_speech_pull(cancellation)?
+                && !part.runtime_mut().cancel_presenter_call(cancellation, host.local_model.as_deref_mut())?
                 && !part.runtime_mut().cancel_pending_member_model_stream(
                     cancellation,
                     host.local_model.as_deref_mut(),
@@ -61,6 +63,7 @@ impl CommittedMemberFragments {
         }
         if part.runtime_mut().poll_member_deadline(timer)?
             || part.runtime_mut().poll_speech_pull(host.speech_synthesis.as_ref(), || control.stop_requested())?
+            || part.runtime_mut().poll_presenter_call(host.local_model.as_deref_mut())?
             || host.poll_remote_body_conversation_context(part)?
             || part
                 .runtime_mut()
@@ -79,6 +82,7 @@ impl CommittedMemberFragments {
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || part.runtime_mut().complete_spoken_mask_call(request)?
                 || part.runtime_mut().complete_spoken_artifact_call(request)?
+                || part.runtime_mut().begin_presenter_call(request, host.local_model.as_deref_mut())?
                 || part.runtime_mut().complete_playback_host_call(request)?
                 || part.runtime_mut().complete_pcm_conversion_host_call(request)?
                 || part.runtime_mut().begin_speech_pull(request, host.speech_synthesis.as_ref(), || control.stop_requested())?

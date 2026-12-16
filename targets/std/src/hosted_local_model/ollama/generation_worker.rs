@@ -99,6 +99,7 @@ impl Worker {
         let (results, completed) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("conduit-model-effect".into())
+            .stack_size(crate::hosted_local_model::PREPARED_MODEL_WORKER_STACK_BYTES)
             .spawn(move || {
                 while let Ok(mut slot) = requests.recv() {
                     adapter.next_request_sequence =

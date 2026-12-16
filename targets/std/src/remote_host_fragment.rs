@@ -395,6 +395,7 @@ impl StdHost {
         fragment.runtime.stop_playback_sessions()?;
         fragment.runtime.retire_speech_streams();
         fragment.runtime.retire_spoken_artifacts();
+        fragment.runtime.retire_presenter(self.local_model.as_deref_mut())?;
         self.kernel_resources.release_borrowed(reservation)?;
         fragment
             .runtime

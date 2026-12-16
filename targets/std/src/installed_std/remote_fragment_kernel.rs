@@ -67,6 +67,7 @@ mod host_work;
 mod microphone;
 mod output_storage;
 mod pcm_conversion;
+mod presenter;
 pub(crate) mod playback;
 mod runtime_storage;
 mod scheduler_storage;
@@ -99,6 +100,7 @@ pub struct InstalledRemoteFragment {
     speech_streams: speech_stream::Streams,
     spoken_mask: spoken_mask::Session,
     spoken_artifacts: spoken_artifact::Artifacts,
+    presenter: presenter::Presenter,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -237,6 +239,7 @@ impl InstalledRemoteFragment {
             speech_streams: Vec::new(),
             spoken_mask: spoken_mask::Session::default(),
             spoken_artifacts: spoken_artifact::Artifacts::default(),
+            presenter: presenter::Presenter::default(),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,

@@ -45,6 +45,8 @@ pub enum LocalModelStreamStep {
     Terminal(conduit_ai::GeneratedTextFlowEvidence),
 }
 
+pub(crate) const PREPARED_MODEL_WORKER_STACK_BYTES: usize = 2 * 1024 * 1024;
+
 pub trait HostedLocalModelAdapter: Send {
     fn offer(&self) -> &conduit_ai::LocalModelOffer;
 
