@@ -479,6 +479,17 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         }
     }
 
+    fn poll_selected_stream_step(
+        &mut self,
+        placement: &conduit_core::PlacementId,
+    ) -> Option<LocalModelStreamStep> {
+        self.poll_owned_stream(placement)
+    }
+
+    fn cancel_selected_stream(&mut self, placement: &conduit_core::PlacementId) {
+        self.cancel_owned_stream(placement);
+    }
+
     fn cancel_stream(&mut self) {
         self.active_stream = None;
     }

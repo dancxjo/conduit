@@ -2,7 +2,10 @@
 use super::{
     configuration_count, LocalModelStreamStep, OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
 };
-use crate::hosted_local_model::ollama_stream::{empty, Session, Step};
+use crate::hosted_local_model::{
+    ollama_stream::{empty, Session, Step},
+    HostedLocalModelAdapter,
+};
 use conduit_ai::{GeneratedTextFlowEvidence, GeneratedTextFlowTerminal};
 use conduit_core::{PlacementId, PlannedGear};
 use sha2::{Digest, Sha256};
@@ -11,6 +14,12 @@ pub(super) struct ActiveStream {
     placement: PlacementId,
     input_sha256: [u8; 32],
     pub(super) session: Session,
+}
+
+impl ActiveStream {
+    pub(super) fn belongs_to(&self, placement: &PlacementId) -> bool {
+        &self.placement == placement
+    }
 }
 
 impl OllamaLocalModelAdapter {
@@ -25,7 +34,7 @@ impl OllamaLocalModelAdapter {
         }
         let input_sha256 = Sha256::digest(input).into();
         if let Some(active) = &self.active_stream {
-            return if active.placement == placement.placement_id
+            return if active.belongs_to(&placement.placement_id)
                 && active.input_sha256 == input_sha256
             {
                 Ok(())
@@ -52,6 +61,33 @@ impl OllamaLocalModelAdapter {
             session,
         });
         Ok(())
+    }
+
+    pub(super) fn poll_owned_stream(
+        &mut self,
+        placement: &PlacementId,
+    ) -> Option<LocalModelStreamStep> {
+        if self
+            .active_stream
+            .as_ref()
+            .is_some_and(|active| active.belongs_to(placement))
+        {
+            self.poll_stream_step()
+        } else {
+            Some(LocalModelStreamStep::Terminal(empty(
+                GeneratedTextFlowTerminal::ProviderLost,
+            )))
+        }
+    }
+
+    pub(super) fn cancel_owned_stream(&mut self, placement: &PlacementId) {
+        if self
+            .active_stream
+            .as_ref()
+            .is_some_and(|active| active.belongs_to(placement))
+        {
+            self.cancel_stream();
+        }
     }
 
     pub(super) fn finish_stream_step(&mut self, step: Step) -> LocalModelStreamStep {

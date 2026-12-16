@@ -129,6 +129,17 @@ pub trait HostedLocalModelAdapter: Send {
         None
     }
 
+    fn poll_selected_stream_step(
+        &mut self,
+        _placement: &conduit_core::PlacementId,
+    ) -> Option<LocalModelStreamStep> {
+        self.poll_stream_step()
+    }
+
+    fn cancel_selected_stream(&mut self, _placement: &conduit_core::PlacementId) {
+        self.cancel_stream();
+    }
+
     fn cancel_stream(&mut self) {}
 }
 
