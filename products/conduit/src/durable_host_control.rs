@@ -1298,7 +1298,10 @@ pub(crate) fn prepare_pool_member(
 }
 
 #[cfg(unix)]
-pub(crate) fn release_remote(state_dir: &Path) -> Result<(), String> {
+pub(crate) fn release_remote(
+    state_dir: &Path,
+    identity: &ActivePlayIdentity,
+) -> Result<(), String> {
     use std::os::unix::net::UnixStream;
     let mut token = read_secret(&state_dir.join("control.token"))?;
     let mut stream = UnixStream::connect(state_dir.join("control.sock"))
@@ -1306,6 +1309,7 @@ pub(crate) fn release_remote(state_dir: &Path) -> Result<(), String> {
     let mut request = Request::ReleaseRemote {
         protocol: PROTOCOL,
         token: token.to_vec(),
+        identity: identity.clone(),
     };
     write_sensitive_frame(&mut stream, &request)?;
     stream
@@ -1370,7 +1374,10 @@ pub(crate) fn exchange_remote(
 }
 
 #[cfg(not(unix))]
-pub(crate) fn release_remote(_state_dir: &Path) -> Result<(), String> {
+pub(crate) fn release_remote(
+    _state_dir: &Path,
+    _identity: &ActivePlayIdentity,
+) -> Result<(), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
@@ -2174,10 +2181,18 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 active: exchange.active,
             })
             .unwrap_or_else(|code| refused(&code)),
-        Request::ReleaseRemote { protocol, .. } if protocol == PROTOCOL => runtime
-            .release_remote()
-            .map(|()| Response::RemoteReleased { protocol: PROTOCOL })
-            .unwrap_or_else(|code| refused(&code)),
+        Request::ReleaseRemote {
+            protocol, identity, ..
+        } if protocol == PROTOCOL => match runtime.remote_fragment.as_ref() {
+            Some(fragment) if fragment.identity() != &identity => {
+                refused("remote-release-play-mismatch")
+            }
+            Some(_) => runtime
+                .release_remote()
+                .map(|()| Response::RemoteReleased { protocol: PROTOCOL })
+                .unwrap_or_else(|code| refused(&code)),
+            None => Response::RemoteReleased { protocol: PROTOCOL },
+        },
         _ => refused("protocol"),
     }
 }
