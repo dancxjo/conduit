@@ -66,36 +66,73 @@ pub(super) fn play_selected(
     )
 }
 
-#[allow(dead_code)] // Consumed when the owner binds its committed speech Fore.
-pub(super) enum CommittedTurnPlayback {
+// The owner retains at most one prepared reading at this handoff. Carry it
+// inline so passing the result does not allocate another container.
+#[allow(dead_code, clippy::large_enum_variant)]
+pub(super) enum PreparedSpokenTurn {
     Listening(SpokenAttendance),
-    Reading(Value),
+    Reading(PreparedSpokenReading),
     Chat(conduit_face::FaceInteraction),
 }
 
-/// Execute one admitted, attended message through the current acknowledged Show.
-/// The owner supplies the fragment that actually delivered this Fore and
-/// retains any chat interaction until its ordinary ingress acknowledges it.
-#[allow(dead_code, clippy::too_many_arguments)]
-pub(super) fn play_committed_turn(
-    host: &mut StdHost,
+#[allow(dead_code)]
+pub(super) struct PreparedSpokenReading {
+    play: BodyPlayIdentity,
+    reader: SpokenFaceSession,
+}
+
+impl PreparedSpokenReading {
+    /// An independently selected output Host plays the admitted reading only
+    /// while the owner's Body Play, Face, and Show are still current.
+    #[allow(dead_code)]
+    pub(super) fn play(
+        mut self,
+        host: &mut StdHost,
+        equipment: Option<&AttachedEquipment>,
+        control: &RunControl,
+        current_play: &BodyPlayIdentity,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<Value, SpeechFailure> {
+        if &self.play != current_play || self.reader.face() != face || self.reader.show() != show {
+            return Err(SpeechFailure::Refused(
+                "prepared reading no longer belongs to the current Body encounter".into(),
+            ));
+        }
+        require_selected_equipment(host, equipment)?;
+        play_reading(
+            host,
+            face,
+            show,
+            equipment,
+            control,
+            1,
+            super::MAXIMUM_BATCHES,
+            "committed-reading",
+            &mut self.reader,
+        )
+    }
+}
+
+/// Resolve the admitted speech on the acknowledged Show without starting
+/// synthesis, playing audio, or committing a chat interaction.
+#[allow(dead_code)]
+pub(super) fn prepare_committed_turn(
     face: &Face,
     show: &MaskShow,
-    equipment: Option<&AttachedEquipment>,
-    control: &RunControl,
     current_play: &BodyPlayIdentity,
     origin: PreparedBodyFragment<'_>,
     delivery: &ExternalForeDelivery,
     attention: &mut SpokenAttention,
     sequence: u64,
-) -> Result<CommittedTurnPlayback, SpeechFailure> {
+) -> Result<PreparedSpokenTurn, SpeechFailure> {
     let encoded_message = selected_committed_delivery(current_play, origin, face, delivery)?;
     let mut reader = selected_reader(face, show)?;
     let message = conduit_tongues::decode_committed_user_message(encoded_message)
         .map_err(|error| SpeechFailure::Refused(format!("committed speech refused: {error:?}")))?;
     let attendance = attention.attend(current_play, &message.text, Instant::now())?;
     if attendance != SpokenAttendance::Conversation {
-        return Ok(CommittedTurnPlayback::Listening(attendance));
+        return Ok(PreparedSpokenTurn::Listening(attendance));
     }
     let turn = reader
         .route_committed_turn(
@@ -109,22 +146,11 @@ pub(super) fn play_committed_turn(
             SpeechFailure::Refused(format!("selected spoken turn refused: {error:?}"))
         })?;
     match turn {
-        CommittedSpokenTurn::Chat(action) => Ok(CommittedTurnPlayback::Chat(action)),
-        CommittedSpokenTurn::Reading(_) => {
-            require_selected_equipment(host, equipment)?;
-            play_reading(
-                host,
-                face,
-                show,
-                equipment,
-                control,
-                1,
-                super::MAXIMUM_BATCHES,
-                "committed-reading",
-                &mut reader,
-            )
-            .map(CommittedTurnPlayback::Reading)
-        }
+        CommittedSpokenTurn::Chat(action) => Ok(PreparedSpokenTurn::Chat(action)),
+        CommittedSpokenTurn::Reading(_) => Ok(PreparedSpokenTurn::Reading(PreparedSpokenReading {
+            play: current_play.clone(),
+            reader,
+        })),
     }
 }
 
