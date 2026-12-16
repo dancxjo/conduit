@@ -370,6 +370,9 @@ impl StdHost {
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
         self.kernel_resources.release_borrowed(reservation)?;
+        fragment
+            .runtime
+            .cancel_member_model_stream(self.local_model.as_deref_mut());
         fragment.reservation.take();
         Ok(())
     }
