@@ -90,6 +90,39 @@ mod tests {
     }
 
     #[test]
+    fn windowed_speech_input_preserves_the_committed_message_boundary() {
+        let source = format!(
+            "{}\n{}",
+            include_str!("../../../../plots/live-transcript/main.conduit"),
+            r#"plot windowed-input-proof (
+                >> audio: PcmFrames...|
+                turn: ChatMessage...| >>
+            ) {
+                input: windowed-committed-speech-input
+                audio >> input.audio
+                input.turn >> turn
+            }"#
+        );
+        let source = super::super::parse(&source).unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(authored.expanded.name, "windowed-input-proof");
+        assert_eq!(
+            authored
+                .expanded
+                .gears
+                .iter()
+                .map(|gear| gear.kind_id.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([
+                "speech/endpoint-windows",
+                "speech/recognize-windows",
+                "speech/commit-recognized-turn",
+            ]),
+        );
+    }
+
+    #[test]
     fn conversation_registration_does_not_accept_an_unknown_provider_kind() {
         let source =
             super::super::parse("plot unknown { model: ollama/ambient-generate }.").unwrap();

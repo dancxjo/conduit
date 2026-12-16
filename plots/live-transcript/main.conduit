@@ -11,6 +11,21 @@ plot committed-speech-input (
     commit.message >> turn
 }
 
+# Endpoint completed windows while the capture Flow stays open.
+plot windowed-committed-speech-input (
+    >> audio: PcmFrames...|
+    turn: ChatMessage...| >>
+) {
+    endpoints: speech/endpoint-windows
+    recognize: speech/recognize-windows(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
+    commit: speech/commit-recognized-turn
+
+    audio >> endpoints.frames
+    endpoints.clip >> recognize.clip
+    recognize.events >> commit.events
+    commit.message >> turn
+}
+
 plot live-transcript (
     >> audio: PcmFrames...|
 ) {
