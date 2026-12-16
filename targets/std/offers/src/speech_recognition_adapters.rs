@@ -22,19 +22,19 @@ pub fn speech_window_to_clip_std_offer() -> CapabilityOffer {
         "conduit-std-host/speech-window-to-clip@1",
         vec![
             HostCallRequirement {
+                contract_id: HostCallContractId::from(SPEECH_WINDOW_CLOSE_OPERATION),
+                target_kind: Some(kind_id(conduit_tongues::SPEECH_WINDOW_TO_CLIP_KIND)),
+                maximum_in_flight: 1,
+                maximum_input_bytes: 1,
+                maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            },
+            HostCallRequirement {
                 contract_id: HostCallContractId::from(SPEECH_WINDOW_PUSH_OPERATION),
                 target_kind: Some(kind_id(conduit_audio::AUDIO_PCM_INFO_ID)),
                 maximum_in_flight: 1,
                 maximum_input_bytes: conduit_audio::MAXIMUM_PCM_FRAME_BYTES
                     + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32,
                 maximum_output_bytes: 0,
-            },
-            HostCallRequirement {
-                contract_id: HostCallContractId::from(SPEECH_WINDOW_CLOSE_OPERATION),
-                target_kind: Some(kind_id(conduit_tongues::SPEECH_WINDOW_TO_CLIP_KIND)),
-                maximum_in_flight: 1,
-                maximum_input_bytes: 1,
-                maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
             },
         ],
     )
@@ -92,6 +92,14 @@ mod tests {
         assert_eq!(window.inputs, window_definition.inputs);
         assert_eq!(window.outputs, window_definition.outputs);
         assert_eq!(window.host_calls.len(), 2);
+        assert_eq!(
+            window.host_calls[0].contract_id.as_str(),
+            SPEECH_WINDOW_CLOSE_OPERATION
+        );
+        assert_eq!(
+            window.host_calls[1].contract_id.as_str(),
+            SPEECH_WINDOW_PUSH_OPERATION
+        );
 
         let stream = speech_result_to_event_stream_std_offer();
         let stream_definition = conduit_tongues::speech_result_to_event_stream_definition();

@@ -240,3 +240,47 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn prepared_renewal_requires_distinct_routes_with_full_lease_coverage() {
+    let (root, mut owner) = super::super::service_workset_tests::fixture();
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let mut a = selected_named(&mut owner, &root, "renewal-a");
+    let mut b = selected_named(&mut owner, &root, "renewal-b");
+    let make_route = |member: &StartupMemberSelection, nonce, expires_at_millis| {
+        let mut candidate = member.rendezvous.candidates[0].clone();
+        candidate.expires_at_millis = expires_at_millis;
+        RunningHostRendezvousDescriptor::new(vec![candidate], [nonce; 32], now).unwrap()
+    };
+    a.rendezvous = make_route(&a, 1, now + 60_000);
+    b.rendezvous = make_route(&b, 2, now + 60_000);
+    let next_a = make_route(&a, 3, now + 60_000);
+    let next_b = make_route(&b, 4, now + 60_000);
+    let expired_early = make_route(&b, 4, now + 11_000);
+    let repeated_session = make_route(&b, 1, now + 61_000);
+    let selection = |row: Vec<RunningHostRendezvousDescriptor>| {
+        serde_json::from_value::<StartupSelection>(serde_json::json!({
+            "schema": "conduit.body/startup-member-cohort@1",
+            "members": [&a, &b],
+            "plots": [{"checked_plot_id":"plot/checked","placements":[],"lines":[],
+                "queue_items":1,"queue_bytes":8}],
+            "renewal_rendezvous": [row],
+        }))
+        .unwrap()
+    };
+    let mut prepared = selection(vec![next_a.clone(), next_b]);
+    prepared.validate_renewals(1, 10_000).unwrap();
+    prepared.select_renewal_routes().unwrap();
+    prepared.validate_renewals(0, 10_000).unwrap();
+    assert!(prepared.select_renewal_routes().is_err());
+    assert!(selection(vec![next_a.clone(), expired_early])
+        .validate_renewals(1, 10_000)
+        .is_err());
+    assert!(selection(vec![next_a.clone(), repeated_session])
+        .validate_renewals(1, 10_000)
+        .is_err());
+    assert!(selection(vec![next_a])
+        .validate_renewals(1, 10_000)
+        .is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

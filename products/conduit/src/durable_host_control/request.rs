@@ -334,6 +334,8 @@ pub(super) enum Request {
         token: Vec<u8>,
         maximum_millis: u64,
         renewals: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        startup_member: Option<Box<crate::durable_host::owner::StartupSelection>>,
     },
     BodyLull {
         protocol: u16,
