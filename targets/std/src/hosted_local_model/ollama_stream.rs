@@ -3,7 +3,12 @@
 use super::StreamingChunkDisposition;
 use serde::Deserialize;
 use serde_json::json;
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(test)]
+use std::io::BufRead;
+use std::io::{BufReader, Write};
+
+mod reply_line;
+use reply_line::{LineState, ReplyLine};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
@@ -58,6 +63,7 @@ pub(super) enum Step {
 pub(super) struct Session {
     child: Child,
     reader: BufReader<ChildStdout>,
+    reply_line: ReplyLine,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
     done_after_chunk: bool,
@@ -129,6 +135,7 @@ impl Session {
         Ok(Self {
             child,
             reader: BufReader::new(stdout),
+            reply_line: ReplyLine::new(MAXIMUM_LINE_BYTES),
             flow,
             finished: false,
             done_after_chunk: false,
@@ -151,25 +158,24 @@ impl Session {
             }));
         }
         loop {
-            let mut line = String::new();
-            let read = self
-                .reader
-                .by_ref()
-                .take((MAXIMUM_LINE_BYTES + 1) as u64)
-                .read_line(&mut line);
-            let Ok(read) = read else {
-                return Step::Terminal(
-                    self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
-                );
-            };
-            if read == 0 || read > MAXIMUM_LINE_BYTES || !line.ends_with('\n') {
-                return Step::Terminal(self.finish(if read > MAXIMUM_LINE_BYTES {
-                    conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted
-                } else {
-                    conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-                }));
+            match self.reply_line.read(&mut self.reader) {
+                Ok(LineState::Complete) => {}
+                Ok(LineState::BoundExceeded) => {
+                    return Step::Terminal(
+                        self.finish(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted),
+                    );
+                }
+                // This entrance uses a blocking child pipe. A later polling
+                // entrance can retain Pending without completing a Host Call.
+                Ok(LineState::Pending | LineState::Disconnected) | Err(_) => {
+                    return Step::Terminal(
+                        self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
+                    );
+                }
             }
-            let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
+            let response = serde_json::from_slice::<GenerateChunk>(self.reply_line.bytes());
+            self.reply_line.clear();
+            let Ok(response) = response else {
                 return Step::Terminal(
                     self.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost),
                 );
