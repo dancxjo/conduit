@@ -60,6 +60,29 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
         .finite_microphone_authority_grant("grant/finite-pcm-fixture")
         .unwrap();
     let maximum = conduit_std_offers::FINITE_MICROPHONE_PCM_BLOCK_BYTES;
+    let connection_limits = expanded
+        .connections
+        .iter()
+        .map(|connection| {
+            let byte_capacity = match connection.sink_port_id.as_str() {
+                "request" => 64,
+                "frames" => maximum,
+                other => panic!("unexpected fixture port {other}"),
+            };
+            (
+                (
+                    connection.source_gear_id.clone(),
+                    connection.source_port_id.clone(),
+                    connection.sink_gear_id.clone(),
+                    connection.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            )
+        })
+        .collect();
     let plan = conduit_planner::plan_expanded_canonical_with_connection_limits(
         &expanded,
         &advertisements,
@@ -74,7 +97,7 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
             protected_resource_grants: &[],
             line_offers: &[],
         },
-        &BTreeMap::new(),
+        &connection_limits,
     )
     .unwrap();
     let [fragment] = plan.fragments.as_slice() else {
