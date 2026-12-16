@@ -27,11 +27,10 @@ impl SpokenFaceSession {
             return Ok(None);
         };
         let result = self.command(current_face, current_show, command, sequence)?;
-        let identity = message.turn_identity.as_bytes();
-        self.correlation.update(b"committed-recognition-turn\0");
+        self.correlation.update(b"committed-recognition-message\0");
         self.correlation
-            .update((identity.len() as u64).to_le_bytes());
-        self.correlation.update(identity);
+            .update((encoded_message.len() as u64).to_le_bytes());
+        self.correlation.update(encoded_message);
         Ok(Some(result))
     }
 

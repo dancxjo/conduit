@@ -194,9 +194,9 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             crate::spoken_face_mask::SpokenTurnOutcome::Cancelled
         );
         let mut correlation = sha2::Sha256::new();
-        correlation.update(b"committed-recognition-turn\0");
-        correlation.update((question.turn_identity.len() as u64).to_le_bytes());
-        correlation.update(question.turn_identity.as_bytes());
+        correlation.update(b"committed-recognition-message\0");
+        correlation.update((encoded.len() as u64).to_le_bytes());
+        correlation.update(&encoded);
         assert_eq!(
             terminal.correlation_sha256,
             format!("{:x}", correlation.finalize())
