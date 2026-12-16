@@ -214,14 +214,14 @@ pub(crate) mod tests {
         mandatory_sign_storage_requirement, seal_plan, AdmittedLine, ArtifactId, AuthorityGrantId,
         BaseImplementationId, BaseInstanceId, BootId, BoundLink, CancellationPolicy, CapabilityId,
         CapabilityLimits, CheckedFront, ConfigurationEntry, ExecutionProfileId, ExpandedPlotId,
-        ExpectedSign, ExpectedTerminal, FragmentId, GearId, ImplementationId, KindId, KindIdentity,
-        LineContinuation, LineContract, LineDuplex, LineId, LineOrdering, LineReliability,
-        LineScope, LineSecurity, LineTrafficShape, LinkAuthorityReference, LinkBindingId,
-        LinkCredentialReference, LinkEndpoint, LinkEndpointId, LinkLimits, OfferGeneration,
-        PlanFragment, PlanId, PlannedGear, PlannedSharedPool, PlotIdentity, PoolDeclarationId,
-        PoolMemberLimits, PoolOperationId, PoolRealizationEnvelope, PoolSelectionEvidence,
-        PortDescriptor, PortDirection, PortTemporal, SharedPoolId, SharedPoolSelectionPolicy,
-        SignId, SourceDocumentId, TerminalPolicy,
+        ExpectedSign, ExpectedTerminal, FragmentId, GearId, HostId, ImplementationId, KindId,
+        KindIdentity, LineContinuation, LineContract, LineDuplex, LineId, LineOrdering,
+        LineReliability, LineScope, LineSecurity, LineTrafficShape, LinkAuthorityReference,
+        LinkBindingId, LinkCredentialReference, LinkEndpoint, LinkEndpointId, LinkLimits,
+        OfferGeneration, PlanFragment, PlanId, PlannedGear, PlannedSharedPool, PlotIdentity,
+        PoolDeclarationId, PoolMemberLimits, PoolOperationId, PoolRealizationEnvelope,
+        PoolSelectionEvidence, PortDescriptor, PortDirection, PortTemporal, SharedPoolId,
+        SharedPoolSelectionPolicy, SignId, SourceDocumentId, TerminalPolicy,
     };
 
     fn endpoint(host: &str, boot: &str, endpoint: &str) -> LinkEndpoint {
