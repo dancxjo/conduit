@@ -310,6 +310,7 @@ fn finite_sequence_uses_one_sealed_flow_and_delivers_in_order_under_capacity_one
             bytes: text.as_bytes().to_vec(),
         })
         .collect::<Vec<_>>();
+    prove_member_local_fore(host.advertisement(), &fragment, &values);
     let mut collector = Collector::default();
     let report = host
         .run_external_plot_sequence_to(
@@ -448,5 +449,104 @@ fn finite_sequence_uses_one_sealed_flow_and_delivers_in_order_under_capacity_one
     generated_speech::assert_prefix_before_model_input_closes(
         host_with_commit(),
         plan.fragments[0].clone(),
+    );
+}
+
+/// A split Plot's coordinator boundary uses the original bounded queue even
+/// when the consumer temporarily refuses the first committed segment.
+fn prove_member_local_fore(
+    host: &conduit_core::HostAdvertisement,
+    fragment: &conduit_core::PlanFragment,
+    values: &[ExternalForeInput],
+) {
+    use conduit_kernel::{
+        scheduler::{RemoteIngressOutcome, SchedulerStatus},
+        RemoteTerminalDisposition,
+    };
+    use sha2::{Digest, Sha256};
+
+    let mut fragment = crate::InstalledRemoteFragment::prepare(host, fragment, 1).unwrap();
+    let input = conduit_core::port_id("text");
+    let output = conduit_core::port_id("segments");
+    assert!(fragment
+        .admit_local_fore_input(&output, 0, b"wrong port")
+        .is_err());
+    assert!(fragment
+        .deliver_local_fore(&input, ConnectionTrack::Payload, |_, _, _| true)
+        .is_err());
+
+    let mut next = 0;
+    let mut closed = false;
+    let mut drained = false;
+    let mut segments = Vec::new();
+    let mut refused = None;
+    for _ in 0..256 {
+        if let Some(item) = values.get(next) {
+            let sequence = next as u64;
+            match fragment
+                .admit_local_fore_input(&input, sequence, &item.bytes)
+                .unwrap()
+            {
+                RemoteIngressOutcome::Accepted { sequence: accepted } => {
+                    assert_eq!(accepted, sequence);
+                    next += 1;
+                }
+                RemoteIngressOutcome::Full { sequence: pending } => assert_eq!(pending, sequence),
+            }
+        } else if !closed {
+            fragment.close_local_fore_input(&input).unwrap();
+            closed = true;
+        }
+        if let Some(request) = fragment.next_host_request() {
+            assert!(fragment.complete_portable_host_call(request).unwrap());
+        } else if fragment.step().unwrap() == SchedulerStatus::Drained {
+            drained = true;
+            break;
+        }
+        let mut observed = None;
+        let delivered = fragment
+            .deliver_local_fore(
+                &output,
+                ConnectionTrack::Payload,
+                |port, sequence, bytes| {
+                    assert_eq!(port.front_port_id, output);
+                    if refused.is_none() {
+                        refused = Some((sequence, Sha256::digest(bytes)));
+                        return false;
+                    }
+                    if segments.is_empty() {
+                        assert_eq!(refused, Some((sequence, Sha256::digest(bytes))));
+                    }
+                    observed = Some((
+                        sequence,
+                        conduit_tongues::decode_speakable_segment(bytes)
+                            .unwrap()
+                            .text,
+                    ));
+                    true
+                },
+            )
+            .unwrap();
+        assert_eq!(delivered, observed.is_some());
+        segments.extend(observed);
+    }
+    assert!(
+        drained,
+        "member fragment must settle after consuming every exact output"
+    );
+    assert_eq!(next, values.len());
+    assert_eq!(
+        segments,
+        vec![
+            (0, "First. ".to_owned()),
+            (1, "Second. ".to_owned()),
+            (2, "Third.".to_owned())
+        ],
+    );
+    assert_eq!(
+        fragment
+            .local_fore_terminal(&output, ConnectionTrack::Payload)
+            .unwrap(),
+        Some(RemoteTerminalDisposition::NormalClose),
     );
 }
