@@ -2,8 +2,18 @@
 use super::*;
 use crate::installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError};
 use conduit_core::PlannedGear;
-use conduit_kernel::{scheduler::HostCallCancellation, HostCallDisposition, HostCallOutcome};
+use conduit_kernel::{HostCallDisposition, HostCallOutcome, scheduler::HostCallCancellation};
+use conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
 use sha2::{Digest, Sha256};
+
+pub(super) fn is_pcm_pull(contract: &str) -> bool {
+    matches!(
+        contract,
+        conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION
+            | conduit_std_offers::START_MICROPHONE_PCM_OPERATION
+            | conduit_std_offers::MICROPHONE_PCM_OPERATION
+    )
+}
 
 pub(super) struct RemoteFiniteMicrophone {
     host: FiniteMicrophoneHost,
@@ -20,19 +30,26 @@ impl StdHost {
                 gear.implementation_id.as_str(),
                 conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
                     | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
+                    | STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
             )
         });
         let Some(placement) = placements.next() else {
             return Ok(None);
         };
         if placements.next().is_some() {
-            return Err("a fragment can reserve only one finite microphone".into());
+            return Err("a fragment can reserve only one microphone PCM capture".into());
         }
         let adapter = self
             .microphone
             .as_ref()
             .ok_or("finite microphone placement has no initialized adapter")?;
-        if placement.implementation_id.as_str() != adapter.finite_pcm_implementation_id() {
+        let implementation = placement.implementation_id.as_str();
+        let compatible = if implementation == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION {
+            adapter.capture_format() == crate::hosted_microphone::AlsaMicrophoneFormat::AlsaPlug
+        } else {
+            implementation == adapter.finite_pcm_implementation_id()
+        };
+        if !compatible {
             return Err("finite microphone placement selects a different capture format".into());
         }
         Ok(Some(placement))
@@ -43,6 +60,13 @@ impl StdHost {
         fragment: &PlanFragment,
     ) -> Result<usize, String> {
         match self.finite_microphone_placement(fragment)? {
+            Some(placement)
+                if placement.implementation_id.as_str()
+                    == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION =>
+            {
+                Ok(core::mem::size_of::<RemoteFiniteMicrophone>()
+                    + crate::hosted_microphone::AlsaMicrophoneAdapter::standing_pcm_buffer_bytes())
+            }
             Some(_) => Ok(core::mem::size_of::<RemoteFiniteMicrophone>()
                 + self.microphone.as_ref().unwrap().finite_pcm_buffer_bytes()),
             None => Ok(0),
@@ -69,7 +93,13 @@ impl StdHost {
         let digest = clock.finalize();
         let clock = u64::from_le_bytes(digest[..8].try_into().expect("eight clock bytes")).max(1);
         let adapter = self.microphone.as_ref().unwrap();
-        let host = FiniteMicrophoneHost::prepare(adapter, clock).map_err(|e| e.to_string())?;
+        let host =
+            if placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION {
+                FiniteMicrophoneHost::prepare_standing(adapter, clock)
+            } else {
+                FiniteMicrophoneHost::prepare(adapter, clock)
+            }
+            .map_err(|e| e.to_string())?;
         Ok(Some(Box::new(RemoteFiniteMicrophone {
             host,
             pending: None,
@@ -83,7 +113,7 @@ impl StdHost {
         cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
         let view = fragment.runtime.host_request_view(request)?;
-        if view.contract_id.as_str() != conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION {
+        if !is_pcm_pull(view.contract_id.as_str()) {
             return Ok(false);
         }
         let capture = fragment
@@ -134,7 +164,7 @@ impl StdHost {
             }
             Ok(Pull::Complete) => None,
             Err(PullError::Identity) => {
-                return Err("finite microphone pull identity differs".into())
+                return Err("finite microphone pull identity differs".into());
             }
             Err(PullError::Provider(error)) => {
                 capture.host.cancel();

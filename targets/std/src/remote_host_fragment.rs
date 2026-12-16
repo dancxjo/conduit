@@ -252,13 +252,9 @@ impl StdHost {
                     .into(),
             );
         }
-        if fragment
-            .runtime
-            .host_request_view(request)?
-            .contract_id
-            .as_str()
-            == conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION
-        {
+        if finite_microphone::is_pcm_pull(
+            fragment.runtime.host_request_view(request)?.contract_id.as_str(),
+        ) {
             return self.stage_remote_finite_microphone(fragment, request, cancelled);
         }
         fragment.runtime.complete_microphone_provider_host_call(
