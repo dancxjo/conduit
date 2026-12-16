@@ -45,12 +45,24 @@ impl RemoteSchedulerStorage {
                 maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
             }
         }
+        for port in &lowered.fore_ports {
+            if port.direction == conduit_core::PortDirection::Input {
+                value_items = value_items
+                    .checked_add(port.item_capacity)
+                    .ok_or("remote Fore ingress value item budget overflow")?;
+                value_bytes = value_bytes
+                    .checked_add(port.byte_capacity)
+                    .ok_or("remote Fore ingress value byte budget overflow")?;
+                maximum_value_bytes = maximum_value_bytes.max(port.byte_capacity);
+            }
+        }
+        let remote_sign_items = remote_sign_capacity(lowered)?.max(retention.remote_items);
         Ok(Self {
             value_items: value_items.max(1),
             value_bytes: value_bytes.max(1),
             maximum_value_bytes,
-            sign_items: sign_items.max(retention.event_items),
-            remote_sign_items: remote_sign_capacity(lowered)?.max(retention.remote_items),
+            sign_items: sign_items.max(retention.event_items).max(remote_sign_items),
+            remote_sign_items,
         })
     }
 

@@ -777,10 +777,11 @@ fn validate_profile(lowered: &LoweredPlanFragment) -> Result<(), String> {
 }
 
 fn remote_sign_capacity(lowered: &LoweredPlanFragment) -> Result<u16, String> {
+    let local_fore = super::external_fore_feeder::remote_sign_items_with_output_capacity(&lowered.fore_ports, 0, None, None)?;
     lowered
         .remote_endpoints
         .iter()
-        .try_fold(0_u16, |total, endpoint| {
+        .try_fold(local_fore, |total, endpoint| {
             let items = exact_cord(lowered, endpoint.cord)?.item_capacity;
             let events = match endpoint.direction {
                 RemoteCordDirection::Ingress => items.checked_add(1),
