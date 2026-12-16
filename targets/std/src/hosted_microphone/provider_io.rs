@@ -133,6 +133,7 @@ impl CapturePipes {
         // even when the provider keeps writing after the caller starts polling.
         self.audio.poll(&mut self.output)?;
         self.diagnostic.poll(&mut self.diagnostics)?;
+        validate_capture_continuity(self.diagnostics())?;
         if self.status.is_none() {
             self.status = self
                 .child
@@ -145,6 +146,24 @@ impl CapturePipes {
             Ok(None)
         }
     }
+}
+
+fn validate_capture_continuity(diagnostics: &[u8]) -> Result<(), MicrophoneFailure> {
+    if [
+        b"overrun!!!".as_slice(),
+        b"fatal overrun:",
+        b"capture stream format change?",
+        b"Suspended. Trying resume.",
+    ]
+    .iter()
+    .any(|message| {
+        diagnostics
+            .windows(message.len())
+            .any(|part| part == *message)
+    }) {
+        return Err(MicrophoneFailure::CaptureDiscontinuity);
+    }
+    Ok(())
 }
 
 impl Drop for CapturePipes {
