@@ -5,7 +5,7 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use conduit_core::{ConfigurationValue, PlannedGear, PortDirection};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
-    BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
+    BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, HostCallOutcome, PortId, RequestId,
 };
 
 pub(super) const HOST_CALL: &str = conduit_std_offers::AUDIO_CONVERT_PCM_OPERATION;
@@ -126,6 +126,39 @@ impl PcmProfileConversionHost {
             source_frames: 0,
             target_frames: 0,
         }
+    }
+
+    pub(super) fn complete(
+        &mut self,
+        scheduler: &mut super::InstalledScheduler,
+        request: conduit_kernel::scheduler::HostCallRequest,
+        output: &mut Vec<u8>,
+    ) -> Result<(), String> {
+        let input = scheduler
+            .host_value(request.input.value)
+            .map_err(|error| format!("read PCM conversion input: {error:?}"))?;
+        let outcome = match self.convert(input, output) {
+            Ok(()) => {
+                let value = scheduler
+                    .store_host_value(output)
+                    .map_err(|error| format!("store converted PCM: {error:?}"))?;
+                conduit_kernel::HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(BoundedValueRef::new(
+                        value,
+                        conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+                    ).map_err(|error| format!("bound converted PCM: {error:?}"))?),
+                    failure: None,
+                }
+            }
+            Err(failure) => conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Failed,
+                output: None,
+                failure: Some(failure),
+            },
+        };
+        scheduler.complete_host_call(request.node, request.request, outcome)
+            .map_err(|error| format!("complete PCM conversion: {error:?}"))
     }
 
     pub(super) fn convert(&mut self, input: &[u8], output: &mut Vec<u8>) -> Result<(), Failure> {

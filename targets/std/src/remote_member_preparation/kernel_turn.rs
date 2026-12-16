@@ -76,6 +76,7 @@ impl CommittedMemberFragments {
             if part.runtime_mut().arm_member_deadline(request, timer)?
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || part.runtime_mut().complete_playback_host_call(request)?
+                || part.runtime_mut().complete_pcm_conversion_host_call(request)?
                 || part
                     .runtime_mut()
                     .begin_whisper_window(request, host.speech_recognition.as_mut())?

@@ -66,6 +66,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+mod pcm_conversion;
 pub(crate) mod playback;
 mod runtime_storage;
 mod scheduler_storage;
@@ -91,6 +92,7 @@ pub struct InstalledRemoteFragment {
     model_output_buffer: Vec<u8>,
     model_stream: streaming_model::StreamWork,
     playback: playback::Sessions,
+    pcm_conversion: pcm_conversion::Conversion,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -225,6 +227,7 @@ impl InstalledRemoteFragment {
             model_output_buffer: Vec::with_capacity(model_output_bytes),
             model_stream: streaming_model::StreamWork::default(),
             playback: Vec::new(),
+            pcm_conversion: pcm_conversion::Conversion::default(),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,

@@ -2496,34 +2496,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .ok_or_else(|| {
                         "PCM conversion request has no exact admitted state".to_string()
                     })?;
-                let conversion = host.convert(input, &mut pcm_conversion_output);
-                let outcome = match conversion {
-                    Ok(()) => {
-                        let value = scheduler
-                            .store_host_value(&pcm_conversion_output)
-                            .map_err(|error| format!("store converted PCM: {error:?}"))?;
-                        HostCallOutcome {
-                            disposition: HostCallDisposition::Completed,
-                            output: Some(
-                                BoundedValueRef::new(
-                                    value,
-                                    conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
-                                )
-                                .map_err(|error| format!("bound converted PCM: {error:?}"))?,
-                            ),
-                            failure: None,
-                        }
-                    }
-                    Err(failure) => HostCallOutcome {
-                        disposition: HostCallDisposition::Failed,
-                        output: None,
-                        failure: Some(failure),
-                    },
-                };
+                host.complete(&mut scheduler, request, &mut pcm_conversion_output)?;
                 host_calls.record(request)?;
-                scheduler
-                    .complete_host_call(request.node, request.request, outcome)
-                    .map_err(|error| format!("complete PCM conversion: {error:?}"))?;
                 continue;
             } else if matches!(
                 contract.as_str(),
