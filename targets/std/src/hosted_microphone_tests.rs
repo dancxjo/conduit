@@ -478,3 +478,24 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+#[path = "hosted_microphone_tests/pcm_stream.rs"]
+mod pcm_stream;
+
+#[path = "hosted_microphone_tests/finite_remote.rs"]
+mod finite_remote;
+
+#[test]
+fn reviewed_microphone_refuses_executable_drift_before_provider_invocation() {
+    let _process = microphone_process();
+    let (root, executable) = fixture(
+        "#!/bin/sh\ntouch \"$0.invoked\"\nexit 1\n",
+        "reviewed-microphone-drift",
+    );
+    assert!(matches!(
+        AlsaMicrophoneDiscovery::inspect_reviewed(&executable, &"0".repeat(64)),
+        Err(MicrophoneFailure::SelectionDrift)
+    ));
+    assert!(!root.join("arecord.invoked").exists());
+    fs::remove_dir_all(root).unwrap();
+}

@@ -44,9 +44,11 @@ impl StdHost {
             .and_then(|bytes| bytes.checked_add(fragment.host_id.as_str().len()))
             .and_then(|bytes| bytes.checked_add(fragment.boot_id.as_str().len()))
             .ok_or("funded remote identity backing overflow")?;
+        let microphone_bytes = self.finite_microphone_backing_bytes(fragment)?;
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
                 .checked_add(reservation_bytes)
+                .and_then(|bytes| bytes.checked_add(microphone_bytes))
                 .and_then(|bytes| bytes.checked_add(identity_bytes))
                 .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
                 .ok_or("funded remote runtime backing overflow")?,
@@ -65,11 +67,14 @@ impl StdHost {
                 play.identity().play_sequence,
                 retention,
             )?;
-            Ok((play.identity, runtime))
+            let finite_microphone =
+                self.prepare_remote_finite_microphone(fragment, play.identity())?;
+            Ok((play.identity, runtime, finite_microphone))
         })();
         match prepared {
-            Ok((identity, runtime)) => Ok(AdmittedRemoteFragment {
+            Ok((identity, runtime, finite_microphone)) => Ok(AdmittedRemoteFragment {
                 runtime,
+                finite_microphone,
                 reservation: Some(reservation),
                 identity,
                 offer_generation: self.advertisement.offer_generation,

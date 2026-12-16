@@ -51,6 +51,43 @@ pub(super) fn converted_offer() -> ImplementationOffer {
     offer
 }
 
+pub(super) fn with_finite_pcm(
+    mut catalog: conduit_host_make::PackageCatalogContribution,
+) -> conduit_host_make::PackageCatalogContribution {
+    use conduit_host_make::{ImplementationMetadata, PrerequisiteNode};
+    use conduit_std_offers::MICROPHONE_CAPTURE_RESOURCE_CLASS;
+
+    let resource = PrerequisiteNode::Resource(MICROPHONE_CAPTURE_RESOURCE_CLASS.into());
+    catalog.dependencies.insert(
+        resource.clone(),
+        vec![PrerequisiteNode::Base(ALSA_MICROPHONE_BASE_KIND.into())],
+    );
+    for capability in [
+        conduit_std_offers::finite_microphone_pcm_offer(),
+        conduit_std_offers::converted_finite_microphone_pcm_offer(),
+    ] {
+        catalog.implementations.insert(
+            capability
+                .implementation
+                .implementation_id
+                .as_str()
+                .to_owned(),
+            ImplementationMetadata {
+                kind: capability.kind_id.as_str().to_owned(),
+                contract_revision: capability.kind_contract_revision.as_str().to_owned(),
+                targets: offer().target_patterns,
+                prerequisites: vec![
+                    resource.clone(),
+                    PrerequisiteNode::HostCall(
+                        conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION.into(),
+                    ),
+                ],
+            },
+        );
+    }
+    catalog
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +130,18 @@ mod source_tests {
             &packages,
         )
     }
+    #[test]
+    fn finite_microphone_source_resolves_with_an_explicit_device_budget() {
+        let source = source().replace("  limits =", r#"  capability = {kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}
+  need = {id: "std/audio/alsa-input/fixture/usb-microphone/card-CMTECK/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}
+  limits ="#);
+        let checked = checked(&source).unwrap();
+        let profile = conduit_host_make::canonical_profile_json(checked.profile()).unwrap();
+        let profile = String::from_utf8(profile).unwrap();
+        assert!(profile.contains(conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION));
+        assert!(profile.contains("fixture/usb-microphone/card-CMTECK/device-0"));
+    }
+
     #[test]
     fn microphone_source_round_trips_and_initialization_changes_exact_identity() {
         let first = checked(&source()).unwrap();

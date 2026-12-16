@@ -90,7 +90,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechWindowToClipBack {
                 return step_fail(FailureCode::StorageExhausted, 2);
             };
             io.consume(PortId(0)).expect("present speech PCM frame");
-            io.request_host_call(request, HostCallId(0), input)
+            io.request_host_call(request, HostCallId(1), input)
                 .expect("speech window append Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -101,7 +101,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechWindowToClipBack {
                 .expect("speech window close trigger is one byte");
             io.consume_closed(PortId(0))
                 .expect("observed speech PCM closure");
-            io.request_host_call(request, HostCallId(1), input)
+            io.request_host_call(request, HostCallId(0), input)
                 .expect("speech window close Host Call");
             self.closing = true;
             self.pending = Some(request);
