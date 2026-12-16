@@ -977,6 +977,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut accepted_stop = None;
     let terminal_disposition = loop {
         let live_observed = fore_inputs.activity_generation();
+        let mut fore_output_pressured = false;
         if let Some(source) = native_call.as_mut() {
             native_source_dispatch::poll(
                 source,
@@ -995,7 +996,17 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             if accepted_stop.is_some() {
                 break;
             }
-            while let Some((offer, committed)) = committed_fore.offer(&mut scheduler, planned)? {
+            while let Some((offer, committed)) =
+                committed_fore.offer(&mut scheduler, planned, |bytes| {
+                    let ready = external_fore
+                        .as_ref()
+                        .expect("output adapter checked above")
+                        .output
+                        .ready(&planned.front_port_id, planned.track, bytes);
+                    fore_output_pressured |= !ready;
+                    ready
+                })?
+            {
                 if bounded_output && external_fore_deliveries.len() == report_capacity {
                     return Err("durable Fore output exceeded its admitted finite history".into());
                 }
@@ -3539,6 +3550,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         }
         match status {
             SchedulerStatus::Progress { .. } => {}
+            SchedulerStatus::Drained if fore_output_pressured => {
+                std::thread::park_timeout(Duration::from_millis(1));
+            }
             SchedulerStatus::Drained if lifecycle::drained_completes(fragment, attach_live) => {
                 break TerminalDisposition::Completed;
             }
@@ -3621,7 +3635,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if completed_midi_input {
                     continue;
                 }
-                let completed_deadline = if installed_local_model.is_pending()
+                let completed_deadline = if fore_output_pressured
+                    || installed_local_model.is_pending()
                     || installed_model_work.is_pending()
                     || native_call
                         .as_ref()
@@ -3634,7 +3649,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 if completed_deadline {
                     continue;
                 }
-                if !deadlines.is_empty()
+                if fore_output_pressured
+                    || !deadlines.is_empty()
                     || pending_midi_input
                     || installed_local_model.is_pending()
                     || installed_model_work.is_pending()

@@ -198,6 +198,11 @@ impl Deref for ExternalForeDelivery {
 
 /// Success accepts the exact effect; shared custody alone has no such meaning.
 pub trait ExternalForeOutputAdapter {
+    /// Leave an offered value queued until the consumer can accept it.
+    fn ready(&self, _port: &PortId, _track: ConnectionTrack, _bytes: usize) -> bool {
+        true
+    }
+
     fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String>;
 
     /// Called only with an actual installed kernel offer. The separate legacy

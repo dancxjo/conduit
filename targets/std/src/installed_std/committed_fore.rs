@@ -159,6 +159,7 @@ impl<'a> PreparedCommittedFore<'a> {
         &'s mut self,
         scheduler: &'s mut InstalledScheduler,
         port: &LoweredForePort,
+        ready: impl FnOnce(usize) -> bool,
     ) -> Result<Option<(RemoteValueOffer, CommittedForeValue<'s>)>, String> {
         let slot = self
             .slots
@@ -180,6 +181,9 @@ impl<'a> PreparedCommittedFore<'a> {
         port.validate_value(bytes).map_err(|error| {
             format!("committed Fore value violates its sealed contract: {error:?}")
         })?;
+        if !ready(bytes.len()) {
+            return Ok(None);
+        }
         slot.next_sequence = offer.sequence.checked_add(1);
         Ok(Some((
             offer,

@@ -21,6 +21,7 @@ pub(super) fn assert_prefix_before_model_input_closes(mut host: StdHost, fragmen
     let mut output = WithheldSuffix {
         queue: &queue,
         segments: Vec::new(),
+        offers: std::cell::Cell::new(0),
     };
 
     std::thread::scope(|scope| {
@@ -57,15 +58,22 @@ pub(super) fn assert_prefix_before_model_input_closes(mut host: StdHost, fragmen
             "Here is the rest of the second sentence."
         ]
     );
+    assert_eq!(output.offers.get(), 4);
     assert!(queue.status().kernel_closed);
 }
 
 struct WithheldSuffix<'a> {
     queue: &'a BodyLiveForeQueue,
     segments: Vec<String>,
+    offers: std::cell::Cell<usize>,
 }
 
 impl ExternalForeOutputAdapter for WithheldSuffix<'_> {
+    fn ready(&self, _: &conduit_core::PortId, _: ConnectionTrack, _: usize) -> bool {
+        self.offers.set(self.offers.get() + 1);
+        self.offers.get() >= 3
+    }
+
     fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
         if output.track != ConnectionTrack::Payload {
             return Ok(());
