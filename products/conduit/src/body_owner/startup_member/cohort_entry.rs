@@ -49,7 +49,7 @@ struct PlotSelection {
     fore: Vec<SelectedFore>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelectedFore {
     direction: PortDirection,
@@ -59,7 +59,7 @@ struct SelectedFore {
     queue_bytes: u32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MaskSelection {
     source: String,
