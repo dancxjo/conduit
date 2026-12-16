@@ -294,10 +294,8 @@ impl MaskBoundary {
         }))
     }
 
-    pub(super) fn show_for(&self, face: &Face) -> Option<&MaskShow> {
-        (self.face.as_ref() == Some(face))
-            .then(|| self.show.as_ref())
-            .flatten()
+    pub(super) fn acknowledged_occurrence(&self) -> Option<(&Face, &MaskShow)> {
+        Some((self.face.as_ref()?, self.show.as_ref()?))
     }
 }
 

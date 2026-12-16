@@ -64,7 +64,7 @@ impl LocalParticipant {
             return Ok(());
         };
         let face = owner.local_face_snapshot()?;
-        let show = if let Some(mask) = &mut self.mask {
+        let (face, show) = if let Some(mask) = &mut self.mask {
             let active = self
                 .active
                 .as_mut()
@@ -91,15 +91,15 @@ impl LocalParticipant {
                 }
                 return Ok(());
             }
-            let Some(show) = mask.show_for(&face) else {
+            let Some((bound_face, show)) = mask.acknowledged_occurrence() else {
                 return Ok(());
             };
-            show.clone()
+            (bound_face.clone(), show.clone())
         } else {
             let Ok(show) = owner.selected_owner_show() else {
                 return Ok(());
             };
-            show
+            (face, show)
         };
         let proposal = owner
             .session
