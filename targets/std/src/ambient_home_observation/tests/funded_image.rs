@@ -526,4 +526,26 @@ fn owned_ambient_operation_returns_the_original_image_backing() {
         assert!(owner.has_image_backing());
         host.native_source = Some(owner);
     }
+    let mut returned = crate::selected_native_source::return_slot::NativeSourceReturnSlot::new();
+    let operation = InitializedNativeSource::prepare_returning_body(
+        &mut host.native_source,
+        &returned,
+        &host.base_registry,
+        &host.advertisement,
+        fragment,
+        &lowered,
+        (&wake, &plan, &play),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(host.native_source.is_none());
+    assert!(returned.in_use());
+    assert!(returned.require_available().is_err());
+    drop(operation);
+    assert!(!returned.in_use());
+    assert!(returned.require_available().is_err());
+    let owner = returned.take_returned().unwrap();
+    assert!(owner.has_image_backing());
+    assert!(returned.require_available().is_ok());
+    host.native_source = Some(owner);
 }

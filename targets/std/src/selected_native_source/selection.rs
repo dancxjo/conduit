@@ -170,6 +170,36 @@ impl InitializedNativeSource {
         lowered: &LoweredPlanFragment,
         context: (&Wake, &BodyPlan, &BodyPlayIdentity),
     ) -> Result<Option<NativeSourceOperation<Self>>, String> {
+        Self::prepare_body_with_owner(slot, registry, host, fragment, lowered, context, |owner| {
+            owner
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn prepare_returning_body(
+        slot: &mut Option<Self>,
+        returned: &return_slot::NativeSourceReturnSlot,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        context: (&Wake, &BodyPlan, &BodyPlayIdentity),
+    ) -> Result<Option<NativeSourceOperation<return_slot::ReturningNativeSource>>, String> {
+        returned.require_available()?;
+        Self::prepare_body_with_owner(slot, registry, host, fragment, lowered, context, |owner| {
+            returned.retain(owner)
+        })
+    }
+
+    fn prepare_body_with_owner<P: BorrowMut<NativeProvider>>(
+        slot: &mut Option<Self>,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        context: (&Wake, &BodyPlan, &BodyPlayIdentity),
+        retain: impl FnOnce(Self) -> P,
+    ) -> Result<Option<NativeSourceOperation<P>>, String> {
         let Some(owner) = slot.as_ref() else {
             return Ok(None);
         };
@@ -192,7 +222,7 @@ impl InitializedNativeSource {
         Ok(Some(NativeSourceOperation::new(
             node,
             operation,
-            owner,
+            retain(owner),
             output_bytes,
         )))
     }
