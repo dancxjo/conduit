@@ -176,7 +176,9 @@ fn invalid_selection_identity_does_not_consume_a_pool_slot() {
     ready[0].sign_id = "".into();
     assert!(matches!(
         pool.admit_new_operation(request.clone(), key(1), &ready, selected.clone()),
-        Err(SharedPoolRuntimeError::InvalidEvidence)
+        Err(SharedPoolRuntimeError::Observation(
+            PoolObservationLoweringError::InvalidCurrentObservation
+        ))
     ));
     assert_eq!(pool.population(), 0);
 
