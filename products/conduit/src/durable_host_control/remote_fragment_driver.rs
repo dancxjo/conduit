@@ -16,7 +16,9 @@ where
     }
     const MAXIMUM_DRIVE_STEPS: usize = 64;
     for _ in 0..MAXIMUM_DRIVE_STEPS {
-        if host.poll_remote_body_conversation_context(admitted)? {
+        if host.poll_remote_body_conversation_context(admitted)?
+            || host.poll_remote_finite_microphone(admitted, cancelled)?
+        {
             continue;
         }
         if let Some(request) = admitted.runtime_mut().next_host_request() {
