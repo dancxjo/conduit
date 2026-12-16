@@ -72,6 +72,7 @@ mod runtime_storage;
 mod scheduler_storage;
 mod streaming_model;
 mod speech_stream;
+mod spoken_mask;
 mod timer;
 mod whisper_window;
 mod worker_text;
@@ -95,6 +96,7 @@ pub struct InstalledRemoteFragment {
     playback: playback::Sessions,
     pcm_conversion: pcm_conversion::Conversion,
     speech_streams: speech_stream::Streams,
+    direct_spoken_mask: spoken_mask::DirectSession,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -231,6 +233,7 @@ impl InstalledRemoteFragment {
             playback: Vec::new(),
             pcm_conversion: pcm_conversion::Conversion::default(),
             speech_streams: Vec::new(),
+            direct_spoken_mask: None,
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,

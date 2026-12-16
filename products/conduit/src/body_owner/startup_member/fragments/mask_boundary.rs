@@ -19,6 +19,7 @@ pub(super) struct MaskBoundary {
     planned: conduit_face::PlannedMaskPlot,
     encoded: Vec<u8>,
     face: Option<Face>,
+    bound_face: Option<Face>,
     show: Option<MaskShow>,
 }
 
@@ -88,6 +89,7 @@ impl MaskBoundary {
             planned: admitted,
             encoded: vec![0; bytes],
             face: None,
+            bound_face: None,
             show: None,
         }))
     }
@@ -98,8 +100,45 @@ impl MaskBoundary {
         current_face: &Face,
     ) -> Result<(), String> {
         if self.face.is_none() {
+            if self.bound_face.is_none() {
+                let is_direct = self
+                    .planned
+                    .plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .any(|placement| {
+                        placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND
+                    });
+                if is_direct {
+                    if self.input.fragment != self.output.fragment {
+                        return Err(
+                            "direct Mask semantic boundaries must share their selected fragment"
+                                .into(),
+                        );
+                    }
+                    let subject = current_face
+                        .subjects
+                        .iter()
+                        .find(|subject| subject.role == conduit_face::FaceRole::Body)
+                        .ok_or("direct Mask Face has no Body subject")?;
+                    let play = &self.output_play.active_play_id;
+                    let prepared = conduit_std_host::direct_spoken_mask_runtime::DirectSpokenMaskPreparation::new(
+                        current_face.clone(), self.planned.clone(), subject.identity.clone(),
+                        "artifact/cohort-spoken-opening".into(),
+                        format!("sign/{}/prepared", play.as_str()).into(),
+                        format!("sign/{}/available", play.as_str()).into(),
+                    )?;
+                    active
+                        .get_mut(self.input.fragment)
+                        .ok_or("selected Mask input fragment is no longer active")?
+                        .bind_direct_spoken_mask(prepared)?;
+                }
+                self.bound_face = Some(current_face.clone());
+            }
+            let bound = self.bound_face.as_ref().expect("selected Mask Face bound");
             let mut writer = Cursor::new(self.encoded.as_mut_slice());
-            serde_json::to_writer(&mut writer, current_face)
+            serde_json::to_writer(&mut writer, bound)
                 .map_err(|error| format!("encode selected Mask Face: {error}"))?;
             let bytes = writer.position() as usize;
             let result = active[self.input.fragment]
@@ -109,7 +148,7 @@ impl MaskBoundary {
             {
                 return Ok(());
             }
-            self.face = Some(current_face.clone());
+            self.face = self.bound_face.take();
         }
         if self.show.is_some() {
             return Ok(());
