@@ -124,7 +124,7 @@ mod tests {
                 failure: None,
             },
         ));
-        let bytes = StepInputBytes::test_frame([None], None);
+        let bytes = StepInputBytes::single_source();
         let mut short = StepIo::test_frame([None], [false], [Some(15)], completion, 8);
         assert_eq!(back.step(&mut short, &bytes), StepOutcome::Await);
         assert_eq!(short.test_output(PortId(0)), None);
