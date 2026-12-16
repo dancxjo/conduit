@@ -167,7 +167,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => value_ref_bytes,
             conduit_std_offers::TICK_FACE_IMPLEMENTATION
-            | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => 0,
+            | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION => 0,
             conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
                 super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()
             }
@@ -228,6 +229,13 @@ pub(crate) fn lower_fragment_with_continuity(
     fragment: &PlanFragment,
     continuity: bool,
 ) -> Result<LoweredPlanFragment, String> {
+    for placement in &fragment.placements {
+        if placement.implementation_id.as_str()
+            == conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
+        {
+            super::microphone_pcm_back::validate_output_capacity(fragment, placement)?;
+        }
+    }
     super::finite_microphone_back::validate_fragment(fragment)?;
     let mut profile = state_storage_profile();
     if continuity {
