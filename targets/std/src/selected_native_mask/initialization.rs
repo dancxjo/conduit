@@ -480,6 +480,7 @@ impl StdHost {
                 worker,
                 playback,
                 recognition,
+                microphone: None,
                 scanout: Some(Box::new(scanout)),
                 native_mask: Some(native),
             },
