@@ -4,35 +4,49 @@ use super::{JoinedIngress, RendezvousLine, decode_joined, receive_joined};
 use conduit_core::{ActivePlayIdentity, Plan, PoolSelectionEvidence};
 use std::{path::Path, time::Duration};
 
-#[derive(Default)]
-pub(super) struct JoinedPoolStream {
-    streamed: bool,
+pub(super) struct JoinedPoolStream<'a> {
+    state_dir: &'a Path,
+    stream: Option<ActivePlayIdentity>,
     poll_due: bool,
 }
 
-impl JoinedPoolStream {
-    pub(super) fn prepared(&mut self, streamed: bool) {
-        self.streamed = streamed;
+impl<'a> JoinedPoolStream<'a> {
+    pub(super) fn new(state_dir: &'a Path) -> Self {
+        Self {
+            state_dir,
+            stream: None,
+            poll_due: false,
+        }
+    }
+
+    pub(super) fn prepared(&mut self, streamed: bool, identity: &ActivePlayIdentity) {
+        self.stream = streamed.then(|| identity.clone());
         self.poll_due = false;
     }
 
     pub(super) fn exchanged(&mut self) {
-        self.poll_due = self.streamed;
+        self.poll_due = self.stream.is_some();
+    }
+
+    pub(super) fn released(&mut self) {
+        self.stream = None;
+        self.poll_due = false;
     }
 
     pub(super) fn receive(
         &mut self,
-        state_dir: &Path,
         line: &mut impl RendezvousLine,
-        active: Option<&ActivePlayIdentity>,
     ) -> Result<JoinedIngress, String> {
         while self.poll_due {
             if let Some(frame) = line.poll_receive(Duration::from_millis(25))? {
                 return decode_joined(frame);
             }
-            let active = active.ok_or("pool poll lost its retained remote Play")?;
+            let active = self
+                .stream
+                .as_ref()
+                .ok_or("pool poll lost its retained remote Play")?;
             let exchange = crate::durable_host_control::poll_pool_stream(
-                state_dir,
+                self.state_dir,
                 active.active_play_id.as_str(),
             )?;
             for response in exchange.responses {
@@ -41,6 +55,17 @@ impl JoinedPoolStream {
             self.poll_due = exchange.active;
         }
         receive_joined(line)
+    }
+}
+
+impl Drop for JoinedPoolStream<'_> {
+    fn drop(&mut self) {
+        if let Some(active) = self.stream.as_ref() {
+            if let Err(error) = crate::durable_host_control::release_remote(self.state_dir, active)
+            {
+                eprintln!("release disconnected pool stream: {error}");
+            }
+        }
     }
 }
 

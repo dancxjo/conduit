@@ -401,6 +401,7 @@ pub(super) enum Request {
     ReleaseRemote {
         protocol: u16,
         token: Vec<u8>,
+        identity: ActivePlayIdentity,
     },
     InspectWorkerText {
         protocol: u16,

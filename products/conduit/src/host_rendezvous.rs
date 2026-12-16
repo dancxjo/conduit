@@ -459,9 +459,9 @@ fn run_session_with_join(
     let mut membership_retained = false;
     let mut body_context_installed = false;
     let mut remote_prepared: Option<conduit_core::ActivePlayIdentity> = None;
-    let mut pool_stream = joined_pool_stream::JoinedPoolStream::default();
+    let mut pool_stream = joined_pool_stream::JoinedPoolStream::new(state_dir);
     loop {
-        match pool_stream.receive(state_dir, line, remote_prepared.as_ref())? {
+        match pool_stream.receive(line)? {
             JoinedIngress::Control(Ingress::Admitted {
                 protocol,
                 credential,
@@ -566,6 +566,7 @@ fn run_session_with_join(
                     selection,
                     consumer_placement_id,
                 )?;
+                pool_stream.prepared(streamed, &preparation.identity);
                 send(
                     line,
                     &Egress::RemotePrepared {
@@ -575,7 +576,6 @@ fn run_session_with_join(
                     },
                 )?;
                 remote_prepared = Some(preparation.identity);
-                pool_stream.prepared(streamed);
             }
             JoinedIngress::Frame(frame) if remote_prepared.is_some() => {
                 exchange_joined_frame(
@@ -589,14 +589,16 @@ fn run_session_with_join(
             JoinedIngress::Control(Ingress::ReleaseRemote { protocol })
                 if protocol == PROTOCOL && remote_prepared.is_some() =>
             {
-                crate::durable_host_control::release_remote(state_dir)?;
-                send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
+                let active = remote_prepared.as_ref().expect("guarded remote identity");
+                crate::durable_host_control::release_remote(state_dir, active)?;
+                pool_stream.released();
                 remote_prepared = None;
-                pool_stream = Default::default();
+                send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
             }
             JoinedIngress::Control(Ingress::Close { protocol }) if protocol == PROTOCOL => {
-                if remote_prepared.is_some() {
-                    crate::durable_host_control::release_remote(state_dir)?;
+                if let Some(active) = remote_prepared.as_ref() {
+                    crate::durable_host_control::release_remote(state_dir, active)?;
+                    pool_stream.released();
                 }
                 break;
             }
