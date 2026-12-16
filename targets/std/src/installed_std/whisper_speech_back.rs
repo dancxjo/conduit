@@ -170,6 +170,16 @@ fn validate_offer(
     placement: &PlannedGear,
     offer: &conduit_core::CapabilityOffer,
 ) -> Result<(), String> {
+    validate_offer_shape(placement, offer)?;
+    crate::hosted_language::admit(placement)
+        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
+    Ok(())
+}
+
+fn validate_offer_shape(
+    placement: &PlannedGear,
+    offer: &conduit_core::CapabilityOffer,
+) -> Result<(), String> {
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id != offer.implementation.execution_profile_id
@@ -186,8 +196,6 @@ fn validate_offer(
     {
         return Err("planned Whisper speech recognition does not match its installation".into());
     }
-    crate::hosted_language::admit(placement)
-        .map_err(|error| format!("Whisper Language preparation: {error:?}"))?;
     Ok(())
 }
 
@@ -245,7 +253,7 @@ fn prepare_clip(
 
 fn windows_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let offer = conduit_std_offers::whisper_windows_offer_ref();
-    validate_offer(placement, offer)?;
+    validate_offer_shape(placement, offer)?;
     let maximum = conduit_tongues::MAXIMUM_RECOGNITION_WINDOWS;
     Ok(BackBudget {
         value_items: 1,

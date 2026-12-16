@@ -25,6 +25,12 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        let whisper_language =
+            super::super::whisper_language::WhisperLanguages::window_backing_bytes(fragment)?;
+        if whisper_language != 0 {
+            add(whisper_language)?;
+            add(conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES)?;
+        }
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         // The measured profiles do not prepare provider placement copies,
         // optional output adapters, or a durable Text-generation store.

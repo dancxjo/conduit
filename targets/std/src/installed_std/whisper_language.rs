@@ -6,7 +6,12 @@ pub(super) struct WhisperLanguages(Vec<Option<PreparedWhisperLanguage>>);
 
 pub(super) struct PreparedWhisperLanguage {
     request: LanguageRequest,
-    coverage: conduit_language::LanguageCoverage,
+    coverage: PreparedCoverage,
+}
+
+enum PreparedCoverage {
+    OneShot(conduit_language::LanguageCoverage),
+    Windows([u8; 32]),
 }
 
 impl PreparedWhisperLanguage {
@@ -14,14 +19,40 @@ impl PreparedWhisperLanguage {
         &self,
         adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
     ) -> Result<&LanguageRequest, String> {
+        let PreparedCoverage::Windows(digest) = &self.coverage else {
+            return Err("Whisper window has no prepared provider declaration".into());
+        };
         adapter
-            .validate_language_declaration(&self.coverage)
+            .validate_window_coverage_digest(*digest)
             .map_err(|error| format!("Whisper window Language: {error:?}"))?;
         Ok(&self.request)
     }
 }
 
 impl WhisperLanguages {
+    pub(super) fn window_backing_bytes(fragment: &PlanFragment) -> Result<usize, String> {
+        let mut windows = fragment.placements.iter().filter(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+        });
+        let Some(placement) = windows.next() else {
+            return Ok(0);
+        };
+        if windows.next().is_some() {
+            return Err("one fragment admits one Whisper window worker".into());
+        }
+        let request = crate::hosted_language::request_bytes(placement)
+            .map_err(|error| format!("Whisper window Language: {error:?}"))?;
+        let request_bytes = conduit_language::language_request_backing_bytes(request)
+            .map_err(|error| format!("Whisper window Language backing: {error:?}"))?;
+        fragment
+            .placements
+            .len()
+            .checked_mul(core::mem::size_of::<Option<PreparedWhisperLanguage>>())
+            .and_then(|bytes| bytes.checked_add(request_bytes))
+            .ok_or_else(|| "Whisper window Language backing overflow".into())
+    }
+
     pub(super) fn prepare(
         fragment: &PlanFragment,
         identity: &conduit_plan_lowering::lowering::KernelIdentityMap,
@@ -61,10 +92,28 @@ impl WhisperLanguages {
             if slot.is_some() {
                 return Err("recognition Language node is duplicated".into());
             }
-            let request = crate::hosted_language::admit(placement)
-                .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
-            let coverage = crate::hosted_language::coverage(placement)
-                .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
+            let (request, coverage) = if placement.kind_id.as_str()
+                == conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
+            {
+                use sha2::{Digest, Sha256};
+                let bytes = crate::hosted_language::request_bytes(placement)
+                    .map_err(|error| format!("Whisper window Language: {error:?}"))?;
+                let request = conduit_language::decode_language_request(bytes)
+                    .map_err(|error| format!("Whisper window Language: {error:?}"))?;
+                let [declaration] = placement.realization_properties.as_slice() else {
+                    return Err("Whisper window needs one provider Language declaration".into());
+                };
+                (
+                    request,
+                    PreparedCoverage::Windows(Sha256::digest(declaration.canonical_value()).into()),
+                )
+            } else {
+                let request = crate::hosted_language::admit(placement)
+                    .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
+                let coverage = crate::hosted_language::coverage(placement)
+                    .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
+                (request, PreparedCoverage::OneShot(coverage))
+            };
             *slot = Some(PreparedWhisperLanguage { request, coverage });
         }
         Ok(Self(prepared))
@@ -90,7 +139,10 @@ pub(super) fn execute(
 ) -> Result<Vec<u8>, crate::hosted_speech_recognition::WhisperFailure> {
     let adapter =
         adapter.ok_or(crate::hosted_speech_recognition::WhisperFailure::MissingProvider)?;
-    adapter.validate_language_declaration(&language.coverage)?;
+    let PreparedCoverage::OneShot(coverage) = &language.coverage else {
+        return Err(crate::hosted_speech_recognition::WhisperFailure::MissingProvider);
+    };
+    adapter.validate_language_declaration(coverage)?;
     if contract == conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION {
         super::whisper_speech_back::execute_clip(Some(adapter), input, &language.request, cancelled)
     } else {

@@ -45,7 +45,9 @@ impl HostedLanguageRefusal {
     }
 }
 
-pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, HostedLanguageRefusal> {
+fn request_value(
+    placement: &PlannedGear,
+) -> Result<&StructuredConfigurationValue, HostedLanguageRefusal> {
     let entry = placement
         .configuration
         .iter()
@@ -54,6 +56,15 @@ pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, Hosted
     let ConfigurationValue::Structured(value) = &entry.value else {
         return Err(HostedLanguageRefusal::Configuration);
     };
+    Ok(value)
+}
+
+pub(crate) fn request_bytes(placement: &PlannedGear) -> Result<&[u8], HostedLanguageRefusal> {
+    Ok(request_value(placement)?.canonical_value())
+}
+
+pub(crate) fn request(placement: &PlannedGear) -> Result<LanguageRequest, HostedLanguageRefusal> {
+    let value = request_value(placement)?;
     if value.profile() != &language_request_profile() {
         return Err(HostedLanguageRefusal::Configuration);
     }

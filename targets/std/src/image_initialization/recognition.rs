@@ -12,9 +12,8 @@ impl InitialWhisper {
         config: &StdHostConfig,
         image: &HostImage,
         checked: &conduit_host_make::CheckedHostConfiguration,
-        adapter: WhisperSpeechAdapter,
+        mut adapter: WhisperSpeechAdapter,
     ) -> Result<Self, String> {
-        let implementation = conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION;
         let bases = image
             .manifest
             .base_selections
@@ -29,7 +28,6 @@ impl InitialWhisper {
             .collect::<Vec<_>>();
         if image.manifest.source_configuration_id.as_deref() != Some(checked.configuration_id())
             || bases.len() != 1
-            || bases[0].driver != implementation
             || !checked
                 .configuration()
                 .bases
@@ -47,6 +45,21 @@ impl InitialWhisper {
                     .into(),
             );
         }
+        let implementation = match bases[0].driver.as_str() {
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION => {
+                conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+            }
+            #[cfg(target_os = "linux")]
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => {
+                let limit = core::num::NonZeroU64::new(u64::from(budgets[0].bytes))
+                    .ok_or("selected Whisper process has a zero address-space budget")?;
+                adapter
+                    .bind_process_address_space_limit(limit)
+                    .map_err(|error| format!("selected Whisper process budget: {error}"))?;
+                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            }
+            _ => return Err("selected IMAGE recognition driver is unsupported".into()),
+        };
         let initialization = checked
             .configuration()
             .bases
@@ -67,7 +80,11 @@ impl InitialWhisper {
                 .and_then(serde_json::Value::as_u64)
         };
         let discovery = adapter.discovery();
-        let offer = adapter.clip_offer();
+        let offer = if implementation == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION {
+            adapter.windows_offer()
+        } else {
+            adapter.clip_offer()
+        };
         use sha2::{Digest, Sha256};
         let coverage = offer
             .realization_properties

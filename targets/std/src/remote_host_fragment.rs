@@ -294,7 +294,11 @@ impl StdHost {
             play.identity().play_sequence,
         )
         .and_then(|mut runtime| {
-            runtime.prepare_whisper_window_worker(fragment, self.speech_recognition.as_ref())?;
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                None,
+            )?;
             Ok(runtime)
         }) {
             Ok(runtime) => runtime,

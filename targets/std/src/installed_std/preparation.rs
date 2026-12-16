@@ -166,7 +166,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2 * value_ref_bytes)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => value_ref_bytes,
-            conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            conduit_std_offers::TICK_FACE_IMPLEMENTATION
+            | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => 0,
             conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
                 super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()
             }

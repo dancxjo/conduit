@@ -16,6 +16,7 @@ impl InstalledRemoteFragment {
         &mut self,
         fragment: &PlanFragment,
         adapter: Option<&WhisperSpeechAdapter>,
+        ledger: Option<&crate::kernel_preparation::KernelResourceLedger>,
     ) -> Result<(), String> {
         let mut selected = fragment.placements.iter().filter(|gear| {
             gear.implementation_id.as_str() == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
@@ -33,11 +34,17 @@ impl InstalledRemoteFragment {
             .node_for_placement(&gear.placement_id)
             .ok_or("Whisper window has no exact lowered node")?;
         let language = self.whisper_languages.get(node)?.for_windows(adapter)?;
-        self.whisper_window_worker = Some(WhisperWindowWorker::prepare(
-            adapter,
-            language,
-            conduit_audio::MAXIMUM_PCM_CLIP_BYTES,
-        )?);
+        let capacity = conduit_audio::MAXIMUM_PCM_CLIP_BYTES;
+        let worker = match ledger {
+            #[cfg(target_os = "linux")]
+            Some(ledger) => {
+                WhisperWindowWorker::prepare_on_image(adapter, language, capacity, ledger)?
+            }
+            #[cfg(not(target_os = "linux"))]
+            Some(_) => return Err("selected IMAGE requires a Linux Whisper launch worker".into()),
+            None => WhisperWindowWorker::prepare(adapter, language, capacity)?,
+        };
+        self.whisper_window_worker = Some(worker);
         self.whisper_window_output =
             Vec::with_capacity(conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES);
         Ok(())

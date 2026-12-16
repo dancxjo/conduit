@@ -59,11 +59,16 @@ impl StdHost {
         )?;
         let prepared = (|| {
             let play = self.issue_kernel_play(fragment)?;
-            let runtime = InstalledRemoteFragment::prepare_lowered(
+            let mut runtime = InstalledRemoteFragment::prepare_lowered(
                 fragment,
                 lowered,
                 play.identity().play_sequence,
                 retention,
+            )?;
+            runtime.prepare_whisper_window_worker(
+                fragment,
+                self.speech_recognition.as_ref(),
+                Some(&self.kernel_resources),
             )?;
             Ok((play.identity, runtime))
         })();
