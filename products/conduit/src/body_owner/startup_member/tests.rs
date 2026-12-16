@@ -146,22 +146,43 @@ fn expired_candidate_and_foreign_authority_refuse_before_planning() {
 
 #[test]
 fn fragment_member_planning_preserves_the_retained_workset_across_two_current_hosts() {
+    check_fragment_member_plan(false);
+}
+
+#[test]
+fn fragment_member_planning_includes_the_exact_coordinating_host() {
+    check_fragment_member_plan(true);
+}
+
+fn check_fragment_member_plan(include_owner: bool) {
     use super::fragment_planning::FragmentPlotSelection;
     let (root, mut owner) = super::super::service_workset_tests::fixture();
     let first = selected(&mut owner, &root);
     let second = selected_named(&mut owner, &root, "second-startup-member");
-    let members = [&first, &second];
+    let members = if include_owner {
+        &[&first][..]
+    } else {
+        &[&first, &second][..]
+    };
+    let advertisements = [
+        &first.member.host_advertisement,
+        if include_owner {
+            owner.host.advertisement()
+        } else {
+            &second.member.host_advertisement
+        },
+    ];
     let expected = owner.session.evidence().body.workset.clone();
     let sources = super::super::super::retained_source::workset(&root)
         .unwrap()
         .unwrap();
     let choices: Vec<_> = sources
         .iter()
-        .zip(members)
-        .map(|(source, member)| {
+        .zip(advertisements)
+        .map(|(source, advertisement)| {
             conduit_planner::default_expanded_placements(
                 &source.plot.expanded,
-                std::slice::from_ref(&member.member.host_advertisement),
+                std::slice::from_ref(advertisement),
             )
             .unwrap()
         })
@@ -191,7 +212,7 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         })
         .collect();
     assert!(owner
-        .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
+        .plan_fragment_member_workset(members, &plots[..1], None, 1000)
         .is_err());
     assert!(owner
         .plan_fragment_member_workset(&[&first, &first], &plots, None, 1000)
@@ -203,12 +224,26 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         conduit_core::MonotonicDuration::new(1, conduit_core::TemporalScale::Milliseconds),
     )
     .unwrap();
+    let body_time = if include_owner {
+        assert!(owner
+            .plan_fragment_member_workset(members, &plots, Some(requirement.clone()), 1000)
+            .is_err());
+        None
+    } else {
+        Some(requirement)
+    };
     owner
-        .plan_fragment_member_workset(&members, &plots, Some(requirement.clone()), 1000)
+        .plan_fragment_member_workset(members, &plots, body_time.clone(), 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan.workset, expected);
-    assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
+    assert_eq!(proposed.plan.body_time_requirement, body_time);
+    assert_eq!(
+        proposed.plan.plots.iter().any(|part| part.plan.fragments.iter().any(|fragment| {
+            fragment.host_id == owner.host.advertisement().host_id
+        })),
+        include_owner,
+    );
     assert!(proposed.play.is_none());
     assert_eq!(
         owner

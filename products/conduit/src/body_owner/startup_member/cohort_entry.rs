@@ -86,7 +86,7 @@ fn read_selection(path: &Path) -> Result<Vec<u8>, String> {
 impl CohortSelection {
     fn validate(&self) -> Result<(), String> {
         if self.schema != "conduit.body/startup-member-cohort@1"
-            || !(2..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
+            || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
         {
             return Err("invalid bounded startup member cohort".into());
@@ -195,9 +195,21 @@ impl Owner {
                 conduit_std_host::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE,
             ),
         ];
+        let owner_is_selected = prepared.iter().any(|plot| {
+            plot.placements
+                .by_gear
+                .values()
+                .any(|placement| placement.host_id == self.host.advertisement().host_id)
+        });
         let authority: Vec<_> = members
             .iter()
-            .flat_map(|item| item.authority_grants.iter().cloned())
+            .flat_map(|item| item.authority_grants.iter())
+            .chain(
+                self.host
+                    .native_source_planning_grants()
+                    .filter(|_| owner_is_selected),
+            )
+            .cloned()
             .collect();
         let protected: Vec<_> = members
             .iter()

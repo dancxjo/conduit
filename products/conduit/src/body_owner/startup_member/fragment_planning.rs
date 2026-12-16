@@ -25,18 +25,33 @@ impl Owner {
         now_millis: u64,
     ) -> Result<(), String> {
         self.require_workset_recovered()?;
-        if self.host.is_playing() || self.session.realization().is_some() || members.len() < 2 {
+        let owner = self.host.advertisement();
+        let include_owner = plots.iter().any(|plot| {
+            plot.placements
+                .by_gear
+                .values()
+                .any(|placement| placement.host_id == owner.host_id)
+        });
+        let host_count = members.len() + usize::from(include_owner);
+        if self.host.is_playing() || self.session.realization().is_some() || host_count < 2 {
             return Err(
                 "multi-host planning requires an idle owner and multiple current members".into(),
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
-        let mut hosts = Vec::with_capacity(members.len());
+        if include_owner && body_time.is_some() {
+            return Err("coordinating Host placements require an untimed Body Plan".into());
+        }
+        let mut hosts = Vec::with_capacity(host_count);
+        if include_owner {
+            selected_hosts.insert(owner.host_id.clone());
+            hosts.push(owner.clone());
+        }
         for item in members {
             self.require_current_native_member(&item.member)?;
             let advertisement = &item.member.host_advertisement;
             item.validate(advertisement, now_millis)?;
-            if advertisement.host_id == self.host.advertisement().host_id
+            if advertisement.host_id == owner.host_id
                 || !selected_hosts.insert(advertisement.host_id.clone())
             {
                 return Err(
@@ -55,9 +70,14 @@ impl Owner {
         let mut partitions = Vec::with_capacity(plots.len());
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
-                !members
+                !(members
                     .iter()
                     .any(|member| member.authority_grants.contains(grant))
+                    || (include_owner
+                        && self
+                            .host
+                            .native_source_planning_grants()
+                            .any(|current| current == grant)))
             }) || selected
                 .options
                 .protected_resource_grants
@@ -69,7 +89,8 @@ impl Owner {
                 })
             {
                 return Err(
-                    "multi-host Plan includes a grant outside the selected member scopes".into(),
+                    "multi-host Plan includes a grant outside the selected Owner or member scopes"
+                        .into(),
                 );
             }
             let checked = selected
@@ -110,7 +131,6 @@ impl Owner {
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected member set".into());
         }
-        let owner = self.host.advertisement();
         match body_time {
             Some(requirement) => self.session.propose_with_body_time(
                 partitions,
