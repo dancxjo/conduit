@@ -27,7 +27,7 @@ struct GenerateChunk {
 
 impl GenerateChunk {
     fn terminal(&self) -> Option<Terminal> {
-        self.done.then(|| match self.done_reason.as_deref() {
+        self.done.then_some(match self.done_reason.as_deref() {
             Some("length") => Terminal::OutputBoundExhausted,
             Some("stop") | None => Terminal::Completed,
             Some(_) => Terminal::ProviderLost,
