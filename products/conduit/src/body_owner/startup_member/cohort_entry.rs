@@ -25,6 +25,8 @@ pub(crate) struct CohortSelection {
     members: Vec<StartupMemberSelection>,
     plots: Vec<PlotSelection>,
     #[serde(default)]
+    masks: Vec<MaskSelection>,
+    #[serde(default)]
     body_time: Option<conduit_core::BodyTimeRequirement>,
 }
 
@@ -36,6 +38,13 @@ struct PlotSelection {
     lines: Vec<SelectedLine>,
     queue_items: u16,
     queue_bytes: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaskSelection {
+    source: String,
+    plot: PlotSelection,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,15 +97,18 @@ impl CohortSelection {
         if self.schema != "conduit.body/startup-member-cohort@1"
             || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
+            || self.masks.len() > conduit_body::MAX_BODY_MASK_CHAINS
+            || self.masks.iter().any(|mask| mask.source.len() > 64 * 1024)
         {
             return Err("invalid bounded startup member cohort".into());
         }
         let unique = self
             .plots
             .iter()
+            .chain(self.masks.iter().map(|mask| &mask.plot))
             .map(|plot| &plot.checked_plot_id)
             .collect::<BTreeSet<_>>();
-        if unique.len() != self.plots.len() {
+        if unique.len() != self.plots.len() + self.masks.len() {
             return Err("startup member cohort repeats a checked Plot".into());
         }
         Ok(())
@@ -184,9 +196,24 @@ impl Owner {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
         let members: Vec<_> = selection.members.iter().collect();
+        let mask_sources = selection
+            .masks
+            .iter()
+            .map(|mask| {
+                let source = crate::plot_source::parse(&mask.source)?;
+                let checked = source.expand_entry_for_authoring()?;
+                if checked.expanded.checked_plot_id != mask.plot.checked_plot_id {
+                    return Err(
+                        "selected Mask source differs from its checked Plot identity".into(),
+                    );
+                }
+                Ok::<_, String>((source, checked))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let prepared = selection
             .plots
             .iter()
+            .chain(selection.masks.iter().map(|mask| &mask.plot))
             .map(PlotSelection::prepare)
             .collect::<Result<Vec<_>, _>>()?;
         let base = [
@@ -217,33 +244,41 @@ impl Owner {
             .collect();
         let connection_bases = BTreeMap::new();
         let fore_limits = BTreeMap::new();
-        let choices = selection
-            .plots
-            .iter()
-            .zip(&prepared)
-            .map(|(selected, plan)| {
-                let retained = sources
-                    .iter()
-                    .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
-                    .ok_or("selected member Plot is absent from the retained workset")?;
-                Ok(FragmentPlotSelection {
-                    source: &retained.source,
-                    checked: &retained.plot,
-                    placements: &plan.placements,
-                    bases: &base,
-                    fore_limits: &fore_limits,
-                    options: PlanningOptions {
-                        connection_bases: &connection_bases,
-                        line_candidates: &plan.line_candidates,
-                        connection_item_capacity: selected.queue_items,
-                        connection_byte_capacity: selected.queue_bytes,
-                        authority_grants: &authority,
-                        protected_resource_grants: &protected,
-                        line_offers: &plan.line_offers,
-                    },
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let mut choices = Vec::with_capacity(prepared.len());
+        let mut choices_iter = prepared.iter();
+        let mut append = |selected: &PlotSelection, source, checked, mask| {
+            let plan = choices_iter
+                .next()
+                .ok_or("member Plot choices are incomplete")?;
+            choices.push(FragmentPlotSelection {
+                mask,
+                source,
+                checked,
+                placements: &plan.placements,
+                bases: &base,
+                fore_limits: &fore_limits,
+                options: PlanningOptions {
+                    connection_bases: &connection_bases,
+                    line_candidates: &plan.line_candidates,
+                    connection_item_capacity: selected.queue_items,
+                    connection_byte_capacity: selected.queue_bytes,
+                    authority_grants: &authority,
+                    protected_resource_grants: &protected,
+                    line_offers: &plan.line_offers,
+                },
+            });
+            Ok::<_, String>(())
+        };
+        for selected in &selection.plots {
+            let retained = sources
+                .iter()
+                .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
+                .ok_or("selected member Plot is absent from the retained workset")?;
+            append(selected, &retained.source, &retained.plot, false)?;
+        }
+        for (selected, (source, checked)) in selection.masks.iter().zip(&mask_sources) {
+            append(&selected.plot, source, checked, true)?;
+        }
         self.plan_fragment_member_workset(
             &members,
             &choices,

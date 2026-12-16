@@ -195,6 +195,7 @@ fn check_fragment_member_plan(include_owner: bool) {
         .iter()
         .zip(&choices)
         .map(|(source, placements)| FragmentPlotSelection {
+            mask: false,
             source: &source.source,
             checked: &source.plot,
             placements,

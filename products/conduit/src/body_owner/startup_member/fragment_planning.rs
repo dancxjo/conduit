@@ -2,12 +2,15 @@
 #![allow(dead_code)] // The installed multi-host selection entrance is being connected.
 
 use super::{debug, Owner, StartupMemberSelection};
-use conduit_body::{BodyPlotPlan, BodyWorkset, ResidentPlot};
+use conduit_body::{
+    BodyFaceSelector, BodyMaskChainPlan, BodyMaskTopology, BodyPlotPlan, BodyWorkset, ResidentPlot,
+};
 use conduit_core::{BaseImplementationId, HostId, LineSecurity};
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct FragmentPlotSelection<'a> {
+    pub(super) mask: bool,
     pub(super) source: &'a crate::plot_source::CanonicalSource,
     pub(super) checked: &'a conduit_plot::ExpandedAuthoringPlot,
     pub(super) placements: &'a PlacementChoices,
@@ -39,6 +42,9 @@ impl Owner {
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
+        if body_time.is_some() && plots.iter().any(|plot| plot.mask) {
+            return Err("selected cohort Masks require an untimed Body Plan".into());
+        }
         if include_owner && body_time.is_some() {
             return Err("coordinating Host placements require an untimed Body Plan".into());
         }
@@ -61,13 +67,19 @@ impl Owner {
             hosts.push(advertisement.clone());
         }
 
-        let supplied = BodyWorkset::from_plots(plots.iter().map(|plot| resident(plot.checked)))
-            .map_err(debug)?;
+        let supplied = BodyWorkset::from_plots(
+            plots
+                .iter()
+                .filter(|plot| !plot.mask)
+                .map(|plot| resident(plot.checked)),
+        )
+        .map_err(debug)?;
         if supplied != self.session.evidence().body.workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
+        let mut masks = Vec::new();
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
                 !(members
@@ -123,10 +135,28 @@ impl Owner {
                     }
                 }
             }
-            partitions.push(BodyPlotPlan {
-                plot: resident(&checked),
-                plan,
-            });
+            if selected.mask {
+                let mask = conduit_face::MaskPlot::admit(&checked)
+                    .map_err(|error| format!("selected cohort Mask Fore: {error:?}"))?;
+                let admitted = conduit_face::PlannedMaskPlot::admit(&mask, &plan)
+                    .map_err(|error| format!("selected cohort Mask Plan: {error:?}"))?;
+                let placement = admitted
+                    .plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .find(|placement| placement.gear_id == mask.face_input.gear_id)
+                    .ok_or("selected cohort Mask has no Face placement")?;
+                masks.push(BodyMaskChainPlan {
+                    stage_placement_ids: vec![placement.placement_id.clone()],
+                    plan,
+                });
+            } else {
+                partitions.push(BodyPlotPlan {
+                    plot: resident(&checked),
+                    plan,
+                });
+            }
         }
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected member set".into());
@@ -138,9 +168,25 @@ impl Owner {
                 &owner.host_id,
                 &owner.boot_id,
             ),
-            None => self
-                .session
-                .propose(partitions, &owner.host_id, &owner.boot_id),
+            None => {
+                let topologies = if masks.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![BodyMaskTopology {
+                        face: BodyFaceSelector {
+                            plot: None,
+                            source_placement_id: None,
+                        },
+                        chains: masks,
+                    }]
+                };
+                self.session.propose_with_masks(
+                    partitions,
+                    topologies,
+                    &owner.host_id,
+                    &owner.boot_id,
+                )
+            }
         }
         .map_err(debug)?;
         Ok(())
