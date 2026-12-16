@@ -65,7 +65,21 @@ impl ReaderCommand {
     /// Resolve an explicit English request for a semantic reading. Other
     /// questions continue through the Body's offered conversation action.
     pub fn requested_reading(text: &str) -> Option<Self> {
-        let request = text.trim().trim_end_matches(['?', '.']);
+        let request = text.trim().trim_end_matches(['?', '.', '!']).trim_end();
+        let request = match request.get(..6) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("please") => {
+                let tail = &request[6..];
+                if tail.starts_with(|character: char| character.is_whitespace() || character == ',')
+                {
+                    tail.trim_start_matches(|character: char| {
+                        character.is_whitespace() || character == ','
+                    })
+                } else {
+                    request
+                }
+            }
+            _ => request,
+        };
         if request.eq_ignore_ascii_case("read the clock") {
             return Some(Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
                 "time/civil-observation",
@@ -95,6 +109,8 @@ impl ReaderCommand {
             "what’s the current time",
             "can you tell me the time",
             "could you tell me the time",
+            "tell me the time",
+            "what time is it here",
         ]
         .iter()
         .any(|phrase| request.eq_ignore_ascii_case(phrase))
@@ -171,4 +187,30 @@ pub(super) fn check_show(face: &Face, show: &MaskShow) -> Result<(), SpokenFaceR
         return Err(SpokenFaceRefusal::UnavailableShow);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::ReaderCommand;
+
+    #[test]
+    fn polite_local_clock_questions_keep_the_same_semantic_reading() {
+        for request in [
+            "Please tell me the time.",
+            "PLEASE, what time is it here?",
+            "What time is it !",
+        ] {
+            assert_eq!(
+                ReaderCommand::requested_reading(request),
+                Some(ReaderCommand::ReadCurrentTime)
+            );
+        }
+        for request in [
+            "Please don't tell me the time.",
+            "Please tell me the time in Tokyo.",
+            "pleasetell me the time",
+        ] {
+            assert_eq!(ReaderCommand::requested_reading(request), None);
+        }
+    }
 }
