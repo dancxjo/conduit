@@ -37,11 +37,18 @@ impl Owner {
                 Err(_) => ReleaseOutcome::Unknown,
             };
         }
+        if let Some(local) = &mut cohort.local {
+            local.release_completed(&mut self.host);
+        }
         let receipt = terminal_receipt(cohort, terminal);
         if cohort
-            .prepared
-            .iter()
-            .any(|member| member.release != ReleaseOutcome::Released)
+            .local
+            .as_ref()
+            .is_some_and(|local| local.release != ReleaseOutcome::Released)
+            || cohort
+                .prepared
+                .iter()
+                .any(|member| member.release != ReleaseOutcome::Released)
         {
             self.retain_execution(root, self.session.clone(), receipt)?;
             return Ok(false);
@@ -88,6 +95,10 @@ fn terminal_receipt(
         "global_play": cohort.play,
         "progress": terminal,
         "members": members,
+        "owner_fragment": cohort.local.as_ref().map(|local| serde_json::json!({
+            "preparation": local.receipt(),
+            "release": local.release,
+        })),
         "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
     })
 }

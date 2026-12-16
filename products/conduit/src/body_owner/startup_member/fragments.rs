@@ -4,20 +4,22 @@
 use super::{carrier::Carrier, Owner, StartupMemberSelection};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
-use conduit_plan_lowering::lowering::RemoteCordDirection;
 use conduit_std_host::MemberFragmentPreparationReceipt;
 
 #[path = "fragments/cohort_completion.rs"]
 mod cohort_completion;
+#[path = "fragments/cohort_cords.rs"]
+mod cohort_cords;
 #[path = "fragments/cohort_drive.rs"]
 mod cohort_drive;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
-#[path = "fragments/resident_participant.rs"]
-mod resident_participant;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
+#[path = "fragments/resident_participant.rs"]
+mod resident_participant;
+use local_participant::LocalParticipant;
 use resident_participant::ResidentParticipant;
 use std::{collections::BTreeSet, path::Path};
 
@@ -77,6 +79,7 @@ pub(super) struct FragmentMemberCohort {
     terminal_round: Option<FragmentRunProgress>,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
+    local: Option<LocalParticipant>,
     resident: Option<ResidentParticipant>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
@@ -143,56 +146,81 @@ impl Owner {
             self.host.advertisement(),
         )
         .ok();
-        let has_resident = if let Some(scope) = owner_scope {
-            let resident_count = scope.single_fragment_residents().count();
-            if resident_count != scope.local_fragments().count() {
-                return Err(
-                    "coordinating Host has a split fragment outside its resident kernel".into(),
-                );
-            }
-            covered += resident_count;
-            resident_count != 0
-        } else {
-            false
-        };
-        if covered != total || (!has_resident && members.len() < 2) {
+        let owner_fragments = owner_scope.map_or(0, |scope| scope.local_fragments().count());
+        let has_resident =
+            owner_scope.is_some_and(|scope| scope.single_fragment_residents().next().is_some());
+        if covered + owner_fragments != total || (owner_fragments == 0 && members.len() < 2) {
             return Err("fragment cohort does not cover the exact Body assignment".into());
         }
-        let mut carriers = Vec::with_capacity(members.len());
-        // An independently selected Host can prepare its challenge while the
-        // owner contacts the next Host. Prepare stays after every Resume ACK.
-        for &selection in members {
-            let mut carrier = Carrier::connect(self, selection)?;
-            carrier.begin_authentication(
-                self,
-                selection,
+        let expires_at_millis = crate::durable_host::current_time_millis()?
+            .checked_add(maximum_millis)
+            .ok_or("owner fragment deadline overflow")?;
+        let (play, prepared_local) = if has_resident {
+            self.host
+                .prepare_owner_fragment_complement(&proposal.wake, &proposal.plan)?
+        } else if owner_fragments != 0 {
+            let prepared = self.host.prepare_owner_fragments(
                 &proposal.wake,
                 &proposal.plan,
-                &play,
-                maximum_millis,
+                &mut conduit_std_host::ThreadTimer,
             )?;
-            carriers.push((selection, carrier));
-        }
-        for (selection, carrier) in &mut carriers {
-            carrier.finish_authentication(self, selection, maximum_millis)?;
-        }
-        let resident = has_resident
-            .then(|| {
-                ResidentParticipant::prepare(
-                    &mut self.host,
+            (prepared.receipt().global_play.clone(), Some(prepared))
+        } else {
+            (play, None)
+        };
+        let mut local =
+            prepared_local.map(|ticket| LocalParticipant::from_prepared(ticket, expires_at_millis));
+        let preparation = (|| {
+            let mut carriers = Vec::with_capacity(members.len());
+            for &selection in members {
+                let mut carrier = Carrier::connect(self, selection)?;
+                carrier.begin_authentication(
+                    self,
+                    selection,
                     &proposal.wake,
                     &proposal.plan,
                     &play,
-                    sources,
-                )
-            })
-            .transpose()?;
+                    maximum_millis,
+                )?;
+                carriers.push((selection, carrier));
+            }
+            for (selection, carrier) in &mut carriers {
+                carrier.finish_authentication(self, selection, maximum_millis)?;
+            }
+            Ok::<_, String>(carriers)
+        })();
+        let preparation = preparation.and_then(|carriers| {
+            let resident = has_resident
+                .then(|| {
+                    ResidentParticipant::prepare(
+                        &mut self.host,
+                        &proposal.wake,
+                        &proposal.plan,
+                        &play,
+                        sources,
+                    )
+                })
+                .transpose()?;
+            Ok((carriers, resident))
+        });
+        let (carriers, resident) = match preparation {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                if let Some(participant) = &mut local {
+                    participant
+                        .release_prepared(&mut self.host)
+                        .map_err(|cleanup| format!("{error}. Owner cleanup: {cleanup}"))?;
+                }
+                return Err(error);
+            }
+        };
         let mut cohort = FragmentMemberCohort {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
             run,
             prepared: Vec::with_capacity(members.len()),
+            local,
             resident,
             unacknowledged: None,
         };
@@ -212,122 +240,6 @@ impl Owner {
         Ok(cohort)
     }
 
-    /// Prepare one planned inter-member Cord. Arm the selected sink before
-    /// submitting both handshakes, then wait for the two exact acknowledgments.
-    pub(super) fn prepare_next_fragment_cohort_cord(
-        &self,
-        cohort: &mut FragmentMemberCohort,
-        index: usize,
-    ) -> Result<bool, String> {
-        use crate::durable_host_control::startup_member::FragmentCordRequest;
-        if cohort.abort_started || cohort.unacknowledged.is_some() {
-            return Err("fragment Cord requires definitively prepared member custody".into());
-        }
-        let proposal = self
-            .session
-            .realization()
-            .filter(|proposal| proposal.play.is_none())
-            .ok_or("fragment Cord requires the original unstarted proposal")?;
-        let selected = proposal
-            .plan
-            .plots
-            .iter()
-            .map(|plot| &plot.plan)
-            .chain(
-                proposal
-                    .plan
-                    .mask_topologies
-                    .iter()
-                    .flat_map(|topology| &topology.chains)
-                    .map(|chain| &chain.plan),
-            )
-            .flat_map(|plan| &plan.fragments)
-            .flat_map(|fragment| {
-                fragment.connections.iter().filter_map(|cord| {
-                    let line = cord.selected_line.as_ref()?;
-                    (line.binding.source.host_id == fragment.host_id
-                        && line.binding.source.boot_id == fragment.boot_id)
-                        .then_some((&fragment.plan_id, &cord.connection_id))
-                })
-            })
-            .nth(index);
-        let Some((plot_plan, connection)) = selected else {
-            return Ok(false);
-        };
-        let local = |direction| {
-            let mut exact = None;
-            for (member_index, member) in cohort.prepared.iter().enumerate() {
-                self.require_current_native_member(&member.selection.member)?;
-                let scope = PreparedBodyFragment::prepare_for_host(
-                    &proposal.wake,
-                    &proposal.plan,
-                    &cohort.play,
-                    &member.selection.member.host_advertisement,
-                )
-                .map_err(|_| "fragment Cord host no longer matches the proposal")?;
-                for slot in scope.local_fragments().flatten() {
-                    let fragment = slot.fragment();
-                    if &fragment.plan_id != plot_plan {
-                        continue;
-                    }
-                    let selected = fragment.connections.iter().any(|cord| {
-                        &cord.connection_id == connection
-                            && cord.selected_line.as_ref().is_some_and(|line| {
-                                let endpoint = match direction {
-                                    RemoteCordDirection::Egress => &line.binding.source,
-                                    RemoteCordDirection::Ingress => &line.binding.sink,
-                                };
-                                endpoint.host_id == fragment.host_id
-                                    && endpoint.boot_id == fragment.boot_id
-                            })
-                    });
-                    if !selected {
-                        continue;
-                    }
-                    let receipt = member
-                        .receipt
-                        .fragments
-                        .iter()
-                        .find(|receipt| {
-                            receipt.fragment_id == fragment.fragment_id
-                                && receipt.play.plan_id == fragment.plan_id
-                        })
-                        .ok_or("member receipt omitted the exact Cord endpoint")?;
-                    if exact.replace((member_index, receipt.clone())).is_some() {
-                        return Err("member Cord endpoint appears more than once".into());
-                    }
-                }
-            }
-            exact.ok_or_else(|| "member Cord endpoint is absent".to_string())
-        };
-        let (source_index, source) = local(RemoteCordDirection::Egress)?;
-        let (sink_index, sink) = local(RemoteCordDirection::Ingress)?;
-        if source_index == sink_index {
-            return Err("protected Cord requires two independently prepared members".into());
-        }
-        let cord = FragmentCordRequest {
-            connection: connection.clone(),
-            source,
-            sink,
-        };
-        cohort.prepared[sink_index]
-            .carrier
-            .arm_fragment_cord(&cord)?;
-        cohort.prepared[sink_index]
-            .carrier
-            .send_prepare_fragment_cord(&cord)?;
-        cohort.prepared[source_index]
-            .carrier
-            .send_prepare_fragment_cord(&cord)?;
-        cohort.prepared[sink_index]
-            .carrier
-            .receive_prepared_fragment_cord(&cord)?;
-        cohort.prepared[source_index]
-            .carrier
-            .receive_prepared_fragment_cord(&cord)?;
-        Ok(true)
-    }
-
     pub(super) fn commit_fragment_member_cohort(
         &mut self,
         root: &Path,
@@ -339,7 +251,12 @@ impl Owner {
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
-        self.commit_prepared_fragment_members(root, &mut cohort.prepared, &mut cohort.resident)
+        self.commit_prepared_fragment_members(
+            root,
+            &mut cohort.prepared,
+            &mut cohort.local,
+            &mut cohort.resident,
+        )
     }
 
     /// Advance one turn after every original member acknowledged Commit.
@@ -348,7 +265,11 @@ impl Owner {
         cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
-        let mut ready = true;
+        let mut ready = if let Some(local) = &mut cohort.local {
+            local.advance_cords()?
+        } else {
+            true
+        };
         for member in &mut cohort.prepared {
             ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
         }
@@ -360,12 +281,13 @@ impl Owner {
     pub(super) fn drive_fragment_cohort(
         &mut self,
         cohort: &mut FragmentMemberCohort,
+        control: &conduit_std_host::RunControl,
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
         use cohort_drive::{empty_progress, fold_round, merge, DriveRound};
         let mut result = empty_progress();
-        if cohort.resident.is_none() {
+        if cohort.resident.is_none() && cohort.local.is_none() {
             for member in &mut cohort.prepared {
                 merge(
                     &mut result,
@@ -377,6 +299,9 @@ impl Owner {
                 member
                     .drive
                     .send(|| member.carrier.send_fragment_drive(&member.receipt))?;
+            }
+            if let Some(local) = &mut cohort.local {
+                merge(&mut result, local.drive(&mut self.host, control)?);
             }
             for member in &mut cohort.prepared {
                 if let DriveRound::Waiting(sent_at) = member.drive {
@@ -457,6 +382,11 @@ impl Owner {
             .resident
             .as_mut()
             .and_then(|resident| resident.abort(&mut self.host).err());
+        if let Some(local) = &mut cohort.local {
+            if let Err(error) = local.release_prepared(&mut self.host) {
+                first_error.get_or_insert(error);
+            }
+        }
         cohort.prepared.retain_mut(
             |member| match member.carrier.abort_fragments(&cohort.play) {
                 Ok(()) => false,
@@ -483,6 +413,7 @@ impl Owner {
         &mut self,
         root: &Path,
         members: &mut [PreparedFragmentMember],
+        local: &mut Option<LocalParticipant>,
         resident: &mut Option<ResidentParticipant>,
     ) -> Result<(), String> {
         if self.host.is_playing() {
@@ -501,6 +432,11 @@ impl Owner {
         let preparations: Vec<_> = members
             .iter()
             .map(|member| (&member.selection.member.host_advertisement, &member.receipt))
+            .chain(
+                local
+                    .iter()
+                    .map(|local| (self.host.advertisement(), local.receipt())),
+            )
             .collect();
         let (play, wake) = self.host.acknowledge_fragment_and_resident_preparations(
             &proposal.wake,
@@ -521,22 +457,30 @@ impl Owner {
             .map_err(super::debug)?;
         // Refuse an oversized Commit while all members still hold preparations.
         encode_all(members, projected.evidence())?;
+        if let Some(local) = local.as_ref() {
+            local.confirm_cords()?;
+        }
         for member in members.iter_mut() {
             member.carrier.confirm_fragment_cords(&member.receipt)?;
         }
         super::super::continuing::startup::retain_acknowledgment(self, root, play.clone(), wake)?;
-        if let Some(resident) = resident {
+        if local.is_some() || resident.is_some() {
             let scope = self
                 .session
                 .realization()
-                .ok_or("resident Started scope is absent")?;
+                .ok_or("owner Started scope is absent")?;
             let startup = conduit_std_host::body_execution::CommittedBodyStartup::from_retained(
                 self.session.evidence(),
                 &scope.plan,
                 &play,
             )?;
-            resident.commit(&startup)?;
-            resident.publish_patchbay(self);
+            if let Some(local) = local {
+                local.commit(&self.host, &scope.plan, &startup)?;
+            }
+            if let Some(resident) = resident {
+                resident.commit(&startup)?;
+                resident.publish_patchbay(self);
+            }
         }
 
         let lengths = encode_all(members, self.session.evidence())?;
