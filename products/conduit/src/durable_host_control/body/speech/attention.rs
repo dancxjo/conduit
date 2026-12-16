@@ -81,13 +81,7 @@ mod tests {
 
     #[test]
     fn spoken_attention_requires_an_address_and_keeps_followups_in_the_same_play() {
-        let play = BodyPlayIdentity {
-            active_play_id: "body-play/current".into(),
-            body_id: "body/pete".into(),
-            wake_id: "wake/1".into(),
-            plan_id: "body-plan/1".into(),
-            play_sequence: 2,
-        };
+        let play = super::super::tests::fixture_play("source/pete", 2);
         let window = Duration::from_secs(10);
         let mut attention = SpokenAttention::new(
             play.clone(),

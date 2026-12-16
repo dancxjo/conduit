@@ -325,15 +325,29 @@ fn play_reading_inner(
 mod tests {
     use super::*;
 
-    #[test]
-    fn committed_delivery_matches_live_custody_and_the_aggregate_body_face() {
-        let current = BodyPlayIdentity {
+    pub(super) fn fixture_play(source: &str, wake_sequence: u64) -> BodyPlayIdentity {
+        let body = conduit_body::Body::born(
+            conduit_core::SourceDocumentId::from(source),
+            conduit_core::CheckedPlotId::from("checked/conversation"),
+            1,
+            conduit_core::SignId::from("sign/born"),
+        )
+        .unwrap();
+        let (_, wake) = body
+            .wake(wake_sequence, conduit_core::SignId::from("sign/woke"))
+            .unwrap();
+        BodyPlayIdentity {
             active_play_id: "body-play/current".into(),
-            body_id: "body/pete".into(),
-            wake_id: "wake/1".into(),
+            body_id: body.body_id,
+            wake_id: wake.wake_id,
             plan_id: "body-plan/1".into(),
             play_sequence: 2,
-        };
+        }
+    }
+
+    #[test]
+    fn committed_delivery_matches_live_custody_and_the_aggregate_body_face() {
+        let current = fixture_play("source/pete", 2);
         let mut basis = conduit_face::FaceBasis {
             body_id: Some(current.body_id.clone()),
             wake_id: Some(current.wake_id.clone()),
@@ -349,10 +363,10 @@ mod tests {
         old.active_play_id = "body-play/old".into();
         old.play_sequence = 1;
         assert!(!same_body_encounter(&current, &old, &basis));
-        basis.wake_id = Some("wake/old".into());
+        basis.wake_id = Some(fixture_play("source/pete", 1).wake_id);
         assert!(!same_body_encounter(&current, &current, &basis));
         basis.wake_id = Some(current.wake_id.clone());
-        basis.body_id = Some("body/other".into());
+        basis.body_id = Some(fixture_play("source/other", 2).body_id);
         assert!(!same_body_encounter(&current, &current, &basis));
     }
 
