@@ -134,28 +134,18 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         let maximum_output_bytes = budget.output_bytes();
         // The portable result slot carries payload plus exact provenance/accounting.
         // Reserve bounded envelope headroom instead of asking the provider to fill it.
-        let maximum_tokens = if placement.kind_id.as_str() == conduit_ai::LLM_PRESENT_KIND {
-            // A single exact Face clause can carry two long opaque identities.
-            // The previous 256-token limit cut valid structured responses in
-            // half. The retained raw output and encoded candidate retain their
-            // independent finite byte checks below and in `finish_wording`.
-            maximum_output_bytes
-                .saturating_sub(2_048)
-                .checked_div(4)
-                .unwrap_or(1)
-                .clamp(1, 512)
-        } else {
-            let token_ceiling = if placement.kind_id.as_str() == conduit_ai::LLM_INTERPRET_KIND {
-                256
-            } else {
-                64
-            };
-            maximum_output_bytes
-                .saturating_sub(2_048)
-                .checked_div(8)
-                .unwrap_or(1)
-                .clamp(1, token_ceiling)
+        let (token_ceiling, bytes_per_token) = match placement.kind_id.as_str() {
+            // Exact Face clauses may carry long opaque identities. Both
+            // the raw and encoded outputs still have finite byte checks.
+            conduit_ai::LLM_PRESENT_KIND => (512, 4),
+            conduit_ai::LLM_INTERPRET_KIND => (256, 8),
+            // This bounded adapter returns one complete Generation Flow
+            // value, including conflicting evidence when present.
+            conduit_ai::LLM_GENERATE_FLOW_KIND => (96, 4),
+            _ => (64, 8),
         };
+        let maximum_tokens =
+            (maximum_output_bytes.saturating_sub(2_048) / bytes_per_token).clamp(1, token_ceiling);
         let maximum_tokens = budget.decoder_tokens(maximum_tokens);
         let (payload, truncated, work_units) = match placement.kind_id.as_str() {
             conduit_ai::LLM_GENERATE_KIND | conduit_ai::LLM_GENERATE_FLOW_KIND => {
