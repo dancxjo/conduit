@@ -158,7 +158,11 @@ pub(super) fn failure_outcome(
             FailureCode::WorkBudgetExhausted,
             5,
         ),
-        _ => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 6),
+        Whisper::ProviderLost => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 6),
+        Whisper::SpawnFailed => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 9),
+        Whisper::ReadFailed => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 10),
+        Whisper::InvalidProvider => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 11),
+        Whisper::InvalidLimits => (HostCallDisposition::Failed, FailureCode::HostCallFailed, 12),
     };
     HostCallOutcome {
         disposition,
