@@ -167,6 +167,8 @@ pub(crate) struct DurableHostTruth {
 #[path = "durable_host_control/presentation_host.rs"]
 mod presentation_host;
 
+mod pool_stream_poll;
+pub(crate) use pool_stream_poll::poll_pool_stream;
 mod pool_member_frames;
 use pool_member_frames::{encode_pool_member_hello_frames, exchange_admitted_pool_member_frame};
 mod remote_fragment_driver;
@@ -2130,6 +2132,11 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 hello_frames: preparation.hello_frames,
             })
             .unwrap_or_else(|code| refused(&code)),
+        Request::PollPoolStream {
+            protocol,
+            active_play_id,
+            ..
+        } if protocol == PROTOCOL => pool_stream_poll::handle_poll(runtime, &active_play_id),
         Request::ExchangeRemote {
             protocol,
             mut frame,
