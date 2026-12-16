@@ -1,6 +1,6 @@
 //! Poll one selected pool member while its joined Line remains interruptible.
 
-use super::{JoinedIngress, RendezvousLine, decode_joined, receive_joined};
+use super::{decode_joined, receive_joined, JoinedIngress, RendezvousLine};
 use conduit_core::{ActivePlayIdentity, Plan, PoolSelectionEvidence};
 use std::{path::Path, time::Duration};
 
