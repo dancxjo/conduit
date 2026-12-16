@@ -159,6 +159,7 @@ impl InstalledRemoteFragment {
         play_sequence: u64,
         retention: RemoteSignRetention,
     ) -> Result<Self, String> {
+        super::microphone_pcm_back::validate_fragment(fragment)?;
         super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
         let whisper_languages =

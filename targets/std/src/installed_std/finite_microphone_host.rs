@@ -267,6 +267,76 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn standing_pcm_keeps_one_clock_and_finishes_on_the_exact_next_pull() {
+        use super::super::microphone_pcm_back::{FINISH, RESUME};
+        use crate::hosted_microphone::AlsaMicrophoneFormat;
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("standing-pcm-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let executable = root.join("arecord");
+        std::fs::write(
+            &executable,
+            r#"#!/bin/sh
+if [ "$2" = '-l' ]; then
+    printf 'card 1: DSP [SOF DSP], device 7: DMIC [DMIC]\n'
+    exit 0
+fi
+dd if=/dev/zero bs=1280 count=2 status=none
+exec sleep 10
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let discovery = AlsaMicrophoneDiscovery::inspect(&executable).unwrap();
+        let selected = discovery.observations[0].clone();
+        let mut adapter = discovery
+            .initialize_with_format(
+                &selected,
+                MicrophoneLimits {
+                    capture_milliseconds: 1,
+                    timeout: Duration::from_secs(2),
+                },
+                AlsaMicrophoneFormat::AlsaPlug,
+            )
+            .unwrap();
+        let mut host = FiniteMicrophoneHost::prepare_standing(&adapter, 31).unwrap();
+
+        let first = block(&mut host, &mut adapter, RequestId(0), &[]);
+        assert_eq!(
+            host.poll(&mut adapter, RequestId(0), &[], || false),
+            Ok(Pull::Block(&first))
+        );
+        assert!(host.acknowledge(RequestId(0)));
+        let second = block(&mut host, &mut adapter, RequestId(1), &[RESUME]);
+        for (encoded, start) in [(first, 0), (second, 640)] {
+            let (header, _) = PcmFrameHeader::decode_frame(&encoded).unwrap();
+            assert_eq!(header.clock_id(), 31);
+            assert_eq!(header.start_frame(), start);
+            assert_eq!(header.frame_count(), 640);
+        }
+        assert!(host.acknowledge(RequestId(1)));
+        assert_eq!(
+            host.poll(&mut adapter, RequestId(1), &[FINISH], || false),
+            Err(PullError::Identity)
+        );
+        assert_eq!(
+            host.poll(&mut adapter, RequestId(2), &[FINISH], || false),
+            Ok(Pull::Complete)
+        );
+        assert!(host.acknowledge(RequestId(2)));
+        assert_eq!(
+            host.poll(&mut adapter, RequestId(3), &[RESUME], || false),
+            Err(PullError::Identity)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn block(
         host: &mut FiniteMicrophoneHost,
         adapter: &mut AlsaMicrophoneAdapter,

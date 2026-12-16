@@ -18,9 +18,20 @@ pub(super) static STOPPABLE_FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) fn validate_fragment(fragment: &PlanFragment) -> Result<(), String> {
+    for placement in &fragment.placements {
+        if placement.implementation_id.as_str()
+            == conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
+        {
+            validate_output_capacity(fragment, placement)?;
+        }
+    }
+    Ok(())
+}
+
 /// Successful capture emits one full PCM block. A smaller admitted payload
 /// would keep the Back waiting on capacity that can never become available.
-pub(super) fn validate_output_capacity(
+fn validate_output_capacity(
     fragment: &PlanFragment,
     placement: &PlannedGear,
 ) -> Result<(), String> {

@@ -229,13 +229,7 @@ pub(crate) fn lower_fragment_with_continuity(
     fragment: &PlanFragment,
     continuity: bool,
 ) -> Result<LoweredPlanFragment, String> {
-    for placement in &fragment.placements {
-        if placement.implementation_id.as_str()
-            == conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
-        {
-            super::microphone_pcm_back::validate_output_capacity(fragment, placement)?;
-        }
-    }
+    super::microphone_pcm_back::validate_fragment(fragment)?;
     super::finite_microphone_back::validate_fragment(fragment)?;
     let mut profile = state_storage_profile();
     if continuity {
