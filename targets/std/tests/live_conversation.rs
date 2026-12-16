@@ -91,6 +91,40 @@ fn canonical_live_conversation_is_one_reviewed_temporal_plot() {
     }
 }
 
+#[test]
+fn committed_speech_input_exposes_the_turn_before_text_projection() {
+    let source = include_str!("../../../plots/live-transcript/main.conduit");
+    let (mut startup, mut profile) = catalogs();
+    conduit_semantic_catalog::install_text_pipeline_catalogs(&mut startup, &mut profile).unwrap();
+
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "committed-speech-input", &profile).unwrap();
+    let [turn] = authored.front.outputs() else {
+        panic!("expected one committed turn output");
+    };
+    assert_eq!(turn.port_id.as_str(), "turn");
+    assert_eq!(
+        turn.value_kind.as_str(),
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND
+    );
+    assert_eq!(turn.temporal, PortTemporal::Flow { closes: true });
+    let mut kinds = authored
+        .expanded
+        .gears
+        .iter()
+        .map(|gear| gear.kind_id.as_str())
+        .collect::<Vec<_>>();
+    kinds.sort_unstable();
+    assert_eq!(
+        kinds,
+        [
+            conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
+            conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND
+        ]
+    );
+}
+
 fn synthetic_offer(definition: &Kind, host: &str) -> CapabilityOffer {
     let slug = definition.kind_id.as_str().replace('/', "-");
     let mut offered = conduit_core::capability_offer_from_parts! {
