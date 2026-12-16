@@ -7,7 +7,7 @@ pub(crate) struct InitialWhisper {
     pub(super) adapter: WhisperSpeechAdapter,
 }
 impl InitialWhisper {
-    #[cfg(any(test, all(target_os = "linux", feature = "linux-display")))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,

@@ -136,6 +136,7 @@ impl Selection {
                 && !matches!(
                     base.kind.as_str(),
                     "audio/speaker"
+                        | "speech/recognizer"
                         | "display/scanout"
                         | "viewer/visual-preferences"
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
@@ -154,6 +155,39 @@ impl Selection {
                         .into(),
                 );
             }
+        }
+        if has_base("speech/recognizer") {
+            #[cfg(target_os = "linux")]
+            {
+                if checked
+                    .configuration()
+                    .bases
+                    .iter()
+                    .any(|base| base.kind != "speech/recognizer" && base.initialization.is_some())
+                {
+                    return Err(
+                        "selected recognition IMAGE requires its independent equipment scope"
+                            .into(),
+                    );
+                }
+                let initialization = checked
+                    .configuration()
+                    .bases
+                    .iter()
+                    .find(|base| base.kind == "speech/recognizer")
+                    .and_then(|base| base.initialization.as_ref())
+                    .ok_or("selected recognition IMAGE lacks its initialization")?;
+                let adapter = super::recognition::initialize(initialization)?;
+                return StdHost::from_selected_timer_and_recognizer_image(
+                    config,
+                    image,
+                    &conduit_workspace_make::catalog(),
+                    &checked,
+                    adapter,
+                );
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("selected recognition IMAGE requires Linux".into());
         }
         let selected = self.prepare_playback(&config.boot_id, config.offer_generation)?;
         let quantity_selected = checked.configuration().bases.iter().any(|base| {

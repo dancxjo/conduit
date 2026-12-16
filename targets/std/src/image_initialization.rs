@@ -43,6 +43,31 @@ impl StdHost {
     ) -> Result<Self, String> {
         Self::from_selected_initial_bases(config, image, catalog, InitialBases::default())
     }
+    #[cfg(target_os = "linux")]
+    pub fn from_selected_timer_and_recognizer_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        recognizer: crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    ) -> Result<Self, String> {
+        bounded_image_preflight(&config, image)?;
+        let memory = crate::kernel_preparation::StagedImageMemory::verified(
+            &config, image, checked, catalog,
+        )?;
+        let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
+        Self::from_selected_initial_bases(
+            config,
+            image,
+            catalog,
+            InitialBases {
+                recognition: Some(recognition),
+                memory: Some(memory),
+                ..InitialBases::default()
+            },
+        )
+    }
+
     pub fn from_selected_timer_and_playback_image(
         config: StdHostConfig,
         image: &HostImage,
