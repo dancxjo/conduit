@@ -224,7 +224,10 @@ impl StdHost {
                         owners: [
                             self.native_source.as_mut(),
                             self.native_source_compiler.as_mut(),
-                        ],
+                        ]
+                        .map(|source| {
+                            source.map(crate::installed_std::body_kernel::native_source::NativeBodyOwner::Borrowed)
+                        }),
                         registry: &self.base_registry,
                         host: &self.advertisement,
                         wake: request.wake,
