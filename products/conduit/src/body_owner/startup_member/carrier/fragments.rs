@@ -90,6 +90,9 @@ impl Carrier {
             {
                 Ok(*receipt)
             }
+            Reply::Refused { code } if !code.is_empty() && code.len() <= 256 => Err(format!(
+                "startup member refused fragment preparation: {code}"
+            )),
             _ => Err("startup fragment preparation differs from the current member or Play".into()),
         }
     }
