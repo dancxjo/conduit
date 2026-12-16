@@ -32,7 +32,34 @@ impl FragmentMemberCohort {
 }
 
 impl Owner {
-    /// Resume cleanup only when the original synchronous Drive returned a refusal.
+    pub(super) fn settle_cohort_before_cancel(
+        &mut self,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<bool, String> {
+        let mut settled = true;
+        for member in &mut cohort.prepared {
+            if let super::cohort_drive::DriveRound::Waiting(sent_at) = member.drive {
+                settled &= member.drive.settle_for_stop(|| {
+                    member.carrier.poll_fragment_drive(
+                        &member.receipt,
+                        sent_at,
+                        &mut member.playback,
+                    )
+                })?;
+            }
+        }
+        if !settled {
+            return Ok(false);
+        }
+        if let Some(resident) = &mut cohort.resident {
+            if !resident.stop_after_interruption(&mut self.host)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Resume cleanup only when the original Drive returned a refusal.
     pub(in crate::durable_host::owner::controller::startup_member) fn cancel_after_drive_refusal(
         &mut self,
         root: &Path,
@@ -49,6 +76,9 @@ impl Owner {
             return Ok(false);
         };
 
+        if !self.settle_cohort_before_cancel(cohort)? {
+            return Ok(false);
+        }
         self.cancel_committed_fragment_cohort(root, cohort, receipt, "operator")
     }
 
@@ -106,6 +136,15 @@ impl Owner {
                 serde_json::json!({"preparation": member.receipt, "release": member.release})
             })
             .collect::<Vec<_>>());
+        if let Some(local) = &mut cohort.local {
+            if let Err(error) = local.stop(&mut self.host) {
+                failure.get_or_insert(error);
+            }
+            receipt["owner_fragment_release"] = serde_json::json!(local.release);
+        }
+        if let Some(resident) = &cohort.resident {
+            receipt["resident"] = resident.receipt();
+        }
         if let Some(error) = failure {
             receipt["member_stop_failure"] = serde_json::json!(error);
             self.retain_execution(root, self.session.clone(), receipt)?;

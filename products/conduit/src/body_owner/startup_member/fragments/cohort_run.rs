@@ -91,6 +91,13 @@ impl Owner {
                     return Err("member cohort reached the stop window before Commit; original preparation custody retained".into());
                 }
                 Phase::CordStartup | Phase::Execution => {
+                    if now >= cohort.run.deadline() {
+                        cohort.run.phase = Phase::Uncertain;
+                        return Err("member cohort deadline expired before confirmed release".into());
+                    }
+                    if !self.settle_cohort_before_cancel(cohort)? {
+                        return Ok(Turn::Waiting { until: now });
+                    }
                     cohort.run.phase = Phase::Uncertain;
                     if self.cancel_at_fragment_deadline(root, cohort)? {
                         cohort.run.phase = Phase::Released;
