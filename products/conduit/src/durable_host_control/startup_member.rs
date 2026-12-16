@@ -19,7 +19,7 @@ enum Authentication {
 mod authentication;
 mod fragment_run;
 #[cfg(unix)]
-pub(crate) use fragment_run::drive_member_turn;
+pub(crate) use fragment_run::drive_owner_fragment_turn;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;

@@ -97,8 +97,12 @@ impl CommittedTurn {
         observed
     }
 
+    pub(super) fn is_pending(&self) -> bool {
+        self.sequence.is_some()
+    }
+
     pub(super) fn needs_route(&self) -> bool {
-        self.sequence.is_some() && self.routed.is_none()
+        self.is_pending() && self.routed.is_none()
     }
 
     pub(super) fn route(

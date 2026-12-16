@@ -2,7 +2,7 @@
 use super::{cohort_completion::ReleaseOutcome, committed_turn::CommittedTurn};
 #[cfg(unix)]
 use crate::durable_host_control::startup_member::{
-    drive_member_turn, SelectedTcpCords, TcpPreparation,
+    drive_owner_fragment_turn, SelectedTcpCords, TcpPreparation,
 };
 use crate::durable_host_control::startup_member::{FragmentCordRequest, FragmentRunProgress};
 use conduit_body::{BodyPlan, PreparedBodyFragment, Wake};
@@ -167,7 +167,7 @@ impl LocalParticipant {
                 .active
                 .as_mut()
                 .ok_or("owner fragments are not committed")?;
-            let mut progress = drive_member_turn(
+            let mut progress = drive_owner_fragment_turn(
                 active,
                 host,
                 self.prepared.receipt(),
@@ -176,6 +176,7 @@ impl LocalParticipant {
             )?;
             if let Some(turn) = &mut self.turn {
                 progress.progressed |= turn.poll(active)?;
+                progress.pressured |= turn.is_pending();
             }
             Ok(progress)
         }

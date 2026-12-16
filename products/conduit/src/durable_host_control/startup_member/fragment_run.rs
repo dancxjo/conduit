@@ -69,27 +69,14 @@ impl MemberRun {
 }
 
 #[cfg(unix)]
-pub(crate) fn drive_member_turn(
+fn drive_member_turn(
     active: &mut conduit_std_host::CommittedMemberFragments,
     host: &mut StdHost,
     receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
     control: &conduit_std_host::RunControl,
     expiry: u64,
 ) -> Result<FragmentRunProgress, String> {
-    if active.len() != receipt.fragments.len()
-        || active
-            .iter()
-            .zip(&receipt.fragments)
-            .any(|(part, retained)| {
-                part.identity() != &retained.play
-                    || part
-                        .sessions()
-                        .iter()
-                        .any(|session| !session.machine().startup_completed())
-            })
-    {
-        return Err("member execution requires the original started Cords and fragments".into());
-    }
+    require_started_fragments(active, receipt)?;
     use std::time::{Duration, Instant};
     const MAXIMUM_WINDOW: Duration = Duration::from_millis(96);
     const IDLE_INTERVAL: Duration = Duration::from_millis(2);
@@ -104,6 +91,40 @@ pub(crate) fn drive_member_turn(
             )
         },
     )
+}
+
+#[cfg(unix)]
+pub(crate) fn drive_owner_fragment_turn(
+    active: &mut conduit_std_host::CommittedMemberFragments,
+    host: &mut StdHost,
+    receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    control: &conduit_std_host::RunControl,
+    expiry: u64,
+) -> Result<FragmentRunProgress, String> {
+    require_started_fragments(active, receipt)?;
+    drive_member_sweep(active, host, receipt, control, expiry)
+}
+
+#[cfg(unix)]
+fn require_started_fragments(
+    active: &conduit_std_host::CommittedMemberFragments,
+    receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+) -> Result<(), String> {
+    if active.len() != receipt.fragments.len()
+        || active
+            .iter()
+            .zip(&receipt.fragments)
+            .any(|(part, retained)| {
+                part.identity() != &retained.play
+                    || part
+                        .sessions()
+                        .iter()
+                        .any(|session| !session.machine().startup_completed())
+            })
+    {
+        return Err("member execution requires the original started Cords and fragments".into());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
