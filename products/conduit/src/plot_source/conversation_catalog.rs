@@ -53,8 +53,10 @@ mod tests {
 
     #[test]
     fn public_catalog_admits_the_deterministic_speaker_mask() {
-        let source = conduit_std_host::direct_spoken_mask::speaker_source("spoken-direct-speaker");
-        let checked = super::super::parse(&source).unwrap();
+        let checked = super::super::parse(include_str!(
+            "../../../../plots/spoken-direct-speaker/main.conduit"
+        ))
+        .unwrap();
         checked.check().unwrap();
         let mask = checked.expand_entry_for_authoring().unwrap();
         conduit_face::MaskPlot::admit(&mask).unwrap();

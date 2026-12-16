@@ -219,24 +219,6 @@ pub(crate) fn checked_source(
 /// A finite direct route. The wording Back streams one exact Face-derived
 /// opening; the Show Back accepts the artifact receipt after synthesis ends.
 pub fn source(plot_name: &str) -> String {
-    source_with_output(plot_name, false)
-}
-
-/// The same Face-to-Show Mask can explicitly select speaker playback in its
-/// authored Plot. Both effects receive the original converted PCM Cord values.
-pub fn speaker_source(plot_name: &str) -> String {
-    source_with_output(plot_name, true)
-}
-
-fn source_with_output(plot_name: &str, speaker: bool) -> String {
-    let (speaker_gear, speaker_cord) = if speaker {
-        (
-            " speaker: audio/play(maximum-blocks = 32768, maximum-audio-millis = 30000)",
-            " convert.converted >> speaker.audio",
-        )
-    } else {
-        ("", "")
-    };
     let language = conduit_language::LanguageRequest::new(
         conduit_language::LanguageId::new("language/english".into())
             .expect("direct spoken Mask Language"),
@@ -257,7 +239,6 @@ fn source_with_output(plot_name: &str, speaker: bool) -> String {
  voice: speech/synthesize-stream(language-request = {language_request}, maximum-output-bytes = 1323000, maximum-audio-millis = 30000, maximum-segments = 32)
  convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right", maximum-blocks = 32768, maximum-audio-millis = 30000)
  artifact: face/spoken-artifact(label = "Spoken output", maximum-blocks = 32768, maximum-audio-millis = 30000)
-{speaker_gear}
  shown: face/direct-artifact-show("Direct artifact show")
  no-input: face/no-interaction("Interaction completion")
  face >> spread.source
@@ -267,7 +248,6 @@ fn source_with_output(plot_name: &str, speaker: bool) -> String {
  commit.segments >> voice.text
  voice.audio >> convert.audio
  convert.converted >> artifact.audio
-{speaker_cord}
  artifact.receipt >> shown.artifact
  shown.show >> show
  no-input.interaction >> interaction
