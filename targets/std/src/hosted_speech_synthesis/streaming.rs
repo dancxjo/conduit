@@ -64,6 +64,37 @@ pub(crate) struct StreamingSpeech {
     pcm_hash: Sha256,
 }
 impl StreamingSpeech {
+    pub(crate) fn admitted_backing_bytes(adapter: &EspeakSpeechAdapter) -> Result<usize, String> {
+        let command = crate::hosted_process::layout::process_layout(
+            adapter.discovery.executable.as_os_str().len(),
+            adapter.arguments.iter().map(|argument| argument.len()),
+            0,
+            4096,
+        )?;
+        let environment_bytes = adapter
+            .environment
+            .iter()
+            .try_fold(0_usize, |total, (name, value)| {
+                total.checked_add(
+                    3 * (name.len() + value.len() + 2) + 2 * core::mem::size_of::<usize>(),
+                )
+            })
+            .ok_or("speech environment backing overflow")?;
+        adapter
+            .discovery
+            .verification_backing_bytes()
+            .and_then(|bytes| bytes.checked_add(command.preparation_bytes))
+            .and_then(|bytes| bytes.checked_add(command.spawn_bytes))
+            .and_then(|bytes| bytes.checked_add(environment_bytes))
+            .and_then(|bytes| {
+                bytes.checked_add(2 * conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES)
+            })
+            .and_then(|bytes| {
+                bytes.checked_add(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize)
+            })
+            .ok_or_else(|| "speech stream preparation backing overflow".into())
+    }
+
     pub fn prepare(
         adapter: &EspeakSpeechAdapter,
         placement: &PlannedGear,

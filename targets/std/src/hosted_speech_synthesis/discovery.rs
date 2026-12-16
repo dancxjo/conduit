@@ -11,6 +11,18 @@ use std::{
 };
 const MAXIMUM_FILES: usize = 4096;
 const MAXIMUM_BYTES: u64 = 128 * 1024 * 1024;
+const MAXIMUM_RELATIVE_PATH_BYTES: usize = 512;
+const MAXIMUM_RYAN_CONFIG_BYTES: usize = 65_536;
+
+#[derive(serde::Deserialize)]
+struct RyanConfiguration {
+    audio: RyanAudioConfiguration,
+}
+
+#[derive(serde::Deserialize)]
+struct RyanAudioConfiguration {
+    sample_rate: u32,
+}
 
 /// Trusted installed-engine selection, not hostile-code confinement. The engine
 /// library and whole voice data tree are content-bound; system loader/OS remain
@@ -203,9 +215,10 @@ impl EspeakDiscovery {
         let model = regular(&data_root.join("en_US-ryan-medium.onnx"))?;
         let config = regular(&data_root.join("en_US-ryan-medium.onnx.json"))?;
         let config_file = fs::File::open(config).map_err(|_| EspeakFailure::InvalidProvider)?;
-        let config: serde_json::Value = serde_json::from_reader(config_file.take(65_536))
-            .map_err(|_| EspeakFailure::InvalidProvider)?;
-        if config["audio"]["sample_rate"].as_u64() != Some(22_050) {
+        let config: RyanConfiguration =
+            serde_json::from_reader(config_file.take(MAXIMUM_RYAN_CONFIG_BYTES as u64))
+                .map_err(|_| EspeakFailure::InvalidProvider)?;
+        if config.audio.sample_rate != 22_050 {
             return Err(EspeakFailure::InvalidProvider);
         }
         let mut files = vec![("executable".to_owned(), executable.clone())];
@@ -306,6 +319,45 @@ impl EspeakDiscovery {
             self.provider_sha256
         )
     }
+    /// Preflight the metadata scan retained during provider content verification.
+    /// Asset bytes are hashed incrementally. Directory entries and the Ryan
+    /// configuration reader have independent finite input limits.
+    pub(super) fn verification_backing_bytes(&self) -> Option<usize> {
+        let path_bytes = self
+            .data_root
+            .as_os_str()
+            .len()
+            .checked_add(MAXIMUM_RELATIVE_PATH_BYTES + 1)?;
+        let entries = MAXIMUM_FILES.checked_add(self.dependencies.len() + 1)?;
+        let copied_entries = entries
+            .checked_mul(path_bytes.checked_add(MAXIMUM_RELATIVE_PATH_BYTES + "data/".len())?)?;
+        let table_bytes = entries
+            .checked_next_power_of_two()?
+            .checked_mul(2 * core::mem::size_of::<(String, PathBuf)>())?;
+        let mut fixed_paths = self
+            .executable
+            .as_os_str()
+            .len()
+            .checked_add(self.engine.as_os_str().len())?
+            .checked_add(self.data_root.as_os_str().len())?;
+        for dependency in &self.dependencies {
+            fixed_paths = fixed_paths.checked_add(dependency.as_os_str().len())?;
+        }
+        // At most 17 directory levels are active, each with one entry and
+        // its copied path. Linux readdir buffers are included in this scratch.
+        let directory_scratch = path_bytes.checked_add(32 * 1024)?.checked_mul(17)?;
+        let config_scratch = if self.ryan {
+            2 * MAXIMUM_RYAN_CONFIG_BYTES
+        } else {
+            0
+        };
+        copied_entries
+            .checked_add(table_bytes)?
+            .checked_add(fixed_paths.checked_mul(4)?)?
+            .checked_add(directory_scratch)?
+            .checked_add(config_scratch)
+    }
+
     pub(super) fn verify(&self) -> Result<(), EspeakFailure> {
         let mut current = if self.ryan {
             Self::inspect_ryan(&self.executable, &self.data_root)
@@ -381,7 +433,7 @@ fn collect(
                 .ok()
                 .and_then(|p| p.to_str())
                 .ok_or(EspeakFailure::InvalidProvider)?;
-            if name.len() > 512 {
+            if name.len() > MAXIMUM_RELATIVE_PATH_BYTES {
                 return Err(EspeakFailure::InvalidProvider);
             }
             files.push((format!("data/{name}"), path));
