@@ -80,6 +80,13 @@ impl ReaderCommand {
             }
             _ => request,
         };
+        let request = match request
+            .rsplit_once(|character: char| character.is_whitespace() || character == ',')
+        {
+            Some((head, suffix)) if suffix.eq_ignore_ascii_case("please") => head
+                .trim_end_matches(|character: char| character.is_whitespace() || character == ','),
+            _ => request,
+        };
         if request.eq_ignore_ascii_case("read the clock") {
             return Some(Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
                 "time/civil-observation",
@@ -101,6 +108,7 @@ impl ReaderCommand {
         [
             "what time is it",
             "what time is it now",
+            "what time is it right now",
             "what is the current time",
             "what is the time",
             "what's the time",
@@ -199,6 +207,8 @@ mod request_tests {
             "Please tell me the time.",
             "PLEASE, what time is it here?",
             "What time is it !",
+            "What time is it right now, please?",
+            "Tell me the time please.",
         ] {
             assert_eq!(
                 ReaderCommand::requested_reading(request),
@@ -208,6 +218,7 @@ mod request_tests {
         for request in [
             "Please don't tell me the time.",
             "Please tell me the time in Tokyo.",
+            "What time is it in Tokyo, please?",
             "pleasetell me the time",
         ] {
             assert_eq!(ReaderCommand::requested_reading(request), None);
