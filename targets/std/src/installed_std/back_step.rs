@@ -264,6 +264,7 @@ installed_step_dispatch!(
     AddressDetect,
     RecognitionText,
     RecognizedTurnCommit,
+    SpeechEndpoint,
     SpeechWindowToClip,
     SpeechResultToEventStream,
     KeyboardInput,

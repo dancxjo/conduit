@@ -114,6 +114,7 @@ pub(super) enum InstalledBack {
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),
     RecognizedTurnCommit(RecognizedTurnCommitBack),
+    SpeechEndpoint(super::speech_endpoint_back::SpeechEndpointBack),
     SpeechWindowToClip(SpeechWindowToClipBack),
     SpeechResultToEventStream(SpeechResultToEventStreamBack),
     TypedState(Box<crate::state_value::TypedStateBack>),

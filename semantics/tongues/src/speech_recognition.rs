@@ -263,6 +263,7 @@ pub fn install_speech_recognition_catalog(
         speech_recognition_contract(),
         speech_clip_recognition_contract(),
         speech_recognition_to_text_contract(),
+        crate::speech_endpoint_contract(),
         streaming_speech_recognition_contract(),
         committed_recognition_turn_contract(),
         committed_turn_to_text_contract(),

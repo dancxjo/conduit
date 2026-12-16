@@ -20,6 +20,9 @@ pub use generated::{
 mod analysis;
 mod analysis_math;
 mod contract;
+mod endpoint_contract;
+mod endpoint_pcm;
+mod energy_endpoint;
 #[cfg(feature = "speech")]
 mod execution;
 mod house_conversation;
@@ -47,6 +50,9 @@ mod streaming_recognition;
 
 pub use analysis::*;
 pub use contract::*;
+pub use endpoint_contract::*;
+pub use endpoint_pcm::*;
+pub use energy_endpoint::*;
 #[cfg(feature = "speech")]
 pub use execution::*;
 pub use house_conversation::*;
