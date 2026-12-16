@@ -2,32 +2,8 @@
 use super::*;
 use std::process::ExitStatus;
 
-pub(super) fn collect(
-    child: &mut Child,
-    output_limit: usize,
-    diagnostic_limit: usize,
-    started: Instant,
-    timeout: Duration,
-    mut cancelled: impl FnMut() -> bool,
-) -> Result<(ExitStatus, BoundedRead, BoundedRead), MicrophoneFailure> {
-    let result = (|| {
-        let mut pipes =
-            CapturePipes::attach(child, output_limit, diagnostic_limit, started, timeout)?;
-        loop {
-            if let Some(status) = pipes.poll(&mut cancelled)? {
-                return Ok((status, pipes.audio.value, pipes.diagnostic.value));
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    })();
-    if result.is_err() {
-        stop(child);
-    }
-    result
-}
-
-struct CapturePipes<'a> {
-    child: &'a mut Child,
+pub(super) struct CapturePipes {
+    child: Child,
     output: std::process::ChildStdout,
     diagnostics: std::process::ChildStderr,
     audio: Pipe,
@@ -37,18 +13,28 @@ struct CapturePipes<'a> {
     timeout: Duration,
 }
 
-impl<'a> CapturePipes<'a> {
-    fn attach(
-        child: &'a mut Child,
+impl CapturePipes {
+    pub(super) fn attach(
+        mut child: Child,
         output_limit: usize,
         diagnostic_limit: usize,
         started: Instant,
         timeout: Duration,
     ) -> Result<Self, MicrophoneFailure> {
-        let output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        let diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        nonblocking(&output)?;
-        nonblocking(&diagnostics)?;
+        let streams = (|| {
+            let output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+            let diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+            nonblocking(&output)?;
+            nonblocking(&diagnostics)?;
+            Ok((output, diagnostics))
+        })();
+        let (output, diagnostics) = match streams {
+            Ok(streams) => streams,
+            Err(error) => {
+                stop(&mut child);
+                return Err(error);
+            }
+        };
         Ok(Self {
             child,
             output,
@@ -61,7 +47,32 @@ impl<'a> CapturePipes<'a> {
         })
     }
 
-    fn poll(
+    pub(super) fn audio(&self) -> &[u8] {
+        &self.audio.value.bytes
+    }
+
+    pub(super) fn diagnostics(&self) -> &[u8] {
+        &self.diagnostic.value.bytes
+    }
+
+    pub(super) fn finish(
+        mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(ExitStatus, BoundedRead, BoundedRead), MicrophoneFailure> {
+        let status = loop {
+            if let Some(status) = self.poll(&mut cancelled)? {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        Ok((
+            status,
+            std::mem::take(&mut self.audio.value),
+            std::mem::take(&mut self.diagnostic.value),
+        ))
+    }
+
+    pub(super) fn poll(
         &mut self,
         cancelled: impl FnOnce() -> bool,
     ) -> Result<Option<ExitStatus>, MicrophoneFailure> {
@@ -85,6 +96,14 @@ impl<'a> CapturePipes<'a> {
             Ok(self.status)
         } else {
             Ok(None)
+        }
+    }
+}
+
+impl Drop for CapturePipes {
+    fn drop(&mut self) {
+        if self.status.is_none() {
+            stop(&mut self.child);
         }
     }
 }

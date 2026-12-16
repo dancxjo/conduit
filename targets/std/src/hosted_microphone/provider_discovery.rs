@@ -12,21 +12,21 @@ pub(super) fn capture_command(executable: &Path) -> Command {
 }
 
 pub(super) fn bounded_discovery(executable: &Path) -> Result<Vec<u8>, MicrophoneFailure> {
-    let mut child = capture_command(executable)
+    let child = capture_command(executable)
         .arg("-l")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
-    let (status, listing, diagnostics) = provider_io::collect(
-        &mut child,
+    let (status, listing, diagnostics) = provider_io::CapturePipes::attach(
+        child,
         MAXIMUM_DISCOVERY_BYTES,
         MAXIMUM_DIAGNOSTIC_BYTES,
         Instant::now(),
         DISCOVERY_TIMEOUT,
-        || false,
     )
+    .and_then(|pipes| pipes.finish(|| false))
     .map_err(|_| MicrophoneFailure::DiscoveryFailed)?;
     if !status.success() || listing.overflowed || diagnostics.overflowed {
         return Err(MicrophoneFailure::DiscoveryFailed);

@@ -478,3 +478,6 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+#[path = "hosted_microphone_tests/pcm_stream.rs"]
+mod pcm_stream;

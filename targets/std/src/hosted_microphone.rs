@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod pcm_stream;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll};
 use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
@@ -159,6 +161,20 @@ impl AlsaMicrophoneAdapter {
         &mut self,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
+        let pipes = self.begin_capture_pipes(&mut cancelled)?;
+        let (status, audio, diagnostics) = pipes.finish(cancelled)?;
+        self.finish_capture(
+            status.success(),
+            audio,
+            diagnostics,
+            raw_bytes_for_duration(self.limits.capture_milliseconds),
+        )
+    }
+
+    fn begin_capture_pipes(
+        &mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<provider_io::CapturePipes, MicrophoneFailure> {
         self.last_receipt = None;
         if cancelled() {
             return Err(MicrophoneFailure::Cancelled);
@@ -176,17 +192,13 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        let mut child = self.spawn()?;
-        let maximum_audio_bytes = raw_bytes_for_duration(self.limits.capture_milliseconds);
-        let (status, audio, diagnostics) = provider_io::collect(
-            &mut child,
-            maximum_audio_bytes,
+        provider_io::CapturePipes::attach(
+            self.spawn()?,
+            raw_bytes_for_duration(self.limits.capture_milliseconds),
             MAXIMUM_DIAGNOSTIC_BYTES,
             started,
             self.limits.timeout,
-            cancelled,
-        )?;
-        self.finish_capture(status.success(), audio, diagnostics, maximum_audio_bytes)
+        )
     }
 
     fn finish_capture(
@@ -308,6 +320,7 @@ impl AlsaMicrophoneAdapter {
     }
 }
 
+#[derive(Default)]
 struct BoundedRead {
     bytes: Vec<u8>,
     overflowed: bool,
