@@ -186,6 +186,12 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                 }
             )
         );
+        let direct = crate::spoken_face_mask::direct_property_wording(
+            face,
+            &crate::spoken_face_mask::ReaderCommand::ReadCurrentTime,
+        )
+        .unwrap();
+        assert_eq!(direct.as_deref(), Some(packet.segment.text.as_str()));
         let terminal = reader
             .acknowledge(crate::spoken_face_mask::SpokenDelivery::Cancelled)
             .unwrap()

@@ -30,7 +30,9 @@ pub fn direct_property_wording(
     if selected.at_boundary {
         return Ok(Some(unavailable.into()));
     }
-    let clause = cursor.focused_clause();
+    let Some(clause) = cursor.next_read_clause(face).map_err(reading_refusal)? else {
+        return Ok(Some(unavailable.into()));
+    };
     Ok(Some(match speech {
         ProjectionSpeech::CivilMinute => civil_minute(face, clause),
         ProjectionSpeech::BodyName => body_name(face, clause),
