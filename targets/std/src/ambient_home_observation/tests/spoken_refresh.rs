@@ -77,13 +77,72 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
     let mut focused_face = initial.clone();
     let mut focused_show = show;
 
+    let ask_clock =
+        |reader: &mut SpokenFaceSession, face: &Face, show: &conduit_face::MaskShow, sequence| {
+            let command = ReaderCommand::requested_reading("read the clock").unwrap();
+            reader.command(face, show, command, sequence).unwrap();
+            let readout = reader.take_text_readout().unwrap().unwrap();
+            let clock = face
+                .subjects
+                .iter()
+                .find(|subject| {
+                    subject.role
+                        == conduit_face::FaceRole::Semantic(conduit_core::kind_id(
+                            "time/civil-observation",
+                        ))
+                })
+                .unwrap();
+            let wording = face
+                .text
+                .iter()
+                .find(|item| item.subject == clock.identity)
+                .unwrap();
+            assert_eq!(readout.face_id, face.identity.as_str());
+            assert_eq!(readout.show_id, show.show_id.as_str());
+            assert_eq!(
+                readout.clauses.as_slice(),
+                std::slice::from_ref(&wording.text)
+            );
+            reader
+                .command(face, show, ReaderCommand::ReadCurrentTime, sequence + 1)
+                .unwrap();
+            let packet = reader.next_segment().unwrap().unwrap();
+            let Some(FaceUtteranceProvenance::Property(source)) = &packet.clause_provenance else {
+                panic!("time must retain its exact property provenance");
+            };
+            let property = &face.properties[*source.index() as usize];
+            assert_eq!(property.subject, clock.identity);
+            assert_eq!(property.name, "local-time");
+            let FacePropertyValue::Text(time) = &property.value else {
+                panic!("civil time must be text")
+            };
+            let time = chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
+            assert_eq!(
+                packet.segment.text,
+                format!(
+                    "It is {}:{:02} {}.",
+                    chrono::Timelike::hour12(&time).1,
+                    chrono::Timelike::minute(&time),
+                    if chrono::Timelike::hour(&time) >= 12 {
+                        "PM"
+                    } else {
+                        "AM"
+                    }
+                )
+            );
+            reader
+                .acknowledge(crate::spoken_face_mask::SpokenDelivery::Cancelled)
+                .unwrap();
+            wording.text.clone()
+        };
+    let mut previous_clock = ask_clock(&mut reader, &focused_face, &focused_show, 2);
     for (revision, time) in [(2, 160_000), (3, 400_000)] {
         reader
             .command(
                 &focused_face,
                 &focused_show,
                 ReaderCommand::FocusSubject(wallpaper_subject.clone()),
-                revision * 2,
+                revision * 3,
             )
             .unwrap();
         assert!(reader.take_text_readout().unwrap().is_some());
@@ -101,7 +160,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             FaceUtteranceProvenance::Subject(subject) if subject.identity() == &wallpaper_subject
         ));
         reader
-            .command(&updated, &show, ReaderCommand::ReadAll, revision * 2 + 1)
+            .command(&updated, &show, ReaderCommand::ReadAll, revision * 3 + 1)
             .unwrap();
         let readout = reader.take_text_readout().unwrap().unwrap().clauses;
         assert_ne!(readout, original);
@@ -116,6 +175,9 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             })
             .expect("Ambient Face must retain its local time");
         assert!(readout.contains(time));
+        let current_clock = ask_clock(&mut reader, &updated, &show, revision * 3 + 2);
+        assert_ne!(current_clock, previous_clock);
+        previous_clock = current_clock;
         focused_face = updated;
         focused_show = show;
     }

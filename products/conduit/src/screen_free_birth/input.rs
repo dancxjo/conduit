@@ -71,6 +71,13 @@ fn discard_command_tail(input: &mut impl BufRead) -> std::io::Result<()> {
     }
 }
 
+/// An explicit request for a current reading can sample a new Face in the
+/// same encounter. Focused operations and navigation belong to the old Show.
+pub(super) fn accepts_refreshed_face(line: &str, same_encounter: bool) -> bool {
+    matches!(line, "read all" | "help")
+        || (same_encounter && ReaderCommand::requested_reading(line).is_some())
+}
+
 pub(super) fn parse_command(
     line: &str,
     reader: &SpokenFaceSession,
@@ -78,6 +85,9 @@ pub(super) fn parse_command(
 ) -> Result<ReaderCommand, &'static str> {
     if let Some(command) = graph_input::parse(line, face) {
         return command;
+    }
+    if let Some(command) = ReaderCommand::requested_reading(line) {
+        return Ok(command);
     }
     match line {
         "help" => Ok(ReaderCommand::Help),

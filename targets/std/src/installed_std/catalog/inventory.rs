@@ -229,6 +229,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &DETERMINISTIC_SPEECH_FACTORY,
     &super::super::speech_synthesis_back::ESPEAK_FACTORY,
     &super::super::speech_synthesis_back::ESPEAK_STREAM_FACTORY,
+    &super::super::speech_synthesis_back::RYAN_STREAM_FACTORY,
     &DETERMINISTIC_STREAMING_FACTORY,
     &AUDIO_RENDER_DEMAND_FACTORY,
     &AUDIO_PLAY_FACTORY,
