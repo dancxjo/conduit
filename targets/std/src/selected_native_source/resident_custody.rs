@@ -18,7 +18,6 @@ pub(crate) fn resident_source_return_bytes() -> usize {
     2 * NativeSourceReturnSlot::BACKING_BYTES + ImageMemoryLease::owned_backing_bytes()
 }
 
-#[allow(dead_code)] // Used by the retained resident preparation lifecycle.
 impl StdHost {
     pub(crate) fn stage_resident_source_custody<R>(
         &mut self,

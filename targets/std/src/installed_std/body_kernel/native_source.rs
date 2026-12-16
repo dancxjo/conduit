@@ -19,7 +19,6 @@ pub(crate) struct NativeBodySource<'owner, 'context> {
 }
 pub(crate) enum NativeBodyOwner<'owner, 'context> {
     Borrowed(&'owner mut InitializedNativeSource),
-    #[allow(dead_code)] // Constructed by the resident owner.
     Retained {
         source: &'context mut Option<InitializedNativeSource>,
         returned: &'context NativeSourceReturnSlot,
@@ -27,7 +26,7 @@ pub(crate) enum NativeBodyOwner<'owner, 'context> {
 }
 
 impl NativeBodyOwner<'_, '_> {
-    fn initialized(&self) -> Option<&InitializedNativeSource> {
+    pub(crate) fn initialized(&self) -> Option<&InitializedNativeSource> {
         match self {
             Self::Borrowed(source) => Some(source),
             Self::Retained { source, .. } => source.as_ref(),

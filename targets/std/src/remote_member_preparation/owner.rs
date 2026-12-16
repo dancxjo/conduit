@@ -201,7 +201,7 @@ mod tests {
     fn coordinator_preparation_reserves_the_child_before_the_body_play() {
         let mut host = StdHost::new();
         let plot = conduit_plot::parse(
-            "plot owner_tick {\n clock: time/tick(count = 1, period-ms = 0)\n}\n",
+            "plot owner_tick {\n clock: time/tick(count = 1, period-ms = 0)\n observe: conduit-test/tick-observer\n clock.tick >> observe.in\n}\n",
             &crate::installed_std::test_catalog(),
         )
         .unwrap();

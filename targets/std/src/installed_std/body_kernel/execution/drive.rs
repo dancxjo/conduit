@@ -5,10 +5,11 @@ impl BodyKernel<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn drive<W: Write, T: TimerAdapter>(
         &mut self,
-        state: &mut BodyExecutionState<'_, '_>,
+        state: &mut BodyExecutionState<'_>,
         output: &mut W,
         clock: &mut T,
         fore_output: &mut Option<&mut dyn BodyForeOutputAdapter>,
+        face_observer: &mut Option<&mut dyn crate::body_execution::BodyFaceContributionObserver>,
         control: &RunControl,
         host_id: &conduit_core::HostId,
         boot_id: &conduit_core::BootId,
@@ -26,7 +27,7 @@ impl BodyKernel<'_> {
         let cancel_requested = cancel_requested || external_cancel();
         if !state.cancelling && !(control.stop_requested() || cancel_requested) {
             self.poll_creche(creche.as_deref_mut())?;
-            if let Some(observer) = state.face_observer.as_deref_mut() {
+            if let Some(observer) = face_observer.as_deref_mut() {
                 for route in &mut self.face_contribution_routes {
                     if !route.is_retired() || route.is_pending() {
                         route.poll(&mut self.scheduler, observer)?;

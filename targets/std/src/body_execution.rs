@@ -49,6 +49,8 @@ pub use face_contribution::{
     FaceContributionScope, ReturnedFaceContribution,
 };
 mod prepared;
+mod resident_kernel;
+pub use resident_kernel::{PreparedResidentKernel, ResidentKernelTerminal};
 pub(crate) mod residence;
 pub(crate) use delegated::preparation_backing_bytes as delegated_preparation_backing_bytes;
 pub use delegated::{
