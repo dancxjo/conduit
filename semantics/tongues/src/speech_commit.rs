@@ -181,14 +181,26 @@ impl StreamingSpeechCommitter {
         segments: Vec<String>,
         reason: SpeechCommitReason,
     ) -> Result<Vec<SpeakableSegment>, SpeechCommitRefusal> {
+        // The caller receives all of a segment batch or none of it.
+        // Segmenting already consumed the input delta, so a refused batch
+        // ends this stream without claiming that any of its words committed.
+        let refusal = if segments
+            .iter()
+            .any(|text| text.is_empty() || text.len() > MAXIMUM_SPEAKABLE_SEGMENT_BYTES)
+        {
+            Some(SpeechCommitRefusal::SegmentBoundExceeded)
+        } else if segments.len() > MAXIMUM_COMMITTED_SEGMENTS - self.committed_segments {
+            Some(SpeechCommitRefusal::SegmentQueueFull)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.segmenter.cancel();
+            self.closed = true;
+            return Err(refusal);
+        }
         let mut output = Vec::with_capacity(segments.len());
         for text in segments {
-            if text.is_empty() || text.len() > MAXIMUM_SPEAKABLE_SEGMENT_BYTES {
-                return Err(SpeechCommitRefusal::SegmentBoundExceeded);
-            }
-            if self.committed_segments == MAXIMUM_COMMITTED_SEGMENTS {
-                return Err(SpeechCommitRefusal::SegmentQueueFull);
-            }
             self.committed_hasher.update(text.as_bytes());
             self.committed_text_bytes += text.len();
             output.push(SpeakableSegment {
@@ -290,6 +302,29 @@ mod tests {
         );
         assert_eq!(actual, expected);
         assert_eq!(actual.concat(), input);
+    }
+
+    #[test]
+    fn an_over_capacity_batch_does_not_commit_an_unreturned_prefix() {
+        let mut commit = StreamingSpeechCommitter::new("answer/pressure").unwrap();
+        let admitted = vec!["Previous sentence. ".into(); MAXIMUM_COMMITTED_SEGMENTS - 1];
+        commit
+            .wrap(admitted, SpeechCommitReason::TonguesBoundary)
+            .unwrap();
+        let prior = commit.evidence(None, None, 0);
+        let batch = vec![
+            "First unreturned sentence. ".into(),
+            "Second unreturned sentence.".into(),
+        ];
+        assert_eq!(
+            commit.wrap(batch, SpeechCommitReason::TonguesBoundary),
+            Err(SpeechCommitRefusal::SegmentQueueFull)
+        );
+        assert_eq!(commit.evidence(None, None, 0), prior);
+        assert_eq!(
+            commit.push("Must not resume."),
+            Err(SpeechCommitRefusal::AlreadyClosed)
+        );
     }
 
     #[test]

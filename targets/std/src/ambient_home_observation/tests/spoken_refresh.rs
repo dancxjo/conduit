@@ -3,6 +3,7 @@ use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSess
 use conduit_face::{
     Face, FaceBasis, FaceContributionBasis, FacePropertyValue, FaceUtteranceProvenance,
 };
+use sha2::Digest;
 
 #[test]
 fn ambient_clock_and_wallpaper_refresh_silently() {
@@ -77,64 +78,135 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
     let mut focused_face = initial.clone();
     let mut focused_show = show;
 
-    let ask_clock =
-        |reader: &mut SpokenFaceSession, face: &Face, show: &conduit_face::MaskShow, sequence| {
-            let command = ReaderCommand::requested_reading("read the clock").unwrap();
-            reader.command(face, show, command, sequence).unwrap();
-            let readout = reader.take_text_readout().unwrap().unwrap();
-            let clock = face
-                .subjects
-                .iter()
-                .find(|subject| {
-                    subject.role
-                        == conduit_face::FaceRole::Semantic(conduit_core::kind_id(
-                            "time/civil-observation",
-                        ))
-                })
-                .unwrap();
-            let wording = face
-                .text
-                .iter()
-                .find(|item| item.subject == clock.identity)
-                .unwrap();
-            assert_eq!(readout.face_id, face.identity.as_str());
-            assert_eq!(readout.show_id, show.show_id.as_str());
-            assert_eq!(
-                readout.clauses.as_slice(),
-                std::slice::from_ref(&wording.text)
-            );
-            reader
-                .command(face, show, ReaderCommand::ReadCurrentTime, sequence + 1)
-                .unwrap();
-            let packet = reader.next_segment().unwrap().unwrap();
-            let Some(FaceUtteranceProvenance::Property(source)) = &packet.clause_provenance else {
-                panic!("time must retain its exact property provenance");
-            };
-            let property = &face.properties[*source.index() as usize];
-            assert_eq!(property.subject, clock.identity);
-            assert_eq!(property.name, "local-time");
-            let FacePropertyValue::Text(time) = &property.value else {
-                panic!("civil time must be text")
-            };
-            let time = chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
-            assert_eq!(
-                packet.segment.text,
-                format!(
-                    "It is {}:{:02} {}.",
-                    chrono::Timelike::hour12(&time).1,
-                    chrono::Timelike::minute(&time),
-                    if chrono::Timelike::hour(&time) >= 12 {
-                        "PM"
-                    } else {
-                        "AM"
-                    }
-                )
-            );
-            reader
-                .acknowledge(crate::spoken_face_mask::SpokenDelivery::Cancelled)
-                .unwrap();
-            wording.text.clone()
+    let ask_clock = |reader: &mut SpokenFaceSession,
+                     face: &Face,
+                     show: &conduit_face::MaskShow,
+                     sequence| {
+        let command = ReaderCommand::requested_reading("read the clock").unwrap();
+        reader.command(face, show, command, sequence).unwrap();
+        let readout = reader.take_text_readout().unwrap().unwrap();
+        let clock = face
+            .subjects
+            .iter()
+            .find(|subject| {
+                subject.role
+                    == conduit_face::FaceRole::Semantic(conduit_core::kind_id(
+                        "time/civil-observation",
+                    ))
+            })
+            .unwrap();
+        let wording = face
+            .text
+            .iter()
+            .find(|item| item.subject == clock.identity)
+            .unwrap();
+        assert_eq!(readout.face_id, face.identity.as_str());
+        assert_eq!(readout.show_id, show.show_id.as_str());
+        assert_eq!(
+            readout.clauses.as_slice(),
+            std::slice::from_ref(&wording.text)
+        );
+        let recognize = |text: &str| {
+            conduit_tongues::committed_user_message(
+                &conduit_tongues::RecognitionEvent::CommittedSegment {
+                    role: conduit_tongues::TextRole::Recognition,
+                    segment_id: conduit_tongues::SegmentId(format!("clock-{sequence}")),
+                    text: text.into(),
+                    words: Vec::new(),
+                    language: None,
+                    speaker_id: None,
+                    confidence: None,
+                },
+            )
+            .unwrap()
+            .unwrap()
         };
+        let addresses = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+        let question = recognize(match sequence {
+            2 => "Pete, what time is it?",
+            8 => "Pete Oakesworth, what’s the current time?",
+            _ => "Could you tell me the time?",
+        });
+        let encoded = conduit_tongues::encode_committed_user_message(&question).unwrap();
+        let mut invalid = recognize("What time is it?");
+        invalid.source = "partial-recognition".into();
+        let invalid = serde_json::to_vec(&invalid).unwrap();
+        assert!(matches!(
+            reader.command_committed_reading(face, show, &invalid, Some(&addresses), sequence + 1),
+            Err(crate::spoken_face_mask::SpokenFaceRefusal::InvalidValue)
+        ));
+        for text in [
+            "What are you doing?",
+            "Another name, what time is it?",
+            "What time did you say it was?",
+        ] {
+            let other = conduit_tongues::encode_committed_user_message(&recognize(text)).unwrap();
+            assert!(reader
+                .command_committed_reading(face, show, &other, Some(&addresses), sequence + 1)
+                .unwrap()
+                .is_none());
+        }
+        let mut stale = face.clone();
+        stale.revision += 1;
+        assert!(matches!(
+            reader.command_committed_reading(
+                &stale,
+                show,
+                &encoded,
+                Some(&addresses),
+                sequence + 1
+            ),
+            Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleFace)
+        ));
+        assert!(
+            reader
+                .command_committed_reading(face, show, &encoded, Some(&addresses), sequence + 1)
+                .unwrap()
+                .unwrap()
+                .reading
+        );
+        let packet = reader.next_segment().unwrap().unwrap();
+        let Some(FaceUtteranceProvenance::Property(source)) = &packet.clause_provenance else {
+            panic!("time must retain its exact property provenance");
+        };
+        let property = &face.properties[*source.index() as usize];
+        assert_eq!(property.subject, clock.identity);
+        assert_eq!(property.name, "local-time");
+        let FacePropertyValue::Text(time) = &property.value else {
+            panic!("civil time must be text")
+        };
+        let time = chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
+        assert_eq!(
+            packet.segment.text,
+            format!(
+                "It is {}:{:02} {}.",
+                chrono::Timelike::hour12(&time).1,
+                chrono::Timelike::minute(&time),
+                if chrono::Timelike::hour(&time) >= 12 {
+                    "PM"
+                } else {
+                    "AM"
+                }
+            )
+        );
+        let terminal = reader
+            .acknowledge(crate::spoken_face_mask::SpokenDelivery::Cancelled)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            terminal.outcome,
+            crate::spoken_face_mask::SpokenTurnOutcome::Cancelled
+        );
+        let mut correlation = sha2::Sha256::new();
+        correlation.update(b"committed-recognition-message\0");
+        correlation.update((encoded.len() as u64).to_le_bytes());
+        correlation.update(&encoded);
+        assert_eq!(
+            terminal.correlation_sha256,
+            format!("{:x}", correlation.finalize())
+        );
+        wording.text.clone()
+    };
     let mut previous_clock = ask_clock(&mut reader, &focused_face, &focused_show, 2);
     for (revision, time) in [(2, 160_000), (3, 400_000)] {
         reader

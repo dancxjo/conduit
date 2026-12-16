@@ -174,16 +174,23 @@ pub fn encode_committed_user_message(
     Ok(encoded)
 }
 
-pub fn project_encoded_committed_turn_text(
+/// Read the bounded message Flow value without discarding its turn identity.
+pub fn decode_committed_user_message(
     encoded: &[u8],
-) -> Result<Vec<u8>, StreamingRecognitionRefusal> {
+) -> Result<CommittedUserMessage, StreamingRecognitionRefusal> {
     if encoded.len() > MAXIMUM_COMMITTED_USER_MESSAGE_BYTES {
         return Err(StreamingRecognitionRefusal::BoundExceeded);
     }
-    let message: CommittedUserMessage =
+    let message =
         serde_json::from_slice(encoded).map_err(|_| StreamingRecognitionRefusal::InvalidEvent)?;
     project_committed_turn_text(&message)?;
-    Ok(message.text.into_bytes())
+    Ok(message)
+}
+
+pub fn project_encoded_committed_turn_text(
+    encoded: &[u8],
+) -> Result<Vec<u8>, StreamingRecognitionRefusal> {
+    Ok(decode_committed_user_message(encoded)?.text.into_bytes())
 }
 
 fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDescriptor {
