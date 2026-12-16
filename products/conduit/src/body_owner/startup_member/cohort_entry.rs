@@ -279,14 +279,19 @@ impl Owner {
         for (selected, (source, checked)) in selection.masks.iter().zip(&mask_sources) {
             append(&selected.plot, source, checked, true)?;
         }
-        self.plan_fragment_member_workset(
+        let admitted_masks = self.plan_fragment_member_workset(
             &members,
             &choices,
             selection.body_time,
             crate::durable_host::current_time_millis()?,
         )?;
         self.persist(root)?;
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis, &sources)?;
+        let cohort = self.prepare_fragment_member_cohort(
+            &members,
+            maximum_millis,
+            &sources,
+            admitted_masks,
+        )?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),

@@ -263,14 +263,14 @@ fn check_fragment_member_plan(include_owner: bool) {
 
     assert_eq!(
         owner
-            .prepare_fragment_member_cohort(&[&first, &first], 1000, &sources)
+            .prepare_fragment_member_cohort(&[&first, &first], 1000, &sources, Vec::new())
             .err()
             .as_deref(),
         Some("fragment cohort repeats a selected Host")
     );
     assert_eq!(
         owner
-            .prepare_fragment_member_cohort(members, 0, &sources)
+            .prepare_fragment_member_cohort(members, 0, &sources, Vec::new())
             .err()
             .as_deref(),
         Some("fragment cohort requires a finite service deadline")

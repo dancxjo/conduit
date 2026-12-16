@@ -26,7 +26,7 @@ impl Owner {
         plots: &[FragmentPlotSelection<'_>],
         body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<conduit_face::PlannedMaskPlot>, String> {
         self.require_workset_recovered()?;
         let owner = self.host.advertisement();
         let include_owner = plots.iter().any(|plot| {
@@ -80,6 +80,7 @@ impl Owner {
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
         let mut masks = Vec::new();
+        let mut admitted_masks = Vec::new();
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
                 !(members
@@ -151,6 +152,7 @@ impl Owner {
                     stage_placement_ids: vec![placement.placement_id.clone()],
                     plan,
                 });
+                admitted_masks.push(admitted);
             } else {
                 partitions.push(BodyPlotPlan {
                     plot: resident(&checked),
@@ -189,7 +191,7 @@ impl Owner {
             }
         }
         .map_err(debug)?;
-        Ok(())
+        Ok(admitted_masks)
     }
 }
 

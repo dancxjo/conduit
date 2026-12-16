@@ -108,6 +108,7 @@ impl Owner {
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
         sources: &[crate::durable_host::owner::retained_source::RetainedPlotSource],
+        admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
@@ -175,12 +176,16 @@ impl Owner {
         let mut local =
             prepared_local.map(|ticket| LocalParticipant::from_prepared(ticket, expires_at_millis));
         let preparation = (|| {
+            if !admitted_masks.is_empty() && local.is_none() {
+                return Err("selected Mask has no coordinator Face or Show custody".into());
+            }
             if let Some(participant) = &mut local {
                 participant.prepare_turn(
                     &proposal.wake,
                     &proposal.plan,
                     &self.host,
                     &self.session.evidence().friendly_name,
+                    admitted_masks,
                 )?;
             }
             let mut carriers = Vec::with_capacity(members.len());

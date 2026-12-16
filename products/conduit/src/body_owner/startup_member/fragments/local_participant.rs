@@ -45,8 +45,9 @@ impl LocalParticipant {
         plan: &BodyPlan,
         host: &StdHost,
         body_name: &str,
+        admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     ) -> Result<(), String> {
-        self.mask = MaskBoundary::prepare(plan, self.receipt())?;
+        self.mask = MaskBoundary::prepare(plan, self.receipt(), admitted_masks)?;
         self.turn =
             CommittedTurn::prepare(wake, plan, host.advertisement(), self.receipt(), body_name)?;
         Ok(())

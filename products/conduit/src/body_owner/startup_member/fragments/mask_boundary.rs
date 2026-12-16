@@ -16,6 +16,7 @@ pub(super) struct MaskBoundary {
     input: Boundary,
     output: Boundary,
     output_play: ActivePlayIdentity,
+    planned: conduit_face::PlannedMaskPlot,
     encoded: Vec<u8>,
     face: Option<Face>,
     show: Option<MaskShow>,
@@ -25,16 +26,25 @@ impl MaskBoundary {
     pub(super) fn prepare(
         plan: &BodyPlan,
         receipt: &MemberFragmentPreparationReceipt,
+        mut admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     ) -> Result<Option<Self>, String> {
         let mut chains = plan
             .mask_topologies
             .iter()
             .flat_map(|topology| &topology.chains);
         let Some(chain) = chains.next() else {
-            return Ok(None);
+            return if admitted_masks.is_empty() {
+                Ok(None)
+            } else {
+                Err("admitted Mask is absent from the original Body Plan".into())
+            };
         };
-        if chains.next().is_some() {
+        if chains.next().is_some() || admitted_masks.len() != 1 {
             return Err("one Mask chain must be selected for the coordinator boundary".into());
+        }
+        let admitted = admitted_masks.pop().expect("checked single Mask");
+        if admitted.plan != chain.plan {
+            return Err("admitted Mask differs from the selected Body Plan chain".into());
         }
         let find = |direction, port: &str| {
             let mut exact = chain.plan.fragments.iter().flat_map(|fragment| {
@@ -75,6 +85,7 @@ impl MaskBoundary {
             input,
             output,
             output_play,
+            planned: admitted,
             encoded: vec![0; bytes],
             face: None,
             show: None,
@@ -113,7 +124,7 @@ impl MaskBoundary {
                 ConnectionTrack::Payload,
                 |_, sequence, bytes| {
                     decoded = Some(if sequence == 0 {
-                        decode_selected_show(bytes, face, expected)
+                        decode_selected_show(bytes, face, expected, &self.planned)
                     } else {
                         Err("selected Mask Show has an unexpected sequence".into())
                     });
@@ -137,6 +148,7 @@ fn decode_selected_show(
     bytes: &[u8],
     face: &Face,
     play: &ActivePlayIdentity,
+    planned: &conduit_face::PlannedMaskPlot,
 ) -> Result<MaskShow, String> {
     let show =
         if let Ok(result) = serde_json::from_slice::<DirectArtifactAcknowledgedSpokenShow>(bytes) {
@@ -155,7 +167,8 @@ fn decode_selected_show(
         };
     show.validate(face)
         .map_err(|error| format!("validate selected Mask Show: {error:?}"))?;
-    if show.show.active_play_id != play.active_play_id
+    if show.planned_mask != *planned
+        || show.show.active_play_id != play.active_play_id
         || show.show.plan_id != play.plan_id
         || show.show.host_id != play.host_id
         || show.show.boot_id != play.boot_id
