@@ -2909,6 +2909,31 @@ mod tests {
             .unwrap()
             .responses
             .is_empty());
-        runtime.release_remote().unwrap();
+        let token = [37; 32];
+        let current = prepared.identity;
+        let stale = conduit_core::bind_active_play(
+            &current.plan_id,
+            &current.host_id,
+            &current.boot_id,
+            current.play_sequence.checked_add(1).unwrap(),
+        );
+        let release = |identity| Request::ReleaseRemote {
+            protocol: PROTOCOL,
+            token: token.to_vec(),
+            identity,
+        };
+        assert!(matches!(
+            handle(release(stale), &token, &mut runtime),
+            Response::Refused { code, .. } if code == "remote-release-play-mismatch"
+        ));
+        assert_eq!(
+            runtime.remote_fragment.as_ref().unwrap().identity(),
+            &current
+        );
+        assert!(matches!(
+            handle(release(current), &token, &mut runtime),
+            Response::RemoteReleased { protocol: PROTOCOL }
+        ));
+        assert!(runtime.remote_fragment.is_none());
     }
 }
