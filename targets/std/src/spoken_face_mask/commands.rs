@@ -2,17 +2,28 @@
 use super::*;
 impl SpokenFaceSession {
     /// Resolve an explicit reading from a committed turn delivered by the
-    /// admitted speech input. Other messages belong to the conversation action.
+    /// admitted speech input. Use the selected addresses to recognize an
+    /// optional vocative. Other messages belong to the conversation action.
     pub fn command_committed_reading(
         &mut self,
         current_face: &Face,
         current_show: &MaskShow,
         encoded_message: &[u8],
+        addresses: Option<&conduit_text::AddressSet>,
         sequence: u64,
     ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
-        let Some(command) = ReaderCommand::requested_reading(&message.text) else {
+        let mut command = ReaderCommand::requested_reading(&message.text);
+        if let Some(addresses) = addresses.filter(|_| command.is_none()) {
+            let addressed = addresses
+                .detect(&message.text)
+                .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+            if let conduit_text::AddressDetection::Addressed(addressed) = addressed {
+                command = ReaderCommand::requested_reading(addressed.utterance());
+            }
+        }
+        let Some(command) = command else {
             return Ok(None);
         };
         let result = self.command(current_face, current_show, command, sequence)?;
