@@ -38,6 +38,19 @@ plot microphone-committed-speech-input (
     input.turn >> turn
 }
 
+# A standing input keeps listening across committed turns until the Plot stops it.
+plot standing-microphone-committed-speech-input (
+    >> stop: Empty
+    turn: ChatMessage...| >>
+) {
+    microphone: media/capture-pcm-until-stop
+    input: windowed-committed-speech-input
+
+    stop >> microphone.stop
+    microphone.pcm >> input.audio
+    input.turn >> turn
+}
+
 plot live-transcript (
     >> audio: PcmFrames...|
 ) {
