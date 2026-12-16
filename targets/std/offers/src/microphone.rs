@@ -1,9 +1,9 @@
 //! Exact hosted ALSA microphone clip and finite PCM source offers.
 
 use conduit_core::{
-    kind_id, resource_requirement, ArtifactId, AuthorityContractId, AuthorityRequirement, Back,
-    BackOfferBuilder, CapabilityId, CapabilityOffer, ExecutionProfileId, HostCallContractId,
-    HostCallRequirement, ImplementationId,
+    ArtifactId, AuthorityContractId, AuthorityRequirement, Back, BackOfferBuilder, CapabilityId,
+    CapabilityOffer, ExecutionProfileId, HostCallContractId, HostCallRequirement, ImplementationId,
+    kind_id, resource_requirement,
 };
 
 pub const MICROPHONE_CLIP_PROFILE: &str = "std/alsa-microphone-clip-s16le-16000-mono@1";
@@ -109,6 +109,52 @@ fn finite_pcm_offer(
             authority_requirements: vec![AuthorityRequirement {
                 contract_id: AuthorityContractId::from(MICROPHONE_CAPTURE_AUTHORITY),
                 host_call_contract_id: operation,
+                subject_kind: pcm,
+            }],
+        },
+    )
+    .build()
+}
+
+pub const STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION: &str =
+    "std/alsa-plug-microphone-pcm-until-stop@1";
+pub const START_MICROPHONE_PCM_OPERATION: &str = "conduit.host/start-microphone-pcm@1";
+pub const MICROPHONE_PCM_OPERATION: &str = "conduit.host/capture-microphone-pcm@3";
+// Forty milliseconds at the selected 16 kHz capture format.
+pub const MICROPHONE_PCM_BLOCK_FRAMES: u16 = 640;
+pub const MICROPHONE_PCM_BLOCK_BYTES: u32 =
+    conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32 + 2 * MICROPHONE_PCM_BLOCK_FRAMES as u32;
+
+pub fn stoppable_microphone_pcm_offer() -> CapabilityOffer {
+    let start = HostCallContractId::from(START_MICROPHONE_PCM_OPERATION);
+    let pcm = kind_id(conduit_audio::AUDIO_PCM_INFO_ID);
+    BackOfferBuilder::new(
+        conduit_semantic_catalog::stoppable_microphone_pcm_semantic_contract(),
+        Back {
+            capability_id: "audio-capture-alsa-plug-microphone-pcm-until-stop".into(),
+            execution_profile_id: "std/alsa-plug-microphone-pcm-s16le-16000-mono-p640@1".into(),
+            implementation_id: STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/alsa-plug-microphone-pcm@3".into(),
+            host_calls: vec![
+                HostCallRequirement {
+                    contract_id: HostCallContractId::from(MICROPHONE_PCM_OPERATION),
+                    target_kind: Some(pcm.clone()),
+                    maximum_in_flight: 1,
+                    maximum_input_bytes: 1,
+                    maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+                },
+                HostCallRequirement {
+                    contract_id: start.clone(),
+                    target_kind: Some(pcm.clone()),
+                    maximum_in_flight: 1,
+                    maximum_input_bytes: 0,
+                    maximum_output_bytes: MICROPHONE_PCM_BLOCK_BYTES,
+                },
+            ],
+            resource_requirements: vec![resource_requirement(MICROPHONE_CAPTURE_RESOURCE_CLASS, 1)],
+            authority_requirements: vec![AuthorityRequirement {
+                contract_id: AuthorityContractId::from(MICROPHONE_CAPTURE_AUTHORITY),
+                host_call_contract_id: start,
                 subject_kind: pcm,
             }],
         },
