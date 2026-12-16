@@ -253,19 +253,17 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             .filter(|observation| observation.realization == realization)
             .map(|observation| facts.observation_sign_ids[usize::from(observation.sign)].clone())
             .collect::<Vec<_>>();
-        if observation_sign_ids.is_empty() {
-            return Err(SharedPoolRuntimeError::InvalidEvidence);
-        }
-        self.kernel
-            .fail_member(member)
-            .map_err(SharedPoolRuntimeError::Lifecycle)?;
-        self.evidence(
+        let evidence = self.evidence(
             operation_id,
             Some(realization),
             observation_sign_ids,
             PoolSelectionDisposition::ProviderLost,
             loss_sign_id,
-        )
+        )?;
+        self.kernel
+            .fail_member(member)
+            .map_err(SharedPoolRuntimeError::Lifecycle)?;
+        Ok(evidence)
     }
 
     fn evidence(
