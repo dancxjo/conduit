@@ -1,4 +1,5 @@
 //! Exact ordinary numerical Each ownership before the Body kernel starts.
+use std::borrow::Borrow;
 use super::super::back::BackBudget;
 use conduit_body::BodyPlotPlan;
 use conduit_core::{
@@ -13,12 +14,12 @@ pub(super) struct PreparedBodyEach {
     pub back: Option<conduit_composite::KernelEachBack>,
 }
 pub(super) fn prepare(
-    partitions: &[BodyPlotPlan],
+    partitions: &[impl Borrow<BodyPlotPlan>],
     parent: &ActivePlayId,
     preloaded: usize,
 ) -> Result<Vec<PreparedBodyEach>, String> {
     let mut prepared = Vec::new();
-    for (index, partition) in partitions.iter().enumerate() {
+    for (index, partition) in partitions.iter().map(Borrow::borrow).enumerate() {
         if partition.plan.activations.is_empty() {
             continue;
         }

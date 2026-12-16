@@ -1,4 +1,5 @@
 //! Exact pre-Play child-pool handoff for supported pure domain-owned scans.
+use std::borrow::Borrow;
 
 use super::super::{back::BackBudget, body_scan_back::BodyScanBack};
 use conduit_body::BodyPlotPlan;
@@ -15,19 +16,19 @@ pub(super) struct PreparedBodyScan {
 }
 
 pub(super) fn prepare(
-    partitions: &[BodyPlotPlan],
+    partitions: &[impl Borrow<BodyPlotPlan>],
     parent_play: &ActivePlayId,
 ) -> Result<Vec<PreparedBodyScan>, String> {
     prepare_with_parsec_sources(partitions, parent_play, None)
 }
 
 pub(super) fn prepare_with_parsec_sources(
-    partitions: &[BodyPlotPlan],
+    partitions: &[impl Borrow<BodyPlotPlan>],
     parent_play: &ActivePlayId,
     parsec_sources: Option<&std::sync::Arc<crate::flow_activation::ParsecSourcePlans>>,
 ) -> Result<Vec<PreparedBodyScan>, String> {
     let mut scans = Vec::new();
-    for (partition_index, partition) in partitions.iter().enumerate() {
+    for (partition_index, partition) in partitions.iter().map(Borrow::borrow).enumerate() {
         if partition.plan.activations.is_empty() {
             continue;
         }

@@ -22,7 +22,7 @@ use conduit_plan_lowering::{
     fragment_set::{lower_local_fragment_set_from_plans, FragmentSetBounds},
     lowering::{KernelIdentityMap, LoweredHostCall, FIXED_KERNEL_STORAGE_PROFILE},
 };
-use std::io::Write;
+use std::{borrow::Borrow, io::Write};
 
 mod creche_route;
 use creche_route::CrecheRoute;
@@ -440,7 +440,7 @@ impl<'a> BodyKernel<'a> {
 }
 
 fn bind_body_activations(
-    partitions: &[BodyPlotPlan],
+    partitions: &[impl Borrow<BodyPlotPlan>],
     fragments: &[&PlanFragment],
 ) -> Result<Vec<LoweredFragmentActivations>, String> {
     if partitions.len() != fragments.len() {
@@ -449,6 +449,7 @@ fn bind_body_activations(
     let mut admitted = Vec::with_capacity(partitions.len());
     for activation in partitions
         .iter()
+        .map(Borrow::borrow)
         .zip(fragments)
         .map(|(partition, fragment)| {
             if partition.plan.fragments.len() != 1

@@ -2,7 +2,7 @@ use super::*;
 impl<'a> BodyKernel<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_funded(
-        partitions: &[BodyPlotPlan],
+        partitions: &[impl Borrow<BodyPlotPlan>],
         parent_play: &conduit_core::ActivePlayId,
         has_output: bool,
         funding: &TickPreparationLayout,
@@ -15,7 +15,7 @@ impl<'a> BodyKernel<'a> {
     ) -> Result<Self, String> {
         if partitions
             .iter()
-            .flat_map(|part| &part.plan.fragments)
+            .flat_map(|part| &part.borrow().plan.fragments)
             .any(|fragment| {
                 fragment.host_id != advertisement.host_id
                     || fragment.boot_id != advertisement.boot_id
