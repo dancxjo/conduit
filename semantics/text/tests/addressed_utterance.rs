@@ -25,6 +25,21 @@ fn primary_name_and_alias_produce_only_the_post_address_utterance() {
 }
 
 #[test]
+fn recognition_punctuation_separates_an_address_from_the_following_request() {
+    let addresses = AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
+    for (recognized, matched, utterance) in [
+        ("Pete. What time is it?", 1, "What time is it?"),
+        ("Pete Oakesworth! What's your name?", 0, "What's your name?"),
+        ("Pete?", 1, ""),
+    ] {
+        assert_eq!(
+            addresses.detect(recognized).unwrap(),
+            AddressDetection::addressed(matched, utterance.into()).unwrap()
+        );
+    }
+}
+
+#[test]
 fn address_values_have_one_bounded_canonical_encoding() {
     let addresses = AddressSet::new(&["Rosehip House", "Rosehip"]).unwrap();
     let encoded_addresses = encode_address_set(&addresses).unwrap();

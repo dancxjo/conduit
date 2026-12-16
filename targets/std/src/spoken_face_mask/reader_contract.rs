@@ -73,6 +73,13 @@ impl ReaderCommand {
             "what time is it",
             "what time is it now",
             "what is the current time",
+            "what is the time",
+            "what's the time",
+            "what’s the time",
+            "what's the current time",
+            "what’s the current time",
+            "can you tell me the time",
+            "could you tell me the time",
         ]
         .iter()
         .any(|phrase| request.eq_ignore_ascii_case(phrase))
