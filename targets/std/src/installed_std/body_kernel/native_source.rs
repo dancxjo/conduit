@@ -91,6 +91,16 @@ fn prepare_one<'a>(
     if selected.next().is_some() {
         return Err("Body native Source requires one exact retained owner".into());
     }
+    let map = &partitions
+        .get(index)
+        .ok_or("Body native partition map is absent")?
+        .identity;
+    if map.plan_id != fragment.plan_id || map.fragment_id != fragment.fragment_id {
+        return Err("Body native partition differs from its selected fragment".into());
+    }
+    let node = map
+        .node_for_placement(&gear.placement_id)
+        .ok_or("Body native node was not lowered")?;
     let budget = owner.budget(fragment, gear)?;
     let image_backed = owner.has_image_backing();
     let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment)
@@ -98,15 +108,8 @@ fn prepare_one<'a>(
     let mut source = owner
         .prepare_body(registry, host, fragment, &lowered, body)?
         .ok_or("Body native owner lost its selected placement")?;
-    let map = &partitions[index].identity;
-    if map.plan_id != fragment.plan_id || map.fragment_id != fragment.fragment_id {
-        return Err("Body native partition differs from its selected fragment".into());
-    }
-    // Numeric remapping is owned by this verified combined lowering. The
-    // operation retains its original fragment and containing Body Plan/Play.
-    source.node = map
-        .node_for_placement(&gear.placement_id)
-        .ok_or("Body native node was not lowered")?;
+    // Only the scheduler node changes after verified combined lowering.
+    source.node = node;
     Ok(Some(NativeSourceRoute {
         source,
         budget,
