@@ -113,7 +113,7 @@ impl<'a> BodyForeRoute<'a> {
             .filter(|port| port.direction == PortDirection::Input)
             .collect::<Vec<_>>();
         let inputs = if let Some(queue) = live {
-            PreparedForeInputs::prepare_live(&planned_inputs, queue)?
+            PreparedForeInputs::prepare_live(&planned_inputs, &[queue])?
         } else if current_capacity.is_some() {
             PreparedForeInputs::prepare_funded_single(&planned_inputs, supplied)?
         } else {
