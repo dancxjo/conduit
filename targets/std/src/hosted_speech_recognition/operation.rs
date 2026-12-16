@@ -56,6 +56,56 @@ impl WhisperSpeechAdapter {
     }
 }
 
+/// One provider argument resolved from the initialized Language declaration.
+pub(super) struct PreparedWindowLanguage {
+    bytes: [u8; 64],
+    length: usize,
+}
+
+impl PreparedWindowLanguage {
+    pub(super) fn prepare(
+        adapter: &WhisperSpeechAdapter,
+        request: &conduit_language::LanguageRequest,
+    ) -> Result<Self, WhisperFailure> {
+        let selected =
+            crate::hosted_language::provider_language(adapter.discovery.coverage.as_ref(), request)
+                .map_err(WhisperFailure::Language)?;
+        let mut bytes = [0; 64];
+        let destination = bytes
+            .get_mut(..selected.len())
+            .ok_or(WhisperFailure::Language(
+                crate::hosted_language::HostedLanguageRefusal::Mapping,
+            ))?;
+        destination.copy_from_slice(selected.as_bytes());
+        Ok(Self {
+            bytes,
+            length: selected.len(),
+        })
+    }
+
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.length]).expect("prepared provider Language")
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LaunchLanguage<'a> {
+    Request(&'a conduit_language::LanguageRequest),
+    Prepared(&'a PreparedWindowLanguage),
+}
+
+impl<'a> LaunchLanguage<'a> {
+    fn resolve(self, discovery: &'a WhisperDiscovery) -> Result<&'a str, WhisperFailure> {
+        match self {
+            Self::Request(request) => {
+                crate::hosted_language::provider_language(discovery.coverage.as_ref(), request)
+                    .map_err(WhisperFailure::Language)
+            }
+            Self::Prepared(language) => Ok(language.as_str()),
+        }
+    }
+}
+
 impl LaunchConfiguration<'_> {
     fn begin_payload<'a>(
         &self,
@@ -63,7 +113,7 @@ impl LaunchConfiguration<'_> {
         payload_len: u32,
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
-        language: &conduit_language::LanguageRequest,
+        language: LaunchLanguage<'_>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<PendingRecognition, WhisperFailure> {
         if cancelled() {
@@ -102,6 +152,24 @@ impl LaunchConfiguration<'_> {
         language: &conduit_language::LanguageRequest,
         cancelled: impl FnMut() -> bool,
     ) -> Result<PendingRecognition, WhisperFailure> {
+        self.begin_clip_with_language(encoded, LaunchLanguage::Request(language), cancelled)
+    }
+
+    pub(super) fn begin_prepared_clip(
+        &self,
+        encoded: &[u8],
+        language: &PreparedWindowLanguage,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<PendingRecognition, WhisperFailure> {
+        self.begin_clip_with_language(encoded, LaunchLanguage::Prepared(language), cancelled)
+    }
+
+    fn begin_clip_with_language(
+        &self,
+        encoded: &[u8],
+        language: LaunchLanguage<'_>,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<PendingRecognition, WhisperFailure> {
         if encoded.len() > self.limits.maximum_audio_bytes as usize {
             return Err(WhisperFailure::AudioOverflow);
         }
@@ -129,11 +197,9 @@ impl LaunchConfiguration<'_> {
         &self,
         wav: &Path,
         output_base: &Path,
-        language: &conduit_language::LanguageRequest,
+        language: LaunchLanguage<'_>,
     ) -> Result<Child, WhisperFailure> {
-        let private_language =
-            crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
-                .map_err(WhisperFailure::Language)?;
+        let private_language = language.resolve(self.discovery)?;
         let mut command = Command::new(&self.discovery.executable);
         command
             .args(["--language", private_language])
@@ -175,7 +241,7 @@ impl WhisperSpeechAdapter {
             payload_len,
             audio_sha256,
             audio_extent_bytes,
-            language,
+            LaunchLanguage::Request(language),
             cancelled,
         )
     }

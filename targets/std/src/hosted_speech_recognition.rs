@@ -4,6 +4,7 @@ mod discovery;
 mod host;
 mod operation;
 pub(crate) use operation::PendingRecognition;
+mod window_worker;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
