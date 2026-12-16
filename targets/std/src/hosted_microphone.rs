@@ -129,6 +129,17 @@ pub struct AlsaMicrophoneAdapter {
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn finite_pcm_implementation_id(&self) -> &'static str {
+        match self.format {
+            AlsaMicrophoneFormat::ExactHardware => {
+                conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            }
+            AlsaMicrophoneFormat::AlsaPlug => {
+                conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            }
+        }
+    }
+
     pub(crate) fn capture_format(&self) -> AlsaMicrophoneFormat {
         self.format
     }

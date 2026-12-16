@@ -1,9 +1,6 @@
 //! Prepared microphone provider state and one bounded poll per member turn.
 use super::*;
-use crate::{
-    hosted_microphone::AlsaMicrophoneFormat,
-    installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError},
-};
+use crate::installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError};
 use conduit_core::PlannedGear;
 use conduit_kernel::{scheduler::HostCallCancellation, HostCallDisposition, HostCallOutcome};
 use sha2::{Digest, Sha256};
@@ -35,15 +32,7 @@ impl StdHost {
             .microphone
             .as_ref()
             .ok_or("finite microphone placement has no initialized adapter")?;
-        let expected = match adapter.capture_format() {
-            AlsaMicrophoneFormat::ExactHardware => {
-                conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
-            }
-            AlsaMicrophoneFormat::AlsaPlug => {
-                conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
-            }
-        };
-        if placement.implementation_id.as_str() != expected {
+        if placement.implementation_id.as_str() != adapter.finite_pcm_implementation_id() {
             return Err("finite microphone placement selects a different capture format".into());
         }
         Ok(Some(placement))

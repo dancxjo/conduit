@@ -481,3 +481,6 @@ mod pipe_deadline;
 
 #[path = "hosted_microphone_tests/pcm_stream.rs"]
 mod pcm_stream;
+
+#[path = "hosted_microphone_tests/finite_remote.rs"]
+mod finite_remote;
