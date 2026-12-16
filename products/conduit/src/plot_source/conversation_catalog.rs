@@ -36,7 +36,9 @@ mod tests {
         for kind in [
             "face/adapt-generative-request",
             "face/retain-generated-validation",
-            "speech/synthesize",
+            "face/generated-manifestation-speech-stream",
+            "speech/commit-generated-text",
+            "speech/synthesize-stream",
             "face/artifact-acknowledged-show",
         ] {
             assert!(
