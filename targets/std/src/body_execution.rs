@@ -101,6 +101,18 @@ pub struct BodyRunRequest<'a> {
 /// Acknowledges one bounded Body Fore delivery by borrowing its prepared
 /// storage. Returning an error leaves the kernel output unacknowledged.
 pub trait BodyForeOutputAdapter {
+    /// Check the exact offer without acknowledging or taking ownership.
+    /// An adapter with a bounded consumer may decline until space returns.
+    /// The same offered value remains on its Cord while other ports advance.
+    fn ready(
+        &self,
+        _port: &conduit_core::PortId,
+        _track: conduit_core::ConnectionTrack,
+        _bytes: usize,
+    ) -> bool {
+        true
+    }
+
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String>;
 
     /// Opt in to funded local output alongside the selected live Patchbay input.
