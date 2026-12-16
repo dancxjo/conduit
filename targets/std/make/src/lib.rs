@@ -223,7 +223,7 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
-    PackageCatalogContribution {
+    microphone_initialization::with_finite_pcm(PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
                 CPU_IMPLEMENTATION.into(),
@@ -312,7 +312,7 @@ fn package_catalog() -> PackageCatalogContribution {
             ),
         ]),
         ..Default::default()
-    }
+    })
 }
 
 fn maxima() -> HostBounds {

@@ -126,9 +126,17 @@ pub struct AlsaMicrophoneAdapter {
     selection: AlsaMicrophoneObservation,
     limits: MicrophoneLimits,
     last_receipt: Option<MicrophoneCaptureReceipt>,
+    _image_metadata: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn retain_image_metadata(
+        &mut self,
+        lease: crate::kernel_preparation::ImageMemoryLease,
+    ) {
+        self._image_metadata = Some(lease);
+    }
+
     pub(crate) fn finite_pcm_implementation_id(&self) -> &'static str {
         match self.format {
             AlsaMicrophoneFormat::ExactHardware => {

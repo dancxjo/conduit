@@ -35,12 +35,35 @@ impl AlsaMicrophoneDiscovery {
     /// Enumerates ALSA control metadata without opening a PCM capture stream.
     pub fn inspect(executable: impl AsRef<Path>) -> Result<Self, MicrophoneFailure> {
         let executable = exact_file(executable.as_ref())?;
+        let digest = digest_file(&executable)?;
+        Self::inspect_exact(executable, digest)
+    }
+
+    pub(crate) fn inspect_reviewed(
+        executable: impl AsRef<Path>,
+        expected_sha256: &str,
+    ) -> Result<Self, MicrophoneFailure> {
+        let executable = exact_file(executable.as_ref())?;
+        let digest = digest_file(&executable)?;
+        if digest != expected_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
+        Self::inspect_exact(executable, digest)
+    }
+
+    fn inspect_exact(
+        executable: PathBuf,
+        executable_sha256: String,
+    ) -> Result<Self, MicrophoneFailure> {
         let output = bounded_discovery(&executable)?;
+        if digest_file(&executable)? != executable_sha256 {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
         let listing =
             std::str::from_utf8(&output).map_err(|_| MicrophoneFailure::InvalidDiscovery)?;
         let observations = parse_arecord_list(listing, Path::new("/sys/class/sound"))?;
         Ok(Self {
-            executable_sha256: digest_file(&executable)?,
+            executable_sha256,
             executable,
             observations,
         })
@@ -76,6 +99,7 @@ impl AlsaMicrophoneDiscovery {
             selection,
             limits,
             last_receipt: None,
+            _image_metadata: None,
         })
     }
 }
