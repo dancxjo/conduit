@@ -1057,6 +1057,11 @@ impl HostedSignLog {
         self.debug_observer.as_ref()?.history()
     }
 
+    /// Sequence that the next successfully recorded event will use.
+    pub fn next_event_sequence(&self) -> u32 {
+        self.next_sequence
+    }
+
     pub fn events(&self) -> impl Iterator<Item = KernelEvent> + '_ {
         self.entries[..usize::from(self.len)]
             .iter()

@@ -78,6 +78,7 @@ impl CommittedMemberFragments {
             if part.runtime_mut().arm_member_deadline(request, timer)?
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || part.runtime_mut().complete_spoken_mask_call(request)?
+                || part.runtime_mut().complete_spoken_artifact_call(request)?
                 || part.runtime_mut().complete_playback_host_call(request)?
                 || part.runtime_mut().complete_pcm_conversion_host_call(request)?
                 || part.runtime_mut().begin_speech_pull(request, host.speech_synthesis.as_ref(), || control.stop_requested())?

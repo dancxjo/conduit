@@ -387,6 +387,7 @@ impl StdHost {
         fragment.runtime.retire_whisper_window_worker();
         fragment.runtime.stop_playback_sessions()?;
         fragment.runtime.retire_speech_streams();
+        fragment.runtime.retire_spoken_artifacts();
         self.kernel_resources.release_borrowed(reservation)?;
         fragment
             .runtime
