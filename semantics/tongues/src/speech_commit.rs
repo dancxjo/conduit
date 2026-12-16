@@ -8,7 +8,7 @@ use conduit_core::{
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use std::{string::String, vec, vec::Vec};
+use std::{io, string::String, vec, vec::Vec};
 
 use crate::{SpeakableSegment, SpeechCommitReason, SpeechCommitRefusal, SpeechRecognitionContract};
 
@@ -75,6 +75,23 @@ pub fn decode_speakable_segment(encoded: &[u8]) -> Result<SpeakableSegment, Spee
         return Err(SpeechCommitRefusal::SegmentBoundExceeded);
     }
     Ok(segment)
+}
+
+/// Measure the canonical envelope without retaining a second copy of its bytes.
+struct SegmentByteBudget(usize);
+
+impl io::Write for SegmentByteBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or(io::ErrorKind::WriteZero)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -200,18 +217,31 @@ impl StreamingSpeechCommitter {
             return Err(refusal);
         }
         let mut output = Vec::with_capacity(segments.len());
-        for text in segments {
-            self.committed_hasher.update(text.as_bytes());
-            self.committed_text_bytes += text.len();
-            output.push(SpeakableSegment {
+        for (offset, text) in segments.into_iter().enumerate() {
+            let segment = SpeakableSegment {
                 stream_identity: self.stream_identity.clone(),
-                sequence: self.sequence,
+                sequence: self.sequence.saturating_add(offset as u32),
                 text,
                 reason,
-            });
-            self.sequence = self.sequence.saturating_add(1);
-            self.committed_segments += 1;
+            };
+            if serde_json::to_writer(
+                SegmentByteBudget(MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES),
+                &segment,
+            )
+            .is_err()
+            {
+                self.segmenter.cancel();
+                self.closed = true;
+                return Err(SpeechCommitRefusal::SegmentBoundExceeded);
+            }
+            output.push(segment);
         }
+        for segment in &output {
+            self.committed_hasher.update(segment.text.as_bytes());
+            self.committed_text_bytes += segment.text.len();
+        }
+        self.sequence = self.sequence.saturating_add(output.len() as u32);
+        self.committed_segments += output.len();
         Ok(output)
     }
 }
@@ -325,6 +355,23 @@ mod tests {
             commit.push("Must not resume."),
             Err(SpeechCommitRefusal::AlreadyClosed)
         );
+    }
+
+    #[test]
+    fn json_expansion_cannot_commit_an_undeliverable_speech_batch() {
+        let mut commit = StreamingSpeechCommitter::new("answer/encoded-bound").unwrap();
+        let prior = commit.evidence(None, None, 0);
+        let escaped = "\0".repeat(400);
+        assert!(escaped.len() < MAXIMUM_SPEAKABLE_SEGMENT_BYTES);
+        assert_eq!(
+            commit.wrap(
+                vec!["This prefix fits.".into(), escaped],
+                SpeechCommitReason::TonguesBoundary,
+            ),
+            Err(SpeechCommitRefusal::SegmentBoundExceeded)
+        );
+        assert_eq!(commit.evidence(None, None, 0), prior);
+        assert_eq!(commit.close(), Err(SpeechCommitRefusal::AlreadyClosed));
     }
 
     #[test]
