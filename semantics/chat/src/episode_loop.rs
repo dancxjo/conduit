@@ -298,7 +298,7 @@ impl EpisodeComposer {
 #[derive(Debug)]
 pub struct EpisodeMemoryCell {
     state: EpisodeMemoryState,
-    staged: Option<EpisodeMemoryState>,
+    staged: Option<(EpisodeMemoryState, Vec<u8>)>,
     current: Vec<u8>,
     maximum_bytes: usize,
 }
@@ -321,8 +321,11 @@ impl EpisodeMemoryCell {
         })
     }
 
+    /// The prepared output when staged, otherwise the last committed Current.
     pub fn current(&self) -> &[u8] {
-        &self.current
+        self.staged
+            .as_ref()
+            .map_or(self.current.as_slice(), |(_, encoded)| encoded.as_slice())
     }
 
     pub fn from_checkpoint(encoded: &[u8]) -> Result<Self, EpisodeRefusal> {
@@ -385,14 +388,14 @@ impl EpisodeMemoryCell {
             memories.as_slice(),
             self.maximum_bytes,
         )?;
-        self.current.clear();
-        self.current.extend_from_slice(&encoded);
-        self.staged = Some(next);
-        Ok(&self.current)
+        let (_, encoded) = self.staged.insert((next, encoded));
+        Ok(encoded)
     }
 
     pub fn commit(&mut self) {
-        if let Some(next) = self.staged.take() {
+        if let Some((next, encoded)) = self.staged.take() {
+            self.current.clear();
+            self.current.extend_from_slice(&encoded);
             self.state = next;
         }
     }
