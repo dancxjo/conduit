@@ -27,6 +27,7 @@ impl<const PORTS: usize> StepIo<PORTS> {
             compact_f32_output: None,
             discards: [None; PORTS],
             host_completion,
+            cancellable_host_call: None,
             consumed_host_completion: false,
             host_request: None,
             host_cancellation: None,
