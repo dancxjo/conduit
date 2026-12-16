@@ -11,14 +11,14 @@ const OPEN_CAPTURE: &[u8] = b"capture";
 const OUTPUT_BYTES: usize = FINITE_MICROPHONE_PCM_BLOCK_BYTES as usize;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Pull<'a> {
+pub(crate) enum Pull<'a> {
     Pending,
     Block(&'a [u8]),
     Complete,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum PullError {
+pub(crate) enum PullError {
     Identity,
     Provider(MicrophoneFailure),
 }
@@ -29,7 +29,7 @@ enum Capture {
     Retired,
 }
 
-pub(super) struct FiniteMicrophoneHost {
+pub(crate) struct FiniteMicrophoneHost {
     capture: Capture,
     next: u32,
     staged: Option<PcmFrameHeader>,
@@ -38,7 +38,7 @@ pub(super) struct FiniteMicrophoneHost {
 }
 
 impl FiniteMicrophoneHost {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         adapter: &AlsaMicrophoneAdapter,
         clock: u64,
     ) -> Result<Self, MicrophoneFailure> {
@@ -53,7 +53,7 @@ impl FiniteMicrophoneHost {
         })
     }
 
-    pub(super) fn poll(
+    pub(crate) fn poll(
         &mut self,
         adapter: &mut AlsaMicrophoneAdapter,
         request: RequestId,
@@ -111,7 +111,7 @@ impl FiniteMicrophoneHost {
     }
 
     /// Release staged PCM only after the scheduler accepts its completion.
-    pub(super) fn acknowledge(&mut self, request: RequestId) -> bool {
+    pub(crate) fn acknowledge(&mut self, request: RequestId) -> bool {
         if request.0 != self.next {
             return false;
         }
@@ -133,7 +133,7 @@ impl FiniteMicrophoneHost {
         true
     }
 
-    pub(super) fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.capture = Capture::Retired;
         self.staged = None;
         self.closing = false;

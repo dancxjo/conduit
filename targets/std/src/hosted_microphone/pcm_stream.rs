@@ -33,6 +33,16 @@ pub struct PreparedMicrophonePcm {
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn finite_pcm_buffer_bytes(&self) -> usize {
+        raw_bytes_for_duration(self.limits.capture_milliseconds)
+            + MAXIMUM_DIAGNOSTIC_BYTES
+            + self.discovery.executable_sha256.len()
+            + self.selection.card_id.len()
+            + self.selection.card_name.len()
+            + self.selection.device_name.len()
+            + self.selection.base_identity.len()
+    }
+
     /// Prepare one exact finite capture and allocate its bounded pipe storage.
     /// The caller supplies a nonzero clock identity for this capture alone.
     pub fn prepare_finite_pcm(

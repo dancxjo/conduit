@@ -129,6 +129,10 @@ pub struct AlsaMicrophoneAdapter {
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn capture_format(&self) -> AlsaMicrophoneFormat {
+        self.format
+    }
+
     pub fn implementation_id(&self) -> &'static str {
         self.format.implementation_id()
     }
