@@ -121,6 +121,7 @@ impl SpokenFaceSession {
             }
             ReaderCommand::ReadAll
             | ReaderCommand::ReadCurrentTime
+            | ReaderCommand::ReadBodyName
             | ReaderCommand::ReadRole(_)
             | ReaderCommand::ReadCurrentItems
             | ReaderCommand::Next
@@ -134,12 +135,21 @@ impl SpokenFaceSession {
             | ReaderCommand::PreviousRole(_)
             | ReaderCommand::FocusSubject(_)
             | ReaderCommand::FocusAction(_) => {
-                let time_requested = command == ReaderCommand::ReadCurrentTime;
+                let speech = match command {
+                    ReaderCommand::ReadCurrentTime => ProjectionSpeech::CivilMinute,
+                    ReaderCommand::ReadBodyName => ProjectionSpeech::BodyName,
+                    _ => ProjectionSpeech::Exact,
+                };
                 let reading_command = match command {
                     ReaderCommand::ReadCurrentTime => FaceReadingCommand::ReadRoleProperty(
                         FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
                         conduit_face::FaceDisclosureLevel::Primary,
                         "local-time".into(),
+                    ),
+                    ReaderCommand::ReadBodyName => FaceReadingCommand::ReadRoleProperty(
+                        FaceRole::Body,
+                        conduit_face::FaceDisclosureLevel::Primary,
+                        "canonical-name".into(),
                     ),
                     ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
                         role,
@@ -196,8 +206,10 @@ impl SpokenFaceSession {
                 if outcome.at_boundary {
                     self.begin_message(if reading_current_items {
                         "No current items.".into()
-                    } else if time_requested {
+                    } else if speech == ProjectionSpeech::CivilMinute {
                         "The current time is unavailable.".into()
+                    } else if speech == ProjectionSpeech::BodyName {
+                        "My name is unavailable.".into()
                     } else if reading_role {
                         "No matching current subject.".into()
                     } else if moving_backward {
@@ -206,11 +218,7 @@ impl SpokenFaceSession {
                         "No next matching item. Focus unchanged.".into()
                     });
                 } else {
-                    self.begin_cursor_clauses(if time_requested {
-                        ProjectionSpeech::CivilMinute
-                    } else {
-                        ProjectionSpeech::Exact
-                    });
+                    self.begin_cursor_clauses(speech);
                 }
             }
             ReaderCommand::Stop => {
