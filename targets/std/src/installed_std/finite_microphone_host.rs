@@ -36,6 +36,7 @@ pub(crate) struct FiniteMicrophoneHost {
     next: u32,
     staged: Option<PcmFrameHeader>,
     closing: bool,
+    standing: bool,
     encoded: [u8; OUTPUT_BYTES],
 }
 
@@ -51,6 +52,7 @@ impl FiniteMicrophoneHost {
             next: 0,
             staged: None,
             closing: false,
+            standing: false,
             encoded: [0; OUTPUT_BYTES],
         })
     }
@@ -64,6 +66,7 @@ impl FiniteMicrophoneHost {
             next: 0,
             staged: None,
             closing: false,
+            standing: true,
             encoded: [0; OUTPUT_BYTES],
         })
     }
@@ -76,10 +79,7 @@ impl FiniteMicrophoneHost {
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Pull<'_>, PullError> {
         use super::microphone_pcm_back::{FINISH, RESUME};
-        let standing = matches!(
-            self.capture,
-            Capture::StandingPrepared(_) | Capture::StandingRunning(_)
-        );
+        let standing = self.standing;
         let finish = standing && self.next != 0 && input == [FINISH];
         let expected_input = if standing && self.next == 0 {
             &[][..]

@@ -345,6 +345,7 @@ impl AlsaMicrophoneAdapter {
             "raw",
         ]);
         if standing {
+            standing_pcm::limit_provider(&mut command)?;
             command.args([
                 "--fatal-errors",
                 "--buffer-time",
