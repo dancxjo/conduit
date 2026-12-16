@@ -166,9 +166,10 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2 * value_ref_bytes)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => value_ref_bytes,
-            // The finite capture Back stores its continuation in the funded
-            // value store. Its inline fields are part of InstalledBack above.
-            conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            // Literal values and finite capture continuations live in the
+            // funded value store. Their inline fields are part of InstalledBack.
+            conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+            | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION

@@ -110,7 +110,10 @@ impl StdHost {
         }
         let projection_face = ambient_face.or(quantity_face);
         let selected_semantics: Vec<_> = conduit_std_offers::direct_mask_semantic_offers()
-            .chain([conduit_std_offers::recognized_turn_commit_offer()])
+            .chain([
+                conduit_std_offers::recognized_turn_commit_offer(),
+                conduit_std_offers::text_literal_offer(),
+            ])
             .filter(|offer| {
                 manifest.implementations.iter().any(|id| {
                     id == offer.implementation.implementation_id.as_str()
