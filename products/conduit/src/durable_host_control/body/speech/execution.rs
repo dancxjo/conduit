@@ -129,28 +129,30 @@ pub(super) fn prepare_committed_turn(
     let mut reader = selected_reader(face, show)?;
     let message = conduit_tongues::decode_committed_user_message(encoded_message)
         .map_err(|error| SpeechFailure::Refused(format!("committed speech refused: {error:?}")))?;
-    let attendance = attention.attend(current_play, &message.text, Instant::now())?;
-    if attendance != SpokenAttendance::Conversation {
-        return Ok(PreparedSpokenTurn::Listening(attendance));
-    }
-    let turn = reader
-        .route_committed_turn(
-            face,
-            show,
-            encoded_message,
-            Some(attention.addresses()),
-            sequence,
-        )
-        .map_err(|error| {
-            SpeechFailure::Refused(format!("selected spoken turn refused: {error:?}"))
-        })?;
-    match turn {
-        CommittedSpokenTurn::Chat(action) => Ok(PreparedSpokenTurn::Chat(action)),
-        CommittedSpokenTurn::Reading(_) => Ok(PreparedSpokenTurn::Reading(PreparedSpokenReading {
-            play: current_play.clone(),
-            reader,
-        })),
-    }
+    attention.resolve(
+        current_play,
+        &message.text,
+        Instant::now(),
+        |attendance, addresses| {
+            if attendance != SpokenAttendance::Conversation {
+                return Ok(PreparedSpokenTurn::Listening(attendance));
+            }
+            let turn = reader
+                .route_committed_turn(face, show, encoded_message, Some(addresses), sequence)
+                .map_err(|error| {
+                    SpeechFailure::Refused(format!("selected spoken turn refused: {error:?}"))
+                })?;
+            match turn {
+                CommittedSpokenTurn::Chat(action) => Ok(PreparedSpokenTurn::Chat(action)),
+                CommittedSpokenTurn::Reading(_) => {
+                    Ok(PreparedSpokenTurn::Reading(PreparedSpokenReading {
+                        play: current_play.clone(),
+                        reader,
+                    }))
+                }
+            }
+        },
+    )
 }
 
 fn selected_committed_delivery<'a>(

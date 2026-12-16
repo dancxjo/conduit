@@ -33,16 +33,14 @@ impl SpokenAttention {
         }
     }
 
-    pub(super) fn addresses(&self) -> &conduit_text::AddressSet {
-        &self.addresses
-    }
-
-    pub(super) fn attend(
+    /// Advance attention only after the selected Mask resolves this turn.
+    pub(super) fn resolve<T>(
         &mut self,
         play: &BodyPlayIdentity,
         text: &str,
         now: Instant,
-    ) -> Result<SpokenAttendance, SpeechFailure> {
+        route: impl FnOnce(SpokenAttendance, &conduit_text::AddressSet) -> Result<T, SpeechFailure>,
+    ) -> Result<T, SpeechFailure> {
         if play != &self.play {
             return Err(SpeechFailure::Refused(
                 "spoken attention belongs to another Body Play".into(),
@@ -61,17 +59,22 @@ impl SpokenAttention {
             }
             conduit_text::AddressDetection::NotAddressed => {
                 if !self.active_until.is_some_and(|deadline| now < deadline) {
-                    self.active_until = None;
-                    return Ok(SpokenAttendance::Unaddressed);
+                    SpokenAttendance::Unaddressed
+                } else {
+                    SpokenAttendance::Conversation
                 }
-                SpokenAttendance::Conversation
             }
         };
-        self.active_until =
+        let next = if result == SpokenAttendance::Unaddressed {
+            None
+        } else {
             Some(now.checked_add(self.followup_window).ok_or_else(|| {
                 SpeechFailure::Refused("spoken attention deadline overflow".into())
-            })?);
-        Ok(result)
+            })?)
+        };
+        let selected = route(result, &self.addresses)?;
+        self.active_until = next;
+        Ok(selected)
     }
 }
 
@@ -92,7 +95,12 @@ mod tests {
         let question = "What time is it?";
         let mut attend = |text, seconds| {
             attention
-                .attend(&play, text, start + Duration::from_secs(seconds))
+                .resolve(
+                    &play,
+                    text,
+                    start + Duration::from_secs(seconds),
+                    |attendance, _| Ok(attendance),
+                )
                 .map_err(SpeechFailure::detail)
                 .unwrap()
         };
@@ -113,8 +121,35 @@ mod tests {
         next.active_play_id = "body-play/successor".into();
         next.play_sequence += 1;
         assert!(matches!(
-            attention.attend(&next, question, start + Duration::from_secs(23)),
+            attention.resolve(
+                &next,
+                question,
+                start + Duration::from_secs(23),
+                |attendance, _| Ok(attendance)
+            ),
             Err(SpeechFailure::Refused(_))
         ));
+    }
+    #[test]
+    fn refused_mask_turn_does_not_open_attention() {
+        let play = super::super::tests::fixture_play("source/pete", 2);
+        let mut attention = SpokenAttention::new(
+            play.clone(),
+            conduit_text::AddressSet::new(&["Pete"]).unwrap(),
+            Duration::from_secs(10),
+        );
+        let now = Instant::now();
+        let refusal = attention.resolve(&play, "Pete, send a message.", now, |attendance, _| {
+            assert_eq!(attendance, SpokenAttendance::Conversation);
+            Err::<(), _>(SpeechFailure::Refused("No chat action on this Show".into()))
+        });
+        assert!(matches!(refusal, Err(SpeechFailure::Refused(_))));
+        let followup = attention
+            .resolve(&play, "What time is it?", now, |attendance, _| {
+                Ok(attendance)
+            })
+            .map_err(SpeechFailure::detail)
+            .unwrap();
+        assert_eq!(followup, SpokenAttendance::Unaddressed);
     }
 }
