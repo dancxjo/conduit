@@ -174,7 +174,9 @@ impl Owner {
             prepared_local.map(|ticket| LocalParticipant::from_prepared(ticket, expires_at_millis));
         let preparation = (|| {
             if let Some(participant) = &mut local {
-                participant.prepare_turn(&proposal.wake, &proposal.plan, &self.host)?;
+                participant.prepare_turn(
+                    &proposal.wake, &proposal.plan, &self.host, &self.session.evidence().friendly_name,
+                )?;
             }
             let mut carriers = Vec::with_capacity(members.len());
             for &selection in members {
@@ -330,6 +332,9 @@ impl Owner {
             };
             resident.publish_faces(self)?;
             result.kernels_drained &= resident_finished;
+        }
+        if let Some(local) = &mut cohort.local {
+            local.route_turn(self)?;
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);

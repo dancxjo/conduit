@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::time::Instant;
 #[path = "attention.rs"]
 mod attention;
-use attention::{SpokenAttendance, SpokenAttention};
+pub(crate) use attention::{SpokenAttendance, SpokenAttention};
 #[path = "batch.rs"]
 pub(super) mod batch;
 
@@ -68,14 +68,14 @@ pub(super) fn play_selected(
 
 // Carry one prepared reading inline without allocating another container.
 #[allow(dead_code, clippy::large_enum_variant)]
-pub(super) enum PreparedSpokenTurn {
+pub(crate) enum PreparedSpokenTurn {
     Listening(SpokenAttendance),
     Reading(PreparedSpokenReading),
     Chat(conduit_face::FaceInteraction),
 }
 
 #[allow(dead_code)]
-pub(super) struct PreparedSpokenReading {
+pub(crate) struct PreparedSpokenReading {
     play: BodyPlayIdentity,
     reader: SpokenFaceSession,
 }
@@ -126,6 +126,35 @@ pub(super) fn prepare_committed_turn(
     sequence: u64,
 ) -> Result<PreparedSpokenTurn, SpeechFailure> {
     let encoded_message = selected_committed_delivery(current_play, origin, face, delivery)?;
+    prepare_committed_turn_bytes(
+        face,
+        show,
+        current_play,
+        origin,
+        encoded_message,
+        attention,
+        sequence,
+    )
+}
+
+pub(crate) fn prepare_committed_turn_bytes(
+    face: &Face,
+    show: &MaskShow,
+    current_play: &BodyPlayIdentity,
+    origin: PreparedBodyFragment<'_>,
+    encoded_message: &[u8],
+    attention: &mut SpokenAttention,
+    sequence: u64,
+) -> Result<PreparedSpokenTurn, SpeechFailure> {
+    let port = selected_commit_fore(origin.fragment())?;
+    if !same_body_encounter(current_play, origin.play(), &face.basis)
+        || encoded_message.is_empty()
+        || encoded_message.len() > port.byte_capacity as usize
+    {
+        return Err(SpeechFailure::Refused(
+            "committed speech differs from its current encounter".into(),
+        ));
+    }
     let mut reader = selected_reader(face, show)?;
     let message = conduit_tongues::decode_committed_user_message(encoded_message)
         .map_err(|error| SpeechFailure::Refused(format!("committed speech refused: {error:?}")))?;

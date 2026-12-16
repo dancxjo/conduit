@@ -5,7 +5,7 @@ use crate::durable_host_control::startup_member::{
     drive_member_turn, SelectedTcpCords, TcpPreparation,
 };
 use crate::durable_host_control::startup_member::{FragmentCordRequest, FragmentRunProgress};
-use conduit_body::{BodyPlan, Wake};
+use conduit_body::{BodyPlan, PreparedBodyFragment, Wake};
 use conduit_std_host::{
     body_execution::CommittedBodyStartup, CommittedMemberFragments,
     MemberFragmentPreparationReceipt, PreparedMemberFragments, RunControl, StdHost,
@@ -40,9 +40,50 @@ impl LocalParticipant {
         wake: &Wake,
         plan: &BodyPlan,
         host: &StdHost,
+        body_name: &str,
     ) -> Result<(), String> {
-        self.turn = CommittedTurn::prepare(wake, plan, host.advertisement(), self.receipt())?;
+        self.turn =
+            CommittedTurn::prepare(wake, plan, host.advertisement(), self.receipt(), body_name)?;
         Ok(())
+    }
+
+    pub(super) fn route_turn(&mut self, owner: &mut super::Owner) -> Result<(), String> {
+        let Some(turn) = self.turn.as_mut().filter(|turn| turn.needs_route()) else {
+            return Ok(());
+        };
+        let Ok(show) = owner.selected_owner_show() else {
+            return Ok(());
+        };
+        let face = owner.local_face_snapshot()?;
+        let proposal = owner
+            .session
+            .realization()
+            .ok_or("committed turn has no current Body scope")?;
+        let play = proposal
+            .play
+            .as_ref()
+            .ok_or("committed turn has no current Body Play")?;
+        let receipt = self.prepared.receipt();
+        let selected = receipt
+            .fragments
+            .get(turn.fragment_index())
+            .ok_or("committed turn has no retained fragment receipt")?;
+        let scope = PreparedBodyFragment::prepare_for_host(
+            &proposal.wake,
+            &proposal.plan,
+            play,
+            owner.host.advertisement(),
+        )
+        .map_err(|_| "committed turn no longer belongs to the coordinator")?;
+        let origin = scope
+            .local_fragments()
+            .flatten()
+            .find(|origin| {
+                origin.fragment().fragment_id == selected.fragment_id
+                    && origin.fragment().plan_id == selected.play.plan_id
+            })
+            .ok_or("committed turn origin differs from the current Plan")?;
+        turn.route(origin, play, &face, &show)
     }
 
     pub(super) fn receipt(&self) -> &MemberFragmentPreparationReceipt {

@@ -1,6 +1,10 @@
 //! One bounded Body-owned turn accepted from the selected recognition commit.
-use conduit_body::{BodyPlan, PreparedBodyFragment, Wake};
+use crate::durable_host_control::{
+    prepare_committed_turn_bytes, PreparedSpokenTurn, SpokenAttention,
+};
+use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{ConnectionTrack, HostAdvertisement, PortDirection};
+use conduit_face::{Face, MaskShow};
 use conduit_std_host::{CommittedMemberFragments, MemberFragmentPreparationReceipt};
 
 const TURN_BYTES: usize = conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES;
@@ -11,6 +15,8 @@ pub(super) struct CommittedTurn {
     sequence: Option<u64>,
     length: usize,
     bytes: [u8; TURN_BYTES],
+    attention: SpokenAttention,
+    routed: Option<PreparedSpokenTurn>,
 }
 
 impl CommittedTurn {
@@ -19,6 +25,7 @@ impl CommittedTurn {
         plan: &BodyPlan,
         host: &HostAdvertisement,
         receipt: &MemberFragmentPreparationReceipt,
+        body_name: &str,
     ) -> Result<Option<Self>, String> {
         let scope = PreparedBodyFragment::prepare_for_host(wake, plan, &receipt.global_play, host)
             .map_err(|_| "committed speech requires the current coordinator assignment")?;
@@ -44,12 +51,23 @@ impl CommittedTurn {
             if selected.is_some() || port.selected_line.is_some() {
                 return Err("coordinator requires one exact local committed speech Fore".into());
             }
+            let first = body_name.split_whitespace().next().unwrap_or(body_name);
+            let aliases = [body_name, first];
+            let count = if first == body_name { 1 } else { 2 };
+            let addresses = conduit_text::AddressSet::new(&aliases[..count])
+                .map_err(|error| format!("bound Body address refused: {error:?}"))?;
             selected = Some(Self {
                 fragment_index,
                 port: port.front_port_id.clone(),
                 sequence: None,
                 length: 0,
                 bytes: [0; TURN_BYTES],
+                attention: SpokenAttention::new(
+                    receipt.global_play.clone(),
+                    addresses,
+                    std::time::Duration::from_secs(45),
+                ),
+                routed: None,
             });
         }
         Ok(selected)
@@ -77,5 +95,46 @@ impl CommittedTurn {
             self.sequence = None;
         }
         observed
+    }
+
+    pub(super) fn needs_route(&self) -> bool {
+        self.sequence.is_some() && self.routed.is_none()
+    }
+
+    pub(super) fn route(
+        &mut self,
+        origin: PreparedBodyFragment<'_>,
+        play: &BodyPlayIdentity,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<(), String> {
+        let Some(sequence) = self.sequence.filter(|_| self.routed.is_none()) else {
+            return Ok(());
+        };
+        let routed = prepare_committed_turn_bytes(
+            face,
+            show,
+            play,
+            origin,
+            &self.bytes[..self.length],
+            &mut self.attention,
+            sequence
+                .checked_add(1)
+                .ok_or("spoken turn sequence exhausted")?,
+        )
+        .map_err(|error| error.detail())?;
+        match routed {
+            PreparedSpokenTurn::Listening(_) => {
+                self.bytes[..self.length].fill(0);
+                self.length = 0;
+                self.sequence = None;
+            }
+            routed => self.routed = Some(routed),
+        }
+        Ok(())
+    }
+
+    pub(super) fn fragment_index(&self) -> usize {
+        self.fragment_index
     }
 }

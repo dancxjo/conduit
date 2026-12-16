@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 /// One Body owner's conversational attention for the selected listening Play.
 #[allow(dead_code)] // Retained by the owner when it binds its committed speech Fore.
-pub(in super::super) struct SpokenAttention {
+pub(crate) struct SpokenAttention {
     play: BodyPlayIdentity,
     addresses: conduit_text::AddressSet,
     followup_window: Duration,
@@ -12,7 +12,7 @@ pub(in super::super) struct SpokenAttention {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in super::super) enum SpokenAttendance {
+pub(crate) enum SpokenAttendance {
     Unaddressed,
     AddressOnly,
     Conversation,
@@ -20,7 +20,7 @@ pub(in super::super) enum SpokenAttendance {
 
 #[allow(dead_code)]
 impl SpokenAttention {
-    pub(in super::super) fn new(
+    pub(crate) fn new(
         play: BodyPlayIdentity,
         addresses: conduit_text::AddressSet,
         followup_window: Duration,

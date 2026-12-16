@@ -17,7 +17,7 @@ mod execution;
 #[path = "speech/input.rs"]
 mod input;
 use execution::{play_selected, ReadingScope};
-pub(crate) use execution::selected_commit_fore;
+pub(crate) use execution::{prepare_committed_turn_bytes, selected_commit_fore, PreparedSpokenTurn, SpokenAttention};
 
 #[cfg(all(test, unix))]
 #[path = "speech/tests.rs"]
