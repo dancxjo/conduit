@@ -117,6 +117,7 @@ pub(crate) use measurement_plot_back::tests::plan as measurement_plan_fixture;
 mod math_host;
 mod microphone_clip_back;
 mod finite_microphone_back;
+mod finite_microphone_host;
 mod microphone_host;
 mod midi_input_back;
 mod midi_output_back;
