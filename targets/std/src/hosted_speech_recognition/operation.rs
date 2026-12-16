@@ -333,7 +333,12 @@ impl WhisperSpeechAdapter {
         let status = match running.child.try_wait() {
             Ok(Some(status)) => status,
             Ok(None) => return Ok(None),
-            Err(_) => {
+            Err(error) => {
+                eprintln!(
+                    "conduit whisper provider wait failed pid={} errno={:?}",
+                    running.child.id(),
+                    error.raw_os_error(),
+                );
                 operation.running.take();
                 return Err(WhisperFailure::ProviderLost);
             }
@@ -365,6 +370,15 @@ impl WhisperSpeechAdapter {
                     return Err(WhisperFailure::OutputOverflow);
                 }
             }
+            #[cfg(unix)]
+            let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+            #[cfg(not(unix))]
+            let signal: Option<i32> = None;
+            eprintln!(
+                "conduit whisper provider exited pid={} code={:?} signal={signal:?} diagnostic_bytes={diagnostic_bytes}",
+                running.child.id(),
+                status.code(),
+            );
             return Err(WhisperFailure::ProviderLost);
         }
         let mut transcript_bytes = [0; workspace::TRANSCRIPT_READ_BYTES];
