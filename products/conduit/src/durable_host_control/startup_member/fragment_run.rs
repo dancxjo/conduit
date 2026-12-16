@@ -69,7 +69,7 @@ impl MemberRun {
 }
 
 #[cfg(unix)]
-fn drive_member_turn(
+pub(crate) fn drive_member_turn(
     active: &mut conduit_std_host::CommittedMemberFragments,
     host: &mut StdHost,
     receipt: &conduit_std_host::MemberFragmentPreparationReceipt,

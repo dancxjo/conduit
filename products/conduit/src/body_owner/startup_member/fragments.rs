@@ -16,6 +16,8 @@ mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 #[path = "fragments/resident_participant.rs"]
 mod resident_participant;
+#[path = "fragments/local_participant.rs"]
+mod local_participant;
 use resident_participant::ResidentParticipant;
 use std::{collections::BTreeSet, path::Path};
 
