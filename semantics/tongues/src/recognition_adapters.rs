@@ -401,11 +401,7 @@ mod tests {
             turns: ChatMessage...| >>
         ) {
             endpoints: speech/endpoint-windows
-            recognize: speech/recognize-windows(language-request = {
-                language: "language/english",
-                variety: none(empty),
-                variety_policy: language_sufficient(empty)
-            })
+            recognize: speech/recognize-windows(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
             commit: speech/commit-recognized-turn
 
             audio >> endpoints.frames
