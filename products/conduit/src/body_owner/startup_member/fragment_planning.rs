@@ -77,6 +77,11 @@ impl Owner {
         if supplied != self.session.evidence().body.workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
+        let mask_grants = if include_owner && plots.iter().any(|plot| plot.mask) {
+            self.host.selected_mask_planning_grants()?
+        } else {
+            Vec::new()
+        };
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
         let mut masks = Vec::new();
@@ -90,6 +95,7 @@ impl Owner {
                         && self
                             .host
                             .native_source_planning_grants()
+                            .chain(&mask_grants)
                             .any(|current| current == grant)))
             }) || selected
                 .options

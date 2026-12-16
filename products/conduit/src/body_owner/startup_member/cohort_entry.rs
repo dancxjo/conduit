@@ -349,6 +349,11 @@ impl Owner {
                 .values()
                 .any(|placement| placement.host_id == self.host.advertisement().host_id)
         });
+        let mask_grants = if owner_is_selected && !selection.masks.is_empty() {
+            self.host.selected_mask_planning_grants()?
+        } else {
+            Vec::new()
+        };
         let authority: Vec<_> = members
             .iter()
             .flat_map(|item| item.authority_grants.iter())
@@ -358,6 +363,7 @@ impl Owner {
                     .filter(|_| owner_is_selected),
             )
             .cloned()
+            .chain(mask_grants)
             .collect();
         let protected: Vec<_> = members
             .iter()

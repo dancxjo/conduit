@@ -36,6 +36,21 @@ impl OwnerHost {
             .flat_map(StdHost::native_source_planning_grants)
     }
 
+    pub(super) fn selected_mask_planning_grants(
+        &self,
+    ) -> Result<Vec<conduit_core::AuthorityGrant>, String> {
+        let Some(host) = &self.current else {
+            return Ok(Vec::new());
+        };
+        if !host.spoken_mask_artifact_route_is_current() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![
+            host.spoken_mask_artifact_authority_grant("grant/owner-cohort-mask/artifact")?,
+            host.streaming_speech_authority_grant()?,
+        ])
+    }
+
     pub(crate) fn take_for_play(&mut self) -> Result<StdHost, String> {
         let host = self
             .current
