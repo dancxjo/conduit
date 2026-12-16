@@ -61,3 +61,164 @@ fn delayed_spoken_reading_refuses_a_changed_play_face_or_show_before_output() {
         ));
     }
 }
+
+#[test]
+fn committed_turn_from_selected_fore_reads_the_body_name_and_accepts_followup() {
+    use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
+    use conduit_core::{port_id, BaseImplementationId};
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    use conduit_tongues::{RecognitionEvent, SegmentId, TextRole};
+
+    let source = crate::plot_source::parse(
+        r#"plot committed-input (
+            >> events: speech/recognition-event@1...|
+            turn: ChatMessage...| >>
+        ) {
+            commit: speech/commit-recognized-turn
+            events >> commit.events
+            commit.message >> turn
+        }"#,
+    )
+    .unwrap();
+    let checked = source.expand_entry_for_authoring().unwrap();
+    let host = StdHost::new_with_config(conduit_std_host::StdHostConfig {
+        host_id: "host/spoken-input-proof".into(),
+        boot_id: "boot/spoken-input-proof".into(),
+        offer_generation: conduit_core::OfferGeneration(1),
+    });
+    let mut offer = host.advertisement().clone();
+    offer.capabilities = vec![conduit_std_offers::recognized_turn_commit_offer()];
+    let hosts = [offer];
+    let placements =
+        conduit_planner::default_expanded_placements(&checked.expanded, &hosts).unwrap();
+    let boundaries = [
+        (
+            PortDirection::Input,
+            "events",
+            conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES,
+        ),
+        (
+            PortDirection::Output,
+            "turn",
+            conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES,
+        ),
+    ]
+    .into_iter()
+    .map(|(direction, name, bytes)| {
+        (
+            ForeBoundaryKey {
+                direction,
+                front_port_id: port_id(name),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity: bytes as u32,
+            },
+        )
+    })
+    .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &checked,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &Default::default(),
+            line_candidates: &Default::default(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    let resident = ResidentPlot::new(
+        plan.source_document_id.clone(),
+        plan.checked_plot_id.clone(),
+    );
+    let body = Body::born(
+        resident.source_document_id.clone(),
+        resident.checked_plot_id.clone(),
+        1,
+        "sign/born".into(),
+    )
+    .unwrap();
+    let (body, wake) = body.wake(2, "sign/woke".into()).unwrap();
+    let plan = BodyPlan::seal(
+        &wake,
+        vec![BodyPlotPlan {
+            plot: resident,
+            plan,
+        }],
+    )
+    .unwrap();
+    let play = BodyPlayIdentity::bind(&plan, 1);
+    let origin =
+        PreparedBodyFragment::prepare(&wake, &plan, &play, &plan.plots[0].plan.fragments[0])
+            .unwrap();
+    let face = BodyFace::project_with_names(
+        &body,
+        Some(&wake),
+        1,
+        FaceContext::Overview,
+        FaceFocus::Body,
+        vec![],
+        conduit_face::FaceNames {
+            body_name: Some("Pete Oakesworth"),
+            resident_plots: &[],
+        },
+    )
+    .unwrap()
+    .face;
+    let show = common::available_mask_show(&face);
+    let mut attention = SpokenAttention::new(
+        play.clone(),
+        conduit_text::AddressSet::new(&["Pete"]).unwrap(),
+        std::time::Duration::from_secs(60),
+    );
+
+    for (sequence, text) in ["Pete, what is your full name?", "What is your full name?"]
+        .into_iter()
+        .enumerate()
+    {
+        let sequence = sequence as u64;
+        let message =
+            conduit_tongues::committed_user_message(&RecognitionEvent::CommittedSegment {
+                role: TextRole::Recognition,
+                segment_id: SegmentId(format!("name-{sequence}")),
+                text: text.into(),
+                words: vec![],
+                language: None,
+                speaker_id: None,
+                confidence: None,
+            })
+            .unwrap()
+            .unwrap();
+        let delivery = ExternalForeDelivery::new(
+            port_id("turn"),
+            ConnectionTrack::Payload,
+            conduit_core::kind_id(conduit_tongues::CHAT_MESSAGE_VALUE_KIND),
+            sequence,
+            conduit_tongues::encode_committed_user_message(&message).unwrap(),
+        );
+        let prepared = prepare_committed_turn(
+            &face,
+            &show,
+            &play,
+            origin,
+            &delivery,
+            &mut attention,
+            sequence + 1,
+        )
+        .map_err(SpeechFailure::detail)
+        .unwrap();
+        let PreparedSpokenTurn::Reading(mut reading) = prepared else {
+            panic!("expected a Body Face reading")
+        };
+        let packet = reading.reader.next_segment().unwrap().unwrap();
+        assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
+    }
+}
