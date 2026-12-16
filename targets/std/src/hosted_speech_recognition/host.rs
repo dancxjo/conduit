@@ -51,7 +51,7 @@ impl crate::StdHost {
                 base_id: base_id.clone(),
                 provider_instance_id: adapter.provider_identity().into(),
                 provider_generation: next,
-                implementation_id: offer.implementation.implementation_id.clone(),
+                implementation_id: offer.implementation.implementation_id.as_str().into(),
                 mechanism_family: "std.base/whisper-process@1".into(),
                 enforcement_class: conduit_core::BaseEnforcementClass::Cooperative,
                 lifecycle: conduit_core::BaseLifecycle::Ready,
