@@ -1,6 +1,9 @@
 //! Bounded acknowledged-Face reading through the existing selected audio Plan.
 use super::{AttachedEquipment, Face, MaskShow, RunControl, SpeechFailure, StdHost};
+use conduit_body::PreparedBodyFragment;
+use conduit_core::{ConnectionTrack, PlannedForePort, PortDirection, PortTemporal};
 use conduit_std_host::spoken_face_mask::{CommittedSpokenTurn, ReaderCommand, SpokenFaceSession};
+use conduit_std_host::ExternalForeDelivery;
 use serde_json::{json, Value};
 #[path = "batch.rs"]
 pub(super) mod batch;
@@ -66,8 +69,8 @@ pub(super) enum CommittedTurnPlayback {
 }
 
 /// Execute one admitted, attended message through the current acknowledged Show.
-/// The caller supplies canonical recognition bytes and retains custody of any
-/// chat interaction until its ordinary action entrance acknowledges it.
+/// The owner supplies the fragment that actually delivered this Fore and
+/// retains any chat interaction until its ordinary ingress acknowledges it.
 #[allow(dead_code, clippy::too_many_arguments)]
 pub(super) fn play_committed_turn(
     host: &mut StdHost,
@@ -75,10 +78,12 @@ pub(super) fn play_committed_turn(
     show: &MaskShow,
     equipment: Option<&AttachedEquipment>,
     control: &RunControl,
-    encoded_message: &[u8],
+    origin: PreparedBodyFragment<'_>,
+    delivery: &ExternalForeDelivery,
     addresses: Option<&conduit_text::AddressSet>,
     sequence: u64,
 ) -> Result<CommittedTurnPlayback, SpeechFailure> {
+    let encoded_message = selected_committed_delivery(origin, face, delivery)?;
     let mut reader = selected_reader(face, show)?;
     let turn = reader
         .route_committed_turn(face, show, encoded_message, addresses, sequence)
@@ -103,6 +108,64 @@ pub(super) fn play_committed_turn(
             .map(CommittedTurnPlayback::Reading)
         }
     }
+}
+
+fn selected_committed_delivery<'a>(
+    origin: PreparedBodyFragment<'_>,
+    face: &Face,
+    delivery: &'a ExternalForeDelivery,
+) -> Result<&'a [u8], SpeechFailure> {
+    let play = origin.play();
+    if face.basis.body_id.as_ref() != Some(&play.body_id)
+        || face.basis.wake_id.as_ref() != Some(&play.wake_id)
+        || face.basis.active_play_id.as_ref() != Some(&play.active_play_id)
+    {
+        return Err(SpeechFailure::Refused(
+            "committed speech belongs to another Body encounter".into(),
+        ));
+    }
+    let mut outputs = origin.fragment().fore_ports.iter().filter(|port| {
+        port.direction == PortDirection::Output && port.front_port_id.as_str() == "turn"
+    });
+    let (Some(port), None) = (outputs.next(), outputs.next()) else {
+        return Err(SpeechFailure::Refused(
+            "committed speech requires one exact turn Fore".into(),
+        ));
+    };
+    if port.gear_port_id.as_str() != "message"
+        || !origin.fragment().placements.iter().any(|placement| {
+            placement.placement_id == port.placement_id
+                && placement.kind_id.as_str() == conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND
+        })
+    {
+        return Err(SpeechFailure::Refused(
+            "committed speech Fore has no planned recognition commit".into(),
+        ));
+    }
+    validate_turn_delivery(port, delivery)?;
+    Ok(delivery.bytes.as_slice())
+}
+
+fn validate_turn_delivery(
+    port: &PlannedForePort,
+    delivery: &ExternalForeDelivery,
+) -> Result<(), SpeechFailure> {
+    let expected = conduit_tongues::CHAT_MESSAGE_VALUE_KIND;
+    if port.track != ConnectionTrack::Payload
+        || port.temporal != (PortTemporal::Flow { closes: true })
+        || port.value_kind.as_str() != expected
+        || port.byte_capacity as usize > conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES
+        || delivery.front_port_id != port.front_port_id
+        || delivery.track != port.track
+        || delivery.value_kind != port.value_kind
+        || delivery.bytes.is_empty()
+        || delivery.bytes.len() > port.byte_capacity as usize
+    {
+        return Err(SpeechFailure::Refused(
+            "committed speech delivery differs from its planned turn Fore".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn selected_reader(face: &Face, show: &MaskShow) -> Result<SpokenFaceSession, SpeechFailure> {
@@ -228,4 +291,58 @@ fn play_reading_inner(
         "produced_pcm_bytes":terminal.produced_pcm_bytes,
         "correlation_sha256":terminal.correlation_sha256,
         "batches":std::mem::take(receipts)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn committed_delivery_checks_the_exact_fore_type_track_and_byte_bound() {
+        let kind = conduit_core::kind_id(conduit_tongues::CHAT_MESSAGE_VALUE_KIND);
+        let port = PlannedForePort {
+            front_port_id: "turn".into(),
+            direction: PortDirection::Output,
+            placement_id: "commit".into(),
+            gear_port_id: "message".into(),
+            value_kind: kind.clone(),
+            value_contract: None,
+            abnormal_kind: None,
+            track: ConnectionTrack::Payload,
+            temporal: PortTemporal::Flow { closes: true },
+            pressure_policy: Default::default(),
+            item_capacity: 1,
+            byte_capacity: 4,
+            selected_line: None,
+        };
+        let delivery = |port: &str, kind, bytes: Vec<u8>| {
+            ExternalForeDelivery::new(port.into(), ConnectionTrack::Payload, kind, 0, bytes)
+        };
+        assert!(validate_turn_delivery(&port, &delivery("turn", kind.clone(), vec![1; 4])).is_ok());
+        for invalid in [
+            ExternalForeDelivery::new(
+                "turn".into(),
+                ConnectionTrack::AbnormalTerminal,
+                kind.clone(),
+                0,
+                vec![1],
+            ),
+            delivery("other", kind.clone(), vec![1; 4]),
+            delivery("turn", conduit_core::kind_id("value/text"), vec![1; 4]),
+            delivery("turn", kind.clone(), vec![1; 5]),
+            delivery("turn", kind, Vec::new()),
+        ] {
+            assert!(matches!(
+                validate_turn_delivery(&port, &invalid),
+                Err(SpeechFailure::Refused(_))
+            ));
+        }
+        let mut value = port;
+        value.temporal = PortTemporal::Value;
+        assert!(validate_turn_delivery(
+            &value,
+            &delivery("turn", value.value_kind.clone(), vec![1])
+        )
+        .is_err());
+    }
 }
