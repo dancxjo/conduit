@@ -66,8 +66,7 @@ pub(super) fn play_selected(
     )
 }
 
-// The owner retains at most one prepared reading at this handoff. Carry it
-// inline so passing the result does not allocate another container.
+// Carry one prepared reading inline without allocating another container.
 #[allow(dead_code, clippy::large_enum_variant)]
 pub(super) enum PreparedSpokenTurn {
     Listening(SpokenAttendance),
@@ -357,6 +356,10 @@ fn play_reading_inner(
         "correlation_sha256":terminal.correlation_sha256,
         "batches":std::mem::take(receipts)}))
 }
+
+#[cfg(test)]
+#[path = "prepared_tests.rs"]
+mod prepared_tests;
 
 #[cfg(test)]
 pub(super) mod tests {
