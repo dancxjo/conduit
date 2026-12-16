@@ -1,5 +1,7 @@
 //! Affine fragment and selected socket custody on the coordinating Host.
-use super::{cohort_completion::ReleaseOutcome, committed_turn::CommittedTurn};
+use super::{
+    cohort_completion::ReleaseOutcome, committed_turn::CommittedTurn, mask_boundary::MaskBoundary,
+};
 #[cfg(unix)]
 use crate::durable_host_control::startup_member::{
     drive_owner_fragment_turn, SelectedTcpCords, TcpPreparation,
@@ -16,6 +18,7 @@ pub(super) struct LocalParticipant {
     prepared: PreparedMemberFragments,
     active: Option<CommittedMemberFragments>,
     turn: Option<CommittedTurn>,
+    mask: Option<MaskBoundary>,
     #[cfg(unix)]
     sockets: SelectedTcpCords,
     expires_at_millis: u64,
@@ -28,6 +31,7 @@ impl LocalParticipant {
             prepared,
             active: None,
             turn: None,
+            mask: None,
             #[cfg(unix)]
             sockets: SelectedTcpCords::default(),
             expires_at_millis,
@@ -42,6 +46,7 @@ impl LocalParticipant {
         host: &StdHost,
         body_name: &str,
     ) -> Result<(), String> {
+        self.mask = MaskBoundary::prepare(plan, self.receipt())?;
         self.turn =
             CommittedTurn::prepare(wake, plan, host.advertisement(), self.receipt(), body_name)?;
         Ok(())
@@ -51,10 +56,23 @@ impl LocalParticipant {
         let Some(turn) = self.turn.as_mut().filter(|turn| turn.needs_route()) else {
             return Ok(());
         };
-        let Ok(show) = owner.selected_owner_show() else {
-            return Ok(());
-        };
         let face = owner.local_face_snapshot()?;
+        let show = if let Some(mask) = &mut self.mask {
+            let active = self
+                .active
+                .as_mut()
+                .ok_or("selected Mask fragment is not committed")?;
+            mask.advance(active, &face)?;
+            let Some(show) = mask.show_for(&face) else {
+                return Ok(());
+            };
+            show.clone()
+        } else {
+            let Ok(show) = owner.selected_owner_show() else {
+                return Ok(());
+            };
+            show
+        };
         let proposal = owner
             .session
             .realization()

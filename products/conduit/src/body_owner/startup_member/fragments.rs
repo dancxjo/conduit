@@ -19,6 +19,8 @@ pub(super) use cohort_run::FragmentCohortRunTurn;
 mod committed_turn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
+#[path = "fragments/mask_boundary.rs"]
+mod mask_boundary;
 #[path = "fragments/resident_participant.rs"]
 mod resident_participant;
 use local_participant::LocalParticipant;

@@ -1,0 +1,167 @@
+//! Owner delivery and return of one exact Face-to-Show Mask occurrence.
+use conduit_body::BodyPlan;
+use conduit_core::{ActivePlayIdentity, ConnectionTrack, PortDirection, PortId};
+use conduit_face::{
+    ArtifactAcknowledgedSpokenShow, DirectArtifactAcknowledgedSpokenShow, Face, MaskShow,
+};
+use conduit_std_host::{CommittedMemberFragments, MemberFragmentPreparationReceipt};
+use std::io::Cursor;
+
+struct Boundary {
+    fragment: usize,
+    port: PortId,
+}
+
+pub(super) struct MaskBoundary {
+    input: Boundary,
+    output: Boundary,
+    output_play: ActivePlayIdentity,
+    encoded: Vec<u8>,
+    face: Option<Face>,
+    show: Option<MaskShow>,
+}
+
+impl MaskBoundary {
+    pub(super) fn prepare(
+        plan: &BodyPlan,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<Option<Self>, String> {
+        let mut chains = plan
+            .mask_topologies
+            .iter()
+            .flat_map(|topology| &topology.chains);
+        let Some(chain) = chains.next() else {
+            return Ok(None);
+        };
+        if chains.next().is_some() {
+            return Err("one Mask chain must be selected for the coordinator boundary".into());
+        }
+        let find = |direction, port: &str| {
+            let mut exact = chain.plan.fragments.iter().flat_map(|fragment| {
+                fragment
+                    .fore_ports
+                    .iter()
+                    .filter(move |fore| {
+                        fore.direction == direction
+                            && fore.front_port_id.as_str() == port
+                            && fore.track == ConnectionTrack::Payload
+                            && fore.selected_line.is_none()
+                    })
+                    .map(move |fore| (fragment, fore))
+            });
+            let (Some((fragment, fore)), None) = (exact.next(), exact.next()) else {
+                return Err("selected Mask has no exact local Face or Show Fore".to_owned());
+            };
+            let fragment_index = receipt
+                .fragments
+                .iter()
+                .position(|item| {
+                    item.fragment_id == fragment.fragment_id
+                        && item.play.plan_id == fragment.plan_id
+                })
+                .ok_or("selected Mask boundary is not in the coordinator's prepared custody")?;
+            Ok((
+                Boundary {
+                    fragment: fragment_index,
+                    port: fore.front_port_id.clone(),
+                },
+                fore.byte_capacity as usize,
+            ))
+        };
+        let (input, bytes) = find(PortDirection::Input, "face")?;
+        let (output, _) = find(PortDirection::Output, "show")?;
+        let output_play = receipt.fragments[output.fragment].play.clone();
+        Ok(Some(Self {
+            input,
+            output,
+            output_play,
+            encoded: vec![0; bytes],
+            face: None,
+            show: None,
+        }))
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        active: &mut CommittedMemberFragments,
+        current_face: &Face,
+    ) -> Result<(), String> {
+        if self.face.is_none() {
+            let mut writer = Cursor::new(self.encoded.as_mut_slice());
+            serde_json::to_writer(&mut writer, current_face)
+                .map_err(|error| format!("encode selected Mask Face: {error}"))?;
+            let bytes = writer.position() as usize;
+            let result = active[self.input.fragment]
+                .runtime_mut()
+                .admit_local_fore_input(&self.input.port, 0, &self.encoded[..bytes])?;
+            if result != (conduit_kernel::scheduler::RemoteIngressOutcome::Accepted { sequence: 0 })
+            {
+                return Ok(());
+            }
+            self.face = Some(current_face.clone());
+        }
+        if self.show.is_some() {
+            return Ok(());
+        }
+        let face = self.face.as_ref().expect("admitted Mask Face");
+        let expected = &self.output_play;
+        let mut decoded = None;
+        active[self.output.fragment]
+            .runtime_mut()
+            .deliver_local_fore(
+                &self.output.port,
+                ConnectionTrack::Payload,
+                |_, sequence, bytes| {
+                    decoded = Some(if sequence == 0 {
+                        decode_selected_show(bytes, face, expected)
+                    } else {
+                        Err("selected Mask Show has an unexpected sequence".into())
+                    });
+                    decoded.as_ref().is_some_and(Result::is_ok)
+                },
+            )?;
+        if let Some(decoded) = decoded {
+            self.show = Some(decoded?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn show_for(&self, face: &Face) -> Option<&MaskShow> {
+        (self.face.as_ref() == Some(face))
+            .then(|| self.show.as_ref())
+            .flatten()
+    }
+}
+
+fn decode_selected_show(
+    bytes: &[u8],
+    face: &Face,
+    play: &ActivePlayIdentity,
+) -> Result<MaskShow, String> {
+    let show =
+        if let Ok(result) = serde_json::from_slice::<DirectArtifactAcknowledgedSpokenShow>(bytes) {
+            result
+                .validate(face)
+                .map_err(|error| format!("selected direct Mask artifact: {error:?}"))?;
+            result.show
+        } else if let Ok(result) = serde_json::from_slice::<ArtifactAcknowledgedSpokenShow>(bytes) {
+            result
+                .validate_owner_artifact(face)
+                .map_err(|error| format!("selected generated Mask artifact: {error:?}"))?;
+            result.show
+        } else {
+            serde_json::from_slice::<MaskShow>(bytes)
+                .map_err(|error| format!("selected Mask Show: {error}"))?
+        };
+    show.validate(face)
+        .map_err(|error| format!("validate selected Mask Show: {error:?}"))?;
+    if show.show.active_play_id != play.active_play_id
+        || show.show.plan_id != play.plan_id
+        || show.show.host_id != play.host_id
+        || show.show.boot_id != play.boot_id
+        || show.show.lifecycle != conduit_face::ManifestationLifecycle::Available
+    {
+        return Err("selected Mask Show differs from its available fragment Play".into());
+    }
+    Ok(show)
+}
