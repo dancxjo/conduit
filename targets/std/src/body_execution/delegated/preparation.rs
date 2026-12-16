@@ -96,7 +96,7 @@ impl StdHost {
             &self.advertisement,
             self.playback.as_ref(),
             None,
-            None,
+            &[],
             &[],
             None,
         )?;

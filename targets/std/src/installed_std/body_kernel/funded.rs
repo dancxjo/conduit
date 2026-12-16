@@ -99,7 +99,7 @@ impl TickPreparationLayout {
             has_output,
             playback,
             [native, None],
-            interaction,
+            interaction.as_slice(),
             None,
             &[],
         )
@@ -115,7 +115,7 @@ impl TickPreparationLayout {
         has_output: bool,
         selected_playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         native: [Option<&crate::selected_native_source::InitializedNativeSource>; 2],
-        interaction: Option<&BodyLiveForeQueue>,
+        interactions: &[&BodyLiveForeQueue],
         residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
         inputs: &[ExternalForeInput],
     ) -> Result<Self, String> {
@@ -134,9 +134,7 @@ impl TickPreparationLayout {
                 .iter()
                 .flat_map(|part| &part.plan.fragments),
         )?;
-        if let Some(queue) = interaction {
-            fore::validate_interaction(request, queue)?;
-        }
+        let interaction_items = fore::validate_interactions(request, interactions)?;
         let first = &request.plan.plots[0].plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
@@ -177,7 +175,7 @@ impl TickPreparationLayout {
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
-                        && interaction.is_some_and(|queue| {
+                        && interactions.iter().any(|queue| {
                             queue.matches_plan(&part.plan, request.control)
                                 && queue.port().placement_id == gear.placement_id
                         }))
@@ -257,7 +255,7 @@ impl TickPreparationLayout {
                 add(&mut tick_vectors, backing)?;
             }
             for port in &part.plan.fragments[0].fore_ports {
-                if let Some(queue) = interaction.filter(|queue| queue.port() == port) {
+                if let Some(queue) = interactions.iter().find(|queue| queue.port() == port) {
                     items = items
                         .checked_add(port.item_capacity)
                         .ok_or("Tick Fore value items overflow")?;
@@ -302,7 +300,7 @@ impl TickPreparationLayout {
                     return Err("funded Tick accepts only acknowledged local output Fores".into());
                 }
                 maximum_deliveries =
-                    maximum_deliveries.max(fore::output_items(port, interaction, residence));
+                    maximum_deliveries.max(fore::output_items(port, interaction_items, residence));
                 fore_count = fore_count
                     .checked_add(1)
                     .ok_or("Tick Fore count overflow")?;
@@ -380,7 +378,13 @@ impl TickPreparationLayout {
         add(&mut peak, diagnostic::CAPACITY)?;
         add(&mut peak, diagnostic::CAPACITY)?;
         metadata(&mut peak, &lowered, n)?;
-        fore::backing(&mut peak, request, interaction, residence)?;
+        fore::backing(
+            &mut peak,
+            request,
+            interactions,
+            interaction_items,
+            residence,
+        )?;
         if let Some(selected) = residence {
             residence::prepare_bound(&mut peak, request, selected, inputs)?;
         }

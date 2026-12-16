@@ -138,7 +138,12 @@ mod tests {
         port.endpoint = RemoteEndpointId(2);
         port.cord = CordId(5);
         let second_feeder = LiveForeFeeder::prepare(&[&port], &second).unwrap();
-        let mut feeders = [first_feeder, second_feeder];
+        let mut group = PreparedForeInputs::Live(vec![first_feeder, second_feeder]);
+        assert_eq!(group.input_items(), 128);
+        assert_eq!(group.input_items_for_port(&port, 128), 64);
+        let PreparedForeInputs::Live(feeders) = &mut group else {
+            unreachable!()
+        };
         let command = conduit_todo_plot::TodoCommand::Add {
             text: "Milk".into(),
         }
@@ -153,11 +158,11 @@ mod tests {
             attempts: Vec::new(),
             closes: Vec::new(),
         };
-        feed_next(&mut feeders, &mut ingress).unwrap();
+        feed_next(feeders, &mut ingress).unwrap();
         assert_eq!(first.status().kernel_admitted, 0);
         assert_eq!(second.status().kernel_admitted, 1);
         ingress.pressured = false;
-        feed_next(&mut feeders, &mut ingress).unwrap();
+        feed_next(feeders, &mut ingress).unwrap();
         assert_eq!(first.status().kernel_admitted, 1);
         assert_eq!(
             ingress.attempts,
