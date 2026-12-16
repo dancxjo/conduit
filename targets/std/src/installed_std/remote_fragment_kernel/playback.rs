@@ -67,6 +67,9 @@ impl InstalledRemoteFragment {
         if !self.playback_request(request.node, request.call)? {
             return Ok(false);
         }
+        if !self.scheduler.host_call_is_pending(request) {
+            return Err("remote audio/play no longer owns the dispatched request".into());
+        }
         let input = self
             .scheduler
             .host_value(request.input.value)
