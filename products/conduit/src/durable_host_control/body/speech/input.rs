@@ -28,12 +28,13 @@ pub(super) struct SpokenInputInbox {
     play: BodyPlayIdentity,
     state: Arc<SlotState>,
     receiver: Receiver<ExternalForeDelivery>,
+    pending: Option<ExternalForeDelivery>,
 }
 
 #[allow(dead_code)]
-pub(super) enum SpokenInput {
+pub(super) enum SpokenInput<'a> {
     Waiting,
-    Turn(ExternalForeDelivery),
+    Turn(&'a ExternalForeDelivery),
     Closed,
     Interrupted,
 }
@@ -65,6 +66,7 @@ impl SpokenInputOutput {
                 play,
                 state,
                 receiver,
+                pending: None,
             },
         )
     }
@@ -106,24 +108,49 @@ impl BodyForeOutputAdapter for SpokenInputOutput {
 }
 
 impl SpokenInputInbox {
+    /// Hold the exact turn while its selected reading or chat action is pressured.
     #[allow(dead_code)]
-    pub(super) fn poll(&self, current: &BodyPlayIdentity) -> Result<SpokenInput, SpeechFailure> {
+    pub(super) fn poll(
+        &mut self,
+        current: &BodyPlayIdentity,
+    ) -> Result<SpokenInput<'_>, SpeechFailure> {
         if current != &self.play {
             return Err(SpeechFailure::Refused(
                 "spoken input inbox belongs to another Body Play".into(),
             ));
         }
-        Ok(match self.receiver.try_recv() {
-            Ok(delivery) => {
-                self.state.occupied.store(false, Ordering::Release);
-                SpokenInput::Turn(delivery)
-            }
-            Err(TryRecvError::Empty) => SpokenInput::Waiting,
-            Err(TryRecvError::Disconnected) if self.state.closed.load(Ordering::Acquire) => {
-                SpokenInput::Closed
-            }
-            Err(TryRecvError::Disconnected) => SpokenInput::Interrupted,
-        })
+        if self.pending.is_none() {
+            self.pending = match self.receiver.try_recv() {
+                Ok(delivery) => Some(delivery),
+                Err(TryRecvError::Empty) => return Ok(SpokenInput::Waiting),
+                Err(TryRecvError::Disconnected) if self.state.closed.load(Ordering::Acquire) => {
+                    return Ok(SpokenInput::Closed);
+                }
+                Err(TryRecvError::Disconnected) => return Ok(SpokenInput::Interrupted),
+            };
+        }
+        Ok(SpokenInput::Turn(
+            self.pending.as_ref().expect("polled turn is pending"),
+        ))
+    }
+
+    /// Release the admitted slot only after the owner settles the offered turn.
+    #[allow(dead_code)]
+    pub(super) fn acknowledge(
+        &mut self,
+        current: &BodyPlayIdentity,
+        sequence: u64,
+    ) -> Result<(), SpeechFailure> {
+        if current != &self.play
+            || self.pending.as_ref().map(|turn| turn.sequence) != Some(sequence)
+        {
+            return Err(SpeechFailure::Refused(
+                "spoken acknowledgement differs from the pending turn or Body Play".into(),
+            ));
+        }
+        self.pending = None;
+        self.state.occupied.store(false, Ordering::Release);
+        Ok(())
     }
 }
 
@@ -151,7 +178,7 @@ mod tests {
             byte_capacity: 4,
             selected_line: None,
         };
-        let (mut output, inbox) = SpokenInputOutput::channel(play.clone(), fore);
+        let (mut output, mut inbox) = SpokenInputOutput::channel(play.clone(), fore);
         let value = ExternalForeDelivery::new(
             port_id("turn"),
             ConnectionTrack::Payload,
@@ -177,7 +204,16 @@ mod tests {
             vec![],
         );
         output.deliver(&close).unwrap();
-        assert!(matches!(inbox.poll(&play), Ok(SpokenInput::Turn(received)) if received == value));
+        assert!(matches!(inbox.poll(&play), Ok(SpokenInput::Turn(received)) if received == &value));
+        assert!(inbox.acknowledge(&successor, value.sequence).is_err());
+        assert!(inbox.acknowledge(&play, value.sequence + 1).is_err());
+        assert!(!output.ready(&value.front_port_id, value.track, value.bytes.len()));
+        assert!(matches!(inbox.poll(&play), Ok(SpokenInput::Turn(received)) if received == &value));
+        inbox
+            .acknowledge(&play, value.sequence)
+            .map_err(SpeechFailure::detail)
+            .unwrap();
+        assert!(inbox.acknowledge(&play, value.sequence).is_err());
         assert!(matches!(inbox.poll(&play), Ok(SpokenInput::Closed)));
     }
 }
