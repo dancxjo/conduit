@@ -19,6 +19,35 @@ pub(super) struct Worker {
     cancellation: generation_transport::Cancellation,
     pub(super) next_sequence: u64,
 }
+pub(super) fn supports(kind: &str) -> bool {
+    matches!(
+        kind,
+        conduit_ai::LLM_GENERATE_FLOW_KIND | conduit_ai::LLM_PRESENT_KIND
+    )
+}
+
+fn placement_bounds(placement: &PlannedGear) -> Option<(usize, usize)> {
+    if placement.kind_id.as_str() == conduit_ai::LLM_PRESENT_KIND {
+        let [call] = placement.host_calls.as_slice() else {
+            return None;
+        };
+        if call.contract_id.as_str() != conduit_ai::LOCAL_MODEL_OPERATION
+            || call.maximum_in_flight != 1
+        {
+            return None;
+        }
+        Some((
+            call.maximum_input_bytes as usize,
+            call.maximum_output_bytes as usize,
+        ))
+    } else {
+        Some((
+            configuration_count(placement, "maximum-input-bytes")? as usize,
+            configuration_count(placement, "maximum-output-bytes")? as usize,
+        ))
+    }
+}
+
 impl Worker {
     pub(super) fn prepare(
         owner: &OllamaLocalModelAdapter,
@@ -26,21 +55,20 @@ impl Worker {
     ) -> Result<Self, String> {
         let placements = placements
             .iter()
-            .filter(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
+            .filter(|p| supports(p.kind_id.as_str()))
             .cloned()
             .collect::<Vec<_>>();
         if placements.is_empty() || placements.len() > 8 {
             return Err("generation worker requires 1 to 8 admitted placements".into());
         }
-        let bound = |name| {
+        let (input, output) =
             placements
                 .iter()
-                .map(|p| configuration_count(p, name))
-                .collect::<Option<Vec<_>>>()
-                .map(|v| v.into_iter().max().unwrap_or(0) as usize)
-        };
-        let input = bound("maximum-input-bytes").ok_or("worker input bound missing")?;
-        let output = bound("maximum-output-bytes").ok_or("worker output bound missing")?;
+                .try_fold((0, 0), |(input, output), placement| {
+                    let (next_input, next_output) = placement_bounds(placement)
+                        .ok_or("model effect worker requires exact input and output bounds")?;
+                    Ok::<_, &str>((input.max(next_input), output.max(next_output)))
+                })?;
         if input > conduit_ai::MAXIMUM_LLM_INPUT_BYTES as usize
             || output > conduit_ai::MAXIMUM_LLM_OUTPUT_BYTES as usize
         {

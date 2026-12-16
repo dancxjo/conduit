@@ -60,7 +60,10 @@ impl<'a> InstalledLocalModelHost<'a> {
         {
             return Ok(Some(ModelHostCompletion::Refused));
         }
-        if !stream && placement.kind_id.as_str() != conduit_ai::LLM_GENERATE_FLOW_KIND {
+        if !stream && !matches!(
+            placement.kind_id.as_str(),
+            conduit_ai::LLM_GENERATE_FLOW_KIND | conduit_ai::LLM_PRESENT_KIND
+        ) {
             return model_host::execute(
                 conduit_ai::LOCAL_MODEL_OPERATION,
                 placement,

@@ -87,7 +87,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         }
         if placements
             .iter()
-            .any(|p| p.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND)
+            .any(|placement| generation_worker::supports(placement.kind_id.as_str()))
         {
             self.generation_worker = Some(generation_worker::Worker::prepare(self, placements)?);
         }
