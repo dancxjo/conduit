@@ -79,3 +79,34 @@ printf 'turn text\n' > "${out}.txt"
     drop(adapter);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn pending_whisper_clip_yields_and_cancellation_retires_its_workspace() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+while [ ! -f "$0.release" ]; do sleep 0.01; done
+exit 0
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(3)))
+        .unwrap();
+    let language = crate::hosted_language::tests::request("language/english");
+    let frame = pcm(&[1, 2, 3, 4]);
+    let clip = conduit_audio::encode_pcm_clip(&[&frame]).unwrap();
+
+    let mut pending = adapter.begin_clip(&clip, &language, || false).unwrap();
+    assert!(adapter
+        .poll_recognition(&mut pending, false)
+        .unwrap()
+        .is_none());
+    assert_eq!(fs::read_dir(&adapter.workspace).unwrap().count(), 1);
+    assert_eq!(
+        adapter.poll_recognition(&mut pending, true),
+        Err(WhisperFailure::Cancelled)
+    );
+    assert_eq!(fs::read_dir(&adapter.workspace).unwrap().count(), 0);
+    assert!(adapter.take_receipt().is_none());
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -2,7 +2,7 @@
 use super::WhisperFailure;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -42,23 +42,85 @@ impl Drop for CallFiles {
     }
 }
 
-pub(super) fn read_transcript(path: &Path, text_limit: u16) -> Result<String, WhisperFailure> {
-    // The text limit applies after trimming provider formatting. Admit a
-    // separate finite formatting allowance, rather than reading an unbounded file.
-    let maximum = u64::from(text_limit) + 4096;
-    let file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
+const TRANSCRIPT_FORMATTING_BYTES: usize = 4096;
+pub(super) const TRANSCRIPT_READ_BYTES: usize =
+    transcript_extent_with_sentinel(conduit_tongues::MAXIMUM_RECOGNIZED_TEXT_BYTES as u16);
+
+pub(super) const fn transcript_extent_with_sentinel(text_limit: u16) -> usize {
+    text_limit as usize + TRANSCRIPT_FORMATTING_BYTES + 1
+}
+
+pub(super) fn read_transcript<'a>(
+    path: &Path,
+    text_limit: u16,
+    output: &'a mut [u8; TRANSCRIPT_READ_BYTES],
+) -> Result<&'a str, WhisperFailure> {
+    // Read one extra byte so a provider writing after the metadata check
+    // cannot be mistaken for a complete transcript within the limit.
+    let extent = transcript_extent_with_sentinel(text_limit);
+    let maximum = extent - 1;
+    let output = output
+        .get_mut(..extent)
+        .ok_or(WhisperFailure::OutputOverflow)?;
+    let mut file = fs::File::open(path).map_err(|_| WhisperFailure::ReadFailed)?;
     let metadata = file.metadata().map_err(|_| WhisperFailure::ReadFailed)?;
-    if !metadata.is_file() || metadata.len() > maximum {
+    if !metadata.is_file() || metadata.len() > maximum as u64 {
         return Err(WhisperFailure::OutputOverflow);
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(maximum + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| WhisperFailure::ReadFailed)?;
-    if bytes.len() as u64 > maximum {
-        return Err(WhisperFailure::OutputOverflow);
+    let mut length = 0;
+    loop {
+        match file.read(&mut output[length..]) {
+            Ok(0) => break,
+            Ok(read) => length += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(WhisperFailure::ReadFailed),
+        }
+        if length > maximum {
+            return Err(WhisperFailure::OutputOverflow);
+        }
     }
-    String::from_utf8(bytes).map_err(|_| WhisperFailure::ReadFailed)
+    std::str::from_utf8(&output[..length]).map_err(|_| WhisperFailure::ReadFailed)
+}
+
+pub(super) fn write_wav<'a>(
+    path: &Path,
+    payload_len: u32,
+    blocks: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<(), WhisperFailure> {
+    let riff_len = payload_len
+        .checked_add(36)
+        .ok_or(WhisperFailure::AudioOverflow)?;
+    let mut file = fs::File::create(path).map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"RIFF")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&riff_len.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&16_000_u32.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&32_000_u32.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&2_u16.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&16_u16.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(b"data")
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    file.write_all(&payload_len.to_le_bytes())
+        .map_err(|_| WhisperFailure::InvalidProvider)?;
+    let mut remaining = payload_len as usize;
+    for block in blocks {
+        remaining = remaining
+            .checked_sub(block.len())
+            .ok_or(WhisperFailure::AudioOverflow)?;
+        file.write_all(block)
+            .map_err(|_| WhisperFailure::InvalidProvider)?;
+    }
+    if remaining != 0 {
+        return Err(WhisperFailure::InvalidPcm);
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -81,9 +143,29 @@ mod tests {
             .set_len(1024 * 1024)
             .unwrap();
         assert_eq!(
-            read_transcript(&text, 256),
+            read_transcript(&text, 256, &mut [0; TRANSCRIPT_READ_BYTES]),
             Err(WhisperFailure::OutputOverflow)
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn transcript_uses_caller_storage_and_keeps_utf8_and_extent_checks() {
+        let (root, _, _) = crate::hosted_speech_recognition::tests::fixture("#!/bin/sh\nexit 99\n");
+        let text = root.join("result.txt");
+        let mut output = [0; TRANSCRIPT_READ_BYTES];
+        let exact = vec![b' '; 256 + TRANSCRIPT_FORMATTING_BYTES];
+        fs::write(&text, &exact).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let result = read_transcript(&text, 256, &mut output);
+        assert_eq!(probe.finish_bytes(), 0);
+        assert_eq!(result.unwrap().as_bytes(), exact);
+        fs::write(&text, [0xff]).unwrap();
+        assert_eq!(
+            read_transcript(&text, 256, &mut output),
+            Err(WhisperFailure::ReadFailed)
+        );
+        fs::write(&text, b"new turn").unwrap();
+        assert_eq!(read_transcript(&text, 256, &mut output), Ok("new turn"));
         fs::remove_dir_all(root).unwrap();
     }
 }
