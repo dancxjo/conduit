@@ -143,6 +143,24 @@ mod source_tests {
     }
 
     #[test]
+    fn standing_microphone_can_be_pinned_in_a_checked_linux_image() {
+        let source = source()
+            .replace(
+                conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION,
+                conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION,
+            )
+            .replace("  limits =", r#"  capability = {kind: "media/capture-pcm-until-stop", pinned_implementation: "std/alsa-plug-microphone-pcm-until-stop@1"}
+  need = {id: "std/audio/alsa-input/fixture/usb-microphone/card-CMTECK/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}
+  limits ="#)
+            .replace("heap_arena_bytes: 67108864", "heap_arena_bytes: 268435456");
+        let checked = checked(&source).unwrap();
+        let profile = conduit_host_make::canonical_profile_json(checked.profile()).unwrap();
+        let profile = String::from_utf8(profile).unwrap();
+        assert!(profile.contains(conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION));
+        assert!(profile.contains("fixture/usb-microphone/card-CMTECK/device-0"));
+    }
+
+    #[test]
     fn microphone_source_round_trips_and_initialization_changes_exact_identity() {
         let first = checked(&source()).unwrap();
         let encoded = canonical_host_configuration_conduit(first.configuration()).unwrap();
