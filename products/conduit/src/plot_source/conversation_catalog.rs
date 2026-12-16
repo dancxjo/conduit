@@ -112,11 +112,13 @@ mod tests {
         source.check().unwrap();
         let authored = source.expand_entry_for_authoring().unwrap();
         assert_eq!(authored.expanded.name, "live-transcript");
-        assert!(authored
-            .expanded
-            .gears
-            .iter()
-            .any(|gear| gear.kind_id.as_str() == "face/text"));
+        assert!(
+            authored
+                .expanded
+                .gears
+                .iter()
+                .any(|gear| gear.kind_id.as_str() == "face/text")
+        );
     }
 
     #[test]
@@ -181,6 +183,39 @@ mod tests {
                 "speech/commit-recognized-turn",
                 "speech/endpoint-windows",
                 "speech/recognize-windows",
+            ]),
+        );
+    }
+
+    #[test]
+    fn standing_microphone_keeps_committed_speech_on_a_closing_flow() {
+        let source = format!(
+            "{}\n{}",
+            include_str!("../../../../plots/live-transcript/main.conduit"),
+            r#"plot standing-input-proof (
+                >> stop: Empty
+                turn: ChatMessage...| >>
+            ) {
+                input: standing-microphone-committed-speech-input
+                stop >> input.stop
+                input.turn >> turn
+            }"#
+        );
+        let source = super::super::parse(&source).unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(
+            authored
+                .expanded
+                .gears
+                .iter()
+                .map(|gear| gear.kind_id.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([
+                "media/capture-pcm-until-stop",
+                "speech/endpoint-windows",
+                "speech/recognize-windows",
+                "speech/commit-recognized-turn",
             ]),
         );
     }
