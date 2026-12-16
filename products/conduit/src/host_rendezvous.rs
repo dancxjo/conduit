@@ -9,7 +9,7 @@ use conduit_core::{HostAdvertisement, PoolRealizationEnvelope, PoolRealizationOb
 use conduit_std_host::websocket::{
     NativeWebSocketError, NativeWebSocketLine, NativeWebSocketListener,
 };
-use conduit_wire::{decode_session_frame, SessionMessage};
+use conduit_wire::{SessionMessage, decode_session_frame};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use crate::cli::RendezvousCarrier;
 
+mod joined_pool_stream;
 mod secure;
 mod startup_member;
 #[cfg(test)]
@@ -289,7 +290,9 @@ fn serve_websocket(state_dir: &Path, timeout_seconds: u64) -> Result<(), String>
         let mut line = listener
             .accept_with_timeout(Duration::from_secs(timeout_seconds))
             .map_err(debug("accept rendezvous Line"))?;
-        println!("Initial Host connection accepted; rendezvous deadline cleared. Retaining the Line until explicit close or loss.");
+        println!(
+            "Initial Host connection accepted; rendezvous deadline cleared. Retaining the Line until explicit close or loss."
+        );
         run_session(
             &mut line,
             state_dir,
@@ -456,27 +459,9 @@ fn run_session_with_join(
     let mut membership_retained = false;
     let mut body_context_installed = false;
     let mut remote_prepared: Option<conduit_core::ActivePlayIdentity> = None;
-    let mut pool_member = false;
-    let mut poll_stream = false;
+    let mut pool_stream = joined_pool_stream::JoinedPoolStream::default();
     loop {
-        let ingress = if poll_stream {
-            let Some(frame) = line.poll_receive(Duration::from_millis(25))? else {
-                let active = remote_prepared.as_ref().expect("retained pool member");
-                let exchange = crate::durable_host_control::poll_pool_stream(
-                    state_dir,
-                    active.active_play_id.as_str(),
-                )?;
-                for response in exchange.responses {
-                    line.send(&response)?;
-                }
-                poll_stream = exchange.active;
-                continue;
-            };
-            decode_joined(frame)?
-        } else {
-            receive_joined(line)?
-        };
-        match ingress {
+        match pool_stream.receive(state_dir, line, remote_prepared.as_ref())? {
             JoinedIngress::Control(Ingress::Admitted {
                 protocol,
                 credential,
@@ -572,15 +557,8 @@ fn run_session_with_join(
                 if remote_prepared.is_some() {
                     return Err("joined Host Line already owns one remote play".into());
                 }
-                let streamed = plan.fragments.iter()
-                    .flat_map(|fragment| &fragment.shared_pools)
-                    .find(|pool| pool.pool_id == selection.pool_id)
-                    .is_some_and(|pool| pool.member_front.outputs().iter().any(|port| {
-                        port.value_kind.as_str() == conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND
-                    }));
-                if streamed && !line.supports_interruptible_exchange() {
-                    return Err("streamed pool requires an interruptible joined Line".into());
-                }
+                let streamed =
+                    joined_pool_stream::requires_stream(&plan, &selection, line)?;
                 let preparation = crate::durable_host_control::prepare_pool_member(
                     state_dir,
                     &truth.advertisement,
@@ -597,7 +575,7 @@ fn run_session_with_join(
                     },
                 )?;
                 remote_prepared = Some(preparation.identity);
-                pool_member = streamed;
+                pool_stream.prepared(streamed);
             }
             JoinedIngress::Frame(frame) if remote_prepared.is_some() => {
                 exchange_joined_frame(
@@ -606,7 +584,7 @@ fn run_session_with_join(
                     remote_prepared.as_ref().expect("guarded remote identity"),
                     &frame,
                 )?;
-                poll_stream = pool_member;
+                pool_stream.exchanged();
             }
             JoinedIngress::Control(Ingress::ReleaseRemote { protocol })
                 if protocol == PROTOCOL && remote_prepared.is_some() =>
@@ -614,8 +592,7 @@ fn run_session_with_join(
                 crate::durable_host_control::release_remote(state_dir)?;
                 send(line, &Egress::RemoteReleased { protocol: PROTOCOL })?;
                 remote_prepared = None;
-                pool_member = false;
-                poll_stream = false;
+                pool_stream = Default::default();
             }
             JoinedIngress::Control(Ingress::Close { protocol }) if protocol == PROTOCOL => {
                 if remote_prepared.is_some() {
