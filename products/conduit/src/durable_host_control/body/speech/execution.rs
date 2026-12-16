@@ -5,6 +5,7 @@ use conduit_core::{ConnectionTrack, PlannedForePort, PortDirection, PortTemporal
 use conduit_std_host::spoken_face_mask::{CommittedSpokenTurn, ReaderCommand, SpokenFaceSession};
 use conduit_std_host::ExternalForeDelivery;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 #[path = "batch.rs"]
 pub(super) mod batch;
 
@@ -62,8 +63,78 @@ pub(super) fn play_selected(
     )
 }
 
+/// One Body owner's conversational attention for the selected listening Play.
+#[allow(dead_code)] // Retained by the owner when it binds its committed speech Fore.
+pub(super) struct SpokenAttention {
+    play: BodyPlayIdentity,
+    addresses: conduit_text::AddressSet,
+    followup_window: Duration,
+    active_until: Option<Instant>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SpokenAttendance {
+    Unaddressed,
+    AddressOnly,
+    Conversation,
+}
+
+#[allow(dead_code)]
+impl SpokenAttention {
+    pub(super) fn new(
+        play: BodyPlayIdentity,
+        addresses: conduit_text::AddressSet,
+        followup_window: Duration,
+    ) -> Self {
+        Self {
+            play,
+            addresses,
+            followup_window,
+            active_until: None,
+        }
+    }
+
+    fn attend(
+        &mut self,
+        play: &BodyPlayIdentity,
+        text: &str,
+        now: Instant,
+    ) -> Result<SpokenAttendance, SpeechFailure> {
+        if play != &self.play {
+            return Err(SpeechFailure::Refused(
+                "spoken attention belongs to another Body Play".into(),
+            ));
+        }
+        let addressed = self.addresses.detect(text).map_err(|error| {
+            SpeechFailure::Refused(format!("spoken address refused: {error:?}"))
+        })?;
+        let result = match addressed {
+            conduit_text::AddressDetection::Addressed(address) => {
+                if address.utterance().trim().is_empty() {
+                    SpokenAttendance::AddressOnly
+                } else {
+                    SpokenAttendance::Conversation
+                }
+            }
+            conduit_text::AddressDetection::NotAddressed => {
+                if !self.active_until.is_some_and(|deadline| now < deadline) {
+                    self.active_until = None;
+                    return Ok(SpokenAttendance::Unaddressed);
+                }
+                SpokenAttendance::Conversation
+            }
+        };
+        self.active_until =
+            Some(now.checked_add(self.followup_window).ok_or_else(|| {
+                SpeechFailure::Refused("spoken attention deadline overflow".into())
+            })?);
+        Ok(result)
+    }
+}
+
 #[allow(dead_code)] // Consumed when the owner binds its committed speech Fore.
 pub(super) enum CommittedTurnPlayback {
+    Listening(SpokenAttendance),
     Reading(Value),
     Chat(conduit_face::FaceInteraction),
 }
@@ -81,13 +152,25 @@ pub(super) fn play_committed_turn(
     current_play: &BodyPlayIdentity,
     origin: PreparedBodyFragment<'_>,
     delivery: &ExternalForeDelivery,
-    addresses: Option<&conduit_text::AddressSet>,
+    attention: &mut SpokenAttention,
     sequence: u64,
 ) -> Result<CommittedTurnPlayback, SpeechFailure> {
     let encoded_message = selected_committed_delivery(current_play, origin, face, delivery)?;
     let mut reader = selected_reader(face, show)?;
+    let message = conduit_tongues::decode_committed_user_message(encoded_message)
+        .map_err(|error| SpeechFailure::Refused(format!("committed speech refused: {error:?}")))?;
+    let attendance = attention.attend(current_play, &message.text, Instant::now())?;
+    if attendance != SpokenAttendance::Conversation {
+        return Ok(CommittedTurnPlayback::Listening(attendance));
+    }
     let turn = reader
-        .route_committed_turn(face, show, encoded_message, addresses, sequence)
+        .route_committed_turn(
+            face,
+            show,
+            encoded_message,
+            Some(&attention.addresses),
+            sequence,
+        )
         .map_err(|error| {
             SpeechFailure::Refused(format!("selected spoken turn refused: {error:?}"))
         })?;
@@ -307,6 +390,51 @@ fn play_reading_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spoken_attention_requires_an_address_and_keeps_followups_in_the_same_play() {
+        let play = BodyPlayIdentity {
+            active_play_id: "body-play/current".into(),
+            body_id: "body/pete".into(),
+            wake_id: "wake/1".into(),
+            plan_id: "body-plan/1".into(),
+            play_sequence: 2,
+        };
+        let window = Duration::from_secs(10);
+        let mut attention = SpokenAttention::new(
+            play.clone(),
+            conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap(),
+            window,
+        );
+        let start = Instant::now();
+        let question = "What time is it?";
+        let mut attend = |text, seconds| {
+            attention
+                .attend(&play, text, start + Duration::from_secs(seconds))
+                .map_err(SpeechFailure::detail)
+                .unwrap()
+        };
+        assert_eq!(attend(question, 0), SpokenAttendance::Unaddressed);
+        assert_eq!(attend("Pete", 1), SpokenAttendance::AddressOnly);
+        assert_eq!(attend(question, 2), SpokenAttendance::Conversation);
+        assert_eq!(
+            attend("What are you doing?", 11),
+            SpokenAttendance::Conversation
+        );
+        assert_eq!(attend(question, 21), SpokenAttendance::Unaddressed);
+        assert_eq!(
+            attend("Pete Oakesworth, what time is it?", 22),
+            SpokenAttendance::Conversation
+        );
+
+        let mut next = play.clone();
+        next.active_play_id = "body-play/successor".into();
+        next.play_sequence += 1;
+        assert!(matches!(
+            attention.attend(&next, question, start + Duration::from_secs(23)),
+            Err(SpeechFailure::Refused(_))
+        ));
+    }
 
     #[test]
     fn committed_delivery_matches_live_custody_and_the_aggregate_body_face() {
