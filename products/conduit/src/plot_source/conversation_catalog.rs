@@ -52,6 +52,35 @@ mod tests {
     }
 
     #[test]
+    fn public_catalog_admits_the_deterministic_speaker_mask() {
+        let source = conduit_std_host::direct_spoken_mask::speaker_source("spoken-direct-speaker");
+        let checked = super::super::parse(&source).unwrap();
+        checked.check().unwrap();
+        let mask = checked.expand_entry_for_authoring().unwrap();
+        conduit_face::MaskPlot::admit(&mask).unwrap();
+        let audio_sinks: std::collections::BTreeSet<_> = mask
+            .expanded
+            .connections
+            .iter()
+            .filter(|cord| cord.source_port_id.as_str() == "converted")
+            .map(|cord| cord.sink_gear_id.as_str())
+            .collect();
+        assert_eq!(audio_sinks.len(), 2);
+        for kind in [
+            "face/direct-face-wording",
+            "face/direct-artifact-show",
+            "audio/play",
+        ] {
+            assert!(
+                mask.expanded
+                    .gears
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == kind)
+            );
+        }
+    }
+
+    #[test]
     fn public_catalog_checks_and_expands_the_body_chat_face() {
         let source =
             super::super::parse(include_str!("../../../../plots/body-chat/main.conduit")).unwrap();
