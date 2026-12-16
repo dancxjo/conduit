@@ -120,13 +120,17 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                 .unwrap()
             };
             let question = recognize("What time is it?");
+            let encoded = conduit_tongues::encode_committed_user_message(&question).unwrap();
             let mut invalid = recognize("What time is it?");
             invalid.source = "partial-recognition".into();
+            let invalid = serde_json::to_vec(&invalid).unwrap();
             assert!(matches!(
                 reader.command_committed_reading(face, show, &invalid, sequence + 1),
                 Err(crate::spoken_face_mask::SpokenFaceRefusal::InvalidValue)
             ));
-            let follow_up = recognize("What are you doing?");
+            let follow_up =
+                conduit_tongues::encode_committed_user_message(&recognize("What are you doing?"))
+                    .unwrap();
             assert!(reader
                 .command_committed_reading(face, show, &follow_up, sequence + 1)
                 .unwrap()
@@ -134,12 +138,12 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             let mut stale = face.clone();
             stale.revision += 1;
             assert!(matches!(
-                reader.command_committed_reading(&stale, show, &question, sequence + 1),
+                reader.command_committed_reading(&stale, show, &encoded, sequence + 1),
                 Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleFace)
             ));
             assert!(
                 reader
-                    .command_committed_reading(face, show, &question, sequence + 1)
+                    .command_committed_reading(face, show, &encoded, sequence + 1)
                     .unwrap()
                     .unwrap()
                     .reading

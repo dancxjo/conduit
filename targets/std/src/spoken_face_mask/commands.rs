@@ -7,12 +7,12 @@ impl SpokenFaceSession {
         &mut self,
         current_face: &Face,
         current_show: &MaskShow,
-        message: &conduit_tongues::CommittedUserMessage,
+        encoded_message: &[u8],
         sequence: u64,
     ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
-        let text = conduit_tongues::project_committed_turn_text(message)
+        let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
-        let Some(command) = ReaderCommand::requested_reading(text) else {
+        let Some(command) = ReaderCommand::requested_reading(&message.text) else {
             return Ok(None);
         };
         let result = self.command(current_face, current_show, command, sequence)?;
