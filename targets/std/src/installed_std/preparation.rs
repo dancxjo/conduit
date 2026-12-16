@@ -228,6 +228,7 @@ pub(crate) fn lower_fragment_with_continuity(
     fragment: &PlanFragment,
     continuity: bool,
 ) -> Result<LoweredPlanFragment, String> {
+    super::finite_microphone_back::validate_fragment(fragment)?;
     let mut profile = state_storage_profile();
     if continuity {
         profile = profile.with_owned_state_continuity();

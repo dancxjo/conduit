@@ -15,6 +15,7 @@ use super::data_text_back::DataTextBack;
 use super::distance_frequency_back::DistanceFrequencyBack;
 use super::face_composition::{FaceCompositionBack, GraphicsFaceBack};
 use super::final_normalized_pattern_back::FinalNormalizedPatternBack;
+use super::finite_microphone_back::FiniteMicrophoneBack;
 use super::flow_first_back::FlowFirstBack;
 use super::flow_gate_back::FlowGateScalarBack;
 use super::flow_join_by_key_back::FlowJoinByKeyBack;
@@ -111,6 +112,7 @@ pub(super) enum InstalledBack {
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
     MicrophoneClip(MicrophoneClipBack),
+    FiniteMicrophone(FiniteMicrophoneBack),
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),
     RecognizedTurnCommit(RecognizedTurnCommitBack),

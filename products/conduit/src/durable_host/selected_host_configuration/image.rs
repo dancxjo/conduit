@@ -351,6 +351,20 @@ impl Selection {
                 },
             );
         }
+        if checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == "audio/microphone")
+        {
+            return StdHost::from_selected_timer_and_finite_microphone_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                selected.as_ref(),
+            );
+        }
         if let Some(selected) = selected {
             StdHost::from_selected_timer_and_playback_image(
                 config,
