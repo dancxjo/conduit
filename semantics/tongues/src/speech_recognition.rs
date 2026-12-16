@@ -235,6 +235,7 @@ pub fn speech_clip_recognition_contract() -> SpeechRecognitionContract {
 
 /// Recognize successive, already delimited clips without closing between turns.
 pub const SPEECH_RECOGNIZE_WINDOWS_KIND: &str = "speech/recognize-windows";
+pub const MAXIMUM_RECOGNITION_WINDOWS: u16 = 32;
 
 pub fn speech_window_flow_recognition_contract() -> SpeechRecognitionContract {
     let mut contract = speech_clip_recognition_contract();
