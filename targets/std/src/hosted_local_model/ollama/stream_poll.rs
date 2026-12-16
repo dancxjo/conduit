@@ -4,7 +4,14 @@ use super::{
 };
 use crate::hosted_local_model::ollama_stream::{empty, Session, Step};
 use conduit_ai::{GeneratedTextFlowEvidence, GeneratedTextFlowTerminal};
-use conduit_core::PlannedGear;
+use conduit_core::{PlacementId, PlannedGear};
+use sha2::{Digest, Sha256};
+
+pub(super) struct ActiveStream {
+    placement: PlacementId,
+    input_sha256: [u8; 32],
+    pub(super) session: Session,
+}
 
 impl OllamaLocalModelAdapter {
     pub(super) fn ensure_stream(
@@ -16,22 +23,34 @@ impl OllamaLocalModelAdapter {
         if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
             return Err(lost());
         }
-        if self.active_stream.is_some() {
-            return Ok(());
+        let input_sha256 = Sha256::digest(input).into();
+        if let Some(active) = &self.active_stream {
+            return if active.placement == placement.placement_id
+                && active.input_sha256 == input_sha256
+            {
+                Ok(())
+            } else {
+                Err(lost())
+            };
         }
         let input = std::str::from_utf8(input).map_err(|_| lost())?;
         let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
             .unwrap_or(self.offer.limits.work.maximum_output_bytes())
             .min(self.offer.limits.work.maximum_output_bytes());
         let maximum_tokens = (maximum_output_bytes / 8).clamp(1, 512);
-        self.active_stream = Some(Session::spawn(
+        let session = Session::spawn(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
             &self.model_name,
             input,
             maximum_tokens,
             maximum_output_bytes,
-        )?);
+        )?;
+        self.active_stream = Some(ActiveStream {
+            placement: placement.placement_id.clone(),
+            input_sha256,
+            session,
+        });
         Ok(())
     }
 
@@ -68,6 +87,14 @@ mod tests {
 
         assert_eq!(adapter.begin_stream_step(&selected, b"fixture"), None);
         server.request();
+        assert_eq!(adapter.poll_stream_step(), None);
+
+        let Some(LocalModelStreamStep::Terminal(refused)) =
+            adapter.begin_stream_step(&selected, b"changed request")
+        else {
+            panic!("changed input must not attach to the active stream");
+        };
+        assert_eq!(*refused.terminal(), GeneratedTextFlowTerminal::ProviderLost);
         assert_eq!(adapter.poll_stream_step(), None);
 
         server.send_late();
