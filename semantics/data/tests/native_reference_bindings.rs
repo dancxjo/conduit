@@ -70,6 +70,10 @@ fn generated_reference_bindings_enforce_exact_leaf_contracts() {
         ),
     )
     .unwrap();
+    // Preserve the workspace's fetched versions when Cargo adds the fixture
+    // package to the lockfile, including versions yanked since they were locked.
+    fs::copy(repository.join("Cargo.lock"), directory.join("Cargo.lock")).unwrap();
+
     let execution = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .args(["test", "--offline", "--manifest-path"])
         .arg(directory.join("Cargo.toml"))
