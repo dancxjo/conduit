@@ -158,7 +158,7 @@ impl Session {
         }
     }
 
-    fn poll_next(&mut self) -> Poll<Step> {
+    pub(super) fn poll_next(&mut self) -> Poll<Step> {
         use conduit_ai::GeneratedTextFlowTerminal as Terminal;
         if self.finished {
             return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));

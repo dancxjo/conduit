@@ -115,6 +115,20 @@ pub trait HostedLocalModelAdapter: Send {
         )
     }
 
+    /// None retains the caller's existing stream Host Call while waiting
+    /// for a chunk or terminal event.
+    fn begin_stream_step(
+        &mut self,
+        placement: &PlannedGear,
+        input: &[u8],
+    ) -> Option<LocalModelStreamStep> {
+        Some(self.execute_stream_step(placement, input))
+    }
+
+    fn poll_stream_step(&mut self) -> Option<LocalModelStreamStep> {
+        None
+    }
+
     fn cancel_stream(&mut self) {}
 }
 
