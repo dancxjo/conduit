@@ -130,15 +130,16 @@ impl SpokenFaceSession {
                     } else {
                         0
                     };
-                    if speech == ProjectionSpeech::CivilMinute {
-                        clauses.push(
-                            voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
-                                [offset..]
-                                .to_owned(),
-                        );
-                    } else {
-                        clauses.push(self.voiced[index][text_offset..].to_owned());
-                    }
+                    let clause = &self.cursor.plan().clauses[index];
+                    clauses.push(match speech {
+                        ProjectionSpeech::CivilMinute => {
+                            voice::civil_minute(&self.face, clause)[offset..].to_owned()
+                        }
+                        ProjectionSpeech::BodyName => {
+                            voice::body_name(&self.face, clause)[offset..].to_owned()
+                        }
+                        _ => self.voiced[index][text_offset..].to_owned(),
+                    });
                 }
                 while self
                     .cursor
@@ -147,10 +148,11 @@ impl SpokenFaceSession {
                     .is_some()
                 {
                     let index = self.cursor.focused_index();
-                    clauses.push(if speech == ProjectionSpeech::CivilMinute {
-                        voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
-                    } else {
-                        self.voiced[index].clone()
+                    let clause = &self.cursor.plan().clauses[index];
+                    clauses.push(match speech {
+                        ProjectionSpeech::CivilMinute => voice::civil_minute(&self.face, clause),
+                        ProjectionSpeech::BodyName => voice::body_name(&self.face, clause),
+                        _ => self.voiced[index].clone(),
                     });
                 }
                 clauses
@@ -249,6 +251,9 @@ impl SpokenFaceSession {
                     &graph_wording
                 } else if *speech == ProjectionSpeech::CivilMinute {
                     graph_wording = voice::civil_minute(&self.face, clause);
+                    &graph_wording
+                } else if *speech == ProjectionSpeech::BodyName {
+                    graph_wording = voice::body_name(&self.face, clause);
                     &graph_wording
                 } else {
                     &self.voiced[index]
