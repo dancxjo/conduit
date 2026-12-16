@@ -240,14 +240,34 @@ fn selected_speech_fore_reads_the_name_and_latest_clock_without_readdress() {
         let PreparedSpokenTurn::Reading(mut reading) = prepared else {
             panic!("expected a Body Face reading")
         };
-        let packet = reading.reader.next_segment().unwrap().unwrap();
+        let mut stale_play = play.clone();
+        stale_play.play_sequence += 1;
+        assert!(reading.offer_batch(&stale_play, &face, &show).is_err());
+        let batch = reading
+            .offer_batch(&play, &face, &show)
+            .map_err(SpeechFailure::detail)
+            .unwrap()
+            .unwrap();
+        assert!(reading.offer_batch(&play, &face, &show).is_err());
+        let [packet] = batch.segments.as_slice() else {
+            panic!("expected one name or clock segment")
+        };
         assert_eq!(packet.segment.text, expected);
         let Some(conduit_face::FaceUtteranceProvenance::Property(property)) =
-            packet.clause_provenance
+            &packet.clause_provenance
         else {
             panic!("reading must retain the source property");
         };
         assert_eq!(face.properties[*property.index() as usize].name, source);
+        let cancelled = reading
+            .acknowledge_batch(SpokenBatchDelivery::Cancelled)
+            .map_err(SpeechFailure::detail)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cancelled.outcome,
+            conduit_std_host::spoken_face_mask::SpokenTurnOutcome::Cancelled
+        );
     }
 }
 

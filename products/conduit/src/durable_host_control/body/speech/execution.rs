@@ -2,7 +2,10 @@
 use super::{AttachedEquipment, Face, MaskShow, RunControl, SpeechFailure, StdHost};
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_core::{ConnectionTrack, PlannedForePort, PortDirection, PortTemporal};
-use conduit_std_host::spoken_face_mask::{CommittedSpokenTurn, ReaderCommand, SpokenFaceSession};
+use conduit_std_host::spoken_face_mask::{
+    CommittedSpokenTurn, ReaderCommand, SpokenBatch, SpokenBatchDelivery, SpokenFaceSession,
+    SpokenTurnReceipt,
+};
 use conduit_std_host::ExternalForeDelivery;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -93,11 +96,7 @@ impl PreparedSpokenReading {
         face: &Face,
         show: &MaskShow,
     ) -> Result<Value, SpeechFailure> {
-        if &self.play != current_play || self.reader.face() != face || self.reader.show() != show {
-            return Err(SpeechFailure::Refused(
-                "prepared reading no longer belongs to the current Body encounter".into(),
-            ));
-        }
+        self.require_current(current_play, face, show)?;
         require_selected_equipment(host, equipment)?;
         play_reading(
             host,
@@ -110,6 +109,47 @@ impl PreparedSpokenReading {
             "committed-reading",
             &mut self.reader,
         )
+    }
+
+    fn require_current(
+        &self,
+        current_play: &BodyPlayIdentity,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<(), SpeechFailure> {
+        if &self.play != current_play || self.reader.face() != face || self.reader.show() != show {
+            return Err(SpeechFailure::Refused(
+                "prepared reading no longer belongs to the current Body encounter".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Offer the exact ordered Mask wording. The existing reader keeps this
+    /// batch pending until a correlated artifact, playback, or terminal arrives.
+    #[allow(dead_code)] // Used by the cohort's selected output adapter.
+    pub(crate) fn offer_batch(
+        &mut self,
+        current_play: &BodyPlayIdentity,
+        face: &Face,
+        show: &MaskShow,
+    ) -> Result<Option<SpokenBatch>, SpeechFailure> {
+        self.require_current(current_play, face, show)?;
+        self.reader
+            .next_batch_with_limits(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS, 64)
+            .map_err(|error| {
+                SpeechFailure::Refused(format!("selected speech batch refused: {error:?}"))
+            })
+    }
+
+    #[allow(dead_code)] // Used by the cohort's selected output adapter.
+    pub(crate) fn acknowledge_batch(
+        &mut self,
+        delivery: SpokenBatchDelivery,
+    ) -> Result<Option<SpokenTurnReceipt>, SpeechFailure> {
+        self.reader.acknowledge_batch(delivery).map_err(|error| {
+            SpeechFailure::Failed(format!("selected speech receipt refused: {error:?}"))
+        })
     }
 }
 
