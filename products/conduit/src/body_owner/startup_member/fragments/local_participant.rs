@@ -63,7 +63,22 @@ impl LocalParticipant {
                 .active
                 .as_mut()
                 .ok_or("selected Mask fragment is not committed")?;
-            mask.advance(active, &face)?;
+            let turn_play = &self.prepared.receipt().global_play;
+            let property = if mask.speaks_direct_properties() {
+                let property = turn.select_direct_property(turn_play)?.cloned();
+                if !turn.is_pending() {
+                    return Ok(());
+                }
+                property
+            } else {
+                None
+            };
+            mask.advance(active, &face, property.as_ref())?;
+            if property.is_some() {
+                // The direct Mask speaks the selected property itself. Its
+                // artifact is not an acknowledgement of speaker delivery.
+                return Ok(());
+            }
             let Some(show) = mask.show_for(&face) else {
                 return Ok(());
             };

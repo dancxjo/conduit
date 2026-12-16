@@ -5,7 +5,9 @@ use crate::durable_host_control::{
 use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_core::{ConnectionTrack, HostAdvertisement, PortDirection};
 use conduit_face::{Face, MaskShow};
-use conduit_std_host::{CommittedMemberFragments, MemberFragmentPreparationReceipt};
+use conduit_std_host::{
+    spoken_face_mask::ReaderCommand, CommittedMemberFragments, MemberFragmentPreparationReceipt,
+};
 
 const TURN_BYTES: usize = conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES;
 
@@ -17,6 +19,8 @@ pub(super) struct CommittedTurn {
     bytes: [u8; TURN_BYTES],
     attention: SpokenAttention,
     routed: Option<PreparedSpokenTurn>,
+    direct_property: Option<ReaderCommand>,
+    property_checked: bool,
 }
 
 impl CommittedTurn {
@@ -68,6 +72,8 @@ impl CommittedTurn {
                     std::time::Duration::from_secs(45),
                 ),
                 routed: None,
+                direct_property: None,
+                property_checked: false,
             });
         }
         Ok(selected)
@@ -105,6 +111,33 @@ impl CommittedTurn {
         self.is_pending() && self.routed.is_none()
     }
 
+    pub(super) fn select_direct_property(
+        &mut self,
+        play: &BodyPlayIdentity,
+    ) -> Result<Option<&ReaderCommand>, String> {
+        if self.is_pending() && !self.property_checked {
+            self.property_checked = true;
+            match self
+                .attention
+                .select_direct_property(play, &self.bytes[..self.length])
+                .map_err(|error| error.detail())?
+            {
+                Some(Ok(command)) => self.direct_property = Some(command),
+                Some(Err(())) => self.clear(),
+                None => {}
+            }
+        }
+        Ok(self.direct_property.as_ref())
+    }
+
+    fn clear(&mut self) {
+        self.bytes[..self.length].fill(0);
+        self.length = 0;
+        self.sequence = None;
+        self.property_checked = false;
+        self.direct_property = None;
+    }
+
     pub(super) fn route(
         &mut self,
         origin: PreparedBodyFragment<'_>,
@@ -128,11 +161,7 @@ impl CommittedTurn {
         )
         .map_err(|error| error.detail())?;
         match routed {
-            PreparedSpokenTurn::Listening(_) => {
-                self.bytes[..self.length].fill(0);
-                self.length = 0;
-                self.sequence = None;
-            }
+            PreparedSpokenTurn::Listening(_) => self.clear(),
             routed => self.routed = Some(routed),
         }
         Ok(())

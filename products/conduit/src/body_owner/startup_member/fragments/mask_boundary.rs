@@ -4,7 +4,9 @@ use conduit_core::{ActivePlayIdentity, ConnectionTrack, PortDirection, PortId};
 use conduit_face::{
     ArtifactAcknowledgedSpokenShow, DirectArtifactAcknowledgedSpokenShow, Face, MaskShow,
 };
-use conduit_std_host::{CommittedMemberFragments, MemberFragmentPreparationReceipt};
+use conduit_std_host::{
+    spoken_face_mask::ReaderCommand, CommittedMemberFragments, MemberFragmentPreparationReceipt,
+};
 use std::io::Cursor;
 
 struct Boundary {
@@ -98,10 +100,11 @@ impl MaskBoundary {
         &mut self,
         active: &mut CommittedMemberFragments,
         current_face: &Face,
+        property: Option<&ReaderCommand>,
     ) -> Result<(), String> {
         if self.face.is_none() {
             if self.bound_face.is_none() {
-                self.bind_semantics(active, current_face)?;
+                self.bind_semantics(active, current_face, property)?;
                 self.bound_face = Some(current_face.clone());
             }
             let bound = self.bound_face.as_ref().expect("selected Mask Face bound");
@@ -148,6 +151,7 @@ impl MaskBoundary {
         &self,
         active: &mut CommittedMemberFragments,
         face: &Face,
+        property: Option<&ReaderCommand>,
     ) -> Result<(), String> {
         let mut placements = self
             .planned
@@ -193,6 +197,10 @@ impl MaskBoundary {
                     prepared_sign,
                     available_sign,
                 )?;
+            let prepared = match property {
+                Some(command) => prepared.select_property_reading(command)?,
+                None => prepared,
+            };
             fragment.bind_direct_spoken_mask(prepared)
         } else {
             let request = conduit_face::GenerativePresenterRequest::from_face(
@@ -215,6 +223,22 @@ impl MaskBoundary {
                 },
             )
         }
+    }
+
+    pub(super) fn speaks_direct_properties(&self) -> bool {
+        let placements = self
+            .planned
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements);
+        placements
+            .clone()
+            .any(|placement| placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND)
+            && placements.clone().any(|placement| {
+                placement.implementation_id.as_str()
+                    == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            })
     }
 
     pub(super) fn show_for(&self, face: &Face) -> Option<&MaskShow> {

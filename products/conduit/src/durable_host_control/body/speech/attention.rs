@@ -33,6 +33,43 @@ impl SpokenAttention {
         }
     }
 
+    pub(crate) fn select_direct_property(
+        &mut self,
+        play: &BodyPlayIdentity,
+        bytes: &[u8],
+    ) -> Result<Option<Result<conduit_std_host::spoken_face_mask::ReaderCommand, ()>>, SpeechFailure>
+    {
+        use conduit_std_host::spoken_face_mask::ReaderCommand;
+        let message = conduit_tongues::decode_committed_user_message(bytes).map_err(|error| {
+            SpeechFailure::Refused(format!("committed speech refused: {error:?}"))
+        })?;
+        self.resolve(
+            play,
+            &message.text,
+            Instant::now(),
+            |attendance, addresses| {
+                if attendance != SpokenAttendance::Conversation {
+                    return Ok(Some(Err(())));
+                }
+                let addressed = addresses.detect(&message.text).map_err(|error| {
+                    SpeechFailure::Refused(format!("spoken address refused: {error:?}"))
+                })?;
+                let text = match &addressed {
+                    conduit_text::AddressDetection::Addressed(address) => address.utterance(),
+                    conduit_text::AddressDetection::NotAddressed => message.text.as_str(),
+                };
+                Ok(ReaderCommand::requested_reading(text)
+                    .filter(|command| {
+                        matches!(
+                            command,
+                            ReaderCommand::ReadCurrentTime | ReaderCommand::ReadBodyName
+                        )
+                    })
+                    .map(Ok))
+            },
+        )
+    }
+
     /// Advance attention only after the selected Mask resolves this turn.
     pub(super) fn resolve<T>(
         &mut self,
