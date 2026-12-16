@@ -430,9 +430,7 @@ impl CohortWorker {
                     && receipt["disposition"] == "cancelled"
                     && receipt["stop_reason"] == "service-deadline"
                     && receipt["global_play"] == serde_json::json!(self.cohort.play())
-                    && self.cohort.matches_member_releases(&receipt["members"])
-                    && (receipt["resident"].is_null()
-                        || receipt["resident"]["release"] == "released")
+                    && self.cohort.matches_cohort_releases(receipt)
             })
     }
 

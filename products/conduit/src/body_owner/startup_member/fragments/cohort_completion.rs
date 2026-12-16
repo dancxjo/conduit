@@ -12,12 +12,12 @@ pub(super) enum ReleaseOutcome {
 }
 
 impl FragmentMemberCohort {
-    pub(in crate::durable_host::owner::controller::startup_member) fn matches_member_releases(
+    pub(in crate::durable_host::owner::controller::startup_member) fn matches_cohort_releases(
         &self,
         recorded: &serde_json::Value,
     ) -> bool {
         !self.prepared.is_empty()
-            && recorded.as_array().is_some_and(|members| {
+            && recorded["members"].as_array().is_some_and(|members| {
                 members.len() == self.prepared.len()
                     && members
                         .iter()
@@ -28,6 +28,22 @@ impl FragmentMemberCohort {
                                 && actual["preparation"] == serde_json::json!(expected.receipt)
                         })
             })
+            && match &self.local {
+                Some(local) => {
+                    local.release == ReleaseOutcome::Released
+                        && recorded["owner_fragment"]["release"] == "released"
+                        && recorded["owner_fragment"]["preparation"]
+                            == serde_json::json!(local.receipt())
+                }
+                None => recorded["owner_fragment"].is_null(),
+            }
+            && match &self.resident {
+                Some(resident) => {
+                    resident.release == ReleaseOutcome::Released
+                        && recorded["resident"] == resident.receipt()
+                }
+                None => recorded["resident"].is_null(),
+            }
     }
 }
 
@@ -140,7 +156,10 @@ impl Owner {
             if let Err(error) = local.stop(&mut self.host) {
                 failure.get_or_insert(error);
             }
-            receipt["owner_fragment_release"] = serde_json::json!(local.release);
+            receipt["owner_fragment"] = serde_json::json!({
+                "preparation": local.receipt(),
+                "release": local.release,
+            });
         }
         if let Some(resident) = &cohort.resident {
             receipt["resident"] = resident.receipt();
