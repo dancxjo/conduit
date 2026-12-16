@@ -15,7 +15,7 @@ pub(super) const MAX_SEQUENCE_ITEMS: u16 = 64;
 pub(super) enum PreparedForeInputs<'a> {
     Single(Vec<SingleInput<'a>>),
     Sequential(SequentialForeFeeder<'a>),
-    Live(Box<LiveForeFeeder>),
+    Live(Vec<LiveForeFeeder>),
 }
 
 pub(super) struct SingleInput<'a> {
@@ -39,19 +39,7 @@ impl<'a> PreparedForeInputs<'a> {
                     )
                 },
             ),
-            Self::Live(feeder) => {
-                use core::mem::size_of;
-                let target_bytes = feeder
-                    .targets
-                    .capacity()
-                    .checked_mul(size_of::<(RemoteEndpointId, CordId)>())?;
-                if feeder.initial_targets.capacity() != 0 {
-                    return None;
-                }
-                size_of::<LiveForeFeeder>()
-                    .checked_add(target_bytes)?
-                    .checked_add(feeder.queue.face_interaction_backing_bytes()?)
-            }
+            Self::Live(feeders) => live_group::funded_backing_bytes(feeders, feeders.capacity()),
             _ => None,
         }
     }
@@ -129,9 +117,9 @@ impl<'a> PreparedForeInputs<'a> {
     }
     pub(super) fn prepare_live(
         planned: &[&LoweredForePort],
-        queue: &BodyLiveForeQueue,
+        queues: &[&BodyLiveForeQueue],
     ) -> Result<Self, String> {
-        LiveForeFeeder::prepare(planned, queue).map(|feeder| Self::Live(Box::new(feeder)))
+        live_group::prepare(planned, queues).map(Self::Live)
     }
     pub(super) fn prepare(
         planned: &[&LoweredForePort],
@@ -192,13 +180,28 @@ impl<'a> PreparedForeInputs<'a> {
         match self {
             Self::Single(_) => 1,
             Self::Sequential(feeder) => feeder.input_items(),
-            Self::Live(feeder) => feeder.queue.maximum_items(),
+            Self::Live(feeders) => feeders
+                .iter()
+                .map(|feeder| feeder.queue.maximum_items())
+                .sum(),
+        }
+    }
+
+    pub(super) fn input_items_for_port(&self, port: &LoweredForePort, fallback: u16) -> u16 {
+        match self {
+            Self::Live(feeders) if feeders.len() > 1 => feeders
+                .iter()
+                .find(|feeder| feeder.targets.contains(&(port.endpoint, port.cord)))
+                .map_or(fallback, |feeder| feeder.queue.maximum_items()),
+            _ => fallback,
         }
     }
 
     pub(super) fn start(&mut self, scheduler: &mut InstalledScheduler) -> Result<(), String> {
-        if let Self::Live(feeder) = self {
-            return feeder.start(scheduler);
+        if let Self::Live(feeders) = self {
+            return feeders
+                .iter_mut()
+                .try_for_each(|feeder| feeder.start(scheduler));
         }
         let Self::Single(entries) = self else {
             return Ok(());
@@ -227,7 +230,7 @@ impl<'a> PreparedForeInputs<'a> {
     pub(super) fn feed_next(&mut self, scheduler: &mut InstalledScheduler) -> Result<(), String> {
         match self {
             Self::Sequential(feeder) => feeder.feed_next(scheduler)?,
-            Self::Live(feeder) => feeder.feed_next(scheduler)?,
+            Self::Live(feeders) => live_group::feed_next(feeders, scheduler)?,
             Self::Single(_) => {}
         }
         Ok(())
@@ -235,22 +238,25 @@ impl<'a> PreparedForeInputs<'a> {
 
     pub(super) fn activity_generation(&self) -> Option<u64> {
         match self {
-            Self::Live(feeder) if !feeder.closed => Some(feeder.queue.observed_generation()),
+            Self::Live(feeders) => feeders
+                .iter()
+                .find(|feeder| !feeder.closed)
+                .map(|feeder| feeder.queue.observed_generation()),
             _ => None,
         }
     }
 
     pub(super) fn wait_for_activity(&self, observed: u64) -> Result<bool, String> {
-        let Self::Live(feeder) = self else {
+        let Self::Live(feeders) = self else {
             return Ok(false);
         };
-        if feeder.closed {
+        let Some(open) = feeders.iter().find(|feeder| !feeder.closed) else {
             return Ok(false);
-        }
-        if feeder.full {
+        };
+        if feeders.iter().any(|feeder| feeder.full && !feeder.closed) {
             return Err("live Fore input remained pressured without kernel progress".into());
         }
-        feeder.queue.wait_if_empty(observed)?;
+        open.queue.wait_if_empty(observed)?;
         Ok(true)
     }
 }
@@ -408,9 +414,25 @@ pub(super) fn remote_sign_items_with_output_capacity(
     current_output_capacity: Option<u16>,
     flow_output_capacity: Option<u16>,
 ) -> Result<u16, String> {
+    remote_sign_items_with_input_lifetimes(
+        ports,
+        input_items,
+        current_output_capacity,
+        flow_output_capacity,
+        |_| input_items,
+    )
+}
+
+pub(super) fn remote_sign_items_with_input_lifetimes(
+    ports: &[LoweredForePort],
+    input_items: u16,
+    current_output_capacity: Option<u16>,
+    flow_output_capacity: Option<u16>,
+    input_lifetime: impl Fn(&LoweredForePort) -> u16,
+) -> Result<u16, String> {
     ports.iter().try_fold(0_u16, |total, port| {
         let events = match port.direction {
-            PortDirection::Input => port.item_capacity.max(input_items).checked_add(1),
+            PortDirection::Input => port.item_capacity.max(input_lifetime(port)).checked_add(1),
             PortDirection::Output => {
                 let lifetime = match port.temporal {
                     conduit_core::PortTemporal::Current => current_output_capacity,
@@ -434,4 +456,5 @@ pub(super) fn remote_sign_items_with_output_capacity(
 mod sequential;
 pub(super) use sequential::SequentialForeFeeder;
 mod ingress;
+mod live_group;
 pub(super) use ingress::ForeIngress;
