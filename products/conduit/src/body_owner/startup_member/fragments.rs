@@ -15,10 +15,10 @@ mod cohort_drive;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
-#[path = "fragments/local_participant.rs"]
-mod local_participant;
 #[path = "fragments/committed_turn.rs"]
 mod committed_turn;
+#[path = "fragments/local_participant.rs"]
+mod local_participant;
 #[path = "fragments/resident_participant.rs"]
 mod resident_participant;
 use local_participant::LocalParticipant;
@@ -175,7 +175,10 @@ impl Owner {
         let preparation = (|| {
             if let Some(participant) = &mut local {
                 participant.prepare_turn(
-                    &proposal.wake, &proposal.plan, &self.host, &self.session.evidence().friendly_name,
+                    &proposal.wake,
+                    &proposal.plan,
+                    &self.host,
+                    &self.session.evidence().friendly_name,
                 )?;
             }
             let mut carriers = Vec::with_capacity(members.len());
@@ -439,13 +442,14 @@ impl Owner {
         if proposal.play.is_some() {
             return Err("member fragment Started was already retained".into());
         }
+        let owner_offer = local.as_ref().map(|_| self.host.advertisement().clone());
         let preparations: Vec<_> = members
             .iter()
             .map(|member| (&member.selection.member.host_advertisement, &member.receipt))
             .chain(
-                local
-                    .iter()
-                    .map(|local| (self.host.advertisement(), local.receipt())),
+                owner_offer
+                    .as_ref()
+                    .zip(local.as_ref().map(LocalParticipant::receipt)),
             )
             .collect();
         let (play, wake) = self.host.acknowledge_fragment_and_resident_preparations(

@@ -240,12 +240,27 @@ fn check_fragment_member_plan(include_owner: bool) {
     assert_eq!(proposed.plan.workset, expected);
     assert_eq!(proposed.plan.body_time_requirement, body_time);
     assert_eq!(
-        proposed.plan.plots.iter().any(|part| part.plan.fragments.iter().any(|fragment| {
-            fragment.host_id == owner.host.advertisement().host_id
-        })),
+        proposed.plan.plots.iter().any(|part| part
+            .plan
+            .fragments
+            .iter()
+            .any(|fragment| { fragment.host_id == owner.host.advertisement().host_id })),
         include_owner,
     );
     assert!(proposed.play.is_none());
+    let assigned: std::collections::BTreeSet<_> = proposed
+        .plan
+        .plots
+        .iter()
+        .flat_map(|plot| &plot.plan.fragments)
+        .map(|fragment| &fragment.host_id)
+        .collect();
+    let expected_hosts: std::collections::BTreeSet<_> = advertisements
+        .iter()
+        .map(|advertisement| &advertisement.host_id)
+        .collect();
+    assert_eq!(assigned, expected_hosts);
+
     assert_eq!(
         owner
             .prepare_fragment_member_cohort(&[&first, &first], 1000, &sources)
@@ -259,20 +274,6 @@ fn check_fragment_member_plan(include_owner: bool) {
             .err()
             .as_deref(),
         Some("fragment cohort requires a finite service deadline")
-    );
-    let assigned: std::collections::BTreeSet<_> = proposed
-        .plan
-        .plots
-        .iter()
-        .flat_map(|plot| &plot.plan.fragments)
-        .map(|fragment| &fragment.host_id)
-        .collect();
-    assert_eq!(
-        assigned,
-        members
-            .iter()
-            .map(|member| &member.member.host_advertisement.host_id)
-            .collect()
     );
     std::fs::remove_dir_all(root).unwrap();
 }
