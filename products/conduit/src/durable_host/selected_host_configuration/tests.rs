@@ -197,10 +197,15 @@ mod microphone_fixture {
             == conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION));
         assert!(!state.join("fixture-arecord.capture").exists());
         let base = &discovery.observations[0].base_identity;
-        let source = selected.source.replace(
+        let source = selected
+            .source
+            .replace(r#"kind: "clock/monotonic""#, r#"kind: "timer/monotonic""#);
+        let source = source.replace(
             "  limits =",
             &format!(
                 r#"  capability = {{kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}}
+  capability = {{kind: "time/tick", pinned_implementation: "std/kernel-time-tick@2"}}
+  need = {{id: "timer/main", class: "conduit.resource/timer-slot@1", slots: 1, bytes: 512}}
   need = {{id: "std/audio/alsa-input/{base}/card-ConduitFixture/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}}
   limits ="#,
             ),
