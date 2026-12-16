@@ -106,7 +106,7 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
     let mut remote = host.prepare_remote_fragment(fragment).unwrap();
     let mut blocks = Vec::new();
     let started = Instant::now();
-    let mut drained = false;
+    let mut window_closed = false;
     while started.elapsed() < Duration::from_secs(4) {
         if host
             .poll_remote_finite_microphone(&mut remote, || false)
@@ -116,6 +116,8 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
         }
         if let Some(request) = remote.next_host_request() {
             let view = remote.host_request_view(request).unwrap();
+            let closes_window =
+                view.contract_id.as_str() == conduit_std_offers::SPEECH_WINDOW_CLOSE_OPERATION;
             if view.contract_id.as_str() == conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION {
                 let (header, payload) = PcmFrameHeader::decode_frame(view.input).unwrap();
                 assert!(payload.iter().all(|byte| *byte == 0));
@@ -135,19 +137,19 @@ fn finite_remote_microphone_stream_reaches_planned_speech_window_before_exit() {
                         .complete_remote_microphone_host_call(&mut remote, request, || false)
                         .unwrap()
             );
+            if closes_window {
+                window_closed = true;
+                break;
+            }
             continue;
         }
         match remote.step().unwrap() {
             SchedulerStatus::Progress { .. } => {}
             SchedulerStatus::Idle => std::thread::sleep(Duration::from_millis(2)),
-            SchedulerStatus::Drained => {
-                drained = true;
-                break;
-            }
             status => panic!("unexpected finite capture status: {status:?}"),
         }
     }
-    assert!(drained);
+    assert!(window_closed, "PCM window never closed after {blocks:?}");
     let [first, tail] = blocks.as_slice() else {
         panic!("capture did not deliver both planned PCM blocks: {blocks:?}");
     };
