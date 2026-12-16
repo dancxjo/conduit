@@ -63,7 +63,7 @@ fn delayed_spoken_reading_refuses_a_changed_play_face_or_show_before_output() {
 }
 
 #[test]
-fn committed_turn_from_selected_fore_reads_the_body_name_and_accepts_followup() {
+fn selected_speech_fore_reads_the_name_and_latest_clock_without_readdress() {
     use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
     use conduit_core::{port_id, BaseImplementationId};
     use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
@@ -156,9 +156,11 @@ fn committed_turn_from_selected_fore_reads_the_body_name_and_accepts_followup() 
     )
     .unwrap();
     let play = BodyPlayIdentity::bind(&plan, 1);
-    let origin =
-        PreparedBodyFragment::prepare(&wake, &plan, &play, &plan.plots[0].plan.fragments[0])
-            .unwrap();
+    let fragment = &plan.plots[0].plan.fragments[0];
+    let mut wrong_revision = fragment.clone();
+    wrong_revision.placements[0].kind_contract_revision = "speech/commit-other@1".into();
+    assert!(selected_commit_fore(&wrong_revision).is_err());
+    let origin = PreparedBodyFragment::prepare(&wake, &plan, &play, fragment).unwrap();
     let face = BodyFace::project_with_names(
         &body,
         Some(&wake),
@@ -173,18 +175,38 @@ fn committed_turn_from_selected_fore_reads_the_body_name_and_accepts_followup() 
     )
     .unwrap()
     .face;
-    let show = common::available_mask_show(&face);
     let mut attention = SpokenAttention::new(
         play.clone(),
         conduit_text::AddressSet::new(&["Pete"]).unwrap(),
         std::time::Duration::from_secs(60),
     );
 
-    for (sequence, text) in ["Pete, what is your full name?", "What is your full name?"]
-        .into_iter()
-        .enumerate()
+    for (sequence, (text, time, expected, source)) in [
+        (
+            "Pete, what is your full name?",
+            "08:23:00",
+            "My name is Pete Oakesworth.",
+            "canonical-name",
+        ),
+        (
+            "What time is it?",
+            "08:24:00",
+            "It is 8:24 AM.",
+            "local-time",
+        ),
+        (
+            "What time is it now?",
+            "08:25:00",
+            "It is 8:25 AM.",
+            "local-time",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let sequence = sequence as u64;
+        let face = with_clock(&face, sequence + 1, time);
+        let show = common::available_mask_show(&face);
         let message =
             conduit_tongues::committed_user_message(&RecognitionEvent::CommittedSegment {
                 role: TextRole::Recognition,
@@ -219,6 +241,48 @@ fn committed_turn_from_selected_fore_reads_the_body_name_and_accepts_followup() 
             panic!("expected a Body Face reading")
         };
         let packet = reading.reader.next_segment().unwrap().unwrap();
-        assert_eq!(packet.segment.text, "My name is Pete Oakesworth.");
+        assert_eq!(packet.segment.text, expected);
+        let Some(conduit_face::FaceUtteranceProvenance::Property(property)) =
+            packet.clause_provenance
+        else {
+            panic!("reading must retain the source property");
+        };
+        assert_eq!(face.properties[*property.index() as usize].name, source);
     }
+}
+
+fn with_clock(base: &Face, revision: u64, time: &str) -> Face {
+    use conduit_face::{
+        FaceDisclosure, FaceDisclosureLevel, FaceProperty, FacePropertyValue, FaceRole, FaceSubject,
+    };
+
+    let clock = "clock/fixture";
+    let mut subjects = base.subjects.clone();
+    subjects.push(FaceSubject {
+        identity: clock.into(),
+        role: FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
+        name: "Clock".into(),
+    });
+    let mut properties = base.properties.clone();
+    properties.push(FaceProperty {
+        subject: clock.into(),
+        name: "local-time".into(),
+        value: FacePropertyValue::Text(time.into()),
+    });
+    let mut disclosures = base.disclosures.clone();
+    disclosures.push(FaceDisclosure {
+        subject: clock.into(),
+        level: FaceDisclosureLevel::Primary,
+    });
+    Face::new_with_semantics(
+        revision,
+        base.basis.clone(),
+        subjects,
+        base.relationships.clone(),
+        properties,
+        base.text.clone(),
+        base.actions.clone(),
+        disclosures,
+    )
+    .unwrap()
 }

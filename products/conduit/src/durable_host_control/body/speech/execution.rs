@@ -187,6 +187,8 @@ pub(super) fn selected_commit_fore(
         || !fragment.placements.iter().any(|placement| {
             placement.placement_id == port.placement_id
                 && placement.kind_id.as_str() == conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND
+                && placement.kind_contract_revision.as_str()
+                    == conduit_tongues::COMMIT_RECOGNIZED_TURN_REVISION
         })
     {
         return Err(SpeechFailure::Refused(
