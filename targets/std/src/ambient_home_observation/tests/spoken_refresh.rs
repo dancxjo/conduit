@@ -3,6 +3,7 @@ use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSess
 use conduit_face::{
     Face, FaceBasis, FaceContributionBasis, FacePropertyValue, FaceUtteranceProvenance,
 };
+use sha2::Digest;
 
 #[test]
 fn ambient_clock_and_wallpaper_refresh_silently() {
@@ -103,9 +104,46 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                 readout.clauses.as_slice(),
                 std::slice::from_ref(&wording.text)
             );
-            reader
-                .command(face, show, ReaderCommand::ReadCurrentTime, sequence + 1)
-                .unwrap();
+            let recognize = |text: &str| {
+                conduit_tongues::committed_user_message(
+                    &conduit_tongues::RecognitionEvent::CommittedSegment {
+                        role: conduit_tongues::TextRole::Recognition,
+                        segment_id: conduit_tongues::SegmentId(format!("clock-{sequence}")),
+                        text: text.into(),
+                        words: Vec::new(),
+                        language: None,
+                        speaker_id: None,
+                        confidence: None,
+                    },
+                )
+                .unwrap()
+                .unwrap()
+            };
+            let question = recognize("What time is it?");
+            let mut invalid = recognize("What time is it?");
+            invalid.source = "partial-recognition".into();
+            assert!(matches!(
+                reader.command_committed_reading(face, show, &invalid, sequence + 1),
+                Err(crate::spoken_face_mask::SpokenFaceRefusal::InvalidValue)
+            ));
+            let follow_up = recognize("What are you doing?");
+            assert!(reader
+                .command_committed_reading(face, show, &follow_up, sequence + 1)
+                .unwrap()
+                .is_none());
+            let mut stale = face.clone();
+            stale.revision += 1;
+            assert!(matches!(
+                reader.command_committed_reading(&stale, show, &question, sequence + 1),
+                Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleFace)
+            ));
+            assert!(
+                reader
+                    .command_committed_reading(face, show, &question, sequence + 1)
+                    .unwrap()
+                    .unwrap()
+                    .reading
+            );
             let packet = reader.next_segment().unwrap().unwrap();
             let Some(FaceUtteranceProvenance::Property(source)) = &packet.clause_provenance else {
                 panic!("time must retain its exact property provenance");
@@ -130,9 +168,22 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                     }
                 )
             );
-            reader
+            let terminal = reader
                 .acknowledge(crate::spoken_face_mask::SpokenDelivery::Cancelled)
+                .unwrap()
                 .unwrap();
+            assert_eq!(
+                terminal.outcome,
+                crate::spoken_face_mask::SpokenTurnOutcome::Cancelled
+            );
+            let mut correlation = sha2::Sha256::new();
+            correlation.update(b"committed-recognition-turn\0");
+            correlation.update((question.turn_identity.len() as u64).to_le_bytes());
+            correlation.update(question.turn_identity.as_bytes());
+            assert_eq!(
+                terminal.correlation_sha256,
+                format!("{:x}", correlation.finalize())
+            );
             wording.text.clone()
         };
     let mut previous_clock = ask_clock(&mut reader, &focused_face, &focused_show, 2);

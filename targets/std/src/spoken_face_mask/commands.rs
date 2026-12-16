@@ -1,6 +1,29 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
 impl SpokenFaceSession {
+    /// Resolve an explicit reading from a committed turn delivered by the
+    /// admitted speech input. Other messages belong to the conversation action.
+    pub fn command_committed_reading(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        message: &conduit_tongues::CommittedUserMessage,
+        sequence: u64,
+    ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
+        let text = conduit_tongues::project_committed_turn_text(message)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        let Some(command) = ReaderCommand::requested_reading(text) else {
+            return Ok(None);
+        };
+        let result = self.command(current_face, current_show, command, sequence)?;
+        let identity = message.turn_identity.as_bytes();
+        self.correlation.update(b"committed-recognition-turn\0");
+        self.correlation
+            .update((identity.len() as u64).to_le_bytes());
+        self.correlation.update(identity);
+        Ok(Some(result))
+    }
+
     /// The caller must supply its *current* producer Face and currently
     /// acknowledged Show. A stale session cannot continue to act or speak.
     pub fn command(
