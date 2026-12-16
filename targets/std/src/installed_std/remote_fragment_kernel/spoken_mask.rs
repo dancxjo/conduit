@@ -1,11 +1,20 @@
 //! Semantic custody for a co-located ordinary Mask boundary.
 use super::super::spoken_mask_calls;
 use super::InstalledRemoteFragment;
-use crate::direct_spoken_mask_runtime::{DirectSpokenMaskPreparation, DirectSpokenMaskSession};
+use crate::{
+    direct_spoken_mask_runtime::{DirectSpokenMaskPreparation, DirectSpokenMaskSession},
+    spoken_mask_runtime::{SpokenMaskPreparation, SpokenMaskSemanticSession},
+};
 use conduit_core::ActivePlayIdentity;
 use conduit_kernel::scheduler::HostCallRequest;
 
-pub(super) type DirectSession = Option<Box<DirectSpokenMaskSession>>;
+#[derive(Default)]
+pub(super) enum Session {
+    #[default]
+    Unbound,
+    Direct(Box<DirectSpokenMaskSession>),
+    Generated(Box<SpokenMaskSemanticSession>),
+}
 
 impl InstalledRemoteFragment {
     pub(crate) fn bind_direct_spoken_mask(
@@ -13,23 +22,61 @@ impl InstalledRemoteFragment {
         play: &ActivePlayIdentity,
         prepared: DirectSpokenMaskPreparation,
     ) -> Result<(), String> {
-        let plan = &prepared.planned_mask.plan;
-        if self.direct_spoken_mask.is_some()
+        self.require_mask_binding(
+            play,
+            &prepared.planned_mask.plan,
+            conduit_std_offers::DIRECT_FACE_WORDING_OPERATION,
+        )?;
+        self.spoken_mask = Session::Direct(Box::new(prepared.prepare_session(play.clone())?));
+        Ok(())
+    }
+
+    pub(crate) fn bind_generative_spoken_mask(
+        &mut self,
+        play: &ActivePlayIdentity,
+        prepared: SpokenMaskPreparation,
+    ) -> Result<(), String> {
+        self.require_mask_binding(
+            play,
+            &prepared.planned_mask.plan,
+            conduit_std_offers::FACE_REQUEST_OPERATION,
+        )?;
+        self.spoken_mask = Session::Generated(Box::new(prepared.prepare_session(play.clone())?));
+        Ok(())
+    }
+
+    fn require_mask_binding(
+        &self,
+        play: &ActivePlayIdentity,
+        plan: &conduit_core::Plan,
+        first_operation: &str,
+    ) -> Result<(), String> {
+        let exact_fragment = plan.fragments.iter().find(|fragment| {
+            fragment.fragment_id == self.lowered.identity.fragment_id
+                && fragment.host_id == play.host_id
+                && fragment.boot_id == play.boot_id
+        });
+        if !matches!(self.spoken_mask, Session::Unbound)
             || !play.has_canonical_id()
             || play.plan_id != self.lowered.identity.plan_id
             || plan.plan_id != play.plan_id
-            || !plan.fragments.iter().any(|fragment| {
-                fragment.fragment_id == self.lowered.identity.fragment_id
-                    && fragment.host_id == play.host_id
-                    && fragment.boot_id == play.boot_id
-            })
-            || !self.lowered.host_calls.iter().any(|call| {
-                call.contract_id.as_str() == conduit_std_offers::DIRECT_FACE_WORDING_OPERATION
+            || exact_fragment.is_none()
+            || !self
+                .lowered
+                .host_calls
+                .iter()
+                .any(|call| call.contract_id.as_str() == first_operation)
+            || plan.fragments.iter().any(|fragment| {
+                fragment.fragment_id != self.lowered.identity.fragment_id
+                    && fragment
+                        .placements
+                        .iter()
+                        .flat_map(|placement| &placement.host_calls)
+                        .any(|call| spoken_mask_calls::handles(call.contract_id.as_str()))
             })
         {
-            return Err("direct spoken Mask differs from the original prepared fragment".into());
+            return Err("spoken Mask calls differ from the original prepared fragment".into());
         }
-        self.direct_spoken_mask = Some(Box::new(prepared.prepare_session(play.clone())?));
         Ok(())
     }
 
@@ -47,13 +94,18 @@ impl InstalledRemoteFragment {
         if !spoken_mask_calls::handles(contract) {
             return Ok(false);
         }
+        let (direct, generated) = match &mut self.spoken_mask {
+            Session::Unbound => (None, None),
+            Session::Direct(direct) => (Some(direct.as_mut()), None),
+            Session::Generated(generated) => (None, Some(generated.as_mut())),
+        };
         spoken_mask_calls::complete(
             &mut self.scheduler,
             request,
             contract,
             operation.binding.maximum_output_bytes,
-            self.direct_spoken_mask.as_deref_mut(),
-            None,
+            direct,
+            generated,
         )?;
         Ok(true)
     }

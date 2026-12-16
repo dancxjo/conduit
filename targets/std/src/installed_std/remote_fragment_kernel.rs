@@ -97,7 +97,7 @@ pub struct InstalledRemoteFragment {
     playback: playback::Sessions,
     pcm_conversion: pcm_conversion::Conversion,
     speech_streams: speech_stream::Streams,
-    direct_spoken_mask: spoken_mask::DirectSession,
+    spoken_mask: spoken_mask::Session,
     spoken_artifacts: spoken_artifact::Artifacts,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
@@ -235,7 +235,7 @@ impl InstalledRemoteFragment {
             playback: Vec::new(),
             pcm_conversion: pcm_conversion::Conversion::default(),
             speech_streams: Vec::new(),
-            direct_spoken_mask: None,
+            spoken_mask: spoken_mask::Session::default(),
             spoken_artifacts: spoken_artifact::Artifacts::default(),
             recognized_turn_commit_hosts,
             speech_window_hosts,

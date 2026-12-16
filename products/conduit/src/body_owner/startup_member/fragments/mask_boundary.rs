@@ -101,39 +101,7 @@ impl MaskBoundary {
     ) -> Result<(), String> {
         if self.face.is_none() {
             if self.bound_face.is_none() {
-                let is_direct = self
-                    .planned
-                    .plan
-                    .fragments
-                    .iter()
-                    .flat_map(|fragment| &fragment.placements)
-                    .any(|placement| {
-                        placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND
-                    });
-                if is_direct {
-                    if self.input.fragment != self.output.fragment {
-                        return Err(
-                            "direct Mask semantic boundaries must share their selected fragment"
-                                .into(),
-                        );
-                    }
-                    let subject = current_face
-                        .subjects
-                        .iter()
-                        .find(|subject| subject.role == conduit_face::FaceRole::Body)
-                        .ok_or("direct Mask Face has no Body subject")?;
-                    let play = &self.output_play.active_play_id;
-                    let prepared = conduit_std_host::direct_spoken_mask_runtime::DirectSpokenMaskPreparation::new(
-                        current_face.clone(), self.planned.clone(), subject.identity.clone(),
-                        "artifact/cohort-spoken-opening".into(),
-                        format!("sign/{}/prepared", play.as_str()).into(),
-                        format!("sign/{}/available", play.as_str()).into(),
-                    )?;
-                    active
-                        .get_mut(self.input.fragment)
-                        .ok_or("selected Mask input fragment is no longer active")?
-                        .bind_direct_spoken_mask(prepared)?;
-                }
+                self.bind_semantics(active, current_face)?;
                 self.bound_face = Some(current_face.clone());
             }
             let bound = self.bound_face.as_ref().expect("selected Mask Face bound");
@@ -174,6 +142,79 @@ impl MaskBoundary {
             self.show = Some(decoded?);
         }
         Ok(())
+    }
+
+    fn bind_semantics(
+        &self,
+        active: &mut CommittedMemberFragments,
+        face: &Face,
+    ) -> Result<(), String> {
+        let mut placements = self
+            .planned
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements);
+        let direct = placements
+            .clone()
+            .any(|placement| placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND);
+        let generated = placements.any(|placement| {
+            placement.kind_id.as_str() == conduit_face::FACE_TO_GENERATIVE_REQUEST_KIND
+        });
+        if !direct && !generated {
+            return Ok(());
+        }
+        if (direct && generated) || self.input.fragment != self.output.fragment {
+            return Err(
+                "selected spoken Mask semantics require one exact coordinator fragment".into(),
+            );
+        }
+        let fragment = active
+            .get_mut(self.input.fragment)
+            .ok_or("selected Mask input fragment is no longer active")?;
+        let subject = face
+            .subjects
+            .iter()
+            .find(|subject| subject.role == conduit_face::FaceRole::Body)
+            .ok_or("spoken Mask Face has no Body subject")?
+            .identity
+            .clone();
+        let play = self.output_play.active_play_id.as_str();
+        let prepared_sign = format!("sign/{play}/prepared").into();
+        let available_sign = format!("sign/{play}/available").into();
+        let target = "artifact/cohort-spoken-opening".into();
+        if direct {
+            let prepared =
+                conduit_std_host::direct_spoken_mask_runtime::DirectSpokenMaskPreparation::new(
+                    face.clone(),
+                    self.planned.clone(),
+                    subject,
+                    target,
+                    prepared_sign,
+                    available_sign,
+                )?;
+            fragment.bind_direct_spoken_mask(prepared)
+        } else {
+            let request = conduit_face::GenerativePresenterRequest::from_face(
+                format!("request/{play}"),
+                conduit_std_host::hosted_local_model::finite_face_wording_presenter_policy(),
+                face.clone(),
+                None,
+                conduit_face::GenerativePresenterBounds::reviewed_default(),
+            )
+            .map_err(|error| format!("prepare selected Mask Presenter request: {error:?}"))?;
+            fragment.bind_generative_spoken_mask(
+                conduit_std_host::spoken_mask_runtime::SpokenMaskPreparation {
+                    request,
+                    face: face.clone(),
+                    planned_mask: self.planned.clone(),
+                    front_subject: subject,
+                    target_subject: target,
+                    prepared_sign,
+                    available_sign,
+                },
+            )
+        }
     }
 
     pub(super) fn show_for(&self, face: &Face) -> Option<&MaskShow> {
