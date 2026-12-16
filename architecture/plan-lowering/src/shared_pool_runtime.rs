@@ -148,6 +148,15 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             .lowered
             .lower_selection_facts(current, self.first_member_node, self.play)
             .map_err(SharedPoolRuntimeError::Observation)?;
+        if operation_id.as_str().is_empty()
+            || selection_sign_id.as_str().is_empty()
+            || facts
+                .observation_sign_ids
+                .iter()
+                .any(|id| id.as_str().is_empty())
+        {
+            return Err(SharedPoolRuntimeError::InvalidEvidence);
+        }
         let mut selected_signs = [0_u16; OBSERVATION_SIGNS];
         match admit_selected_pool_member(
             &mut self.kernel,
