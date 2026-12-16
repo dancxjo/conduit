@@ -3,9 +3,9 @@
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::{ConnectionTrack, PlanFragment, PlannedGear, PortDirection};
 use conduit_kernel::{
+    scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
     ValueRef, ValueStorage,
-    scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
 };
 use conduit_std_offers::MICROPHONE_PCM_BLOCK_BYTES;
 
@@ -111,10 +111,14 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     if self.stop == StopPhase::Finishing {
                         return fail(FailureCode::HostCallFailed);
                     }
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
+                        return if stop_now {
+                            StepOutcome::Progress
+                        } else {
+                            StepOutcome::Await
+                        };
+                    }
                     let marker = if self.stop == StopPhase::Open {
-                        if !io.output_ready_for(PortId(0), output.value.byte_len) {
-                            return StepOutcome::Await;
-                        }
                         self.continuation
                     } else {
                         self.stop = StopPhase::Finishing;
@@ -127,9 +131,7 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                     };
                     io.consume_host_completion()
                         .expect("observed capture completion");
-                    if self.stop == StopPhase::Open {
-                        io.send(PortId(0), output.value).expect("ready PCM output");
-                    }
+                    io.send(PortId(0), output.value).expect("ready PCM output");
                     io.request_host_call(next, HostCallId(0), continuation)
                         .expect("admitted capture continuation");
                     self.pending = Some(next);
@@ -137,8 +139,11 @@ impl<const PORTS: usize> StepBack<PORTS> for MicrophonePcmBack {
                 }
                 (HostCallDisposition::Completed, None, None)
                 | (HostCallDisposition::Cancelled, None, None)
-                    if outcome.disposition == HostCallDisposition::Completed
-                        || self.stop == StopPhase::Cancelling =>
+                    if matches!(
+                        (self.stop, outcome.disposition),
+                        (StopPhase::Finishing, HostCallDisposition::Completed)
+                            | (StopPhase::Cancelling, HostCallDisposition::Cancelled)
+                    ) =>
                 {
                     io.consume_host_completion().expect("observed capture end");
                     self.pending = None;
@@ -237,4 +242,61 @@ fn prepare(
         pending: None,
         complete: false,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::HostCallOutcome;
+
+    #[test]
+    fn stop_waits_for_capacity_to_deliver_the_completed_block() {
+        let reference = |slot, byte_len| ValueRef {
+            slot,
+            generation: 1,
+            byte_len,
+        };
+        let request = RequestId(3);
+        let finish = reference(2, 1);
+        let mut back = MicrophonePcmBack {
+            continuation: reference(1, 1),
+            finish,
+            start: (HostCallId(1), reference(3, 0)),
+            stop: StopPhase::Open,
+            pending: Some(request),
+            complete: false,
+        };
+        let value = reference(4, MICROPHONE_PCM_BLOCK_BYTES);
+        let completion = Some((
+            request,
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(value, MICROPHONE_PCM_BLOCK_BYTES).unwrap()),
+                failure: None,
+            },
+        ));
+        let input = StepInputBytes::test_frame([None], None);
+        let mut pressured =
+            StepIo::test_frame([Some(reference(5, 0))], [false], [None], completion, 6);
+        assert_eq!(back.step(&mut pressured, &input), StepOutcome::Progress);
+        assert!(pressured.test_consumed(PortId(0)));
+        assert!(!pressured.test_host_completion_consumed());
+
+        let mut ready = StepIo::test_frame(
+            [None],
+            [false],
+            [Some(MICROPHONE_PCM_BLOCK_BYTES)],
+            completion,
+            6,
+        );
+        assert_eq!(back.step(&mut ready, &input), StepOutcome::Progress);
+        assert_eq!(ready.test_output(PortId(0)), Some(value));
+        assert!(ready.test_host_completion_consumed());
+        assert_eq!(
+            ready
+                .test_host_request()
+                .map(|(request, _, input)| (request, input.value)),
+            Some((RequestId(4), finish))
+        );
+    }
 }
