@@ -36,6 +36,7 @@ use super::local_model_back::LocalModelBack;
 use super::local_vision_back::LocalVisionBack;
 use super::logic_backs::{LogicCompareScalarBack, LogicNotBack, LogicSelectScalarBack};
 use super::math_backs::MathScalarBack;
+use super::finite_microphone_back::FiniteMicrophoneBack;
 use super::microphone_clip_back::MicrophoneClipBack;
 use super::midi_input_back::MidiInputBack;
 use super::midi_output_back::MidiOutputBack;
@@ -111,6 +112,7 @@ pub(super) enum InstalledBack {
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
     MicrophoneClip(MicrophoneClipBack),
+    FiniteMicrophone(FiniteMicrophoneBack),
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),
     RecognizedTurnCommit(RecognizedTurnCommitBack),
