@@ -36,7 +36,7 @@ fn chat_plan(source: &str) -> Plan {
         )
         .map(|(direction, port)| {
             let bytes = match port.as_str() {
-                "interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
+                "interaction" | "chat-interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
                 "face" => conduit_face::MAX_FACE_TOTAL_BYTES,
                 "incoming-message" => {
                     conduit_net::MAXIMUM_EXTERNAL_WEBSOCKET_MESSAGE_BYTES as usize
@@ -108,6 +108,34 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     queue.with_front(|front, _| assert_eq!(front, Some((0, bytes.as_slice()))));
     queue.acknowledge(0).unwrap();
     assert_eq!(queue.status().kernel_admitted, 1);
+}
+
+#[test]
+fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
+    let source = SOURCE
+        .replace(
+            ">> interaction: FaceInteraction",
+            ">> chat-interaction: FaceInteraction",
+        )
+        .replace(
+            "interaction >> submit.interaction",
+            "chat-interaction >> submit.interaction",
+        );
+    let plan = chat_plan(&source);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    assert_eq!(input.front_port_id.as_str(), "chat-interaction");
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    assert_eq!(queue.port(), input);
 }
 
 #[test]
