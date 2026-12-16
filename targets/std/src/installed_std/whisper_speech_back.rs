@@ -212,3 +212,32 @@ fn prepare_clip(
         maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hosted_speech_recognition::WhisperFailure;
+
+    #[test]
+    fn worker_failures_keep_distinct_details_without_emitting_values() {
+        for (failure, detail) in [
+            (WhisperFailure::ProviderLost, 6),
+            (WhisperFailure::ProviderChanged, 8),
+            (WhisperFailure::SpawnFailed, 9),
+            (WhisperFailure::ReadFailed, 10),
+            (WhisperFailure::InvalidProvider, 11),
+            (WhisperFailure::InvalidLimits, 12),
+        ] {
+            let outcome = failure_outcome(failure);
+            assert_eq!(outcome.disposition, HostCallDisposition::Failed);
+            assert!(outcome.output.is_none());
+            assert_eq!(
+                outcome.failure,
+                Some(Failure {
+                    code: FailureCode::HostCallFailed,
+                    detail,
+                }),
+            );
+        }
+    }
+}
