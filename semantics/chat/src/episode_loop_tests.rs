@@ -99,6 +99,45 @@ fn episode(
 }
 
 #[test]
+fn cancelled_episode_does_not_replace_the_recoverable_memory_checkpoint() {
+    let mut composer = EpisodeComposer::new();
+    let mut memory = EpisodeMemoryCell::new().unwrap();
+    composer.admit_context(&context(2, "Pete")).unwrap();
+    episode(&mut composer, &mut memory, "before", true, "first");
+    let committed = memory.current().to_vec();
+
+    composer
+        .compose(&observation("next", "next", true), memory.current())
+        .unwrap();
+    let pending = composer.pending().to_vec();
+    let record = EpisodeRetainer::new()
+        .retain(
+            &pending,
+            &result("second", ModelResultDisposition::Produced),
+        )
+        .unwrap()
+        .to_vec();
+
+    let staged = memory.apply(&record).unwrap().to_vec();
+    assert_ne!(staged, committed);
+    assert_eq!(memory.current(), staged);
+    memory.cancel();
+    assert_eq!(memory.current(), committed);
+    let recovered = EpisodeMemoryCell::from_checkpoint(memory.current()).unwrap();
+    assert_eq!(recovered.current(), committed);
+
+    assert_eq!(memory.apply(&record).unwrap(), staged);
+    assert_eq!(
+        memory.apply(b"malformed"),
+        Err(EpisodeRefusal::MemoryMalformed)
+    );
+    assert_eq!(memory.current(), committed);
+    assert_eq!(memory.apply(&record).unwrap(), staged);
+    memory.commit();
+    assert_eq!(memory.current(), staged);
+}
+
+#[test]
 fn second_episode_recalls_only_the_selected_first_episode() {
     let mut composer = EpisodeComposer::new();
     let mut memory = EpisodeMemoryCell::new().unwrap();
