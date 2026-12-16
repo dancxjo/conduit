@@ -82,7 +82,11 @@ impl LocalParticipant {
             mask.advance(active, &face, property.as_ref())?;
             if property.is_some() {
                 let local_playback = playback_completions(active)?;
-                if mask.confirm_speaker(local_playback.into_iter().chain(remote_playback))? {
+                let selected = &self.prepared.receipt().fragments;
+                let local_playback = local_playback.into_iter().filter(|completion| {
+                    selected.iter().any(|fragment| fragment.play == completion.play)
+                });
+                if mask.confirm_speaker(local_playback.chain(remote_playback))? {
                     turn.clear();
                 }
                 return Ok(());

@@ -352,7 +352,13 @@ impl Owner {
         if let Some(local) = &mut cohort.local {
             local.route_turn(
                 self,
-                cohort.prepared.iter().flat_map(|member| member.playback.iter().cloned()),
+                cohort.prepared.iter().flat_map(|member| {
+                    member.playback.iter().filter(|completion| {
+                        member.receipt.fragments.iter().any(|fragment| {
+                            fragment.play == completion.play
+                        })
+                    }).cloned()
+                }),
             )?;
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
