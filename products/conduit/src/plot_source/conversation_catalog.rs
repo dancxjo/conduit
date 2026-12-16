@@ -10,6 +10,8 @@ pub(super) fn install(
     // The sound catalog owns audio/play; do not install it a second time.
     conduit_tongues::install_speech_synthesis_catalog(startup, profiles)?;
     conduit_tongues::install_speech_commit_catalog(startup, profiles)?;
+    conduit_chat::install_browser_chat_catalogs(startup, profiles)?;
+    conduit_semantic_catalog::install_value_primitive_catalogs(startup, profiles)?;
     conduit_chat::install_body_chat_catalog(startup, profiles)?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;
@@ -19,6 +21,29 @@ pub(super) fn install(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_catalog_checks_and_expands_the_body_chat_face() {
+        let source =
+            super::super::parse(include_str!("../../../../plots/body-chat/main.conduit")).unwrap();
+        source.check().unwrap();
+        let form = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(form.expanded.name, "body-chat");
+        for kind in [
+            "chat/state",
+            "chat/submit",
+            "body/chat-prompt",
+            "llm/generate-flow",
+        ] {
+            assert!(
+                form.expanded
+                    .gears
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == kind),
+                "missing {kind}"
+            );
+        }
+    }
+
     #[test]
     fn public_catalog_checks_and_expands_the_complete_shipped_conversation() {
         let source = super::super::parse(include_str!(

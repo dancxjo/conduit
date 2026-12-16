@@ -90,9 +90,7 @@ impl AddressSet {
             {
                 continue;
             }
-            let utterance = String::from(remainder.trim_start_matches(|character: char| {
-                character.is_whitespace() || matches!(character, ',' | ':' | ';' | '-' | '—')
-            }));
+            let utterance = String::from(remainder.trim_start_matches(is_address_boundary));
             return Ok(AddressDetection::addressed(index as u8, utterance)
                 .expect("address detection already checked native bounds"));
         }
