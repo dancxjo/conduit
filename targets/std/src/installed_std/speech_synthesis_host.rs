@@ -9,7 +9,10 @@ use conduit_kernel::{
 };
 
 pub(super) enum SpeechHost<'a> {
-    Streaming(Box<crate::hosted_speech_synthesis::streaming::StreamingSpeech<'a>>),
+    Streaming {
+        adapter: &'a EspeakSpeechAdapter,
+        stream: Box<crate::hosted_speech_synthesis::streaming::StreamingSpeech>,
+    },
     Proof(speech_synthesis_back::FakeSpeechHost),
     Espeak {
         adapter: &'a EspeakSpeechAdapter,
@@ -43,7 +46,12 @@ pub(super) fn prepare_hosts<'a>(
                 return crate::hosted_speech_synthesis::streaming::StreamingSpeech::prepare(
                     adapter, placement,
                 )
-                .map(|stream| Some(SpeechHost::Streaming(Box::new(stream))))
+                .map(|stream| {
+                    Some(SpeechHost::Streaming {
+                        adapter,
+                        stream: Box::new(stream),
+                    })
+                })
                 .map_err(|e| e.to_string());
             }
             if placement.implementation_id.as_str()
@@ -75,8 +83,8 @@ impl SpeechHost<'_> {
         control: &crate::RunControl,
     ) -> Result<Option<&[u8]>, (HostCallDisposition, Failure)> {
         match self {
-            Self::Streaming(stream) => stream
-                .next(input, || control.stop_requested())
+            Self::Streaming { adapter, stream } => stream
+                .next(adapter, input, || control.stop_requested())
                 .map_err(|e| e.host_failure()),
             Self::Proof(host) => host
                 .execute(input)
@@ -134,37 +142,48 @@ impl SpeechHost<'_> {
         maximum_output_bytes: u32,
         control: &crate::RunControl,
     ) -> Result<(), String> {
-        let input = scheduler
-            .host_value(request.input.value)
-            .map_err(|error| format!("read synthesis input: {error:?}"))?;
-        let result = self.next(input, control);
-        let outcome = match result {
-            Ok(block) => {
-                let output = block
-                    .map(|block| {
-                        let value = scheduler
-                            .store_host_value(block)
-                            .map_err(|error| format!("store speech PCM: {error:?}"))?;
-                        BoundedValueRef::new(value, maximum_output_bytes)
-                            .map_err(|error| format!("bound speech PCM: {error:?}"))
-                    })
-                    .transpose()?;
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output,
-                    failure: None,
-                }
-            }
-            Err((disposition, failure)) => HostCallOutcome {
-                disposition,
-                output: None,
-                failure: Some(failure),
-            },
-        };
-        scheduler
-            .complete_host_call(request.node, request.request, outcome)
-            .map_err(|error| format!("complete speech synthesis: {error:?}"))
+        complete_pull(scheduler, request, maximum_output_bytes, |input| {
+            self.next(input, control)
+        })
     }
+}
+
+pub(super) fn complete_pull<'block>(
+    scheduler: &mut InstalledScheduler,
+    request: HostCallRequest,
+    maximum_output_bytes: u32,
+    pull: impl FnOnce(&[u8]) -> Result<Option<&'block [u8]>, (HostCallDisposition, Failure)>,
+) -> Result<(), String> {
+    let input = scheduler
+        .host_value(request.input.value)
+        .map_err(|error| format!("read synthesis input: {error:?}"))?;
+    let result = pull(input);
+    let outcome = match result {
+        Ok(block) => {
+            let output = block
+                .map(|block| {
+                    let value = scheduler
+                        .store_host_value(block)
+                        .map_err(|error| format!("store speech PCM: {error:?}"))?;
+                    BoundedValueRef::new(value, maximum_output_bytes)
+                        .map_err(|error| format!("bound speech PCM: {error:?}"))
+                })
+                .transpose()?;
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output,
+                failure: None,
+            }
+        }
+        Err((disposition, failure)) => HostCallOutcome {
+            disposition,
+            output: None,
+            failure: Some(failure),
+        },
+    };
+    scheduler
+        .complete_host_call(request.node, request.request, outcome)
+        .map_err(|error| format!("complete speech synthesis: {error:?}"))
 }
 
 const fn failed(code: FailureCode, detail: u16) -> (HostCallDisposition, Failure) {

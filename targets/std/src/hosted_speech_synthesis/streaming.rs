@@ -46,8 +46,7 @@ impl StreamLimits {
         })
     }
 }
-pub(crate) struct StreamingSpeech<'a> {
-    adapter: &'a EspeakSpeechAdapter,
+pub(crate) struct StreamingSpeech {
     limits: StreamLimits,
     process: Option<ProcessStream>,
     identity: Option<String>,
@@ -60,14 +59,13 @@ pub(crate) struct StreamingSpeech<'a> {
     text_hash: Sha256,
     pcm_hash: Sha256,
 }
-impl<'a> StreamingSpeech<'a> {
+impl StreamingSpeech {
     pub fn prepare(
-        adapter: &'a EspeakSpeechAdapter,
+        adapter: &EspeakSpeechAdapter,
         placement: &PlannedGear,
     ) -> Result<Self, EspeakFailure> {
         adapter.validate_placement(placement)?;
         Ok(Self {
-            adapter,
             limits: StreamLimits::from_placement(placement)?,
             process: None,
             identity: None,
@@ -81,13 +79,18 @@ impl<'a> StreamingSpeech<'a> {
             pcm_hash: Sha256::new(),
         })
     }
+    pub(crate) fn retire(&mut self) {
+        self.process.take();
+    }
+
     pub fn next(
         &mut self,
+        adapter: &EspeakSpeechAdapter,
         input: &[u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<&[u8]>, EspeakFailure> {
         if cancelled() {
-            self.process.take();
+            self.retire();
             return Err(EspeakFailure::Cancelled);
         }
         if self.process.is_none() {
@@ -103,23 +106,23 @@ impl<'a> StreamingSpeech<'a> {
             {
                 return Err(EspeakFailure::InvalidText);
             }
-            self.adapter.discovery.verify()?;
+            adapter.discovery.verify()?;
             if cancelled() {
                 return Err(EspeakFailure::Cancelled);
             }
             let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
             let mut process = ProcessStream::start(&ProcessRequest {
-                program: &self.adapter.discovery.executable,
-                arguments: &self.adapter.arguments,
-                environment: &self.adapter.environment,
+                program: &adapter.discovery.executable,
+                arguments: &adapter.arguments,
+                environment: &adapter.environment,
                 stdin: segment.text.as_bytes(),
                 maximum_stdout_bytes: remaining + 44,
                 maximum_stderr_bytes: 4096,
-                timeout: self.adapter.timeout,
+                timeout: adapter.timeout,
                 require_process_group: true,
             })
             .map_err(|_| EspeakFailure::SpawnFailed)?;
-            if !self.adapter.is_ryan() {
+            if !adapter.is_ryan() {
                 let mut read = 0;
                 while read < self.header.len() {
                     let count = process
@@ -173,7 +176,7 @@ impl<'a> StreamingSpeech<'a> {
             let riff = u32::from_le_bytes(self.header[4..8].try_into().unwrap());
             let data = u32::from_le_bytes(self.header[40..44].try_into().unwrap());
             if self.segment_bytes == 0
-                || (!self.adapter.is_ryan()
+                || (!adapter.is_ryan()
                     && !((riff == 0x7ffff024 && data == 0x7ffff000)
                         || (data as usize == self.segment_bytes
                             && riff as usize == self.segment_bytes + 36)))
@@ -182,7 +185,7 @@ impl<'a> StreamingSpeech<'a> {
             }
             // Keep the completed handle until the caller pulls the segment terminal.
             if count == 0 {
-                self.adapter.discovery.verify()?;
+                adapter.discovery.verify()?;
                 if cancelled() {
                     self.process.take();
                     return Err(EspeakFailure::Cancelled);
