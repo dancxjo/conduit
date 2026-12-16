@@ -25,6 +25,8 @@ use retention::RetentionSelection;
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ryan: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     artifact_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     artifact_retention: Option<RetentionSelection>,
@@ -127,7 +129,8 @@ impl Selection {
             .map_err(|error| format!("retained Language coverage: {error:?}"))?;
         conduit_language::validate_language_coverage(&coverage)
             .map_err(|error| format!("retained Language coverage: {error:?}"))?;
-        if coverage.evidence() != &format!("espeak/provider/{}", self.provider_sha256) {
+        let provider = if self.ryan { "ryan-onnx" } else { "espeak" };
+        if coverage.evidence() != &format!("{provider}/provider/{}", self.provider_sha256) {
             return Err(
                 "retained Language coverage differs from selected provider identity".into(),
             );
@@ -151,7 +154,8 @@ impl Selection {
                 .voice
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            || self.engine_dependencies.is_empty()
+            || (self.ryan && (!self.artifact_only || !self.engine_dependencies.is_empty()))
+            || (!self.ryan && self.engine_dependencies.is_empty())
             || self.engine_dependencies.len() > 16
             || self.executable.as_os_str().is_empty()
             || self.data_root.as_os_str().is_empty()
@@ -167,6 +171,20 @@ impl Selection {
             );
         }
         Ok(())
+    }
+
+    fn discover(&self) -> Result<EspeakDiscovery, String> {
+        let result = if self.ryan {
+            EspeakDiscovery::inspect_ryan(&self.executable, &self.data_root)
+        } else {
+            EspeakDiscovery::inspect(
+                &self.executable,
+                &self.data_root,
+                &self.voice,
+                &self.engine_dependencies,
+            )
+        };
+        result.map_err(|error| format!("configured speech provider refused: {error:?}"))
     }
 
     fn reviewed_with(
@@ -214,20 +232,14 @@ impl Selection {
             Some(observation)
         };
         let offered = host.advertisement().clone();
-        let discovery = EspeakDiscovery::inspect(
-            &self.executable,
-            &self.data_root,
-            &self.voice,
-            &self.engine_dependencies,
-        )
-        .map_err(|error| format!("configured eSpeak provider refused: {error:?}"))?;
+        let discovery = self.discover()?;
         let provider_sha256 = discovery.provider_sha256.clone();
         if provider_sha256 != self.provider_sha256 {
             return Err("configured eSpeak provider content changed; reselect equipment".into());
         }
         let discovery = discovery
             .declare_language_coverage(self.coverage()?)
-            .map_err(|error| format!("configured eSpeak Language coverage: {error:?}"))?;
+            .map_err(|error| format!("configured speech Language coverage: {error:?}"))?;
         let adapter = discovery
             .initialize(
                 offered.host_id.clone(),
@@ -236,7 +248,7 @@ impl Selection {
                 "grant/installed-selected-speech".into(),
                 Duration::from_secs(30),
             )
-            .map_err(|error| format!("initialize configured eSpeak provider: {error:?}"))?;
+            .map_err(|error| format!("initialize configured speech provider: {error:?}"))?;
         let realization_properties = adapter.offer().realization_properties;
         if self.artifact_only {
             host.attach_espeak_speech_and_wav_artifact(adapter, artifact)?;
@@ -267,18 +279,23 @@ impl Selection {
 
 pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> {
     let artifact_retention = RetentionSelection::from_options(&options)?;
-    if (options.selected_speech && options.selected_artifact_speech)
-        || (options.without_selected_speech
-            && (options.selected_speech || options.selected_artifact_speech))
-        || (options.selected_artifact_speech
-            && (options.speaker_card.is_some() || options.speaker_device.is_some()))
+    let artifact_only = options.selected_artifact_speech || options.selected_ryan_artifact_speech;
+    let modes = [
+        options.selected_speech,
+        options.selected_artifact_speech,
+        options.selected_ryan_artifact_speech,
+        options.without_selected_speech,
+    ];
+    if modes.into_iter().filter(|mode| *mode).count() > 1
+        || (artifact_only && (options.speaker_card.is_some() || options.speaker_device.is_some()))
+        || (options.selected_ryan_artifact_speech && options.speech_voice.is_some())
     {
         return Err("select one explicit speech output mode".into());
     }
     if options.without_selected_speech {
         return Ok(Change::Remove);
     }
-    if !options.selected_speech && !options.selected_artifact_speech {
+    if !options.selected_speech && !artifact_only {
         return Ok(Change::Preserve);
     }
     let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(
@@ -287,8 +304,8 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
             .ok_or("selected speech needs Language coverage")?,
     )
     .map_err(|error| error.to_string())?;
-    let artifact_only = options.selected_artifact_speech;
     let selection = Selection {
+        ryan: options.selected_ryan_artifact_speech,
         artifact_only,
         artifact_retention,
         card_id: if artifact_only {
@@ -312,7 +329,14 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
         data_root: options
             .speech_data
             .ok_or("selected speech needs voice data")?,
-        voice: options.speech_voice.unwrap_or_else(|| "en-us".into()),
+        voice: options.speech_voice.unwrap_or_else(|| {
+            if options.selected_ryan_artifact_speech {
+                "en-US-ryan-medium"
+            } else {
+                "en-us"
+            }
+            .into()
+        }),
         engine_dependencies: options.speech_engine,
         provider_sha256: String::new(),
         language_coverage: Some(
@@ -328,16 +352,10 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     } else {
         observe_speaker(&selection.card_id, selection.device)?.base_identity
     };
-    let discovery = EspeakDiscovery::inspect(
-        &selection.executable,
-        &selection.data_root,
-        &selection.voice,
-        &selection.engine_dependencies,
-    )
-    .map_err(|error| format!("review selected eSpeak provider: {error:?}"))?;
-    let discovery = discovery
+    let discovery = selection
+        .discover()?
         .declare_language_coverage(coverage)
-        .map_err(|error| format!("review selected eSpeak Language coverage: {error:?}"))?;
+        .map_err(|error| format!("review selected speech Language coverage: {error:?}"))?;
     Ok(Change::Replace(Box::new(selection.reviewed_with(
         speaker_identity,
         discovery.provider_sha256,
@@ -362,6 +380,7 @@ fn observe_speaker(card_id: &str, device: u16) -> Result<AlsaPlaybackObservation
 #[cfg(test)]
 pub(super) fn fixture_retained_selection() -> Selection {
     Selection {
+        ryan: false,
         artifact_only: false,
         artifact_retention: None,
         card_id: "missing-card".into(),
