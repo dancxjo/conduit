@@ -7,7 +7,7 @@ use crate::{
 use conduit_core::{InfoBool, PlannedGear};
 use conduit_kernel::{Failure, FailureCode, HostCallDisposition, HostCallOutcome};
 use std::{ffi::OsString, path::Path, time::Duration};
-pub(crate) mod layout;
+pub(crate) pub(crate) mod layout;
 pub(crate) const PCM_BYTES: usize = conduit_synth::STARTUP_CHIME_FRAMES as usize * 4;
 pub(super) const ARGUMENTS: &[&str] = &[
     "--quiet",

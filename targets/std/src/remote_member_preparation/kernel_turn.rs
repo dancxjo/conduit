@@ -46,6 +46,7 @@ impl CommittedMemberFragments {
             if !part.runtime_mut().cancel_member_deadline(cancellation)?
                 && !part.runtime_mut().cancel_whisper_window(cancellation)?
                 && !part.cancel_finite_microphone_pull(cancellation)?
+                && !part.runtime_mut().cancel_playback_host_call(cancellation)?
                 && !part.runtime_mut().cancel_pending_member_model_stream(
                     cancellation,
                     host.local_model.as_deref_mut(),
@@ -74,6 +75,7 @@ impl CommittedMemberFragments {
         if let Some(request) = part.runtime_mut().next_host_request() {
             if part.runtime_mut().arm_member_deadline(request, timer)?
                 || part.runtime_mut().complete_portable_host_call(request)?
+                || part.runtime_mut().complete_playback_host_call(request)?
                 || part
                     .runtime_mut()
                     .begin_whisper_window(request, host.speech_recognition.as_mut())?

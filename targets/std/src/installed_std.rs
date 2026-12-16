@@ -182,7 +182,7 @@ pub(crate) mod recorded_speech_back;
 mod recurrence_back;
 mod recurrence_codec;
 mod recurrence_encoding;
-mod remote_fragment_kernel;
+pub(crate) mod remote_fragment_kernel;
 pub(crate) use remote_fragment_kernel::RemoteIngressDeliveryEvidence;
 mod render_demand_back;
 mod rhythm_compare_back;

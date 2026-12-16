@@ -66,6 +66,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+pub(crate) mod playback;
 mod runtime_storage;
 mod scheduler_storage;
 mod streaming_model;
@@ -89,6 +90,7 @@ pub struct InstalledRemoteFragment {
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
     model_stream: streaming_model::StreamWork,
+    playback: playback::Sessions,
     recognized_turn_commit_hosts:
         Vec<Option<super::recognized_turn_commit_back::RecognizedTurnCommitHost>>,
     speech_window_hosts:
@@ -222,6 +224,7 @@ impl InstalledRemoteFragment {
             text_output_buffer: Vec::with_capacity(text_output_bytes),
             model_output_buffer: Vec::with_capacity(model_output_bytes),
             model_stream: streaming_model::StreamWork::default(),
+            playback: Vec::new(),
             recognized_turn_commit_hosts,
             speech_window_hosts,
             speech_result_stream_hosts,
@@ -650,6 +653,7 @@ impl InstalledRemoteFragment {
             .map_err(|error| format!("close remote std input abnormally: {error:?}"))
     }
     pub fn cancel(&mut self) -> Result<(), String> {
+        self.stop_playback_sessions()?;
         self.pending_body_context = None;
         self.retire_whisper_window_worker();
         for host in self.speech_window_hosts.iter_mut().flatten() {

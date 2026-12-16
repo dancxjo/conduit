@@ -378,6 +378,7 @@ impl StdHost {
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
         fragment.runtime.retire_whisper_window_worker();
+        fragment.runtime.stop_playback_sessions()?;
         self.kernel_resources.release_borrowed(reservation)?;
         fragment
             .runtime
