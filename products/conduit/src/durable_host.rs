@@ -600,9 +600,11 @@ fn status(state_dir: &Path, json: bool) -> Result<(), String> {
 
 #[path = "durable_host_startup_member.rs"]
 mod startup_member;
+#[cfg(test)]
+pub(crate) use startup_member::current_joined_owner_pin;
 pub(crate) use startup_member::{
-    current_joined_credential, current_joined_owner_pin, export_member_contact,
-    install_member_contact, sign_startup_member_challenge,
+    current_joined_member, export_member_contact, install_member_contact,
+    sign_startup_member_challenge,
 };
 
 fn current_body_id(installation: &Installation) -> Option<&str> {

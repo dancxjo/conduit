@@ -70,15 +70,7 @@ fn read(
     explicit_todo_reselection: bool,
     explicit_configuration_reselection: bool,
 ) -> Result<Installation, String> {
-    let bytes = bounded_read(path, 64 * 1024)?;
-    let value: Installation =
-        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
-    if value.schema != INSTALL_SCHEMA
-        || value.host_id.is_empty()
-        || !valid_digest(&value.release_bundle_sha256)
-    {
-        return Err("installation state is invalid".into());
-    }
+    let value = read_record(path)?;
     if let Some(selection) = &value.selected_speech {
         if explicit_reselection {
             selection.validate_for_reselection()?;
@@ -117,6 +109,30 @@ fn read(
             return Err("retained body membership credential is invalid or stale".into());
         }
         membership::validate(binding, &value)?;
+    }
+    Ok(value)
+}
+
+// A running member already initialized its checked equipment for the current
+// Boot. Control requests reread the private membership binding, while the
+// caller separately matches the credential to the actual Boot advertisement.
+pub(super) fn read_running_member_installation(path: &Path) -> Result<Installation, String> {
+    let value = read_record(path)?;
+    if value.body_state.is_some() || value.joined_body_state.is_none() {
+        return Err("running member has no exclusive retained join binding".into());
+    }
+    Ok(value)
+}
+
+fn read_record(path: &Path) -> Result<Installation, String> {
+    let bytes = bounded_read(path, 64 * 1024)?;
+    let value: Installation =
+        serde_json::from_slice(&bytes).map_err(|error| format!("installation state: {error}"))?;
+    if value.schema != INSTALL_SCHEMA
+        || value.host_id.is_empty()
+        || !valid_digest(&value.release_bundle_sha256)
+    {
+        return Err("installation state is invalid".into());
     }
     Ok(value)
 }
