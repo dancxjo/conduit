@@ -74,16 +74,23 @@ impl Carrier {
         owner: &Owner,
         selection: &StartupMemberSelection,
     ) -> Result<Box<Self>, String> {
+        let workspace = owner
+            .host
+            .prepare_startup_member_control_workspace()?
+            .into_shared();
+        Self::connect_with_workspace(owner, selection, workspace)
+    }
+
+    pub(super) fn connect_with_workspace(
+        owner: &Owner,
+        selection: &StartupMemberSelection,
+        workspace: Arc<Mutex<StartupMemberControlWorkspace>>,
+    ) -> Result<Box<Self>, String> {
         owner.require_current_native_member(&selection.member)?;
         selection.validate(
             &selection.member.host_advertisement,
             crate::durable_host::current_time_millis()?,
         )?;
-        // This reserves new buffers before creating or sending on a carrier.
-        let workspace = owner
-            .host
-            .prepare_startup_member_control_workspace()?
-            .into_shared();
         let candidate = selection
             .rendezvous
             .candidates

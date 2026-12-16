@@ -163,6 +163,16 @@ impl Owner {
         let expires_at_millis = crate::durable_host::current_time_millis()?
             .checked_add(maximum_millis)
             .ok_or("owner fragment deadline overflow")?;
+        // The owner ledger must reserve every carrier workspace before a
+        // local fragment admits its kernel instances.
+        let workspaces = members
+            .iter()
+            .map(|_| {
+                self.host
+                    .prepare_startup_member_control_workspace()
+                    .map(|workspace| workspace.into_shared())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let (play, prepared_local) = if has_resident {
             self.host
                 .prepare_owner_fragment_complement(&proposal.wake, &proposal.plan)?
@@ -192,8 +202,8 @@ impl Owner {
                 )?;
             }
             let mut carriers = Vec::with_capacity(members.len());
-            for &selection in members {
-                let mut carrier = Carrier::connect(self, selection)?;
+            for (&selection, workspace) in members.iter().zip(workspaces) {
+                let mut carrier = Carrier::connect_with_workspace(self, selection, workspace)?;
                 carrier.begin_authentication(
                     self,
                     selection,
