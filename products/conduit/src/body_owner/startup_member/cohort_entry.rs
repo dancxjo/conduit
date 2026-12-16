@@ -12,18 +12,18 @@ use conduit_planner::{
     ConnectionQueueLimits, ForeBoundaryKey, PlacementChoice, PlacementChoices, PlanningOptions,
 };
 use conduit_std_host::{RunControl, RunControlRequestId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 const MAXIMUM_SELECTION_BYTES: u64 = 512 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum StartupSelection {
     Single(Box<StartupMemberSelection>),
     Cohort(CohortSelection),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CohortSelection {
     schema: String,
@@ -33,9 +33,11 @@ pub(crate) struct CohortSelection {
     masks: Vec<MaskSelection>,
     #[serde(default)]
     body_time: Option<conduit_core::BodyTimeRequirement>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    renewal_rendezvous: VecDeque<Vec<conduit_body::RunningHostRendezvousDescriptor>>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlotSelection {
     checked_plot_id: CheckedPlotId,
@@ -64,7 +66,7 @@ struct MaskSelection {
     plot: PlotSelection,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelectedPlacement {
     gear: GearId,
@@ -72,7 +74,7 @@ struct SelectedPlacement {
     capability: CapabilityId,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SelectedLine {
     source: GearId,
@@ -81,6 +83,35 @@ struct SelectedLine {
 }
 
 impl StartupSelection {
+    pub(crate) fn validate_renewals(&self, renewals: u16, lease_millis: u64) -> Result<(), String> {
+        match self {
+            Self::Single(_) if renewals == 0 => Ok(()),
+            Self::Single(_) => Err("prepared renewal requires a selected member cohort".into()),
+            Self::Cohort(cohort) => cohort.validate_renewals(
+                renewals,
+                lease_millis,
+                crate::durable_host::current_time_millis()?,
+            ),
+        }
+    }
+
+    pub(crate) fn select_renewal_routes(&mut self) -> Result<(), String> {
+        let Self::Cohort(cohort) = self else {
+            return Err("prepared renewal requires a selected member cohort".into());
+        };
+        let row = cohort
+            .renewal_rendezvous
+            .pop_front()
+            .ok_or("missing prepared renewal routes")?;
+        if row.len() != cohort.members.len() {
+            return Err("prepared renewal routes differ from the selected member count".into());
+        }
+        for (member, descriptor) in cohort.members.iter_mut().zip(row) {
+            member.rendezvous = descriptor;
+        }
+        Ok(())
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Self, String> {
         let mut bytes = read_selection(path)?;
         let decoded =
@@ -110,6 +141,56 @@ fn read_selection(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 impl CohortSelection {
+    fn validate_renewals(&self, renewals: u16, lease_millis: u64, now: u64) -> Result<(), String> {
+        if self.renewal_rendezvous.len() != usize::from(renewals) {
+            return Err("select one fresh rendezvous set per requested cohort renewal".into());
+        }
+        if renewals == 0 {
+            return Ok(());
+        }
+        self.validate()?;
+        let mut seen: Vec<&conduit_body::RunningHostRendezvousDescriptor> = Vec::new();
+        let mut required_until = now;
+        let first = self
+            .members
+            .iter()
+            .map(|member| &member.rendezvous)
+            .collect::<Vec<_>>();
+        for descriptors in std::iter::once(first).chain(
+            self.renewal_rendezvous
+                .iter()
+                .map(|row| row.iter().collect()),
+        ) {
+            required_until = required_until
+                .checked_add(lease_millis)
+                .ok_or("prepared renewal deadline overflows")?;
+            if descriptors.len() != self.members.len() {
+                return Err("prepared renewal routes must cover every selected member".into());
+            }
+            for (member, descriptor) in self.members.iter().zip(descriptors) {
+                descriptor
+                    .validate(now)
+                    .map_err(|_| "prepared renewal route is invalid or expired")?;
+                if !descriptor.candidates.iter().any(|candidate| {
+                    candidate.candidate_id == member.candidate_id
+                        && candidate.line_family
+                            == conduit_body::RendezvousLineFamily::AuthenticatedTlsStream
+                        && candidate.maximum_attempts == 1
+                        && candidate.expires_at_millis >= required_until
+                }) {
+                    return Err(
+                        "prepared renewal route does not cover its selected member lease".into(),
+                    );
+                }
+                if seen.iter().any(|prior| descriptor.same_session(prior)) {
+                    return Err("prepared renewal repeats a one-use session".into());
+                }
+                seen.push(descriptor);
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.schema != "conduit.body/startup-member-cohort@1"
             || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
@@ -226,7 +307,10 @@ impl Owner {
         }
         self.ensure_execution_retained(root)?;
         self.member_carrier_peer()?;
-        super::super::state::require_execution_capacity_for(root, 2)?;
+        super::super::state::require_execution_capacity_for(
+            root,
+            2 * (1 + selection.renewal_rendezvous.len()),
+        )?;
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
         if sources.len() != selection.plots.len() {
@@ -337,6 +421,21 @@ impl Owner {
 }
 
 impl CohortWorker {
+    pub(crate) fn retained_clean_deadline(&self, owner: &Owner) -> bool {
+        !self.control.stop_requested()
+            && !owner.execution_persistence_pending
+            && owner.session.realization().is_none()
+            && owner.last_execution.as_ref().is_some_and(|receipt| {
+                receipt["schema"] == "conduit.body/member-cohort-execution@1"
+                    && receipt["disposition"] == "cancelled"
+                    && receipt["stop_reason"] == "service-deadline"
+                    && receipt["global_play"] == serde_json::json!(self.cohort.play())
+                    && self.cohort.matches_member_releases(&receipt["members"])
+                    && (receipt["resident"].is_null()
+                        || receipt["resident"]["release"] == "released")
+            })
+    }
+
     pub(crate) fn request_lull(&self) -> Result<(), String> {
         let request = RunControlRequestId::new("owner/member-cohort-stop")?;
         self.control
@@ -347,7 +446,24 @@ impl CohortWorker {
 
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         if self.stopped {
-            let _ = owner.ensure_execution_retained(root);
+            if owner.ensure_execution_retained(root).is_err() {
+                return Ok(false);
+            }
+            if owner.session.realization().is_none()
+                && owner.last_execution.as_ref().is_some_and(|receipt| {
+                    receipt["disposition"] == "cancelled"
+                        && receipt["global_play"] == serde_json::json!(self.cohort.play())
+                })
+            {
+                return Ok(true);
+            }
+            if self.control.stop_requested() {
+                let result = owner.cancel_after_drive_refusal(root, &mut self.cohort);
+                if owner.execution_persistence_pending {
+                    return Ok(false);
+                }
+                return result;
+            }
             return Ok(false);
         }
         match owner.advance_fragment_cohort_run(root, &mut self.cohort, &self.control) {
@@ -357,7 +473,9 @@ impl CohortWorker {
                 self.stopped = true;
                 if owner.last_execution.as_ref().is_some_and(|record| {
                     record["schema"] == "conduit.body/member-cohort-execution@1"
-                        && record["disposition"] == "terminal"
+                        && (record["disposition"] == "terminal"
+                            || record["disposition"] == "cancelled"
+                            || record.get("member_stop_failure").is_some())
                         && record["global_play"] == serde_json::json!(self.cohort.play())
                 }) {
                     return Ok(false);

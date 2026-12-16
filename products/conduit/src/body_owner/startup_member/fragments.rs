@@ -83,6 +83,7 @@ pub(super) struct FragmentMemberCohort {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
+    drive_refused: bool,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
@@ -237,6 +238,7 @@ impl Owner {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
+            drive_refused: false,
             run,
             prepared: Vec::with_capacity(members.len()),
             local,
@@ -308,10 +310,13 @@ impl Owner {
         let mut result = empty_progress();
         if cohort.resident.is_none() && cohort.local.is_none() {
             for member in &mut cohort.prepared {
-                merge(
-                    &mut result,
-                    member.carrier.drive_fragments(&member.receipt)?,
-                );
+                match member.carrier.drive_fragments(&member.receipt)? {
+                    super::carrier::DriveReply::Progress(progress) => merge(&mut result, progress),
+                    super::carrier::DriveReply::Refused(code) => {
+                        cohort.drive_refused = true;
+                        return Err(format!("member refused to drive fragments: {code}"));
+                    }
+                }
             }
         } else {
             for member in &mut cohort.prepared {
@@ -324,13 +329,17 @@ impl Owner {
             }
             for member in &mut cohort.prepared {
                 if let DriveRound::Waiting(sent_at) = member.drive {
-                    member.drive.poll(|| {
+                    let response = member.drive.poll(|| {
                         member.carrier.poll_fragment_drive(
                             &member.receipt,
                             sent_at,
                             &mut member.playback,
                         )
-                    })?;
+                    });
+                    if let Err(error) = response {
+                        cohort.drive_refused = member.drive.refused();
+                        return Err(error);
+                    }
                 }
             }
             result = fold_round(result, cohort.prepared.iter().map(|member| member.drive)).0;

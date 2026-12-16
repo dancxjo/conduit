@@ -20,6 +20,10 @@ use std::{
 mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
+pub(super) use fragments::DriveReply;
+#[cfg(test)]
+#[path = "carrier/drive_tests.rs"]
+mod drive_tests;
 
 pub(super) struct Carrier {
     line: SecureWebSocketClientLine,
@@ -29,10 +33,6 @@ pub(super) struct Carrier {
     deadline_request: Option<RunControlRequestId>,
     timeout: Duration,
     workspace: Arc<Mutex<StartupMemberControlWorkspace>>,
-}
-pub(super) enum DriveReply {
-    Progress(crate::durable_host_control::startup_member::FragmentRunProgress),
-    Refused(String),
 }
 
 enum ReceiveError {
@@ -365,7 +365,7 @@ impl Carrier {
                                     _ => {
                                         return Err(
                                             "startup cancellation terminal reply differs".into()
-                                        )
+                                        );
                                     }
                                 }
                             }
