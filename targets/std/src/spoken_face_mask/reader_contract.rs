@@ -20,6 +20,7 @@ pub enum ProjectionSpeech {
     Exact,
     Graph,
     CivilMinute,
+    BodyName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub enum ReaderCommand {
     /// Speak primary clauses of the requested role on the acknowledged Face.
     ReadRole(FaceRole),
     ReadCurrentTime,
+    ReadBodyName,
     /// Begin a finite page of primary items from the current Face.
     ReadItemPage,
     /// Continue that exact Face selection; refuse after a revision change.
@@ -68,6 +70,19 @@ impl ReaderCommand {
             return Some(Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
                 "time/civil-observation",
             ))));
+        }
+        if [
+            "what is your name",
+            "what's your name",
+            "what’s your name",
+            "what is your full name",
+            "what's your full name",
+            "what’s your full name",
+        ]
+        .iter()
+        .any(|phrase| request.eq_ignore_ascii_case(phrase))
+        {
+            return Some(Self::ReadBodyName);
         }
         [
             "what time is it",
