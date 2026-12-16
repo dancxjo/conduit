@@ -22,26 +22,59 @@ pub struct FiniteMicrophonePcm {
     ready: Option<PcmFrameHeader>,
 }
 
+pub struct PreparedMicrophonePcm {
+    buffers: provider_io::CaptureBuffers,
+    format: AlsaMicrophoneFormat,
+    executable_sha256: String,
+    selection: AlsaMicrophoneObservation,
+    limits: MicrophoneLimits,
+    clock: u64,
+    block_frames: u16,
+}
+
 impl AlsaMicrophoneAdapter {
-    /// Start an exact finite capture. The caller owns the selected microphone
-    /// reservation and supplies the nonzero clock for this capture alone.
-    pub fn begin_finite_pcm(
-        &mut self,
+    /// Prepare one exact finite capture and allocate its bounded pipe storage.
+    /// The caller supplies a nonzero clock identity for this capture alone.
+    pub fn prepare_finite_pcm(
+        &self,
         clock: u64,
         block_frames: u16,
-        cancelled: impl FnMut() -> bool,
-    ) -> Result<FiniteMicrophonePcm, MicrophoneFailure> {
+    ) -> Result<PreparedMicrophonePcm, MicrophoneFailure> {
         if clock == 0 || !(1..=MAXIMUM_PCM_FRAMES_PER_BLOCK).contains(&block_frames) {
             return Err(MicrophoneFailure::InvalidLimits);
         }
-        let expected_bytes = raw_bytes_for_duration(self.limits.capture_milliseconds);
-        let pipes = self.begin_capture_pipes(cancelled)?;
+        Ok(PreparedMicrophonePcm {
+            buffers: self.prepare_capture_buffers()?,
+            format: self.format,
+            executable_sha256: self.discovery.executable_sha256.clone(),
+            selection: self.selection.clone(),
+            limits: self.limits,
+            clock,
+            block_frames,
+        })
+    }
+
+    /// Start the prepared capture with the selected microphone reserved.
+    pub fn begin_finite_pcm(
+        &mut self,
+        prepared: PreparedMicrophonePcm,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<FiniteMicrophonePcm, MicrophoneFailure> {
+        if prepared.format != self.format
+            || prepared.executable_sha256 != self.discovery.executable_sha256
+            || prepared.selection != self.selection
+            || prepared.limits != self.limits
+        {
+            return Err(MicrophoneFailure::SelectionDrift);
+        }
+        let expected_bytes = raw_bytes_for_duration(prepared.limits.capture_milliseconds);
+        let pipes = self.begin_capture_pipes(prepared.buffers, cancelled)?;
         Ok(FiniteMicrophonePcm {
             pipes: Some(pipes),
             failure: None,
             provider_done: false,
-            clock,
-            block_frames,
+            clock: prepared.clock,
+            block_frames: prepared.block_frames,
             expected_bytes,
             consumed_bytes: 0,
             ready: None,

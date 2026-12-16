@@ -10,7 +10,7 @@ mod pcm_stream;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
-pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll};
+pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
 use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
@@ -72,6 +72,7 @@ pub enum MicrophoneFailure {
     Timeout = 14,
     Cancelled = 15,
     InexactFormat = 16,
+    InsufficientBacking = 18,
 }
 
 impl core::fmt::Display for MicrophoneFailure {
@@ -161,7 +162,8 @@ impl AlsaMicrophoneAdapter {
         &mut self,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
-        let pipes = self.begin_capture_pipes(&mut cancelled)?;
+        let buffers = self.prepare_capture_buffers()?;
+        let pipes = self.begin_capture_pipes(buffers, &mut cancelled)?;
         let (status, audio, diagnostics) = pipes.finish(cancelled)?;
         self.finish_capture(
             status.success(),
@@ -171,8 +173,16 @@ impl AlsaMicrophoneAdapter {
         )
     }
 
+    fn prepare_capture_buffers(&self) -> Result<provider_io::CaptureBuffers, MicrophoneFailure> {
+        provider_io::CaptureBuffers::prepare(
+            raw_bytes_for_duration(self.limits.capture_milliseconds),
+            MAXIMUM_DIAGNOSTIC_BYTES,
+        )
+    }
+
     fn begin_capture_pipes(
         &mut self,
+        buffers: provider_io::CaptureBuffers,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<provider_io::CapturePipes, MicrophoneFailure> {
         self.last_receipt = None;
@@ -192,13 +202,7 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        provider_io::CapturePipes::attach(
-            self.spawn()?,
-            raw_bytes_for_duration(self.limits.capture_milliseconds),
-            MAXIMUM_DIAGNOSTIC_BYTES,
-            started,
-            self.limits.timeout,
-        )
+        provider_io::CapturePipes::attach(self.spawn()?, buffers, started, self.limits.timeout)
     }
 
     fn finish_capture(

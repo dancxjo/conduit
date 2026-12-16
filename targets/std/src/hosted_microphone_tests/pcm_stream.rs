@@ -32,7 +32,8 @@ fn offers_first_block_before_provider_exit_and_preserves_short_block() {
         "#!/bin/sh\nprintf 'abcdefghijkl'\nwhile [ ! -f \"$0.go\" ]; do sleep .01; done\nprintf 'mnopqrstuvwxyz012345'\n",
         "stream-before-exit",
     );
-    let mut stream = adapter.begin_finite_pcm(17, 6, || false).unwrap();
+    let prepared = adapter.prepare_finite_pcm(17, 6).unwrap();
+    let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
     let MicrophonePcmPoll::Ready(first) = next(&mut stream).unwrap() else {
         panic!("first block was unavailable before the provider finished");
     };
@@ -74,10 +75,33 @@ fn incomplete_sample_and_provider_loss_remain_distinct() {
         ("#!/bin/sh\nexit 9\n", MicrophoneFailure::ProviderLost),
     ] {
         let (root, mut adapter) = stream_fixture(script, "stream-terminal");
-        let mut stream = adapter.begin_finite_pcm(18, 6, || false).unwrap();
+        let prepared = adapter.prepare_finite_pcm(18, 6).unwrap();
+        let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
         assert_eq!(next(&mut stream), Err(expected.clone()));
         assert_eq!(stream.poll(|| false), Err(expected));
         assert!(stream.pending().is_none());
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn prepared_capture_cannot_move_to_another_provider() {
+    let _process = microphone_process();
+    let (first_root, first) = stream_fixture(
+        "#!/bin/sh\ntouch \"$0.opened\"\nprintf 'first'\n",
+        "stream-prepared-provider",
+    );
+    let (second_root, mut second) = stream_fixture(
+        "#!/bin/sh\ntouch \"$0.opened\"\nprintf 'second'\n",
+        "stream-unselected-provider",
+    );
+    let prepared = first.prepare_finite_pcm(19, 6).unwrap();
+    assert!(matches!(
+        second.begin_finite_pcm(prepared, || false),
+        Err(MicrophoneFailure::SelectionDrift)
+    ));
+    assert!(!first_root.join("arecord.opened").exists());
+    assert!(!second_root.join("arecord.opened").exists());
+    fs::remove_dir_all(first_root).unwrap();
+    fs::remove_dir_all(second_root).unwrap();
 }

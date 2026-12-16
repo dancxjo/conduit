@@ -2,6 +2,23 @@
 use super::*;
 use std::process::ExitStatus;
 
+pub(super) struct CaptureBuffers {
+    audio: Pipe,
+    diagnostic: Pipe,
+}
+
+impl CaptureBuffers {
+    pub(super) fn prepare(
+        output_limit: usize,
+        diagnostic_limit: usize,
+    ) -> Result<Self, MicrophoneFailure> {
+        Ok(Self {
+            audio: Pipe::prepare(output_limit)?,
+            diagnostic: Pipe::prepare(diagnostic_limit)?,
+        })
+    }
+}
+
 pub(super) struct CapturePipes {
     child: Child,
     output: std::process::ChildStdout,
@@ -16,8 +33,7 @@ pub(super) struct CapturePipes {
 impl CapturePipes {
     pub(super) fn attach(
         mut child: Child,
-        output_limit: usize,
-        diagnostic_limit: usize,
+        buffers: CaptureBuffers,
         started: Instant,
         timeout: Duration,
     ) -> Result<Self, MicrophoneFailure> {
@@ -39,8 +55,8 @@ impl CapturePipes {
             child,
             output,
             diagnostics,
-            audio: Pipe::new(output_limit),
-            diagnostic: Pipe::new(diagnostic_limit),
+            audio: buffers.audio,
+            diagnostic: buffers.diagnostic,
             status: None,
             started,
             timeout,
@@ -114,15 +130,19 @@ struct Pipe {
     eof: bool,
 }
 impl Pipe {
-    fn new(maximum: usize) -> Self {
-        Self {
+    fn prepare(maximum: usize) -> Result<Self, MicrophoneFailure> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(maximum)
+            .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
+        Ok(Self {
             value: BoundedRead {
-                bytes: Vec::with_capacity(maximum),
+                bytes,
                 overflowed: false,
             },
             maximum,
             eof: false,
-        }
+        })
     }
     fn poll(&mut self, reader: &mut impl Read) -> Result<(), MicrophoneFailure> {
         if self.eof {
