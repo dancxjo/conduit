@@ -46,23 +46,22 @@ cargo xtask check pete-cognition
 cargo xtask check pete-cognition-live
 ```
 
-The live suite retains its other tests and their installed-model prerequisites.
-Its new cases reuse the existing typed-frame selection helper: the internal
-`CONDUIT_PETE_LIVE_MODEL` and `CONDUIT_PETE_LIVE_MEMORY_MIB` settings select an
-already installed realization; defaults remain `gemma3:latest` and 6144 MiB.
-The new qualification receipt can additionally check
-`CONDUIT_PETE_LIVE_MODEL_DIGEST` before the scenario calls. These are proof
-settings, not a new authored provider choice or a change to the ordinary
-[operator configuration](README.md).
+The live suite runs the scenarios serially. For a qualification campaign,
+set `CONDUIT_PETE_LIVE_MODEL` to the installed model name,
+`CONDUIT_PETE_LIVE_MEMORY_MIB` to its admitted memory budget, and
+`CONDUIT_PETE_LIVE_MODEL_DIGEST` to its inventory SHA-256 in lowercase hex
+before running `cargo xtask check pete-cognition-live`. The generic episode,
+selected-experience, typed-frame, and CLI cases share those overrides and
+verify the pin before model initialization. When the settings are absent,
+each case uses its historical defaults. The [operator entrance](README.md)
+accepts its own explicit flags.
 
-Run selected live scenarios sequentially and retain the first result. Do not
-retry a failed answer until a candidate appears green. The developer's targeted
-filters isolate these opt-in cases; the public suite continues to include its
-existing assertions and prerequisites.
+Retain the first result of every case. The typed-frame cases print
+`CONDUIT_MODEL_QUALIFICATION_EVIDENCE`. The generic cases print their initialized
+offer, and the CLI case prints the model initialization receipt for each Play.
 
-Each live case prints `CONDUIT_MODEL_QUALIFICATION_EVIDENCE` with the initialized
-model identity, digest, admitted resource/work envelope, source text/checksum
-and instruction profile. Scenario records retain the supplied evidence and
+Typed-frame receipts include the initialized model identity, digest, admitted
+resource and work limits, source text and checksum, and instruction profile. Scenario records retain the supplied evidence and
 actual model words, run identity and implementation identity before quality
 assertions execute. The digest is the adapter's discovered inventory identity;
 this does not prove immutable provider-tag custody. Raw logs belong in ignored

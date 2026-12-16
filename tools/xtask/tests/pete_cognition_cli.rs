@@ -175,6 +175,22 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
         }
     }
     let root = Cleanup(root);
+    let check_receipt = |receipt: &str| {
+        let bytes = std::fs::read(root.0.join(receipt)).unwrap();
+        let selected = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+        println!("CONDUIT_MODEL_QUALIFICATION_RECEIPT={selected}");
+        assert_eq!(selected["requested_model"], selection.name);
+        assert_eq!(
+            selected["initialized_offer"]["limits"]["admitted_memory_mib"],
+            selection.memory_mib
+        );
+        if let Some(digest) = &selection.digest {
+            assert_eq!(
+                selected["initialized_offer"]["identity"]["model_content_identity"],
+                digest.as_str()
+            );
+        }
+    };
     let checkpoint = root.0.join("memory");
     let first_archive = root.0.join("first.jsonl");
     let first_replay = root.0.join("first-replay.json");
@@ -204,6 +220,7 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
+    check_receipt("first-model.json");
     let rows = |path: &std::path::Path| {
         std::fs::read_to_string(path)
             .unwrap()
@@ -240,11 +257,7 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
         "{}",
         String::from_utf8_lossy(&second.stderr)
     );
-    for receipt in ["first-model.json", "second-model.json"] {
-        let bytes = std::fs::read(root.0.join(receipt)).unwrap();
-        let selected = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
-        println!("CONDUIT_MODEL_QUALIFICATION_RECEIPT={selected}");
-    }
+    check_receipt("second-model.json");
     let second_rows = rows(&second_archive);
     let resumed = &second_rows[0];
     assert_eq!(resumed["episode"], 3);
