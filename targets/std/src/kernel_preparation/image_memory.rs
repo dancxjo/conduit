@@ -42,6 +42,9 @@ impl ImageMemoryLease {
     pub(crate) fn shares_original_counter(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner.used, &other.inner.used)
     }
+    pub(crate) fn same_charge(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
     pub(crate) fn reserved_bytes(&self) -> usize {
         self.inner.bytes.load(Ordering::Acquire)
     }
