@@ -29,7 +29,17 @@ pub struct EnergyEndpoint {
 
 impl Default for EnergyEndpoint {
     fn default() -> Self {
-        Self {
+        Self::with_trailing_frames(END_SILENCE).expect("default endpoint window is valid")
+    }
+}
+
+impl EnergyEndpoint {
+    /// Select an exact trailing-silence window in 10 ms frames.
+    pub fn with_trailing_frames(frames: usize) -> Option<Self> {
+        if !(1..MAXIMUM_FRAMES).contains(&frames) {
+            return None;
+        }
+        Some(Self {
             framer: EndpointPcmFramer::default(),
             window: Window {
                 pcm: vec![0; Self::backing_bytes()].into_boxed_slice(),
@@ -37,12 +47,10 @@ impl Default for EnergyEndpoint {
                 onset: 0,
                 speech: 0,
                 silence: 0,
+                trailing_frames: frames,
             },
-        }
+        })
     }
-}
-
-impl EnergyEndpoint {
     pub const fn backing_bytes() -> usize {
         MAXIMUM_FRAMES * ENDPOINT_FRAME_BYTES
     }
@@ -76,6 +84,7 @@ struct Window {
     onset: usize,
     speech: usize,
     silence: usize,
+    trailing_frames: usize,
 }
 
 impl Window {
@@ -108,7 +117,7 @@ impl Window {
         } else {
             self.silence += 1;
         }
-        let reason = if self.silence == END_SILENCE {
+        let reason = if self.silence == self.trailing_frames {
             EnergyEndpointReason::Silence
         } else if self.frames == MAXIMUM_FRAMES {
             EnergyEndpointReason::MaximumDuration
@@ -165,6 +174,53 @@ fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES]) -> bool {
 mod tests {
     use super::*;
     use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+
+    #[test]
+    fn selected_silence_bound_keeps_a_short_pause_and_closes_at_four_hundred_ms() {
+        let mut endpoint = EnergyEndpoint::with_trailing_frames(40).unwrap();
+        let mut windows = Vec::new();
+        for frame in 0..110 {
+            let speech = (0..25).contains(&frame) || (45..70).contains(&frame);
+            let samples = [if speech { 16 } else { 0 }; ENDPOINT_FRAME_BYTES];
+            endpoint
+                .push(
+                    &pcm(1, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &samples),
+                    |start, bytes, reason| {
+                        windows.push((frame, start, bytes.len(), reason));
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            windows,
+            [(
+                109,
+                0,
+                110 * ENDPOINT_FRAME_BYTES,
+                EnergyEndpointReason::Silence
+            )]
+        );
+        assert!(EnergyEndpoint::with_trailing_frames(0).is_none());
+    }
+
+    #[test]
+    fn longer_pause_splits_at_short_bound_but_remains_one_turn_at_six_hundred_ms() {
+        for (trailing, expected) in [(40, &[104, 224][..]), (60, &[244][..])] {
+            let mut endpoint = EnergyEndpoint::with_trailing_frames(trailing).unwrap();
+            let mut closes = Vec::new();
+            for frame in 0..245 {
+                let speech = frame < 65 || (120..185).contains(&frame);
+                let samples = [if speech { 16 } else { 0 }; ENDPOINT_FRAME_BYTES];
+                endpoint
+                    .push(
+                        &pcm(1, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &samples),
+                        |_, _, _| closes.push(frame),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(closes, expected);
+        }
+    }
 
     #[test]
     fn sustained_speech_splits_at_the_clip_limit_and_reset_discards_partial_turn() {
