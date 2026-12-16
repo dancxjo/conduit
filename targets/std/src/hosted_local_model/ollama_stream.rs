@@ -1,6 +1,7 @@
 //! Bounded incremental Ollama generation below the portable text Flow.
 
 use super::StreamingChunkDisposition;
+use conduit_ai::GeneratedTextFlowTerminal as Terminal;
 use serde::Deserialize;
 #[cfg(test)]
 use std::io::BufRead;
@@ -21,6 +22,17 @@ struct GenerateChunk {
     response: String,
     #[serde(default)]
     done: bool,
+    done_reason: Option<String>,
+}
+
+impl GenerateChunk {
+    fn terminal(&self) -> Option<Terminal> {
+        self.done.then(|| match self.done_reason.as_deref() {
+            Some("length") => Terminal::OutputBoundExhausted,
+            Some("stop") | None => Terminal::Completed,
+            Some(_) => Terminal::ProviderLost,
+        })
+    }
 }
 
 pub(super) fn generate(
@@ -62,7 +74,7 @@ pub(super) struct Session {
     reply_line: ReplyLine,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
-    done_after_chunk: bool,
+    terminal_after_chunk: Option<Terminal>,
 }
 
 impl Session {
@@ -125,7 +137,7 @@ impl Session {
             reply_line: ReplyLine::new(MAXIMUM_LINE_BYTES),
             flow,
             finished: false,
-            done_after_chunk: false,
+            terminal_after_chunk: None,
         })
     }
 
@@ -139,7 +151,6 @@ impl Session {
     }
 
     pub(super) fn poll_next(&mut self) -> Poll<Step> {
-        use conduit_ai::GeneratedTextFlowTerminal as Terminal;
         if self.finished {
             return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
@@ -152,8 +163,8 @@ impl Session {
                 }
             }
         }
-        if self.done_after_chunk {
-            return self.poll_exit();
+        if let Some(terminal) = self.terminal_after_chunk {
+            return self.poll_exit(terminal);
         }
 
         match self.reply_line.read(&mut self.reader) {
@@ -171,12 +182,11 @@ impl Session {
         let Ok(response) = response else {
             return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
         };
-        self.done_after_chunk = response.done;
+        self.terminal_after_chunk = response.terminal();
         if response.response.is_empty() {
-            return if response.done {
-                self.poll_exit()
-            } else {
-                Poll::Pending
+            return match self.terminal_after_chunk {
+                Some(terminal) => self.poll_exit(terminal),
+                None => Poll::Pending,
             };
         }
         let Ok(chunk) =
@@ -190,14 +200,15 @@ impl Session {
         Poll::Ready(Step::Chunk(chunk))
     }
 
-    fn poll_exit(&mut self) -> Poll<Step> {
-        use conduit_ai::GeneratedTextFlowTerminal as Terminal;
+    fn poll_exit(&mut self, expected: Terminal) -> Poll<Step> {
         let terminal = match self.child.try_wait() {
             Ok(None) => return Poll::Pending,
-            Ok(Some(status)) if status.success() => Terminal::Completed,
-            Ok(Some(_)) | Err(_) => Terminal::ProviderLost,
+            Ok(Some(status)) if status.success() => expected,
+            Ok(Some(_)) => Terminal::ProviderLost,
+            Err(_) => return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost))),
         };
-        Poll::Ready(Step::Terminal(self.finish(terminal)))
+        self.finished = true;
+        Poll::Ready(Step::Terminal(self.flow.finish(terminal)))
     }
 
     pub(super) fn finish(
@@ -238,7 +249,7 @@ fn decode(
     let Some(mut flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
         return empty(conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted);
     };
-    let mut saw_done = false;
+    let mut terminal = Terminal::ProviderLost;
     for line in reader.lines() {
         let Ok(line) = line else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
@@ -249,6 +260,7 @@ fn decode(
         let Ok(response) = serde_json::from_str::<GenerateChunk>(&line) else {
             return flow.finish(conduit_ai::GeneratedTextFlowTerminal::ProviderLost);
         };
+        let response_terminal = response.terminal();
         if !response.response.is_empty() {
             let Ok(chunk) =
                 conduit_ai::GeneratedTextChunk::new(flow.next_sequence(), response.response)
@@ -268,16 +280,12 @@ fn decode(
                 }
             }
         }
-        if response.done {
-            saw_done = true;
+        if let Some(response_terminal) = response_terminal {
+            terminal = response_terminal;
             break;
         }
     }
-    flow.finish(if saw_done {
-        conduit_ai::GeneratedTextFlowTerminal::Completed
-    } else {
-        conduit_ai::GeneratedTextFlowTerminal::ProviderLost
-    })
+    flow.finish(terminal)
 }
 
 #[cfg(test)]
@@ -311,6 +319,26 @@ mod tests {
         );
         assert_eq!(*evidence.generated_bytes(), 27);
         assert!(!*evidence.retained_private_text());
+    }
+
+    #[test]
+    fn provider_token_limit_retains_visible_prefix_and_reports_exhaustion() {
+        for (body, expected_prefix) in [
+            (r#"{"response":"","done":true,"done_reason":"length"}"#, ""),
+            (
+                r#"{"response":"partial","done":true,"done_reason":"length"}"#,
+                "partial",
+            ),
+        ] {
+            let mut visible = String::new();
+            let evidence = decode(Cursor::new(body), 64, &mut |chunk| {
+                visible.push_str(chunk.text().as_str());
+                StreamingChunkDisposition::Accepted
+            });
+            assert_eq!(visible, expected_prefix);
+            assert_eq!(*evidence.generated_bytes(), expected_prefix.len() as u64);
+            assert_eq!(*evidence.terminal(), Terminal::OutputBoundExhausted);
+        }
     }
 
     #[test]
