@@ -12,6 +12,8 @@ use conduit_std_host::{
     RunControl,
 };
 
+mod pete_live_model_selection;
+
 #[test]
 #[ignore = "requires a running loopback Ollama with gemma3:1b already installed"]
 fn installed_ollama_episode_loop_recalls_the_hallway_switch_label() {
@@ -20,14 +22,29 @@ fn installed_ollama_episode_loop_recalls_the_hallway_switch_label() {
         "What is the exact label on the hallway light switch?",
         false,
     );
-    let adapter = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:1b")
-        .unwrap()
-        .initialize(2048, vec![LocalModelKindProfile::GenerateFlow])
+    let selection = pete_live_model_selection::Selection::from_environment("gemma3:1b", 2048);
+    let discovery =
+        OllamaDiscovery::discover_at("http://127.0.0.1:11434", &selection.name).unwrap();
+    if let Some(expected) = selection.digest {
+        assert_eq!(
+            discovery.model_content_identity, expected,
+            "model digest mismatch"
+        );
+    }
+    let adapter = discovery
+        .initialize(
+            selection.memory_mib,
+            vec![LocalModelKindProfile::GenerateFlow],
+        )
         .unwrap();
     let implementation = format!(
         "{}/{}",
         conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
         adapter.offer().identity.model_content_identity,
+    );
+    println!(
+        "CONDUIT_MODEL_QUALIFICATION_OFFER={}",
+        serde_json::to_string(adapter.offer()).unwrap()
     );
     let mut harness = harness_with_model(Box::new(adapter));
     let mut collector = Collector::default();

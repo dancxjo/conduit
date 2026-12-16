@@ -3,6 +3,8 @@ use std::process::Command;
 #[cfg(unix)]
 #[path = "pete_cognition_cli/model_inventory.rs"]
 mod model_inventory;
+#[path = "../../../targets/std/tests/pete_live_model_selection/mod.rs"]
+mod pete_live_model_selection;
 
 #[test]
 fn invalid_model_selection_refuses_before_serial_in_both_operator_modes() {
@@ -136,6 +138,27 @@ fn cadenced_operator_admits_only_ordered_complete_trigger_positions() {
 #[test]
 #[ignore = "requires loopback Ollama with gemma3:latest already installed"]
 fn live_cadenced_operator_recalls_across_a_replacement_host() {
+    let selection = pete_live_model_selection::Selection::from_environment("gemma3:latest", 6144);
+    let memory = selection.memory_mib.to_string();
+    let model_command = |receipt: &std::path::Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        command
+            .args([
+                "prove",
+                "pete",
+                "std-cognition",
+                "--model",
+                &selection.name,
+                "--model-memory-mib",
+                &memory,
+                "--model-receipt-out",
+            ])
+            .arg(receipt);
+        if let Some(digest) = &selection.digest {
+            command.args(["--expected-model-digest", digest]);
+        }
+        command
+    };
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -155,14 +178,8 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
     let checkpoint = root.0.join("memory");
     let first_archive = root.0.join("first.jsonl");
     let first_replay = root.0.join("first-replay.json");
-    let first = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args([
-            "prove",
-            "pete",
-            "std-cognition",
-            "--retain",
-            "--checkpoint-dir",
-        ])
+    let first = model_command(&root.0.join("first-model.json"))
+        .args(["--retain", "--checkpoint-dir"])
         .arg(&checkpoint)
         .arg("--episodes-out")
         .arg(&first_archive)
@@ -203,8 +220,8 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
         .contains("COPPER KITE"));
     let second_archive = root.0.join("second.jsonl");
     let second_replay = root.0.join("second-replay.json");
-    let second = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["prove", "pete", "std-cognition", "--checkpoint-dir"])
+    let second = model_command(&root.0.join("second-model.json"))
+        .arg("--checkpoint-dir")
         .arg(&checkpoint)
         .arg("--episodes-out")
         .arg(&second_archive)
@@ -223,6 +240,11 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
         "{}",
         String::from_utf8_lossy(&second.stderr)
     );
+    for receipt in ["first-model.json", "second-model.json"] {
+        let bytes = std::fs::read(root.0.join(receipt)).unwrap();
+        let selected = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+        println!("CONDUIT_MODEL_QUALIFICATION_RECEIPT={selected}");
+    }
     let second_rows = rows(&second_archive);
     let resumed = &second_rows[0];
     assert_eq!(resumed["episode"], 3);

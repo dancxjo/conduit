@@ -170,15 +170,32 @@ fn oversized_rendering_refuses_before_model_admission() {
     assert!(harness.requests.lock().unwrap().is_empty());
 }
 
+mod pete_live_model_selection;
+
 #[test]
 #[ignore = "requires a running loopback Ollama with gemma3:latest already installed"]
 fn live_model_uses_selected_experience() {
     use conduit_ai::{LocalModelKindProfile, ModelDerivedResult};
-    use conduit_std_host::hosted_local_model::OllamaDiscovery;
-    let adapter = OllamaDiscovery::discover_at("http://127.0.0.1:11434", "gemma3:latest")
-        .unwrap()
-        .initialize(6144, vec![LocalModelKindProfile::GenerateFlow])
+    use conduit_std_host::hosted_local_model::{HostedLocalModelAdapter, OllamaDiscovery};
+    let selection = pete_live_model_selection::Selection::from_environment("gemma3:latest", 6144);
+    let discovery =
+        OllamaDiscovery::discover_at("http://127.0.0.1:11434", &selection.name).unwrap();
+    if let Some(expected) = selection.digest {
+        assert_eq!(
+            discovery.model_content_identity, expected,
+            "model digest mismatch"
+        );
+    }
+    let adapter = discovery
+        .initialize(
+            selection.memory_mib,
+            vec![LocalModelKindProfile::GenerateFlow],
+        )
         .unwrap();
+    println!(
+        "CONDUIT_MODEL_QUALIFICATION_OFFER={}",
+        serde_json::to_string(adapter.offer()).unwrap()
+    );
     let mut harness = common::evidence_harness_with_model(PROGRAM, Box::new(adapter));
     let memory = evidence::item(
         "past/1",

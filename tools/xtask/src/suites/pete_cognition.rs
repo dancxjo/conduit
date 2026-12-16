@@ -53,6 +53,7 @@ pub const LIVE: &[Step] = &[
             "--",
             "--ignored",
             "--nocapture",
+            "--test-threads=1",
         ],
     ),
     Step::new(
@@ -71,6 +72,7 @@ pub const LIVE: &[Step] = &[
             "--",
             "--ignored",
             "--nocapture",
+            "--test-threads=1",
         ],
     ),
 ];

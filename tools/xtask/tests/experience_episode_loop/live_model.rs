@@ -1,18 +1,25 @@
-//! Shared live model selection; defaults and environment admission stay unchanged.
+//! Live Ollama qualification and exact model receipts.
+#[path = "../../../../targets/std/tests/pete_live_model_selection/mod.rs"]
+mod pete_live_model_selection;
 pub(super) fn ollama_episode_model(
 ) -> Box<dyn conduit_std_host::hosted_local_model::HostedLocalModelAdapter> {
     use conduit_ai::LocalModelKindProfile;
     use conduit_std_host::hosted_local_model::OllamaDiscovery;
 
-    let model = std::env::var("CONDUIT_PETE_LIVE_MODEL").unwrap_or_else(|_| "gemma3:latest".into());
-    let memory_mib = std::env::var("CONDUIT_PETE_LIVE_MEMORY_MIB")
-        .unwrap_or_else(|_| "6144".into())
-        .parse()
-        .expect("CONDUIT_PETE_LIVE_MEMORY_MIB must be an integer");
-    println!("Live Pete model: {model}; admitted memory: {memory_mib} MiB");
-    let adapter = OllamaDiscovery::discover_at("http://127.0.0.1:11434", &model)
-        .unwrap()
-        .initialize(memory_mib, vec![LocalModelKindProfile::GenerateFlow])
+    let selection = pete_live_model_selection::Selection::from_environment("gemma3:latest", 6144);
+    let discovery =
+        OllamaDiscovery::discover_at("http://127.0.0.1:11434", &selection.name).unwrap();
+    if let Some(expected) = selection.digest {
+        assert_eq!(
+            discovery.model_content_identity, expected,
+            "model digest mismatch"
+        );
+    }
+    let adapter = discovery
+        .initialize(
+            selection.memory_mib,
+            vec![LocalModelKindProfile::GenerateFlow],
+        )
         .unwrap();
     Box::new(adapter)
 }
