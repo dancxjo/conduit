@@ -251,7 +251,7 @@ impl Owner {
             crate::durable_host::current_time_millis()?,
         )?;
         self.persist(root)?;
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis, &sources)?;
         Ok(CohortWorker {
             cohort,
             control: RunControl::default(),

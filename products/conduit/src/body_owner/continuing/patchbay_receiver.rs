@@ -20,7 +20,7 @@ pub(in super::super) struct PreparedPatchbay {
     basis: FaceContributionBasis,
 }
 
-pub(super) fn prepare(
+pub(in super::super) fn prepare(
     host: &conduit_std_host::StdHost,
     wake: &conduit_body::Wake,
     plan: &conduit_body::BodyPlan,
@@ -78,6 +78,14 @@ pub(super) fn prepare(
 }
 
 impl PreparedPatchbay {
+    pub(in super::super) fn queue(&self) -> &BodyLiveForeQueue {
+        &self.queue
+    }
+
+    pub(in super::super) fn output(&mut self) -> &mut dyn BodyForeOutputAdapter {
+        &mut self.receiver
+    }
+
     pub(in super::super) fn matches_plot(&self, plot: &conduit_core::CheckedPlotId) -> bool {
         self.basis.checked_plot_id == *plot && !self.queue.status().play_terminal
     }

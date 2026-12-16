@@ -12,6 +12,9 @@ mod cohort_completion;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
+#[path = "fragments/resident_participant.rs"]
+mod resident_participant;
+use resident_participant::ResidentParticipant;
 use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
@@ -68,6 +71,7 @@ pub(super) struct FragmentMemberCohort {
     terminal_round: Option<FragmentRunProgress>,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
+    resident: Option<ResidentParticipant>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
@@ -87,15 +91,16 @@ impl Owner {
     /// Authenticate every selected member before sending any Prepare and
     /// retain partial custody even when a Prepare reply cannot be verified.
     pub(super) fn prepare_fragment_member_cohort(
-        &self,
+        &mut self,
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
+        sources: &[crate::durable_host::owner::retained_source::RetainedPlotSource],
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
             .realization()
             .ok_or("member Body proposal is absent")?;
-        if self.host.is_playing() || proposal.play.is_some() || members.len() < 2 {
+        if self.host.is_playing() || proposal.play.is_some() || members.is_empty() {
             return Err(
                 "fragment cohort requires an idle Owner and multiple current members".into(),
             );
@@ -125,7 +130,26 @@ impl Owner {
             covered += scope.local_fragments().count();
             total = scope.body_fragment_count();
         }
-        if covered != total {
+        let owner_scope = PreparedBodyFragment::prepare_for_host(
+            &proposal.wake,
+            &proposal.plan,
+            &play,
+            self.host.advertisement(),
+        )
+        .ok();
+        let has_resident = if let Some(scope) = owner_scope {
+            let resident_count = scope.single_fragment_residents().count();
+            if resident_count != scope.local_fragments().count() {
+                return Err(
+                    "coordinating Host has a split fragment outside its resident kernel".into(),
+                );
+            }
+            covered += resident_count;
+            resident_count != 0
+        } else {
+            false
+        };
+        if covered != total || (!has_resident && members.len() < 2) {
             return Err("fragment cohort does not cover the exact Body assignment".into());
         }
         let mut carriers = Vec::with_capacity(members.len());
@@ -146,12 +170,24 @@ impl Owner {
         for (selection, carrier) in &mut carriers {
             carrier.finish_authentication(self, selection, maximum_millis)?;
         }
+        let resident = has_resident
+            .then(|| {
+                ResidentParticipant::prepare(
+                    &mut self.host,
+                    &proposal.wake,
+                    &proposal.plan,
+                    &play,
+                    sources,
+                )
+            })
+            .transpose()?;
         let mut cohort = FragmentMemberCohort {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
             run,
             prepared: Vec::with_capacity(members.len()),
+            resident,
             unacknowledged: None,
         };
         for (selection, carrier) in carriers {
@@ -297,7 +333,7 @@ impl Owner {
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
-        self.commit_prepared_fragment_members(root, &mut cohort.prepared)
+        self.commit_prepared_fragment_members(root, &mut cohort.prepared, &mut cohort.resident)
     }
 
     /// Advance one turn after every original member acknowledged Commit.
@@ -316,7 +352,7 @@ impl Owner {
     /// Drive one round across the original committed cohort. Structural
     /// kernel drain does not establish retained terminal or release custody.
     pub(super) fn drive_fragment_cohort(
-        &self,
+        &mut self,
         cohort: &mut FragmentMemberCohort,
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
@@ -333,6 +369,17 @@ impl Owner {
             result.kernels_drained &= progress.kernels_drained;
             result.cords_terminal &= progress.cords_terminal;
             result.pressured |= progress.pressured;
+        }
+        if let Some(resident) = &mut cohort.resident {
+            let members_finished =
+                result.kernels_drained && result.cords_terminal && !result.pressured;
+            let resident_finished = if members_finished {
+                resident.drive_stop(&self.host)?
+            } else {
+                resident.drive(&self.host)?
+            };
+            resident.publish_faces(self)?;
+            result.kernels_drained &= resident_finished;
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
@@ -368,7 +415,7 @@ impl Owner {
     /// Send one Abort for the exact unstarted Play. A definitive response
     /// releases Owner-side carrier custody. Unknown results remain retained.
     pub(super) fn abort_fragment_member_cohort(
-        &self,
+        &mut self,
         cohort: &mut FragmentMemberCohort,
     ) -> Result<(), String> {
         let proposal = self
@@ -386,7 +433,10 @@ impl Owner {
             return Err("fragment Abort requires the exact unstarted cohort".into());
         }
         cohort.abort_started = true;
-        let mut first_error = None;
+        let mut first_error = cohort
+            .resident
+            .as_mut()
+            .and_then(|resident| resident.abort(&mut self.host).err());
         cohort.prepared.retain_mut(
             |member| match member.carrier.abort_fragments(&cohort.play) {
                 Ok(()) => false,
@@ -413,6 +463,7 @@ impl Owner {
         &mut self,
         root: &Path,
         members: &mut [PreparedFragmentMember],
+        resident: &mut Option<ResidentParticipant>,
     ) -> Result<(), String> {
         if self.host.is_playing() {
             return Err("member fragment Commit requires original owner Host custody".into());
@@ -431,10 +482,11 @@ impl Owner {
             .iter()
             .map(|member| (&member.selection.member.host_advertisement, &member.receipt))
             .collect();
-        let (play, wake) = self.host.acknowledge_member_fragment_preparations(
+        let (play, wake) = self.host.acknowledge_fragment_and_resident_preparations(
             &proposal.wake,
             &proposal.plan,
             &preparations,
+            resident.as_ref().map(|participant| &participant.prepared),
         )?;
 
         let mut projected = self.session.clone();
@@ -452,7 +504,20 @@ impl Owner {
         for member in members.iter_mut() {
             member.carrier.confirm_fragment_cords(&member.receipt)?;
         }
-        super::super::continuing::startup::retain_acknowledgment(self, root, play, wake)?;
+        super::super::continuing::startup::retain_acknowledgment(self, root, play.clone(), wake)?;
+        if let Some(resident) = resident {
+            let scope = self
+                .session
+                .realization()
+                .ok_or("resident Started scope is absent")?;
+            let startup = conduit_std_host::body_execution::CommittedBodyStartup::from_retained(
+                self.session.evidence(),
+                &scope.plan,
+                &play,
+            )?;
+            resident.commit(&startup)?;
+            resident.publish_patchbay(self);
+        }
 
         let lengths = encode_all(members, self.session.evidence())?;
         let mut first_error = None;

@@ -28,6 +28,9 @@ impl Owner {
             terminal_receipt(cohort, terminal),
         )?;
 
+        if let Some(resident) = &mut cohort.resident {
+            resident.finish(&mut self.host)?;
+        }
         for member in &mut cohort.prepared {
             member.release = match member.carrier.release_completed_fragments(&member.receipt) {
                 Ok(()) => ReleaseOutcome::Released,
@@ -85,5 +88,6 @@ fn terminal_receipt(
         "global_play": cohort.play,
         "progress": terminal,
         "members": members,
+        "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
     })
 }
