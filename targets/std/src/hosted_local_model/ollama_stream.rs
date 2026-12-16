@@ -87,6 +87,7 @@ impl Session {
             "model": model_name,
             "prompt": input,
             "stream": true,
+            "think": false,
             "keep_alive": "5m",
             "options": { "num_predict": maximum_tokens }
         });

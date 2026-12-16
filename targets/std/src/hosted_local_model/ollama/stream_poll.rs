@@ -122,7 +122,12 @@ mod tests {
         selected.kind_id = conduit_ai::LLM_STREAM_GENERATE_KIND.into();
 
         assert_eq!(adapter.begin_stream_step(&selected, b"fixture"), None);
-        server.request();
+        let wire_request = server.request();
+        let (_, payload) = wire_request.split_once("\r\n\r\n").unwrap();
+        let request: serde_json::Value = serde_json::from_str(payload).unwrap();
+        assert_eq!(request["prompt"], "fixture");
+        assert_eq!(request["stream"], true);
+        assert_eq!(request["think"], false);
         assert_eq!(adapter.poll_stream_step(), None);
 
         let Some(LocalModelStreamStep::Terminal(refused)) =
