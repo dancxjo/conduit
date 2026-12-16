@@ -62,9 +62,7 @@ fn real_pcm_leaves_the_plot_before_generated_text_closes() {
     )
     .unwrap();
     assert_eq!(
-        queue
-            .submit(b"The first sentence is ready. The second sentence")
-            .unwrap(),
+        queue.submit(b"First sentence. Here is the").unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 0 }
     );
     let mut output = FirstPcm {
@@ -80,23 +78,30 @@ fn real_pcm_leaves_the_plot_before_generated_text_closes() {
                     .request_stop(RunControlRequestId::new("proof/early-pcm-timeout").unwrap());
             }
         });
-        let result = host.run_external_plot_live_to(
+        let result = host.run_external_plot_live_with_output_to(
             fragment,
             &queue,
             &mut output,
             &mut std::io::sink(),
             &mut NoTimer,
             &control,
+            4096,
         );
         let _ = done.send(());
         result.unwrap()
     });
-    assert!(matches!(
-        report.observations.last().map(|event| &event.kind),
-        Some(ObservationKind::PlanTerminal {
-            disposition: TerminalDisposition::Completed
-        })
-    ));
+    let terminal = report.observations.last().map(|event| &event.kind);
+    assert!(
+        matches!(
+            terminal,
+            Some(ObservationKind::PlanTerminal {
+                disposition: TerminalDisposition::Completed
+            })
+        ),
+        "terminal={terminal:?}, observed PCM blocks={}, input={:?}",
+        output.blocks,
+        queue.status(),
+    );
     let kernel = report.kernel.unwrap();
     let [artifact] = kernel.wav_artifacts.as_slice() else {
         panic!("one same-Play WAV")
@@ -199,8 +204,7 @@ impl ExternalForeOutputAdapter for FirstPcm<'_> {
             assert!(!self.queue.status().close_requested);
             assert!(!output.bytes.is_empty());
             assert_eq!(
-                self.queue
-                    .submit(b" arrives only after the first audio block.")?,
+                self.queue.submit(b" rest of the second sentence.")?,
                 BodyLiveForeAdmission::Accepted { sequence: 1 }
             );
             self.queue.close()?;
