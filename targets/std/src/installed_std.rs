@@ -395,7 +395,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         .map_or(&[][..], |binding| binding.inputs);
     let live_fore = external_fore.as_ref().and_then(|run| run.live);
     let mut fore_inputs = if let Some(queue) = live_fore {
-        external_fore_feeder::PreparedForeInputs::prepare_live(&planned_inputs, queue)?
+        external_fore_feeder::PreparedForeInputs::prepare_live(&planned_inputs, &[queue])?
     } else if let Some(config) = external_fore.as_ref().and_then(|run| run.stream) {
         external_fore_feeder::PreparedForeInputs::prepare_stream(
             &planned_inputs,
