@@ -42,6 +42,10 @@ pub struct EspeakDiscovery {
     pub(super) coverage: Option<conduit_language::LanguageCoverage>,
 }
 impl EspeakDiscovery {
+    pub fn language_coverage(&self) -> Option<&conduit_language::LanguageCoverage> {
+        self.coverage.as_ref()
+    }
+
     pub fn provider_identity(&self) -> String {
         format!(
             "{}/provider/{}",

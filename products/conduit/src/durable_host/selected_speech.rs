@@ -298,13 +298,8 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     if !options.selected_speech && !artifact_only {
         return Ok(Change::Preserve);
     }
-    let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(
-        &options
-            .speech_language_coverage
-            .ok_or("selected speech needs Language coverage")?,
-    )
-    .map_err(|error| error.to_string())?;
-    let selection = Selection {
+    let coverage_path = options.speech_language_coverage;
+    let mut selection = Selection {
         ryan: options.selected_ryan_artifact_speech,
         artifact_only,
         artifact_retention,
@@ -339,12 +334,7 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
         }),
         engine_dependencies: options.speech_engine,
         provider_sha256: String::new(),
-        language_coverage: Some(
-            coverage
-                .clone()
-                .encode()
-                .map_err(|error| format!("encode selected Language coverage: {error:?}"))?,
-        ),
+        language_coverage: None,
     };
     selection.validate_inputs()?;
     let speaker_identity = if artifact_only {
@@ -352,10 +342,24 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     } else {
         observe_speaker(&selection.card_id, selection.device)?.base_identity
     };
-    let discovery = selection
-        .discover()?
-        .declare_language_coverage(coverage)
-        .map_err(|error| format!("review selected speech Language coverage: {error:?}"))?;
+    let discovery = selection.discover()?;
+    let discovery = match coverage_path {
+        Some(path) => {
+            let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(&path)
+                .map_err(|error| error.to_string())?;
+            discovery.declare_language_coverage(coverage)
+        }
+        None if selection.ryan => discovery.declare_ryan_english(),
+        None => return Err("selected speech needs Language coverage".into()),
+    }
+    .map_err(|error| format!("review selected speech Language coverage: {error:?}"))?;
+    selection.language_coverage = Some(
+        discovery
+            .language_coverage()
+            .ok_or("selected speech provider has no Language coverage")?
+            .encode()
+            .map_err(|error| format!("encode selected Language coverage: {error:?}"))?,
+    );
     Ok(Change::Replace(Box::new(selection.reviewed_with(
         speaker_identity,
         discovery.provider_sha256,
