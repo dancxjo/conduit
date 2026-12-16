@@ -104,7 +104,7 @@ impl FiniteMicrophonePcm {
         }
         let result = self.poll_capture(&mut cancelled);
         if let Err(error) = &result {
-            self.failure = Some(error.clone());
+            self.failure = Some(*error);
             self.ready = None;
             self.pipes = None;
         }

@@ -77,7 +77,7 @@ fn incomplete_sample_and_provider_loss_remain_distinct() {
         let (root, mut adapter) = stream_fixture(script, "stream-terminal");
         let prepared = adapter.prepare_finite_pcm(18, 6).unwrap();
         let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
-        assert_eq!(next(&mut stream), Err(expected.clone()));
+        assert_eq!(next(&mut stream), Err(expected));
         assert_eq!(stream.poll(|| false), Err(expected));
         assert!(stream.pending().is_none());
         fs::remove_dir_all(root).unwrap();
