@@ -119,22 +119,24 @@ impl<'a> StreamingSpeech<'a> {
                 require_process_group: true,
             })
             .map_err(|_| EspeakFailure::SpawnFailed)?;
-            let mut read = 0;
-            while read < self.header.len() {
-                let count = process
-                    .read(&mut self.header[read..], &cancelled)
-                    .map_err(terminal)?;
-                if count == 0 {
-                    return Err(EspeakFailure::InvalidWav);
+            if !self.adapter.is_ryan() {
+                let mut read = 0;
+                while read < self.header.len() {
+                    let count = process
+                        .read(&mut self.header[read..], &cancelled)
+                        .map_err(terminal)?;
+                    if count == 0 {
+                        return Err(EspeakFailure::InvalidWav);
+                    }
+                    read += count;
                 }
-                read += count;
+                // Validate the fixed PCM format independently of streaming extent.
+                let mut validation = [0; 46];
+                validation[..44].copy_from_slice(&self.header);
+                validation[4..8].copy_from_slice(&38_u32.to_le_bytes());
+                validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
+                wav::pcm(&validation, 2)?;
             }
-            // Validate the fixed PCM format independently of streaming extent.
-            let mut validation = [0; 46];
-            validation[..44].copy_from_slice(&self.header);
-            validation[4..8].copy_from_slice(&38_u32.to_le_bytes());
-            validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
-            wav::pcm(&validation, 2)?;
             if self.identity.is_none() {
                 let digest = Sha256::digest(segment.stream_identity.as_bytes());
                 self.clock = u64::from_le_bytes(digest[..8].try_into().expect("clock digest"));
@@ -171,9 +173,10 @@ impl<'a> StreamingSpeech<'a> {
             let riff = u32::from_le_bytes(self.header[4..8].try_into().unwrap());
             let data = u32::from_le_bytes(self.header[40..44].try_into().unwrap());
             if self.segment_bytes == 0
-                || !((riff == 0x7ffff024 && data == 0x7ffff000)
-                    || (data as usize == self.segment_bytes
-                        && riff as usize == self.segment_bytes + 36))
+                || (!self.adapter.is_ryan()
+                    && !((riff == 0x7ffff024 && data == 0x7ffff000)
+                        || (data as usize == self.segment_bytes
+                            && riff as usize == self.segment_bytes + 36)))
             {
                 return Err(EspeakFailure::InvalidWav);
             }
