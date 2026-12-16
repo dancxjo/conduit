@@ -203,6 +203,23 @@ pub fn spoken_mask_offers() -> Vec<CapabilityOffer> {
     ]
 }
 
+/// Ordinary deterministic Mask stages that require no local speech provider
+/// or authorization for audio output.
+pub fn direct_mask_semantic_offers() -> impl Iterator<Item = CapabilityOffer> {
+    spoken_mask_offers()
+        .into_iter()
+        .filter(|offer| {
+            matches!(
+                offer.implementation.implementation_id.as_str(),
+                FACE_TEE_IMPLEMENTATION
+                    | DIRECT_FACE_WORDING_IMPLEMENTATION
+                    | DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
+                    | NO_INTERACTION_IMPLEMENTATION
+            )
+        })
+        .chain(core::iter::once(crate::generated_speech_commit_offer()))
+}
+
 /// Explicit closing-flow projection of one accepted outward Speech segment.
 /// Canonical committed segments perform segmentation after validation.
 pub fn generated_stream_speech_offer() -> CapabilityOffer {
