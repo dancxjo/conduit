@@ -27,6 +27,7 @@ use voice::voice_clauses;
 pub use voice::{mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
 mod commands;
+mod committed_chat;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{
@@ -129,7 +130,15 @@ impl SpokenFaceSession {
                     } else {
                         0
                     };
-                    clauses.push(self.voiced[index][text_offset..].to_owned());
+                    if speech == ProjectionSpeech::CivilMinute {
+                        clauses.push(
+                            voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
+                                [offset..]
+                                .to_owned(),
+                        );
+                    } else {
+                        clauses.push(self.voiced[index][text_offset..].to_owned());
+                    }
                 }
                 while self
                     .cursor
@@ -137,7 +146,12 @@ impl SpokenFaceSession {
                     .map_err(reading_refusal)?
                     .is_some()
                 {
-                    clauses.push(self.voiced[self.cursor.focused_index()].clone());
+                    let index = self.cursor.focused_index();
+                    clauses.push(if speech == ProjectionSpeech::CivilMinute {
+                        voice::civil_minute(&self.face, &self.cursor.plan().clauses[index])
+                    } else {
+                        self.voiced[index].clone()
+                    });
                 }
                 clauses
             }
@@ -232,6 +246,9 @@ impl SpokenFaceSession {
                 let clause = &self.cursor.plan().clauses[index];
                 let wording = if *speech == ProjectionSpeech::Graph {
                     graph_wording = graph_voice::wording(&self.face, clause, &self.voiced[index]);
+                    &graph_wording
+                } else if *speech == ProjectionSpeech::CivilMinute {
+                    graph_wording = voice::civil_minute(&self.face, clause);
                     &graph_wording
                 } else {
                     &self.voiced[index]
