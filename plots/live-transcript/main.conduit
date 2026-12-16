@@ -26,6 +26,18 @@ plot windowed-committed-speech-input (
     commit.message >> turn
 }
 
+plot microphone-committed-speech-input (
+    >> request: Text
+    turn: ChatMessage...| >>
+) {
+    microphone: media/capture-microphone-pcm
+    input: windowed-committed-speech-input
+
+    request >> microphone.request
+    microphone.pcm >> input.audio
+    input.turn >> turn
+}
+
 plot live-transcript (
     >> audio: PcmFrames...|
 ) {

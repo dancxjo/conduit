@@ -6,6 +6,7 @@ pub(super) fn install(
     startup: &mut StartupCatalog,
     profiles: &mut ProfileCatalog,
 ) -> Result<(), String> {
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(startup, profiles)?;
     conduit_tongues::install_speech_recognition_catalog(startup, profiles)?;
     conduit_face::install_spoken_mask_catalog(startup, profiles)?;
     // The sound catalog owns audio/play; do not install it a second time.
@@ -145,6 +146,39 @@ mod tests {
                 "speech/endpoint-windows",
                 "speech/recognize-windows",
                 "speech/commit-recognized-turn",
+            ]),
+        );
+    }
+
+    #[test]
+    fn microphone_speech_input_composes_capture_and_committed_turns() {
+        let source = format!(
+            "{}\n{}",
+            include_str!("../../../../plots/live-transcript/main.conduit"),
+            r#"plot microphone-speech-proof (
+                >> request: Text
+                turn: ChatMessage...| >>
+            ) {
+                input: microphone-committed-speech-input
+                request >> input.request
+                input.turn >> turn
+            }"#
+        );
+        let source = super::super::parse(&source).unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(
+            authored
+                .expanded
+                .gears
+                .iter()
+                .map(|gear| gear.kind_id.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from([
+                "media/capture-microphone-pcm",
+                "speech/commit-recognized-turn",
+                "speech/endpoint-windows",
+                "speech/recognize-windows",
             ]),
         );
     }
