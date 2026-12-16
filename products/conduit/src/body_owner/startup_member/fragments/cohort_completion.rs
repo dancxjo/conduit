@@ -99,6 +99,7 @@ fn terminal_receipt(
         "owner_fragment": cohort.local.as_ref().map(|local| serde_json::json!({
             "preparation": local.receipt(),
             "release": local.release,
+            "mask": local.mask_receipt(),
         })),
         "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
     })

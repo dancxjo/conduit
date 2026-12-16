@@ -1,4 +1,5 @@
 //! Owner delivery and return of one exact Face-to-Show Mask occurrence.
+use crate::durable_host_control::startup_member::FragmentPlaybackCompletion;
 use conduit_body::BodyPlan;
 use conduit_core::{ActivePlayIdentity, ConnectionTrack, PortDirection, PortId};
 use conduit_face::{
@@ -23,6 +24,8 @@ pub(super) struct MaskBoundary {
     face: Option<Face>,
     bound_face: Option<Face>,
     show: Option<MaskShow>,
+    artifact: Option<conduit_face::SpokenMaskArtifactReceipt>,
+    played: Option<FragmentPlaybackCompletion>,
 }
 
 impl MaskBoundary {
@@ -93,6 +96,8 @@ impl MaskBoundary {
             face: None,
             bound_face: None,
             show: None,
+            artifact: None,
+            played: None,
         }))
     }
 
@@ -142,7 +147,9 @@ impl MaskBoundary {
                 },
             )?;
         if let Some(decoded) = decoded {
-            self.show = Some(decoded?);
+            let (show, artifact) = decoded?;
+            self.show = Some(show);
+            self.artifact = artifact;
         }
         Ok(())
     }
@@ -226,6 +233,9 @@ impl MaskBoundary {
     }
 
     pub(super) fn speaks_direct_properties(&self) -> bool {
+        if self.played.is_some() {
+            return false;
+        }
         let placements = self
             .planned
             .plan
@@ -241,6 +251,49 @@ impl MaskBoundary {
             })
     }
 
+    pub(super) fn confirm_speaker(
+        &mut self,
+        received: impl Iterator<Item = FragmentPlaybackCompletion>,
+    ) -> Result<bool, String> {
+        let (None, Some(artifact)) = (&self.played, &self.artifact) else {
+            return Ok(false);
+        };
+        let mut playback = received.filter(|completion| {
+            completion.play.plan_id == self.planned.plan.plan_id
+                && self.planned.plan.fragments.iter().any(|fragment| {
+                    fragment.host_id == completion.play.host_id
+                        && fragment.boot_id == completion.play.boot_id
+                        && fragment.placements.iter().any(|placement| {
+                            placement.placement_id == completion.placement
+                                && placement.implementation_id.as_str()
+                                    == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                        })
+                })
+        });
+        let Some(completion) = playback.next() else {
+            return Ok(false);
+        };
+        if playback.next().is_some()
+            || completion.frames != u64::from(artifact.frames)
+            || completion.pcm_sha256 != artifact.content_sha256
+        {
+            return Err("played PCM differs from the selected spoken Mask artifact".into());
+        }
+        self.played = Some(completion);
+        Ok(true)
+    }
+
+    pub(super) fn receipt(&self) -> Option<serde_json::Value> {
+        let show = self.show.as_ref()?;
+        Some(serde_json::json!({
+            "show": show.show_id,
+            "face": show.face_id,
+            "face_revision": show.face_revision,
+            "artifact": self.artifact,
+            "speaker": self.played,
+        }))
+    }
+
     pub(super) fn show_for(&self, face: &Face) -> Option<&MaskShow> {
         (self.face.as_ref() == Some(face))
             .then(|| self.show.as_ref())
@@ -253,8 +306,8 @@ fn decode_selected_show(
     face: &Face,
     play: &ActivePlayIdentity,
     planned: &conduit_face::PlannedMaskPlot,
-) -> Result<MaskShow, String> {
-    let show =
+) -> Result<(MaskShow, Option<conduit_face::SpokenMaskArtifactReceipt>), String> {
+    let (show, artifact) =
         if let Ok(result) = serde_json::from_slice::<DirectArtifactAcknowledgedSpokenShow>(bytes) {
             result
                 .validate(face)
@@ -280,5 +333,5 @@ fn decode_selected_show(
     {
         return Err("selected Mask Show differs from its available fragment Play".into());
     }
-    Ok(show)
+    Ok((show, artifact))
 }

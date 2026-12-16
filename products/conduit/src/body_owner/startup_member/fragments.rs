@@ -350,7 +350,10 @@ impl Owner {
             result.kernels_drained &= resident_finished;
         }
         if let Some(local) = &mut cohort.local {
-            local.route_turn(self)?;
+            local.route_turn(
+                self,
+                cohort.prepared.iter().flat_map(|member| member.playback.iter().cloned()),
+            )?;
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);

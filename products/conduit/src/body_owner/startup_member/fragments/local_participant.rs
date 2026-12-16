@@ -6,7 +6,9 @@ use super::{
 use crate::durable_host_control::startup_member::{
     drive_owner_fragment_turn, SelectedTcpCords, TcpPreparation,
 };
-use crate::durable_host_control::startup_member::{FragmentCordRequest, FragmentRunProgress};
+use crate::durable_host_control::startup_member::{
+    playback_completions, FragmentCordRequest, FragmentPlaybackCompletion, FragmentRunProgress,
+};
 use conduit_body::{BodyPlan, PreparedBodyFragment, Wake};
 use conduit_std_host::{
     body_execution::CommittedBodyStartup, CommittedMemberFragments,
@@ -53,7 +55,11 @@ impl LocalParticipant {
         Ok(())
     }
 
-    pub(super) fn route_turn(&mut self, owner: &mut super::Owner) -> Result<(), String> {
+    pub(super) fn route_turn(
+        &mut self,
+        owner: &mut super::Owner,
+        remote_playback: impl Iterator<Item = FragmentPlaybackCompletion>,
+    ) -> Result<(), String> {
         let Some(turn) = self.turn.as_mut().filter(|turn| turn.needs_route()) else {
             return Ok(());
         };
@@ -75,8 +81,10 @@ impl LocalParticipant {
             };
             mask.advance(active, &face, property.as_ref())?;
             if property.is_some() {
-                // The direct Mask speaks the selected property itself. Its
-                // artifact is not an acknowledgement of speaker delivery.
+                let local_playback = playback_completions(active)?;
+                if mask.confirm_speaker(local_playback.into_iter().chain(remote_playback))? {
+                    turn.clear();
+                }
                 return Ok(());
             }
             let Some(show) = mask.show_for(&face) else {
@@ -118,6 +126,10 @@ impl LocalParticipant {
             })
             .ok_or("committed turn origin differs from the current Plan")?;
         turn.route(origin, play, &face, &show)
+    }
+
+    pub(super) fn mask_receipt(&self) -> Option<serde_json::Value> {
+        self.mask.as_ref().and_then(MaskBoundary::receipt)
     }
 
     pub(super) fn receipt(&self) -> &MemberFragmentPreparationReceipt {
