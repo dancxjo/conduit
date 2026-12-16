@@ -4,8 +4,8 @@
 use alloc::string::ToString;
 use alloc::vec;
 use conduit_core::{
-    CapabilityLimits, Kind, KindIdentity, PortDescriptor, PortDirection, PortTemporal, kind_id,
-    port_id,
+    kind_id, port_id, CapabilityLimits, Kind, KindIdentity, PortDescriptor, PortDirection,
+    PortTemporal,
 };
 
 pub const CAMERA_ACQUIRE_KIND: &str = "media/acquire-camera@1";
@@ -184,32 +184,65 @@ pub fn stoppable_microphone_pcm_semantic_contract() -> Kind {
     contract
 }
 
+/// One explicitly requested finite microphone capture, as clocked PCM blocks.
+pub fn microphone_pcm_source_semantic_contract() -> Kind {
+    let mut contract = microphone_clip_source_semantic_contract();
+    contract.kind_id = kind_id(MICROPHONE_PCM_SOURCE_KIND);
+    contract.kind_contract_revision = KindIdentity::from(MICROPHONE_PCM_SOURCE_REVISION);
+    contract.outputs = vec![PortDescriptor {
+        port_id: port_id("pcm"),
+        value_kind: kind_id(conduit_audio::AUDIO_PCM_INFO_ID),
+        direction: PortDirection::Output,
+        temporal: PortTemporal::Flow { closes: true },
+        abnormal_kind: None,
+    }];
+    contract.limits.max_queue_bytes =
+        conduit_audio::MAXIMUM_PCM_FRAME_BYTES + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32;
+    contract
+}
+
 #[cfg(feature = "plot-catalog")]
 pub fn install_microphone_clip_catalogs(
     startup: &mut conduit_plot::StartupCatalog,
     profile: &mut conduit_plot::ProfileCatalog,
 ) -> Result<(), alloc::string::String> {
+    install_microphone_kind(startup, profile, microphone_clip_source_semantic_contract())
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_microphone_pcm_catalogs(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    install_microphone_kind(startup, profile, microphone_pcm_source_semantic_contract())?;
+    install_microphone_kind(
+        startup,
+        profile,
+        stoppable_microphone_pcm_semantic_contract(),
+    )
+}
+
+#[cfg(feature = "plot-catalog")]
+fn install_microphone_kind(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+    contract: Kind,
+) -> Result<(), alloc::string::String> {
     use conduit_plot::{KindProjection, KindSignature};
 
-    for contract in [
-        microphone_clip_source_semantic_contract(),
-        stoppable_microphone_pcm_semantic_contract(),
-    ] {
-        startup.insert(KindSignature {
-            kind: contract.kind_id.as_str().into(),
-            startup_parameters: vec![],
-        })?;
-        profile
-            .insert(KindProjection {
-                kind_id: contract.kind_id,
-                kind_contract_revision: contract.kind_contract_revision,
-                inputs: contract.inputs,
-                outputs: contract.outputs,
-                configuration: vec![],
-            })
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    startup.insert(KindSignature {
+        kind: contract.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert(KindProjection {
+            kind_id: contract.kind_id,
+            kind_contract_revision: contract.kind_contract_revision,
+            inputs: contract.inputs,
+            outputs: contract.outputs,
+            configuration: vec![],
+        })
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(feature = "plot-catalog")]
@@ -356,7 +389,7 @@ mod tests {
         let mut startup = conduit_plot::StartupCatalog::new();
         let mut profile = conduit_plot::ProfileCatalog::new();
         conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
-        install_microphone_clip_catalogs(&mut startup, &mut profile).unwrap();
+        install_microphone_pcm_catalogs(&mut startup, &mut profile).unwrap();
         crate::install_sound_catalogs(&mut startup, &mut profile).unwrap();
         let document = conduit_plot::parse_syntax_document(
             "plot capture (
