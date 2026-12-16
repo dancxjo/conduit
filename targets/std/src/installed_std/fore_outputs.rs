@@ -296,6 +296,30 @@ mod tests {
     }
 
     #[test]
+    fn separate_input_lifetimes_do_not_set_the_speech_output_sign_budget() {
+        use super::super::external_fore_feeder::remote_sign_items_with_input_lifetimes;
+
+        let mut first = port();
+        first.direction = PortDirection::Input;
+        first.front_port_id = conduit_core::port_id("chat-interaction");
+        let mut second = first.clone();
+        second.front_port_id = conduit_core::port_id("patchbay-interaction");
+        let mut speech = port();
+        speech.temporal = PortTemporal::Flow { closes: true };
+        let ports = [first, second, speech];
+
+        let signs = remote_sign_items_with_input_lifetimes(&ports, 16, None, Some(7), |port| {
+            match port.front_port_id.as_str() {
+                "chat-interaction" => 2,
+                "patchbay-interaction" => 5,
+                _ => panic!("output must use its separately admitted lifetime"),
+            }
+        })
+        .unwrap();
+        assert_eq!(signs, (2 + 1) + (5 + 1) + (7 * 3 + 1));
+    }
+
+    #[test]
     fn current_lifetime_is_independent_of_queue_and_keeps_value_one_shot() {
         let mut current = port();
         current.temporal = PortTemporal::Current;
