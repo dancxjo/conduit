@@ -40,6 +40,56 @@ impl StdHost {
         Ok(ticket)
     }
 
+    /// Prepare only the owner fragments outside the resident kernel, deriving
+    /// both assignments from the original sealed Plan. Residents use the one
+    /// resulting Body Play without spending per-fragment member sequences.
+    pub fn prepare_owner_fragment_complement(
+        &mut self,
+        wake: &Wake,
+        plan: &BodyPlan,
+    ) -> Result<(BodyPlayIdentity, Option<PreparedMemberFragments>), String> {
+        if plan.body_time_requirement.is_some() || !self.kernel_resources.has_image_bounds() {
+            return Err(
+                "mixed resident preparation requires an untimed selected owner IMAGE".into(),
+            );
+        }
+        let provisional = self.prospective_body_play(wake, plan)?;
+        let scope =
+            PreparedBodyFragment::prepare_for_host(wake, plan, &provisional, self.advertisement())
+                .map_err(|_| "mixed Body Plan has no exact assignment to the owner")?;
+        if scope.single_fragment_residents().next().is_none() {
+            return Err("mixed resident preparation requires a local resident partition".into());
+        }
+        let remaining = scope
+            .local_fragments()
+            .flatten()
+            .filter(|part| !is_resident(scope, part.fragment()))
+            .count();
+        if remaining == 0 {
+            return Ok((provisional, None));
+        }
+        let count = u64::try_from(remaining)
+            .map_err(|_| "owner fragment count exceeds Play sequence range")?;
+        let sequence = provisional
+            .play_sequence
+            .checked_add(count)
+            .filter(|sequence| sequence.checked_add(1).is_some())
+            .ok_or("coordinating Host Play sequence exhausted")?;
+        let play = BodyPlayIdentity::bind(plan, sequence);
+        let scope = PreparedBodyFragment::prepare_for_host(wake, plan, &play, self.advertisement())
+            .map_err(|_| "mixed Body Plan changed before owner preparation")?;
+        let mut ticket = self.prepare_member_assignment(
+            scope,
+            |part| !is_resident(scope, part.fragment()),
+            |host, part| host.prepare_funded_remote_fragment(part),
+        )?;
+        if self.next_kernel_play_sequence != sequence {
+            self.release_member_fragment_preparation(&mut ticket)?;
+            return Err("coordinating Host preparation spent unexpected Play sequences".into());
+        }
+        Ok((play, Some(ticket)))
+    }
+
     /// The caller verifies current membership and that each receipt came from
     /// actual preparation over the authenticated member carrier. The caller
     /// durably retains the resulting Started before issuing member Commit.
@@ -134,6 +184,12 @@ impl StdHost {
     }
 }
 
+fn is_resident(scope: PreparedBodyFragment<'_>, fragment: &conduit_core::PlanFragment) -> bool {
+    scope
+        .single_fragment_residents()
+        .any(|part| core::ptr::eq(&part.plan.fragments[0], fragment))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +263,16 @@ mod tests {
         assert_eq!(started, global);
         host.release_member_fragment_preparation(&mut ticket)
             .unwrap();
+        host.kernel_resources
+            .bind_image_bounds(&crate::kernel_preparation::image_test_fixture::bounds())
+            .unwrap();
+        let (play, complement) = host
+            .prepare_owner_fragment_complement(&wake, &plan)
+            .unwrap();
+        assert!(
+            complement.is_none(),
+            "the local resident belongs only to its resident kernel"
+        );
+        assert_eq!(play, host.prospective_body_play(&wake, &plan).unwrap());
     }
 }
