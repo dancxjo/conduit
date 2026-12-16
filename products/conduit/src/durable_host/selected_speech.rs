@@ -356,6 +356,7 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     selection.language_coverage = Some(
         discovery
             .language_coverage()
+            .cloned()
             .ok_or("selected speech provider has no Language coverage")?
             .encode()
             .map_err(|error| format!("encode selected Language coverage: {error:?}"))?,
@@ -474,6 +475,7 @@ mod tests {
     fn reviewed_selection_pins_bare_provider_digest_and_speaker_identity() {
         let unreviewed = Selection {
             artifact_only: false,
+            ryan: false,
             artifact_retention: None,
             card_id: "card".into(),
             device: 0,
