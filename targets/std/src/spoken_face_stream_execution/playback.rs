@@ -11,6 +11,9 @@ use crate::spoken_face_mask::{SpokenBatchDelivery, SpokenBatchPlaybackReceipt};
 use crate::RunControl;
 use conduit_core::OfferGeneration;
 
+#[path = "playback/ingress.rs"]
+mod ingress;
+#[path = "playback/plan.rs"]
 mod plan;
 use std::io::Read;
 #[cfg(unix)]
@@ -286,22 +289,21 @@ pub(super) fn run_selected_spoken_playback(
     impl TimerAdapter for NoTimer {
         fn wait(&mut self, _: Duration) {}
     }
-    let report = host
-        .run_external_plot_sequence_controlled_to(
-            plan.fragment,
-            &inputs,
-            &mut NoOutput,
-            &mut Vec::new(),
-            &mut NoTimer,
-            control,
-        )
-        .map_err(|detail| SpokenStreamExecutionRefusal::PlaybackPlay {
-            source_show_id: batch.source_show_id.clone(),
-            source_segments_sha256: batch.source_segments_sha256.clone(),
-            plan_id: playback_plan_id.clone(),
-            selected_resource_pool_id: selected_pool.as_str().into(),
-            detail,
-        })?;
+    let report = ingress::run(
+        host,
+        plan.fragment,
+        &inputs,
+        &mut NoOutput,
+        &mut NoTimer,
+        control,
+    )
+    .map_err(|detail| SpokenStreamExecutionRefusal::PlaybackPlay {
+        source_show_id: batch.source_show_id.clone(),
+        source_segments_sha256: batch.source_segments_sha256.clone(),
+        plan_id: playback_plan_id.clone(),
+        selected_resource_pool_id: selected_pool.as_str().into(),
+        detail,
+    })?;
     let terminal = report.observations.last().map(|item| &item.kind);
     let kernel = report
         .kernel

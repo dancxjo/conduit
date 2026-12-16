@@ -429,6 +429,8 @@ impl BodyLiveForeQueue {
             .ok_or("live Todo Fore accepted an absent value")?;
         state.free.push(index);
         state.kernel_admitted += 1;
+        drop(state);
+        self.control.signal_activity();
         Ok(())
     }
 
