@@ -273,7 +273,7 @@ fn endpoint_fragment_funds_exact_driver_backing_before_preparation() {
     let advertisements = [host.advertisement().clone()];
     let choices =
         conduit_planner::default_expanded_placements(&authored.expanded, &advertisements).unwrap();
-    let capacity = super::speech_endpoint_back::CLIP_BYTES as u32;
+    let capacity = crate::installed_std::speech_endpoint_back::CLIP_BYTES as u32;
     let boundaries = BTreeMap::from(
         [
             (PortDirection::Input, "pcm", 669),
