@@ -5,11 +5,13 @@ use serde::Deserialize;
 use serde_json::json;
 #[cfg(test)]
 use std::io::BufRead;
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 
 mod reply_line;
+mod request_body;
 use reply_line::{LineState, ReplyLine};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use request_body::RequestBody;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -64,6 +66,7 @@ pub(super) enum Step {
 
 pub(super) struct Session {
     child: Child,
+    request: Option<RequestBody<ChildStdin>>,
     reader: BufReader<ChildStdout>,
     reply_line: ReplyLine,
     flow: conduit_ai::BoundedGeneratedTextFlow,
@@ -112,22 +115,19 @@ impl Session {
         let Ok(mut child) = command.spawn() else {
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         };
-        if child
-            .stdin
-            .take()
-            .and_then(|mut stdin| stdin.write_all(&body).ok())
-            .is_none()
-        {
+        let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
-        }
+        };
         let Some(stdout) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         };
-        if crate::hosted_process::prepare_pipe(&stdout).is_err() {
+        if crate::hosted_process::prepare_pipe(&stdin).is_err()
+            || crate::hosted_process::prepare_pipe(&stdout).is_err()
+        {
             let _ = child.kill();
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
@@ -141,6 +141,7 @@ impl Session {
         };
         Ok(Self {
             child,
+            request: Some(RequestBody::new(stdin, body)),
             reader: BufReader::new(stdout),
             reply_line: ReplyLine::new(MAXIMUM_LINE_BYTES),
             flow,
@@ -162,6 +163,15 @@ impl Session {
         use conduit_ai::GeneratedTextFlowTerminal as Terminal;
         if self.finished {
             return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
+        }
+        if let Some(request) = &mut self.request {
+            match request.poll_write() {
+                Ok(Poll::Ready(())) => self.request = None,
+                Ok(Poll::Pending) => return Poll::Pending,
+                Err(_) => {
+                    return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
+                }
+            }
         }
         if self.done_after_chunk {
             return self.poll_exit();
