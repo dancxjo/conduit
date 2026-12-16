@@ -211,6 +211,16 @@ mod tests {
                 pinned_implementation: Some(implementation.into()),
             });
         }
+        let windows = recognition_driver == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION;
+        if windows {
+            let commit = conduit_std_offers::recognized_turn_commit_offer();
+            configuration.capabilities.push(CapabilityIntent {
+                kind: commit.kind_id.as_str().into(),
+                pinned_implementation: Some(
+                    commit.implementation.implementation_id.as_str().into(),
+                ),
+            });
+        }
         configuration.resources.extend([
             ResourceBudget {
                 id: "timer/main".into(),
@@ -288,7 +298,14 @@ mod tests {
             identity
         );
         assert!(host.microphone.is_none());
-        assert_eq!(host.advertisement.capabilities.len(), 2);
+        assert_eq!(host.advertisement.capabilities.len(), 2 + usize::from(windows));
+        assert_eq!(
+            host.advertisement.capabilities.iter().any(|offer| {
+                offer.implementation.implementation_id.as_str()
+                    == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+            }),
+            windows
+        );
         assert!(host.advertisement.capabilities.iter().any(|offer| {
             offer.kind_id.as_str() == recognition_kind
                 && offer.implementation.implementation_id.as_str() == recognition_driver
