@@ -115,6 +115,15 @@ pub trait BodyForeOutputAdapter {
 
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String>;
 
+    /// Observe an exact closing payload Fore after the kernel verifies normal drain.
+    fn normal_close(
+        &mut self,
+        _port: &conduit_core::PortId,
+        _kind: &conduit_core::KindId,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Opt in to funded local output alongside the selected live Patchbay input.
     fn accepts_patchbay_fore_output(&self) -> bool {
         false

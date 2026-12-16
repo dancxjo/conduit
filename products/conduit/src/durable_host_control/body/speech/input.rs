@@ -88,11 +88,6 @@ impl BodyForeOutputAdapter for SpokenInputOutput {
             .sender
             .as_ref()
             .ok_or("spoken input Fore already closed")?;
-        if output.track == ConnectionTrack::NormalClose {
-            self.state.closed.store(true, Ordering::Release);
-            self.sender = None;
-            return Ok(());
-        }
         validate_turn_delivery(&self.fore, output).map_err(SpeechFailure::detail)?;
         if self.state.occupied.swap(true, Ordering::AcqRel) {
             return Err("spoken input slot is occupied".into());
@@ -103,6 +98,18 @@ impl BodyForeOutputAdapter for SpokenInputOutput {
                 "spoken input could not enter its admitted slot: {error}"
             ));
         }
+        Ok(())
+    }
+
+    fn normal_close(&mut self, port: &PortId, kind: &conduit_core::KindId) -> Result<(), String> {
+        if port != &self.fore.front_port_id || kind != &self.fore.value_kind {
+            return Err("spoken input close differs from its planned turn Fore".into());
+        }
+        if self.sender.is_none() {
+            return Err("spoken input Fore already closed".into());
+        }
+        self.state.closed.store(true, Ordering::Release);
+        self.sender = None;
         Ok(())
     }
 }
@@ -196,14 +203,10 @@ mod tests {
             inbox.poll(&successor),
             Err(SpeechFailure::Refused(_))
         ));
-        let close = ExternalForeDelivery::new(
-            port_id("turn"),
-            ConnectionTrack::NormalClose,
-            kind,
-            1,
-            vec![],
-        );
-        output.deliver(&close).unwrap();
+        assert!(output
+            .normal_close(&value.front_port_id, &conduit_core::kind_id("other"))
+            .is_err());
+        output.normal_close(&value.front_port_id, &kind).unwrap();
         assert!(matches!(inbox.poll(&play), Ok(SpokenInput::Turn(received)) if received == &value));
         assert!(inbox.acknowledge(&successor, value.sequence).is_err());
         assert!(inbox.acknowledge(&play, value.sequence + 1).is_err());

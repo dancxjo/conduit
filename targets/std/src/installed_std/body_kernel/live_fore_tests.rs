@@ -81,6 +81,7 @@ fn pressured_consumer_receives_the_same_body_fore_offer_once() {
         offers:
             std::cell::RefCell<Vec<(conduit_core::PortId, conduit_core::ConnectionTrack, usize)>>,
         delivered: Vec<ExternalForeDelivery>,
+        closed: bool,
     }
 
     impl BodyForeOutputAdapter for Pressured {
@@ -96,7 +97,23 @@ fn pressured_consumer_receives_the_same_body_fore_offer_once() {
         }
 
         fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
+            assert!(!self.closed);
             self.delivered.push(output.clone());
+            Ok(())
+        }
+
+        fn normal_close(
+            &mut self,
+            port: &conduit_core::PortId,
+            kind: &conduit_core::KindId,
+        ) -> Result<(), String> {
+            assert!(!self.closed);
+            let [delivery] = self.delivered.as_slice() else {
+                panic!("close must follow one completed delivery");
+            };
+            assert_eq!(port, &delivery.front_port_id);
+            assert_eq!(kind, &delivery.value_kind);
+            self.closed = true;
             Ok(())
         }
     }
@@ -130,6 +147,7 @@ fn pressured_consumer_receives_the_same_body_fore_offer_once() {
         )
         .unwrap();
     assert_eq!(report.terminal, TerminalDisposition::Completed);
+    assert!(consumer.closed);
     let [delivery] = consumer.delivered.as_slice() else {
         panic!("one offered value must be delivered once");
     };

@@ -390,17 +390,36 @@ impl<'a> BodyForeRoute<'a> {
     pub(super) fn require_normal_terminal(
         &self,
         scheduler: &InstalledScheduler,
+        output: &mut Option<&mut dyn BodyForeOutputAdapter>,
     ) -> Result<(), String> {
+        let is_closing_payload = |port: &LoweredForePort| {
+            port.track == conduit_core::ConnectionTrack::Payload
+                && matches!(
+                    port.temporal,
+                    conduit_core::PortTemporal::Flow { closes: true }
+                )
+        };
         for slots in &self.output_slots {
             let planned = &slots.port;
-            if !scheduler
-                .remote_egress_terminal(planned.endpoint, planned.cord)
-                .map_err(|error| format!("Body Fore terminal: {error:?}"))?
+            let terminal = scheduler
+                .remote_egress_terminal_disposition(planned.endpoint, planned.cord)
+                .map_err(|error| format!("Body Fore terminal: {error:?}"))?;
+            if terminal.is_none()
+                || (is_closing_payload(planned)
+                    && terminal != Some(conduit_kernel::RemoteTerminalDisposition::NormalClose))
             {
                 return Err(format!(
                     "Body Fore output '{}' did not reach an observed normal terminal",
                     planned.front_port_id.as_str(),
                 ));
+            }
+        }
+        if let Some(adapter) = output.as_deref_mut() {
+            for slots in &self.output_slots {
+                let port = &slots.port;
+                if is_closing_payload(port) {
+                    adapter.normal_close(&port.front_port_id, &port.value_kind)?;
+                }
             }
         }
         Ok(())

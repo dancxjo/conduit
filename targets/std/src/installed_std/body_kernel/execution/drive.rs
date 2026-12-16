@@ -54,7 +54,7 @@ impl BodyKernel<'_> {
                         )
                     }
                     super::super::fore_route::BodyForeDrainError::Other(error) => error,
-                })
+                });
             }
         };
         if !state.cancelling && !(control.stop_requested() || cancel_requested) {
@@ -289,7 +289,8 @@ impl BodyKernel<'_> {
         state.keys.set_input_view_epoch(input_view_epoch);
         match status {
             SchedulerStatus::Drained => {
-                self.fore.require_normal_terminal(&self.scheduler)?;
+                self.fore
+                    .require_normal_terminal(&self.scheduler, fore_output)?;
                 return Ok(Some(TerminalDisposition::Completed));
             }
             SchedulerStatus::Cancelled => {
