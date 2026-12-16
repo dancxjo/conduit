@@ -165,7 +165,15 @@ fn selected_committed_delivery<'a>(
             "committed speech belongs to another Body encounter".into(),
         ));
     }
-    let mut outputs = origin.fragment().fore_ports.iter().filter(|port| {
+    let port = selected_commit_fore(origin.fragment())?;
+    validate_turn_delivery(port, delivery)?;
+    Ok(delivery.bytes.as_slice())
+}
+
+pub(super) fn selected_commit_fore(
+    fragment: &conduit_core::PlanFragment,
+) -> Result<&PlannedForePort, SpeechFailure> {
+    let mut outputs = fragment.fore_ports.iter().filter(|port| {
         port.direction == PortDirection::Output && port.front_port_id.as_str() == "turn"
     });
     let (Some(port), None) = (outputs.next(), outputs.next()) else {
@@ -173,8 +181,9 @@ fn selected_committed_delivery<'a>(
             "committed speech requires one exact turn Fore".into(),
         ));
     };
-    if port.gear_port_id.as_str() != "message"
-        || !origin.fragment().placements.iter().any(|placement| {
+    if !is_committed_turn_port(port)
+        || port.gear_port_id.as_str() != "message"
+        || !fragment.placements.iter().any(|placement| {
             placement.placement_id == port.placement_id
                 && placement.kind_id.as_str() == conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND
         })
@@ -183,8 +192,7 @@ fn selected_committed_delivery<'a>(
             "committed speech Fore has no planned recognition commit".into(),
         ));
     }
-    validate_turn_delivery(port, delivery)?;
-    Ok(delivery.bytes.as_slice())
+    Ok(port)
 }
 
 // An aggregate Body Face names the Body and Wake. Its optional active
@@ -200,15 +208,18 @@ fn same_body_encounter(
         && basis.wake_id.as_ref() == Some(&current.wake_id)
 }
 
-fn validate_turn_delivery(
+fn is_committed_turn_port(port: &PlannedForePort) -> bool {
+    port.track == ConnectionTrack::Payload
+        && port.temporal == (PortTemporal::Flow { closes: true })
+        && port.value_kind.as_str() == conduit_tongues::CHAT_MESSAGE_VALUE_KIND
+        && port.byte_capacity as usize <= conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES
+}
+
+pub(super) fn validate_turn_delivery(
     port: &PlannedForePort,
     delivery: &ExternalForeDelivery,
 ) -> Result<(), SpeechFailure> {
-    let expected = conduit_tongues::CHAT_MESSAGE_VALUE_KIND;
-    if port.track != ConnectionTrack::Payload
-        || port.temporal != (PortTemporal::Flow { closes: true })
-        || port.value_kind.as_str() != expected
-        || port.byte_capacity as usize > conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES
+    if !is_committed_turn_port(port)
         || delivery.front_port_id != port.front_port_id
         || delivery.track != port.track
         || delivery.value_kind != port.value_kind
@@ -348,10 +359,10 @@ fn play_reading_inner(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    pub(super) fn fixture_play(source: &str, wake_sequence: u64) -> BodyPlayIdentity {
+    pub(in super::super) fn fixture_play(source: &str, wake_sequence: u64) -> BodyPlayIdentity {
         let body = conduit_body::Body::born(
             conduit_core::SourceDocumentId::from(source),
             conduit_core::CheckedPlotId::from("checked/conversation"),

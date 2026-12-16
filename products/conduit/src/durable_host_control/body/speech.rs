@@ -14,6 +14,8 @@ const MAXIMUM_BATCHES: usize = 64;
 
 #[path = "speech/execution.rs"]
 mod execution;
+#[path = "speech/input.rs"]
+mod input;
 use execution::{play_selected, ReadingScope};
 
 #[cfg(all(test, unix))]
