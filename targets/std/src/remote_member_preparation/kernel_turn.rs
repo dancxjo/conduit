@@ -31,7 +31,7 @@ impl CommittedMemberFragments {
             return Err("member kernel turn belongs to another Host incarnation".into());
         }
         if control.stop_requested() {
-            part.retire_finite_microphone();
+            part.retire_finite_microphone()?;
             part.runtime_mut().stop_presenter(host.local_model.as_deref_mut());
             part.runtime_mut()
                 .cancel_member_model_stream(host.local_model.as_deref_mut());
