@@ -312,15 +312,18 @@ fn decode_selected_show(
             result
                 .validate(face)
                 .map_err(|error| format!("selected direct Mask artifact: {error:?}"))?;
-            result.show
+            (result.show, Some(result.artifact))
         } else if let Ok(result) = serde_json::from_slice::<ArtifactAcknowledgedSpokenShow>(bytes) {
             result
                 .validate_owner_artifact(face)
                 .map_err(|error| format!("selected generated Mask artifact: {error:?}"))?;
-            result.show
+            (result.show, Some(result.artifact))
         } else {
-            serde_json::from_slice::<MaskShow>(bytes)
-                .map_err(|error| format!("selected Mask Show: {error}"))?
+            (
+                serde_json::from_slice::<MaskShow>(bytes)
+                    .map_err(|error| format!("selected Mask Show: {error}"))?,
+                None,
+            )
         };
     show.validate(face)
         .map_err(|error| format!("validate selected Mask Show: {error:?}"))?;
