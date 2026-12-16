@@ -49,12 +49,14 @@ impl StdHost {
             fragment, self.playback.as_ref(),
         )?;
         let pcm_conversion_bytes = InstalledRemoteFragment::pcm_conversion_backing_bytes(fragment)?;
+        let speech_bytes = InstalledRemoteFragment::speech_stream_backing_bytes(fragment, self.speech_synthesis.as_ref())?;
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
                 .checked_add(reservation_bytes)
                 .and_then(|bytes| bytes.checked_add(microphone_bytes))
                 .and_then(|bytes| bytes.checked_add(playback_bytes))
                 .and_then(|bytes| bytes.checked_add(pcm_conversion_bytes))
+                .and_then(|bytes| bytes.checked_add(speech_bytes))
                 .and_then(|bytes| bytes.checked_add(identity_bytes))
                 .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
                 .ok_or("funded remote runtime backing overflow")?,
@@ -75,6 +77,7 @@ impl StdHost {
             )?;
             runtime.prepare_playback_sessions(fragment, self.playback.as_ref())?;
             runtime.prepare_pcm_conversion(fragment);
+            runtime.prepare_speech_streams(fragment, self.speech_synthesis.as_ref())?;
             runtime.prepare_whisper_window_worker(
                 fragment,
                 self.speech_recognition.as_ref(),

@@ -158,6 +158,15 @@ pub(super) fn complete_pull<'block>(
         .host_value(request.input.value)
         .map_err(|error| format!("read synthesis input: {error:?}"))?;
     let result = pull(input);
+    complete_pcm(scheduler, request, maximum_output_bytes, result)
+}
+
+pub(super) fn complete_pcm(
+    scheduler: &mut InstalledScheduler,
+    request: HostCallRequest,
+    maximum_output_bytes: u32,
+    result: Result<Option<&[u8]>, (HostCallDisposition, Failure)>,
+) -> Result<(), String> {
     let outcome = match result {
         Ok(block) => {
             let output = block
