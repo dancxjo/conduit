@@ -124,8 +124,8 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
         let addresses = conduit_text::AddressSet::new(&["Pete Oakesworth", "Pete"]).unwrap();
         let question = recognize(match sequence {
             2 => "Pete, what time is it?",
-            8 => "Pete Oakesworth, what is the current time?",
-            _ => "What time is it?",
+            8 => "Pete Oakesworth, what’s the current time?",
+            _ => "Could you tell me the time?",
         });
         let encoded = conduit_tongues::encode_committed_user_message(&question).unwrap();
         let mut invalid = recognize("What time is it?");
@@ -135,7 +135,11 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             reader.command_committed_reading(face, show, &invalid, Some(&addresses), sequence + 1),
             Err(crate::spoken_face_mask::SpokenFaceRefusal::InvalidValue)
         ));
-        for text in ["What are you doing?", "Another name, what time is it?"] {
+        for text in [
+            "What are you doing?",
+            "Another name, what time is it?",
+            "What time did you say it was?",
+        ] {
             let other = conduit_tongues::encode_committed_user_message(&recognize(text)).unwrap();
             assert!(reader
                 .command_committed_reading(face, show, &other, Some(&addresses), sequence + 1)
