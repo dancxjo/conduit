@@ -195,6 +195,7 @@ impl Carrier {
             Reply::FragmentRunProgress {
                 receipt: actual,
                 progress,
+                ..
             } if actual.as_ref() == receipt => Ok(progress),
             _ => {
                 Err("startup execution progress differs from the committed fragment receipt".into())
@@ -216,6 +217,9 @@ impl Carrier {
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
         sent_at: Instant,
+        observed_playback: &mut Vec<
+            crate::durable_host_control::startup_member::FragmentPlaybackCompletion,
+        >,
     ) -> Result<Option<DriveReply>, String> {
         self.line
             .set_read_timeout(Some(Duration::from_millis(1)))
@@ -224,7 +228,30 @@ impl Carrier {
             Ok(Reply::FragmentRunProgress {
                 receipt: actual,
                 progress,
-            }) if actual.as_ref() == receipt => Ok(Some(DriveReply::Progress(progress))),
+                playback,
+            }) if actual.as_ref() == receipt => {
+                if playback.len()
+                    > crate::durable_host_control::startup_member::MAX_FRAGMENT_PLAYBACK_COMPLETIONS
+                    || playback.iter().any(|completion| {
+                        completion.frames == 0
+                            || completion.pcm_sha256.len() != 64
+                            || !completion
+                                .pcm_sha256
+                                .bytes()
+                                .all(|byte| byte.is_ascii_hexdigit())
+                            || !receipt
+                                .fragments
+                                .iter()
+                                .any(|fragment| fragment.play == completion.play)
+                    })
+                {
+                    return Err(
+                        "member playback evidence differs from its bounded prepared scope".into(),
+                    );
+                }
+                *observed_playback = playback;
+                Ok(Some(DriveReply::Progress(progress)))
+            }
             Ok(Reply::Refused { code }) => Ok(Some(DriveReply::Refused(code.to_string()))),
             Err(ReceiveError::Waiting) if sent_at.elapsed() < self.timeout => Ok(None),
             _ => {

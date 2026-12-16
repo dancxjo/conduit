@@ -40,6 +40,7 @@ pub(super) struct PreparedFragmentMember {
     receipt: MemberFragmentPreparationReceipt,
     commit: CommitOutcome,
     drive: cohort_drive::DriveRound,
+    playback: Vec<crate::durable_host_control::startup_member::FragmentPlaybackCompletion>,
     release: cohort_completion::ReleaseOutcome,
 }
 
@@ -70,6 +71,7 @@ impl PreparedFragmentMember {
             receipt,
             commit: CommitOutcome::Prepared,
             drive: cohort_drive::DriveRound::Ready,
+            playback: Vec::new(),
             release: cohort_completion::ReleaseOutcome::Pending,
         })
     }
@@ -322,9 +324,13 @@ impl Owner {
             }
             for member in &mut cohort.prepared {
                 if let DriveRound::Waiting(sent_at) = member.drive {
-                    member
-                        .drive
-                        .poll(|| member.carrier.poll_fragment_drive(&member.receipt, sent_at))?;
+                    member.drive.poll(|| {
+                        member.carrier.poll_fragment_drive(
+                            &member.receipt,
+                            sent_at,
+                            &mut member.playback,
+                        )
+                    })?;
                 }
             }
             result = fold_round(result, cohort.prepared.iter().map(|member| member.drive)).0;

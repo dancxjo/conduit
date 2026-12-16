@@ -118,6 +118,18 @@ pub(crate) struct FragmentRunProgress {
     pub(crate) pressured: bool,
 }
 
+/// An exact selected speaker that drained its committed PCM.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FragmentPlaybackCompletion {
+    pub(crate) play: conduit_core::ActivePlayIdentity,
+    pub(crate) placement: conduit_core::PlacementId,
+    pub(crate) frames: u64,
+    pub(crate) pcm_sha256: String,
+}
+
+pub(crate) const MAX_FRAGMENT_PLAYBACK_COMPLETIONS: usize = 8;
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "outcome", deny_unknown_fields)]
 pub(crate) enum Reply {
@@ -155,6 +167,8 @@ pub(crate) enum Reply {
     FragmentRunProgress {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         progress: FragmentRunProgress,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        playback: Vec<FragmentPlaybackCompletion>,
     },
     CompletedFragmentsReleased {
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,

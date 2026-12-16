@@ -58,7 +58,11 @@ impl MemberRun {
                 &self.control,
                 authenticated.federation.expires_at_millis,
             )?;
-            Ok(Reply::FragmentRunProgress { receipt, progress })
+            Ok(Reply::FragmentRunProgress {
+                receipt,
+                progress,
+                playback: playback_completions(active)?,
+            })
         }
         #[cfg(not(unix))]
         {
@@ -66,6 +70,38 @@ impl MemberRun {
             Err("committed native fragment execution is unsupported on this Host".into())
         }
     }
+}
+
+pub(crate) fn playback_completions(
+    active: &conduit_std_host::CommittedMemberFragments,
+) -> Result<Vec<FragmentPlaybackCompletion>, String> {
+    let mut completions = Vec::new();
+    for fragment in active.iter() {
+        for (node, report) in fragment.runtime().playback_reports() {
+            if report.lifecycle != conduit_std_host::hosted_audio::PlaybackLifecycle::Drained
+                || report.metrics.frames_committed == 0
+                || report.metrics.underruns != 0
+                || report.metrics.discontinuities != 0
+            {
+                continue;
+            }
+            if completions.len() == MAX_FRAGMENT_PLAYBACK_COMPLETIONS {
+                return Err("selected playback completions exceed the bounded member reply".into());
+            }
+            let placement = fragment
+                .runtime()
+                .kernel_identity()
+                .placement_for_node(node)
+                .ok_or("drained playback has no retained placement")?;
+            completions.push(FragmentPlaybackCompletion {
+                play: fragment.identity().clone(),
+                placement: placement.clone(),
+                frames: report.metrics.frames_committed,
+                pcm_sha256: report.committed_pcm_sha256,
+            });
+        }
+    }
+    Ok(completions)
 }
 
 #[cfg(unix)]

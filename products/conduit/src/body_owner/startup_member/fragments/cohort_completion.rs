@@ -86,6 +86,7 @@ fn terminal_receipt(
             serde_json::json!({
                 "preparation": member.receipt,
                 "release": member.release,
+                "playback": member.playback,
             })
         })
         .collect();

@@ -231,7 +231,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         assert!(f.runtime.startup_member_command(drive(foreign)).is_err());
         assert!(matches!(
             f.runtime.startup_member_command(drive(receipt.clone())).unwrap(),
-            Reply::FragmentRunProgress { receipt: actual, progress }
+            Reply::FragmentRunProgress { receipt: actual, progress, .. }
                 if actual == receipt && progress.progressed && !progress.kernels_drained && !progress.pressured
         ));
     }

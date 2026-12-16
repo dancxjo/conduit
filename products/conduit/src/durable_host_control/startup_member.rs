@@ -20,6 +20,7 @@ mod authentication;
 mod fragment_run;
 #[cfg(unix)]
 pub(crate) use fragment_run::drive_owner_fragment_turn;
+pub(crate) use fragment_run::playback_completions;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;
@@ -31,7 +32,8 @@ mod selected_tcp;
 pub(crate) use selected_tcp::{SelectedTcpCords, TcpPreparation};
 mod signature;
 pub(crate) use protocol::{
-    Command, FragmentCordRequest, FragmentRunProgress, Progress, Reply, Session,
+    Command, FragmentCordRequest, FragmentPlaybackCompletion, FragmentRunProgress, Progress, Reply, Session,
+    MAX_FRAGMENT_PLAYBACK_COMPLETIONS,
 };
 pub(crate) use signature::Signature;
 
