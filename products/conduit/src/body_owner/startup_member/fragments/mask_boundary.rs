@@ -131,6 +131,7 @@ impl MaskBoundary {
         }
         let face = self.face.as_ref().expect("admitted Mask Face");
         let expected = &self.output_play;
+        let requires_pcm = self.has_selected_speaker();
         let mut decoded = None;
         active[self.output.fragment]
             .runtime_mut()
@@ -139,7 +140,16 @@ impl MaskBoundary {
                 ConnectionTrack::Payload,
                 |_, sequence, bytes| {
                     decoded = Some(if sequence == 0 {
-                        decode_selected_show(bytes, face, expected, &self.planned)
+                        decode_selected_show(bytes, face, expected, &self.planned).and_then(
+                            |result| {
+                                if requires_pcm && result.1.is_none() {
+                                    return Err(
+                                        "selected speaker Show has no PCM artifact receipt".into(),
+                                    );
+                                }
+                                Ok(result)
+                            },
+                        )
                     } else {
                         Err("selected Mask Show has an unexpected sequence".into())
                     });
@@ -236,16 +246,25 @@ impl MaskBoundary {
         if self.played.is_some() {
             return false;
         }
-        let placements = self
-            .planned
+        self.has_selected_speaker()
+            && self
+                .planned
+                .plan
+                .fragments
+                .iter()
+                .flat_map(|fragment| &fragment.placements)
+                .any(|placement| {
+                    placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND
+                })
+    }
+
+    fn has_selected_speaker(&self) -> bool {
+        self.planned
             .plan
             .fragments
             .iter()
-            .flat_map(|fragment| &fragment.placements);
-        placements
-            .clone()
-            .any(|placement| placement.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND)
-            && placements.clone().any(|placement| {
+            .flat_map(|fragment| &fragment.placements)
+            .any(|placement| {
                 placement.implementation_id.as_str()
                     == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             })
