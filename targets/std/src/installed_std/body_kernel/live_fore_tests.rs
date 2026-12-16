@@ -75,6 +75,79 @@ fn prepared() -> (
 }
 
 #[test]
+fn pressured_consumer_receives_the_same_body_fore_offer_once() {
+    #[derive(Default)]
+    struct Pressured {
+        offers:
+            std::cell::RefCell<Vec<(conduit_core::PortId, conduit_core::ConnectionTrack, usize)>>,
+        delivered: Vec<ExternalForeDelivery>,
+    }
+
+    impl BodyForeOutputAdapter for Pressured {
+        fn ready(
+            &self,
+            port: &conduit_core::PortId,
+            track: conduit_core::ConnectionTrack,
+            bytes: usize,
+        ) -> bool {
+            let mut offers = self.offers.borrow_mut();
+            offers.push((port.clone(), track, bytes));
+            offers.len() >= 3
+        }
+
+        fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String> {
+            self.delivered.push(output.clone());
+            Ok(())
+        }
+    }
+
+    let (mut host, plan, wake, queue, control) = prepared();
+    let command = TodoCommand::Add {
+        text: "Milk".into(),
+    }
+    .encode_info()
+    .unwrap();
+    let mut consumer = Pressured::default();
+    let report = host
+        .run_body_plan_with_live_fore_to_with_start(
+            BodyRunRequest {
+                wake: &wake,
+                plan: &plan,
+                control: &control,
+                keyboard: None,
+            },
+            &queue,
+            &mut consumer,
+            &mut Vec::new(),
+            &mut NoTimer,
+            |_, _| {
+                assert_eq!(
+                    queue.submit(&command)?,
+                    BodyLiveForeAdmission::Accepted { sequence: 0 }
+                );
+                queue.close()
+            },
+        )
+        .unwrap();
+    assert_eq!(report.terminal, TerminalDisposition::Completed);
+    let [delivery] = consumer.delivered.as_slice() else {
+        panic!("one offered value must be delivered once");
+    };
+    assert_eq!(delivery.sequence, 0);
+    assert_eq!(
+        *consumer.offers.borrow(),
+        vec![
+            (
+                delivery.front_port_id.clone(),
+                delivery.track,
+                delivery.bytes.len()
+            );
+            3
+        ]
+    );
+}
+
+#[test]
 fn later_typed_actions_share_one_live_body_play_until_explicit_close() {
     let (mut host, plan, wake, queue, control) = prepared();
     let first = TodoCommand::Add {

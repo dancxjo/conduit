@@ -281,10 +281,11 @@ impl<'a> BodyForeRoute<'a> {
         output: &mut Option<&mut dyn BodyForeOutputAdapter>,
         mut input: Option<&mut super::super::keyboard_input_host::KeyboardInputHost<'_>>,
         mut map: Option<&mut super::parsec_acknowledged_map::ParsecAcknowledgedMap>,
-    ) -> Result<(), BodyForeDrainError> {
+    ) -> Result<bool, BodyForeDrainError> {
         if self.pending_output.is_some() {
             return Err("Body Fore stopped output cannot be retried".into());
         }
+        let mut pressured = false;
         for slots in &mut self.output_slots {
             let planned = &slots.port;
             while let Some(offer) = scheduler
@@ -300,6 +301,11 @@ impl<'a> BodyForeRoute<'a> {
                 planned
                     .validate_value(bytes)
                     .map_err(|error| format!("Body Fore output contract: {error:?}"))?;
+                let adapter = output.as_deref().ok_or("Body Fore output adapter lost")?;
+                if !adapter.ready(&planned.front_port_id, planned.track, bytes.len()) {
+                    pressured = true;
+                    break;
+                }
                 let completed = if let (Some(input), Some((node, call, realization))) =
                     (input.as_deref_mut(), slots.input_origin)
                 {
@@ -367,7 +373,7 @@ impl<'a> BodyForeRoute<'a> {
                 }
             }
         }
-        Ok(())
+        Ok(pressured)
     }
 
     /// Called only after the complete Fore drain, including state acknowledgements.
