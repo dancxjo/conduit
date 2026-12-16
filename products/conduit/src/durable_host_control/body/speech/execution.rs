@@ -1,6 +1,6 @@
 //! Bounded acknowledged-Face reading through the existing selected audio Plan.
 use super::{AttachedEquipment, Face, MaskShow, RunControl, SpeechFailure, StdHost};
-use conduit_body::PreparedBodyFragment;
+use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_core::{ConnectionTrack, PlannedForePort, PortDirection, PortTemporal};
 use conduit_std_host::spoken_face_mask::{CommittedSpokenTurn, ReaderCommand, SpokenFaceSession};
 use conduit_std_host::ExternalForeDelivery;
@@ -78,12 +78,13 @@ pub(super) fn play_committed_turn(
     show: &MaskShow,
     equipment: Option<&AttachedEquipment>,
     control: &RunControl,
+    current_play: &BodyPlayIdentity,
     origin: PreparedBodyFragment<'_>,
     delivery: &ExternalForeDelivery,
     addresses: Option<&conduit_text::AddressSet>,
     sequence: u64,
 ) -> Result<CommittedTurnPlayback, SpeechFailure> {
-    let encoded_message = selected_committed_delivery(origin, face, delivery)?;
+    let encoded_message = selected_committed_delivery(current_play, origin, face, delivery)?;
     let mut reader = selected_reader(face, show)?;
     let turn = reader
         .route_committed_turn(face, show, encoded_message, addresses, sequence)
@@ -111,15 +112,12 @@ pub(super) fn play_committed_turn(
 }
 
 fn selected_committed_delivery<'a>(
+    current_play: &BodyPlayIdentity,
     origin: PreparedBodyFragment<'_>,
     face: &Face,
     delivery: &'a ExternalForeDelivery,
 ) -> Result<&'a [u8], SpeechFailure> {
-    let play = origin.play();
-    if face.basis.body_id.as_ref() != Some(&play.body_id)
-        || face.basis.wake_id.as_ref() != Some(&play.wake_id)
-        || face.basis.active_play_id.as_ref() != Some(&play.active_play_id)
-    {
+    if !same_body_encounter(current_play, origin.play(), &face.basis) {
         return Err(SpeechFailure::Refused(
             "committed speech belongs to another Body encounter".into(),
         ));
@@ -144,6 +142,19 @@ fn selected_committed_delivery<'a>(
     }
     validate_turn_delivery(port, delivery)?;
     Ok(delivery.bytes.as_slice())
+}
+
+// An aggregate Body Face names the Body and Wake. Its optional active
+// Play belongs to the projected subject, so check execution custody against
+// the owner's live Body Play independently.
+fn same_body_encounter(
+    current: &BodyPlayIdentity,
+    origin: &BodyPlayIdentity,
+    basis: &conduit_face::FaceBasis,
+) -> bool {
+    current == origin
+        && basis.body_id.as_ref() == Some(&current.body_id)
+        && basis.wake_id.as_ref() == Some(&current.wake_id)
 }
 
 fn validate_turn_delivery(
@@ -296,6 +307,37 @@ fn play_reading_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committed_delivery_matches_live_custody_and_the_aggregate_body_face() {
+        let current = BodyPlayIdentity {
+            active_play_id: "body-play/current".into(),
+            body_id: "body/pete".into(),
+            wake_id: "wake/1".into(),
+            plan_id: "body-plan/1".into(),
+            play_sequence: 2,
+        };
+        let mut basis = conduit_face::FaceBasis {
+            body_id: Some(current.body_id.clone()),
+            wake_id: Some(current.wake_id.clone()),
+            source_document_id: None,
+            checked_plot_id: None,
+            expanded_plot_id: None,
+            plan_id: None,
+            active_play_id: None,
+            sign_ids: Vec::new(),
+        };
+        assert!(same_body_encounter(&current, &current, &basis));
+        let mut old = current.clone();
+        old.active_play_id = "body-play/old".into();
+        old.play_sequence = 1;
+        assert!(!same_body_encounter(&current, &old, &basis));
+        basis.wake_id = Some("wake/old".into());
+        assert!(!same_body_encounter(&current, &current, &basis));
+        basis.wake_id = Some(current.wake_id.clone());
+        basis.body_id = Some("body/other".into());
+        assert!(!same_body_encounter(&current, &current, &basis));
+    }
 
     #[test]
     fn committed_delivery_checks_the_exact_fore_type_track_and_byte_bound() {
