@@ -155,3 +155,37 @@ fn declare_english_fixture(discovery: EspeakDiscovery) -> EspeakDiscovery {
     );
     discovery.declare_language_coverage(coverage).unwrap()
 }
+
+#[test]
+#[ignore = "requires a selected Piper installation and Ryan ONNX model"]
+fn installed_ryan_produces_spoken_mask_pcm() {
+    let (face, show) = source(2);
+    let (_, batch) = batch(&face, &show);
+    let python = std::env::var_os("CONDUIT_RYAN_TEST_PYTHON").unwrap();
+    let runtime = std::env::var_os("CONDUIT_RYAN_TEST_RUNTIME").unwrap();
+    let discovery = EspeakDiscovery::inspect_ryan(Path::new(&python), Path::new(&runtime))
+        .unwrap()
+        .declare_ryan_english()
+        .unwrap();
+    let digest = discovery.provider_sha256.clone();
+    let directory = PathBuf::from(std::env::var_os("CONDUIT_RYAN_TEST_OUTPUT").unwrap());
+    let wav = directory.join("ryan-spoken-mask.wav");
+    let result = execute_real_spoken_batch(
+        &face,
+        &show,
+        &batch,
+        discovery,
+        &crate::hosted_language::tests::request("language/english"),
+        &wav,
+    )
+    .unwrap();
+    assert_eq!(result.receipt.provider_sha256, digest);
+    assert_eq!(
+        result.receipt.source_segments_sha256,
+        batch.source_segments_sha256
+    );
+    assert!(result.receipt.pcm_bytes > 0);
+    assert!(fs::read(&wav).unwrap()[44..]
+        .iter()
+        .any(|sample| *sample != 0));
+}
