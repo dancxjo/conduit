@@ -353,6 +353,9 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let current_output_capacity = external_fore
         .as_ref()
         .and_then(|fore| fore.current_output_capacity);
+    let flow_output_capacity = external_fore
+        .as_ref()
+        .and_then(|fore| fore.flow_output_capacity);
     if let Some(capacity) = current_output_capacity {
         crate::host_execution::validate_current_output_capacity(capacity)?;
     }
@@ -546,10 +549,11 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut kernel_tables = kernel_preparation::KernelTables::prepare(&[&lowered])?;
     kernel_tables.bind_fusions(fragment, &lowered)?;
     let external_input_items = fore_inputs.input_items();
-    let remote_sign_items = external_fore_feeder::remote_sign_items_with_current_capacity(
+    let remote_sign_items = external_fore_feeder::remote_sign_items_with_output_capacity(
         &lowered.fore_ports,
         external_input_items,
         current_output_capacity,
+        flow_output_capacity,
     )?;
     sign_items = sign_items
         .checked_add(remote_sign_items)
@@ -609,10 +613,13 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             &lowered.fore_ports,
             current_output_capacity.expect("selected finite Current history"),
         )
+    } else if let Some(capacity) = flow_output_capacity {
+        fore_outputs::PreparedForeOutputs::prepare_bounded_flow(&lowered.fore_ports, capacity)
     } else {
         fore_outputs::PreparedForeOutputs::prepare(&lowered.fore_ports)
     };
-    let report_capacity = if bounded_current {
+    let bounded_output = bounded_current || flow_output_capacity.is_some();
+    let report_capacity = if bounded_output {
         prepared_fore_outputs.report_capacity()
     } else {
         lowered
@@ -996,7 +1003,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 break;
             }
             while let Some((offer, committed)) = committed_fore.offer(&mut scheduler, planned)? {
-                if bounded_current && external_fore_deliveries.len() == report_capacity {
+                if bounded_output && external_fore_deliveries.len() == report_capacity {
                     return Err("durable Fore output exceeded its admitted finite history".into());
                 }
                 let borrowed = committed.bytes();
@@ -1004,6 +1011,11 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     if bounded_current && planned.temporal == conduit_core::PortTemporal::Current {
                         let (report, adapter) = prepared_fore_outputs
                             .take_current(planned, offer.sequence, borrowed)
+                            .map_err(str::to_owned)?;
+                        (report, Some(adapter))
+                    } else if flow_output_capacity.is_some() {
+                        let (report, adapter) = prepared_fore_outputs
+                            .take_bounded_stream(planned, offer.sequence, borrowed)
                             .map_err(str::to_owned)?;
                         (report, Some(adapter))
                     } else if planned.temporal == conduit_core::PortTemporal::Value {
