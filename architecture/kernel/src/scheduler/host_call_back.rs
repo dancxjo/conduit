@@ -19,7 +19,7 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -98,6 +98,44 @@ impl<const PORTS: usize> super::prepared_session::ReusableStepBack<PORTS> for Ho
     fn begin_next(&mut self, _: ()) {
         // Input closure is scheduler-owned. Keep consumed request generations;
         // old completions must remain stale across the invocation boundary.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HostCallOutcome, ValueRef};
+
+    #[test]
+    fn host_completion_waits_for_full_output_byte_credit() {
+        let mut back = HostCallBack::new(16);
+        let request = RequestId(7);
+        back.pending = Some(request);
+        let value = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 16,
+        };
+        let completion = Some((
+            request,
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(value, 16).unwrap()),
+                failure: None,
+            },
+        ));
+        let bytes = StepInputBytes::single_source();
+        let mut short = StepIo::test_frame([None], [false], [Some(15)], completion, 8);
+        assert_eq!(back.step(&mut short, &bytes), StepOutcome::Await);
+        assert_eq!(short.test_output(PortId(0)), None);
+        assert!(!short.test_host_completion_consumed());
+        assert_eq!(back.pending, Some(request));
+
+        let mut enough = StepIo::test_frame([None], [false], [Some(16)], completion, 8);
+        assert_eq!(back.step(&mut enough, &bytes), StepOutcome::Progress);
+        assert_eq!(enough.test_output(PortId(0)), Some(value));
+        assert!(enough.test_host_completion_consumed());
+        assert_eq!(back.pending, None);
     }
 }
 
