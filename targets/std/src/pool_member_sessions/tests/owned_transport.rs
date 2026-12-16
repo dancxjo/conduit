@@ -86,8 +86,7 @@ impl Endpoint {
 fn binding() -> SessionBinding {
     let (plan, selection, consumer) = exact_plan();
     let sessions =
-        PoolMemberSessions::prepare(&plan, selection, &consumer, &HostId::from("host/worker"))
-            .unwrap();
+        PoolMemberSessions::prepare(&plan, selection, &consumer, &member_offer()).unwrap();
     let binding = sessions
         .iter()
         .find(|s| s.direction == PoolMemberSessionDirection::Input)
@@ -110,9 +109,7 @@ fn selected_consumer_and_worker_exchange_both_port_directions_over_owned_sockets
     host.boot_id = BootId::from("boot/client");
     let owner =
         PoolMemberSessions::prepare_consumer(&plan, selection.clone(), &consumer, &host).unwrap();
-    let worker =
-        PoolMemberSessions::prepare(&plan, selection, &consumer, &HostId::from("host/worker"))
-            .unwrap();
+    let worker = PoolMemberSessions::prepare(&plan, selection, &consumer, &member_offer()).unwrap();
     for (owner, worker) in owner.sessions.into_iter().zip(worker.sessions) {
         assert_eq!(owner.binding.identity(), worker.binding.identity());
         let (sender, receiver) = match owner.direction {

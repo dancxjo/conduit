@@ -213,7 +213,7 @@ impl StdHost {
             plan,
             selection,
             consumer_placement_id,
-            &advertisement.host_id,
+            &advertisement,
         ) {
             Ok(sessions) => sessions,
             Err(error) => {

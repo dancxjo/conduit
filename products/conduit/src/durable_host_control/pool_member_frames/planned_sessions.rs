@@ -6,7 +6,11 @@ use conduit_std_host::pool_member_sessions::PoolMemberSessions;
 pub(super) fn sessions(streamed: bool) -> PoolMemberSessions {
     let (plan, selection, consumer) = exact_plan(streamed);
     assert!(verify_plan(&plan));
-    PoolMemberSessions::prepare(&plan, selection, &consumer, &HostId::from("host/worker")).unwrap()
+    let mut worker = conduit_std_host::StdHost::new().advertisement().clone();
+    worker.host_id = HostId::from("host/worker");
+    worker.boot_id = BootId::from("boot/worker");
+    worker.offer_generation = OfferGeneration(1);
+    PoolMemberSessions::prepare(&plan, selection, &consumer, &worker).unwrap()
 }
 
 fn endpoint(host: &str, boot: &str, endpoint: &str) -> LinkEndpoint {

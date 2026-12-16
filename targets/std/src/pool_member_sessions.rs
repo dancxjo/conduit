@@ -5,8 +5,8 @@
 //! selection evidence and admitted by the immutable Plan.
 
 use conduit_core::{
-    HostAdvertisement, HostId, PlacementId, Plan, PoolMemberSessionDirection,
-    PoolSelectionDisposition, PoolSelectionEvidence, PortId,
+    HostAdvertisement, PlacementId, Plan, PoolMemberSessionDirection, PoolSelectionDisposition,
+    PoolSelectionEvidence, PortId,
 };
 use conduit_wire::{SessionBinding, SessionMachine, SessionRole};
 
@@ -39,7 +39,7 @@ pub struct PoolMemberSessions {
 }
 
 enum Participant<'a> {
-    Member(&'a HostId),
+    Member(&'a HostAdvertisement),
     Consumer(&'a HostAdvertisement),
 }
 
@@ -48,13 +48,13 @@ impl PoolMemberSessions {
         plan: &Plan,
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
-        local_host_id: &HostId,
+        local_host: &HostAdvertisement,
     ) -> Result<Self, String> {
         Self::prepare_participant(
             plan,
             selection,
             consumer_placement_id,
-            Participant::Member(local_host_id),
+            Participant::Member(local_host),
         )
     }
 
@@ -103,9 +103,12 @@ impl PoolMemberSessions {
             )?))
             .ok_or_else(|| "selected pool realization is outside the plan".to_string())?;
         let roles = match participant {
-            Participant::Member(local_host_id) => {
-                if &realization.host_id != local_host_id {
-                    return Err("selected pool realization belongs to another host".into());
+            Participant::Member(local_host) => {
+                if realization.host_id != local_host.host_id
+                    || realization.boot_id != local_host.boot_id
+                    || realization.offer_generation != local_host.offer_generation
+                {
+                    return Err("selected pool member differs from current Host/Boot/offer".into());
                 }
                 [SessionRole::Sink, SessionRole::Source]
             }
@@ -422,17 +425,21 @@ pub(crate) mod tests {
         (plan, selection, consumer_id)
     }
 
+    fn member_offer() -> HostAdvertisement {
+        let mut advertisement = crate::StdHost::new().advertisement().clone();
+        advertisement.host_id = HostId::from("host/worker");
+        advertisement.boot_id = BootId::from("boot/worker");
+        advertisement.offer_generation = OfferGeneration(1);
+        advertisement
+    }
+
     #[test]
     fn selected_worker_prepares_only_its_exact_finite_port_sessions() {
         let (plan, selection, consumer) = exact_plan();
         assert!(conduit_core::verify_plan(&plan));
-        let sessions = PoolMemberSessions::prepare(
-            &plan,
-            selection.clone(),
-            &consumer,
-            &HostId::from("host/worker"),
-        )
-        .unwrap();
+        let sessions =
+            PoolMemberSessions::prepare(&plan, selection.clone(), &consumer, &member_offer())
+                .unwrap();
         assert_eq!(sessions.iter().count(), 2);
         assert_eq!(sessions.selection(), &selection);
         assert!(sessions.iter().any(|session| {
@@ -443,12 +450,14 @@ pub(crate) mod tests {
             session.direction == PoolMemberSessionDirection::Output
                 && session.port_id.as_str() == "text"
         }));
-        assert!(PoolMemberSessions::prepare(
-            &plan,
-            selection,
-            &consumer,
-            &HostId::from("host/unsealed"),
-        )
-        .is_err());
+        let mut stale = member_offer();
+        stale.boot_id = BootId::from("boot/previous");
+        assert!(PoolMemberSessions::prepare(&plan, selection.clone(), &consumer, &stale).is_err());
+        let mut stale = member_offer();
+        stale.offer_generation = OfferGeneration(2);
+        assert!(PoolMemberSessions::prepare(&plan, selection.clone(), &consumer, &stale).is_err());
+        let mut stale = member_offer();
+        stale.host_id = HostId::from("host/unsealed");
+        assert!(PoolMemberSessions::prepare(&plan, selection, &consumer, &stale).is_err());
     }
 }
