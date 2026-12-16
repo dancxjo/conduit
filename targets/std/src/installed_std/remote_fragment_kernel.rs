@@ -68,6 +68,7 @@ mod output_storage;
 mod runtime_storage;
 mod scheduler_storage;
 mod timer;
+mod whisper_window;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -78,6 +79,10 @@ pub struct InstalledRemoteFragment {
     lowered: LoweredPlanFragment,
     placements: Vec<conduit_core::PlannedGear>,
     whisper_languages: super::whisper_language::WhisperLanguages,
+    whisper_window_worker:
+        Option<crate::hosted_speech_recognition::window_worker::WhisperWindowWorker>,
+    pending_whisper_window: Option<whisper_window::PendingWhisperWindow>,
+    whisper_window_output: Vec<u8>,
     sessions: RemoteCordSessions,
     text_output_buffer: Vec<u8>,
     model_output_buffer: Vec<u8>,
@@ -206,6 +211,9 @@ impl InstalledRemoteFragment {
             lowered,
             placements,
             whisper_languages,
+            whisper_window_worker: None,
+            pending_whisper_window: None,
+            whisper_window_output: Vec::new(),
             sessions,
             text_output_buffer: Vec::with_capacity(text_output_bytes),
             model_output_buffer: Vec::with_capacity(model_output_bytes),
@@ -638,6 +646,7 @@ impl InstalledRemoteFragment {
     }
     pub fn cancel(&mut self) -> Result<(), String> {
         self.pending_body_context = None;
+        self.retire_whisper_window_worker();
         for host in self.speech_window_hosts.iter_mut().flatten() {
             host.cancel();
         }

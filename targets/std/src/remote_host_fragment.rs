@@ -292,7 +292,11 @@ impl StdHost {
             &advertisement,
             fragment,
             play.identity().play_sequence,
-        ) {
+        )
+        .and_then(|mut runtime| {
+            runtime.prepare_whisper_window_worker(fragment, self.speech_recognition.as_ref())?;
+            Ok(runtime)
+        }) {
             Ok(runtime) => runtime,
             Err(error) => {
                 self.kernel_resources.release(reservation)?;
@@ -348,6 +352,7 @@ impl StdHost {
             .reservation
             .as_ref()
             .ok_or_else(|| "remote fragment reservation was already released".to_string())?;
+        fragment.runtime.retire_whisper_window_worker();
         self.kernel_resources.release_borrowed(reservation)?;
         fragment.reservation.take();
         Ok(())

@@ -40,7 +40,9 @@ impl CommittedMemberFragments {
             Err(refusal) => return Err(format!("member kernel clock: {refusal:?}")),
         };
         if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
-            if !part.runtime_mut().cancel_member_deadline(cancellation)? {
+            if !part.runtime_mut().cancel_member_deadline(cancellation)?
+                && !part.runtime_mut().cancel_whisper_window(cancellation)?
+            {
                 return Err(
                     "member kernel has no installed cancellation provider for this call".into(),
                 );
@@ -49,12 +51,18 @@ impl CommittedMemberFragments {
         }
         if part.runtime_mut().poll_member_deadline(timer)?
             || host.poll_remote_body_conversation_context(part)?
+            || part
+                .runtime_mut()
+                .poll_whisper_window(host.speech_recognition.as_mut())?
         {
             return Ok(MemberKernelTurn::HostWork);
         }
         if let Some(request) = part.runtime_mut().next_host_request() {
             if part.runtime_mut().arm_member_deadline(request, timer)?
                 || part.runtime_mut().complete_portable_host_call(request)?
+                || part
+                    .runtime_mut()
+                    .begin_whisper_window(request, host.speech_recognition.as_mut())?
                 || host.complete_remote_microphone_host_call(part, request, || {
                     control.stop_requested()
                 })?

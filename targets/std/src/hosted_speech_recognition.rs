@@ -4,7 +4,7 @@ mod discovery;
 mod host;
 mod operation;
 pub(crate) use operation::PendingRecognition;
-mod window_worker;
+pub(crate) mod window_worker;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
@@ -142,7 +142,6 @@ pub struct WhisperSpeechAdapter {
     process_address_space_bytes: Option<core::num::NonZeroU64>,
     last_receipt: Option<RecognitionReceiptData>,
     provider_identity: String,
-    coverage_digest: Option<[u8; 32]>,
     proof_pcm_clip: Option<Vec<u8>>,
     evidence_text: Option<WhisperEvidenceText>,
 }
@@ -176,17 +175,6 @@ impl WhisperDiscovery {
     pub fn initialize(self, limits: WhisperLimits) -> Result<WhisperSpeechAdapter, WhisperFailure> {
         let limits = limits.validate()?;
         self.verify()?;
-        let coverage_digest = self
-            .coverage
-            .as_ref()
-            .map(|coverage| {
-                let property = conduit_language::language_coverage_property(coverage.clone())
-                    .map_err(|error| {
-                        WhisperFailure::Language(HostedLanguageRefusal::Coverage(error))
-                    })?;
-                Ok(Sha256::digest(property.canonical_value()).into())
-            })
-            .transpose()?;
         let sequence = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
         let workspace =
             std::env::temp_dir().join(format!("conduit-whisper-{}-{sequence}", std::process::id()));
@@ -200,7 +188,6 @@ impl WhisperDiscovery {
             process_address_space_bytes: None,
             last_receipt: None,
             provider_identity,
-            coverage_digest,
             proof_pcm_clip: None,
             evidence_text: None,
         })
@@ -263,9 +250,9 @@ impl WhisperSpeechAdapter {
 
     pub(crate) fn validate_language_declaration(
         &self,
-        expected: [u8; 32],
+        expected: &conduit_language::LanguageCoverage,
     ) -> Result<(), WhisperFailure> {
-        if self.coverage_digest != Some(expected) {
+        if self.discovery.coverage.as_ref() != Some(expected) {
             return Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact));
         }
         Ok(())
@@ -288,6 +275,13 @@ impl WhisperSpeechAdapter {
 
     pub fn clip_offer(&self) -> conduit_core::CapabilityOffer {
         let mut offer = conduit_std_offers::whisper_clip_speech_offer();
+        offer.realization_properties =
+            crate::hosted_language::properties(self.discovery.coverage.as_ref());
+        offer
+    }
+
+    fn windows_offer(&self) -> conduit_core::CapabilityOffer {
+        let mut offer = conduit_std_offers::whisper_windows_offer();
         offer.realization_properties =
             crate::hosted_language::properties(self.discovery.coverage.as_ref());
         offer

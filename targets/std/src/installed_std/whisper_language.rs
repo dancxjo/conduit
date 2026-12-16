@@ -9,6 +9,18 @@ pub(super) struct PreparedWhisperLanguage {
     coverage: conduit_language::LanguageCoverage,
 }
 
+impl PreparedWhisperLanguage {
+    pub(super) fn for_windows(
+        &self,
+        adapter: &crate::hosted_speech_recognition::WhisperSpeechAdapter,
+    ) -> Result<&LanguageRequest, String> {
+        adapter
+            .validate_language_declaration(&self.coverage)
+            .map_err(|error| format!("Whisper window Language: {error:?}"))?;
+        Ok(&self.request)
+    }
+}
+
 impl WhisperLanguages {
     pub(super) fn prepare(
         fragment: &PlanFragment,
@@ -29,6 +41,7 @@ impl WhisperLanguages {
                     placement.kind_id.as_str(),
                     conduit_tongues::SPEECH_RECOGNIZE_KIND
                         | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+                        | conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND
                 )
             })
             .peekable();
