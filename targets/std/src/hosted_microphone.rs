@@ -7,6 +7,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod pcm_stream;
+mod standing_pcm;
+pub(crate) use standing_pcm::{PreparedStandingPcm, StandingMicrophonePcm};
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
@@ -186,7 +188,7 @@ impl AlsaMicrophoneAdapter {
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
         let buffers = self.prepare_capture_buffers()?;
-        let pipes = self.begin_capture_pipes(buffers, &mut cancelled)?;
+        let pipes = self.begin_capture_pipes(buffers, false, &mut cancelled)?;
         let (status, audio, diagnostics) = pipes.finish(cancelled)?;
         self.finish_capture(
             status.success(),
@@ -206,6 +208,7 @@ impl AlsaMicrophoneAdapter {
     fn begin_capture_pipes(
         &mut self,
         buffers: provider_io::CaptureBuffers,
+        standing: bool,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<provider_io::CapturePipes, MicrophoneFailure> {
         self.last_receipt = None;
@@ -225,7 +228,12 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        provider_io::CapturePipes::attach(self.spawn()?, buffers, started, self.limits.timeout)
+        provider_io::CapturePipes::attach(
+            self.spawn(standing)?,
+            buffers,
+            started,
+            self.limits.timeout,
+        )
     }
 
     fn finish_capture(
@@ -316,29 +324,39 @@ impl AlsaMicrophoneAdapter {
         self.last_receipt.take()
     }
 
-    fn spawn(&self) -> Result<Child, MicrophoneFailure> {
+    fn spawn(&self, standing: bool) -> Result<Child, MicrophoneFailure> {
         let device = format!(
             "{}:CARD={},DEV={}",
             self.format.device_prefix(),
             self.selection.card_id,
             self.selection.device
         );
-        let samples = capture_frames(self.limits.capture_milliseconds).to_string();
-        capture_command(&self.discovery.executable)
-            .args([
-                "--device",
-                &device,
-                "--format",
-                "S16_LE",
-                "--rate",
-                "16000",
-                "--channels",
-                "1",
-                "--samples",
-                &samples,
-                "--file-type",
-                "raw",
-            ])
+        let mut command = capture_command(&self.discovery.executable);
+        command.args([
+            "--device",
+            &device,
+            "--format",
+            "S16_LE",
+            "--rate",
+            "16000",
+            "--channels",
+            "1",
+            "--file-type",
+            "raw",
+        ]);
+        if standing {
+            command.args([
+                "--fatal-errors",
+                "--buffer-time",
+                "1500000",
+                "--period-time",
+                "20000",
+            ]);
+        } else {
+            let samples = capture_frames(self.limits.capture_milliseconds).to_string();
+            command.args(["--samples", &samples]);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
