@@ -86,19 +86,26 @@ impl CommittedTurn {
         let fragment = active
             .get_mut(self.fragment_index)
             .ok_or("committed speech fragment is no longer active")?;
+        let mut oversized = false;
         let observed = fragment.runtime_mut().deliver_local_fore(
             &self.port,
             ConnectionTrack::Payload,
             |_, sequence, bytes| {
-                self.bytes[..bytes.len()].copy_from_slice(bytes);
+                let Some(destination) = self.bytes.get_mut(..bytes.len()) else {
+                    oversized = true;
+                    return false;
+                };
+                destination.copy_from_slice(bytes);
                 self.length = bytes.len();
                 self.sequence = Some(sequence);
                 true
             },
         );
         if observed.is_err() {
-            self.length = 0;
-            self.sequence = None;
+            self.clear();
+        }
+        if oversized {
+            return Err("committed speech Fore exceeded its bounded turn storage".into());
         }
         observed
     }
