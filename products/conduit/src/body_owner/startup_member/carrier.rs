@@ -30,6 +30,11 @@ pub(super) struct Carrier {
     timeout: Duration,
     workspace: Arc<Mutex<StartupMemberControlWorkspace>>,
 }
+pub(super) enum DriveReply {
+    Progress(crate::durable_host_control::startup_member::FragmentRunProgress),
+    Refused(String),
+}
+
 enum ReceiveError {
     Waiting,
     Unknown,

@@ -202,6 +202,37 @@ impl Carrier {
         }
     }
 
+    pub(in super::super) fn send_fragment_drive(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<(), String> {
+        self.send_command(&FragmentCommand::Drive {
+            session_id: self.session_id,
+            receipt,
+        })
+    }
+
+    pub(in super::super) fn poll_fragment_drive(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+        sent_at: Instant,
+    ) -> Result<Option<DriveReply>, String> {
+        self.line
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .map_err(|_| "startup Drive poll timeout unavailable")?;
+        match self.receive_reply() {
+            Ok(Reply::FragmentRunProgress {
+                receipt: actual,
+                progress,
+            }) if actual.as_ref() == receipt => Ok(Some(DriveReply::Progress(progress))),
+            Ok(Reply::Refused { code }) => Ok(Some(DriveReply::Refused(code.to_string()))),
+            Err(ReceiveError::Waiting) if sent_at.elapsed() < self.timeout => Ok(None),
+            _ => {
+                Err("startup Drive reply was missing or differed from the committed receipt".into())
+            }
+        }
+    }
+
     pub(in super::super) fn abort_fragments(
         &mut self,
         play: &BodyPlayIdentity,

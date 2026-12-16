@@ -9,6 +9,8 @@ use conduit_std_host::MemberFragmentPreparationReceipt;
 
 #[path = "fragments/cohort_completion.rs"]
 mod cohort_completion;
+#[path = "fragments/cohort_drive.rs"]
+mod cohort_drive;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
@@ -29,6 +31,7 @@ pub(super) struct PreparedFragmentMember {
     carrier: Box<Carrier>,
     receipt: MemberFragmentPreparationReceipt,
     commit: CommitOutcome,
+    drive: cohort_drive::DriveRound,
     release: cohort_completion::ReleaseOutcome,
 }
 
@@ -58,6 +61,7 @@ impl PreparedFragmentMember {
             carrier: carrier.take().expect("prepared carrier was retained"),
             receipt,
             commit: CommitOutcome::Prepared,
+            drive: cohort_drive::DriveRound::Ready,
             release: cohort_completion::ReleaseOutcome::Pending,
         })
     }
@@ -357,18 +361,32 @@ impl Owner {
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
-        let mut result = FragmentRunProgress {
-            progressed: false,
-            kernels_drained: true,
-            cords_terminal: true,
-            pressured: false,
-        };
-        for member in &mut cohort.prepared {
-            let progress = member.carrier.drive_fragments(&member.receipt)?;
-            result.progressed |= progress.progressed;
-            result.kernels_drained &= progress.kernels_drained;
-            result.cords_terminal &= progress.cords_terminal;
-            result.pressured |= progress.pressured;
+        use cohort_drive::{empty_progress, fold_round, merge, DriveRound};
+        let mut result = empty_progress();
+        if cohort.resident.is_none() {
+            for member in &mut cohort.prepared {
+                merge(
+                    &mut result,
+                    member.carrier.drive_fragments(&member.receipt)?,
+                );
+            }
+        } else {
+            for member in &mut cohort.prepared {
+                member
+                    .drive
+                    .send(|| member.carrier.send_fragment_drive(&member.receipt))?;
+            }
+            for member in &mut cohort.prepared {
+                if let DriveRound::Waiting(sent_at) = member.drive {
+                    member
+                        .drive
+                        .poll(|| member.carrier.poll_fragment_drive(&member.receipt, sent_at))?;
+                }
+            }
+            result = fold_round(result, cohort.prepared.iter().map(|member| member.drive)).0;
+            for member in &mut cohort.prepared {
+                member.drive.recycle_nonterminal_answer();
+            }
         }
         if let Some(resident) = &mut cohort.resident {
             let members_finished =
