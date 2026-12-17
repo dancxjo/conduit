@@ -3,7 +3,7 @@ use conduit_core::{
     kind_id, ResourceAccessMode, ResourceContentRequirement, ResourceRetention,
     ResourceSemanticIdentity, ResourceSharing, ResourceVersionIdentity,
 };
-use sha2::{Digest, Sha256};
+use sha2_provider::{Digest, Sha256};
 use std::{
     fs,
     io::Read,
@@ -177,25 +177,7 @@ impl EspeakDiscovery {
             }
             field(&mut hash, name.as_bytes());
             hash.update(size.to_le_bytes());
-            let mut remaining = size;
-            while remaining > 0 {
-                let limit = buffer.len().min(remaining as usize);
-                let count = file
-                    .read(&mut buffer[..limit])
-                    .map_err(|_| EspeakFailure::InvalidProvider)?;
-                if count == 0 {
-                    return Err(EspeakFailure::ProviderChanged);
-                }
-                hash.update(&buffer[..count]);
-                remaining -= count as u64;
-            }
-            if file
-                .read(&mut buffer[..1])
-                .map_err(|_| EspeakFailure::InvalidProvider)?
-                != 0
-            {
-                return Err(EspeakFailure::ProviderChanged);
-            }
+            hash_file(&mut hash, &mut file, size, &mut buffer)?;
         }
         let digest: [u8; 32] = hash.finalize().into();
         Ok(Self {
@@ -234,6 +216,7 @@ impl EspeakDiscovery {
             b"conduit.ryan-onnx/provider-closure@1\0raw-22050-mono-noise-0.4-0.4-length-1.08\0",
         );
         let mut bytes = 0u64;
+        let mut buffer = [0_u8; 8192];
         for (name, path) in &files {
             let mut file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
             let size = file
@@ -246,11 +229,7 @@ impl EspeakDiscovery {
                 .ok_or(EspeakFailure::InvalidProvider)?;
             field(&mut hash, name.as_bytes());
             hash.update(size.to_le_bytes());
-            let read = std::io::copy(&mut (&mut file).take(size + 1), &mut hash)
-                .map_err(|_| EspeakFailure::ProviderChanged)?;
-            if read != size {
-                return Err(EspeakFailure::ProviderChanged);
-            }
+            hash_file(&mut hash, &mut file, size, &mut buffer)?;
         }
         let digest: [u8; 32] = hash.finalize().into();
         Ok(Self {
@@ -381,6 +360,34 @@ impl EspeakDiscovery {
         Ok(())
     }
 }
+fn hash_file(
+    hash: &mut Sha256,
+    file: &mut fs::File,
+    size: u64,
+    buffer: &mut [u8],
+) -> Result<(), EspeakFailure> {
+    let mut remaining = size;
+    while remaining > 0 {
+        let limit = remaining.min(buffer.len() as u64) as usize;
+        let count = file
+            .read(&mut buffer[..limit])
+            .map_err(|_| EspeakFailure::ProviderChanged)?;
+        if count == 0 {
+            return Err(EspeakFailure::ProviderChanged);
+        }
+        hash.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    if file
+        .read(&mut buffer[..1])
+        .map_err(|_| EspeakFailure::ProviderChanged)?
+        != 0
+    {
+        return Err(EspeakFailure::ProviderChanged);
+    }
+    Ok(())
+}
+
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());
     hash.update(bytes);
