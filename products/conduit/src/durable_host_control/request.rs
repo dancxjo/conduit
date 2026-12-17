@@ -328,6 +328,8 @@ pub(super) enum Request {
         startup_member: Option<Box<crate::durable_host::owner::StartupSelection>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         authorize_startup_chime: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authorize_microphone_capture: Option<bool>,
     },
     BodyStartRenewing {
         protocol: u16,

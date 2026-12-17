@@ -16,6 +16,9 @@ use std::{
 #[path = "body_run/renewal.rs"]
 mod renewal;
 pub(super) use renewal::BodyRenewal;
+#[path = "body_run/start_request.rs"]
+mod start_request;
+pub(crate) use start_request::start_owned_body;
 
 pub(super) enum OwnedRunWorker {
     Notebook(Box<crate::durable_host::owner::NotebookWaitingWorker>),
@@ -190,7 +193,7 @@ impl DurableHostRuntime {
         maximum_millis: u64,
         todo_new_list: Option<String>,
     ) -> Result<(), String> {
-        self.start_owned_body_selected(maximum_millis, todo_new_list, None, 0, false)
+        self.start_owned_body_selected(maximum_millis, todo_new_list, None, 0, false, false)
     }
 
     pub(super) fn start_owned_body_selected(
@@ -200,7 +203,13 @@ impl DurableHostRuntime {
         startup_member: Option<crate::durable_host::owner::StartupSelection>,
         renewals: u16,
         authorize_startup_chime: bool,
+        authorize_microphone_capture: bool,
     ) -> Result<(), String> {
+        if authorize_microphone_capture
+            && (renewals > 0 || startup_member.is_some() || todo_new_list.is_some())
+        {
+            return Err("microphone authorization requires a single local Wake".into());
+        }
         if authorize_startup_chime
             && (renewals > 0 || startup_member.is_some() || todo_new_list.is_some())
         {
@@ -256,6 +265,11 @@ impl DurableHostRuntime {
         {
             return Err("startup chime authorization requires a general local Body Play".into());
         }
+        if authorize_microphone_capture
+            && (next_todo.is_some() || owner.has_open_notebook() || owner.is_thermostat())
+        {
+            return Err("microphone authorization requires a general local Body Play".into());
+        }
         if let Some(selection) = startup_member {
             let renewal = (renewals > 0).then(|| BodyRenewal {
                 maximum_millis,
@@ -302,10 +316,11 @@ impl DurableHostRuntime {
                         owner.start_thermostat_run(root, maximum_millis)?,
                     ))
                 } else {
-                    OwnedRunWorker::General(owner.start_service_run(
+                    OwnedRunWorker::General(owner.start_service_run_with_effects(
                         root,
                         maximum_millis,
                         authorize_startup_chime,
+                        authorize_microphone_capture,
                         renewals,
                     )?)
                 }
@@ -377,64 +392,6 @@ impl DurableHostRuntime {
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) fn start_owned_body(
-    state_dir: &Path,
-    maximum_millis: u64,
-    todo_new_list: Option<String>,
-    startup_member: Option<&Path>,
-    renewals: u16,
-    authorize_startup_chime: bool,
-) -> Result<(), String> {
-    if renewals > 0 && (todo_new_list.is_some() || authorize_startup_chime) {
-        return Err("renewal cannot add a Todo list or authorize a startup chime".into());
-    }
-    let startup_member = startup_member
-        .map(crate::durable_host::owner::StartupSelection::read)
-        .transpose()?
-        .map(Box::new);
-    let token = token(state_dir)?;
-    let request = if renewals == 0 {
-        Request::BodyStart {
-            protocol: PROTOCOL,
-            token,
-            maximum_millis,
-            todo_new_list,
-            startup_member,
-            authorize_startup_chime: authorize_startup_chime.then_some(true),
-        }
-    } else {
-        Request::BodyStartRenewing {
-            protocol: PROTOCOL,
-            token,
-            maximum_millis,
-            renewals,
-            startup_member,
-        }
-    };
-    match call(state_dir, request)? {
-        Response::BodyRunRequested {
-            protocol: PROTOCOL,
-            maximum_millis,
-            renewals: acknowledged,
-        } if acknowledged == renewals => {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "schema":"conduit.body/service-run-requested@1",
-                    "maximum_millis":maximum_millis,
-                    "renewals":acknowledged,
-                    "play_state":"preparing",
-                })
-            );
-            Ok(())
-        }
-        Response::BodyRunRequested { .. } => Err("Body owner did not acknowledge renewal".into()),
-        Response::Refused { code, .. } => Err(format!("Body owner refused start: {code}")),
-        _ => Err("Body owner returned the wrong start response".into()),
-    }
-}
-
-#[cfg(any(unix, windows))]
 pub(crate) fn lull_owned_body(state_dir: &Path, reserve_next_play: bool) -> Result<(), String> {
     let token = token(state_dir)?;
     let request = if reserve_next_play {
@@ -472,18 +429,6 @@ pub(crate) fn lull_owned_body(state_dir: &Path, reserve_next_play: bool) -> Resu
         Response::Refused { code, .. } => Err(format!("Body owner refused lull: {code}")),
         _ => Err("Body owner returned the wrong lull response".into()),
     }
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn start_owned_body(
-    _state_dir: &Path,
-    _maximum_millis: u64,
-    _todo_new_list: Option<String>,
-    _startup_member: Option<&Path>,
-    _renewals: u16,
-    _authorize_startup_chime: bool,
-) -> Result<(), String> {
-    Err("service-owned Body Play requires local Unix control".into())
 }
 
 #[cfg(not(any(unix, windows)))]

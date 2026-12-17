@@ -39,7 +39,7 @@ fn clean_deadline_starts_one_additional_play_on_the_same_boot() {
     };
     let original_body = owner.truth()["biography"]["body_id"].clone();
     runtime
-        .start_owned_body_selected(100, None, None, 1, false)
+        .start_owned_body_selected(100, None, None, 1, false, false)
         .unwrap();
 
     let wait = Instant::now() + Duration::from_secs(10);
@@ -74,7 +74,7 @@ fn clean_deadline_starts_one_additional_play_on_the_same_boot() {
 fn explicit_lull_disarms_renewal_even_when_deadline_already_requested_stop() {
     let (root, mut runtime) = fixture();
     runtime
-        .start_owned_body_selected(100, None, None, 1, false)
+        .start_owned_body_selected(100, None, None, 1, false, false)
         .unwrap();
     std::thread::sleep(Duration::from_millis(200));
     // A competing deadline may already own the single stop slot. Lull still
@@ -102,7 +102,7 @@ fn maintenance_lull_leaves_running_play_at_the_last_outcome_slot() {
     };
     crate::durable_host::owner::fill_to_last_execution_slot(&root, owner);
     runtime
-        .start_owned_body_selected(5_000, None, None, 0, false)
+        .start_owned_body_selected(5_000, None, None, 0, false, false)
         .unwrap();
     let play = wait_for_started_play(&mut runtime);
 
@@ -145,7 +145,7 @@ fn standing_contact_can_recheck_a_prepared_peer_during_play() {
             peer
         });
         runtime
-            .start_owned_body_selected(5_000, None, None, 0, false)
+            .start_owned_body_selected(5_000, None, None, 0, false, false)
             .unwrap();
         let play = wait_for_started_play(&mut runtime);
         match (
