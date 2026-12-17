@@ -91,11 +91,18 @@ pub(crate) fn has_remote_mask_action(face: &Face) -> bool {
 pub(crate) mod alarm;
 #[path = "durable_host_control/body.rs"]
 mod body;
-pub(crate) use body::{prepare_committed_turn_bytes, selected_commit_fore, PreparedSpokenTurn, SpokenAttention};
+pub(crate) use body::{
+    prepare_committed_turn_bytes, selected_commit_fore, PreparedSpokenTurn, SpokenAttention,
+};
 #[path = "durable_host_control/body_birth.rs"]
 mod body_birth;
 #[path = "durable_host_control/body_run.rs"]
 mod body_run;
+#[cfg(target_os = "linux")]
+#[path = "durable_host_control/workset_adoption.rs"]
+mod workset_adoption;
+#[cfg(target_os = "linux")]
+pub(crate) use workset_adoption::adopt_running_workset;
 #[cfg(any(unix, windows))]
 #[path = "durable_host_control/browser.rs"]
 pub(crate) mod browser;
@@ -884,6 +891,11 @@ enum Response {
         #[serde(default)]
         renewals: u16,
     },
+    #[cfg(target_os = "linux")]
+    BodyWorksetAdopted {
+        protocol: u16,
+        receipt: serde_json::Value,
+    },
     BodyLullRequested {
         protocol: u16,
         active_play_id: Option<String>,
@@ -1392,6 +1404,9 @@ pub(crate) fn join(
     secret.fill(0);
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) struct AuthenticatedWorksetRequest(());
 
 fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRuntime) -> Response {
     let offered = request.token_mut();
@@ -2049,6 +2064,25 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 protocol: PROTOCOL,
                 maximum_millis,
                 renewals,
+            })
+            .unwrap_or_else(|code| refused(&code)),
+        #[cfg(target_os = "linux")]
+        Request::BodyAdoptWorkset {
+            protocol,
+            expected_boot_id,
+            expected_offer_generation,
+            adoption,
+            ..
+        } if protocol == PROTOCOL => runtime
+            .apply_running_workset(
+                AuthenticatedWorksetRequest(()),
+                &expected_boot_id,
+                expected_offer_generation,
+                adoption,
+            )
+            .map(|receipt| Response::BodyWorksetAdopted {
+                protocol: PROTOCOL,
+                receipt,
             })
             .unwrap_or_else(|code| refused(&code)),
         request @ (Request::BodyLull { protocol, .. }

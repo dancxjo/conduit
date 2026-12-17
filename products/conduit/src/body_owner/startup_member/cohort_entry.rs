@@ -180,6 +180,24 @@ pub(crate) struct CohortWorker {
 }
 
 impl Owner {
+    #[cfg(target_os = "linux")]
+    pub(in crate::durable_host::owner) fn preflight_cohort_workset(
+        &self,
+        workset: &conduit_body::BodyWorkset,
+        sources: &[crate::durable_host::owner::retained_source::RetainedPlotSource],
+        selection: &CohortSelection,
+        staged: &conduit_body::BodyLifecycleSession,
+    ) -> Result<(), String> {
+        selection.validate()?;
+        let prepared = self.prepare_cohort_selection(workset, sources, selection)?;
+        prepared.propose(
+            &mut staged.clone(),
+            self.host.advertisement(),
+            selection.body_time.clone(),
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn start_cohort_service_run(
         &mut self,
         root: &Path,

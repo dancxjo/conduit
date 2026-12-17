@@ -29,6 +29,32 @@ pub(super) struct PreparedCohortWorkset {
     admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
 }
 
+impl PreparedCohortWorkset {
+    pub(super) fn propose(
+        self,
+        session: &mut conduit_body::BodyLifecycleSession,
+        owner: &conduit_core::HostAdvertisement,
+        body_time: Option<conduit_core::BodyTimeRequirement>,
+    ) -> Result<Vec<conduit_face::PlannedMaskPlot>, String> {
+        match body_time {
+            Some(requirement) => session.propose_with_body_time(
+                self.partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => session.propose_with_masks(
+                self.partitions,
+                self.masks,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+        }
+        .map_err(debug)?;
+        Ok(self.admitted_masks)
+    }
+}
+
 impl Owner {
     pub(super) fn plan_fragment_member_workset(
         &mut self,
@@ -52,23 +78,7 @@ impl Owner {
         prepared: PreparedCohortWorkset,
         body_time: Option<conduit_core::BodyTimeRequirement>,
     ) -> Result<Vec<conduit_face::PlannedMaskPlot>, String> {
-        let owner = self.host.advertisement();
-        match body_time {
-            Some(requirement) => self.session.propose_with_body_time(
-                prepared.partitions,
-                requirement,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-            None => self.session.propose_with_masks(
-                prepared.partitions,
-                prepared.masks,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-        }
-        .map_err(debug)?;
-        Ok(prepared.admitted_masks)
+        prepared.propose(&mut self.session, self.host.advertisement(), body_time)
     }
 
     pub(super) fn prepare_fragment_member_workset(

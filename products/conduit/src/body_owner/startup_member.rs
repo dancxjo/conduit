@@ -18,7 +18,7 @@ mod fragments;
 pub(super) use execution::MemberWorker;
 #[path = "startup_member/cohort_entry.rs"]
 mod cohort_entry;
-pub(crate) use cohort_entry::{CohortWorker, StartupSelection};
+pub(crate) use cohort_entry::{CohortSelection, CohortWorker, StartupSelection};
 #[path = "startup_member/fragment_planning.rs"]
 mod fragment_planning;
 #[path = "startup_member/identity.rs"]

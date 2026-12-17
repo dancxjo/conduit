@@ -89,7 +89,7 @@ pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn check_selected_source(
+pub(super) fn check_selected_source(
     owner: &str,
     generation: u64,
     source: &str,
