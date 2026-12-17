@@ -75,6 +75,7 @@ pub(crate) enum PreparedSpokenTurn {
     Listening(SpokenAttendance),
     Reading(PreparedSpokenReading),
     Chat(conduit_face::FaceInteraction),
+    ChatUnavailable,
 }
 
 #[allow(dead_code)]
@@ -213,6 +214,7 @@ pub(crate) fn prepare_committed_turn_bytes(
                 })?;
             match turn {
                 CommittedSpokenTurn::Chat(action) => Ok(PreparedSpokenTurn::Chat(action)),
+                CommittedSpokenTurn::ChatUnavailable => Ok(PreparedSpokenTurn::ChatUnavailable),
                 CommittedSpokenTurn::Reading(_) => {
                     Ok(PreparedSpokenTurn::Reading(PreparedSpokenReading {
                         play: current_play.clone(),

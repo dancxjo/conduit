@@ -226,6 +226,10 @@ impl CommittedTurn {
                 self.last_reading_unavailable = Some(sequence);
                 self.clear();
             }
+            PreparedSpokenTurn::ChatUnavailable => {
+                self.last_chat_unavailable = Some(sequence);
+                self.clear();
+            }
             chat @ PreparedSpokenTurn::Chat(_) => self.routed = Some(chat),
         }
         Ok(())

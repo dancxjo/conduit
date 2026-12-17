@@ -11,6 +11,7 @@ use conduit_face::{
 pub enum CommittedSpokenTurn {
     Reading(ReaderResult),
     Chat(FaceInteraction),
+    ChatUnavailable,
 }
 
 impl SpokenFaceSession {
@@ -37,8 +38,11 @@ impl SpokenFaceSession {
         )? {
             return Ok(CommittedSpokenTurn::Reading(reading));
         }
-        self.submit_chat_message(message, sequence)
-            .map(CommittedSpokenTurn::Chat)
+        match self.submit_chat_message(message, sequence) {
+            Ok(interaction) => Ok(CommittedSpokenTurn::Chat(interaction)),
+            Err(SpokenFaceRefusal::UnknownAction) => Ok(CommittedSpokenTurn::ChatUnavailable),
+            Err(refusal) => Err(refusal),
+        }
     }
 
     /// Project one committed user message after the caller has admitted it as

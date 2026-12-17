@@ -146,6 +146,14 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
                 .unwrap()
                 .is_none());
         }
+        let statement = conduit_tongues::encode_committed_user_message(&recognize(
+            "My name is Pete Oakesworth.",
+        ))
+        .unwrap();
+        assert_eq!(
+            reader.route_committed_turn(face, show, &statement, Some(&addresses), sequence + 1),
+            Ok(crate::spoken_face_mask::CommittedSpokenTurn::ChatUnavailable)
+        );
         let mut stale = face.clone();
         stale.revision += 1;
         assert!(matches!(
