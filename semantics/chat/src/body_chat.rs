@@ -4,7 +4,7 @@
 use alloc::string::ToString;
 #[cfg(feature = "plot-catalog")]
 use alloc::vec;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use conduit_core::CapabilityLimits;
 #[cfg(feature = "plot-catalog")]
 use conduit_core::{
