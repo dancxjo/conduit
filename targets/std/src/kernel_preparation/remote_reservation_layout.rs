@@ -85,8 +85,7 @@ impl KernelResourceLedger {
             .iter()
             .flat_map(|placement| &placement.resources)
         {
-            if binding.compute.is_some() || binding.protected.is_some() || binding.content.is_some()
-            {
+            if binding.compute.is_some() || binding.protected.is_some() {
                 return Err(
                     "remote reservation needs owned backing for selected resource payload".into(),
                 );
@@ -94,6 +93,19 @@ impl KernelResourceLedger {
             add(size_of::<ResourceBinding>())?;
             add(binding.pool_id.as_str().len())?;
             add(binding.class_id.as_str().len())?;
+            if let Some(content) = &binding.content {
+                // The reservation clones the sealed content receipt. The
+                // published provider stays with its existing initialized Base.
+                for text in [
+                    content.contract.content_profile.as_str(),
+                    content.owner_host.as_str(),
+                    content.owner_boot.as_str(),
+                    content.base_id.as_str(),
+                    content.residence_profile.as_str(),
+                ] {
+                    add(text.len())?;
+                }
+            }
         }
         Ok(bytes)
     }
