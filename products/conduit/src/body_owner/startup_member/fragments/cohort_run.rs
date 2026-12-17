@@ -85,7 +85,10 @@ impl Owner {
             }
             _ => {}
         }
-        if control.stop_requested() {
+        if control.stop_requested() && !matches!(phase, Phase::Terminal) {
+            // Commit was acknowledged before either phase. Settle any
+            // outstanding Drive before sending the original Play's Cancel.
+            cohort.can_cancel_committed = matches!(phase, Phase::CordStartup | Phase::Execution);
             return Err("member cohort stop requested; original custody retained".into());
         }
         let now = Instant::now();

@@ -75,14 +75,14 @@ impl Owner {
         Ok(true)
     }
 
-    /// Resume cleanup after a returned local Drive error or authenticated
-    /// member refusal. Unknown outstanding replies still fence cancellation.
+    /// Resume cleanup after an operator stop or a confirmed Drive failure.
+    /// Unknown outstanding replies still fence cancellation.
     pub(in crate::durable_host::owner::controller::startup_member) fn cancel_after_drive_failure(
         &mut self,
         root: &Path,
         cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
-        if !cohort.can_cancel_after_drive_failure || Instant::now() >= cohort.run.deadline() {
+        if !cohort.can_cancel_committed || Instant::now() >= cohort.run.deadline() {
             return Ok(false);
         }
         let Some(receipt) = self.last_execution.clone().filter(|receipt| {
@@ -129,7 +129,7 @@ impl Owner {
             .map_err(super::super::debug)?;
 
         // An unknown Cancel outcome must not authorize a second attempt.
-        cohort.can_cancel_after_drive_failure = false;
+        cohort.can_cancel_committed = false;
         let mut failure = None;
         let deadline = cohort.run.deadline();
         for member in &mut cohort.prepared {
