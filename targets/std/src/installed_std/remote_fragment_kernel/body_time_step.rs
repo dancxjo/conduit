@@ -30,8 +30,28 @@ impl InstalledRemoteFragment {
     }
 
     fn step_kernel(&mut self) -> Result<SchedulerStatus, String> {
+        let mut last_node = None;
         self.scheduler
-            .step()
-            .map_err(|error| format!("step remote std fragment: {error:?}"))
+            .step_with_checkpoint(|node| {
+                last_node = Some(node);
+                true
+            })
+            .map_err(|error| {
+                let placement = last_node.and_then(|node| {
+                    self.lowered
+                        .nodes
+                        .get(usize::from(node.0))
+                        .filter(|entry| entry.node == node)
+                });
+                match placement {
+                    Some(entry) => format!(
+                        "step remote std fragment after reaching placement {}: {error:?}",
+                        entry.placement_id.as_str()
+                    ),
+                    None => {
+                        format!("step remote std fragment before reaching a placement: {error:?}")
+                    }
+                }
+            })
     }
 }
