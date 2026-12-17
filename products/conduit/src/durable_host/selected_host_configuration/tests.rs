@@ -205,6 +205,7 @@ mod microphone_fixture {
             &format!(
                 r#"  capability = {{kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}}
   capability = {{kind: "time/tick", pinned_implementation: "std/kernel-time-tick@2"}}
+  capability = {{kind: "text/literal", pinned_implementation: "std/kernel-text-literal@1"}}
   need = {{id: "timer/main", class: "conduit.resource/timer-slot@1", slots: 1, bytes: 512}}
   need = {{id: "std/audio/alsa-input/{base}/card-ConduitFixture/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}}
   limits ="#,
@@ -237,6 +238,13 @@ mod microphone_fixture {
                     == conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             }));
         assert!(!state.join("fixture-arecord.capture").exists());
+
+        assert!(runtime
+            .truth()
+            .advertisement
+            .capabilities
+            .iter()
+            .any(|offer| offer == &conduit_std_offers::text_literal_offer()));
 
         let duplicate_base = selected
             .source
