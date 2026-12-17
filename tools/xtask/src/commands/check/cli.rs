@@ -99,6 +99,8 @@ pub enum CheckSuite {
     PeteCognition,
     /// Run the episode-loop proof against an already installed local Ollama model.
     PeteCognitionLive,
+    /// Run the two-minute fenced model cadence and trace eviction proof.
+    PeteCadenceSoak,
     /// Check the finite parser action artifact and numerical admission.
     ParserScorer,
     /// Download pinned corpus into temporary storage and reproduce the parser artifact.
