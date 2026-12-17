@@ -355,13 +355,14 @@ fn speech_commit_provider_reservation_matches_prepared_allocations() {
         generate.segments >> segments
     }"#;
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
-    let expanded = expand_canonical_plot(&checked, "commits", &profile).unwrap();
+    let authored =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "commits", &profile).unwrap();
     let mut host = crate::StdHost::new();
     host.advertisement.capabilities.extend([
         conduit_std_offers::recognized_turn_commit_offer(),
         conduit_std_offers::generated_speech_commit_offer(),
     ]);
-    let plan = host.plan_expanded_local(&expanded).unwrap();
+    let plan = host.plan_expanded_local(&authored.expanded).unwrap();
     let [fragment] = plan.fragments.as_slice() else {
         panic!("expected one speech commit fragment");
     };
