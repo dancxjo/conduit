@@ -327,6 +327,10 @@ pub fn install_llm_semantic_catalog(
     use alloc::string::ToString;
     use conduit_plot::{KindSignature, StartupParameterSignature};
 
+    startup.insert_value_kind_alias(
+        "GeneratedReplyEvent",
+        kind_id(crate::GENERATED_REPLY_EVENT_VALUE_KIND),
+    )?;
     for contract in llm_semantic_catalog() {
         let kind = contract.kind_id.as_str().to_string();
         let bounds = contract.bounds;
