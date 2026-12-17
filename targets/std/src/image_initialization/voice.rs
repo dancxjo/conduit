@@ -99,6 +99,13 @@ impl InitialVoice {
                 "initialized voice content or Language coverage differs from checked Source".into(),
             );
         }
+        let selected_base = manifest
+            .base_selections
+            .iter()
+            .find(|base| base.kind == SPEECH_SYNTHESIZER_BASE)
+            .ok_or("checked streaming voice has no synthesizer Base")?;
+        let mut adapter = adapter;
+        adapter.bind_image_base(selected_base.id.as_str().into());
         let resource = adapter.resource_offer();
         let content_bytes = resource
             .content
@@ -106,7 +113,7 @@ impl InitialVoice {
             .ok_or("initialized voice lacks verified content")?
             .contract
             .maximum_bytes;
-        let base = |kind: &str, driver: &str, offer, mut resource: ResourceOffer, bytes: u64| {
+        let base = |kind: &str, driver: &str, offer, resource: ResourceOffer, bytes: u64| {
             let mut selected = manifest
                 .base_selections
                 .iter()
@@ -123,9 +130,6 @@ impl InitialVoice {
                 })
             {
                 return Err("initialized voice resource differs from the selected IMAGE budget");
-            }
-            if let Some(content) = &mut resource.content {
-                content.base_id = selected.id.as_str().into();
             }
             Ok(BaseProviderEntry {
                 base_id: selected.id.as_str().into(),

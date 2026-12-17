@@ -79,6 +79,7 @@ pub struct EspeakSynthesisReceipt {
 }
 
 pub struct EspeakSpeechAdapter {
+    base_id: HostBaseId,
     discovery: EspeakDiscovery,
     host: HostId,
     boot: BootId,
@@ -159,6 +160,11 @@ impl EspeakDiscovery {
             (arguments, environment)
         };
         Ok(EspeakSpeechAdapter {
+            base_id: HostBaseId::from(if self.ryan {
+                "base/ryan-onnx-provider"
+            } else {
+                "base/espeak-provider"
+            }),
             discovery: self,
             host,
             boot,
@@ -218,6 +224,11 @@ impl EspeakSpeechAdapter {
             crate::hosted_language::properties(self.discovery.coverage.as_ref());
         offer
     }
+    /// Set the checked provider Base before publishing the IMAGE offer.
+    pub(crate) fn bind_image_base(&mut self, base: HostBaseId) {
+        self.base_id = base;
+    }
+
     pub fn resource_offer(&self) -> ResourceOffer {
         let mut offer = resource_offer(
             &self.discovery.pool_id(),
@@ -232,11 +243,7 @@ impl EspeakSpeechAdapter {
             contract: self.discovery.content_requirement(),
             owner_host: self.host.clone(),
             owner_boot: self.boot.clone(),
-            base_id: HostBaseId::from(if self.is_ryan() {
-                "base/ryan-onnx-provider"
-            } else {
-                "base/espeak-provider"
-            }),
+            base_id: self.base_id.clone(),
             residence_profile: kind_id(if self.is_ryan() {
                 "std/ryan-onnx-local-files@1"
             } else {
