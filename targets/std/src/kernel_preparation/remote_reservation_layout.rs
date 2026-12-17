@@ -153,6 +153,58 @@ mod tests {
     }
 
     #[test]
+    fn selected_content_receipt_funds_owned_metadata_without_copying_published_bytes() {
+        let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        let advertisement = &exact.source_advertisement;
+        let mut fragment = exact
+            .plan
+            .fragments
+            .iter()
+            .find(|part| part.host_id == advertisement.host_id)
+            .unwrap()
+            .clone();
+        let ledger = KernelResourceLedger::new(advertisement).unwrap();
+        let binding = ResourceBinding {
+            pool_id: "pool/voice".into(),
+            class_id: "conduit.resource/ryan-onnx-provider@1".into(),
+            units: 1,
+            protected: None,
+            compute: None,
+            content: None,
+        };
+        fragment.placements[0].resources.push(binding);
+        let bare = ledger.remote_reservation_backing_bytes(&fragment).unwrap();
+        let content = conduit_core::ResourceContentOffer {
+            contract: conduit_core::ResourceContentRequirement {
+                identity: conduit_core::ResourceSemanticIdentity::from_digest([1; 32]),
+                version: conduit_core::ResourceVersionIdentity::from_digest([2; 32]),
+                content_profile: "std/ryan-onnx-provider-closure@1".into(),
+                maximum_bytes: 246_532_405,
+                maximum_items: 1,
+                retention: conduit_core::ResourceRetention::Boot,
+                sharing: conduit_core::ResourceSharing::ImmutableReadMany,
+                access: conduit_core::ResourceAccessMode::ReadPublished,
+                generation_slots: 1,
+                reader_leases: 1,
+                publication_slots: 0,
+                sensitive: false,
+            },
+            owner_host: advertisement.host_id.clone(),
+            owner_boot: advertisement.boot_id.clone(),
+            base_id: "base/voice".into(),
+            residence_profile: "std/process-provider@1".into(),
+        };
+        let measured = crate::allocation_probe::begin();
+        let retained = core::hint::black_box(content.clone());
+        let bytes = measured.finish_bytes();
+        fragment.placements[0].resources.last_mut().unwrap().content = Some(retained);
+        assert_eq!(
+            ledger.remote_reservation_backing_bytes(&fragment).unwrap(),
+            bare + bytes
+        );
+    }
+
+    #[test]
     fn ordinary_remote_reservation_shape_matches_staged_allocation() {
         let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
         for advertisement in [&exact.source_advertisement, &exact.sink_advertisement] {
