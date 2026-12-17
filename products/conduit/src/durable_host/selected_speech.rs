@@ -233,7 +233,11 @@ impl Selection {
                 offered.host_id.clone(),
                 offered.boot_id.clone(),
                 offered.offer_generation,
-                "grant/installed-selected-speech".into(),
+                format!(
+                    "grant/installed-speech-synthesis/{}",
+                    offered.boot_id.as_str()
+                )
+                .into(),
                 Duration::from_secs(30),
             )
             .map_err(|error| format!("initialize configured eSpeak provider: {error:?}"))?;
@@ -483,3 +487,7 @@ mod tests {
             .is_err());
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "selected_speech/authority_tests.rs"]
+mod authority_tests;
