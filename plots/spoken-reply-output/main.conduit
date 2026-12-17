@@ -1,6 +1,6 @@
 plot spoken-reply-output (
     >> replies: GeneratedReplyEvent...| <= 4133B
-    completion: VerifiedReplyPlayback...| >>
+    completion: VerifiedReplyPlayback...| <= 53B >>
 ) {
     commit: speech/commit-streaming-replies
     voice: speech/synthesize-reply-events(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 1323000, maximum-audio-millis = 30000, maximum-segments = 32, maximum-replies = 4)

@@ -108,7 +108,12 @@ fn portable_value_bounds(owner: &str, kind: &str) -> Option<(u64, u64)> {
                 u64::from(crate::AUDIO_OBSERVED_REPLY_INPUT_BYTES),
             ))
         }
-        conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND | crate::VERIFIED_REPLY_PLAYBACK_VALUE_KIND => {
+        crate::VERIFIED_REPLY_PLAYBACK_VALUE_KIND => {
+            // Authored Fores name the byte ceiling. The verifier admits only
+            // a decoded, exact-size completion receipt.
+            Some((0, conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u64))
+        }
+        conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND => {
             let bytes = conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u64;
             Some((bytes, bytes))
         }
