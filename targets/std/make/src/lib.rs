@@ -300,6 +300,10 @@ fn package_catalog() -> PackageCatalogContribution {
                 playback_initialization::contract(),
             ),
             (
+                conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION.into(),
+                playback_initialization::contract(),
+            ),
+            (
                 conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION.into(),
                 alsa_microphone_initialization_contract(),
             ),
@@ -413,6 +417,7 @@ impl HostMakePackage for HostedMakePackage {
                 reported_generation_initialization::pair_offer(),
                 regional_initialization::offer(),
                 playback_initialization::offer(),
+                playback_initialization::bounded_speech_offer(),
                 recognition_initialization::offer(),
                 recognition_initialization::windows_offer(),
                 microphone_initialization::offer(),

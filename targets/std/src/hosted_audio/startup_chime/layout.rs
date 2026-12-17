@@ -43,7 +43,7 @@ pub(crate) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Result<u
             .source_base_id
             .as_ref()
             .map_or(endpoint, String::len),
-        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.len(),
+        selection.source_base_driver.len(),
         mechanism.len(),
         pool,
         clone,

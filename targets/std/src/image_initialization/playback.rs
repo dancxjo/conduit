@@ -37,6 +37,11 @@ pub(crate) fn prepare_playback_on(
     String,
 > {
     use conduit_host_make::ConfigurationValue;
+    let driver = if selected.uses_bounded_speech_queue() {
+        conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION
+    } else {
+        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+    };
     let mut declared = checked
         .configuration()
         .bases
@@ -49,16 +54,13 @@ pub(crate) fn prepare_playback_on(
     if !checked
         .resolved_bases()
         .iter()
-        .any(|(kind, implementation)| {
-            kind == "audio/speaker"
-                && implementation == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-        })
+        .any(|(kind, implementation)| kind == "audio/speaker" && implementation == driver)
     {
         return Err("speaker implementation differs from checked Source".into());
     }
     let contract = catalog
         .initialization_contracts
-        .get(conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION)
+        .get(driver)
         .ok_or("speaker initialization contract missing")?;
     let values = declared
         .initialization
@@ -95,10 +97,11 @@ pub(crate) fn prepare_playback_on(
     {
         return Err("observed speaker differs from checked Source/Boot".into());
     }
-    let mut bases = image.manifest.base_selections.iter().filter(|b| {
-        b.kind == "audio/speaker"
-            && b.driver == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-    });
+    let mut bases = image
+        .manifest
+        .base_selections
+        .iter()
+        .filter(|b| b.kind == "audio/speaker" && b.driver == driver);
     let base = bases
         .next()
         .filter(|_| bases.next().is_none())
@@ -130,7 +133,7 @@ pub(crate) fn prepare_playback_on(
         .ok_or("speaker backing overflow")?;
     let mut lease = memory.reserve(bytes)?;
     let mut owned = selected.clone();
-    owned.bind_source_base(&base.id);
+    owned.bind_source_base(&base.id, driver);
     lease.retain_result(
         owned.backing_bytes() + crate::kernel_preparation::ImageMemoryLease::owned_backing_bytes(),
     );

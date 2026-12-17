@@ -161,7 +161,11 @@ impl StdHost {
             || manifest.base_selections.iter().any(|base| {
                 !(has_playback
                     && base.kind == "audio/speaker"
-                    && base.driver == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION)
+                    && matches!(
+                        base.driver.as_str(),
+                        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION
+                    ))
                     && !initial.supports_native_base(&base.id, &base.kind, &base.driver)
                     && !projection_face
                         .as_ref()
@@ -298,8 +302,7 @@ impl StdHost {
                 .map_err(|error| format!("selected speaker registry: {error:?}"))?;
             ready_resource_classes.insert(conduit_std_offers::AUDIO_PLAYBACK_RESOURCE_CLASS.into());
             initialized_base_kinds.insert("audio/speaker".into());
-            initialized_driver_kinds
-                .insert(conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.into());
+            initialized_driver_kinds.insert(speaker.implementation_id.as_str().into());
             candidates.push(speaker);
         }
         if manifest

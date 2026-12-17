@@ -282,9 +282,10 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 Some(regional::IMPLEMENTATION) => {
                     regional::parameters(initialization).map(|_| ())?
                 }
-                Some(conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION) => {
-                    playback::validate(initialization)?
-                }
+                Some(
+                    conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION,
+                ) => playback::validate(initialization)?,
                 #[cfg(not(all(target_os = "linux", feature = "native-display")))]
                 Some("display/linear-framebuffer@1" | "hosted/native-visual-preferences@1") => {
                     return Err(

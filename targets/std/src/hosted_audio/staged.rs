@@ -42,6 +42,17 @@ struct Queue {
 
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 type WorkerResult = (Box<PlaybackSession>, Result<(), PlaybackFailure>);
+const WORKER_STACK_BYTES: usize = 1024 * 1024;
+const WORKER_CONTROL_BYTES: usize = 16 * 1024;
+
+pub(super) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Option<usize> {
+    (SPOKEN_QUEUE_BYTES as usize)
+        .checked_add(std::mem::size_of::<(Mutex<Queue>, Condvar)>())?
+        .checked_add(std::mem::size_of::<PlaybackSession>())?
+        .checked_add(selection.backing_bytes())?
+        .checked_add(WORKER_STACK_BYTES)?
+        .checked_add(WORKER_CONTROL_BYTES)
+}
 
 pub(crate) struct StagedPlaybackSession {
     selection: HostedPlaybackSelection,
@@ -79,6 +90,7 @@ impl StagedPlaybackSession {
         let device = Box::new(PlaybackSession::resolved_direct(selection.clone()));
         let worker = thread::Builder::new()
             .name("conduit-bounded-speech-playback".into())
+            .stack_size(WORKER_STACK_BYTES)
             .spawn(move || clock_device(worker_shared, device))
             .map_err(|error| format!("cannot admit spoken playback worker: {error}"))?;
         Ok(Self {

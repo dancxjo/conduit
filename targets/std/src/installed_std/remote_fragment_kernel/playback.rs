@@ -22,8 +22,12 @@ pub(crate) fn preparation_bytes(
     }
     let selection =
         selection.ok_or("remote audio/play requires an installed playback selection")?;
+    let staged = selection
+        .staged_backing_bytes()
+        .ok_or("remote audio/play staging backing overflow")?;
     crate::hosted_audio::startup_chime::layout::preparation_bytes(selection)?
-        .checked_add(core::mem::size_of::<(NodeId, PlaybackSession)>())
+        .checked_add(staged)
+        .and_then(|bytes| bytes.checked_add(core::mem::size_of::<(NodeId, PlaybackSession)>()))
         .and_then(|bytes| bytes.checked_mul(count))
         .ok_or_else(|| "remote audio/play preparation backing overflow".into())
 }

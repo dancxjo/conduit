@@ -82,7 +82,17 @@ impl Selection {
         if declarations.next().is_some() {
             return Err("selected IMAGE requires one exact speaker".into());
         }
-        playback::initialize_on(base.initialization.as_ref().unwrap(), boot, generation).map(Some)
+        let bounded_speech = checked.resolved_bases().iter().any(|(kind, driver)| {
+            kind == "audio/speaker"
+                && driver == conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION
+        });
+        playback::initialize_on(
+            base.initialization.as_ref().unwrap(),
+            boot,
+            generation,
+            bounded_speech,
+        )
+        .map(Some)
     }
     pub(in crate::durable_host) fn initialize_image(
         &self,

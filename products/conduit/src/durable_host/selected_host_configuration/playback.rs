@@ -57,12 +57,18 @@ pub(super) fn initialize(
     host: &StdHost,
 ) -> Result<HostedPlaybackSelection, String> {
     let offer = host.advertisement();
-    initialize_on(initialization, &offer.boot_id, offer.offer_generation)
+    initialize_on(
+        initialization,
+        &offer.boot_id,
+        offer.offer_generation,
+        false,
+    )
 }
 pub(super) fn initialize_on(
     initialization: &BaseInitialization,
     boot: &conduit_core::BootId,
     generation: conduit_core::OfferGeneration,
+    bounded_speech: bool,
 ) -> Result<HostedPlaybackSelection, String> {
     let p = parameters(initialization)?;
     // This implementation owns its executable path; source cannot substitute another program.
@@ -81,8 +87,13 @@ pub(super) fn initialize_on(
     if after != observed {
         return Err("speaker executable changed during discovery".into());
     }
-    HostedPlaybackSelection::from_observation(observation, boot.clone(), generation)
-        .with_executable_sha256(p.executable_sha256)
+    let selected = HostedPlaybackSelection::from_observation(observation, boot.clone(), generation)
+        .with_executable_sha256(p.executable_sha256)?;
+    Ok(if bounded_speech {
+        selected.with_bounded_speech_queue()
+    } else {
+        selected
+    })
 }
 #[cfg(test)]
 mod tests {

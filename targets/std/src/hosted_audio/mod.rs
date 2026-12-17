@@ -87,6 +87,7 @@ pub struct HostedPlaybackSelection {
     delivery_mode: PlaybackDeliveryMode,
     executable_sha256: Option<[u8; 32]>,
     source_base_id: Option<String>,
+    source_base_driver: &'static str,
     #[cfg(test)]
     fake_behavior: Option<fake::FakePlaybackBehavior>,
 }
@@ -112,6 +113,7 @@ impl HostedPlaybackSelection {
             delivery_mode: PlaybackDeliveryMode::Direct,
             executable_sha256: None,
             source_base_id: None,
+            source_base_driver: conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
             #[cfg(test)]
             fake_behavior: None,
         }
@@ -122,6 +124,18 @@ impl HostedPlaybackSelection {
     pub fn with_bounded_speech_queue(mut self) -> Self {
         self.delivery_mode = PlaybackDeliveryMode::BoundedSpeech;
         self
+    }
+
+    pub(crate) fn uses_bounded_speech_queue(&self) -> bool {
+        self.delivery_mode == PlaybackDeliveryMode::BoundedSpeech
+    }
+
+    pub(crate) fn staged_backing_bytes(&self) -> Option<usize> {
+        if self.uses_bounded_speech_queue() {
+            staged::preparation_bytes(self)
+        } else {
+            Some(0)
+        }
     }
 
     pub fn pool_id(&self) -> ResourcePoolId {
@@ -224,6 +238,7 @@ impl HostedPlaybackSelection {
             delivery_mode: PlaybackDeliveryMode::Direct,
             executable_sha256: None,
             source_base_id: None,
+            source_base_driver: conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
             fake_behavior: Some(behavior),
         }
     }

@@ -3,8 +3,9 @@ use super::HostedPlaybackSelection;
 use conduit_core::{BaseEnforcementClass, BaseLifecycle, BaseProviderBinding, BaseProviderEntry};
 
 impl HostedPlaybackSelection {
-    pub(crate) fn bind_source_base(&mut self, base_id: &str) {
+    pub(crate) fn bind_source_base(&mut self, base_id: &str, driver: &'static str) {
         self.source_base_id = Some(base_id.into());
+        self.source_base_driver = driver;
     }
     pub(crate) fn backing_bytes(&self) -> usize {
         let o = &self.observation;
@@ -42,7 +43,7 @@ impl HostedPlaybackSelection {
             base_id: self.source_base_id.as_deref().unwrap_or(&endpoint).into(),
             provider_instance_id: instance.into(),
             provider_generation: self.offer_generation.0,
-            implementation_id: conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.into(),
+            implementation_id: self.source_base_driver.into(),
             mechanism_family: if self.source_base_id.is_some() {
                 "audio/speaker"
             } else {

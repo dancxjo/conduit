@@ -39,6 +39,14 @@ pub(super) fn offer() -> ImplementationOffer {
         build_feature: None,
     }
 }
+pub(super) fn bounded_speech_offer() -> ImplementationOffer {
+    ImplementationOffer {
+        implementation_id: conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION
+            .into(),
+        ..offer()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use conduit_host_make::*;
@@ -68,6 +76,15 @@ mod tests {
                 .unwrap()
                 .configuration_id()
         );
+        let staged = source().replace(
+            conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+            conduit_std_offers::AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION,
+        );
+        assert_ne!(
+            first.configuration_id(),
+            checked(&staged).unwrap().configuration_id()
+        );
+        assert!(checked(&staged.replace("device: 0, ", "")).is_err());
         for invalid in [
             source().replace("device: 0, ", ""),
             source().replace("device: 0", "device: 65536"),

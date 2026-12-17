@@ -25,6 +25,8 @@ pub const MUSIC_SYNTH_HOST_CALL: &str = "conduit.host/music-synth-render-fixed-q
 
 pub const AUDIO_PLAY_ALSA_HW_PROFILE: &str = "std/alsa-hw-s16le-48000-stereo-p256-b1024@1";
 pub const AUDIO_PLAY_ALSA_HW_IMPLEMENTATION: &str = "std/kernel-audio-play-alsa-hw@1";
+pub const AUDIO_SPEAKER_BOUNDED_SPEECH_BASE_IMPLEMENTATION: &str =
+    "std/alsa-speaker-bounded-speech@1";
 pub const AUDIO_PLAY_ALSA_HW_ARTIFACT: &str = "conduit-std-host/alsa-aplay-hw@1";
 pub const AUDIO_PLAY_ALSA_HW_OPERATION: &str = "conduit.host/audio-play-alsa-hw@1";
 pub const AUDIO_PLAYBACK_RESOURCE_CLASS: &str = "conduit.resource/audio-playback-alsa-hw@1";
