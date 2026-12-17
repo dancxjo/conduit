@@ -21,6 +21,8 @@ mod microphone_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
+mod voice_initialization;
+pub use voice_initialization::{SPEECH_SYNTHESIZER_BASE, WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER};
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
@@ -228,7 +230,7 @@ fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
-    microphone_initialization::with_finite_pcm(PackageCatalogContribution {
+    let catalog = microphone_initialization::with_finite_pcm(PackageCatalogContribution {
         initialization_contracts: BTreeMap::from([
             (
                 CPU_IMPLEMENTATION.into(),
@@ -321,7 +323,8 @@ fn package_catalog() -> PackageCatalogContribution {
             ),
         ]),
         ..Default::default()
-    })
+    });
+    voice_initialization::with_voice(catalog)
 }
 
 fn maxima() -> HostBounds {
@@ -443,7 +446,10 @@ impl HostMakePackage for HostedMakePackage {
                     conduit_std_offers::AMBIENT_WALLPAPER_SOURCE_IMPLEMENTATION,
                     "base-ambient-wallpaper-source",
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(voice_initialization::drivers())
+            .collect(),
         })
     }
 }
