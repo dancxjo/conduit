@@ -2,6 +2,10 @@
 use super::*;
 
 impl BodyLiveForeQueue {
+    pub(crate) fn shares_wake_source(&self, other: &Self) -> bool {
+        self.control.same_source(&other.control)
+    }
+
     pub(crate) fn wait_if_empty(&self, observed: u64) -> Result<(), String> {
         let state = self.state.lock().expect("live Fore queue lock poisoned");
         if !state.queued.is_empty() || state.close_requested {
