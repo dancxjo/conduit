@@ -235,7 +235,7 @@ fn check_fragment_member_plan(include_owner: bool) {
     let successor = successor_source.expand_entry_for_authoring().unwrap();
     let successor_placements = conduit_planner::default_expanded_placements(
         &successor.expanded,
-        std::slice::from_ref(advertisements[0]),
+        std::slice::from_ref(&first.member.host_advertisement),
     )
     .unwrap();
     let proposed_sources = [
