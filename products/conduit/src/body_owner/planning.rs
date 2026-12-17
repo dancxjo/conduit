@@ -193,7 +193,7 @@ impl Owner {
                     .iter()
                     .any(|gear| &gear.gear_id == gear_id && gear.kind_id.as_str() == kind)
             };
-            if connection.source_port_id.as_str() == "pulse"
+            let byte_capacity = if connection.source_port_id.as_str() == "pulse"
                 && connection.sink_port_id.as_str() == "pulse"
                 && has_kind(
                     &connection.source_gear_id,
@@ -204,19 +204,32 @@ impl Owner {
                     conduit_semantic_catalog::STARTUP_CHIME_KIND,
                 )
             {
-                connection_queues.insert(
-                    (
-                        connection.source_gear_id.clone(),
-                        connection.source_port_id.clone(),
-                        connection.sink_gear_id.clone(),
-                        connection.sink_port_id.clone(),
-                    ),
-                    conduit_planner::ConnectionQueueLimits {
-                        item_capacity: 1,
-                        byte_capacity: conduit_core::BOOL_ENCODED_LEN as u32,
-                    },
-                );
-            }
+                conduit_core::BOOL_ENCODED_LEN as u32
+            } else if connection.track == ConnectionTrack::Payload
+                && connection.source_port_id.as_str() == "context"
+                && connection.sink_port_id.as_str() == "context"
+                && has_kind(
+                    &connection.source_gear_id,
+                    conduit_chat::BODY_CONVERSATION_CONTEXT_KIND,
+                )
+                && has_kind(&connection.sink_gear_id, conduit_chat::BODY_CHAT_PROMPT_KIND)
+            {
+                conduit_body::MAXIMUM_BODY_CONVERSATION_CONTEXT_BYTES as u32
+            } else {
+                continue;
+            };
+            connection_queues.insert(
+                (
+                    connection.source_gear_id.clone(),
+                    connection.source_port_id.clone(),
+                    connection.sink_gear_id.clone(),
+                    connection.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            );
         }
         let mut boundaries = BTreeMap::new();
         let has_patchbay_owner = match plot.input_bindings.as_slice() {
