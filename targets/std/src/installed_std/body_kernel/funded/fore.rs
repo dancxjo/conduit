@@ -15,19 +15,14 @@ pub(super) fn output_items(
 
 pub(super) fn backing(
     bytes: &mut usize,
-    request: &BodyRunRequest<'_>,
+    plans: &[&conduit_core::Plan],
     interactions: &[&BodyLiveForeQueue],
     interaction_items: u16,
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> Result<(), String> {
     use conduit_plan_lowering::lowering::LoweredForePort;
     let mut outputs = 0usize;
-    for port in request
-        .plan
-        .plots
-        .iter()
-        .flat_map(|p| &p.plan.fragments[0].fore_ports)
-    {
+    for port in plans.iter().flat_map(|plan| &plan.fragments[0].fore_ports) {
         let mut descriptor = port
             .front_port_id
             .0
@@ -117,17 +112,16 @@ pub(super) fn backing(
     Ok(())
 }
 
-pub(super) fn validate_interactions(
-    request: &BodyRunRequest<'_>,
+pub(super) fn validate_interactions<'a>(
+    plots: impl Iterator<Item = &'a conduit_body::BodyPlotPlan> + Clone,
+    control: &crate::RunControl,
     queues: &[&BodyLiveForeQueue],
 ) -> Result<u16, String> {
     if queues.is_empty() {
         return Ok(0);
     }
-    let input_count = request
-        .plan
-        .plots
-        .iter()
+    let input_count = plots
+        .clone()
         .flat_map(|part| &part.plan.fragments)
         .flat_map(|fragment| &fragment.fore_ports)
         .filter(|port| port.direction == PortDirection::Input)
@@ -139,11 +133,9 @@ pub(super) fn validate_interactions(
         .iter()
         .enumerate()
         .try_fold(0_u16, |total, (index, queue)| {
-            let matching_plans = request
-                .plan
-                .plots
-                .iter()
-                .filter(|part| queue.matches_plan(&part.plan, request.control))
+            let matching_plans = plots
+                .clone()
+                .filter(|part| queue.matches_plan(&part.plan, control))
                 .count();
             if matching_plans != 1
                 || queue.face_interaction_backing_bytes().is_none()

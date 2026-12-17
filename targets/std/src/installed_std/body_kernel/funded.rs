@@ -70,7 +70,8 @@ impl TickPreparationLayout {
             return Err("selected IMAGE funded profile supports finite Tick/startup only".into());
         }
         ledger.preflight_image_shape(plots.clone().flat_map(|part| &part.plan.fragments))?;
-        let interaction_items = fore::validate_interactions(request, interactions)?;
+        let interaction_items =
+            fore::validate_interactions(plots.clone(), request.control, interactions)?;
         let first = &plots.clone().next().expect("nonempty selected plots").plan;
         let mut plans = [first; conduit_body::MAX_BODY_PLOTS];
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
@@ -313,13 +314,7 @@ impl TickPreparationLayout {
         add(&mut peak, diagnostic::CAPACITY)?;
         add(&mut peak, diagnostic::CAPACITY)?;
         metadata(&mut peak, &lowered, n)?;
-        fore::backing(
-            &mut peak,
-            request,
-            interactions,
-            interaction_items,
-            residence,
-        )?;
+        fore::backing(&mut peak, plans, interactions, interaction_items, residence)?;
         if let Some(selected) = residence {
             residence::prepare_bound(&mut peak, request, selected, inputs)?;
         }
