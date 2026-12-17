@@ -169,6 +169,9 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             conduit_std_offers::CHAT_STATE_STD_IMPLEMENTATION => {
                 super::chat_state_back::backing_bytes(placement)?
             }
+            conduit_std_offers::COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION => {
+                conduit_ai::MAXIMUM_MODEL_TEXT_BYTES as usize
+            }
             conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION => {
                 super::local_model_back::REPLY_EVENTS_BACKING_BYTES
             }

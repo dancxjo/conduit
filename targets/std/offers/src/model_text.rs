@@ -70,6 +70,24 @@ fn model_text_offer(
     .build()
 }
 
+pub const COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION: &str = "std/completed-reply-to-text@1";
+
+pub fn completed_reply_to_text_std_offer() -> CapabilityOffer {
+    BackOfferBuilder::new(
+        conduit_ai::completed_reply_to_text_contract().into_semantic_capability_contract(),
+        Back {
+            capability_id: COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION.into(),
+            implementation_id: COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION.into(),
+            execution_profile_id: "std/completed-reply-to-text-kernel@1".into(),
+            artifact_id: "conduit-std-host/completed-reply-to-text@1".into(),
+            host_calls: Vec::new(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

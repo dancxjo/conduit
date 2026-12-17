@@ -126,6 +126,7 @@ mod midi_input_back;
 mod midi_output_back;
 mod model_host;
 mod model_text_back;
+mod completed_reply_text_back;
 mod morse_backs;
 mod native_speech_back;
 mod navigation_backs;

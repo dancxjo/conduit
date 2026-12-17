@@ -24,6 +24,33 @@ pub const GENERATED_CHUNK_TO_TEXT_KIND: &str = "llm/generated-chunk-to-text";
 pub const GENERATED_CHUNK_TO_TEXT_REVISION: &str = "conduit.llm/generated-chunk-to-text@1";
 pub const MAXIMUM_MODEL_RESULT_ENVELOPE_BYTES: u32 = 65_536;
 pub const MAXIMUM_MODEL_TEXT_BYTES: u32 = 256;
+pub const COMPLETED_REPLY_TO_TEXT_KIND: &str = "llm/completed-reply-to-text";
+pub const COMPLETED_REPLY_TO_TEXT_REVISION: &str = "conduit.llm/completed-reply-to-text@1";
+
+pub fn completed_reply_to_text_contract() -> ModelTextContract {
+    let flow = PortTemporal::Flow { closes: true };
+    ModelTextContract {
+        kind_id: kind_id(COMPLETED_REPLY_TO_TEXT_KIND),
+        kind_contract_revision: KindIdentity::from(COMPLETED_REPLY_TO_TEXT_REVISION),
+        inputs: vec![port_with_temporal(
+            "reply",
+            crate::GENERATED_REPLY_EVENT_VALUE_KIND,
+            PortDirection::Input,
+            flow,
+        )],
+        outputs: vec![port_with_temporal(
+            "text",
+            TEXT_VALUE_KIND,
+            PortDirection::Output,
+            flow,
+        )],
+        limits: CapabilityLimits {
+            max_active_instances: 1,
+            max_queue_items: MAXIMUM_GENERATED_TEXT_IN_FLIGHT_ITEMS,
+            max_queue_bytes: crate::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+        },
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelTextContract {
@@ -162,6 +189,7 @@ pub fn install_model_text_catalog(
         model_result_to_text_contract(),
         model_result_flow_to_text_contract(),
         generated_chunk_to_text_contract(),
+        completed_reply_to_text_contract(),
     ] {
         startup.insert(KindSignature {
             kind: contract.kind_id.as_str().into(),
