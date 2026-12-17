@@ -5,12 +5,16 @@ use conduit_audio::{
     PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, MAXIMUM_PCM_CLIP_FRAMES,
     MAXIMUM_PCM_FRAMES_PER_BLOCK, PCM_FRAME_HEADER_ENCODED_LEN,
 };
-use conduit_core::PlannedGear;
+use conduit_core::{ConfigurationValue, PlannedGear};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     Failure, FailureCode, PortId,
 };
-use conduit_tongues::{EnergyEndpoint, ENDPOINT_SAMPLE_RATE_HZ};
+use conduit_tongues::{
+    EnergyEndpoint, ENDPOINT_SAMPLE_RATE_HZ, SPEECH_ENDPOINT_DEFAULT_TRAILING_FRAMES,
+    SPEECH_ENDPOINT_MAXIMUM_TRAILING_FRAMES, SPEECH_ENDPOINT_MINIMUM_TRAILING_FRAMES,
+    SPEECH_ENDPOINT_TRAILING_FRAMES,
+};
 
 const PORT: PortId = PortId(0);
 pub(super) const CLIP_BYTES: usize = 14
@@ -36,9 +40,9 @@ impl SpeechEndpointBack {
         CLIP_BYTES + EnergyEndpoint::backing_bytes()
     }
 
-    fn new() -> Self {
+    fn new(endpoint: EnergyEndpoint) -> Self {
         Self {
-            endpoint: EnergyEndpoint::default(),
+            endpoint,
             clip: vec![0; CLIP_BYTES].into_boxed_slice(),
             pending: 0,
             sent: false,
@@ -162,10 +166,11 @@ fn fail(code: FailureCode) -> StepOutcome {
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    super::speech_recognition_adapter_back::validate(
+    super::speech_recognition_adapter_back::validate_realization(
         placement,
         conduit_std_offers::speech_endpoint_offer_ref(),
     )?;
+    trailing_frames(placement)?;
     Ok(BackBudget {
         value_items: 2,
         value_bytes: CLIP_BYTES as u32,
@@ -175,19 +180,37 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     })
 }
 
+fn trailing_frames(placement: &PlannedGear) -> Result<usize, String> {
+    match placement.configuration.as_slice() {
+        [] => Ok(SPEECH_ENDPOINT_DEFAULT_TRAILING_FRAMES as usize),
+        [entry] if entry.key == SPEECH_ENDPOINT_TRAILING_FRAMES => match entry.value {
+            ConfigurationValue::U64(
+                frames @ SPEECH_ENDPOINT_MINIMUM_TRAILING_FRAMES
+                    ..=SPEECH_ENDPOINT_MAXIMUM_TRAILING_FRAMES,
+            ) => Ok(frames as usize),
+            _ => Err("planned endpoint silence window is out of range".into()),
+        },
+        _ => Err("planned endpoint silence window configuration is malformed".into()),
+    }
+}
+
 fn prepare(
     placement: &PlannedGear,
     _: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     budget(placement)?;
-    Ok(InstalledBack::SpeechEndpoint(SpeechEndpointBack::new()))
+    let endpoint = EnergyEndpoint::with_trailing_frames(trailing_frames(placement)?)
+        .ok_or("planned endpoint silence window exceeds the clip limit")?;
+    Ok(InstalledBack::SpeechEndpoint(SpeechEndpointBack::new(
+        endpoint,
+    )))
 }
 
 #[cfg(test)]
 #[test]
 fn endpoint_backing_matches_requested_preparation_storage() {
     let allocation = crate::allocation_probe::begin();
-    let endpoint = SpeechEndpointBack::new();
+    let endpoint = SpeechEndpointBack::new(EnergyEndpoint::default());
     assert_eq!(
         allocation.finish_bytes(),
         SpeechEndpointBack::backing_bytes()

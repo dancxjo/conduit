@@ -9,7 +9,7 @@ use crate::{EndpointPcmFramer, EndpointPcmRefusal, ENDPOINT_FRAME_BYTES, ENDPOIN
 const PRE_ROLL: usize = 40;
 const START: usize = 3;
 const MINIMUM_SPEECH: usize = 25;
-const END_SILENCE: usize = 80;
+const END_SILENCE: usize = crate::SPEECH_ENDPOINT_DEFAULT_TRAILING_FRAMES as usize;
 const MAXIMUM_FRAMES: usize =
     conduit_audio::MAXIMUM_PCM_CLIP_FRAMES as usize / ENDPOINT_FRAME_SAMPLES;
 const ENERGY_THRESHOLD: f32 = 0.02;
