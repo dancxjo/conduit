@@ -3,6 +3,8 @@ use super::*;
 use std::time::{Duration, Instant};
 
 const MEMBER_ROUND_INTERVAL: Duration = Duration::from_millis(25);
+const EXECUTION_SLICE: Duration = Duration::from_millis(5);
+const MAXIMUM_EXECUTION_ROUNDS: usize = 8;
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -64,8 +66,9 @@ pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCoho
 }
 
 impl Owner {
-    /// Complete at most one authenticated round. The caller owns the original
-    /// cohort across refusal, stop, timeout and every uncertain response.
+    /// Advance startup and terminal control one round at a time. Running
+    /// owner-participating cohorts may service several ready rounds before
+    /// yielding. The caller retains the original cohort across uncertain replies.
     pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
         &mut self,
         root: &Path,
@@ -74,6 +77,7 @@ impl Owner {
     ) -> Result<FragmentCohortRunTurn, String> {
         use FragmentCohortRunTurn as Turn;
         let phase = cohort.run.phase;
+        let owner_participates = cohort.local.is_some() || cohort.resident.is_some();
         match phase {
             Phase::Released => return Ok(Turn::Released),
             Phase::Uncertain => {
@@ -93,7 +97,9 @@ impl Owner {
                 Phase::CordStartup | Phase::Execution => {
                     if now >= cohort.run.deadline() {
                         cohort.run.phase = Phase::Uncertain;
-                        return Err("member cohort deadline expired before confirmed release".into());
+                        return Err(
+                            "member cohort deadline expired before confirmed release".into()
+                        );
                     }
                     if !self.settle_cohort_before_cancel(cohort)? {
                         return Ok(Turn::Waiting { until: now });
@@ -136,7 +142,15 @@ impl Owner {
                 )
             }
             Phase::Execution => {
-                let progress = self.drive_fragment_cohort(cohort, control)?;
+                let progress = if owner_participates {
+                    let slice_end = (now + EXECUTION_SLICE).min(cohort.run.stop_at);
+                    drive_ready_rounds(
+                        || Instant::now() < slice_end && !control.stop_requested(),
+                        || self.drive_fragment_cohort(cohort, control),
+                    )?
+                } else {
+                    self.drive_fragment_cohort(cohort, control)?
+                };
                 let next = if cohort.terminal_round.is_some() {
                     Phase::Terminal
                 } else {
@@ -153,16 +167,87 @@ impl Owner {
             Phase::Released | Phase::Uncertain => unreachable!("phase handled before dispatch"),
         };
         cohort.run.phase = next;
-        cohort.run.next_round = Instant::now()
-            .checked_add(MEMBER_ROUND_INTERVAL)
-            .ok_or("member cohort round deadline overflow")?;
+        let now = Instant::now();
+        cohort.run.next_round = if owner_participates && matches!(next, Phase::Execution) {
+            now
+        } else {
+            now.checked_add(MEMBER_ROUND_INTERVAL)
+                .ok_or("member cohort round deadline overflow")?
+        };
         Ok(turn)
     }
+}
+
+fn drive_ready_rounds(
+    within_slice: impl Fn() -> bool,
+    mut drive: impl FnMut() -> Result<FragmentRunProgress, String>,
+) -> Result<FragmentRunProgress, String> {
+    let mut progress = drive()?;
+    let mut made_progress = progress.progressed;
+    for _ in 1..MAXIMUM_EXECUTION_ROUNDS {
+        let terminal = progress.kernels_drained && progress.cords_terminal && !progress.pressured;
+        if terminal || !progress.progressed || !within_slice() {
+            break;
+        }
+        progress = drive()?;
+        made_progress |= progress.progressed;
+    }
+    progress.progressed = made_progress;
+    Ok(progress)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn execution_yields_on_idle_and_retains_work_done_in_the_slice() {
+        let mut rounds = 0;
+        let progress = drive_ready_rounds(
+            || true,
+            || {
+                rounds += 1;
+                Ok(FragmentRunProgress {
+                    progressed: rounds == 1,
+                    kernels_drained: false,
+                    cords_terminal: false,
+                    pressured: rounds == 2,
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(rounds, 2);
+        assert!(progress.progressed && progress.pressured);
+    }
+
+    #[test]
+    fn ready_execution_is_bounded_by_round_count_and_slice() {
+        let mut rounds = 0;
+        let busy = FragmentRunProgress {
+            progressed: true,
+            kernels_drained: false,
+            cords_terminal: false,
+            pressured: false,
+        };
+        drive_ready_rounds(
+            || true,
+            || {
+                rounds += 1;
+                Ok(busy)
+            },
+        )
+        .unwrap();
+        assert_eq!(rounds, MAXIMUM_EXECUTION_ROUNDS);
+        drive_ready_rounds(
+            || false,
+            || {
+                rounds += 1;
+                Ok(busy)
+            },
+        )
+        .unwrap();
+        assert_eq!(rounds, MAXIMUM_EXECUTION_ROUNDS + 1);
+    }
 
     #[test]
     fn proposed_member_run_has_one_absolute_deadline_and_never_replenishes_it() {
