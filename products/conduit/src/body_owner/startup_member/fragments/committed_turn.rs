@@ -20,6 +20,7 @@ pub(super) struct CommittedTurn {
     last_answered: Option<u64>,
     last_chat_submitted: Option<u64>,
     last_chat_unavailable: Option<u64>,
+    last_reading_unavailable: Option<u64>,
     chat: Option<ChatIngress>,
     length: usize,
     bytes: [u8; TURN_BYTES],
@@ -74,6 +75,7 @@ impl CommittedTurn {
                 last_answered: None,
                 last_chat_submitted: None,
                 last_chat_unavailable: None,
+                last_reading_unavailable: None,
                 chat: ChatIngress::prepare(scope, receipt)?,
                 length: 0,
                 bytes: [0; TURN_BYTES],
@@ -180,6 +182,7 @@ impl CommittedTurn {
             "last_drained_property_sequence": self.last_answered,
             "last_submitted_chat_sequence": self.last_chat_submitted,
             "last_unavailable_chat_sequence": self.last_chat_unavailable,
+            "last_unavailable_reading_sequence": self.last_reading_unavailable,
             "pending_sequence": self.sequence,
         }))
     }
@@ -217,7 +220,13 @@ impl CommittedTurn {
         .map_err(|error| error.detail())?;
         match routed {
             PreparedSpokenTurn::Listening(_) => self.clear(),
-            routed => self.routed = Some(routed),
+            PreparedSpokenTurn::Reading(_) => {
+                // This coordinator can deliver a selected direct property above
+                // or forward Chat. It has no receiver for a separate reading.
+                self.last_reading_unavailable = Some(sequence);
+                self.clear();
+            }
+            chat @ PreparedSpokenTurn::Chat(_) => self.routed = Some(chat),
         }
         Ok(())
     }
