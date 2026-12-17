@@ -124,7 +124,8 @@ mod tests {
             "chat/state",
             "chat/submit",
             "body/chat-prompt",
-            "llm/generate-flow",
+            "llm/generate-reply-events",
+            "llm/completed-reply-to-text",
         ] {
             assert!(
                 form.expanded
