@@ -17,6 +17,7 @@ pub(super) struct BodyChatPromptBack {
     next_request: u32,
     queued_human: Option<ValueRef>,
     context_ready: bool,
+    awaiting_reply: bool,
     closed: [bool; 3],
 }
 
@@ -40,6 +41,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
                         self.queued_human = None;
+                        self.awaiting_reply = true;
                     } else {
                         if !io.output_ready(PortId(2)) {
                             return StepOutcome::Await;
@@ -48,6 +50,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("observed Body Chat response completion");
                         io.send(PortId(2), output.value)
                             .expect("ready Body Chat response output");
+                        self.awaiting_reply = false;
                     }
                     self.pending = None;
                     return StepOutcome::Progress;
@@ -72,13 +75,16 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         // A fresh context must reach the provider before a queued human
         // message, including when both input Cords became ready together.
         for port in [2_u16, 1, 0] {
-            if port != 2 && !self.context_ready {
+            if (port != 2 && !self.context_ready) || (port == 0 && self.awaiting_reply) {
                 continue;
             }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
             };
+            if port == 1 && !self.awaiting_reply {
+                return step_fail(FailureCode::InvalidLifecycle, 8);
+            }
             let maximum = if port == 2 {
                 conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
             } else {
@@ -123,6 +129,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         self.pending = None;
         self.queued_human = None;
         self.context_ready = false;
+        self.awaiting_reply = false;
     }
 }
 
@@ -249,6 +256,7 @@ fn prepare(
         next_request: 0,
         queued_human: None,
         context_ready: false,
+        awaiting_reply: false,
         closed: [false; 3],
     }))
 }
@@ -302,6 +310,7 @@ mod tests {
             next_request: 0,
             queued_human: None,
             context_ready: false,
+            awaiting_reply: false,
             closed: [false; 3],
         };
         let message = ValueRef {
