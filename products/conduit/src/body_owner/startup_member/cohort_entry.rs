@@ -280,19 +280,27 @@ impl CohortWorker {
             {
                 return Ok(true);
             }
-            if self.control.stop_requested() {
-                if owner
-                    .session
-                    .realization()
-                    .is_some_and(|proposal| proposal.play.is_none())
-                {
-                    let result = owner.abort_stopped_fragment_preparation(root, &mut self.cohort);
-                    return if owner.execution_persistence_pending {
-                        Ok(false)
-                    } else {
-                        result
-                    };
-                }
+            let operator_stop = self.control.stop_requested();
+            // No Commit was attempted after an unacknowledged Prepare. Settle
+            // it while the original authenticated carrier can accept Abort.
+            let abort_reason = operator_stop.then_some("operator").or_else(|| {
+                self.cohort.preparation_refusal().map(|_| "prepare-unconfirmed")
+            });
+            if let Some(reason) = abort_reason.filter(|_| {
+                owner.session.realization().is_some_and(|proposal| proposal.play.is_none())
+            }) {
+                let result = owner.abort_unstarted_fragment_preparation(
+                    root,
+                    &mut self.cohort,
+                    reason,
+                );
+                return if owner.execution_persistence_pending {
+                    Ok(false)
+                } else {
+                    result
+                };
+            }
+            if operator_stop {
                 let result = owner.cancel_after_drive_failure(root, &mut self.cohort);
                 if owner.execution_persistence_pending {
                     return Ok(false);

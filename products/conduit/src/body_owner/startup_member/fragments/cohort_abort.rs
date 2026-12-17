@@ -1,14 +1,15 @@
-//! Release the exact unstarted cohort on an explicit operator stop.
+//! Release the exact unstarted cohort after a failed preparation or an operator stop.
 use super::{CommitOutcome, FragmentMemberCohort, Owner};
 use std::path::Path;
 
 impl Owner {
     /// Send one Abort for the exact unstarted Play. A definitive response
     /// releases Owner-side carrier custody. Unknown results remain retained.
-    pub(in crate::durable_host::owner::controller::startup_member) fn abort_stopped_fragment_preparation(
+    pub(in crate::durable_host::owner::controller::startup_member) fn abort_unstarted_fragment_preparation(
         &mut self,
         root: &Path,
         cohort: &mut FragmentMemberCohort,
+        stop_reason: &'static str,
     ) -> Result<bool, String> {
         if cohort.abort_started {
             return Ok(false);
@@ -34,7 +35,7 @@ impl Owner {
             "schema": "conduit.body/member-cohort-execution@1",
             "disposition": "interrupted",
             "global_play": cohort.play(),
-            "stop_reason": "operator",
+            "stop_reason": stop_reason,
             "member_release": "pending",
             "prior_interruption": self.last_execution.as_ref().and_then(|record| record.get("diagnostic")),
         });
