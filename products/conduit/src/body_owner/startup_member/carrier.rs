@@ -11,7 +11,6 @@ use conduit_std_host::{
     MemberFragmentPreparationReceipt, RunControl, RunControlRequestId,
 };
 use serde::Serialize;
-use sha2::Digest;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
