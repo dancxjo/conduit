@@ -59,8 +59,8 @@ impl KernelResourceLedger {
             .ok_or("remote reservation pools overflow")?)?;
         for pool in &self.pools {
             add(pool
-                .tick_clone_backing_bytes()
-                .ok_or("remote reservation compute pools unsupported")?)?;
+                .clone_backing_bytes()
+                .ok_or("reservation pool clone backing overflow")?)?;
         }
         let instances = self
             .instances

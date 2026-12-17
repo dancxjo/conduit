@@ -36,7 +36,10 @@ impl crate::StdHost {
         self.speech_synthesis
             .as_ref()
             .is_some_and(|provider| provider.provider_is_current())
-            && self.kernel_resources.is_idle()
+            && self
+                .kernel_resources
+                .require_owner_identity_preparation()
+                .is_ok()
     }
 
     /// A new artifact Play additionally needs the selected retained pool to

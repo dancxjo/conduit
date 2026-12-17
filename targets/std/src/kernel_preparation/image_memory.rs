@@ -115,8 +115,8 @@ impl KernelResourceLedger {
         for pool in &self.pools {
             bytes = add(
                 bytes,
-                pool.tick_clone_backing_bytes()
-                    .ok_or("IMAGE Tick cannot clone compute pools")?,
+                pool.clone_backing_bytes()
+                    .ok_or("reservation pool clone backing overflow")?,
             )?;
         }
         bytes = add(

@@ -78,3 +78,31 @@ fn late_pool_failure_and_unknown_group_change_no_counters() {
     assert!(PoolUsage::reserve_all(&mut pools, &[binding("absent", 1)]).is_err());
     assert_eq!(pools, occupied);
 }
+
+#[test]
+fn compute_pool_clone_funds_the_full_contract_and_group_usage() {
+    let mut pool = pool("shared lanes");
+    let compute = pool.compute.as_mut().unwrap();
+    let group = &mut compute.topology_groups[0];
+    group.numa_domain = Some("numa/zero".into());
+    group.cache_domain = Some("cache/shared".into());
+    group.performance_class = Some("performance/high".into());
+    compute.protected_preemption = Some(conduit_core::ProtectedPreemptionOffer {
+        execution_profile_id: "execution/protected".into(),
+        context_bytes: 64,
+        context_alignment: 16,
+        policy: conduit_core::ProtectedEntryBudget {
+            accounting: conduit_core::ProtectedEntryAccounting::SourceInterruptsV1,
+            quantum_interrupts: 1,
+            total_interrupts: 2,
+        },
+    });
+
+    let observed = crate::allocation_probe::begin();
+    let expected = pool.clone_backing_bytes().unwrap();
+    assert_eq!(observed.finish_bytes(), 0);
+    let observed = crate::allocation_probe::begin();
+    let cloned = core::hint::black_box(pool.clone());
+    assert_eq!(observed.finish_bytes(), expected);
+    assert_eq!(cloned, pool);
+}
