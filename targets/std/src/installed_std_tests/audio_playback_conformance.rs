@@ -130,36 +130,58 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
     let mut catalog = crate::installed_std::test_catalog();
     let mut startup = catalog.startup_catalog().unwrap();
     conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut catalog).unwrap();
-    let plot = conduit_plot::parse_with_startup(
-        "plot spoken_audio {\n synthesize: speech/synthesize(language-request = { language: \"language/english\", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 32768)\n convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = \"stereo-left-right\")\n output: audio/play\n \"Rosehip\" >> synthesize.text\n synthesize.audio >> convert.audio\n convert.converted >> output.audio\n}\n",
-        &startup,
-        &catalog,
-    )
-    .unwrap();
+    let source = "plot spoken_audio {\n synthesize: speech/synthesize(language-request = { language: \"language/english\", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 32768)\n convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = \"stereo-left-right\")\n output: audio/play\n \"Rosehip\" >> synthesize.text\n synthesize.audio >> convert.audio\n convert.converted >> output.audio\n}\n";
+    let checked =
+        conduit_plot::check_syntax_document(&conduit_plot::parse_syntax_document(source), &startup)
+            .unwrap();
+    let plot = conduit_plot::expand_canonical_plot(&checked, "spoken_audio", &catalog).unwrap();
     let mut host = host(FakePlaybackBehavior::Success);
     let advertisements = [host.advertisement().clone()];
     let grant = host
         .playback_authority_grant("grant/converted-speech-playback")
         .unwrap();
-    let playback = host.playback.as_ref().unwrap();
-    let realization = playback.realization_advertisement(host.advertisement().host_id.clone());
-    let observation = playback.resource_observation(
-        host.advertisement().host_id.clone(),
-        conduit_core::SignId::from("sign/converted-speech-playback-ready"),
-    );
-    let plan = conduit_planner::plan_selected_realizations_with_characteristics_and_authority(
+    let placements = conduit_planner::default_expanded_placements(&plot, &advertisements).unwrap();
+    let queues = plot
+        .connections
+        .iter()
+        .map(|cord| {
+            let byte_capacity = match (cord.source_port_id.as_str(), cord.sink_port_id.as_str()) {
+                (_, "text") => conduit_tongues::MAXIMUM_TEXT_BYTES,
+                ("audio", "audio") => conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES,
+                ("converted", "audio") => {
+                    conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES
+                }
+                _ => panic!("unexpected speech fixture Cord"),
+            };
+            (
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_canonical_with_connection_limits(
         &plot,
-        conduit_planner::SelectedRealizationPlanning {
-            hosts: &advertisements,
-            bases: &[BaseImplementationId::from("conduit.base/local@1")],
-            requirements: &BTreeMap::new(),
-            advertisements: &[realization],
-            observations: &[observation],
-            policies: &BTreeMap::new(),
+        &advertisements,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        conduit_planner::PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
             connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
             authority_grants: &[grant],
+            protected_resource_grants: &[],
+            line_offers: &[],
         },
+        &queues,
     )
     .unwrap();
 
