@@ -151,7 +151,7 @@ pub(crate) fn resume_service(
     let retained = state::load(root)?.ok_or("installed Host has no retained Body")?;
     if host.image_identity().is_some()
         && host.advertisement().capabilities.iter().any(|back| {
-            back.implementation_id.as_str()
+            back.implementation.implementation_id.as_str()
                 == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
         })
     {
