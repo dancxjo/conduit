@@ -90,13 +90,11 @@ pub(super) fn serve(
         None
     };
     let mut refusal = None;
-    let selected = if let (Some(grant), OwnerFaceSnapshotResponse::Snapshot { route, .. }) =
+    let selected = if let (Some(grant), OwnerFaceSnapshotResponse::Snapshot { face, route, .. }) =
         (next.as_ref(), &mut face)
     {
-        crate::durable_host_control::local_face_snapshot(state_dir)
-            .and_then(|(_, owner_offer)| {
-                grant.seal_mask_route(listener, state_dir, &owner_offer, 0)
-            })
+        grant
+            .seal_snapshot_route(listener, state_dir, face, 0)
             .map(|selected| {
                 *route = Some(Box::new(selected));
             })

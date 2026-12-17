@@ -73,6 +73,7 @@ pub(super) fn apply(
         .map(|mut response| {
             if let OwnerFaceSnapshotResponse::Snapshot {
                 interactions_admitted,
+                face,
                 route,
                 ..
             } = &mut response
@@ -81,15 +82,8 @@ pub(super) fn apply(
                     && code != "control-outcome-unknown"
                     && current_time_millis().is_ok_and(|now| now < grant.expires_at_millis);
                 if available {
-                    let selected = crate::durable_host_control::local_face_snapshot(state_dir)
-                        .and_then(|(_, owner_offer)| {
-                            grant.seal_mask_route(
-                                listener,
-                                state_dir,
-                                &owner_offer,
-                                action.sequence,
-                            )
-                        });
+                    let selected =
+                        grant.seal_snapshot_route(listener, state_dir, face, action.sequence);
                     match selected {
                         Ok(selected) => {
                             *route = Some(Box::new(selected));
