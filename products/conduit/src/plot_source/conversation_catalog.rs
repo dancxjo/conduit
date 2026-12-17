@@ -33,6 +33,25 @@ mod tests {
         let form = source.expand_entry_for_authoring().unwrap();
         assert_eq!(form.expanded.gears.len(), 5);
         assert_eq!(form.expanded.connections.len(), 5);
+        use conduit_core::{port_id, FrontValueLocation};
+        let speech = conduit_std_offers::generated_reply_speech_commit_offer().checked_front();
+        let playback = conduit_std_offers::reply_playback_verifier_offer().checked_front();
+        let authored_replies = form
+            .front
+            .value_contract(&FrontValueLocation::Input(port_id("replies")))
+            .expect("bounded authored reply input");
+        assert_eq!(
+            Some(authored_replies),
+            speech.value_contract(&FrontValueLocation::Input(port_id("generated")))
+        );
+        let authored_completion = form
+            .front
+            .value_contract(&FrontValueLocation::Output(port_id("completion")))
+            .expect("bounded authored verified completion");
+        assert_eq!(
+            Some(authored_completion),
+            playback.value_contract(&FrontValueLocation::Output(port_id("completion")))
+        );
     }
 
     #[test]
