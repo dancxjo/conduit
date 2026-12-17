@@ -354,3 +354,80 @@ fn body_time_quality_converts_horizon_to_local_clock_scale() {
         other => panic!("expected admitted mixed-scale horizon, got {other:?}"),
     }
 }
+
+#[test]
+fn conversation_projects_the_committed_body_plan_and_refuses_another_play() {
+    use conduit_body::{
+        BodyConversationContext, BodyConversationContextRefusal, BodyLifecycleRealization,
+        BodyWorkset, HostPresenceClock, HostPresenceClockScale, HostPresenceTable,
+    };
+
+    let residents = [resident("dashboard"), resident("chat")];
+    let body = Body::born_with_plots(
+        BodyWorkset::from_plots(residents.clone()).unwrap(),
+        1,
+        "sign/born".into(),
+    )
+    .unwrap();
+    let (body, wake) = body.wake(2, "sign/woke".into()).unwrap();
+    let plan = BodyPlan::seal(
+        &wake,
+        residents
+            .into_iter()
+            .map(|plot| BodyPlotPlan {
+                plan: plan(&plot, "conversation"),
+                plot,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let play = BodyPlayIdentity::bind(&plan, 1);
+    let wake = wake
+        .body_plan_ready(&plan, "sign/planned".into())
+        .unwrap()
+        .body_play_started(&plan, &play, "sign/started".into())
+        .unwrap();
+    let presence = HostPresenceTable::new(
+        body.body_id.clone(),
+        HostPresenceClock::new(
+            "clock/owner".into(),
+            HostPresenceClockScale::Milliseconds,
+            1,
+            0,
+        )
+        .unwrap(),
+        30_000,
+    )
+    .unwrap();
+    let mut realization = BodyLifecycleRealization {
+        wake,
+        plan,
+        play: Some(play.clone()),
+    };
+    let context = BodyConversationContext::from_current_realization(
+        "Pete",
+        &body,
+        &realization,
+        &presence,
+        &[],
+        7,
+    )
+    .unwrap();
+    assert_eq!(context.current_plan_id, Some(play.plan_id));
+    assert_eq!(context.active_play_id, Some(play.active_play_id));
+    assert_eq!(context.basis.revision, 7);
+    assert_eq!(context.active_plots.len(), 2);
+
+    realization.play = Some(BodyPlayIdentity::bind(&realization.plan, 2));
+    assert_eq!(
+        BodyConversationContext::from_current_realization(
+            "Pete",
+            &body,
+            &realization,
+            &presence,
+            &[],
+            8
+        ),
+        Err(BodyConversationContextRefusal::WrongPlan),
+    );
+}

@@ -7,7 +7,8 @@ use conduit_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, BodyId, BodyState, HostPresenceState, HostPresenceTable, Wake, WakeId, WakePlanState,
+    Body, BodyId, BodyLifecycleRealization, BodyState, HostPresenceState, HostPresenceTable, Wake,
+    WakeId, WakePlanState,
 };
 
 pub const BODY_CONVERSATION_CONTEXT_VALUE_KIND: &str = "body/conversation-context@2";
@@ -99,6 +100,69 @@ impl BodyConversationContext {
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
+        Self::project(
+            display_name,
+            body,
+            wake,
+            presence,
+            plan.map(|plan| &plan.plan_id),
+            plan,
+            line_availability,
+            revision,
+        )
+    }
+
+    /// Project the Body-wide committed Plan, including its resident and Mask Lines.
+    pub fn from_current_realization(
+        display_name: &str,
+        body: &Body,
+        realization: &BodyLifecycleRealization,
+        presence: &HostPresenceTable,
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        let BodyLifecycleRealization { wake, plan, play } = realization;
+        let play = play
+            .as_ref()
+            .ok_or(BodyConversationContextRefusal::WrongPlan)?;
+        if plan.validate_for_borrowed(wake).is_err()
+            || !play.validate_for_borrowed(plan)
+            || !wake.plans.iter().any(|current| {
+                current.state == WakePlanState::Playing
+                    && current.plan_id == play.plan_id
+                    && current.active_play_id.as_ref() == Some(&play.active_play_id)
+            })
+        {
+            return Err(BodyConversationContextRefusal::WrongPlan);
+        }
+        let plans = plan.plots.iter().map(|resident| &resident.plan).chain(
+            plan.mask_topologies
+                .iter()
+                .flat_map(|topology| topology.chains.iter().map(|chain| &chain.plan)),
+        );
+        Self::project(
+            display_name,
+            body,
+            wake,
+            presence,
+            Some(&plan.plan_id),
+            plans,
+            line_availability,
+            revision,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn project<'a>(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: &HostPresenceTable,
+        plan_id: Option<&PlanId>,
+        plans: impl IntoIterator<Item = &'a Plan>,
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
         if display_name.is_empty() || display_name.len() > MAXIMUM_BODY_DISPLAY_NAME_BYTES {
             return Err(BodyConversationContextRefusal::InvalidDisplayName);
         }
@@ -125,18 +189,18 @@ impl BodyConversationContext {
             .plans
             .iter()
             .find(|candidate| candidate.state == WakePlanState::Playing);
-        let (current_plan_id, active_play_id) = match (playing, plan) {
-            (Some(current), Some(plan)) if current.plan_id == plan.plan_id => {
-                (Some(plan.plan_id.clone()), current.active_play_id.clone())
+        let (current_plan_id, active_play_id) = match (playing, plan_id) {
+            (Some(current), Some(plan_id)) if &current.plan_id == plan_id => {
+                (Some(plan_id.clone()), current.active_play_id.clone())
             }
             (None, None) => (None, None),
             _ => return Err(BodyConversationContextRefusal::WrongPlan),
         };
         let mut lines = Vec::new();
-        if let Some(plan) = plan {
-            for admitted in plan
-                .fragments
-                .iter()
+        if plan_id.is_some() {
+            for admitted in plans
+                .into_iter()
+                .flat_map(|plan| &plan.fragments)
                 .flat_map(|fragment| fragment.connections.iter())
                 .flat_map(|connection| connection.admitted_lines.iter())
             {
