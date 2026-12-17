@@ -30,6 +30,13 @@ pub fn encode_generated_text_chunk(
 pub fn decode_generated_text_chunk(
     encoded: &[u8],
 ) -> Result<GeneratedTextChunk, GeneratedTextFlowRefusal> {
+    let (sequence, text) = view_generated_text_chunk(encoded)?;
+    GeneratedTextChunk::new(sequence, String::from(text))
+        .map_err(|_| GeneratedTextFlowRefusal::ChunkOverflow)
+}
+
+/// Borrow validated provider text without allocating on the streaming path.
+pub fn view_generated_text_chunk(encoded: &[u8]) -> Result<(u64, &str), GeneratedTextFlowRefusal> {
     if encoded.len() < GENERATED_TEXT_CHUNK_HEADER_BYTES
         || encoded.len() > MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES
         || encoded.get(..8) != Some(GENERATED_TEXT_CHUNK_MAGIC)
@@ -53,10 +60,8 @@ pub fn decode_generated_text_chunk(
     {
         return Err(GeneratedTextFlowRefusal::ChunkOverflow);
     }
-    let text = String::from(
-        core::str::from_utf8(&encoded[GENERATED_TEXT_CHUNK_HEADER_BYTES..])
-            .map_err(|_| GeneratedTextFlowRefusal::ChunkOverflow)?,
-    );
+    let text = core::str::from_utf8(&encoded[GENERATED_TEXT_CHUNK_HEADER_BYTES..])
+        .map_err(|_| GeneratedTextFlowRefusal::ChunkOverflow)?;
     if sequence >= MAXIMUM_GENERATED_TEXT_CHUNKS {
         return Err(GeneratedTextFlowRefusal::ChunkCountOverflow);
     }
@@ -66,7 +71,7 @@ pub fn decode_generated_text_chunk(
     if text.len() > MAXIMUM_GENERATED_TEXT_CHUNK_BYTES {
         return Err(GeneratedTextFlowRefusal::ChunkOverflow);
     }
-    GeneratedTextChunk::new(sequence, text).map_err(|_| GeneratedTextFlowRefusal::ChunkOverflow)
+    Ok((sequence, text))
 }
 
 pub struct BoundedGeneratedTextFlow {

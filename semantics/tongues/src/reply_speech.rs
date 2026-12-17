@@ -2,8 +2,10 @@
 
 use crate::{
     decode_speakable_segment, encode_speakable_segment, SpeakableSegment, SpeechCommitRefusal,
-    MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES,
+    StreamingSpeechCommitter, MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES,
 };
+
+use conduit_ai::GeneratedReplyEvent;
 
 pub const COMMITTED_REPLY_SPEECH_VALUE_KIND: &str = "speech/committed-reply-event@1";
 const MAGIC: &[u8; 8] = b"CDTSRP01";
@@ -61,13 +63,121 @@ impl CommittedReplySpeech {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReplySpeechRefusal {
+    Sequence,
     Encoding,
     Commit(SpeechCommitRefusal),
+}
+
+pub struct ReplySpeechCommitter {
+    stream_identity: String,
+    reply: u64,
+    next_chunk: u64,
+    committer: StreamingSpeechCommitter,
+}
+
+impl ReplySpeechCommitter {
+    pub fn prepare(stream_identity: String) -> Result<Self, ReplySpeechRefusal> {
+        let committer = StreamingSpeechCommitter::new(stream_identity.clone())
+            .map_err(ReplySpeechRefusal::Commit)?;
+        Ok(Self {
+            stream_identity,
+            reply: 0,
+            next_chunk: 0,
+            committer,
+        })
+    }
+
+    pub fn has_open_reply(&self) -> bool {
+        self.next_chunk != 0
+    }
+
+    pub fn accept(
+        &mut self,
+        event: GeneratedReplyEvent,
+    ) -> Result<Vec<CommittedReplySpeech>, ReplySpeechRefusal> {
+        let reply = self.reply;
+        match event {
+            GeneratedReplyEvent::Delta {
+                reply: actual,
+                chunk,
+            } if actual == reply && *chunk.sequence() == self.next_chunk => {
+                let next = self
+                    .next_chunk
+                    .checked_add(1)
+                    .ok_or(ReplySpeechRefusal::Sequence)?;
+                let segments = self
+                    .committer
+                    .push(chunk.text())
+                    .map_err(ReplySpeechRefusal::Commit)?;
+                self.next_chunk = next;
+                Ok(segments
+                    .into_iter()
+                    .map(|segment| CommittedReplySpeech::Segment { reply, segment })
+                    .collect())
+            }
+            GeneratedReplyEvent::Completed { reply: actual } if actual == reply => {
+                let next = reply.checked_add(1).ok_or(ReplySpeechRefusal::Sequence)?;
+                let fresh = StreamingSpeechCommitter::new(self.stream_identity.clone())
+                    .map_err(ReplySpeechRefusal::Commit)?;
+                let tail = self.committer.close().map_err(ReplySpeechRefusal::Commit)?;
+                self.committer = fresh;
+                self.reply = next;
+                self.next_chunk = 0;
+                Ok(tail
+                    .into_iter()
+                    .map(|segment| CommittedReplySpeech::Segment { reply, segment })
+                    .chain(core::iter::once(CommittedReplySpeech::Completed { reply }))
+                    .collect())
+            }
+            _ => Err(ReplySpeechRefusal::Sequence),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use conduit_ai::GeneratedTextChunk;
+
+    #[test]
+    fn a_sentence_commits_while_its_reply_is_still_open() {
+        let mut committer = ReplySpeechCommitter::prepare("speech/stream-proof".into()).unwrap();
+        let first_sentence = "The creek is quiet.";
+        let delta = |reply, sequence, text: &str| GeneratedReplyEvent::Delta {
+            reply,
+            chunk: GeneratedTextChunk::new(sequence, text.into()).unwrap(),
+        };
+
+        assert!(committer
+            .accept(delta(0, 0, "The creek is"))
+            .unwrap()
+            .is_empty());
+        let early = committer.accept(delta(0, 1, " quiet. The trail")).unwrap();
+        let [CommittedReplySpeech::Segment { reply: 0, segment }] = early.as_slice() else {
+            panic!("a complete sentence must be available before reply completion");
+        };
+        assert_eq!(segment.text.trim(), first_sentence);
+        assert_eq!(segment.sequence, 0);
+
+        let tail = committer
+            .accept(GeneratedReplyEvent::Completed { reply: 0 })
+            .unwrap();
+        let [CommittedReplySpeech::Segment { reply: 0, segment }, CommittedReplySpeech::Completed { reply: 0 }] =
+            tail.as_slice()
+        else {
+            panic!("completion must flush the tail and preserve the reply boundary");
+        };
+        assert_eq!(segment.text.trim(), "The trail");
+        assert_eq!(segment.sequence, 1);
+
+        let next = committer
+            .accept(delta(1, 0, "The next turn begins. It"))
+            .unwrap();
+        let [CommittedReplySpeech::Segment { reply: 1, segment }] = next.as_slice() else {
+            panic!("the next reply must also commit a sentence before completion");
+        };
+        assert_eq!(segment.sequence, 0);
+    }
 
     #[test]
     fn completion_requires_an_exact_header_and_retains_reply_identity() {
