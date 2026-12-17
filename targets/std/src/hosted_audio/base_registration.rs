@@ -205,7 +205,14 @@ mod tests {
         assert_eq!(offers[0].authority_requirements.len(), 1);
         let chime = conduit_std_offers::startup_chime_offer();
         assert!(ad.capabilities.contains(&chime));
-        let mut expected = vec![offers[0].capability_id.clone(), chime.capability_id];
+        let observed_replies = conduit_std_offers::audio_observed_reply_play_offer();
+        assert_eq!(observed_replies.authority_requirements.len(), 1);
+        assert!(ad.capabilities.contains(&observed_replies));
+        let mut expected = vec![
+            offers[0].capability_id.clone(),
+            chime.capability_id,
+            observed_replies.capability_id,
+        ];
         expected.sort();
         assert_eq!(base.capability_ids, expected);
         let before = host.advertisement().clone();
