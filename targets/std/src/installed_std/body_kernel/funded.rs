@@ -89,6 +89,10 @@ impl TickPreparationLayout {
             if part.plan.fragments.len() != 1 {
                 return Err("funded Tick requires one local fragment per Plot".into());
             }
+            add(
+                &mut tick_vectors,
+                super::super::body_chat_prompt_back::provider_preparation_bytes(&part.plan.fragments[0]),
+            )?;
             for gear in &part.plan.fragments[0].placements {
                 if !matches!(
                     gear.implementation_id.as_str(),
@@ -109,6 +113,8 @@ impl TickPreparationLayout {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
+                        | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+                        | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
@@ -186,6 +192,12 @@ impl TickPreparationLayout {
                 } else if let Some(selected) = residence.filter(|_| residence::supports_back(gear))
                 {
                     residence::backing_bytes(request, gear, selected)?
+                } else if matches!(
+                    gear.implementation_id.as_str(),
+                    conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+                        | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                ) {
+                    0
                 } else {
                     startup::backing_bytes(gear, &budget, selected_playback)?
                 };
@@ -333,6 +345,7 @@ impl TickPreparationLayout {
 }
 fn metadata(bytes: &mut usize, layout: &FragmentSetLayout, parts: usize) -> Result<(), String> {
     let nodes = usize::from(layout.nodes);
+    add(bytes, host_calls::chat_prompt::retained_table_bytes(nodes))?;
     add(bytes, array::<Option<String>>(MAX_NODES)?)?;
     add(
         bytes,

@@ -1,5 +1,6 @@
 //! Exact installed Host Call dispatch, preserving the existing selected handlers.
 use super::*;
+pub(super) mod chat_prompt;
 mod conversation_context;
 mod file_effects;
 impl BodyKernel<'_> {
@@ -64,6 +65,9 @@ impl BodyKernel<'_> {
             })?;
         if operation.contract_id.as_str() == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
             return self.accept_conversation_context(request);
+        }
+        if chat_prompt::handles(operation.contract_id.as_str()) {
+            return self.chat_prompts.complete(&mut self.scheduler, operation, request);
         }
         if self.residences.handles(operation, request) {
             return self

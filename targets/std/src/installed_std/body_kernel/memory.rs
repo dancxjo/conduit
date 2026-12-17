@@ -139,6 +139,8 @@ impl BodyKernel<'_> {
         maximum_identity_bytes: usize,
     ) -> Result<BodyMemoryReceipt, String> {
         if self.creche.is_some()
+            || self.conversation_context.is_some()
+            || !self.chat_prompts.is_empty()
             || self.input_origin.is_some()
             || self.parsec_map.is_some()
             || self.parsec_terminal.is_some()

@@ -118,6 +118,10 @@ impl<'a> BodyKernel<'a> {
                 && !todo_checkpoint_read(operation)
                 && !face(operation)
                 && !startup::supports(operation)
+                && !(funding.is_some()
+                    && (operation.contract_id.as_str()
+                        == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+                        || host_calls::chat_prompt::handles(operation.contract_id.as_str())))
                 && !native_source
                     .iter()
                     .flatten()
@@ -444,6 +448,10 @@ impl<'a> BodyKernel<'a> {
         )?;
         Ok(Self {
             conversation_context: None,
+            chat_prompts: host_calls::chat_prompt::ResidentChatPrompts::prepare(
+                &fragments,
+                usize::from(lowered.nodes),
+            ),
             startup_outputs: Vec::new(),
             startup_receipts: Vec::new(),
             startup_gates,

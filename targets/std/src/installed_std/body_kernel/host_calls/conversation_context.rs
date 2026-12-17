@@ -3,6 +3,20 @@ use super::*;
 use crate::installed_std::body_conversation_context_back::BodyConversationContextHost;
 
 impl BodyKernel<'_> {
+    pub(in crate::installed_std::body_kernel) fn require_conversation_context(
+        &self,
+    ) -> Result<(), String> {
+        if self.conversation_context.is_none()
+            && self.operations.iter().any(|operation| {
+                operation.contract_id.as_str()
+                    == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+            })
+        {
+            return Err("Body context has no admitted source for this Play".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn bind_conversation_context(
         &mut self,
         source: Option<&crate::BodyConversationContextSource>,

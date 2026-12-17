@@ -54,6 +54,7 @@ mod startup;
 
 pub(crate) struct BodyKernel<'a> {
     conversation_context: Option<super::body_conversation_context_back::BodyConversationContextHost>,
+    chat_prompts: host_calls::chat_prompt::ResidentChatPrompts,
     startup_outputs: Vec<(
         conduit_kernel::NodeId,
         crate::hosted_audio::startup_chime::PreparedChimeOutput,
@@ -406,6 +407,7 @@ impl<'a> BodyKernel<'a> {
     /// profile have installed Body routes. This admits execution shape only;
     /// Face action grants and current input-map authority remain separate.
     pub(crate) fn require_supported_execution(&self) -> Result<(), String> {
+        self.require_conversation_context()?;
         if self.operations.iter().any(|operation| {
             operation.contract_id.as_str()
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
