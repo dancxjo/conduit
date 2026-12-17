@@ -2006,6 +2006,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             todo_new_list,
             startup_member,
             authorize_startup_chime,
+            authorize_microphone_capture,
             ..
         } if protocol == PROTOCOL => runtime
             .start_owned_body_selected(
@@ -2014,6 +2015,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 startup_member.map(|s| *s),
                 0,
                 authorize_startup_chime.unwrap_or(false),
+                authorize_microphone_capture.unwrap_or(false),
             )
             .map(|()| Response::BodyRunRequested {
                 protocol: PROTOCOL,
@@ -2033,6 +2035,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 None,
                 startup_member.map(|s| *s),
                 renewals,
+                false,
                 false,
             )
             .map(|()| Response::BodyRunRequested {

@@ -12,6 +12,8 @@ pub(super) mod alarm_output;
 pub(super) mod patchbay_receiver;
 #[path = "continuing/startup.rs"]
 pub(super) mod startup;
+#[path = "continuing/wake_effects.rs"]
+mod wake_effects;
 use conduit_std_host::{RunControl, RunControlRequestId, StdHost};
 use std::{
     path::Path,
@@ -74,11 +76,29 @@ impl Owner {
             .map(|play| &play.active_play_id)
     }
 
+    #[cfg(test)]
     pub(crate) fn start_service_run(
         &mut self,
         root: &Path,
         maximum_millis: u64,
         authorize_startup_chime: bool,
+        renewals: u16,
+    ) -> Result<RunWorker, String> {
+        self.start_service_run_with_effects(
+            root,
+            maximum_millis,
+            authorize_startup_chime,
+            false,
+            renewals,
+        )
+    }
+
+    pub(crate) fn start_service_run_with_effects(
+        &mut self,
+        root: &Path,
+        maximum_millis: u64,
+        authorize_startup_chime: bool,
+        authorize_microphone_capture: bool,
         renewals: u16,
     ) -> Result<RunWorker, String> {
         if !(1..=MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
@@ -103,22 +123,13 @@ impl Owner {
             .iter()
             .map(|source| (&source.source, &source.plot))
             .collect();
-        let chime = if authorize_startup_chime {
-            if !sources.iter().any(|source| {
-                source.plot.expanded.gears.iter().any(|gear| {
-                    gear.kind_id.as_str() == conduit_semantic_catalog::STARTUP_CHIME_KIND
-                })
-            }) {
-                return Err("Body has no retained Startup Chime".into());
-            }
-            let mut nonce = [0_u8; 16];
-            getrandom::fill(&mut nonce).map_err(|_| "startup chime grant entropy unavailable")?;
-            let grant_id = format!("wake/startup-chime/{:032x}", u128::from_be_bytes(nonce));
-            Some(self.host.startup_chime_authority_grant(&grant_id)?)
-        } else {
-            None
-        };
-        self.plan_workset_for_wake(&borrowed, chime.as_ref())?;
+        let grants = wake_effects::prepare(
+            &self.host,
+            &borrowed,
+            authorize_startup_chime,
+            authorize_microphone_capture,
+        )?;
+        self.plan_workset_for_wake(&borrowed, &grants)?;
         // Source/catalog ownership is preparation-only; the one finite worker
         // receives the sealed complete Body Plan, never parser contexts.
         drop(borrowed);

@@ -49,7 +49,7 @@ fn checked_todo_initial_selects_the_installed_host_before_owner_planning() {
     let mut owner = Owner::open(scoped, resident(&plot), None, "Groceries").unwrap();
     let unrelated = crate::plot_source::parse(SOURCE).unwrap();
     assert!(owner
-        .plan_partition_with_source(&unrelated, &plot, &resident(&plot), &advertised, None)
+        .plan_partition_with_source(&unrelated, &plot, &resident(&plot), &advertised, &[])
         .is_err());
     owner.plan_with_source(&source, &plot).unwrap();
     let planned = &owner.session.realization().unwrap().plan.plots[0].plan;
