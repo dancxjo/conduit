@@ -337,8 +337,13 @@ impl WhisperSpeechAdapter {
             self.limits.maximum_text_bytes,
             &mut transcript_bytes,
         )?;
+        // whisper-cli writes this sentinel to its text file for a no-speech segment.
+        let transcript = match transcript.trim() {
+            "[BLANK_AUDIO]" => "",
+            text => text,
+        };
         self.complete_transcript(
-            transcript.trim(),
+            transcript,
             running.audio_sha256,
             running.audio_extent_bytes,
             diagnostic_bytes as u16,
