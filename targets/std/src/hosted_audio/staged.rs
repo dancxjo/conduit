@@ -455,13 +455,21 @@ mod tests {
     fn below_lead_pcm_waits_for_input_close_and_drains_to_selected_sink() {
         let mut session =
             StagedPlaybackSession::prepare(selection(FakePlaybackBehavior::Success)).unwrap();
-        session.write_frame(&frame()).unwrap();
-        assert_eq!(session.report().metrics.blocks_committed, 0);
+        // A short property reading can exceed the previous 1.25-second
+        // lead and still fit below the two-second queue limit.
+        let blocks = 72_000 / u32::from(PERIOD_FRAMES);
+        let frames = u64::from(blocks) * u64::from(PERIOD_FRAMES);
+        for index in 0..blocks {
+            session
+                .write_frame(&frame_at(u64::from(index) * u64::from(PERIOD_FRAMES)))
+                .unwrap();
+        }
+        assert!(!session.shared.0.lock().unwrap().started);
         assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
         session.drain().unwrap();
         let report = session.report();
-        assert_eq!(report.metrics.blocks_committed, 1);
-        assert_eq!(report.metrics.frames_committed, u64::from(PERIOD_FRAMES));
+        assert_eq!(report.metrics.blocks_committed, blocks);
+        assert_eq!(report.metrics.frames_committed, frames);
         assert_eq!(report.controlled_staging_bytes, SPOKEN_QUEUE_BYTES);
         assert_eq!(report.lifecycle, PlaybackLifecycle::StoppedClosed);
         assert!(report.drain_completed);

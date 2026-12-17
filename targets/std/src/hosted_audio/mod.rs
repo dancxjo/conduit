@@ -39,7 +39,10 @@ pub const PERIOD_FRAMES: u16 = conduit_semantic_catalog::AUDIO_PLAY_ALSA_PERIOD_
 pub const BUFFER_FRAMES: u16 = conduit_semantic_catalog::AUDIO_PLAY_ALSA_BUFFER_FRAMES;
 pub const SOURCE_CLOCK_ID: u64 = 1;
 pub const SPOKEN_QUEUE_FRAMES: u32 = 96_000;
-pub const SPOKEN_START_FRAMES: u32 = 60_000;
+// The existing two-second queue bounds the playout lead. A shorter finite
+// stream starts when its close arrives, so gaps between remote blocks cannot
+// starve the tail of a short reply.
+pub const SPOKEN_START_FRAMES: u32 = SPOKEN_QUEUE_FRAMES;
 /// In-flight storage remains finite and independent of total Play work.
 pub const SPOKEN_QUEUE_BLOCKS: usize = 3_072;
 pub const SPOKEN_QUEUE_BYTES: u32 = staged::SPOKEN_QUEUE_STORAGE_BYTES;
