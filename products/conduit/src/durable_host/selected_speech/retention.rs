@@ -20,7 +20,9 @@ impl RetentionSelection {
         ) {
             (None, None) => Ok(None),
             (Some(maximum_artifacts), Some(maximum_bytes))
-                if (options.selected_speech || options.selected_artifact_speech)
+                if (options.selected_speech
+                    || options.selected_artifact_speech
+                    || options.selected_ryan_artifact_speech)
                     && !options.without_selected_speech =>
             {
                 let selection = Self {
@@ -40,6 +42,19 @@ impl RetentionSelection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_ryan_accepts_explicit_retention_bounds() {
+        let options = InstalledSpeechOptions {
+            selected_ryan_artifact_speech: true,
+            speech_artifact_maximum_artifacts: Some(8),
+            speech_artifact_maximum_bytes: Some(8 * 1024 * 1024),
+            ..Default::default()
+        };
+        let selection = RetentionSelection::from_options(&options).unwrap().unwrap();
+        assert_eq!(selection.maximum_artifacts, 8);
+        assert_eq!(selection.maximum_bytes, 8 * 1024 * 1024);
+    }
+
     #[test]
     fn retention_requires_explicit_selection_and_both_finite_bounds() {
         assert!(
