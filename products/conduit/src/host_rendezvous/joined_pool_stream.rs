@@ -1,6 +1,6 @@
 //! Poll one selected pool member while its joined Line remains interruptible.
 
-use super::{JoinedIngress, RendezvousLine, decode_joined, receive_joined};
+use super::{decode_joined, receive_joined, JoinedIngress, RendezvousLine};
 use conduit_core::{ActivePlayIdentity, Plan, PoolSelectionEvidence};
 use std::{path::Path, time::Duration};
 
@@ -37,10 +37,14 @@ impl<'a> JoinedPoolStream<'a> {
         &mut self,
         line: &mut impl RendezvousLine,
     ) -> Result<JoinedIngress, String> {
+        // Check for queued peer control before polling the provider. An
+        // exchange may have just opened output credit for an already ready chunk.
+        let mut peer_wait = Duration::from_millis(1);
         while self.poll_due {
-            if let Some(frame) = line.poll_receive(Duration::from_millis(25))? {
+            if let Some(frame) = line.poll_receive(peer_wait)? {
                 return decode_joined(frame);
             }
+            peer_wait = Duration::from_millis(25);
             let active = self
                 .stream
                 .as_ref()
