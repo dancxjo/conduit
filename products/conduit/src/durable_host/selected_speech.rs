@@ -255,7 +255,11 @@ impl Selection {
                 config.host_id.clone(),
                 config.boot_id.clone(),
                 config.offer_generation,
-                "grant/installed-selected-speech".into(),
+                format!(
+                    "grant/installed-speech-synthesis/{}",
+                    config.boot_id.as_str()
+                )
+                .into(),
                 Duration::from_secs(30),
             )
             .map_err(|error| format!("initialize configured speech provider: {error:?}"))
