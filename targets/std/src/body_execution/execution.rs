@@ -279,6 +279,7 @@ impl StdHost {
             )?
         };
         if funded.is_some() {
+            kernel.bind_conversation_context(self.body_conversation_context.as_ref())?;
             kernel.prepare_face_contribution_routes(
                 request.wake,
                 request.plan,

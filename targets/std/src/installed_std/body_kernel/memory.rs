@@ -115,6 +115,8 @@ fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
                 .ok_or_else(|| "startup gate backing overflow".into())
         }
         InstalledBack::Inactive
+        | InstalledBack::BodyChatPrompt(_)
+        | InstalledBack::BodyConversationContext(_)
         | InstalledBack::PatchbayInteraction(_)
         | InstalledBack::SelectedNativeSource(_) => Ok(0),
         _ => Err("IMAGE memory receipt lacks a complete owned Back accounting".into()),
@@ -139,8 +141,6 @@ impl BodyKernel<'_> {
         maximum_identity_bytes: usize,
     ) -> Result<BodyMemoryReceipt, String> {
         if self.creche.is_some()
-            || self.conversation_context.is_some()
-            || !self.chat_prompts.is_empty()
             || self.input_origin.is_some()
             || self.parsec_map.is_some()
             || self.parsec_terminal.is_some()
@@ -156,6 +156,7 @@ impl BodyKernel<'_> {
             return Err("IMAGE memory receipt supports direct tick only; provider/input/activation cases are unsupported".into());
         }
         let mut bytes = core::mem::size_of::<InstalledScheduler>();
+        add(&mut bytes, self.chat_prompts.backing_bytes())?;
         add(
             &mut bytes,
             self.residences

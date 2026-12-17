@@ -500,7 +500,10 @@ impl Owner {
             }
             if let Some(resident) = resident {
                 resident.commit(&startup)?;
-                ResidentParticipant::publish_conversation_context(self)?;
+                super::super::continuing::startup::publish_conversation_context(
+                    self,
+                    self.host.current().body_conversation_context_source().as_ref(),
+                )?;
                 resident.publish_patchbay(self);
             }
         }

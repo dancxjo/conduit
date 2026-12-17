@@ -60,6 +60,7 @@ struct LocalWorker {
     started: Receiver<(BodyPlayIdentity, Wake)>,
     faces: runtime_face::RuntimeFaceReceiver,
     alarms: Option<alarm_output::AlarmInbox>,
+    conversation_context: Option<conduit_std_host::BodyConversationContextSource>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
     acknowledge: Option<SyncSender<Result<Option<CommittedBodyStartup>, String>>>,
     thread: Option<JoinHandle<WorkerOutcome>>,
@@ -130,6 +131,7 @@ impl Owner {
             .clone();
         let needs_startup = startup::needs_startup(&proposed.plan);
         let host = self.host.take_for_play()?;
+        let conversation_context = host.body_conversation_context_source();
         let control = RunControl::default();
         let patchbay = match patchbay_receiver::prepare(
             &host,
@@ -306,6 +308,7 @@ impl Owner {
                 started: started_rx,
                 faces,
                 alarms,
+                conversation_context,
                 patchbay,
                 acknowledge: Some(ack_tx),
                 thread: Some(thread),
@@ -396,7 +399,11 @@ impl LocalWorker {
     pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
         match self.started.try_recv() {
             Ok((play, wake)) => {
-                let result = startup::retain_acknowledgment(owner, root, play, wake);
+                let result = startup::retain_acknowledgment(owner, root, play, wake)
+                    .and_then(|ack| {
+                        startup::publish_conversation_context(owner, self.conversation_context.as_ref())?;
+                        Ok(ack)
+                    });
                 if let Some(acknowledge) = self.acknowledge.take() {
                     let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
                     let _ = acknowledge.send(result);

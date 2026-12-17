@@ -28,22 +28,31 @@ impl ResidentChatPrompts {
             .iter()
             .all(|fragment| body_chat_prompt_back::provider_preparation_bytes(fragment) == 0)
         {
-            return Self(Vec::new());
+            return Self {
+                hosts: Vec::new(),
+                provider_backing: 0,
+            };
         }
         let mut hosts = Vec::with_capacity(nodes);
+        let mut provider_backing = 0;
         for fragment in fragments {
             let prepared = body_chat_prompt_back::prepare_hosts(fragment);
             if prepared.is_empty() {
                 hosts.extend((0..fragment.placements.len()).map(|_| None));
             } else {
+                provider_backing += body_chat_prompt_back::provider_preparation_bytes(fragment)
+                    - retained_table_bytes(fragment.placements.len());
                 hosts.extend(prepared);
             }
         }
-        Self(hosts)
+        Self {
+            hosts,
+            provider_backing,
+        }
     }
 
-    pub(in crate::installed_std::body_kernel) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub(in crate::installed_std::body_kernel) fn backing_bytes(&self) -> usize {
+        retained_table_bytes(self.hosts.capacity()) + self.provider_backing
     }
 
     pub(super) fn complete(
@@ -56,7 +65,7 @@ impl ResidentChatPrompts {
             .host_value(request.input.value)
             .map_err(|error| format!("resident Chat input: {error:?}"))?;
         let output = self
-            .0
+            .hosts
             .get_mut(usize::from(request.node.0))
             .and_then(Option::as_mut)
             .ok_or("resident Chat has no admitted prompt provider")?
