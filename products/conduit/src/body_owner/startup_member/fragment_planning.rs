@@ -22,6 +22,13 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 }
 
+/// A checked cohort proposal, before the Owner publishes a Body Plan.
+struct PreparedCohortWorkset {
+    partitions: Vec<BodyPlotPlan>,
+    masks: Vec<BodyMaskTopology>,
+    admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
+}
+
 impl Owner {
     pub(super) fn plan_fragment_member_workset(
         &mut self,
@@ -30,6 +37,40 @@ impl Owner {
         body_time: Option<conduit_core::BodyTimeRequirement>,
         now_millis: u64,
     ) -> Result<Vec<conduit_face::PlannedMaskPlot>, String> {
+        let prepared = self.prepare_fragment_member_workset(
+            &self.session.evidence().body.workset,
+            members,
+            plots,
+            body_time.is_some(),
+            now_millis,
+        )?;
+        let owner = self.host.advertisement();
+        match body_time {
+            Some(requirement) => self.session.propose_with_body_time(
+                prepared.partitions,
+                requirement,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+            None => self.session.propose_with_masks(
+                prepared.partitions,
+                prepared.masks,
+                &owner.host_id,
+                &owner.boot_id,
+            ),
+        }
+        .map_err(debug)?;
+        Ok(prepared.admitted_masks)
+    }
+
+    fn prepare_fragment_member_workset(
+        &self,
+        required_workset: &BodyWorkset,
+        members: &[&StartupMemberSelection],
+        plots: &[FragmentPlotSelection<'_>],
+        body_time_required: bool,
+        now_millis: u64,
+    ) -> Result<PreparedCohortWorkset, String> {
         self.require_workset_recovered()?;
         let owner = self.host.advertisement();
         let include_owner = plots.iter().any(|plot| {
@@ -45,10 +86,10 @@ impl Owner {
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
-        if body_time.is_some() && plots.iter().any(|plot| plot.mask) {
+        if body_time_required && plots.iter().any(|plot| plot.mask) {
             return Err("selected cohort Masks require an untimed Body Plan".into());
         }
-        if include_owner && body_time.is_some() {
+        if include_owner && body_time_required {
             return Err("coordinating Host placements require an untimed Body Plan".into());
         }
         let mut hosts = Vec::with_capacity(host_count);
@@ -77,7 +118,7 @@ impl Owner {
                 .map(|plot| resident(plot.checked)),
         )
         .map_err(debug)?;
-        if supplied != self.session.evidence().body.workset {
+        if &supplied != required_workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
         let mask_grants = if include_owner && plots.iter().any(|plot| plot.mask) {
@@ -173,35 +214,22 @@ impl Owner {
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected member set".into());
         }
-        match body_time {
-            Some(requirement) => self.session.propose_with_body_time(
-                partitions,
-                requirement,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-            None => {
-                let topologies = if masks.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![BodyMaskTopology {
-                        face: BodyFaceSelector {
-                            plot: None,
-                            source_placement_id: None,
-                        },
-                        chains: masks,
-                    }]
-                };
-                self.session.propose_with_masks(
-                    partitions,
-                    topologies,
-                    &owner.host_id,
-                    &owner.boot_id,
-                )
-            }
-        }
-        .map_err(debug)?;
-        Ok(admitted_masks)
+        let masks = if masks.is_empty() {
+            Vec::new()
+        } else {
+            vec![BodyMaskTopology {
+                face: BodyFaceSelector {
+                    plot: None,
+                    source_placement_id: None,
+                },
+                chains: masks,
+            }]
+        };
+        Ok(PreparedCohortWorkset {
+            partitions,
+            masks,
+            admitted_masks,
+        })
     }
 }
 
