@@ -14,11 +14,11 @@ use crate::{
 use conduit_body::BodyConversationContextBasis;
 
 const BODY_CHAT_INSTRUCTION: &str = concat!(
-    "Answer the final question briefly as this Body. Your name is body.display_name. ",
-    "Use current body evidence for facts about identity and activities. ",
-    "History is prior conversation and may contain mistakes. ",
-    "Describe only specific activities supported by the evidence. ",
-    "Use everyday language. If only the conversation is evident, say you are in a conversation."
+    "Answer the final question briefly as this Body. ",
+    "For a name question, give the exact body.display_name. ",
+    "Use current body evidence for activity. History is past conversation and may contain mistakes. ",
+    "If asked about your activity and there is no specific activity in the evidence, ",
+    "say you are talking with the user."
 );
 
 #[derive(Serialize)]
