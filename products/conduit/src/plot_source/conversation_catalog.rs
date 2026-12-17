@@ -122,4 +122,34 @@ mod tests {
             super::super::parse("plot unknown { model: ollama/ambient-generate }.").unwrap();
         assert!(source.check().is_err());
     }
+
+    #[test]
+    fn public_catalog_admits_the_deterministic_speaker_mask() {
+        let checked = super::super::parse(include_str!(
+            "../../../../plots/spoken-direct-speaker/main.conduit"
+        ))
+        .unwrap();
+        checked.check().unwrap();
+        let mask = checked.expand_entry_for_authoring().unwrap();
+        conduit_face::MaskPlot::admit(&mask).unwrap();
+        let audio_sinks: std::collections::BTreeSet<_> = mask
+            .expanded
+            .connections
+            .iter()
+            .filter(|cord| cord.source_port_id.as_str() == "converted")
+            .map(|cord| cord.sink_gear_id.as_str())
+            .collect();
+        assert_eq!(audio_sinks.len(), 2);
+        for kind in [
+            "face/direct-face-wording",
+            "face/direct-artifact-show",
+            "audio/play",
+        ] {
+            assert!(mask
+                .expanded
+                .gears
+                .iter()
+                .any(|gear| gear.kind_id.as_str() == kind));
+        }
+    }
 }
