@@ -1,6 +1,11 @@
 //! Original owner authentication; neither membership nor TLS is a startup grant.
 use super::*;
 use sha2::Digest;
+
+// Leave room below the verifier's 30-second ceiling for ordinary Host
+// clock skew. This only shortens the lifetime of the issued challenge.
+const ISSUED_STARTUP_CHALLENGE_MILLIS: u64 = 28_000;
+
 impl DurableHostRuntime {
     pub(super) fn begin_startup_member_resume(
         &mut self,
@@ -65,7 +70,7 @@ impl DurableHostRuntime {
         }
         challenge.federation.nonce = nonce;
         challenge.federation.expires_at_millis = now
-            .checked_add(30_000)
+            .checked_add(ISSUED_STARTUP_CHALLENGE_MILLIS)
             .ok_or("startup challenge expiry overflow")?;
         let challenge = Box::new(challenge.bind_session()?);
         let member_signature = crate::durable_host::sign_startup_member_challenge(

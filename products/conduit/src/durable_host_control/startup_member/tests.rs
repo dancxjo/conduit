@@ -181,6 +181,18 @@ fn failed_proof_and_foreign_pin_never_create_a_ticket_or_fence_ordinary_control(
 }
 
 #[test]
+fn issued_challenge_is_valid_when_the_owner_clock_is_slightly_behind() {
+    let mut f = fixture();
+    let member_now = crate::durable_host::current_time_millis().unwrap();
+    let (challenge, _) = begin(&mut f);
+    let earlier_owner_now = member_now - 1_500;
+    assert!(f
+        .identity
+        .sign_startup_challenge(&challenge, earlier_owner_now)
+        .is_ok());
+}
+
+#[test]
 fn expired_original_challenge_refuses_without_ticket_then_allows_ordinary_control() {
     let mut f = fixture();
     let (mut challenge, _) = begin(&mut f);
