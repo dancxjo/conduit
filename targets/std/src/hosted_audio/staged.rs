@@ -5,7 +5,7 @@ use super::{
     PERIOD_FRAMES, SAMPLE_RATE_HZ, SOURCE_CLOCK_ID, SPOKEN_QUEUE_BLOCKS, SPOKEN_QUEUE_BYTES,
     SPOKEN_QUEUE_FRAMES, SPOKEN_START_FRAMES,
 };
-use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+use conduit_audio::{ObservedPcmDrain, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -33,6 +33,8 @@ struct Queue {
     started: bool,
     input_closed: bool,
     stop_requested: bool,
+    reply_boundary: bool,
+    reply_receipt: Option<(ObservedPcmDrain, PlaybackReport)>,
     failure: Option<PlaybackFailure>,
     #[cfg(test)]
     hold_clock: bool,
@@ -78,6 +80,8 @@ impl StagedPlaybackSession {
                 started: false,
                 input_closed: false,
                 stop_requested: false,
+                reply_boundary: false,
+                reply_receipt: None,
                 failure: None,
                 #[cfg(test)]
                 hold_clock: false,
@@ -198,6 +202,35 @@ impl StagedPlaybackSession {
         self.join()
     }
 
+    /// Drain one admitted utterance without retiring the queue or worker.
+    pub(super) fn drain_reply(&mut self) -> Result<ObservedPcmDrain, PlaybackFailure> {
+        if self.closed || self.expected_start_frame.is_none() {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        let (lock, ready) = &*self.shared;
+        let mut queue = lock.lock().map_err(|_| PlaybackFailure::DrainFailed)?;
+        if queue.reply_boundary || queue.input_closed || queue.stop_requested {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        queue.reply_boundary = true;
+        queue.started = true;
+        ready.notify_all();
+        let (receipt, report) = loop {
+            if let Some(failure) = queue.failure {
+                return Err(failure);
+            }
+            if let Some(receipt) = queue.reply_receipt.take() {
+                break receipt;
+            }
+            queue = ready
+                .wait(queue)
+                .map_err(|_| PlaybackFailure::DrainFailed)?;
+        };
+        self.expected_start_frame = None;
+        self.report = Some(report);
+        Ok(receipt)
+    }
+
     pub(super) fn stop(&mut self) -> Result<(), PlaybackFailure> {
         if self.worker.is_none() {
             return Ok(());
@@ -257,6 +290,7 @@ impl Drop for StagedPlaybackSession {
 }
 
 fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResult {
+    let mut rearm = false;
     loop {
         let next = {
             let (lock, ready) = &*shared;
@@ -287,6 +321,9 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                         let outcome = device.drain();
                         return (device, outcome);
                     }
+                    if queue.reply_boundary {
+                        break None;
+                    }
                 }
                 queue = match ready.wait(queue) {
                     Ok(queue) => queue,
@@ -294,15 +331,44 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                 };
             }
         };
-        if let Some(block) = next {
-            if let Err(failure) = device.write_frame(&block.bytes[..usize::from(block.length)]) {
-                let (lock, ready) = &*shared;
-                if let Ok(mut queue) = lock.lock() {
-                    queue.failure = Some(failure);
+        let result = if let Some(block) = next {
+            let reset = if rearm {
+                rearm = false;
+                device.reset_drained_reply()
+            } else {
+                Ok(())
+            };
+            reset.and_then(|()| device.write_frame(&block.bytes[..usize::from(block.length)]))
+        } else {
+            device
+                .drain()
+                .and_then(|()| device.drained_pcm())
+                .and_then(|receipt| {
+                    let (lock, ready) = &*shared;
+                    let mut queue = lock.lock().map_err(|_| PlaybackFailure::DrainFailed)?;
+                    let mut report = device.report();
+                    report.backend = if report.backend == "deterministic-playback-fixture@1" {
+                        "deterministic-bounded-speech-fixture@1"
+                    } else {
+                        "alsa-aplay-bounded-speech@1"
+                    };
+                    report.controlled_staging_bytes = SPOKEN_QUEUE_BYTES;
+                    report.timing_class = "finite-staged-hosted-best-effort";
+                    queue.reply_receipt = Some((receipt, report));
+                    queue.reply_boundary = false;
+                    queue.started = false;
+                    rearm = true;
                     ready.notify_all();
-                }
-                return (device, Err(failure));
+                    Ok(())
+                })
+        };
+        if let Err(failure) = result {
+            let (lock, ready) = &*shared;
+            if let Ok(mut queue) = lock.lock() {
+                queue.failure = Some(failure);
+                ready.notify_all();
             }
+            return (device, Err(failure));
         }
     }
 }

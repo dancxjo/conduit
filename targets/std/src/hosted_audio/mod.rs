@@ -167,18 +167,25 @@ impl HostedPlaybackSelection {
         self.playback_realization(
             host_id,
             "audio-play-observed-pcm-replies",
+            PlaybackDeliveryMode::BoundedSpeech,
             "drain-at-reply-boundary-stop-on-cancel",
         )
     }
 
     pub fn realization_advertisement(&self, host_id: HostId) -> RealizationAdvertisement {
-        self.playback_realization(host_id, "audio-play-alsa-hw", "drain-on-input-close-stop-on-cancel")
+        self.playback_realization(
+            host_id,
+            "audio-play-alsa-hw",
+            self.delivery_mode,
+            "drain-on-input-close-stop-on-cancel",
+        )
     }
 
     fn playback_realization(
         &self,
         host_id: HostId,
         capability: &str,
+        delivery_mode: PlaybackDeliveryMode,
         drain_policy: &str,
     ) -> RealizationAdvertisement {
         use conduit_semantic_catalog::*;
@@ -202,31 +209,32 @@ impl HostedPlaybackSelection {
             ),
             label(
                 AUDIO_BACKEND_CHARACTERISTIC,
-                match self.delivery_mode {
+                match delivery_mode {
                     PlaybackDeliveryMode::Direct => "alsa-aplay-direct-hw@1",
                     PlaybackDeliveryMode::BoundedSpeech => "alsa-aplay-bounded-speech@1",
                 },
             ),
             label(
                 AUDIO_STARTUP_POLICY_CHARACTERISTIC,
-                match self.delivery_mode {
+                match delivery_mode {
                     PlaybackDeliveryMode::Direct => "start-on-first-committed-frame",
                     PlaybackDeliveryMode::BoundedSpeech => {
-                        "start-after-60000-queued-frames-or-input-close"
+                        if capability == "audio-play-observed-pcm-replies" {
+                            "start-after-60000-queued-frames-or-reply-boundary"
+                        } else {
+                            "start-after-60000-queued-frames-or-input-close"
+                        }
                     }
                 },
             ),
-            label(
-                AUDIO_DRAIN_POLICY_CHARACTERISTIC,
-                drain_policy,
-            ),
+            label(AUDIO_DRAIN_POLICY_CHARACTERISTIC, drain_policy),
             label(
                 AUDIO_TIMING_CLASS_CHARACTERISTIC,
                 "hosted-best-effort-measured",
             ),
             count(
                 AUDIO_CONTROLLED_STAGING_BYTES_CHARACTERISTIC,
-                match self.delivery_mode {
+                match delivery_mode {
                     PlaybackDeliveryMode::Direct => 0,
                     PlaybackDeliveryMode::BoundedSpeech => u64::from(SPOKEN_QUEUE_BYTES),
                 },
@@ -284,6 +292,11 @@ fn label(id: &str, value: &str) -> RealizationCharacteristic {
     )
 }
 
+pub(crate) fn observed_reply_backing_bytes(selection: &HostedPlaybackSelection) -> Option<usize> {
+    staged::preparation_bytes(selection)?
+        .checked_add(core::mem::size_of::<reply_playback::ReplyPlayback>())
+}
+
 pub(crate) enum PlaybackSession {
     Alsa(AlsaAplaySession),
     #[cfg(test)]
@@ -304,10 +317,15 @@ impl PlaybackSession {
         if selection.uses_bounded_speech_queue() {
             return Err("observed reply playback requires the selected direct speaker".into());
         }
-        Ok(Self::Observed(Box::new(reply_playback::ReplyPlayback::new(selection))))
+        Ok(Self::Observed(Box::new(
+            reply_playback::ReplyPlayback::new(selection)?,
+        )))
     }
 
-    pub(crate) fn reply_event(&mut self, input: &[u8]) -> Result<Option<conduit_audio::ReplyPlaybackCompletion>, PlaybackFailure> {
+    pub(crate) fn reply_event(
+        &mut self,
+        input: &[u8],
+    ) -> Result<Option<conduit_audio::ReplyPlaybackCompletion>, PlaybackFailure> {
         match self {
             Self::Observed(session) => session.event(input),
             _ => Err(PlaybackFailure::InvalidLifecycle),

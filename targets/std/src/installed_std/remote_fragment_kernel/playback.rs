@@ -22,14 +22,22 @@ pub(crate) fn preparation_bytes(
     }
     let selection =
         selection.ok_or("remote audio/play requires an installed playback selection")?;
-    let staged = selection
-        .staged_backing_bytes()
+    let backing = crate::hosted_audio::startup_chime::layout::preparation_bytes(selection)?;
+    selected_playbacks(fragment).try_fold(0_usize, |total, placement| {
+        let staged = if placement.implementation_id.as_str()
+            == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+        {
+            crate::hosted_audio::observed_reply_backing_bytes(selection)
+        } else {
+            selection.staged_backing_bytes()
+        }
         .ok_or("remote audio/play staging backing overflow")?;
-    crate::hosted_audio::startup_chime::layout::preparation_bytes(selection)?
-        .checked_add(staged)
-        .and_then(|bytes| bytes.checked_add(core::mem::size_of::<(NodeId, PlaybackSession)>()))
-        .and_then(|bytes| bytes.checked_mul(count))
-        .ok_or_else(|| "remote audio/play preparation backing overflow".into())
+        total
+            .checked_add(backing)
+            .and_then(|bytes| bytes.checked_add(staged))
+            .and_then(|bytes| bytes.checked_add(core::mem::size_of::<(NodeId, PlaybackSession)>()))
+            .ok_or_else(|| "remote audio/play preparation backing overflow".into())
+    })
 }
 
 fn selected_playbacks(fragment: &PlanFragment) -> impl Iterator<Item = &conduit_core::PlannedGear> {

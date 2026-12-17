@@ -1,24 +1,24 @@
 //! Selected direct speaker custody for ordered reply events.
-use super::{HostedPlaybackSelection, PlaybackFailure, PlaybackReport, PlaybackSession};
+use super::{
+    staged::StagedPlaybackSession, HostedPlaybackSelection, PlaybackFailure, PlaybackReport,
+};
 use conduit_audio::{PcmReplyEvent, ReplyPlaybackCompletion};
 
 pub(crate) struct ReplyPlayback {
-    speaker: PlaybackSession,
+    speaker: StagedPlaybackSession,
     next_reply: u64,
     has_frames: bool,
     retired: bool,
-    rearm: bool,
 }
 
 impl ReplyPlayback {
-    pub(super) fn new(selection: HostedPlaybackSelection) -> Self {
-        Self {
-            speaker: PlaybackSession::resolved_direct(selection),
+    pub(super) fn new(selection: HostedPlaybackSelection) -> Result<Self, String> {
+        Ok(Self {
+            speaker: StagedPlaybackSession::prepare(selection)?,
             next_reply: 0,
             has_frames: false,
             retired: false,
-            rearm: false,
-        }
+        })
     }
 
     pub(super) fn event(
@@ -30,10 +30,6 @@ impl ReplyPlayback {
         }
         match PcmReplyEvent::decode(bytes).map_err(|_| PlaybackFailure::InvalidPcm)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == self.next_reply => {
-                if self.rearm {
-                    self.speaker.reset_drained_reply()?;
-                    self.rearm = false;
-                }
                 self.speaker.write_frame(encoded)?;
                 self.has_frames = true;
                 Ok(None)
@@ -43,11 +39,9 @@ impl ReplyPlayback {
                     .checked_add(1)
                     .ok_or(PlaybackFailure::InvalidLifecycle)?;
                 let completion = if self.has_frames {
-                    self.speaker.drain()?;
-                    self.rearm = true;
                     ReplyPlaybackCompletion::Drained {
                         reply,
-                        observed: self.speaker.drained_pcm()?,
+                        observed: self.speaker.drain_reply()?,
                     }
                 } else {
                     ReplyPlaybackCompletion::Empty { reply }
@@ -105,7 +99,7 @@ mod tests {
             conduit_core::OfferGeneration(1),
             FakePlaybackBehavior::Success,
         );
-        let mut sink = ReplyPlayback::new(selected);
+        let mut sink = ReplyPlayback::new(selected).unwrap();
         let frame = PcmFrameHeader::new(
             PcmSampleRepresentation::Signed16LittleEndian,
             48_000,
