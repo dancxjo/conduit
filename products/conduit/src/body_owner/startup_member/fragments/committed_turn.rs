@@ -137,7 +137,13 @@ impl CommittedTurn {
         Ok(self.direct_property.as_ref())
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(super) fn complete_direct_property(&mut self) {
+        if self.direct_property.is_some() {
+            self.clear();
+        }
+    }
+
+    fn clear(&mut self) {
         self.bytes[..self.length].fill(0);
         self.length = 0;
         self.sequence = None;

@@ -270,6 +270,10 @@ impl MaskBoundary {
             })
     }
 
+    pub(super) fn awaits_speaker(&self) -> bool {
+        self.played.is_none() && self.artifact.is_some() && self.has_selected_speaker()
+    }
+
     pub(super) fn confirm_speaker(
         &mut self,
         received: impl Iterator<Item = FragmentPlaybackCompletion>,

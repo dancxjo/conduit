@@ -371,8 +371,8 @@ impl Owner {
             result.kernels_drained &= resident_finished;
         }
         if let Some(local) = &mut cohort.local {
-            local.route_turn(
-                self,
+            local.route_turn(self)?;
+            local.confirm_mask_playback(
                 cohort.prepared.iter().flat_map(|member| {
                     member.playback.iter().filter(|completion| {
                         member.receipt.fragments.iter().any(|fragment| {

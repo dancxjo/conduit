@@ -55,11 +55,7 @@ impl LocalParticipant {
         Ok(())
     }
 
-    pub(super) fn route_turn(
-        &mut self,
-        owner: &mut super::Owner,
-        remote_playback: impl Iterator<Item = FragmentPlaybackCompletion>,
-    ) -> Result<(), String> {
+    pub(super) fn route_turn(&mut self, owner: &mut super::Owner) -> Result<(), String> {
         let Some(turn) = self.turn.as_mut().filter(|turn| turn.needs_route()) else {
             return Ok(());
         };
@@ -81,14 +77,6 @@ impl LocalParticipant {
             };
             mask.advance(active, &face, property.as_ref())?;
             if property.is_some() {
-                let local_playback = playback_completions(active)?;
-                let selected = &self.prepared.receipt().fragments;
-                let local_playback = local_playback.into_iter().filter(|completion| {
-                    selected.iter().any(|fragment| fragment.play == completion.play)
-                });
-                if mask.confirm_speaker(local_playback.chain(remote_playback))? {
-                    turn.clear();
-                }
                 return Ok(());
             }
             let Some((bound_face, show)) = mask.acknowledged_occurrence() else {
@@ -130,6 +118,30 @@ impl LocalParticipant {
             })
             .ok_or("committed turn origin differs from the current Plan")?;
         turn.route(origin, play, &face, &show)
+    }
+
+    pub(super) fn confirm_mask_playback(
+        &mut self,
+        remote_playback: impl Iterator<Item = FragmentPlaybackCompletion>,
+    ) -> Result<(), String> {
+        let Some(mask) = self.mask.as_mut().filter(|mask| mask.awaits_speaker()) else {
+            return Ok(());
+        };
+        let active = self
+            .active
+            .as_ref()
+            .ok_or("selected Mask fragment is not committed")?;
+        let local_playback = playback_completions(active)?;
+        let selected = &self.prepared.receipt().fragments;
+        let local_playback = local_playback.into_iter().filter(|completion| {
+            selected.iter().any(|fragment| fragment.play == completion.play)
+        });
+        if mask.confirm_speaker(local_playback.chain(remote_playback))? {
+            if let Some(turn) = &mut self.turn {
+                turn.complete_direct_property();
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn mask_receipt(&self) -> Option<serde_json::Value> {
