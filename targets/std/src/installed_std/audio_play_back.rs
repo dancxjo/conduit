@@ -51,7 +51,10 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
         }
 
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed || self.next_request >= self.work.blocks {
+            if self.pending.is_some() {
+                return StepOutcome::Await;
+            }
+            if self.closed || self.next_request >= self.work.blocks {
                 return step_fail(60);
             }
             let Ok(input) = BoundedValueRef::new(
@@ -121,8 +124,11 @@ impl AudioPlayBack {}
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     Ok(BackBudget {
-        value_items: 1,
-        value_bytes: DRAIN_MARKER.len() as u32,
+        // A consumed PCM block remains owned by its Host Call while the Cord
+        // admits the next block. The drain marker also stays in backing storage.
+        value_items: 2,
+        value_bytes: DRAIN_MARKER.len() as u32
+            + conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         host_requests: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?
             .blocks as usize
             + 1,

@@ -186,6 +186,125 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
 }
 
 #[test]
+fn playback_ingress_refills_before_the_previous_write_completes() {
+    use conduit_core::{port_id, ConnectionTrack, PortDirection};
+    use conduit_kernel::{scheduler::RemoteIngressOutcome, HostCallDisposition, HostCallOutcome};
+    use conduit_planner::{
+        default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
+        ForeBoundaryKey, PlanningOptions,
+    };
+    use conduit_plot::{
+        check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+    };
+
+    let host = host(FakePlaybackBehavior::Success);
+    let hosts = [host.advertisement().clone()];
+    let catalog = crate::installed_std::test_catalog();
+    let mut startup = catalog.startup_catalog().unwrap();
+    startup
+        .insert_value_kind_alias("PcmFrames", conduit_audio::AUDIO_PCM_INFO_ID.into())
+        .unwrap();
+    let source = r#"plot playback_ingress (
+ >> pcm: PcmFrames
+) {
+ speaker: audio/play
+ pcm >> speaker.audio
+}
+"#;
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authoring =
+        expand_canonical_plot_for_authoring(&checked, "playback_ingress", &catalog).unwrap();
+    let placements = default_expanded_placements(&authoring.expanded, &hosts).unwrap();
+    let maximum = conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES;
+    let port = port_id("pcm");
+    let boundaries = [(
+        ForeBoundaryKey {
+            direction: PortDirection::Input,
+            front_port_id: port.clone(),
+            track: ConnectionTrack::Payload,
+        },
+        ConnectionQueueLimits {
+            item_capacity: 1,
+            byte_capacity: maximum,
+        },
+    )]
+    .into_iter()
+    .collect();
+    let grant = host
+        .playback_authority_grant("grant/refilling-playback")
+        .unwrap();
+    let plan = plan_expanded_authoring_with_options(
+        &authoring,
+        &hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: maximum,
+            authority_grants: &[grant],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &boundaries,
+    )
+    .unwrap();
+    let mut runtime =
+        crate::InstalledRemoteFragment::prepare(&hosts[0], &plan.fragments[0], 1).unwrap();
+    let block = |start_frame| {
+        let header = conduit_audio::PcmFrameHeader::new(
+            conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
+            48_000,
+            conduit_audio::PcmChannelLayout::StereoLeftRight,
+            256,
+            1,
+            start_frame,
+            false,
+        )
+        .unwrap();
+        let mut encoded = header.encode().to_vec();
+        encoded.resize(encoded.len() + 256 * 4, 0);
+        encoded
+    };
+    let first = block(0);
+    let second = block(256);
+
+    assert_eq!(
+        runtime.admit_local_fore_input(&port, 0, &first).unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 0 }
+    );
+    runtime.step().unwrap();
+    let write = runtime.next_host_request().unwrap();
+    assert_eq!(runtime.host_request_view(write).unwrap().input, first);
+    assert_eq!(
+        runtime.admit_local_fore_input(&port, 1, &second).unwrap(),
+        RemoteIngressOutcome::Accepted { sequence: 1 }
+    );
+    assert_eq!(
+        runtime.admit_local_fore_input(&port, 2, &second).unwrap(),
+        RemoteIngressOutcome::Full { sequence: 2 }
+    );
+    runtime.step().unwrap();
+    assert!(runtime.next_host_request().is_none());
+    assert_eq!(runtime.host_request_view(write).unwrap().input, first);
+    runtime
+        .complete_host_call(
+            write,
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: None,
+                failure: None,
+            },
+        )
+        .unwrap();
+    runtime.step().unwrap();
+    runtime.step().unwrap();
+    let next = runtime.next_host_request().unwrap();
+    assert_eq!(runtime.host_request_view(next).unwrap().input, second);
+}
+
+#[test]
 fn discovery_offer_without_independent_authority_refuses_planning() {
     let host = host(FakePlaybackBehavior::Success);
     let error = fragment(&host, false).unwrap_err();
