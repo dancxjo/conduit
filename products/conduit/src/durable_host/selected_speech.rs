@@ -205,6 +205,10 @@ impl Selection {
         self.artifact_only && self.ryan
     }
 
+    pub(super) fn matches_artifact_voice(&self, provider: Option<&str>) -> bool {
+        self.is_artifact_voice() && provider == Some(self.provider_sha256.as_str())
+    }
+
     pub(super) fn prepare_artifact_voice(
         &self,
         config: &StdHostConfig,

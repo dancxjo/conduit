@@ -84,13 +84,19 @@ impl Selection {
         &self,
         speech: Option<&super::selected_speech::Selection>,
     ) -> Result<(), String> {
+        let checked = self.checked()?;
+        let bases = &checked.configuration().bases;
+        let voice = bases.iter().find(|base| base.kind == conduit_std_offers::SPEECH_SYNTHESIZER_BASE);
+        if let Some(voice) = voice {
+            let provider = voice.initialization.as_ref()
+                .and_then(|initialization| initialization.values.get("provider_sha256"))
+                .and_then(serde_json::Value::as_str);
+            if !speech.is_some_and(|selection| selection.matches_artifact_voice(provider)) {
+                return Err("checked voice IMAGE differs from the retained Ryan artifact provider".into());
+            }
+        }
         if speech.is_some_and(|selection| selection.uses_physical_speaker())
-            && self
-                .checked()?
-                .configuration()
-                .bases
-                .iter()
-                .any(|base| base.kind == "audio/speaker" && base.initialization.is_some())
+            && bases.iter().any(|base| base.kind == "audio/speaker" && base.initialization.is_some())
         {
             return Err("checked speaker conflicts with retained physical speech selection; explicitly remove one selection".into());
         }
@@ -116,6 +122,11 @@ impl Selection {
         } else {
             check(&self.source)?
         };
+        if self.host_image.is_none() && checked.configuration().bases.iter().any(|base| {
+            matches!(base.kind.as_str(), conduit_std_offers::SPEECH_SYNTHESIZER_BASE | conduit_std_offers::WAV_ARTIFACT_BASE)
+        }) {
+            return Err("selected artifact voice requires its exact canonical --image".into());
+        }
         if self.host_image.is_none() && ambient::selected(&checked) {
             return Err("selected Ambient source requires its exact canonical --image".into());
         }
@@ -316,6 +327,17 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                     | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION,
                 ) => {
                     recognition::validate(initialization)?;
+                }
+                Some(conduit_std_offers::RYAN_STREAM_IMPLEMENTATION) => {
+                    for name in ["provider_sha256", "language_coverage_sha256"] {
+                        if !initialization.values.get(name).and_then(serde_json::Value::as_str)
+                            .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|byte| {
+                                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                            }))
+                        {
+                            return Err(format!("checked artifact voice requires canonical {name}"));
+                        }
+                    }
                 }
                 Some(conduit_workspace_make::CPU_IMPLEMENTATION) => {
                     conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)?;
