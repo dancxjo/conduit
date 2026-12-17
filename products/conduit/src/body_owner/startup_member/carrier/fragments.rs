@@ -290,6 +290,9 @@ impl Carrier {
                 session_id,
                 global_play,
             } if session_id == self.session_id && &global_play == play => Ok(()),
+            Reply::Refused { code } if !code.is_empty() && code.len() <= 256 => {
+                Err(format!("startup member refused fragment Abort: {code}"))
+            }
             _ => Err("startup abort acknowledgment differs from the fragment Play".into()),
         }
     }

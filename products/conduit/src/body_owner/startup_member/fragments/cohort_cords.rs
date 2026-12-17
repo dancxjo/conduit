@@ -136,15 +136,20 @@ impl Owner {
                 remote.arm_fragment_cord(&cord)?;
             }
             remote.send_prepare_fragment_cord(&cord)?;
-            local.prepare_cord(
+            let local_result = local.prepare_cord(
                 &self.host,
                 root,
                 &proposal.wake,
                 &proposal.plan,
                 &cord,
                 false,
-            )?;
-            remote.receive_prepared_fragment_cord(&cord)?;
+            );
+            // Settle the exact in-flight reply even if the local handshake
+            // failed, so a later Abort does not read a Cord reply as its ACK.
+            let remote_result = remote.receive_prepared_fragment_cord(&cord);
+            remote_result.and(local_result).map_err(|error| {
+                format!("prepare protected Cord {:?}: {error}", cord.connection)
+            })?;
         } else {
             cohort.prepared[sink_index]
                 .carrier
@@ -152,15 +157,20 @@ impl Owner {
             cohort.prepared[sink_index]
                 .carrier
                 .send_prepare_fragment_cord(&cord)?;
-            cohort.prepared[source_index]
+            let source_sent = cohort.prepared[source_index]
                 .carrier
-                .send_prepare_fragment_cord(&cord)?;
-            cohort.prepared[sink_index]
+                .send_prepare_fragment_cord(&cord);
+            let sink_result = cohort.prepared[sink_index]
                 .carrier
-                .receive_prepared_fragment_cord(&cord)?;
-            cohort.prepared[source_index]
-                .carrier
-                .receive_prepared_fragment_cord(&cord)?;
+                .receive_prepared_fragment_cord(&cord);
+            let source_result = source_sent.and_then(|()| {
+                cohort.prepared[source_index]
+                    .carrier
+                    .receive_prepared_fragment_cord(&cord)
+            });
+            source_result.and(sink_result).map_err(|error| {
+                format!("prepare protected Cord {:?}: {error}", cord.connection)
+            })?;
         }
         Ok(true)
     }
