@@ -1,6 +1,7 @@
 //! Supervisor-owned, bounded current body-context feed.
 
-use conduit_body::BodyConversationContext;
+use conduit_body::{BodyConversationContext, BodyId};
+use conduit_core::OfferGeneration;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +11,8 @@ pub struct BodyConversationContextSource {
 }
 
 struct SourceState {
-    basis: SourceBasis,
+    body_sha256: [u8; 32],
+    basis: Option<SourceBasis>,
     encoded: Box<[u8]>,
     encoded_len: usize,
     staging: Box<[u8]>,
@@ -20,7 +22,6 @@ struct SourceState {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SourceBasis {
-    body_sha256: [u8; 32],
     wake_sha256: [u8; 32],
     wake_sequence: u64,
     revision: u64,
@@ -29,7 +30,6 @@ struct SourceBasis {
 impl SourceBasis {
     fn from_context(context: &BodyConversationContext) -> Self {
         Self {
-            body_sha256: Sha256::digest(context.basis.body_id.as_str().as_bytes()).into(),
             wake_sha256: Sha256::digest(context.basis.wake_id.as_str().as_bytes()).into(),
             wake_sequence: context.basis.wake_sequence,
             revision: context.basis.revision,
@@ -61,21 +61,27 @@ pub(crate) enum BodyConversationContextPoll<T> {
 
 impl BodyConversationContextSource {
     pub(crate) fn new(context: &BodyConversationContext) -> Result<Self, String> {
-        let mut encoded = vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice();
-        let encoded_len =
-            conduit_chat::encode_body_conversation_context_slice(context, &mut encoded)
-                .map_err(|error| format!("Body conversation context: {error:?}"))?;
-        let fingerprint = Sha256::digest(&encoded[..encoded_len]).into();
-        Ok(Self {
+        let source = Self::pending(&context.basis.body_id);
+        source
+            .replace(context)
+            .map_err(|error| format!("Body conversation context: {error:?}"))?;
+        Ok(source)
+    }
+
+    /// Reserve the bounded source for this Body before its first committed Play.
+    pub(crate) fn pending(body: &BodyId) -> Self {
+        let buffer = || vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice();
+        Self {
             shared: Arc::new(Mutex::new(SourceState {
-                basis: SourceBasis::from_context(context),
-                encoded,
-                encoded_len,
-                staging: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
-                fingerprint,
+                body_sha256: Sha256::digest(body.as_str().as_bytes()).into(),
+                basis: None,
+                encoded: buffer(),
+                encoded_len: 0,
+                staging: buffer(),
+                fingerprint: [0; 32],
                 lost: false,
             })),
-        })
+        }
     }
 
     pub fn replace(
@@ -89,33 +95,39 @@ impl BodyConversationContextSource {
         if state.lost {
             return Err(BodyConversationContextUpdateRefusal::SourceLost);
         }
-        let current = state.basis;
-        let candidate = SourceBasis::from_context(context);
-        if candidate.body_sha256 != current.body_sha256 {
+        let body_sha256: [u8; 32] =
+            Sha256::digest(context.basis.body_id.as_str().as_bytes()).into();
+        if body_sha256 != state.body_sha256 {
             return Err(BodyConversationContextUpdateRefusal::DifferentBody);
         }
-        if candidate.wake_sequence < current.wake_sequence
-            || (candidate.wake_sequence == current.wake_sequence
-                && candidate.revision < current.revision)
-        {
-            return Err(BodyConversationContextUpdateRefusal::StaleBasis);
+        let candidate = SourceBasis::from_context(context);
+        let current = state.basis;
+        if let Some(current) = current {
+            if candidate.wake_sequence < current.wake_sequence
+                || (candidate.wake_sequence == current.wake_sequence
+                    && candidate.revision < current.revision)
+            {
+                return Err(BodyConversationContextUpdateRefusal::StaleBasis);
+            }
         }
         let staging_len =
             conduit_chat::encode_body_conversation_context_slice(context, &mut state.staging)
                 .map_err(|_| BodyConversationContextUpdateRefusal::InvalidContext)?;
-        if candidate == current {
-            return if state.staging[..staging_len] == state.encoded[..state.encoded_len] {
-                Ok(BodyConversationContextReplacement::Coalesced)
-            } else {
-                Err(BodyConversationContextUpdateRefusal::ConflictingBasis)
-            };
+        if let Some(current) = current {
+            if candidate == current {
+                return if state.staging[..staging_len] == state.encoded[..state.encoded_len] {
+                    Ok(BodyConversationContextReplacement::Coalesced)
+                } else {
+                    Err(BodyConversationContextUpdateRefusal::ConflictingBasis)
+                };
+            }
+            if candidate.wake_sequence == current.wake_sequence
+                && candidate.wake_sha256 != current.wake_sha256
+            {
+                return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
+            }
         }
-        if candidate.wake_sequence == current.wake_sequence
-            && candidate.wake_sha256 != current.wake_sha256
-        {
-            return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
-        }
-        state.basis = candidate;
+        state.basis = Some(candidate);
         let SourceState {
             encoded, staging, ..
         } = &mut *state;
@@ -123,6 +135,15 @@ impl BodyConversationContextSource {
         state.encoded_len = staging_len;
         state.fingerprint = Sha256::digest(&state.encoded[..state.encoded_len]).into();
         Ok(BodyConversationContextReplacement::Published)
+    }
+
+    fn belongs_to(&self, body: &BodyId) -> bool {
+        let digest: [u8; 32] = Sha256::digest(body.as_str().as_bytes()).into();
+        self.shared
+            .lock()
+            .expect("Body context source lock poisoned")
+            .body_sha256
+            == digest
     }
 
     pub fn mark_lost(&self) {
@@ -144,7 +165,7 @@ impl BodyConversationContextSource {
         if state.lost {
             return BodyConversationContextPoll::Lost;
         }
-        if delivered == Some(state.fingerprint) {
+        if state.basis.is_none() || delivered == Some(state.fingerprint) {
             return BodyConversationContextPoll::Pending;
         }
         BodyConversationContextPoll::Current {
@@ -163,6 +184,86 @@ impl BodyConversationContextSource {
     }
 }
 
+impl crate::StdHost {
+    /// Admit a source owned by this Body without publishing a context value.
+    pub fn prepare_body_conversation_context(&mut self, body: &BodyId) -> Result<(), String> {
+        if let Some(source) = &self.body_conversation_context {
+            return if source.belongs_to(body) {
+                Ok(())
+            } else {
+                Err("Body conversation context is owned by another Body".into())
+            };
+        }
+        self.attach_body_conversation_context(BodyConversationContextSource::pending(body))
+    }
+
+    pub fn install_body_conversation_context(
+        &mut self,
+        context: &BodyConversationContext,
+    ) -> Result<(), String> {
+        if let Some(source) = &self.body_conversation_context {
+            source
+                .replace(context)
+                .map_err(|error| format!("replace Body conversation context: {error:?}"))?;
+            return Ok(());
+        }
+        self.attach_body_conversation_context(BodyConversationContextSource::new(context)?)
+    }
+
+    fn attach_body_conversation_context(
+        &mut self,
+        source: BodyConversationContextSource,
+    ) -> Result<(), String> {
+        let offer = conduit_std_offers::body_conversation_context_std_offer();
+        let newly_offered = !self
+            .advertisement
+            .capabilities
+            .iter()
+            .any(|installed| installed.capability_id == offer.capability_id);
+        let refresh = if newly_offered {
+            let mut next = self.advertisement.clone();
+            next.capabilities.push(offer);
+            next.capabilities
+                .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+            next.offer_generation = OfferGeneration(
+                next.offer_generation
+                    .0
+                    .checked_add(1)
+                    .ok_or_else(|| "Body context offer generation exhausted".to_string())?,
+            );
+            let backing = self
+                .native_source
+                .as_ref()
+                .and_then(|source| source.backing.as_ref());
+            let ledger = self.kernel_resources.prepare_capability_refresh(
+                &self.advertisement,
+                &next,
+                backing,
+            )?;
+            Some((next, ledger))
+        } else {
+            None
+        };
+        self.body_conversation_context = Some(source);
+        if let Some((advertisement, ledger)) = refresh {
+            if let Some(backing) = self
+                .native_source
+                .as_mut()
+                .and_then(|source| source.backing.as_mut())
+            {
+                backing.adopt_refreshed_ledger(&ledger);
+            }
+            self.kernel_resources = ledger;
+            self.advertisement = advertisement;
+        }
+        Ok(())
+    }
+
+    pub fn body_conversation_context_source(&self) -> Option<BodyConversationContextSource> {
+        self.body_conversation_context.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +273,39 @@ mod tests {
     use conduit_core::{
         ActivePlayId, CheckedPlotId, HostId, LineAvailability, PlanId, SignId, SourceDocumentId,
     };
+
+    #[test]
+    fn reserved_context_waits_for_a_valid_first_publication_from_its_body() {
+        let context = context(1, true);
+        let source = BodyConversationContextSource::pending(&context.body_id);
+        assert_eq!(
+            source.poll_after(None, |_| ()),
+            BodyConversationContextPoll::Pending
+        );
+        let mut different_body = context.clone();
+        different_body.basis.body_id = "body/unrelated".into();
+        different_body.body_id = different_body.basis.body_id.clone();
+        assert_eq!(
+            source.replace(&different_body),
+            Err(BodyConversationContextUpdateRefusal::DifferentBody),
+        );
+        assert_eq!(
+            source.poll_after(None, |_| ()),
+            BodyConversationContextPoll::Pending
+        );
+        assert_eq!(
+            source.replace(&context),
+            Ok(BodyConversationContextReplacement::Published)
+        );
+        assert!(matches!(
+            source.poll_after(None, |_| ()),
+            BodyConversationContextPoll::Current { .. }
+        ));
+        assert_eq!(
+            source.replace(&context),
+            Ok(BodyConversationContextReplacement::Coalesced)
+        );
+    }
 
     fn context(revision: u64, present: bool) -> BodyConversationContext {
         let body = Body::born(

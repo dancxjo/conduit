@@ -623,65 +623,6 @@ impl StdHost {
             .expect("test capability ledger is exact");
     }
 
-    pub fn install_body_conversation_context(
-        &mut self,
-        context: &conduit_body::BodyConversationContext,
-    ) -> Result<(), String> {
-        let offer = conduit_std_offers::body_conversation_context_std_offer();
-        let newly_offered = !self
-            .advertisement
-            .capabilities
-            .iter()
-            .any(|installed| installed.capability_id == offer.capability_id);
-        let refresh = if newly_offered {
-            let mut next = self.advertisement.clone();
-            next.capabilities.push(offer);
-            next.capabilities
-                .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
-            next.offer_generation = OfferGeneration(
-                next.offer_generation
-                    .0
-                    .checked_add(1)
-                    .ok_or_else(|| "Body context offer generation exhausted".to_string())?,
-            );
-            let backing = self
-                .native_source
-                .as_ref()
-                .and_then(|source| source.backing.as_ref());
-            let ledger = self.kernel_resources.prepare_capability_refresh(
-                &self.advertisement,
-                &next,
-                backing,
-            )?;
-            Some((next, ledger))
-        } else {
-            None
-        };
-        if let Some(source) = &self.body_conversation_context {
-            source
-                .replace(context)
-                .map_err(|error| format!("replace Body conversation context: {error:?}"))?;
-        } else {
-            self.body_conversation_context = Some(BodyConversationContextSource::new(context)?);
-        }
-        if let Some((advertisement, ledger)) = refresh {
-            if let Some(backing) = self
-                .native_source
-                .as_mut()
-                .and_then(|source| source.backing.as_mut())
-            {
-                backing.adopt_refreshed_ledger(&ledger);
-            }
-            self.kernel_resources = ledger;
-            self.advertisement = advertisement;
-        }
-        Ok(())
-    }
-
-    pub fn body_conversation_context_source(&self) -> Option<BodyConversationContextSource> {
-        self.body_conversation_context.clone()
-    }
-
     pub fn issue_kernel_play(
         &mut self,
         fragment: &PlanFragment,
