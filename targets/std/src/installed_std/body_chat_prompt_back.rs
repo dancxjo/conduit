@@ -328,7 +328,7 @@ mod tests {
             16,
         );
         assert_eq!(back.step(&mut both, &bytes), StepOutcome::Progress);
-        assert_eq!(both.test_host_request().unwrap().call, HostCallId(2));
+        assert_eq!(both.test_host_request().unwrap().1, HostCallId(2));
 
         let mut pending = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
         assert_eq!(back.step(&mut pending, &bytes), StepOutcome::Await);
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(back.step(&mut completed, &bytes), StepOutcome::Progress);
         let mut ready = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
         assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
-        assert_eq!(ready.test_host_request().unwrap().call, HostCallId(0));
+        assert_eq!(ready.test_host_request().unwrap().1, HostCallId(0));
     }
 
     #[test]
