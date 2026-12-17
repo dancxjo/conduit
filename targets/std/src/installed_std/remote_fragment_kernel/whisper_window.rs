@@ -74,6 +74,10 @@ impl InstalledRemoteFragment {
             .scheduler
             .host_value(request.input.value)
             .map_err(|error| format!("read Whisper window input: {error:?}"))?;
+        if adapter.is_some() && self.whisper_window_worker.is_some() && is_silent_window(input) {
+            self.finish_whisper_window(request, Ok(0))?;
+            return Ok(true);
+        }
         let result = adapter
             .ok_or(WhisperFailure::MissingProvider)
             .and_then(|adapter| {
@@ -204,5 +208,55 @@ impl InstalledRemoteFragment {
                 failure: None,
             },
         )
+    }
+}
+
+
+// Only exact digital silence is elided here. Unvalidated clips and quiet
+// nonzero speech continue through the ordinary provider path.
+fn is_silent_window(input: &[u8]) -> bool {
+    use conduit_audio::{PcmChannelLayout, PcmClipView, PcmSampleRepresentation};
+
+    let Ok(clip) = PcmClipView::decode(input) else {
+        return false;
+    };
+    let profile = clip.profile();
+    *profile.representation() == PcmSampleRepresentation::Signed16LittleEndian
+        && *profile.layout() == PcmChannelLayout::Mono
+        && *profile.sample_rate_hz() == 16_000
+        && clip
+            .frames()
+            .all(|frame| frame.payload.iter().all(|byte| *byte == 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_silent_window;
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+
+    fn clip(sample_rate: u32, last_sample: i16) -> Vec<u8> {
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            sample_rate,
+            PcmChannelLayout::Mono,
+            2,
+            1,
+            0,
+            false,
+        )
+        .unwrap();
+        let mut frame = header.encode().to_vec();
+        frame.extend_from_slice(&0_i16.to_le_bytes());
+        frame.extend_from_slice(&last_sample.to_le_bytes());
+        conduit_audio::encode_pcm_clip(&[&frame]).unwrap()
+    }
+
+    #[test]
+    fn elides_only_valid_digital_silence_in_the_selected_profile() {
+        let silence = clip(16_000, 0);
+        assert!(is_silent_window(&silence));
+        assert!(!is_silent_window(&silence[..silence.len() - 1]));
+        assert!(!is_silent_window(&clip(16_000, -1)));
+        assert!(!is_silent_window(&clip(48_000, 0)));
     }
 }
