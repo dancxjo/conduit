@@ -28,6 +28,7 @@ impl AudioStreamBudget {
         let sample_rate_hz = match placement.implementation_id.as_str() {
             conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION => 22_050,
             conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             | conduit_std_offers::AUDIO_WAV_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION => 48_000,
             _ => return Err("unknown installed audio work profile".into()),

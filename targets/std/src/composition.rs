@@ -406,8 +406,11 @@ pub(super) fn build_advertisement(
     }
     capabilities.push(conduit_std_offers::audio_tone_offer());
     capabilities.push(conduit_std_offers::body_wake_offer());
-    if playback.is_some() {
+    if let Some(playback) = playback {
         capabilities.push(conduit_std_offers::audio_play_alsa_hw_offer());
+        if !playback.uses_bounded_speech_queue() {
+            capabilities.push(conduit_std_offers::audio_observed_reply_play_offer());
+        }
     }
     if midi_input.is_some() {
         capabilities.push(conduit_std_offers::music_input_midi_offer());

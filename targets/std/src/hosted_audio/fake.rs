@@ -108,6 +108,14 @@ impl FakePlaybackSession {
         Ok(())
     }
 
+    pub(super) fn reset_drained_reply(&mut self) -> Result<(), PlaybackFailure> {
+        if !self.drain_completed || self.lifecycle != PlaybackLifecycle::StoppedClosed {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        *self = Self::new(self.selection.clone(), self.behavior);
+        Ok(())
+    }
+
     pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {
         self.lifecycle = PlaybackLifecycle::DrainRequested;
         if self.behavior == FakePlaybackBehavior::ProviderLossOnDrain {

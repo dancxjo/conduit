@@ -55,6 +55,13 @@ impl HostedPlaybackSelection {
     }
     pub(crate) fn checked_base_entry(&self) -> Option<BaseProviderEntry> {
         let binding = self.checked_provider_binding()?;
+        let mut capabilities = vec![
+            conduit_std_offers::audio_play_alsa_hw_offer(),
+            conduit_std_offers::startup_chime_offer(),
+        ];
+        if !self.uses_bounded_speech_queue() {
+            capabilities.push(conduit_std_offers::audio_observed_reply_play_offer());
+        }
         Some(BaseProviderEntry {
             base_id: binding.base_id,
             provider_instance_id: binding.provider_instance_id,
@@ -63,10 +70,7 @@ impl HostedPlaybackSelection {
             mechanism_family: binding.mechanism_family,
             enforcement_class: binding.enforcement_class,
             lifecycle: BaseLifecycle::Ready,
-            capabilities: vec![
-                conduit_std_offers::audio_play_alsa_hw_offer(),
-                conduit_std_offers::startup_chime_offer(),
-            ],
+            capabilities,
             resources: vec![conduit_core::resource_offer(
                 self.pool_id().as_str(),
                 conduit_std_offers::AUDIO_PLAYBACK_RESOURCE_CLASS,

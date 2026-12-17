@@ -120,6 +120,19 @@ impl AlsaAplaySession {
         }
     }
 
+    pub(super) fn reset_drained_reply(&mut self) -> Result<(), PlaybackFailure> {
+        if !self.drain_completed || self.lifecycle != PlaybackLifecycle::StoppedClosed {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        self.lifecycle = PlaybackLifecycle::ResolvedAvailable;
+        self.drain_completed = false;
+        self.metrics = PlaybackMetrics::new();
+        self.committed_pcm = Sha256::new();
+        self.expected_start_frame = None;
+        self.play_started = None;
+        Ok(())
+    }
+
     pub const fn lifecycle(&self) -> PlaybackLifecycle {
         self.lifecycle
     }

@@ -176,6 +176,38 @@ pub fn audio_play_alsa_hw_offer() -> CapabilityOffer {
     )
 }
 
+pub const AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION: &str =
+    "std/kernel-audio-play-observed-replies@2";
+pub const AUDIO_OBSERVED_REPLY_PLAY_OPERATION: &str = "conduit.host/audio-play-observed-reply@2";
+
+pub fn audio_observed_reply_play_offer() -> CapabilityOffer {
+    let contract = conduit_semantic_catalog::audio_observed_reply_play_contract();
+    let subject = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    conduit_semantic_catalog::realization_offer(
+        contract,
+        conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_REVISION,
+        identity(
+            "audio-play-observed-pcm-replies",
+            "std/alsa-hw-s16le-48000-stereo-p256-observed-replies@2",
+            AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
+            "conduit-std-host/alsa-observed-replies@2",
+        ),
+        vec![HostCallRequirement {
+            contract_id: HostCallContractId::from(AUDIO_OBSERVED_REPLY_PLAY_OPERATION),
+            target_kind: Some(subject.clone()),
+            maximum_in_flight: 1,
+            maximum_input_bytes: conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_INPUT_BYTES,
+            maximum_output_bytes: conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32,
+        }],
+        vec![resource_requirement(AUDIO_PLAYBACK_RESOURCE_CLASS, 1)],
+        vec![AuthorityRequirement {
+            contract_id: AuthorityContractId::from(AUDIO_PLAYBACK_AUTHORITY_CONTRACT),
+            host_call_contract_id: HostCallContractId::from(AUDIO_OBSERVED_REPLY_PLAY_OPERATION),
+            subject_kind: subject,
+        }],
+    )
+}
+
 pub fn audio_tone_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_tone_semantic_contract();
     BackOfferBuilder::new(

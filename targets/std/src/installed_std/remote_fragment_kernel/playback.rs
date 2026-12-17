@@ -33,10 +33,10 @@ pub(crate) fn preparation_bytes(
 }
 
 fn selected_playbacks(fragment: &PlanFragment) -> impl Iterator<Item = &conduit_core::PlannedGear> {
-    fragment.placements.iter().filter(|placement| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-    })
+    fragment
+        .placements
+        .iter()
+        .filter(|placement| audio_play_back::supports(placement))
 }
 
 impl InstalledRemoteFragment {
@@ -61,6 +61,8 @@ impl InstalledRemoteFragment {
     pub fn playback_reports(&self) -> impl Iterator<Item = (NodeId, PlaybackReport)> + '_ {
         self.playback
             .iter()
+            // Reply observations are emitted on the checked completion Fore.
+            .filter(|(_, session)| !matches!(session, PlaybackSession::Observed(_)))
             .map(|(node, session)| (*node, session.report()))
     }
 
@@ -74,17 +76,24 @@ impl InstalledRemoteFragment {
         if !self.scheduler.host_call_is_pending(request) {
             return Err("remote audio/play no longer owns the dispatched request".into());
         }
-        let input = self
-            .scheduler
-            .host_value(request.input.value)
-            .map_err(|error| format!("read remote audio/play input: {error:?}"))?;
+        let operation = self
+            .lowered
+            .host_calls
+            .iter()
+            .find(|operation| operation.node == request.node && operation.call == request.call)
+            .ok_or("remote playback request has no exact lowered operation")?;
         let session = self
             .playback
             .iter_mut()
             .find(|(node, _)| *node == request.node)
             .map(|(_, session)| session)
             .ok_or("remote audio/play has no exact prepared session")?;
-        let outcome = audio_play_back::execute(session, input);
+        let outcome = audio_play_back::execute_request(
+            &mut self.scheduler,
+            session,
+            request.input.value,
+            operation.contract_id.as_str(),
+        )?;
         self.complete_host_call(request, outcome)?;
         Ok(true)
     }
@@ -126,7 +135,7 @@ impl InstalledRemoteFragment {
             .host_calls
             .iter()
             .find(|operation| operation.node == node && operation.call == call)
-            .map(|operation| operation.contract_id.as_str() == audio_play_back::HOST_CALL)
+            .map(|operation| audio_play_back::supports_call(operation.contract_id.as_str()))
             .ok_or_else(|| "remote playback request has no exact lowered operation".into())
     }
 
