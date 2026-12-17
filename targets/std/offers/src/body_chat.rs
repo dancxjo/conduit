@@ -106,3 +106,23 @@ mod tests {
         assert!(context.authority_requirements.is_empty());
     }
 }
+
+pub const CHAT_SUBMIT_STD_IMPLEMENTATION: &str = "std/chat-submit@1";
+pub const CHAT_SUBMIT_STD_MAXIMUM_TURNS: u32 = 256;
+
+pub fn chat_submit_std_offer() -> CapabilityOffer {
+    let semantic = conduit_chat::chat_submit_offer().semantic_contract;
+    BackOfferBuilder::new(
+        semantic,
+        Back {
+            capability_id: "std-chat-submit".into(),
+            execution_profile_id: "std/chat-submit-bounded-256@1".into(),
+            implementation_id: CHAT_SUBMIT_STD_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/chat-submit@1".into(),
+            host_calls: Vec::new(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build()
+}

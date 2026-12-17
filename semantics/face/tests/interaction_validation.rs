@@ -61,6 +61,17 @@ fn valid_public_boundaries_retain_exact_interaction_identity_and_encoding() {
     let mut prepared = Vec::with_capacity(encoded.len());
     value.encode_within(&mut prepared).unwrap();
     assert_eq!(prepared, encoded);
+    let borrow = |bytes| {
+        FaceInteraction::checked_single_argument(
+            bytes, "send", "patchbay/plot", "value", UTF8_TEXT_VALUE_KIND,
+        )
+    };
+    assert_eq!(borrow(&prepared), Ok("α🦀".as_bytes()));
+    let last = prepared.len() - 1;
+    prepared[last] ^= 1;
+    assert_eq!(borrow(&prepared), Err(FaceInteractionRefusal::MalformedEncoding));
+    prepared[last] ^= 1;
+
     assert_eq!(prepared.capacity(), encoded.len());
     let mut pressured = vec![42];
     assert_eq!(

@@ -285,6 +285,66 @@ impl FaceInteraction {
         })
     }
 
+    /// Project the one argument of a bounded, already admitted interaction.
+    /// This verifies byte custody, not authority against a current Face.
+    pub fn checked_single_argument<'a>(
+        bytes: &'a [u8],
+        action: &str,
+        target: &str,
+        argument: &str,
+        value_kind: &str,
+    ) -> Result<&'a [u8], FaceInteractionRefusal> {
+        let malformed = FaceInteractionRefusal::MalformedEncoding;
+        if bytes.len() > MAX_FACE_INTERACTION_BYTES || !bytes.starts_with(b"CFI2") {
+            return Err(malformed);
+        }
+        let mut cursor = 4;
+        let mut text =
+            || core::str::from_utf8(read_field(bytes, &mut cursor)?).map_err(|_| malformed);
+        let identity = text()?;
+        let face = text()?;
+        let show = text()?;
+        let encoded_action = text()?;
+        let encoded_target = text()?;
+        if encoded_action != action {
+            return Err(FaceInteractionRefusal::UnknownAction);
+        }
+        if encoded_target != target {
+            return Err(FaceInteractionRefusal::WrongTarget);
+        }
+        let revision = read_u64(bytes, &mut cursor)?;
+        let sequence = read_u64(bytes, &mut cursor)?;
+        if read_u32(bytes, &mut cursor)? != 1 {
+            return Err(malformed);
+        }
+        if read_field(bytes, &mut cursor)? != argument.as_bytes() {
+            return Err(FaceInteractionRefusal::UnknownArgument);
+        }
+        if read_field(bytes, &mut cursor)? != value_kind.as_bytes() {
+            return Err(FaceInteractionRefusal::WrongValueKind);
+        }
+        let value = read_field(bytes, &mut cursor)?;
+        if cursor != bytes.len() {
+            return Err(malformed);
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"conduit.face/interaction@2\0");
+        for field in [face, show, action, target] {
+            hash_string(&mut digest, field);
+        }
+        digest.update(revision.to_le_bytes());
+        digest.update(sequence.to_le_bytes());
+        digest.update(1_u32.to_le_bytes());
+        hash_string(&mut digest, argument);
+        hash_string(&mut digest, value_kind);
+        digest.update((value.len() as u32).to_le_bytes());
+        digest.update(Sha256::digest(value));
+        if !identity_matches_bytes(identity.as_bytes(), &digest.finalize().into()) {
+            return Err(malformed);
+        }
+        Ok(value)
+    }
+
     fn derived_identity(&self) -> FaceInteractionId {
         FaceInteractionId(hex(&self.identity_digest()))
     }
@@ -384,8 +444,11 @@ fn encoded_len_from_lengths(
 }
 
 fn identity_matches(identity: &FaceInteractionId, digest: &[u8; 32]) -> bool {
+    identity_matches_bytes(identity.as_str().as_bytes(), digest)
+}
+
+fn identity_matches_bytes(identity: &[u8], digest: &[u8; 32]) -> bool {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let identity = identity.as_str().as_bytes();
     identity.len() == 64
         && digest.iter().enumerate().all(|(index, byte)| {
             identity[index * 2] == DIGITS[(byte >> 4) as usize]

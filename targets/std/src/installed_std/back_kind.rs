@@ -239,6 +239,7 @@ pub(super) enum InstalledBack {
     ExternalWebSocketListener(super::external_websocket::ExternalWebSocketListenerBack),
     HousePrompt(HousePromptBack),
     BodyChatPrompt(BodyChatPromptBack),
+    ChatSubmit(super::chat_submit_back::ChatSubmitBack),
     BodyConversationContext(BodyConversationContextBack),
     LocalModel(LocalModelBack),
     LocalVision(LocalVisionBack),

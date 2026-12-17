@@ -17,8 +17,9 @@ mod cohort_drive;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
-#[path = "fragments/committed_turn.rs"]
+#[path = "fragments/chat_ingress.rs"]
 mod chat_ingress;
+#[path = "fragments/committed_turn.rs"]
 mod committed_turn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;

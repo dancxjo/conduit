@@ -250,6 +250,7 @@ pub(super) fn build_advertisement(
     if composition.text {
         capabilities.extend([
             conduit_std_offers::text_literal_offer(),
+            conduit_std_offers::chat_submit_std_offer(),
             conduit_std_offers::text_upper_offer(),
             conduit_std_offers::text_join_offer(),
             conduit_std_offers::text_edit_document_std_offer(),

@@ -15,6 +15,7 @@ mod back_capacity;
 mod back_kind;
 mod back_step;
 mod body_chat_prompt_back;
+mod chat_submit_back;
 mod body_conversation_context_back;
 pub(crate) mod body_kernel;
 mod body_scan_back;
