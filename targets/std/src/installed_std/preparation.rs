@@ -166,20 +166,36 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2 * value_ref_bytes)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => value_ref_bytes,
-            // Literal values and finite capture continuations live in the
-            // funded value store. Their inline fields are part of InstalledBack.
+            // These drivers keep their own state inline in InstalledBack.
+            // Values and Host Call provider state have separate backing.
             conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
             | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::TICK_FACE_IMPLEMENTATION
             | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
-            | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION => 0,
+            | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::FACE_TEE_IMPLEMENTATION
+            | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION
+            | conduit_std_offers::DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
+            | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION => 0,
+            conduit_speech::kernel::IMPLEMENTATION => {
+                core::mem::size_of::<conduit_speech::kernel::NativeSpeechBack>()
+            }
             conduit_std_offers::SPEECH_ENDPOINT_IMPLEMENTATION => {
                 super::speech_endpoint_back::SpeechEndpointBack::backing_bytes()
             }
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
-            _ => return Err("ordinary driver has no selected remote backing layout".into()),
+            implementation => {
+                return Err(format!(
+                    "ordinary driver has no selected remote backing layout for '{implementation}'"
+                ));
+            }
         };
         bytes = bytes
             .checked_add(backing)
