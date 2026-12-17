@@ -21,6 +21,12 @@ pub(super) struct BodyChatPromptBack {
     closed: [bool; 3],
 }
 
+// The offer is canonically ordered by contract identity. The Fore order is
+// message, response, context and therefore has a different ordinal.
+const CONTEXT_CALL: HostCallId = HostCallId(0);
+const MESSAGE_CALL: HostCallId = HostCallId(1);
+const RESPONSE_CALL: HostCallId = HostCallId(2);
+
 impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         if let Some((request, outcome)) = io.host_completion() {
@@ -74,7 +80,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         }
         // A fresh context must reach the provider before a queued human
         // message, including when both input Cords became ready together.
-        for port in [2_u16, 1, 0] {
+        for (port, call) in [(2, CONTEXT_CALL), (1, RESPONSE_CALL), (0, MESSAGE_CALL)] {
             if (port != 2 && !self.context_ready) || (port == 0 && self.awaiting_reply) {
                 continue;
             }
@@ -103,7 +109,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            io.request_host_call(request, call, input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -338,7 +344,7 @@ mod tests {
             16,
         );
         assert_eq!(back.step(&mut both, &bytes), StepOutcome::Progress);
-        assert_eq!(both.test_host_request().unwrap().1, HostCallId(2));
+        assert_eq!(both.test_host_request().unwrap().1, CONTEXT_CALL);
 
         let mut pending = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
         assert_eq!(back.step(&mut pending, &bytes), StepOutcome::Await);
@@ -361,7 +367,7 @@ mod tests {
         assert_eq!(back.step(&mut completed, &bytes), StepOutcome::Progress);
         let mut ready = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
         assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
-        assert_eq!(ready.test_host_request().unwrap().1, HostCallId(0));
+        assert_eq!(ready.test_host_request().unwrap().1, MESSAGE_CALL);
     }
 
     #[test]
@@ -393,7 +399,7 @@ mod tests {
             16,
         );
         assert_eq!(back.step(&mut both, &bytes), StepOutcome::Progress);
-        assert_eq!(both.test_host_request().unwrap().1, HostCallId(1));
+        assert_eq!(both.test_host_request().unwrap().1, RESPONSE_CALL);
         assert!(!both.test_consumed(PortId(0)));
 
         let mut completed = StepIo::<3>::test_frame(
@@ -416,7 +422,7 @@ mod tests {
 
         let mut ready = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
         assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
-        assert_eq!(ready.test_host_request().unwrap().1, HostCallId(0));
+        assert_eq!(ready.test_host_request().unwrap().1, MESSAGE_CALL);
     }
 
     #[test]
