@@ -103,6 +103,17 @@ fn provider_loss_holds_capacity_until_owner_confirms_retirement() {
         observation(0, PoolRealizationHealth::Ready, 2),
         observation(1, PoolRealizationHealth::Unavailable, 2),
     ];
+    for (operation, sign) in [
+        ("".into(), "fair/loss".into()),
+        (first.operation.clone(), "".into()),
+    ] {
+        assert!(matches!(
+            pool.provider_lost(operation, lost, &observations, sign),
+            Err(SharedPoolRuntimeError::InvalidEvidence)
+        ));
+        assert!(pool.complete_release(lost).is_err());
+        assert_eq!(pool.population(), 1);
+    }
     let evidence = pool
         .provider_lost(first.operation, lost, &observations, "fair/loss".into())
         .unwrap();
