@@ -20,6 +20,7 @@ use crate::cli::RendezvousCarrier;
 mod joined_pool_stream;
 mod secure;
 mod startup_member;
+pub(crate) mod startup_offer;
 #[cfg(test)]
 pub(crate) use startup_member::wire_fixture_exchange;
 
@@ -155,6 +156,8 @@ enum Ingress {
     Hello {
         protocol: u16,
         session_secret: Vec<u8>,
+        #[serde(default)]
+        startup_offer_commitment: bool,
     },
     Invite {
         protocol: u16,
@@ -200,6 +203,10 @@ enum Egress<'a> {
     StartupMember {
         protocol: u16,
         reply: &'a crate::durable_host_control::startup_member::Reply,
+    },
+    StartupHostOffer {
+        protocol: u16,
+        commitment: startup_offer::StartupOfferCommitment,
     },
     Host {
         protocol: u16,
@@ -368,10 +375,11 @@ fn run_session_with_join(
         Vec<u8>,
     ) -> Result<crate::durable_host_control::DurableJoinProof, String>,
 ) -> Result<(), String> {
-    match receive(line)? {
+    let compact_startup = match receive(line)? {
         Ingress::Hello {
             protocol,
             session_secret: mut offered,
+            startup_offer_commitment,
         } => {
             let accepted = protocol == PROTOCOL && authenticate(&mut offered, session_secret);
             offered.fill(0);
@@ -385,20 +393,34 @@ fn run_session_with_join(
                 )?;
                 return Err("rendezvous hello did not prove the code secret".into());
             }
+            startup_offer_commitment
         }
         _ => return Err("rendezvous did not begin with hello".into()),
+    };
+    if compact_startup {
+        if line.startup_authentication_binding().is_none() {
+            return Err("startup offer commitment requires an authenticated TLS carrier".into());
+        }
+        send(
+            line,
+            &Egress::StartupHostOffer {
+                protocol: PROTOCOL,
+                commitment: startup_offer::StartupOfferCommitment::observe(&truth.advertisement)?,
+            },
+        )?;
+    } else {
+        send(
+            line,
+            &Egress::Host {
+                protocol: PROTOCOL,
+                friendly_label: "This running computer",
+                target_id: &truth.target_id,
+                image_content_digest: &truth.image_content_digest,
+                advertisement: &truth.advertisement,
+                lines: [line_id],
+            },
+        )?;
     }
-    send(
-        line,
-        &Egress::Host {
-            protocol: PROTOCOL,
-            friendly_label: "This running computer",
-            target_id: &truth.target_id,
-            image_content_digest: &truth.image_content_digest,
-            advertisement: &truth.advertisement,
-            lines: [line_id],
-        },
-    )?;
 
     let next = receive(line)?;
     if let Ingress::StartupMember { protocol, command } = next {
@@ -406,6 +428,9 @@ fn run_session_with_join(
             return Err("startup protocol mismatch".into());
         }
         return startup_member::serve(line, state_dir, *command);
+    }
+    if compact_startup {
+        return Err("compact startup rendezvous requires joined-member control".into());
     }
     let (spore_id, image_id, claim, mut secret) = match next {
         Ingress::Invite {

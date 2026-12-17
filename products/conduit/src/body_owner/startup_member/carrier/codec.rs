@@ -1,5 +1,6 @@
 //! Fixed joined-control framing; initial Host offers are compared without owning a copy.
 use super::*;
+use crate::host_rendezvous::startup_offer::StartupOfferCommitment;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 #[path = "codec/initial_host.rs"]
@@ -16,6 +17,8 @@ struct Hello<'a> {
     kind: &'static str,
     protocol: u16,
     session_secret: &'a [u8; 32],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    startup_offer_commitment: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,10 +34,13 @@ impl Carrier {
         secret: &mut [u8; 32],
         expected: &HostAdvertisement,
     ) -> Result<[u8; 32], String> {
+        let commitment = StartupOfferCommitment::observe(expected)?;
+        let compact_startup = commitment.requires_compact_startup();
         let result = self.send_value(&Hello {
             kind: "hello",
             protocol: 1,
             session_secret: secret,
+            startup_offer_commitment: compact_startup,
         });
         secret.fill(0);
         result?;
@@ -46,21 +52,34 @@ impl Carrier {
             .line
             .receive_binary(workspace.read_buffer())
             .map_err(|_| "startup member initial observation failed")?;
-        let observed = initial_host::observe(&workspace.read_buffer()[..count], expected)?;
-        let expected_length = {
-            let mut cursor = Cursor::new(workspace.write_buffer());
-            serde_json::to_writer(&mut cursor, expected)
-                .map_err(|_| "startup selected offer exceeds joined frame")?;
-            cursor.position() as usize
-        };
-        let expected_digest: [u8; 32] =
-            sha2::Sha256::digest(&workspace.write_buffer()[..expected_length]).into();
-        if observed
-            .is_some_and(|(digest, length)| digest != expected_digest || length != expected_length)
-        {
-            return Err("startup actual rich Host differs from canonical selected offer".into());
+        if compact_startup {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct CompactHostOffer<'a> {
+                kind: &'a str,
+                protocol: u16,
+                commitment: StartupOfferCommitment,
+            }
+            let observed: CompactHostOffer<'_> =
+                serde_json::from_slice(&workspace.read_buffer()[..count])
+                    .map_err(|_| "invalid bounded startup Host offer commitment")?;
+            if observed.kind != "startup-host-offer"
+                || observed.protocol != 1
+                || observed.commitment != commitment
+            {
+                return Err("startup actual Host commitment differs from selected offer".into());
+            }
+        } else {
+            let observed = initial_host::observe(&workspace.read_buffer()[..count], expected)?;
+            if observed.is_some_and(|(digest, length)| {
+                digest != commitment.sha256 || length as u64 != commitment.bytes
+            }) {
+                return Err(
+                    "startup actual rich Host differs from canonical selected offer".into(),
+                );
+            }
         }
-        Ok(expected_digest)
+        Ok(commitment.sha256)
     }
     pub(super) fn send_command<T: Serialize>(&mut self, command: &T) -> Result<(), String> {
         self.send_value(&Frame {
