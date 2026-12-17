@@ -105,6 +105,28 @@ impl MaskShow {
         })
     }
 
+    /// Bind an occurrence to a standing Mask Plan and this exact Face.
+    /// The caller supplies this occurrence's own Sign within the same Play.
+    pub fn prepared_in_flow(
+        planned_mask: &PlannedMaskPlot,
+        face: &Face,
+        active_play: ActivePlayIdentity,
+        front_subject: String,
+        target_subject: String,
+        sign_id: SignId,
+    ) -> Result<Self, MaskShowError> {
+        PlannedMaskPlot::validate_flow_parts(&planned_mask.mask, &planned_mask.plan)
+            .map_err(|_| MaskShowError::StalePlan)?;
+        Self::prepared(
+            planned_mask,
+            face,
+            active_play,
+            front_subject,
+            target_subject,
+            sign_id,
+        )
+    }
+
     pub fn transition(
         &self,
         lifecycle: ManifestationLifecycle,

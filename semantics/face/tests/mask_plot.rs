@@ -135,6 +135,36 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
             )],
         ),
         kind(
+            "web/stream-dom",
+            vec![port(
+                "face",
+                FACE_VALUE_KIND,
+                PortDirection::Input,
+                PortTemporal::Flow { closes: true },
+            )],
+            vec![port(
+                "show",
+                SHOW_VALUE_KIND,
+                PortDirection::Output,
+                PortTemporal::Flow { closes: true },
+            )],
+        ),
+        kind(
+            "web/mixed-dom",
+            vec![port(
+                "face",
+                FACE_VALUE_KIND,
+                PortDirection::Input,
+                PortTemporal::Flow { closes: true },
+            )],
+            vec![port(
+                "show",
+                SHOW_VALUE_KIND,
+                PortDirection::Output,
+                PortTemporal::Value,
+            )],
+        ),
+        kind(
             "web/input",
             vec![],
             vec![port(
@@ -350,7 +380,7 @@ fn plan_mask_with_host_on(
     let (startup, profiles) = catalogs();
     let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
     let authoring = expand_canonical_plot_for_authoring(&checked, name, &profiles).unwrap();
-    let mask = MaskPlot::admit(&authoring).unwrap();
+    let mask = MaskPlot::admit(&authoring).or_else(|_| MaskPlot::admit_flow(&authoring)).unwrap();
     let host = host_for(&authoring.expanded, &profiles, host_id);
     let placements = conduit_planner::default_expanded_placements(
         &authoring.expanded,
@@ -402,7 +432,7 @@ fn plan_mask_with_host_on(
         &boundary_limits,
     )
     .unwrap();
-    (PlannedMaskPlot::admit(&mask, &plan).unwrap(), host)
+    (PlannedMaskPlot::admit(&mask, &plan).or_else(|_| PlannedMaskPlot::admit_flow(&mask, &plan)).unwrap(), host)
 }
 
 fn route_for(body_plan: &BodyPlan, planned: &PlannedMaskPlot, name: &str) -> SealedMaskPlotRoute {
@@ -539,6 +569,69 @@ fn the_old_presentation_named_fore_is_not_a_mask_alias() {
         MaskPlot::admit(&expanded),
         Err(MaskPlotError::MissingFaceInput)
     );
+}
+
+#[test]
+fn a_standing_mask_requires_matching_closing_face_and_show_flows() {
+    let source = "plot standing (
+        >> face: Face...|
+        interaction: FaceInteraction...| >>
+        show: Show...| >>
+    ) {
+        render: web/stream-dom
+        actions: web/input
+        face >> render.face
+        render.show >> show
+        actions.interaction >> interaction
+    }";
+    let planned = plan_mask(source, "standing");
+    assert_eq!(PlannedMaskPlot::admit_flow(&planned.mask, &planned.plan), Ok(planned.clone()));
+    assert_eq!(
+        PlannedMaskPlot::admit(&planned.mask, &planned.plan),
+        Err(MaskPlotError::MissingPlannedBoundary),
+    );
+
+    let occurrence = |revision, text: &str| {
+        Face::new(
+            revision,
+            FaceBasis {
+                body_id: None,
+                wake_id: None,
+                source_document_id: None,
+                checked_plot_id: None,
+                expanded_plot_id: None,
+                plan_id: None,
+                active_play_id: None,
+                sign_ids: vec![],
+            },
+            vec![FaceSubject { identity: "plot/conversation".into(), role: FaceRole::Plot, name: "Conversation".into() }],
+            vec![],
+            vec![],
+            vec![FaceText { subject: "plot/conversation".into(), text: text.into() }],
+        ).unwrap()
+    };
+    let first = occurrence(1, "First reply");
+    let next = occurrence(2, "Follow-up");
+    let placement = planned.show_placement();
+    let play = bind_active_play(&planned.plan.plan_id, &placement.host_id, &placement.boot_id, 1);
+    let prepare = |face: &Face, sign| MaskShow::prepared_in_flow(
+        &planned, face, play.clone(), "plot/conversation".into(), "show/standing".into(), SignId::from(sign),
+    ).unwrap();
+    let first_show = prepare(&first, "sign/first-reply");
+    let next_show = prepare(&next, "sign/follow-up");
+    first_show.validate(&first).unwrap();
+    next_show.validate(&next).unwrap();
+    assert_eq!(first_show.show.active_play_id, next_show.show.active_play_id);
+    assert_ne!(first_show.show_id, next_show.show_id);
+    assert_eq!(first_show.validate(&next), Err(MaskShowError::StaleFace));
+
+    let mixed = source
+        .replace("show: Show...| >>", "show: Show >>")
+        .replace("web/stream-dom", "web/mixed-dom");
+    let (startup, profiles) = catalogs();
+    let checked = check_syntax_document(&parse_syntax_document(&mixed), &startup).unwrap();
+    let mixed = expand_canonical_plot_for_authoring(&checked, "standing", &profiles).unwrap();
+    assert_eq!(MaskPlot::admit_flow(&mixed), Err(MaskPlotError::MissingShowOutput));
 }
 
 #[test]
