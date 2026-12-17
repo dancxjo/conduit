@@ -103,6 +103,10 @@ fn harness_for(
     )
 }
 fn frame(revision: u64, message: &str) -> ExternalForeInput {
+    frame_with_retention(revision, message, matches!(revision, 1 | 8 | 16 | 24))
+}
+
+fn frame_with_retention(revision: u64, message: &str, retain: bool) -> ExternalForeInput {
     use conduit_pete::*;
     let now = conduit_time::NativeTemporalInstant::new(
         "clock/pete-cadence".into(),
@@ -122,7 +126,7 @@ fn frame(revision: u64, message: &str) -> ExternalForeInput {
         PeteCognitionUtterance::new(
             message.into(),
             now,
-            matches!(revision, 1 | 8 | 16 | 24),
+            retain,
             PeteCognitionSign::new(format!("utterance/{revision}")).unwrap(),
         )
         .unwrap(),
