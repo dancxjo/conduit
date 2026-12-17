@@ -81,7 +81,7 @@ impl StdHost {
 }
 
 impl InitialVoice {
-    fn prepare(
+    pub(crate) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,
         checked: &conduit_host_make::CheckedHostConfiguration,

@@ -2,7 +2,7 @@
 use conduit_core::AuthorityGrant;
 use conduit_host_make::{CheckedHostConfiguration, HostImage};
 use conduit_std_host::{
-    ambient_home_observation::{AmbientPhotoSource, CheckedAmbientHomeSource},
+    ambient_home_observation::{AmbientOwnerEquipment, AmbientPhotoSource, CheckedAmbientHomeSource},
     ambient_wallpaper::{
         acquisition::{prepare_current_public_deck, PreparationError},
         observation::WallpaperPreparation,
@@ -29,19 +29,13 @@ pub(super) fn selected(checked: &CheckedHostConfiguration) -> bool {
     })
 }
 
-pub(super) struct OwnerEquipment<'a> {
-    pub compiler: Option<conduit_std_host::ImageImmediateSource<'a>>,
-    pub cpu: Option<conduit_std_host::SelectedCpuWorkspace>,
-    pub creche: Option<conduit_std_host::ImageCrecheSlot<'a>>,
-}
-
 pub(super) fn initialize(
     config: StdHostConfig,
     image: &HostImage,
     checked: &CheckedHostConfiguration,
     playback: Option<&conduit_std_host::hosted_audio::HostedPlaybackSelection>,
     cache: Option<RetainedSourceCache>,
-    equipment: OwnerEquipment<'_>,
+    equipment: AmbientOwnerEquipment<'_>,
 ) -> Result<StdHost, String> {
     let (grant, prepare_deck) = prepare_provider(&config, checked, cache)?;
     // The locally selected checked configuration explicitly admits the exact
@@ -56,9 +50,7 @@ pub(super) fn initialize(
             playback,
             grant,
             prepare_deck,
-            equipment.compiler,
-            equipment.cpu,
-            equipment.creche,
+            equipment,
         )
     }
 }

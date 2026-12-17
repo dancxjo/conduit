@@ -153,6 +153,7 @@ impl Selection {
                     base.kind.as_str(),
                     "audio/speaker"
                         | "speech/recognizer"
+                        | conduit_std_offers::SPEECH_SYNTHESIZER_BASE
                         | "display/scanout"
                         | "viewer/visual-preferences"
                         | conduit_std_offers::AMBIENT_HOME_SOURCE_BASE
@@ -173,7 +174,7 @@ impl Selection {
                 );
             }
         }
-        if has_base("speech/recognizer") {
+        if has_base("speech/recognizer") && (!ambient_selected || self.requires_scanout()?) {
             #[cfg(target_os = "linux")]
             {
                 if checked
@@ -187,14 +188,7 @@ impl Selection {
                             .into(),
                     );
                 }
-                let initialization = checked
-                    .configuration()
-                    .bases
-                    .iter()
-                    .find(|base| base.kind == "speech/recognizer")
-                    .and_then(|base| base.initialization.as_ref())
-                    .ok_or("selected recognition IMAGE lacks its initialization")?;
-                let adapter = super::recognition::initialize(initialization)?;
+                let adapter = audio::prepare_recognizer(&checked)?;
                 return StdHost::from_selected_timer_and_recognizer_image(
                     config,
                     image,
@@ -355,16 +349,26 @@ impl Selection {
             } else {
                 None
             };
+            #[cfg(target_os = "linux")]
+            let recognizer = has_base("speech/recognizer")
+                .then(|| audio::prepare_recognizer(&checked))
+                .transpose()?;
+            let voice = has_base(conduit_std_offers::SPEECH_SYNTHESIZER_BASE)
+                .then(|| audio::prepare_artifact_voice(&config, _installed))
+                .transpose()?;
             return super::ambient::initialize(
                 config,
                 image,
                 &checked,
                 selected.as_ref(),
                 ambient_cache,
-                super::ambient::OwnerEquipment {
+                conduit_std_host::ambient_home_observation::AmbientOwnerEquipment {
                     compiler,
                     cpu,
                     creche,
+                    #[cfg(target_os = "linux")]
+                    recognizer,
+                    voice,
                 },
             );
         }

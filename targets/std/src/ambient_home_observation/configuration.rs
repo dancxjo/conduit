@@ -101,6 +101,19 @@ impl<'a> CheckedAmbientHomeSource<'a> {
     }
 }
 
+#[derive(Default)]
+pub struct AmbientOwnerEquipment<'a> {
+    pub compiler: Option<crate::ImageImmediateSource<'a>>,
+    pub cpu: Option<crate::SelectedCpuWorkspace>,
+    pub creche: Option<crate::ImageCrecheSlot<'a>>,
+    #[cfg(target_os = "linux")]
+    pub recognizer: Option<crate::hosted_speech_recognition::WhisperSpeechAdapter>,
+    pub voice: Option<(
+        crate::hosted_speech_synthesis::EspeakSpeechAdapter,
+        crate::hosted_wav_artifact::WavArtifactSelection,
+    )>,
+}
+
 impl crate::StdHost {
     /// Starts a selected Ambient worker over the checked provider endpoint and
     /// an independently prepared photograph source.
@@ -159,9 +172,7 @@ impl crate::StdHost {
                 playback,
                 grant,
                 prepare_deck,
-                None,
-                None,
-                None,
+                AmbientOwnerEquipment::default(),
             )
         }
     }
@@ -180,9 +191,7 @@ impl crate::StdHost {
         playback: Option<&crate::hosted_audio::HostedPlaybackSelection>,
         grant: conduit_core::AuthorityGrant,
         prepare_deck: F,
-        compiler: Option<crate::ImageImmediateSource<'_>>,
-        cpu: Option<crate::SelectedCpuWorkspace>,
-        creche: Option<crate::ImageCrecheSlot<'_>>,
+        equipment: AmbientOwnerEquipment<'_>,
     ) -> Result<Self, String>
     where
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
@@ -196,14 +205,34 @@ impl crate::StdHost {
             &config, image, catalog, checked, &memory,
         )?;
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
-        let creche = creche
+        let creche = equipment
+            .creche
             .map(|selected| selected.stage(&config, image, &memory))
             .transpose()?;
-        let cpu = cpu
+        let cpu = equipment
+            .cpu
             .map(|selected| selected.prepare(&config, image, checked))
             .transpose()?;
-        let compiler = compiler
+        let compiler = equipment
+            .compiler
             .map(|selected| selected.stage(image, &memory))
+            .transpose()?;
+        #[cfg(target_os = "linux")]
+        let recognition = equipment
+            .recognizer
+            .map(|adapter| {
+                crate::image_initialization::InitialWhisper::prepare(&config, image, checked, adapter)
+            })
+            .transpose()?;
+        #[cfg(not(target_os = "linux"))]
+        let recognition = None;
+        let voice = equipment
+            .voice
+            .map(|(adapter, artifact)| {
+                crate::image_initialization::voice::InitialVoice::prepare(
+                    &config, image, checked, adapter, artifact,
+                )
+            })
             .transpose()?;
         let playback = playback
             .map(|selected| {
@@ -216,6 +245,8 @@ impl crate::StdHost {
             catalog,
             InitialBases {
                 worker: Some(worker),
+                recognition,
+                voice,
                 ollama,
                 compiler,
                 cpu,
