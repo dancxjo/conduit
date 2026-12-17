@@ -95,6 +95,10 @@ mod tests {
         assert_eq!(prompt.inputs, prompt_contract.inputs);
         assert_eq!(prompt.outputs, prompt_contract.outputs);
         assert_eq!(prompt.limits, prompt_contract.limits);
+        assert!(prompt.host_calls.iter().all(|call| {
+            call.maximum_input_bytes <= prompt.limits.max_queue_bytes
+                && call.maximum_output_bytes <= prompt.limits.max_queue_bytes
+        }));
         let calls: Vec<_> = prompt
             .host_calls
             .iter()

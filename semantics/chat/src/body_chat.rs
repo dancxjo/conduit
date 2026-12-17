@@ -373,7 +373,9 @@ pub fn body_chat_prompt_limits() -> CapabilityLimits {
     CapabilityLimits {
         max_active_instances: 1,
         max_queue_items: MAXIMUM_BODY_CHAT_HISTORY_ITEMS as u16,
-        max_queue_bytes: MAXIMUM_BODY_CHAT_PROMPT_BYTES as u32,
+        // The same Back receives a bounded Current context and emits a
+        // smaller model request. The shared Cord limit covers both.
+        max_queue_bytes: MAXIMUM_BODY_CHAT_CONTEXT_BYTES.max(MAXIMUM_BODY_CHAT_PROMPT_BYTES) as u32,
     }
 }
 
