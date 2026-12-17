@@ -57,7 +57,18 @@ fn valid_public_boundaries_retain_exact_interaction_identity_and_encoding() {
     let (face, show) = basis();
     show.validate(&face).unwrap();
     let value = interaction(&face, &show).unwrap();
-    let decoded = FaceInteraction::decode(&value.encode()).unwrap();
+    let encoded = value.encode();
+    let mut prepared = Vec::with_capacity(encoded.len());
+    value.encode_within(&mut prepared).unwrap();
+    assert_eq!(prepared, encoded);
+    assert_eq!(prepared.capacity(), encoded.len());
+    let mut pressured = vec![42];
+    assert_eq!(
+        value.encode_within(&mut pressured),
+        Err(FaceInteractionRefusal::QueuePressure)
+    );
+    assert_eq!(pressured, [42]);
+    let decoded = FaceInteraction::decode(&prepared).unwrap();
     assert_eq!(value, decoded);
     decoded.validate_against(&face, &show).unwrap();
     assert_eq!(value, interaction(&face, &show).unwrap());
