@@ -389,6 +389,9 @@ impl MaskBoundary {
     }
 
     pub(super) fn acknowledged_occurrence(&self) -> Option<(&Face, &MaskShow)> {
+        if self.has_selected_speaker() && self.played.is_none() {
+            return None;
+        }
         Some((self.face.as_ref()?, self.show.as_ref()?))
     }
 }
