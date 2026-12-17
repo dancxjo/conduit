@@ -152,7 +152,7 @@ pub(crate) fn resume_service(
     if host.image_identity().is_some()
         && host.advertisement().capabilities.iter().any(|back| {
             back.implementation.implementation_id.as_str()
-                == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
         })
     {
         host.prepare_body_conversation_context(&retained.body_id)?;
