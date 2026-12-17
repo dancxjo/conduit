@@ -135,7 +135,7 @@ fn remaining(deadline: Instant) -> Result<Duration, String> {
 fn clear_token(request: &mut Request) {
     match request {
         #[cfg(target_os = "linux")]
-        Request::BodyAdoptWorkset { token, .. } => token,
+        Request::BodyAdoptWorkset { token, .. } => token.fill(0),
 
         #[cfg(all(test, feature = "member-return-prototype"))]
         Request::BodyMemberImageReturn { token, .. } => token.fill(0),
