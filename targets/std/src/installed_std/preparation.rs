@@ -182,6 +182,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
             | conduit_std_offers::CHAT_SUBMIT_STD_IMPLEMENTATION
+            | conduit_std_offers::CHAT_CURRENT_CONNECTION_STD_IMPLEMENTATION
             | conduit_std_offers::FACE_TEE_IMPLEMENTATION
             | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
             | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION

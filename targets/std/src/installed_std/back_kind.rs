@@ -240,6 +240,7 @@ pub(super) enum InstalledBack {
     HousePrompt(HousePromptBack),
     BodyChatPrompt(BodyChatPromptBack),
     ChatState(super::chat_state_back::ChatStateBack),
+    ChatCurrentConnection(super::chat_state_back::ChatCurrentConnectionBack),
     ChatSubmit(super::chat_submit_back::ChatSubmitBack),
     BodyConversationContext(BodyConversationContextBack),
     LocalModel(LocalModelBack),

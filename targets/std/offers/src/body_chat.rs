@@ -144,3 +144,21 @@ pub fn chat_state_std_offer() -> CapabilityOffer {
     )
     .build()
 }
+
+pub const CHAT_CURRENT_CONNECTION_STD_IMPLEMENTATION: &str = "std/chat-current-connection@1";
+
+pub fn chat_current_connection_std_offer() -> CapabilityOffer {
+    BackOfferBuilder::new(
+        conduit_chat::chat_current_connection_semantic_contract(),
+        Back {
+            capability_id: "std-chat-current-connection".into(),
+            execution_profile_id: "std/chat-current-connection-kernel@1".into(),
+            implementation_id: CHAT_CURRENT_CONNECTION_STD_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/chat-current-connection@1".into(),
+            host_calls: Vec::new(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build()
+}

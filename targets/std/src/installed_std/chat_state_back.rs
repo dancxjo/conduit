@@ -204,3 +204,74 @@ fn prepare(placement: &PlannedGear, _: &mut HostedValueStore) -> Result<Installe
         message_closed: false,
     }))
 }
+
+pub(super) static CONNECTION_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::CHAT_CURRENT_CONNECTION_STD_IMPLEMENTATION,
+    budget: connection_budget,
+    prepare: prepare_connection,
+};
+
+#[derive(Default)]
+pub(super) struct ChatCurrentConnectionBack {
+    published: bool,
+}
+
+impl<const PORTS: usize> StepBack<PORTS> for ChatCurrentConnectionBack {
+    fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
+        let source = PortId(0);
+        let output = PortId(0);
+        if self.published {
+            return StepOutcome::Complete;
+        }
+        let Some(value) = io.input(source) else {
+            return StepOutcome::Await;
+        };
+        if !matches!(bytes.input(source), Some([0] | [1])) {
+            return fail(FailureCode::InvalidInput, 1);
+        }
+        if !io.output_ready_for(output, 1) {
+            return StepOutcome::Await;
+        }
+        io.consume(source).expect("present Chat connection source");
+        io.send(output, value)
+            .expect("ready Chat connection output");
+        self.published = true;
+        StepOutcome::Progress
+    }
+}
+
+fn connection_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    let offer = conduit_std_offers::chat_current_connection_std_offer();
+    if placement.kind_id != offer.kind_id
+        || placement.kind_contract_revision != offer.kind_contract_revision
+        || placement.implementation_id != offer.implementation.implementation_id
+        || placement.artifact_id != offer.implementation.artifact_id
+        || placement.execution_profile_id != offer.implementation.execution_profile_id
+        || placement.semantic_contract != offer.semantic_contract
+        || placement.inputs != offer.inputs
+        || placement.outputs != offer.outputs
+        || !placement.host_calls.is_empty()
+        || !placement.resources.is_empty()
+        || !placement.authority.is_empty()
+        || !placement.configuration.is_empty()
+    {
+        return Err("selected Chat connection differs from its installed contract".into());
+    }
+    Ok(BackBudget {
+        value_items: 0,
+        value_bytes: 0,
+        host_requests: 0,
+        sign_items: 16,
+        maximum_value_bytes: 1,
+    })
+}
+
+fn prepare_connection(
+    placement: &PlannedGear,
+    _: &mut HostedValueStore,
+) -> Result<InstalledBack, String> {
+    connection_budget(placement)?;
+    Ok(InstalledBack::ChatCurrentConnection(
+        ChatCurrentConnectionBack::default(),
+    ))
+}

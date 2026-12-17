@@ -52,53 +52,49 @@ pub fn browser_chat_family() -> BrowserChatFamily {
             chat_state_offer(),
             chat_submit_offer(),
             chat_transport_adapter_offer(
-                CHAT_FROM_WEBSOCKET_KIND,
+                chat_transport_adapter_contract(
+                    CHAT_FROM_WEBSOCKET_KIND,
+                    conduit_net::WEBSOCKET_MESSAGE_VALUE_KIND,
+                    conduit_text::TEXT_VALUE_KIND,
+                    PortTemporal::Flow { closes: true },
+                    PortTemporal::Flow { closes: true },
+                ),
                 CHAT_FROM_WEBSOCKET_HOST_CALL,
-                conduit_net::WEBSOCKET_MESSAGE_VALUE_KIND,
-                conduit_text::TEXT_VALUE_KIND,
-                PortTemporal::Flow { closes: true },
-                PortTemporal::Flow { closes: true },
             ),
             chat_transport_adapter_offer(
-                CHAT_CONNECTION_FROM_WEBSOCKET_KIND,
+                chat_transport_adapter_contract(
+                    CHAT_CONNECTION_FROM_WEBSOCKET_KIND,
+                    conduit_net::BOOLEAN_VALUE_KIND,
+                    conduit_core::BOOL_INFO_ID,
+                    PortTemporal::Current,
+                    PortTemporal::Current,
+                ),
                 CHAT_CONNECTION_FROM_WEBSOCKET_HOST_CALL,
-                conduit_net::BOOLEAN_VALUE_KIND,
-                conduit_core::BOOL_INFO_ID,
-                PortTemporal::Current,
-                PortTemporal::Current,
             ),
             chat_transport_adapter_offer(
-                CHAT_CURRENT_CONNECTION_KIND,
+                chat_current_connection_semantic_contract(),
                 CHAT_CURRENT_CONNECTION_HOST_CALL,
-                conduit_core::BOOL_INFO_ID,
-                conduit_core::BOOL_INFO_ID,
-                PortTemporal::Value,
-                PortTemporal::Current,
             ),
             chat_transport_adapter_offer(
-                CHAT_TO_WEBSOCKET_KIND,
+                chat_transport_adapter_contract(
+                    CHAT_TO_WEBSOCKET_KIND,
+                    conduit_text::TEXT_VALUE_KIND,
+                    conduit_net::WEBSOCKET_MESSAGE_VALUE_KIND,
+                    PortTemporal::Flow { closes: true },
+                    PortTemporal::Flow { closes: true },
+                ),
                 CHAT_TO_WEBSOCKET_HOST_CALL,
-                conduit_text::TEXT_VALUE_KIND,
-                conduit_net::WEBSOCKET_MESSAGE_VALUE_KIND,
-                PortTemporal::Flow { closes: true },
-                PortTemporal::Flow { closes: true },
             ),
         ],
     }
 }
 
-fn chat_transport_adapter_offer(
-    kind: &str,
-    operation: &str,
-    input: &str,
-    output: &str,
-    input_temporal: PortTemporal,
-    output_temporal: PortTemporal,
-) -> CapabilityOffer {
+fn chat_transport_adapter_offer(contract: Kind, operation: &str) -> CapabilityOffer {
+    let capability_id = CapabilityId::from(contract.kind_id.as_str());
     BackOfferBuilder::new(
-        chat_transport_adapter_contract(kind, input, output, input_temporal, output_temporal),
+        contract,
         Back {
-            capability_id: CapabilityId::from(kind),
+            capability_id,
             execution_profile_id: ExecutionProfileId::from("conduit.chat/transport-text-adapter@1"),
             implementation_id: ImplementationId::from("chat/transport-text-adapter@1"),
             artifact_id: ArtifactId::from("conduit-browser-runtime/chat-transport-text-adapter@1"),
@@ -112,6 +108,16 @@ fn chat_transport_adapter_offer(
         },
     )
     .build()
+}
+
+pub fn chat_current_connection_semantic_contract() -> Kind {
+    chat_transport_adapter_contract(
+        CHAT_CURRENT_CONNECTION_KIND,
+        conduit_core::BOOL_INFO_ID,
+        conduit_core::BOOL_INFO_ID,
+        PortTemporal::Value,
+        PortTemporal::Current,
+    )
 }
 
 fn chat_transport_adapter_contract(
