@@ -418,4 +418,5 @@ pub(super) fn fixture_language_coverage(provider_sha256: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[path = "selected_speech/tests.rs"]
 mod tests;
