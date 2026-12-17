@@ -193,6 +193,7 @@ fn check_fragment_member_plan(include_owner: bool) {
         .collect();
     let connection_bases = BTreeMap::new();
     let line_candidates = BTreeMap::new();
+    let connection_limits = BTreeMap::new();
     let fore_limits = BTreeMap::new();
     let bases = ["conduit.base/local@1".into()];
     let plots: Vec<_> = sources
@@ -213,6 +214,7 @@ fn check_fragment_member_plan(include_owner: bool) {
                 protected_resource_grants: &[],
                 line_offers: &[],
             },
+            connection_limits: &connection_limits,
             fore_limits: &fore_limits,
         })
         .collect();

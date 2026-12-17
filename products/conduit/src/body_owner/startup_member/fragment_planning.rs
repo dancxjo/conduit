@@ -6,7 +6,9 @@ use conduit_body::{
     BodyFaceSelector, BodyMaskChainPlan, BodyMaskTopology, BodyPlotPlan, BodyWorkset, ResidentPlot,
 };
 use conduit_core::{BaseImplementationId, HostId, LineSecurity};
-use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions};
+use conduit_planner::{
+    ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct FragmentPlotSelection<'a> {
@@ -16,6 +18,7 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) placements: &'a PlacementChoices,
     pub(super) bases: &'a [BaseImplementationId],
     pub(super) options: PlanningOptions<'a>,
+    pub(super) connection_limits: &'a BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 }
 
@@ -118,12 +121,13 @@ impl Owner {
             if checked != *selected.checked {
                 return Err("multi-host Source differs from the retained checked Plot".into());
             }
-            let plan = conduit_planner::plan_expanded_authoring_with_options(
+            let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
                 &checked,
                 &hosts,
                 selected.placements,
                 selected.bases,
                 selected.options,
+                selected.connection_limits,
                 selected.fore_limits,
             )
             .map_err(debug)?;
