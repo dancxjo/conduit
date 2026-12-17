@@ -130,38 +130,67 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
     let mut catalog = crate::installed_std::test_catalog();
     let mut startup = catalog.startup_catalog().unwrap();
     conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut catalog).unwrap();
-    let plot = conduit_plot::parse_with_startup(
-        "plot spoken_audio {\n synthesize: speech/synthesize(language-request = { language: \"language/english\", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 32768)\n convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = \"stereo-left-right\")\n output: audio/play\n \"Rosehip\" >> synthesize.text\n synthesize.audio >> convert.audio\n convert.converted >> output.audio\n}\n",
-        &startup,
-        &catalog,
-    )
-    .unwrap();
+    let source =
+"plot spoken_audio {\n synthesize: speech/synthesize(language-request = { language: \"language/english\", variety: none(empty), variety_policy: language_sufficient(empty) }, maximum-output-bytes = 32768)\n convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = \"stereo-left-right\")\n output: audio/play\n \"Rosehip\" >> synthesize.text\n synthesize.audio >> convert.audio\n convert.converted >> output.audio\n}\n";
+    let checked =
+        conduit_plot::check_syntax_document(&conduit_plot::parse_syntax_document(source), &startup)
+            .unwrap();
+    let authoring =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "spoken_audio", &catalog)
+            .unwrap();
     let mut host = host(FakePlaybackBehavior::Success);
     let advertisements = [host.advertisement().clone()];
     let grant = host
         .playback_authority_grant("grant/converted-speech-playback")
         .unwrap();
-    let playback = host.playback.as_ref().unwrap();
-    let realization = playback.realization_advertisement(host.advertisement().host_id.clone());
-    let observation = playback.resource_observation(
-        host.advertisement().host_id.clone(),
-        conduit_core::SignId::from("sign/converted-speech-playback-ready"),
-    );
-    let plan = conduit_planner::plan_selected_realizations_with_characteristics_and_authority(
-        &plot,
-        conduit_planner::SelectedRealizationPlanning {
-            hosts: &advertisements,
-            bases: &[BaseImplementationId::from("conduit.base/local@1")],
-            requirements: &BTreeMap::new(),
-            advertisements: &[realization],
-            observations: &[observation],
-            policies: &BTreeMap::new(),
+    let placements =
+        conduit_planner::default_expanded_placements(&authoring.expanded, &advertisements).unwrap();
+    let cords = authoring
+        .expanded
+        .connections
+        .iter()
+        .map(|connection| {
+            let bytes = if connection.sink_port_id.as_str() == "text" {
+                conduit_text::MAX_TEXT_BYTES
+            } else {
+                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES
+            };
+            (
+                (
+                    connection.source_gear_id.clone(),
+                    connection.source_port_id.clone(),
+                    connection.sink_gear_id.clone(),
+                    connection.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
+        &authoring,
+        &advertisements,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        conduit_planner::PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
             connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
             authority_grants: &[grant],
+            protected_resource_grants: &[],
+            line_offers: &[],
         },
+        &cords,
+        &BTreeMap::new(),
     )
     .unwrap();
+    assert!(plan.fragments[0].placements.iter().any(|placement| {
+        placement.implementation_id.as_str()
+            == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+    }));
 
     let report = host
         .run_fragment_to(

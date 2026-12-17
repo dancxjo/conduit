@@ -8,12 +8,12 @@ use conduit_core::{
     HostCallRequirement, ImplementationId, ResourceContentRequirement,
 };
 
-pub const ESPEAK_STREAM_IMPLEMENTATION: &str = "std/espeak-ng-stream@3";
-pub const ESPEAK_STREAM_PROFILE: &str = "std/espeak-ng-stream-s16le-22050-mono@2";
+pub const ESPEAK_STREAM_IMPLEMENTATION: &str = "std/espeak-ng-stream@4";
+pub const ESPEAK_STREAM_PROFILE: &str = "std/espeak-ng-stream-s16le-22050-mono@3";
 pub const ESPEAK_STREAM_OPERATION: &str = "conduit.host/espeak-ng-stream-next@2";
-pub const ESPEAK_SPEECH_PROFILE: &str = "std/espeak-ng-s16le-22050-mono@1";
-pub const ESPEAK_SPEECH_IMPLEMENTATION: &str = "std/espeak-ng-speech@2";
-pub const ESPEAK_SPEECH_ARTIFACT: &str = "conduit-std-host/espeak-ng-speech@2";
+pub const ESPEAK_SPEECH_PROFILE: &str = "std/espeak-ng-s16le-22050-mono@2";
+pub const ESPEAK_SPEECH_IMPLEMENTATION: &str = "std/espeak-ng-speech@3";
+pub const ESPEAK_SPEECH_ARTIFACT: &str = "conduit-std-host/espeak-ng-speech@3";
 pub const ESPEAK_SPEECH_OPERATION: &str = "conduit.host/espeak-ng-speech-next@1";
 pub const ESPEAK_SPEECH_RESOURCE_CLASS: &str = "conduit.resource/espeak-ng-provider@1";
 pub const ESPEAK_PROVIDER_CONTENT_PROFILE: &str = "std/espeak-ng-provider-closure@1";
@@ -27,15 +27,15 @@ pub fn espeak_speech_offer(provider: ResourceContentRequirement) -> CapabilityOf
 pub fn espeak_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     speech_offer(provider, true)
 }
-pub const RYAN_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-stream@1";
+pub const RYAN_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-stream@2";
 pub const RYAN_PROVIDER_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
 pub const RYAN_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-stream-next@1";
 pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     let mut offer = espeak_streaming_offer(provider);
     offer.capability_id = RYAN_STREAM_IMPLEMENTATION.into();
     offer.implementation.implementation_id = RYAN_STREAM_IMPLEMENTATION.into();
-    offer.implementation.execution_profile_id = "std/ryan-onnx-s16le-22050-mono@1".into();
-    offer.implementation.artifact_id = "conduit-std-host/ryan-onnx-stream@1".into();
+    offer.implementation.execution_profile_id = "std/ryan-onnx-s16le-22050-mono@2".into();
+    offer.implementation.artifact_id = "conduit-std-host/ryan-onnx-stream@2".into();
     offer.host_calls[0].contract_id = RYAN_STREAM_OPERATION.into();
     offer.resource_requirements[0].class_id = RYAN_PROVIDER_RESOURCE_CLASS.into();
     offer.authority_requirements[0].host_call_contract_id = RYAN_STREAM_OPERATION.into();
