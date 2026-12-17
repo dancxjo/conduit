@@ -268,7 +268,7 @@ pub fn install_speech_synthesis_catalog(
     )?;
     install_contract(startup, profile, synthesize_contract(), true)?;
     install_contract(startup, profile, streaming_synthesize_contract(), true)?;
-    install_synthesis_kind(startup, profile, speech_synthesize_reply_events_contract())
+    install_speech_kind(startup, profile, speech_synthesize_reply_events_contract())
 }
 
 fn install_contract(
@@ -286,10 +286,10 @@ fn install_contract(
     } else {
         contract.into_semantic_capability_contract()
     };
-    install_synthesis_kind(startup, profile, kind)
+    install_speech_kind(startup, profile, kind)
 }
 
-fn install_synthesis_kind(
+pub(super) fn install_speech_kind(
     startup: &mut StartupCatalog,
     profile: &mut ProfileCatalog,
     kind: Kind,
