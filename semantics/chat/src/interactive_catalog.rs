@@ -141,7 +141,7 @@ fn chat_transport_adapter_contract(
 
 pub fn chat_state_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
-        chat_state_contract(),
+        chat_state_semantic_contract(),
         Back {
             capability_id: CapabilityId::from("browser/chat-state"),
             execution_profile_id: ExecutionProfileId::from("conduit.chat/state-kernel@1"),
@@ -166,7 +166,7 @@ pub fn chat_state_offer() -> CapabilityOffer {
     .build()
 }
 
-fn chat_state_contract() -> Kind {
+pub fn chat_state_semantic_contract() -> Kind {
     Kind {
         startup_parameters: CHAT_CONFIGURATION_FIELDS
             .iter()
@@ -204,7 +204,7 @@ fn chat_state_contract() -> Kind {
 
 pub fn chat_submit_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
-        chat_submit_contract(),
+        chat_submit_semantic_contract(),
         Back {
             capability_id: CapabilityId::from("browser/chat-submit"),
             execution_profile_id: ExecutionProfileId::from("conduit.chat/submit-kernel@1"),
@@ -222,7 +222,7 @@ pub fn chat_submit_offer() -> CapabilityOffer {
     .build()
 }
 
-fn chat_submit_contract() -> Kind {
+pub fn chat_submit_semantic_contract() -> Kind {
     Kind {
         startup_parameters: vec![
             FrontStartupParameter {
@@ -330,7 +330,7 @@ pub fn install_browser_chat_catalogs(
             .collect(),
     })?;
     profile
-        .insert_kind(chat_state_contract())
+        .insert_kind(chat_state_semantic_contract())
         .map_err(|error| alloc::format!("install {CHAT_STATE_KIND}: {error}"))?;
 
     startup.insert(KindSignature {
@@ -349,7 +349,7 @@ pub fn install_browser_chat_catalogs(
         ],
     })?;
     profile
-        .insert_kind(chat_submit_contract())
+        .insert_kind(chat_submit_semantic_contract())
         .map_err(|error| alloc::format!("install {CHAT_SUBMIT_KIND}: {error}"))?;
     for (kind, input, output, input_temporal, output_temporal) in [
         (

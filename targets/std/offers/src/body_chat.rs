@@ -111,9 +111,8 @@ pub const CHAT_SUBMIT_STD_IMPLEMENTATION: &str = "std/chat-submit@1";
 pub const CHAT_SUBMIT_STD_MAXIMUM_TURNS: u32 = 256;
 
 pub fn chat_submit_std_offer() -> CapabilityOffer {
-    let semantic = conduit_chat::chat_submit_offer().semantic_contract;
     BackOfferBuilder::new(
-        semantic,
+        conduit_chat::chat_submit_semantic_contract(),
         Back {
             capability_id: "std-chat-submit".into(),
             execution_profile_id: "std/chat-submit-bounded-256@1".into(),
