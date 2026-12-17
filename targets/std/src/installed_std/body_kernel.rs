@@ -53,6 +53,7 @@ pub(crate) mod native_source;
 mod startup;
 
 pub(crate) struct BodyKernel<'a> {
+    conversation_context: Option<super::body_conversation_context_back::BodyConversationContextHost>,
     startup_outputs: Vec<(
         conduit_kernel::NodeId,
         crate::hosted_audio::startup_chime::PreparedChimeOutput,

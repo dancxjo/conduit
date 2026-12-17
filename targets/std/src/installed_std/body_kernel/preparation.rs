@@ -443,6 +443,7 @@ impl<'a> BodyKernel<'a> {
             recording_host,
         )?;
         Ok(Self {
+            conversation_context: None,
             startup_outputs: Vec::new(),
             startup_receipts: Vec::new(),
             startup_gates,

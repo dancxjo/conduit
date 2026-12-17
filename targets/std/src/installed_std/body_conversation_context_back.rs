@@ -91,16 +91,16 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 }
 impl BodyConversationContextBack {}
 
-pub(super) struct BodyConversationContextHost<'a> {
-    source: Option<&'a crate::BodyConversationContextSource>,
+pub(super) struct BodyConversationContextHost {
+    source: Option<crate::BodyConversationContextSource>,
     pending: Option<HostCallRequest>,
     delivered: Option<[u8; 32]>,
 }
 
-impl<'a> BodyConversationContextHost<'a> {
-    pub(super) fn new(source: Option<&'a crate::BodyConversationContextSource>) -> Self {
+impl BodyConversationContextHost {
+    pub(super) fn new(source: Option<&crate::BodyConversationContextSource>) -> Self {
         Self {
-            source,
+            source: source.cloned(),
             pending: None,
             delivered: None,
         }
@@ -113,9 +113,10 @@ impl<'a> BodyConversationContextHost<'a> {
         if self.source.is_none() {
             return Err("Body context was planned without a supervisor source".into());
         }
-        if self.pending.replace(request).is_some() {
+        if self.pending.is_some() {
             return Err("Body context source has two pending requests".into());
         }
+        self.pending = Some(request);
         Ok(())
     }
 
@@ -136,6 +137,7 @@ impl<'a> BodyConversationContextHost<'a> {
         };
         let source = self
             .source
+            .as_ref()
             .ok_or_else(|| "pending Body context request lost its source".to_string())?;
         let poll = source.poll_after(self.delivered, |encoded| {
             scheduler.store_host_value(encoded)

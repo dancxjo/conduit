@@ -141,6 +141,7 @@ impl PreparedResidentKernel {
             &host.advertisement,
             has_face_observer,
         )?;
+        kernel.bind_conversation_context(host.body_conversation_context.as_ref())?;
         kernel.require_supported_execution()?;
         let mut plans = [(&first.plan, false); conduit_body::MAX_BODY_PLOTS];
         for (entry, part) in plans.iter_mut().zip(&parts[..count]) {

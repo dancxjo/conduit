@@ -1,5 +1,6 @@
 //! Exact installed Host Call dispatch, preserving the existing selected handlers.
 use super::*;
+mod conversation_context;
 mod file_effects;
 impl BodyKernel<'_> {
     pub(super) fn perform_patchbay_request(
@@ -61,6 +62,9 @@ impl BodyKernel<'_> {
                     format_args!("Body request has no exact partition operation"),
                 )
             })?;
+        if operation.contract_id.as_str() == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
+            return self.accept_conversation_context(request);
+        }
         if self.residences.handles(operation, request) {
             return self
                 .residences

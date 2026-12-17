@@ -184,6 +184,10 @@ impl BodyKernel<'_> {
                 == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
                 self.cancel_creche_call(cancellation, creche.as_deref_mut())?;
+            } else if operation.contract_id.as_str()
+                == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
+            {
+                self.cancel_conversation_context(cancellation)?;
             } else if super::super::face_contributions::is_face_contribution_call(operation) {
                 self.scheduler
                     .complete_host_call(
@@ -241,6 +245,7 @@ impl BodyKernel<'_> {
                 return Ok(None);
             }
         }
+        self.poll_conversation_context()?;
         let status = self.scheduler.step().map_err(|error| {
             if let conduit_kernel::scheduler::SchedulerError::BackFailed(failure) = error {
                 state.kernel_failure = Some(failure);
@@ -307,6 +312,7 @@ impl BodyKernel<'_> {
             SchedulerStatus::Idle => {
                 let pending_native = fore_pressured
                     || self.native_source_pending()
+                    || self.conversation_context_pending()
                     || self
                         .face_contribution_routes
                         .iter()
