@@ -87,6 +87,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::recognized_turn_commit_offer(),
             conduit_std_offers::chat_state_std_offer(),
             conduit_std_offers::chat_current_connection_std_offer(),
+            conduit_std_offers::bool_literal_std_offer(),
             conduit_std_offers::chat_submit_std_offer(),
             conduit_std_offers::generated_reply_speech_commit_offer(),
             conduit_std_offers::environment_recording_history_offer()

@@ -162,3 +162,21 @@ pub fn chat_current_connection_std_offer() -> CapabilityOffer {
     )
     .build()
 }
+
+pub const BOOL_LITERAL_STD_IMPLEMENTATION: &str = "std/kernel-boolean-literal@1";
+
+pub fn bool_literal_std_offer() -> CapabilityOffer {
+    conduit_semantic_catalog::realization_offer(
+        conduit_semantic_catalog::bool_literal_contract(),
+        conduit_semantic_catalog::VALUE_PRIMITIVE_CONTRACT_REVISION,
+        conduit_semantic_catalog::RealizationOfferIdentity {
+            capability: BOOL_LITERAL_STD_IMPLEMENTATION,
+            execution_profile: BOOL_LITERAL_STD_IMPLEMENTATION,
+            implementation: BOOL_LITERAL_STD_IMPLEMENTATION,
+            artifact: "conduit-std-host/boolean-literal@1",
+        },
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )
+}

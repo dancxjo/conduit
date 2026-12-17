@@ -275,3 +275,58 @@ fn prepare_connection(
         ChatCurrentConnectionBack::default(),
     ))
 }
+
+pub(super) static BOOL_LITERAL_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::BOOL_LITERAL_STD_IMPLEMENTATION,
+    budget: bool_literal_budget,
+    prepare: prepare_bool_literal,
+};
+
+fn bool_literal_value(placement: &PlannedGear) -> Result<conduit_core::InfoBool, String> {
+    let offer = conduit_std_offers::bool_literal_std_offer();
+    if placement.kind_id != offer.kind_id
+        || placement.kind_contract_revision != offer.kind_contract_revision
+        || placement.implementation_id != offer.implementation.implementation_id
+        || placement.artifact_id != offer.implementation.artifact_id
+        || placement.execution_profile_id != offer.implementation.execution_profile_id
+        || placement.semantic_contract != offer.semantic_contract
+        || placement.inputs != offer.inputs
+        || placement.outputs != offer.outputs
+        || !placement.host_calls.is_empty()
+        || !placement.resources.is_empty()
+        || !placement.authority.is_empty()
+    {
+        return Err("selected Boolean literal differs from its installed contract".into());
+    }
+    let [field] = placement.configuration.as_slice() else {
+        return Err("Boolean literal requires its exact value configuration".into());
+    };
+    match (&*field.key, &field.value) {
+        ("value", ConfigurationValue::Bool(value)) => Ok(conduit_core::InfoBool::new(*value)),
+        _ => Err("Boolean literal requires a Boolean value".into()),
+    }
+}
+
+fn bool_literal_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    bool_literal_value(placement)?;
+    Ok(BackBudget {
+        value_items: 1,
+        value_bytes: 1,
+        maximum_value_bytes: 1,
+        host_requests: 0,
+        sign_items: 16,
+    })
+}
+
+fn prepare_bool_literal(
+    placement: &PlannedGear,
+    values: &mut HostedValueStore,
+) -> Result<InstalledBack, String> {
+    use conduit_kernel::ValueStorage;
+    let value = values
+        .store(&bool_literal_value(placement)?.encode())
+        .map_err(|error| format!("store Boolean literal: {error:?}"))?;
+    Ok(InstalledBack::StructuredLiteral(
+        super::structured_values_back::StructuredLiteralBack::prepared(value),
+    ))
+}
