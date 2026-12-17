@@ -464,8 +464,10 @@ mod tests {
             .expect("push")
             .is_none());
         host.cancel();
-        assert!(host.queued.is_empty());
-        assert!(host.output.is_empty());
+        assert!(host
+            .execute(conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION, b"")
+            .expect("drain after cancellation")
+            .is_none());
         assert!(host
             .execute(conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION, b"")
             .is_err());

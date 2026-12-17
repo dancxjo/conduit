@@ -438,6 +438,8 @@ mod tests {
             },
             draining: false,
             closed: false,
+            observed: false,
+            maximum_input: 4096,
         };
         let header = conduit_audio::PcmFrameHeader::new(
             conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,

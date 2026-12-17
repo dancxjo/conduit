@@ -283,7 +283,14 @@ mod tests {
             BodyConversationContextPoll::Pending
         );
         let mut different_body = context.clone();
-        different_body.basis.body_id = "body/unrelated".into();
+        different_body.basis.body_id = Body::born(
+            SourceDocumentId::from("source/unrelated"),
+            CheckedPlotId::from("checked/unrelated"),
+            2,
+            SignId::from("sign/unrelated/born"),
+        )
+        .unwrap()
+        .body_id;
         different_body.body_id = different_body.basis.body_id.clone();
         assert_eq!(
             source.replace(&different_body),
