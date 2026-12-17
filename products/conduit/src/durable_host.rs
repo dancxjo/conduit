@@ -148,6 +148,8 @@ struct RuntimeStatus {
     process_id: u32,
     release_bundle_sha256: String,
     body_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advertisement: Option<conduit_core::HostAdvertisement>,
 }
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
@@ -663,6 +665,7 @@ fn observe_current_runtime(
     // offers during the same Boot; the authenticated live Host owns the current
     // generation, just as the live Body owns the current post-Birth identity.
     status.offer_generation = advertisement.offer_generation.0;
+    status.advertisement = Some(truth.advertisement);
     Ok(Some(status))
 }
 
