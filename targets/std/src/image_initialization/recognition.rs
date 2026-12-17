@@ -50,13 +50,14 @@ impl InitialWhisper {
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
             }
             #[cfg(target_os = "linux")]
-            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION => {
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+            | conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION => {
                 let limit = core::num::NonZeroU64::new(budgets[0].bytes)
                     .ok_or("selected Whisper process has a zero address-space budget")?;
                 adapter
                     .bind_process_address_space_limit(limit)
                     .map_err(|error| format!("selected Whisper process budget: {error}"))?;
-                conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                bases[0].driver.as_str()
             }
             _ => return Err("selected IMAGE recognition driver is unsupported".into()),
         };
@@ -80,7 +81,11 @@ impl InitialWhisper {
                 .and_then(serde_json::Value::as_u64)
         };
         let discovery = adapter.discovery();
-        let offer = if implementation == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION {
+        let offer = if matches!(
+            implementation,
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                | conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION
+        ) {
             adapter.windows_offer()
         } else {
             adapter.clip_offer()
@@ -92,6 +97,9 @@ impl InitialWhisper {
             .map(|property| format!("{:x}", Sha256::digest(property.canonical_value())));
         if text("executable_sha256") != Some(discovery.executable_sha256.as_str())
             || text("model_sha256") != Some(discovery.model_sha256.as_str())
+            || discovery.vad_model_sha256() != text("vad_model_sha256")
+            || discovery.vad_model_sha256().is_some()
+                != (implementation == conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION)
             || count("model_bytes") != Some(discovery.model_bytes)
             || count("threads") != Some(u64::from(adapter.limits().threads))
             || count("timeout_milliseconds").map(u128::from)
@@ -298,7 +306,10 @@ mod tests {
             identity
         );
         assert!(host.microphone.is_none());
-        assert_eq!(host.advertisement.capabilities.len(), 2 + usize::from(windows));
+        assert_eq!(
+            host.advertisement.capabilities.len(),
+            2 + usize::from(windows)
+        );
         assert_eq!(
             host.advertisement.capabilities.iter().any(|offer| {
                 offer.implementation.implementation_id.as_str()

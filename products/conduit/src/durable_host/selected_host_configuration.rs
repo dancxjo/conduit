@@ -163,10 +163,13 @@ impl Selection {
             );
         }
         if self.host_image.is_none()
-            && checked
-                .resolved_bases()
-                .iter()
-                .any(|(_, driver)| driver == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION)
+            && checked.resolved_bases().iter().any(|(_, driver)| {
+                matches!(
+                    driver.as_str(),
+                    conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                        | conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION
+                )
+            })
         {
             return Err("selected Whisper windows require their exact canonical --image".into());
         }
@@ -325,7 +328,8 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 }
                 Some(
                     conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
-                    | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION,
+                    | conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+                    | conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION,
                 ) => {
                     recognition::validate(initialization)?;
                 }

@@ -216,6 +216,9 @@ impl LaunchConfiguration<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        if let Some(vad) = self.discovery.vad_model_path() {
+            command.args(["--vad", "--vad-model"]).arg(vad);
+        }
         #[cfg(target_os = "linux")]
         limit_provider_resources(
             &mut command,

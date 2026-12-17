@@ -57,6 +57,7 @@ pub fn whisper_clip_speech_offer() -> CapabilityOffer {
 }
 
 pub const WHISPER_WINDOWS_IMPLEMENTATION: &str = "std/whisper-recognition-windows@1";
+pub const WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION: &str = "std/whisper-vad-windows-base@1";
 pub const WHISPER_WINDOWS_OPERATION: &str = "conduit.host/whisper-recognition-window@1";
 
 pub fn whisper_windows_offer() -> CapabilityOffer {

@@ -122,6 +122,52 @@ printf ' [BLANK_AUDIO]\n' > "$2.txt"
 }
 
 #[test]
+fn selected_vad_model_binds_launch_and_rejects_drift() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+out=
+vad=
+enabled=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output-file) out=$2; shift 2;;
+    --vad) enabled=yes; shift;;
+    --vad-model) vad=$2; shift 2;;
+    *) shift;;
+  esac
+done
+[ "$enabled" = yes ] && [ "$(cat "$vad")" = "reviewed VAD" ] || exit 17
+: > "${out}.txt"
+"#,
+    );
+    let vad = root.join("vad.bin");
+    fs::write(&vad, b"reviewed VAD").unwrap();
+    let digest = format!("{:x}", Sha256::digest(b"reviewed VAD"));
+    let base = WhisperDiscovery::inspect(&executable, &model).unwrap();
+    let discovery = WhisperDiscovery::inspect_with_vad(&executable, &model, &vad, &digest).unwrap();
+    assert_ne!(discovery.provider_identity(), base.provider_identity());
+    let coverage = crate::hosted_language::tests::fixture_coverage(
+        &discovery.provider_identity(),
+        "en",
+        "language/english",
+    );
+    let mut adapter = discovery
+        .declare_language_coverage(coverage)
+        .unwrap()
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    let audio = pcm(&[1, -2, 3, -4]);
+    assert!(adapter.recognize(&audio, &english(), || false).is_ok());
+    fs::write(vad, b"modified VAD").unwrap();
+    assert_eq!(
+        adapter.recognize(&audio, &english(), || false),
+        Err(WhisperFailure::ProviderChanged)
+    );
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn excess_provider_diagnostics_refuse_without_a_transcript_receipt() {
     let (root, executable, model) =
         fixture("#!/bin/sh\ndd if=/dev/zero bs=1024 count=9 status=none >&2\n");

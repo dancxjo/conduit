@@ -8,6 +8,14 @@ use std::{
 };
 const MAXIMUM_EXECUTABLE_BYTES: u64 = 64 * 1024 * 1024;
 const MAXIMUM_MODEL_BYTES: u64 = 256 * 1024 * 1024;
+const MAXIMUM_VAD_MODEL_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VadModel {
+    path: PathBuf,
+    sha256: String,
+    bytes: u64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhisperDiscovery {
@@ -16,6 +24,7 @@ pub struct WhisperDiscovery {
     pub executable_sha256: String,
     pub model_sha256: String,
     pub model_bytes: u64,
+    vad_model: Option<VadModel>,
     pub(super) coverage: Option<conduit_language::LanguageCoverage>,
 }
 
@@ -26,6 +35,10 @@ impl WhisperDiscovery {
         digest.update(b"conduit-whisper-provider-v1\0");
         digest.update(self.executable_sha256.as_bytes());
         digest.update(self.model_sha256.as_bytes());
+        if let Some(vad) = &self.vad_model {
+            digest.update(b"conduit-whisper-vad-model-v1\0");
+            digest.update(vad.sha256.as_bytes());
+        }
         format!("whisper/provider/{:x}", digest.finalize())
     }
 
@@ -49,20 +62,58 @@ impl WhisperDiscovery {
         &self,
         cancelled: impl FnMut() -> bool,
     ) -> Result<(), WhisperFailure> {
-        let current =
-            Self::inspect_until(&self.executable, &self.model, cancelled).map_err(|failure| {
-                match failure {
-                    WhisperFailure::Cancelled => WhisperFailure::Cancelled,
-                    _ => WhisperFailure::ProviderChanged,
-                }
-            })?;
+        let mut cancelled = cancelled;
+        let current = Self::inspect_until(&self.executable, &self.model, &mut cancelled).map_err(
+            |failure| match failure {
+                WhisperFailure::Cancelled => WhisperFailure::Cancelled,
+                _ => WhisperFailure::ProviderChanged,
+            },
+        )?;
         if current.executable_sha256 != self.executable_sha256
             || current.model_sha256 != self.model_sha256
             || current.model_bytes != self.model_bytes
         {
             return Err(WhisperFailure::ProviderChanged);
         }
+        if let Some(vad) = &self.vad_model {
+            let current =
+                inspect_vad_model(&vad.path, cancelled).map_err(|failure| match failure {
+                    WhisperFailure::Cancelled => WhisperFailure::Cancelled,
+                    _ => WhisperFailure::ProviderChanged,
+                })?;
+            if current != *vad {
+                return Err(WhisperFailure::ProviderChanged);
+            }
+        }
         Ok(())
+    }
+
+    /// Inspect a Whisper source with an explicitly selected, content-bound VAD model.
+    pub fn inspect_with_vad(
+        executable: impl AsRef<Path>,
+        model: impl AsRef<Path>,
+        vad_model: impl AsRef<Path>,
+        expected_vad_sha256: &str,
+    ) -> Result<Self, WhisperFailure> {
+        let mut discovery = Self::inspect(executable, model)?;
+        let vad = inspect_vad_model(vad_model.as_ref(), || false)?;
+        if vad.sha256 != expected_vad_sha256 {
+            return Err(WhisperFailure::ProviderChanged);
+        }
+        discovery.vad_model = Some(vad);
+        Ok(discovery)
+    }
+
+    pub fn vad_model_sha256(&self) -> Option<&str> {
+        self.vad_model.as_ref().map(|vad| vad.sha256.as_str())
+    }
+
+    pub(super) fn vad_model_path(&self) -> Option<&Path> {
+        self.vad_model.as_ref().map(|vad| vad.path.as_path())
+    }
+
+    pub(super) fn model_storage_bytes(&self) -> u64 {
+        self.model_bytes + self.vad_model.as_ref().map_or(0, |vad| vad.bytes)
     }
 
     pub fn inspect(
@@ -90,11 +141,33 @@ impl WhisperDiscovery {
             executable_sha256: digest_file(&executable, MAXIMUM_EXECUTABLE_BYTES, &mut cancelled)?,
             model_sha256: digest_file(&model, MAXIMUM_MODEL_BYTES, cancelled)?,
             model_bytes,
+            vad_model: None,
             executable,
             model,
             coverage: None,
         })
     }
+}
+
+fn inspect_vad_model(
+    path: &Path,
+    cancelled: impl FnMut() -> bool,
+) -> Result<VadModel, WhisperFailure> {
+    let path = exact_file(path, MAXIMUM_VAD_MODEL_BYTES)?;
+    let file = File::open(&path).map_err(|_| WhisperFailure::InvalidProvider)?;
+    let bytes = file
+        .metadata()
+        .map_err(|_| WhisperFailure::InvalidProvider)?
+        .len();
+    if bytes == 0 || bytes > MAXIMUM_VAD_MODEL_BYTES {
+        return Err(WhisperFailure::InvalidProvider);
+    }
+    let sha256 = digest_reader(file, bytes, MAXIMUM_VAD_MODEL_BYTES, cancelled)?;
+    Ok(VadModel {
+        path,
+        sha256,
+        bytes,
+    })
 }
 
 fn exact_file(path: &Path, maximum: u64) -> Result<PathBuf, WhisperFailure> {

@@ -307,6 +307,10 @@ fn package_catalog() -> PackageCatalogContribution {
                 recognition_initialization::whisper_initialization_contract(),
             ),
             (
+                conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION.into(),
+                recognition_initialization::vad_windows_contract(),
+            ),
+            (
                 conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION.into(),
                 playback_initialization::contract(),
             ),
@@ -436,6 +440,7 @@ impl HostMakePackage for HostedMakePackage {
                 playback_initialization::bounded_speech_offer(),
                 recognition_initialization::offer(),
                 recognition_initialization::windows_offer(),
+                recognition_initialization::vad_windows_offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),

@@ -13,6 +13,8 @@ struct Parameters {
     executable: PathBuf,
     executable_sha256: String,
     model: PathBuf,
+    vad_model: Option<PathBuf>,
+    vad_model_sha256: Option<String>,
     model_sha256: String,
     model_bytes: u64,
     language_coverage: PathBuf,
@@ -22,23 +24,32 @@ struct Parameters {
 }
 fn parameters(initialization: &BaseInitialization) -> Result<Parameters, String> {
     let catalog = conduit_workspace_make::catalog();
+    let uses_vad = initialization.values.contains_key("vad_model")
+        || initialization.values.contains_key("vad_model_sha256");
+    let implementation = if uses_vad {
+        conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION
+    } else {
+        conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+    };
     let contract = catalog
         .initialization_contracts
-        .get(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION)
+        .get(implementation)
         .ok_or("installed recognition initialization contract unavailable")?;
     initialization.checked_values(contract)?;
     let p: Parameters =
         serde_json::from_value(serde_json::to_value(initialization).map_err(|e| e.to_string())?)
             .map_err(|e| format!("recognition initialization parameters: {e}"))?;
     if ![&p.executable, &p.model, &p.language_coverage]
-        .iter()
+        .into_iter()
+        .chain(p.vad_model.as_ref())
         .all(|p| p.is_absolute())
         || ![
             &p.executable_sha256,
             &p.model_sha256,
             &p.language_coverage_sha256,
         ]
-        .iter()
+        .into_iter()
+        .chain(p.vad_model_sha256.as_ref())
         .all(|s| {
             s.len() == 64
                 && s.bytes()
@@ -58,8 +69,14 @@ pub(super) fn initialize(
     initialization: &BaseInitialization,
 ) -> Result<WhisperSpeechAdapter, String> {
     let p = parameters(initialization)?;
-    let discovery =
-        WhisperDiscovery::inspect(&p.executable, &p.model).map_err(|e| e.to_string())?;
+    let discovery = match (&p.vad_model, &p.vad_model_sha256) {
+        (Some(vad), Some(digest)) => {
+            WhisperDiscovery::inspect_with_vad(&p.executable, &p.model, vad, digest)
+        }
+        (None, None) => WhisperDiscovery::inspect(&p.executable, &p.model),
+        _ => return Err("incomplete VAD model selection".into()),
+    }
+    .map_err(|e| e.to_string())?;
     if discovery.executable_sha256 != p.executable_sha256
         || discovery.model_sha256 != p.model_sha256
         || discovery.model_bytes != p.model_bytes

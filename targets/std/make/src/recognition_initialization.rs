@@ -30,6 +30,30 @@ pub fn whisper_initialization_contract() -> BaseInitializationContract {
     }
 }
 
+pub(super) fn vad_windows_contract() -> BaseInitializationContract {
+    let mut contract = whisper_initialization_contract();
+    contract.fields.extend([
+        KindConfigurationField {
+            key: "vad_model".into(),
+            default_value: ConfigurationValue::Text(String::new()),
+            rule: KindConfigurationRule::DataLabel { maximum: 4096 },
+        },
+        KindConfigurationField {
+            key: "vad_model_sha256".into(),
+            default_value: ConfigurationValue::Text(String::new()),
+            rule: KindConfigurationRule::DataLabel { maximum: 64 },
+        },
+    ]);
+    contract
+}
+
+pub(super) fn vad_windows_offer() -> ImplementationOffer {
+    recognizer_offer(
+        conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION,
+        1,
+    )
+}
+
 pub(super) fn offer() -> ImplementationOffer {
     recognizer_offer(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION, 2)
 }

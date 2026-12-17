@@ -211,7 +211,7 @@ impl WhisperSpeechAdapter {
     ) -> Result<(), WhisperFailure> {
         let limit =
             libc::rlim_t::try_from(bytes.get()).map_err(|_| WhisperFailure::InvalidLimits)?;
-        if bytes.get() <= self.discovery.model_bytes
+        if bytes.get() <= self.discovery.model_storage_bytes()
             || limit == libc::RLIM_INFINITY
             || self
                 .process_address_space_bytes
