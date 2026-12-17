@@ -31,7 +31,7 @@ impl BodyForeOutputAdapter for Capture {
     }
 }
 
-fn prepared() -> (
+pub(super) fn prepared() -> (
     StdHost,
     BodyPlan,
     conduit_body::Wake,
