@@ -110,11 +110,29 @@ fn confirmed_ordered_ingress_reuses_capacity_after_consumption() {
     )
     .unwrap();
 
+    assert_eq!(
+        scheduler.ordered_ingress_delivered(endpoint, CordId(0), 0),
+        Err(SchedulerError::RemoteDeliveryRejected)
+    );
     for sequence in 0..2 {
         assert_eq!(
             scheduler.admit_remote_input(endpoint, CordId(0), sequence, b"data"),
             Ok(RemoteIngressOutcome::Accepted { sequence })
         );
+        assert_eq!(
+            scheduler.ordered_ingress_delivered(RemoteEndpointId(1), CordId(0), sequence),
+            Err(SchedulerError::InvalidRemoteCordAccess)
+        );
+        assert_eq!(
+            scheduler.ordered_ingress_delivered(endpoint, CordId(0), sequence),
+            Ok(Some(false))
+        );
+        let admitted = scheduler
+            .signs()
+            .events()
+            .find(|event| event.kind == KernelEventKind::RemoteInputAdmitted)
+            .unwrap()
+            .sequence;
         assert_eq!(
             scheduler.retire_confirmed_ingress_signs(endpoint, CordId(0), sequence),
             Err(SchedulerError::RemoteDeliveryRejected)
@@ -126,10 +144,31 @@ fn confirmed_ordered_ingress_reuses_capacity_after_consumption() {
             scheduler.step().unwrap();
         }
         assert_eq!(scheduler.cord_usage(CordId(0)).unwrap(), (0, 0));
+        // Evict the transient consumption Sign before the transport queries delivery.
+        for _ in 0..8 {
+            scheduler
+                .signs
+                .record(NodeId(0), None, None, KernelEventKind::StepYielded)
+                .unwrap();
+        }
+        assert!(scheduler.signs().consumption_evidence_lost_after(admitted));
+        assert_eq!(
+            scheduler.ordered_ingress_delivered(endpoint, CordId(0), sequence),
+            Ok(Some(true))
+        );
         assert_eq!(
             scheduler.retire_confirmed_ingress_signs(endpoint, CordId(0), sequence),
             Ok(1)
         );
         assert_eq!(scheduler.signs().remote_len, 0);
     }
+    assert_eq!(
+        scheduler.admit_remote_input(endpoint, CordId(0), 2, b"stop"),
+        Ok(RemoteIngressOutcome::Accepted { sequence: 2 })
+    );
+    scheduler.cancel().unwrap();
+    assert_eq!(
+        scheduler.ordered_ingress_delivered(endpoint, CordId(0), 2),
+        Err(SchedulerError::RemoteDeliveryRejected)
+    );
 }

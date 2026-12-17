@@ -52,6 +52,23 @@ where
         .map_err(SchedulerError::Sign)
     }
 
+    /// Observe delivery on one exact ordered ingress from the live queue.
+    /// A coalescing Cord cannot distinguish consumption from supersession this way.
+    pub fn ordered_ingress_delivered(
+        &self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+        sequence: u64,
+    ) -> Result<Option<bool>, SchedulerError> {
+        let Some(consumed_before) = self.ordered_ingress_consumed_before(endpoint, cord)? else {
+            return Ok(None);
+        };
+        if self.cancelled || sequence >= self.cords[usize::from(cord.0)].next_remote_sequence {
+            return Err(SchedulerError::RemoteDeliveryRejected);
+        }
+        Ok(Some(sequence < consumed_before))
+    }
+
     /// A local Fore has no peer delivery frame. Its ordered queue is the
     /// authoritative consumption boundary for reclaiming admission Signs.
     pub fn retire_consumed_fore_ingress_signs(
@@ -59,23 +76,9 @@ where
         endpoint: RemoteEndpointId,
         cord: CordId,
     ) -> Result<u16, SchedulerError> {
-        let index = usize::from(cord.0);
-        let spec = self
-            .cord_specs
-            .get(index)
-            .filter(|_| index < self.active_cords)
-            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
-        if spec.source != CordEndpoint::Remote(endpoint) || spec.sink_local().is_none() {
-            return Err(SchedulerError::InvalidRemoteCordAccess);
-        }
-        if spec.pressure_policy != AssignedPressurePolicy::PreserveOrder {
+        let Some(consumed_before) = self.ordered_ingress_consumed_before(endpoint, cord)? else {
             return Ok(0);
-        }
-        let state = &self.cords[index];
-        let consumed_before = state
-            .next_remote_sequence
-            .checked_sub(u64::from(state.len))
-            .ok_or(SchedulerError::RemoteSequenceRejected)?;
+        };
         let Some(consumed) = consumed_before.checked_sub(1) else {
             return Ok(0);
         };
@@ -91,23 +94,9 @@ where
         cord: CordId,
         sequence: u64,
     ) -> Result<u16, SchedulerError> {
-        let index = usize::from(cord.0);
-        let spec = self
-            .cord_specs
-            .get(index)
-            .filter(|_| index < self.active_cords)
-            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
-        if spec.source != CordEndpoint::Remote(endpoint) || spec.sink_local().is_none() {
-            return Err(SchedulerError::InvalidRemoteCordAccess);
-        }
-        if spec.pressure_policy != AssignedPressurePolicy::PreserveOrder {
+        let Some(consumed_before) = self.ordered_ingress_consumed_before(endpoint, cord)? else {
             return Ok(0);
-        }
-        let state = &self.cords[index];
-        let consumed_before = state
-            .next_remote_sequence
-            .checked_sub(u64::from(state.len))
-            .ok_or(SchedulerError::RemoteSequenceRejected)?;
+        };
         if self.cancelled || sequence >= consumed_before {
             return Err(SchedulerError::RemoteDeliveryRejected);
         }
@@ -119,5 +108,30 @@ where
             sequence + 1,
         )
         .map_err(SchedulerError::Sign)
+    }
+
+    fn ordered_ingress_consumed_before(
+        &self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+    ) -> Result<Option<u64>, SchedulerError> {
+        let index = usize::from(cord.0);
+        let spec = self
+            .cord_specs
+            .get(index)
+            .filter(|_| index < self.active_cords)
+            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
+        if spec.source != CordEndpoint::Remote(endpoint) || spec.sink_local().is_none() {
+            return Err(SchedulerError::InvalidRemoteCordAccess);
+        }
+        if spec.pressure_policy != AssignedPressurePolicy::PreserveOrder {
+            return Ok(None);
+        }
+        let state = &self.cords[index];
+        state
+            .next_remote_sequence
+            .checked_sub(u64::from(state.len))
+            .map(Some)
+            .ok_or(SchedulerError::RemoteSequenceRejected)
     }
 }
