@@ -138,7 +138,7 @@ impl StdHost {
             }) || selected_semantics.iter().any(|offer| offer.implementation.implementation_id.as_str() == id)
                 || initial.supports_native_implementation(id)
                 || (id == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
-                    && initial.playback.as_ref().is_some_and(|speaker| !speaker.uses_bounded_speech_queue()))
+                    && initial.playback.as_ref().is_some_and(|(speaker, _)| !speaker.uses_bounded_speech_queue()))
                 || (has_playback
                     && matches!(
                         id,
