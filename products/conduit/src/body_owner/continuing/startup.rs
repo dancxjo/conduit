@@ -65,7 +65,7 @@ pub(in crate::durable_host::owner::controller) fn publish_conversation_context(
     )
     .map_err(|error| format!("project committed Body conversation context: {error:?}"))?;
     source
-        .ok_or("resident Plan selected Body context without an admitted owner source")?
+        .ok_or("local Plan selected Body context without an admitted owner source")?
         .replace(&context)
         .map_err(|error| format!("publish committed Body conversation context: {error:?}"))?;
     Ok(())

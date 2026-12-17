@@ -486,6 +486,13 @@ impl Owner {
         }
         super::super::continuing::startup::retain_acknowledgment(self, root, play.clone(), wake)?;
         if local.is_some() || resident.is_some() {
+            super::super::continuing::startup::publish_conversation_context(
+                self,
+                self.host
+                    .current()
+                    .body_conversation_context_source()
+                    .as_ref(),
+            )?;
             let scope = self
                 .session
                 .realization()
@@ -500,10 +507,6 @@ impl Owner {
             }
             if let Some(resident) = resident {
                 resident.commit(&startup)?;
-                super::super::continuing::startup::publish_conversation_context(
-                    self,
-                    self.host.current().body_conversation_context_source().as_ref(),
-                )?;
                 resident.publish_patchbay(self);
             }
         }
