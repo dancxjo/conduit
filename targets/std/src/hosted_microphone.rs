@@ -72,6 +72,7 @@ pub enum MicrophoneFailure {
     Timeout = 14,
     Cancelled = 15,
     InexactFormat = 16,
+    CaptureDiscontinuity = 17,
     InsufficientBacking = 18,
 }
 
