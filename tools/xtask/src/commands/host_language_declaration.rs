@@ -47,6 +47,12 @@ pub(super) struct WhisperDeclaration {
     executable: PathBuf,
     #[arg(long)]
     model: PathBuf,
+    /// Exact optional VAD model selected by the Host.
+    #[arg(long, requires = "vad_model_sha256")]
+    vad_model: Option<PathBuf>,
+    /// Reviewed SHA-256 digest of the selected VAD model.
+    #[arg(long, requires = "vad_model")]
+    vad_model_sha256: Option<String>,
     /// Exact provider-private language option; no spelling-to-Language inference.
     #[arg(long)]
     provider_language: String,
@@ -171,7 +177,13 @@ pub(super) fn whisper(
     if request.declaration.dry_run(opts) {
         return Ok(());
     }
-    let discovery = WhisperDiscovery::inspect(&request.executable, &request.model)?;
+    let discovery = match (&request.vad_model, &request.vad_model_sha256) {
+        (Some(vad), Some(digest)) => {
+            WhisperDiscovery::inspect_with_vad(&request.executable, &request.model, vad, digest)?
+        }
+        (None, None) => WhisperDiscovery::inspect(&request.executable, &request.model)?,
+        _ => return Err("both the VAD model and its reviewed SHA-256 are required".into()),
+    };
     let coverage = request
         .declaration
         .coverage(&discovery.provider_identity(), &request.provider_language)?;
