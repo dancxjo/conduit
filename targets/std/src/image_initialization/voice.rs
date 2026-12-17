@@ -24,17 +24,54 @@ impl StdHost {
         adapter: EspeakSpeechAdapter,
         artifact: WavArtifactSelection,
     ) -> Result<Self, String> {
+        Self::from_selected_artifact_voice_and_audio_image(
+            config, image, catalog, checked, adapter, artifact, None,
+        )
+    }
+
+    /// Prepare the exact voice, artifact writer, and any selected audio
+    /// equipment against one checked IMAGE before advertising their Backs.
+    pub fn from_selected_artifact_voice_and_audio_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        adapter: EspeakSpeechAdapter,
+        artifact: WavArtifactSelection,
+        speaker: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+    ) -> Result<Self, String> {
+        use super::finite_microphone::{InitialMicrophone, BASE_KIND as MICROPHONE_BASE};
         bounded_image_preflight(&config, image)?;
         let memory = crate::kernel_preparation::StagedImageMemory::verified(
             &config, image, checked, catalog,
         )?;
+        let selects = |kind: &str| {
+            checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == kind)
+        };
+        if selects("audio/speaker") != speaker.is_some() {
+            return Err("checked voice IMAGE and selected speaker scope differ".into());
+        }
         let voice = InitialVoice::prepare(&config, image, checked, adapter, artifact)?;
+        let microphone = selects(MICROPHONE_BASE)
+            .then(|| InitialMicrophone::prepare(&config, image, catalog, checked, &memory))
+            .transpose()?;
+        let playback = speaker
+            .map(|selection| {
+                prepare_playback_on(&config, image, catalog, checked, selection, &memory)
+            })
+            .transpose()?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
             catalog,
             InitialBases {
                 voice: Some(voice),
+                microphone,
+                playback,
                 memory: Some(memory),
                 ..InitialBases::default()
             },

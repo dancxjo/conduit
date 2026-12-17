@@ -13,7 +13,7 @@ use conduit_std_offers::{
 };
 use std::time::Duration;
 
-const BASE_KIND: &str = "audio/microphone";
+pub(super) const BASE_KIND: &str = "audio/microphone";
 const METADATA_BACKING_BYTES: usize = 2 * 1024 * 1024;
 
 pub(crate) struct InitialMicrophone {
@@ -53,7 +53,7 @@ impl StdHost {
 }
 
 impl InitialMicrophone {
-    fn prepare(
+    pub(super) fn prepare(
         config: &StdHostConfig,
         image: &HostImage,
         catalog: &MakeCatalog,
