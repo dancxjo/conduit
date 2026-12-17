@@ -208,6 +208,12 @@ impl crate::StdHost {
     pub fn reply_streaming_speech_authority_grant(
         &self,
     ) -> Result<conduit_core::AuthorityGrant, String> {
+        if !self.advertisement.capabilities.iter().any(|offer| {
+            offer.implementation.implementation_id.as_str()
+                == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+        }) {
+            return Err("std Host has no selected Ryan reply Back".into());
+        }
         self.speech_synthesis
             .as_ref()
             .and_then(|adapter| adapter.reply_streaming_authority_grant())

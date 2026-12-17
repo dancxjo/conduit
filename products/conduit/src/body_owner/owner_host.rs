@@ -45,10 +45,22 @@ impl OwnerHost {
         if !host.spoken_mask_artifact_route_is_current() {
             return Ok(Vec::new());
         }
-        Ok(vec![
+        let mut grants = vec![
             host.spoken_mask_artifact_authority_grant("grant/owner-cohort-mask/artifact")?,
-            host.streaming_speech_authority_grant()?,
-        ])
+        ];
+        for offer in &host.advertisement().capabilities {
+            match offer.implementation.implementation_id.as_str() {
+                conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION => {
+                    grants.push(host.streaming_speech_authority_grant()?);
+                }
+                conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION => {
+                    grants.push(host.reply_streaming_speech_authority_grant()?);
+                }
+                _ => {}
+            }
+        }
+        Ok(grants)
     }
 
     pub(crate) fn take_for_play(&mut self) -> Result<StdHost, String> {

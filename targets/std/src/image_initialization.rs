@@ -114,6 +114,7 @@ impl StdHost {
             .chain([
                 conduit_std_offers::recognized_turn_commit_offer(),
                 conduit_std_offers::audio_convert_pcm_profile_offer(),
+                conduit_std_offers::audio_convert_pcm_reply_offer(),
                 conduit_std_offers::text_literal_offer(),
             ])
             .filter(|offer| {

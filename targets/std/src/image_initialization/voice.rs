@@ -4,8 +4,9 @@ use crate::{
     hosted_speech_synthesis::EspeakSpeechAdapter, hosted_wav_artifact::WavArtifactSelection,
 };
 use conduit_std_offers::{
-    AUDIO_WAV_ARTIFACT_RESOURCE_CLASS, RYAN_STREAM_IMPLEMENTATION, SPEECH_SYNTHESIZER_BASE,
-    SPOKEN_ARTIFACT_IMPLEMENTATION, WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER,
+    AUDIO_WAV_ARTIFACT_RESOURCE_CLASS, RYAN_REPLY_STREAM_IMPLEMENTATION,
+    RYAN_STREAM_IMPLEMENTATION, SPEECH_SYNTHESIZER_BASE, SPOKEN_ARTIFACT_IMPLEMENTATION,
+    WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER,
 };
 use sha2::{Digest, Sha256};
 
@@ -106,7 +107,9 @@ impl InitialVoice {
                 offer.implementation.implementation_id.as_str() == SPOKEN_ARTIFACT_IMPLEMENTATION
             })
             .ok_or("missing ordinary spoken artifact Back")?;
-        if !has_implementation(RYAN_STREAM_IMPLEMENTATION)
+        let selects_stream = has_implementation(RYAN_STREAM_IMPLEMENTATION);
+        let selects_replies = has_implementation(RYAN_REPLY_STREAM_IMPLEMENTATION);
+        if !(selects_stream || selects_replies)
             || !has_implementation(SPOKEN_ARTIFACT_IMPLEMENTATION)
         {
             return Err("selected IMAGE must build its voice and WAV writer Backs".into());
@@ -150,7 +153,7 @@ impl InitialVoice {
             .ok_or("initialized voice lacks verified content")?
             .contract
             .maximum_bytes;
-        let base = |kind: &str, driver: &str, offer, resource: ResourceOffer, bytes: u64| {
+        let base = |kind: &str, driver: &str, capabilities, resource: ResourceOffer, bytes: u64| {
             let mut selected = manifest
                 .base_selections
                 .iter()
@@ -182,21 +185,32 @@ impl InitialVoice {
                 mechanism_family: kind.into(),
                 enforcement_class: BaseEnforcementClass::Cooperative,
                 lifecycle: BaseLifecycle::Ready,
-                capabilities: vec![offer],
+                capabilities,
                 resources: vec![resource],
             })
         };
+        let mut voice_capabilities = Vec::with_capacity(2);
+        if selects_stream {
+            voice_capabilities.push(voice_offer);
+        }
+        if selects_replies {
+            voice_capabilities.push(
+                adapter
+                    .reply_streaming_offer()
+                    .ok_or("selected reply Back requires Ryan")?,
+            );
+        }
         let voice = base(
             SPEECH_SYNTHESIZER_BASE,
             RYAN_STREAM_IMPLEMENTATION,
-            voice_offer,
+            voice_capabilities,
             resource,
             u64::from(content_bytes),
         )?;
         let writer = base(
             WAV_ARTIFACT_BASE,
             WAV_ARTIFACT_DRIVER,
-            artifact_offer,
+            vec![artifact_offer],
             resource_offer(
                 artifact.pool_id().as_str(),
                 AUDIO_WAV_ARTIFACT_RESOURCE_CLASS,

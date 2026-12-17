@@ -7,10 +7,10 @@ use conduit_host_make::{
     KindConfigurationField, KindConfigurationRule, PackageCatalogContribution, PrerequisiteNode,
 };
 use conduit_std_offers::{
-    audio_convert_pcm_profile_offer, ryan_streaming_offer, spoken_mask_offers,
-    AUDIO_WAV_ARTIFACT_RESOURCE_CLASS, RYAN_PROVIDER_RESOURCE_CLASS, RYAN_STREAM_IMPLEMENTATION,
-    SPEECH_SYNTHESIZER_BASE, SPOKEN_ARTIFACT_IMPLEMENTATION, WAV_ARTIFACT_BASE,
-    WAV_ARTIFACT_DRIVER,
+    audio_convert_pcm_profile_offer, audio_convert_pcm_reply_offer, ryan_reply_streaming_offer,
+    ryan_streaming_offer, spoken_mask_offers, AUDIO_WAV_ARTIFACT_RESOURCE_CLASS,
+    RYAN_PROVIDER_RESOURCE_CLASS, RYAN_STREAM_IMPLEMENTATION, SPEECH_SYNTHESIZER_BASE,
+    SPOKEN_ARTIFACT_IMPLEMENTATION, WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER,
 };
 
 fn target_patterns() -> Vec<String> {
@@ -52,7 +52,7 @@ pub(super) fn with_voice(mut catalog: PackageCatalogContribution) -> PackageCata
     );
     // Catalog metadata uses only the Back's kind, revision and prerequisites.
     // Runtime content requirements come from the initialized provider closure.
-    let speech = ryan_streaming_offer(ResourceContentRequirement {
+    let provider = ResourceContentRequirement {
         identity: conduit_core::ResourceSemanticIdentity::from_digest([1; 32]),
         version: conduit_core::ResourceVersionIdentity::from_digest([1; 32]),
         content_profile: "std/ryan-onnx-provider-closure@1".into(),
@@ -65,13 +65,17 @@ pub(super) fn with_voice(mut catalog: PackageCatalogContribution) -> PackageCata
         reader_leases: 1,
         publication_slots: 0,
         sensitive: false,
-    });
-    for offer in [speech, audio_convert_pcm_profile_offer()]
-        .into_iter()
-        .chain(spoken_mask_offers().into_iter().filter(|offer| {
-            offer.implementation.implementation_id.as_str() == SPOKEN_ARTIFACT_IMPLEMENTATION
-        }))
-    {
+    };
+    for offer in [
+        ryan_streaming_offer(provider.clone()),
+        ryan_reply_streaming_offer(provider),
+        audio_convert_pcm_profile_offer(),
+        audio_convert_pcm_reply_offer(),
+    ]
+    .into_iter()
+    .chain(spoken_mask_offers().into_iter().filter(|offer| {
+        offer.implementation.implementation_id.as_str() == SPOKEN_ARTIFACT_IMPLEMENTATION
+    })) {
         catalog.implementations.insert(
             offer.implementation.implementation_id.as_str().into(),
             ImplementationMetadata {
