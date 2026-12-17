@@ -56,7 +56,7 @@ impl PromptContext {
 
 #[derive(Clone, Debug)]
 pub struct BodyChatPromptState {
-    context: PromptContext,
+    context: Option<PromptContext>,
     history: VecDeque<BodyChatHistoryItem>,
     maximum_history_items: usize,
 }
@@ -69,18 +69,25 @@ impl BodyChatPromptState {
         if encoded_context.len() > MAXIMUM_BODY_CHAT_CONTEXT_BYTES {
             return Err(BodyChatRefusal::ContextBoundExceeded);
         }
+        let mut state = Self::prepare(maximum_history_items)?;
+        state.replace_context(encoded_context)?;
+        Ok(state)
+    }
+
+    /// Reserve the bounded history before a selected context is available.
+    pub fn prepare(maximum_history_items: usize) -> Result<Self, BodyChatRefusal> {
         if maximum_history_items == 0 || maximum_history_items > MAXIMUM_BODY_CHAT_HISTORY_ITEMS {
             return Err(BodyChatRefusal::HistoryBoundExceeded);
         }
         Ok(Self {
-            context: PromptContext::decode(encoded_context)?,
+            context: None,
             history: VecDeque::with_capacity(maximum_history_items),
             maximum_history_items,
         })
     }
 
     pub fn replace_context(&mut self, encoded_context: &[u8]) -> Result<(), BodyChatRefusal> {
-        self.context = PromptContext::decode(encoded_context)?;
+        self.context = Some(PromptContext::decode(encoded_context)?);
         Ok(())
     }
 
@@ -89,7 +96,12 @@ impl BodyChatPromptState {
         message: &[u8],
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
         let message = decode_message(message)?;
-        let model_context_sha256 = self.context.digest;
+        let context = self
+            .context
+            .as_ref()
+            .ok_or(BodyChatRefusal::MalformedContext)?;
+        let context_basis = context.basis.clone();
+        let model_context_sha256 = context.digest;
         let mut omitted = 0;
         let (request_identity, encoded_request) = loop {
             let mut digest = Sha256::new();
@@ -107,7 +119,7 @@ impl BodyChatPromptState {
                 instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
                 current_message: message.get(),
                 history: PromptHistory { items: &self.history, omitted },
-                body: &self.context.summary,
+                body: &context.summary,
             };
             let encoded = serde_json::to_vec(&prompt).map_err(|_| BodyChatRefusal::Encoding)?;
             if encoded.len() <= MAXIMUM_BODY_CHAT_PROMPT_BYTES {
@@ -124,13 +136,16 @@ impl BodyChatPromptState {
         );
         Ok(BodyChatGenerationRequest {
             request_identity,
-            context_basis: self.context.basis.clone(),
+            context_basis,
             model_context_sha256,
             encoded_request,
         })
     }
 
     pub fn record_response(&mut self, response: &[u8]) -> Result<(), BodyChatRefusal> {
+        if self.context.is_none() {
+            return Err(BodyChatRefusal::MalformedContext);
+        }
         let response = decode_message(response)?;
         self.push(
             BodyChatHistoryItem::new(BodyChatRole::Body, response)

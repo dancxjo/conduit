@@ -140,14 +140,17 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
-    state: Option<conduit_chat::BodyChatPromptState>,
+    state: conduit_chat::BodyChatPromptState,
     output: Vec<u8>,
 }
 
 impl BodyChatPromptHost {
     fn new() -> Self {
         Self {
-            state: None,
+            state: conduit_chat::BodyChatPromptState::prepare(
+                conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+            )
+            .expect("valid Body Chat history bound"),
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
         }
     }
@@ -158,28 +161,14 @@ impl BodyChatPromptHost {
     ) -> Result<Option<&[u8]>, String> {
         match contract {
             conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION => {
-                if let Some(state) = &mut self.state {
-                    state.replace_context(input)
-                } else {
-                    self.state = Some(
-                        conduit_chat::BodyChatPromptState::new(
-                            input,
-                            conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
-                        )
-                        .map_err(|error| format!("Body Chat context: {error:?}"))?,
-                    );
-                    Ok(())
-                }
-                .map_err(|error| format!("Body Chat context: {error:?}"))?;
+                self.state
+                    .replace_context(input)
+                    .map_err(|error| format!("Body Chat context: {error:?}"))?;
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
                 let request = self
                     .state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat message arrived before current body context".to_string()
-                    })?
                     .request(input)
                     .map_err(|error| format!("Body Chat message: {error:?}"))?;
                 self.output.clear();
@@ -188,10 +177,6 @@ impl BodyChatPromptHost {
             }
             conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION => {
                 self.state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat response arrived before current body context".to_string()
-                    })?
                     .record_response(input)
                     .map_err(|error| format!("Body Chat response: {error:?}"))?;
                 self.output.clear();
