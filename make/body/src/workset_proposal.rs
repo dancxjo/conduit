@@ -1,7 +1,7 @@
 //! Conditional workset intent from observed facts, never installation or authority.
 use conduit_body::{Body, BodyId, BodyWorkset, BodyWorksetError, ResidentPlot};
 use conduit_plot::{CheckContextRevision, CheckOutcome, SourceCheckInfoV1, SourceSnapshotRevision};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 mod native;
 pub use native::propose_admitted_workset;
 
@@ -12,7 +12,8 @@ pub struct CheckedWorksetCandidate<'a> {
     pub context: &'a CheckContextRevision,
     pub report: &'a SourceCheckInfoV1,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorksetCandidateSource {
     pub snapshot: SourceSnapshotRevision,
     pub context: CheckContextRevision,
@@ -21,7 +22,8 @@ pub struct WorksetCandidateSource {
 }
 /// A complete desired set with compare-and-swap preconditions, not a successor
 /// Body. A later authorized owner must recheck actual current state and Source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BodyWorksetProposalInfoV1 {
     pub schema_version: u16,
     pub expected_body_id: BodyId,
@@ -31,6 +33,7 @@ pub struct BodyWorksetProposalInfoV1 {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorksetProposalRefusal {
+    InvalidProposal,
     WrongBody,
     StaleWorkset,
     StaleSource,
@@ -46,6 +49,43 @@ pub enum WorksetProposalRefusal {
     Bytes,
 }
 pub const MAX_WORKSET_PROPOSAL_BYTES: usize = 32 * 1024;
+
+impl BodyWorksetProposalInfoV1 {
+    /// Recheck descriptive intent against the owner's current Body and an
+    /// independently prepared Source check. This conveys no effect authority.
+    pub fn verify_current(
+        &self,
+        current: &Body,
+        checked: Option<CheckedWorksetCandidate<'_>>,
+    ) -> Result<(), WorksetProposalRefusal> {
+        use WorksetProposalRefusal as E;
+        if self.schema_version != 1 {
+            return Err(E::InvalidProposal);
+        }
+        self.proposed_workset.validate().map_err(E::Workset)?;
+        let expected = propose_checked_workset(
+            current,
+            &self.expected_body_id,
+            self.expected_workload_revision,
+            self.proposed_workset.plots().to_vec(),
+            checked,
+        )?;
+        if let (Some(submitted), Some(prepared)) =
+            (&self.candidate_source, &expected.candidate_source)
+        {
+            if submitted.snapshot != prepared.snapshot {
+                return Err(E::StaleSource);
+            }
+            if submitted.context != prepared.context {
+                return Err(E::StaleContext);
+            }
+        }
+        if *self != expected {
+            return Err(E::InvalidProposal);
+        }
+        Ok(())
+    }
+}
 
 /// Pure formation permits a complete revision containing retained Plots and at
 /// most one new checked Source candidate. Removal needs no new Source. The
