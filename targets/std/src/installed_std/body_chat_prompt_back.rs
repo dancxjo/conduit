@@ -16,7 +16,7 @@ pub(super) struct BodyChatPromptBack {
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
-    emit_human: bool,
+    context_ready: bool,
     closed: [bool; 3],
 }
 
@@ -55,6 +55,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 (HostCallDisposition::Completed, None, None) => {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
+                    self.context_ready = true;
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
@@ -65,7 +66,15 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
+        // A fresh context must reach the provider before a queued human
+        // message, including when both input Cords became ready together.
+        for port in [2_u16, 1, 0] {
+            if port != 2 && !self.context_ready {
+                continue;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
@@ -113,7 +122,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn cancel(&mut self) {
         self.pending = None;
         self.queued_human = None;
-        self.emit_human = false;
+        self.context_ready = false;
     }
 }
 
@@ -239,7 +248,7 @@ fn prepare(
         pending: None,
         next_request: 0,
         queued_human: None,
-        emit_human: false,
+        context_ready: false,
         closed: [false; 3],
     }))
 }
