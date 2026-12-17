@@ -2668,6 +2668,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     | conduit_std_offers::ESPEAK_SPEECH_OPERATION
                     | conduit_std_offers::ESPEAK_STREAM_OPERATION
                     | conduit_std_offers::RYAN_STREAM_OPERATION
+                    | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
             ) {
                 let host = speech_synthesis_hosts
                     .get_mut(usize::from(request.node.0))

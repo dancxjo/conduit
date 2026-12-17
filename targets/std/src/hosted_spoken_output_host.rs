@@ -205,6 +205,15 @@ impl crate::StdHost {
             .map(|adapter| adapter.streaming_authority_grant())
             .ok_or_else(|| "std Host has no initialized real speech provider".into())
     }
+    pub fn reply_streaming_speech_authority_grant(
+        &self,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.speech_synthesis
+            .as_ref()
+            .and_then(|adapter| adapter.reply_streaming_authority_grant())
+            .ok_or_else(|| "std Host has no initialized Ryan reply provider".into())
+    }
+
     fn attach_spoken_output(
         &mut self,
         artifact: Option<crate::hosted_wav_artifact::WavArtifactSelection>,
@@ -243,6 +252,9 @@ impl crate::StdHost {
                 .capabilities
                 .retain(|offer| offer.kind_id != streaming.kind_id);
             advertisement.capabilities.push(streaming);
+            advertisement
+                .capabilities
+                .extend(adapter.reply_streaming_offer());
             let selected = (!adapter.is_ryan()).then(|| adapter.offer());
             // Explicit provider attachment replaces the default realization of
             // this kind, including the deterministic test-composition offer.

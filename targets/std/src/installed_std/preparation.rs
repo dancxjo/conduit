@@ -182,6 +182,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             // funded value store, and remote voice stream storage is charged
             // independently by speech_stream_backing_bytes.
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION

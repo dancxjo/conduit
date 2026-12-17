@@ -49,13 +49,15 @@ fn completion_step(
 
 #[test]
 fn reply_completion_waits_until_the_entire_pcm_block_fits() {
-    let block_bytes = conduit_std_offers::SPEECH_PCM_BLOCK_BYTES;
+    let block_bytes = conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES;
     let mut operation = SpeechSynthesisBack {
         continuation: value(9, 1),
         pending: Some(RequestId(0)),
         next_request: 1,
         emitted_blocks: 0,
         maximum_blocks: 2,
+        maximum_input: conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+        maximum_output: block_bytes,
         streaming: true,
         input_closed: false,
         started: true,
@@ -96,6 +98,8 @@ fn operation_pulls_one_block_only_after_each_emit_commits() {
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: 2,
+        maximum_input: conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32,
+        maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
         started: false,
@@ -129,6 +133,8 @@ fn operation_refuses_a_provider_block_beyond_the_admitted_count() {
         next_request: 3,
         emitted_blocks: 2,
         maximum_blocks: 2,
+        maximum_input: conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32,
+        maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
         started: true,
@@ -153,6 +159,8 @@ fn streaming_operation_synthesizes_ordered_segments_until_input_closes() {
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: 4,
+        maximum_input: conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32,
+        maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: true,
         input_closed: false,
         started: false,

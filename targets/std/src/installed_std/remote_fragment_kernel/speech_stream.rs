@@ -24,6 +24,7 @@ fn selected(fragment: &PlanFragment) -> impl Iterator<Item = &PlannedGear> + Clo
             placement.implementation_id.as_str(),
             conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
                 | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
         )
     })
 }
@@ -100,6 +101,7 @@ impl InstalledRemoteFragment {
                         op.contract_id.as_str(),
                         conduit_std_offers::ESPEAK_STREAM_OPERATION
                             | conduit_std_offers::RYAN_STREAM_OPERATION
+                            | conduit_std_offers::RYAN_REPLY_STREAM_OPERATION
                     )
             })
             .ok_or("remote speech request differs from its selected operation")?;
