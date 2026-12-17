@@ -50,6 +50,37 @@ pub fn audio_continuous_play_contract() -> StandardKindContract {
     contract
 }
 
+pub const AUDIO_OBSERVED_REPLY_PLAY_KIND: &str = "audio/play-observed-pcm-replies";
+pub const AUDIO_OBSERVED_REPLY_PLAY_REVISION: &str =
+    "conduit.std/audio-play-observed-pcm-replies@2";
+pub const AUDIO_OBSERVED_REPLY_INPUT_BYTES: u32 =
+    AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+pub(super) const AUDIO_OBSERVED_REPLY_QUEUE_ITEMS: u16 = 3;
+pub(super) const AUDIO_OBSERVED_REPLY_QUEUE_BYTES: u32 =
+    2 * AUDIO_OBSERVED_REPLY_INPUT_BYTES + conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32;
+
+/// A completion marks one reply within the Flow. Only input closure ends the Gear.
+pub fn audio_observed_reply_play_contract() -> StandardKindContract {
+    let mut contract = audio_play_contract();
+    contract.kind_id = kind_id(AUDIO_OBSERVED_REPLY_PLAY_KIND);
+    contract.plain_name = "Play and observe PCM replies".into();
+    contract.summary = "Play ordered PCM replies and acknowledge each completed drain.".into();
+    contract.inputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    let mut completion = port(
+        "completion",
+        conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND,
+        PortDirection::Output,
+    );
+    completion.temporal = PortTemporal::Flow { closes: true };
+    contract.outputs.push(completion);
+    contract.limits.max_queue_items = AUDIO_OBSERVED_REPLY_QUEUE_ITEMS;
+    contract.limits.max_queue_bytes = AUDIO_OBSERVED_REPLY_QUEUE_BYTES;
+    contract.terminal_behavior = KindTerminalBehavior::CompletesWhenInputsClose;
+    contract.example = "speaker: audio/play-observed-pcm-replies".into();
+    contract
+}
+
 pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
     let mut configuration = vec![
         u64_configuration(AUDIO_CONVERT_OUTPUT_RATE_KEY, 48_000, 8_000, 192_000),
@@ -80,6 +111,45 @@ pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observed_replies_admit_a_distinct_bounded_completion_fore() {
+        let contract = audio_observed_reply_play_contract();
+        let kind = contract
+            .clone()
+            .into_semantic_contract(AUDIO_OBSERVED_REPLY_PLAY_REVISION);
+        assert_eq!(contract.configuration, audio_play_contract().configuration);
+        assert_eq!(
+            contract.inputs[0].temporal,
+            PortTemporal::Flow { closes: true }
+        );
+        assert_eq!(
+            contract.outputs[0].temporal,
+            PortTemporal::Flow { closes: true }
+        );
+        assert_eq!(
+            kind.outputs[0].value_kind.as_str(),
+            conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND
+        );
+        assert_eq!(
+            kind.inputs[0].value_kind.as_str(),
+            conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+        );
+        assert_eq!(
+            kind.limits.max_queue_bytes,
+            AUDIO_OBSERVED_REPLY_QUEUE_BYTES
+        );
+        let semantics = stream_semantics(AUDIO_OBSERVED_REPLY_PLAY_KIND).unwrap();
+        assert_eq!(semantics.maximum_queue_bytes, kind.limits.max_queue_bytes);
+        assert_eq!(
+            semantics.cancellation,
+            CancellationDisposition::CancelAndReleaseFiniteState
+        );
+        assert!(kind.semantic_laws.iter().any(|law| matches!(
+            law,
+            conduit_core::KindSemanticLaw::ValueContracts(contracts) if contracts.len() == 2
+        )));
+    }
 
     #[test]
     fn continuous_playback_separates_stream_lifetime_from_finite_queue_work() {

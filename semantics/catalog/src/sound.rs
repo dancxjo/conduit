@@ -403,6 +403,13 @@ pub fn stream_semantics(kind: &str) -> Option<StreamSemantics> {
             CancellationDisposition::CancelAndReleaseFiniteState,
             SoundTerminalBehavior::DrainsAdmittedOutputThenCompletes,
         ),
+        AUDIO_OBSERVED_REPLY_PLAY_KIND => (
+            stream_bounds::AUDIO_OBSERVED_REPLY_QUEUE_ITEMS,
+            stream_bounds::AUDIO_OBSERVED_REPLY_QUEUE_BYTES,
+            0,
+            CancellationDisposition::CancelAndReleaseFiniteState,
+            SoundTerminalBehavior::DrainsAdmittedOutputThenCompletes,
+        ),
         AUDIO_PLAY_KIND => (
             MAXIMUM_AUDIO_QUEUE_ITEMS,
             MAXIMUM_AUDIO_QUEUE_BYTES,
