@@ -162,6 +162,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn checked_vad_windows_image_keeps_the_existing_recognition_back() {
+        prove_recognizer_image(
+            conduit_tongues::SPEECH_RECOGNIZE_WINDOWS_KIND,
+            conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION,
+            512 * 1024 * 1024,
+        );
+    }
+
     fn prove_recognizer_image(
         recognition_kind: &str,
         recognition_driver: &str,
@@ -188,7 +197,21 @@ mod tests {
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(&model, b"finite fixture model").unwrap();
-        let discovery = WhisperDiscovery::inspect(&executable, &model).unwrap();
+        let uses_vad =
+            recognition_driver == conduit_std_offers::WHISPER_VAD_WINDOWS_BASE_IMPLEMENTATION;
+        let back = if uses_vad {
+            conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION
+        } else {
+            recognition_driver
+        };
+        let vad = root.join("vad.bin");
+        let vad_digest = format!("{:x}", Sha256::digest(b"finite VAD fixture"));
+        let discovery = if uses_vad {
+            fs::write(&vad, b"finite VAD fixture").unwrap();
+            WhisperDiscovery::inspect_with_vad(&executable, &model, &vad, &vad_digest).unwrap()
+        } else {
+            WhisperDiscovery::inspect(&executable, &model).unwrap()
+        };
         let coverage = crate::hosted_language::tests::fixture_coverage(
             &discovery.provider_identity(),
             "en",
@@ -209,17 +232,37 @@ mod tests {
             &profile.replace("clock/monotonic", "timer/monotonic"),
         )
         .unwrap();
-        configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(recognition_driver.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
+        let mut initialization = serde_json::json!({
+            "executable": executable,
+            "executable_sha256": discovery.executable_sha256,
+            "model": model,
+            "model_sha256": discovery.model_sha256,
+            "model_bytes": discovery.model_bytes,
+            "language_coverage": root.join("coverage.native"),
+            "language_coverage_sha256": coverage_sha,
+            "threads": 1,
+            "timeout_milliseconds": 2000
+        });
+        if uses_vad {
+            initialization["vad_model"] = serde_json::to_value(vad).unwrap();
+            initialization["vad_model_sha256"] = serde_json::to_value(vad_digest).unwrap();
+        }
+        configuration.bases.push(ConfigurationBase {
+            kind: "speech/recognizer".into(),
+            implementation: Some(recognition_driver.into()),
+            implementations: vec![],
+            initialization: Some(serde_json::from_value(initialization).unwrap()),
+        });
         for (kind, implementation) in [
             ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
-            (recognition_kind, recognition_driver),
+            (recognition_kind, back),
         ] {
             configuration.capabilities.push(CapabilityIntent {
                 kind: kind.into(),
                 pinned_implementation: Some(implementation.into()),
             });
         }
-        let windows = recognition_driver == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION;
+        let windows = back == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION;
         if windows {
             let commit = conduit_std_offers::recognized_turn_commit_offer();
             configuration.capabilities.push(CapabilityIntent {
@@ -276,7 +319,7 @@ mod tests {
             .unwrap();
         assert!(InitialWhisper::prepare(&config, &image, &checked, changed).is_err());
         let identity = wrong.provider_identity();
-        let mut host = if recognition_driver == conduit_std_offers::WHISPER_WINDOWS_IMPLEMENTATION {
+        let mut host = if windows {
             let host = StdHost::from_selected_timer_and_recognizer_image(
                 config, &image, &catalog, &checked, wrong,
             )
@@ -319,7 +362,7 @@ mod tests {
         );
         assert!(host.advertisement.capabilities.iter().any(|offer| {
             offer.kind_id.as_str() == recognition_kind
-                && offer.implementation.implementation_id.as_str() == recognition_driver
+                && offer.implementation.implementation_id.as_str() == back
         }));
         assert!(host
             .attach_whisper_clip_recognizer(adapter())
