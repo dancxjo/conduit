@@ -20,6 +20,7 @@ use conduit_plan_lowering::lowering::{
 use conduit_wire::SessionMessage;
 
 mod body_time_step;
+mod conversation_context;
 mod cord_bridge;
 mod evidence;
 mod local_fore;
@@ -280,13 +281,7 @@ impl InstalledRemoteFragment {
             .host_value(request.input.value)
             .map_err(|error| format!("read remote std text input: {error:?}"))?;
         if contract == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
-            if !input.is_empty() {
-                return Err("remote body context request carries unexpected bytes".into());
-            }
-            if self.pending_body_context.replace(request).is_some() {
-                return Err("remote body context has two pending requests".into());
-            }
-            return Ok(true);
+            return self.begin_body_conversation_context(request);
         }
         if matches!(
             contract,
@@ -487,52 +482,6 @@ impl InstalledRemoteFragment {
                 },
             )
             .map_err(|error| format!("complete remote portable host-call: {error:?}"))?;
-        Ok(true)
-    }
-    pub(crate) fn poll_body_conversation_context(
-        &mut self,
-        source: Option<&crate::BodyConversationContextSource>,
-    ) -> Result<bool, String> {
-        let Some(request) = self.pending_body_context else {
-            return Ok(false);
-        };
-        let source =
-            source.ok_or_else(|| "remote body context lost its admitted source".to_string())?;
-        let poll = source.poll_after(self.delivered_body_context, |encoded| {
-            self.scheduler.store_host_value(encoded)
-        });
-        let outcome = match poll {
-            crate::hosted_body_conversation_context::BodyConversationContextPoll::Pending => {
-                return Ok(false)
-            }
-            crate::hosted_body_conversation_context::BodyConversationContextPoll::Lost => {
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Cancelled,
-                    output: None,
-                    failure: None,
-                }
-            }
-            crate::hosted_body_conversation_context::BodyConversationContextPoll::Current {
-                fingerprint,
-                value,
-            } => {
-                self.delivered_body_context = Some(fingerprint);
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output: Some(
-                        BoundedValueRef::new(
-                            value
-                                .map_err(|error| format!("store remote body context: {error:?}"))?,
-                            conduit_body::MAXIMUM_BODY_CONVERSATION_CONTEXT_BYTES as u32,
-                        )
-                        .map_err(|error| format!("bound remote body context: {error:?}"))?,
-                    ),
-                    failure: None,
-                }
-            }
-        };
-        self.pending_body_context = None;
-        self.complete_host_call(request, outcome)?;
         Ok(true)
     }
     pub fn store_host_value(&mut self, bytes: &[u8]) -> Result<BoundedValueRef, String> {

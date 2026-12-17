@@ -45,6 +45,7 @@ impl CommittedMemberFragments {
         };
         if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
             if !part.runtime_mut().cancel_member_deadline(cancellation)?
+                && !part.runtime_mut().cancel_pending_body_conversation_context(cancellation)?
                 && !part.runtime_mut().cancel_whisper_window(cancellation)?
                 && !part.cancel_finite_microphone_pull(cancellation)?
                 && !part.runtime_mut().cancel_playback_host_call(cancellation)?
