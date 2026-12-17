@@ -162,6 +162,7 @@ impl Selection {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE
                         | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
                         | conduit_workspace_make::CPU_BASE_KIND
+                        | conduit_std_offers::OLLAMA_BASE_KIND
                         | "language/source-compiler"
                         | conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND
                 )

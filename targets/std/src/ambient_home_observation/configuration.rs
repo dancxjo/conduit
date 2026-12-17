@@ -192,6 +192,9 @@ impl crate::StdHost {
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
+        let ollama = crate::image_initialization::ollama::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         let worker = stage_ambient_worker(&config, image, checked, grant, prepare_deck, &memory)?;
         let creche = creche
             .map(|selected| selected.stage(&config, image, &memory))
@@ -213,6 +216,7 @@ impl crate::StdHost {
             catalog,
             InitialBases {
                 worker: Some(worker),
+                ollama,
                 compiler,
                 cpu,
                 creche,

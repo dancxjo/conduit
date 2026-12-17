@@ -1,5 +1,15 @@
 //! Exact implementation offers owned by the hosted std Host.
 
+pub use conduit_ai::{
+    llm_contract, LLM_GENERATE_REPLY_EVENTS_KIND, LOCAL_MODEL_COMPUTE_RESOURCE,
+    LOCAL_MODEL_INFERENCE_SLOT_RESOURCE, LOCAL_MODEL_MEMORY_RESOURCE, LOCAL_MODEL_OPERATION,
+    LOCAL_MODEL_QUEUE_ITEM_RESOURCE, LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION, MAXIMUM_LOCAL_MODEL_IDENTITY_BYTES,
+};
+
+pub const OLLAMA_BASE_KIND: &str = "compute/ollama";
+pub const OLLAMA_PROVIDER_IMPLEMENTATION: &str = "std/ollama-generation-provider@1";
+
 mod directory_residence;
 pub use directory_residence::*;
 mod patchbay_interaction;

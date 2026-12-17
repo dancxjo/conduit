@@ -329,6 +329,9 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 ) => {
                     recognition::validate(initialization)?;
                 }
+                Some(conduit_std_offers::OLLAMA_PROVIDER_IMPLEMENTATION) => {
+                    // The ambient IMAGE initializer binds the observed offer and its pools.
+                }
                 Some(conduit_std_offers::RYAN_STREAM_IMPLEMENTATION) => {
                     for name in ["provider_sha256", "language_coverage_sha256"] {
                         if !initialization.values.get(name).and_then(serde_json::Value::as_str)

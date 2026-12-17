@@ -151,6 +151,7 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
+            _image_memory: None,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to

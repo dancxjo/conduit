@@ -12,6 +12,7 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    pub(crate) ollama: Option<super::ollama::InitialOllama>,
     pub(crate) voice: Option<super::voice::InitialVoice>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
@@ -38,6 +39,7 @@ impl InitialBases<'_> {
         .into_iter()
         .flatten()
         .chain(self.voice.iter().flat_map(|voice| &voice.entries))
+        .chain(self.ollama.iter().map(|model| &model.entry))
     }
 
     pub(super) fn has_body_residence(&self) -> bool {
@@ -303,6 +305,9 @@ impl InitialBases<'_> {
         }
         if let Some(microphone) = self.microphone.take() {
             _host.microphone = Some(microphone.adapter);
+        }
+        if let Some(model) = self.ollama.take() {
+            _host.local_model = Some(Box::new(model.adapter.with_image_memory(model.memory)));
         }
         if let Some(voice) = self.voice.take() {
             _host.speech_synthesis = Some(voice.adapter);

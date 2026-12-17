@@ -18,6 +18,7 @@ mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
 mod microphone_initialization;
+pub mod ollama_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
@@ -335,7 +336,12 @@ fn package_catalog() -> PackageCatalogContribution {
         ]),
         ..Default::default()
     });
-    voice_initialization::with_voice(catalog)
+    let mut catalog = voice_initialization::with_voice(catalog);
+    let (implementation, contract) = ollama_initialization::catalog_entry();
+    catalog.initialization_contracts.insert(implementation, contract);
+    let (implementation, metadata) = ollama_initialization::operation_metadata();
+    catalog.implementations.insert(implementation, metadata);
+    catalog
 }
 
 fn maxima() -> HostBounds {
@@ -461,6 +467,7 @@ impl HostMakePackage for HostedMakePackage {
             ]
             .into_iter()
             .chain(voice_initialization::drivers())
+            .chain([ollama_initialization::offer()])
             .collect(),
         })
     }

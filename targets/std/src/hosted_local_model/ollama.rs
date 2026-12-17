@@ -42,6 +42,17 @@ pub struct OllamaLocalModelAdapter {
     active_stream: Option<stream_poll::ActiveStream>,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
+    _image_memory: Option<crate::kernel_preparation::ImageMemoryLease>,
+}
+
+impl OllamaLocalModelAdapter {
+    pub(crate) fn with_image_memory(
+        mut self,
+        memory: crate::kernel_preparation::ImageMemoryLease,
+    ) -> Self {
+        self._image_memory = Some(memory);
+        self
+    }
 }
 
 impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
