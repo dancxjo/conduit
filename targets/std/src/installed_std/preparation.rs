@@ -166,6 +166,9 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2 * value_ref_bytes)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => value_ref_bytes,
+            conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION => {
+                super::local_model_back::REPLY_EVENTS_BACKING_BYTES
+            }
             // These drivers keep their own state inline in InstalledBack.
             // Values and Host Call provider state have separate backing.
             conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION

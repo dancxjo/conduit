@@ -5,6 +5,19 @@ use conduit_kernel::{
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
 };
 
+mod reply_output;
+use reply_output::ReplyOutput;
+
+pub(super) const REPLY_EVENTS_BACKING_BYTES: usize = ReplyOutput::BACKING_BYTES;
+const MAXIMUM_REPLY_HOST_REQUESTS: u32 = (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS
+    + conduit_ai::MAXIMUM_GENERATED_REPLIES_PER_PLAY)
+    as u32;
+pub(super) static LOCAL_MODEL_REPLY_EVENTS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) static LOCAL_MODEL_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
     budget,
@@ -20,11 +33,12 @@ pub(super) struct LocalModelBack {
     emitted: bool,
     stream: bool,
     stream_complete: bool,
+    reply_output: Option<ReplyOutput>,
     input: Option<conduit_kernel::ValueRef>,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
-    fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
+    fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         if self.stream_complete || (self.emitted && !self.flow && !self.stream) || self.closed {
             return StepOutcome::Complete;
         }
@@ -45,14 +59,37 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                         else {
                             return step_fail(FailureCode::InvalidInput, 8);
                         };
+                        if self.reply_output.is_some()
+                            && self.next_request >= MAXIMUM_REPLY_HOST_REQUESTS
+                        {
+                            return step_fail(FailureCode::WorkBudgetExhausted, 9);
+                        }
                         let next_request = RequestId(self.next_request);
                         let Some(next) = self.next_request.checked_add(1) else {
                             return step_fail(FailureCode::IdentityCapacityExhausted, 8);
                         };
-                        io.consume_host_completion()
-                            .expect("observed streaming local-model completion");
-                        io.send(PortId(0), output.value)
-                            .expect("ready local-model chunk output");
+                        if let Some(reply) = self.reply_output.as_mut() {
+                            let Some(chunk) = bytes.host_output() else {
+                                return step_fail(FailureCode::InvalidLifecycle, 9);
+                            };
+                            let Ok(length) = reply.stage(Some(chunk)) else {
+                                return step_fail(FailureCode::InvalidInput, 9);
+                            };
+                            if !io.output_ready_for(PortId(0), length) {
+                                reply.clear();
+                                return StepOutcome::Await;
+                            }
+                            io.consume_host_completion()
+                                .expect("observed streaming reply delta completion");
+                            if io.send_prepared(PortId(0), length).is_err() {
+                                return step_fail(FailureCode::WorkBudgetExhausted, 9);
+                            }
+                        } else {
+                            io.consume_host_completion()
+                                .expect("observed streaming local-model completion");
+                            io.send(PortId(0), output.value)
+                                .expect("ready local-model chunk output");
+                        }
                         io.request_host_call(next_request, HostCallId(0), input)
                             .expect("next streaming local-model Host Call");
                         self.next_request = next;
@@ -68,6 +105,26 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Completed, None, None) if self.stream => {
+                    if let Some(reply) = self.reply_output.as_mut() {
+                        let Ok(length) = reply.stage(None) else {
+                            return step_fail(FailureCode::StorageExhausted, 10);
+                        };
+                        if !io.output_ready_for(PortId(0), length) {
+                            reply.clear();
+                            return StepOutcome::Await;
+                        }
+                        if io.send_prepared(PortId(0), length).is_err() {
+                            return step_fail(FailureCode::WorkBudgetExhausted, 10);
+                        }
+                        if reply.next_reply().is_none() {
+                            return step_fail(FailureCode::IdentityCapacityExhausted, 10);
+                        }
+                        io.consume_host_completion()
+                            .expect("observed streaming reply completion");
+                        self.pending = None;
+                        self.input = None;
+                        return StepOutcome::Progress;
+                    }
                     io.consume_host_completion()
                         .expect("observed local-model stream completion");
                     self.pending = None;
@@ -92,7 +149,15 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
                 _ => return step_fail(FailureCode::InvalidLifecycle, 5),
             }
         }
+        if self.reply_output.is_some() && self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
+            if self.reply_output.as_ref().is_some_and(|reply| {
+                !reply.can_start() || self.next_request >= MAXIMUM_REPLY_HOST_REQUESTS
+            }) {
+                return step_fail(FailureCode::WorkBudgetExhausted, 10);
+            }
             if self.pending.is_some()
                 || self.closed
                 || (self.stream && self.input.is_some())
@@ -138,7 +203,23 @@ impl<const PORTS: usize> StepBack<PORTS> for LocalModelBack {
         self.input == Some(value)
     }
 
+    fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
+        if port != PortId(0) {
+            return None;
+        }
+        self.reply_output.as_ref().and_then(ReplyOutput::bytes)
+    }
+
+    fn step_committed(&mut self) {
+        if let Some(reply) = self.reply_output.as_mut() {
+            reply.clear();
+        }
+    }
+
     fn cancel(&mut self) {
+        if let Some(reply) = self.reply_output.as_mut() {
+            reply.clear();
+        }
         self.pending = None;
         self.input = None;
     }
@@ -151,10 +232,14 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl LocalModelBack {}
 
 pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let contract = conduit_ai::llm_contract(placement.kind_id.as_str())
+    let kind = placement.kind_id.as_str();
+    let contract = conduit_ai::llm_contract(kind)
         .ok_or_else(|| "planned local-model Kind is not an L0 semantic contract".to_string())?;
+    let fore_matches = placement.kind_contract_revision == contract.kind_contract_revision
+        && placement.inputs == contract.inputs
+        && placement.outputs == contract.outputs;
     if !matches!(
-        placement.kind_id.as_str(),
+        kind,
         conduit_ai::LLM_GENERATE_KIND
             | conduit_ai::LLM_GENERATE_FLOW_KIND
             | conduit_ai::LLM_CLASSIFY_KIND
@@ -163,15 +248,23 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
             | conduit_ai::LLM_INTERPRET_KIND
             | conduit_ai::LLM_PRESENT_KIND
             | conduit_ai::LLM_STREAM_GENERATE_KIND
-    ) || placement.kind_contract_revision != contract.kind_contract_revision
+            | conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+    ) {
+        return Err("planned local-model Kind has no installed Back".into());
+    }
+    let implementation = match kind {
+        conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND => {
+            conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION
+        }
+        _ => conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
+    };
+    if !fore_matches
         || placement.execution_profile_id.as_str() != conduit_ai::LOCAL_MODEL_EXECUTION_PROFILE
-        || placement.implementation_id.as_str() != conduit_ai::LOCAL_MODEL_IMPLEMENTATION
+        || placement.implementation_id.as_str() != implementation
         || !placement
             .artifact_id
             .as_str()
             .starts_with(conduit_ai::LOCAL_MODEL_ARTIFACT)
-        || placement.inputs != contract.inputs
-        || placement.outputs != contract.outputs
         || placement.host_calls.len() != 1
         || placement.host_calls[0].contract_id.as_str() != conduit_ai::LOCAL_MODEL_OPERATION
     {
@@ -207,32 +300,44 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     let maximum_output_bytes =
         u32::try_from(configuration_count(placement, "maximum-output-bytes")?)
             .map_err(|_| "local-model output bound does not fit the kernel".to_string())?;
-    Ok(BackBudget {
-        value_items: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
-            conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u16
-        } else {
-            1
-        },
-        value_bytes: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+    let kind = placement.kind_id.as_str();
+    let replies = kind == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND;
+    let streaming = replies || kind == conduit_ai::LLM_STREAM_GENERATE_KIND;
+    let chunk = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32;
+    let envelope = conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
+    let (value_items, value_bytes, maximum_value_bytes) = if replies {
+        let bytes = maximum_input_bytes
+            .checked_add(chunk)
+            .and_then(|bytes| bytes.checked_add(envelope))
+            .ok_or("local-model reply value budget overflow")?;
+        (3, bytes, maximum_input_bytes.max(chunk).max(envelope))
+    } else if streaming {
+        (
+            conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u16,
             maximum_output_bytes.saturating_add(
                 (conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as u32).saturating_mul(128),
-            )
-        } else {
-            maximum_output_bytes
-        },
-        host_requests: if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+            ),
+            maximum_input_bytes.max(chunk),
+        )
+    } else {
+        (
+            1,
+            maximum_output_bytes,
+            maximum_input_bytes.max(maximum_output_bytes),
+        )
+    };
+    Ok(BackBudget {
+        value_items,
+        value_bytes,
+        host_requests: if replies {
+            MAXIMUM_REPLY_HOST_REQUESTS as usize
+        } else if streaming {
             conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize + 1
         } else {
             1
         },
         sign_items: 32,
-        maximum_value_bytes: maximum_input_bytes.max(
-            if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
-                conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
-            } else {
-                maximum_output_bytes
-            },
-        ),
+        maximum_value_bytes,
     })
 }
 
@@ -241,6 +346,7 @@ fn prepare(
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
+    let replies = placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND;
     Ok(InstalledBack::LocalModel(LocalModelBack {
         maximum_input_bytes: u32::try_from(configuration_count(placement, "maximum-input-bytes")?)
             .map_err(|_| "local-model input bound does not fit the kernel".to_string())?,
@@ -249,7 +355,8 @@ fn prepare(
         closed: false,
         flow: placement.kind_id.as_str() == conduit_ai::LLM_GENERATE_FLOW_KIND,
         emitted: false,
-        stream: placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND,
+        stream: replies || placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND,
+        reply_output: replies.then(ReplyOutput::prepare),
         stream_complete: false,
         input: None,
     }))
@@ -282,6 +389,7 @@ mod tests {
             emitted: false,
             stream: true,
             stream_complete: false,
+            reply_output: None,
             input: None,
         };
         let input = value(1, 12);
@@ -347,3 +455,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "local_model_back/reply_flow_tests.rs"]
+mod reply_flow_tests;
