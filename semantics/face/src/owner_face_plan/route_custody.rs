@@ -18,20 +18,24 @@ pub(super) struct CompactRoutes<'a> {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum CompactRoute<'a> {
-    Local {
-        owner_offer: usize,
-        route_plan_id: PlanId,
-        body_id: BodyId,
-        workload_revision: u64,
-        face_id: FaceContentId,
-        face_revision: u64,
-        face_basis: FaceBasis,
-        planned_mask: Cow<'a, PlannedMaskPlot>,
-        authority_grants: Cow<'a, [AuthorityGrant]>,
-    },
+    Local(Box<CompactLocalRoute<'a>>),
     Remote {
-        seal: Cow<'a, RemoteOwnerMaskRouteSeal>,
+        seal: Cow<'a, Box<RemoteOwnerMaskRouteSeal>>,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompactLocalRoute<'a> {
+    owner_offer: usize,
+    route_plan_id: PlanId,
+    body_id: BodyId,
+    workload_revision: u64,
+    face_id: FaceContentId,
+    face_revision: u64,
+    face_basis: FaceBasis,
+    planned_mask: Cow<'a, PlannedMaskPlot>,
+    authority_grants: Cow<'a, [AuthorityGrant]>,
 }
 
 impl<'a> CompactRoutes<'a> {
@@ -48,7 +52,7 @@ impl<'a> CompactRoutes<'a> {
                             owner_offers.push(Cow::Borrowed(&seal.owner_offer));
                             owner_offers.len() - 1
                         });
-                    CompactRoute::Local {
+                    CompactRoute::Local(Box::new(CompactLocalRoute {
                         owner_offer,
                         route_plan_id: seal.route_plan_id.clone(),
                         body_id: seal.body_id.clone(),
@@ -58,7 +62,7 @@ impl<'a> CompactRoutes<'a> {
                         face_basis: seal.face_basis.clone(),
                         planned_mask: Cow::Borrowed(&seal.planned_mask),
                         authority_grants: Cow::Borrowed(&seal.authority_grants),
-                    }
+                    }))
                 }
                 OwnerFaceChildRoute::Remote { seal } => CompactRoute::Remote {
                     seal: Cow::Borrowed(seal),
@@ -103,17 +107,18 @@ where
         .routes
         .into_iter()
         .map(|route| match route {
-            CompactRoute::Local {
-                owner_offer,
-                route_plan_id,
-                body_id,
-                workload_revision,
-                face_id,
-                face_revision,
-                face_basis,
-                planned_mask,
-                authority_grants,
-            } => {
+            CompactRoute::Local(local) => {
+                let CompactLocalRoute {
+                    owner_offer,
+                    route_plan_id,
+                    body_id,
+                    workload_revision,
+                    face_id,
+                    face_revision,
+                    face_basis,
+                    planned_mask,
+                    authority_grants,
+                } = *local;
                 let owner_offer = compact
                     .owner_offers
                     .get(owner_offer)
@@ -133,7 +138,7 @@ where
                 })
             }
             CompactRoute::Remote { seal } => Ok(OwnerFaceChildRoute::Remote {
-                seal: Box::new(seal.into_owned()),
+                seal: seal.into_owned(),
             }),
         })
         .collect()
