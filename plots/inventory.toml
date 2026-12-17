@@ -578,6 +578,12 @@ entry = "echo-client-demo"
 reusable_entries = [{ entry = "echo-client", title = "Echo Client", composition = { parent = "echo-client-demo", occurrences = ["client"] } }]
 deterministic = { package = "conduit-net", test = "external_websocket", case = "canonical_duplex_source_checks_and_expands_to_the_external_client_leaf" }
 [[plots]]
+slug = "spoken-direct-speaker"
+title = "Deterministic Speaker Mask"
+entry = "spoken-direct-speaker"
+workspace_catalog = false
+browser_safe_not_applicable = "the reviewed route needs admitted speech synthesis, artifact storage, and a selected native speaker"
+[[plots]]
 slug = "spoken-generative-mask"
 title = "Generative Spoken Mask"
 entry = "spoken-generative"
