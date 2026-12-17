@@ -30,7 +30,7 @@ impl StdHost {
         )?;
         let voice = InitialVoice::prepare(&config, image, checked, adapter, artifact)?;
         Self::from_selected_initial_bases(
-            config,
+            config.clone(),
             image,
             catalog,
             InitialBases {
