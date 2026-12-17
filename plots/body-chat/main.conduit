@@ -20,8 +20,8 @@ plot body-chat (
     availability: chat/current-connection
     context: body/conversation-context
     prompt: body/chat-prompt
-    model: llm/generate-flow(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
-    text: llm/result-flow-to-text
+    model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 256, maximum-work-units = 4096, maximum-history-items = 0)
+    text: llm/completed-reply-to-text
 
     available.value >> availability.source
     availability.value >> ui.live
@@ -31,7 +31,7 @@ plot body-chat (
     context.context >> prompt.context
     prompt.human-message >> ui.message
     prompt.request >> model.request
-    model.result >> text.result
+    model.result >> text.reply
     text.text >> prompt.response
     prompt.body-message >> ui.message
 }
