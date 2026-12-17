@@ -88,7 +88,7 @@ impl ChatIngress {
 }
 
 fn chat_ports(fragment: &PlanFragment) -> impl Iterator<Item = &PlannedForePort> {
-    fragment.fore_ports.iter().filter(|port| {
+    fragment.fore_ports.iter().filter(move |port| {
         port.front_port_id.as_str() == "chat-interaction"
             && port.direction == PortDirection::Input
             && port.track == ConnectionTrack::Payload
