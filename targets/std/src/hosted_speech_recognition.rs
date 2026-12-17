@@ -339,7 +339,11 @@ impl WhisperSpeechAdapter {
         let transcript_path = output_base.with_extension("txt");
         let transcript =
             workspace::read_transcript(&transcript_path, self.limits.maximum_text_bytes)?;
-        let transcript = transcript.trim();
+        // whisper-cli writes this sentinel to its text file for a no-speech segment.
+        let transcript = match transcript.trim() {
+            "[BLANK_AUDIO]" => "",
+            text => text,
+        };
         if transcript.len() > self.limits.maximum_text_bytes as usize {
             return Err(WhisperFailure::OutputOverflow);
         }
