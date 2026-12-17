@@ -44,6 +44,14 @@ impl Owner {
             body_time.is_some(),
             now_millis,
         )?;
+        self.publish_fragment_member_workset(prepared, body_time)
+    }
+
+    pub(super) fn publish_fragment_member_workset(
+        &mut self,
+        prepared: PreparedCohortWorkset,
+        body_time: Option<conduit_core::BodyTimeRequirement>,
+    ) -> Result<Vec<conduit_face::PlannedMaskPlot>, String> {
         let owner = self.host.advertisement();
         match body_time {
             Some(requirement) => self.session.propose_with_body_time(
