@@ -22,7 +22,6 @@ mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
 mod voice_initialization;
-pub use voice_initialization::{SPEECH_SYNTHESIZER_BASE, WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER};
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;

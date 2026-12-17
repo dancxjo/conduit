@@ -7,9 +7,9 @@ use conduit_std_host::{
         discover_alsa_playback, AlsaPlaybackObservation, ExplicitPlaybackAuthorization,
         HostedPlaybackSelection,
     },
-    hosted_speech_synthesis::EspeakDiscovery,
+    hosted_speech_synthesis::{EspeakDiscovery, EspeakSpeechAdapter},
     hosted_wav_artifact::WavArtifactSelection,
-    StdHost,
+    StdHost, StdHostConfig,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -201,16 +201,32 @@ impl Selection {
     /// Select the voice, optional speaker, and finite create-new WAV artifact pool
     /// before this Boot is advertised. Each Play gets its own exact name.
     /// Discovery does not open a PCM handle; the Back rechecks the device at Play.
-    pub(super) fn attach_to_fresh_host_with_artifact(
+    pub(super) fn is_artifact_voice(&self) -> bool {
+        self.artifact_only && self.ryan
+    }
+
+    pub(super) fn prepare_artifact_voice(
         &self,
-        host: &mut StdHost,
+        config: &StdHostConfig,
+        root: &Path,
+    ) -> Result<(EspeakSpeechAdapter, WavArtifactSelection), String> {
+        if !self.is_artifact_voice() {
+            return Err("checked voice IMAGE requires the explicitly selected Ryan artifact provider".into());
+        }
+        self.validate()?;
+        let artifact = self.prepare_artifact(config, root)?;
+        Ok((self.initialize_provider(config)?, artifact))
+    }
+
+    fn prepare_artifact(
+        &self,
+        config: &StdHostConfig,
         artifact_root: &Path,
-    ) -> Result<Option<AttachedEquipment>, String> {
-        let offer = host.advertisement();
-        let artifact = WavArtifactSelection::per_play_root_with_limits(
+    ) -> Result<WavArtifactSelection, String> {
+        WavArtifactSelection::per_play_root_with_limits(
             artifact_root,
-            offer.boot_id.clone(),
-            offer.offer_generation,
+            config.boot_id.clone(),
+            config.offer_generation,
             self.artifact_retention
                 .as_ref()
                 .map(RetentionSelection::limits)
@@ -218,7 +234,41 @@ impl Selection {
                 .unwrap_or(
                     conduit_std_host::hosted_wav_artifact::WavArtifactRetentionLimits::DEFAULT,
                 ),
-        )?;
+        )
+    }
+
+    fn initialize_provider(&self, config: &StdHostConfig) -> Result<EspeakSpeechAdapter, String> {
+        let discovery = self.discover()?;
+        let provider_sha256 = discovery.provider_sha256.clone();
+        if provider_sha256 != self.provider_sha256 {
+            return Err("configured speech provider content changed; reselect equipment".into());
+        }
+        let discovery = discovery
+            .declare_language_coverage(self.coverage()?)
+            .map_err(|error| format!("configured speech Language coverage: {error:?}"))?;
+        discovery
+            .initialize(
+                config.host_id.clone(),
+                config.boot_id.clone(),
+                config.offer_generation,
+                "grant/installed-selected-speech".into(),
+                Duration::from_secs(30),
+            )
+            .map_err(|error| format!("initialize configured speech provider: {error:?}"))
+    }
+
+    pub(super) fn attach_to_fresh_host_with_artifact(
+        &self,
+        host: &mut StdHost,
+        artifact_root: &Path,
+    ) -> Result<Option<AttachedEquipment>, String> {
+        let offer = host.advertisement();
+        let config = StdHostConfig {
+            host_id: offer.host_id.clone(),
+            boot_id: offer.boot_id.clone(),
+            offer_generation: offer.offer_generation,
+        };
+        let artifact = self.prepare_artifact(&config, artifact_root)?;
         self.validate()?;
         let observation = if self.artifact_only {
             None
@@ -231,24 +281,8 @@ impl Selection {
             }
             Some(observation)
         };
-        let offered = host.advertisement().clone();
-        let discovery = self.discover()?;
-        let provider_sha256 = discovery.provider_sha256.clone();
-        if provider_sha256 != self.provider_sha256 {
-            return Err("configured eSpeak provider content changed; reselect equipment".into());
-        }
-        let discovery = discovery
-            .declare_language_coverage(self.coverage()?)
-            .map_err(|error| format!("configured speech Language coverage: {error:?}"))?;
-        let adapter = discovery
-            .initialize(
-                offered.host_id.clone(),
-                offered.boot_id.clone(),
-                offered.offer_generation,
-                "grant/installed-selected-speech".into(),
-                Duration::from_secs(30),
-            )
-            .map_err(|error| format!("initialize configured speech provider: {error:?}"))?;
+        let adapter = self.initialize_provider(&config)?;
+        let provider_sha256 = adapter.provider_sha256().to_owned();
         let realization_properties = adapter.offer().realization_properties;
         if self.artifact_only {
             host.attach_espeak_speech_and_wav_artifact(adapter, artifact)?;
@@ -257,8 +291,8 @@ impl Selection {
         let observation = observation.ok_or("selected speaker observation is missing")?;
         let playback = HostedPlaybackSelection::from_observation(
             observation,
-            offered.boot_id.clone(),
-            offered.offer_generation,
+            config.boot_id.clone(),
+            config.offer_generation,
         )
         .with_bounded_speech_queue();
         host.attach_selected_playback(playback.clone())?;
@@ -267,7 +301,7 @@ impl Selection {
             playback,
             authorization: ExplicitPlaybackAuthorization::new(&format!(
                 "grant/installed-selected-speech/{}",
-                offered.boot_id.as_str()
+                config.boot_id.as_str()
             ))?,
             provider_sha256,
             realization_properties,

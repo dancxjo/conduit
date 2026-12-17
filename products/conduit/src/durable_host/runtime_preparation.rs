@@ -206,7 +206,10 @@ fn prepare_runtime_with_composition(
         && (todo.is_some()
             || thermostat.is_some()
             || installation.selected_model.is_some()
-            || installation.selected_speech.is_some()
+            || installation
+                .selected_speech
+                .as_ref()
+                .is_some_and(|speech| !speech.is_artifact_voice())
             || installation.selected_todo_checkpoint.is_some())
     {
         return Err(
@@ -281,6 +284,9 @@ fn prepare_runtime_with_composition(
             if let Some(selection) = &installation.selected_host_configuration {
                 selection.attach_to_fresh_host(&mut host)?;
             }
+        }
+        if image_selected {
+            return Ok(None);
         }
         Ok(if let Some(selection) = &installation.selected_speech {
             let artifact_dir = state_dir.join("spoken-artifacts");

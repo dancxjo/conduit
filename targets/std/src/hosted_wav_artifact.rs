@@ -261,6 +261,10 @@ impl WavArtifactSelection {
         self.destination.to_str().map(str::to_owned)
     }
 
+    pub(crate) fn retention_bytes(&self) -> u64 {
+        self.retention.max_bytes
+    }
+
     pub fn pool_id(&self) -> ResourcePoolId {
         ResourcePoolId::from("std/audio/wav-artifact")
     }

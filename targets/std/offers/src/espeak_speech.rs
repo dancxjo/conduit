@@ -27,6 +27,7 @@ pub fn espeak_speech_offer(provider: ResourceContentRequirement) -> CapabilityOf
 pub fn espeak_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     speech_offer(provider, true)
 }
+pub const SPEECH_SYNTHESIZER_BASE: &str = "speech/synthesizer";
 pub const RYAN_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-stream@1";
 pub const RYAN_PROVIDER_RESOURCE_CLASS: &str = "conduit.resource/ryan-onnx-provider@1";
 pub const RYAN_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-stream-next@1";

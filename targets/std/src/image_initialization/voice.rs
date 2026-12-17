@@ -1,0 +1,172 @@
+//! Consume the selected voice and writer before binding an IMAGE offer.
+use super::*;
+use crate::{
+    hosted_speech_synthesis::EspeakSpeechAdapter, hosted_wav_artifact::WavArtifactSelection,
+};
+use conduit_std_offers::{
+    AUDIO_WAV_ARTIFACT_RESOURCE_CLASS, RYAN_STREAM_IMPLEMENTATION, SPEECH_SYNTHESIZER_BASE,
+    SPOKEN_ARTIFACT_IMPLEMENTATION, WAV_ARTIFACT_BASE, WAV_ARTIFACT_DRIVER,
+};
+use sha2::{Digest, Sha256};
+
+pub(super) struct InitialVoice {
+    pub(super) entries: [BaseProviderEntry; 2],
+    pub(super) adapter: EspeakSpeechAdapter,
+    pub(super) artifact: WavArtifactSelection,
+}
+
+impl StdHost {
+    pub fn from_selected_timer_and_artifact_voice_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        adapter: EspeakSpeechAdapter,
+        artifact: WavArtifactSelection,
+    ) -> Result<Self, String> {
+        bounded_image_preflight(&config, image)?;
+        let memory = crate::kernel_preparation::StagedImageMemory::verified(
+            &config, image, checked, catalog,
+        )?;
+        let voice = InitialVoice::prepare(&config, image, checked, adapter, artifact)?;
+        Self::from_selected_initial_bases(
+            config,
+            image,
+            catalog,
+            InitialBases {
+                voice: Some(voice),
+                memory: Some(memory),
+                ..InitialBases::default()
+            },
+        )
+    }
+}
+
+impl InitialVoice {
+    fn prepare(
+        config: &StdHostConfig,
+        image: &HostImage,
+        checked: &conduit_host_make::CheckedHostConfiguration,
+        adapter: EspeakSpeechAdapter,
+        artifact: WavArtifactSelection,
+    ) -> Result<Self, String> {
+        adapter
+            .validate_host(&config.host_id, &config.boot_id, config.offer_generation)
+            .map_err(|error| error.to_string())?;
+        if !adapter.is_ryan()
+            || artifact.boot_id != config.boot_id
+            || artifact.offer_generation != config.offer_generation
+        {
+            return Err("initialized artifact voice differs from the selected Host Boot".into());
+        }
+        let manifest = &image.manifest;
+        let has_implementation =
+            |id: &str| manifest.implementations.iter().any(|entry| entry == id);
+        let voice_offer = adapter.streaming_offer();
+        let artifact_offer = conduit_std_offers::spoken_mask_offers()
+            .into_iter()
+            .find(|offer| {
+                offer.implementation.implementation_id.as_str() == SPOKEN_ARTIFACT_IMPLEMENTATION
+            })
+            .ok_or("missing ordinary spoken artifact Back")?;
+        if !has_implementation(RYAN_STREAM_IMPLEMENTATION)
+            || !has_implementation(SPOKEN_ARTIFACT_IMPLEMENTATION)
+        {
+            return Err("selected IMAGE must build its voice and WAV writer Backs".into());
+        }
+        let selected = checked
+            .configuration()
+            .bases
+            .iter()
+            .find(|base| base.kind == SPEECH_SYNTHESIZER_BASE)
+            .and_then(|base| base.initialization.as_ref())
+            .ok_or("checked streaming voice lacks its initialization")?;
+        let field = |name| {
+            selected
+                .values
+                .get(name)
+                .and_then(serde_json::Value::as_str)
+        };
+        let coverage = voice_offer
+            .realization_properties
+            .first()
+            .map(|property| format!("{:x}", Sha256::digest(property.canonical_value())));
+        if field("provider_sha256") != Some(adapter.provider_sha256())
+            || coverage.is_none()
+            || field("language_coverage_sha256") != coverage.as_deref()
+        {
+            return Err(
+                "initialized voice content or Language coverage differs from checked Source".into(),
+            );
+        }
+        let resource = adapter.resource_offer();
+        let content_bytes = resource
+            .content
+            .as_ref()
+            .ok_or("initialized voice lacks verified content")?
+            .contract
+            .maximum_bytes;
+        let base = |kind: &str, driver: &str, offer, mut resource: ResourceOffer, bytes: u64| {
+            let mut selected = manifest
+                .base_selections
+                .iter()
+                .filter(|base| base.kind == kind);
+            let (Some(selected), None) = (selected.next(), selected.next()) else {
+                return Err("checked voice requires one exact realization of each Base");
+            };
+            if selected.driver != driver
+                || !manifest.resource_budgets.iter().any(|budget| {
+                    budget.id == resource.pool_id.as_str()
+                        && budget.class == resource.class_id.as_str()
+                        && budget.slots == resource.capacity_units
+                        && budget.bytes >= bytes
+                })
+            {
+                return Err("initialized voice resource differs from the selected IMAGE budget");
+            }
+            if let Some(content) = &mut resource.content {
+                content.base_id = selected.id.as_str().into();
+            }
+            Ok(BaseProviderEntry {
+                base_id: selected.id.as_str().into(),
+                provider_instance_id: format!(
+                    "{}/{}/{}",
+                    config.host_id.as_str(),
+                    config.boot_id.as_str(),
+                    selected.id
+                )
+                .into(),
+                provider_generation: config.offer_generation.0,
+                implementation_id: driver.into(),
+                mechanism_family: kind.into(),
+                enforcement_class: BaseEnforcementClass::Cooperative,
+                lifecycle: BaseLifecycle::Ready,
+                capabilities: vec![offer],
+                resources: vec![resource],
+            })
+        };
+        let voice = base(
+            SPEECH_SYNTHESIZER_BASE,
+            RYAN_STREAM_IMPLEMENTATION,
+            voice_offer,
+            resource,
+            u64::from(content_bytes),
+        )?;
+        let writer = base(
+            WAV_ARTIFACT_BASE,
+            WAV_ARTIFACT_DRIVER,
+            artifact_offer,
+            resource_offer(
+                artifact.pool_id().as_str(),
+                AUDIO_WAV_ARTIFACT_RESOURCE_CLASS,
+                1,
+            ),
+            artifact.retention_bytes(),
+        )?;
+        Ok(Self {
+            entries: [voice, writer],
+            adapter,
+            artifact,
+        })
+    }
+}

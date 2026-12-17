@@ -25,6 +25,7 @@ mod initial_bases;
 mod playback;
 mod quantity_face;
 mod recognition;
+mod voice;
 mod reported_generation_face;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;
@@ -112,6 +113,7 @@ impl StdHost {
         let selected_semantics: Vec<_> = conduit_std_offers::direct_mask_semantic_offers()
             .chain([
                 conduit_std_offers::recognized_turn_commit_offer(),
+                conduit_std_offers::audio_convert_pcm_profile_offer(),
                 conduit_std_offers::text_literal_offer(),
             ])
             .filter(|offer| {
@@ -372,7 +374,8 @@ impl StdHost {
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
                         || initial.has_body_residence()
-                        || initial.microphone.is_some(),
+                        || initial.microphone.is_some()
+                        || initial.voice.is_some(),
                 },
             },
         )

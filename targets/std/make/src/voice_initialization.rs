@@ -9,12 +9,9 @@ use conduit_host_make::{
 use conduit_std_offers::{
     audio_convert_pcm_profile_offer, ryan_streaming_offer, spoken_mask_offers,
     AUDIO_WAV_ARTIFACT_RESOURCE_CLASS, RYAN_PROVIDER_RESOURCE_CLASS, RYAN_STREAM_IMPLEMENTATION,
-    SPOKEN_ARTIFACT_IMPLEMENTATION,
+    SPEECH_SYNTHESIZER_BASE, SPOKEN_ARTIFACT_IMPLEMENTATION, WAV_ARTIFACT_BASE,
+    WAV_ARTIFACT_DRIVER,
 };
-
-pub const SPEECH_SYNTHESIZER_BASE: &str = "speech/synthesizer";
-pub const WAV_ARTIFACT_BASE: &str = "storage/wav-artifact";
-pub const WAV_ARTIFACT_DRIVER: &str = "std/hosted-wav-artifact@1";
 
 fn target_patterns() -> Vec<String> {
     vec![

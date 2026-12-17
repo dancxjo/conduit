@@ -94,6 +94,46 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let voice_base_selected = checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == conduit_std_offers::SPEECH_SYNTHESIZER_BASE);
+        if voice_base_selected
+            || _installed.is_some_and(|(_, value)| value.selected_speech.is_some())
+        {
+            let (root, installation) =
+                _installed.ok_or("checked voice IMAGE requires installed equipment custody")?;
+            let speech = installation
+                .selected_speech
+                .as_ref()
+                .ok_or("checked voice IMAGE requires its selected artifact voice")?;
+            if !voice_base_selected
+                || checked.configuration().bases.iter().any(|base| {
+                    !matches!(
+                        base.kind.as_str(),
+                        "timer/monotonic"
+                            | conduit_std_offers::SPEECH_SYNTHESIZER_BASE
+                            | conduit_std_offers::WAV_ARTIFACT_BASE
+                    )
+                })
+            {
+                return Err("installed artifact voice requires its own checked voice and WAV Bases".into());
+            }
+            let artifact_root = root.join("spoken-artifacts");
+            std::fs::create_dir_all(&artifact_root)
+                .map_err(|error| format!("create spoken artifact directory: {error}"))?;
+            super::super::restrict_directory(&artifact_root)?;
+            let (adapter, artifact) = speech.prepare_artifact_voice(&config, &artifact_root)?;
+            return StdHost::from_selected_timer_and_artifact_voice_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                adapter,
+                artifact,
+            );
+        }
         if checked
             .configuration()
             .bases
