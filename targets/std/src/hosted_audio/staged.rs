@@ -58,6 +58,7 @@ pub(super) fn preparation_bytes(selection: &HostedPlaybackSelection) -> Option<u
 
 pub(crate) struct StagedPlaybackSession {
     selection: HostedPlaybackSelection,
+    start_frames: u32,
     shared: Shared,
     worker: Option<JoinHandle<WorkerResult>>,
     report: Option<PlaybackReport>,
@@ -69,6 +70,19 @@ pub(crate) struct StagedPlaybackSession {
 
 impl StagedPlaybackSession {
     pub(super) fn prepare(selection: HostedPlaybackSelection) -> Result<Self, String> {
+        Self::prepare_with_lead(selection, SPOKEN_START_FRAMES)
+    }
+
+    pub(super) fn prepare_replies(selection: HostedPlaybackSelection) -> Result<Self, String> {
+        // In reply mode a following sentence may require a new provider
+        // invocation. Admit the full two-second lead before opening ALSA.
+        Self::prepare_with_lead(selection, SPOKEN_QUEUE_FRAMES)
+    }
+
+    fn prepare_with_lead(
+        selection: HostedPlaybackSelection,
+        start_frames: u32,
+    ) -> Result<Self, String> {
         let mut blocks = VecDeque::new();
         blocks
             .try_reserve_exact(SPOKEN_QUEUE_BLOCKS)
@@ -99,6 +113,7 @@ impl StagedPlaybackSession {
             .map_err(|error| format!("cannot admit spoken playback worker: {error}"))?;
         Ok(Self {
             selection,
+            start_frames,
             shared,
             worker: Some(worker),
             report: None,
@@ -177,7 +192,7 @@ impl StagedPlaybackSession {
         block.bytes[..encoded.len()].copy_from_slice(encoded);
         queue.blocks.push_back(block);
         queue.queued_frames += u32::from(header.frame_count);
-        if queue.queued_frames >= SPOKEN_START_FRAMES {
+        if queue.queued_frames >= self.start_frames {
             queue.started = true;
         }
         ready.notify_all();

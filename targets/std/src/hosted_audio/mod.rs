@@ -220,7 +220,7 @@ impl HostedPlaybackSelection {
                     PlaybackDeliveryMode::Direct => "start-on-first-committed-frame",
                     PlaybackDeliveryMode::BoundedSpeech => {
                         if capability == "audio-play-observed-pcm-replies" {
-                            "start-after-60000-queued-frames-or-reply-boundary"
+                            "start-after-96000-queued-frames-or-reply-boundary"
                         } else {
                             "start-after-60000-queued-frames-or-input-close"
                         }

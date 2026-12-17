@@ -14,7 +14,7 @@ pub(crate) struct ReplyPlayback {
 impl ReplyPlayback {
     pub(super) fn new(selection: HostedPlaybackSelection) -> Result<Self, String> {
         Ok(Self {
-            speaker: StagedPlaybackSession::prepare(selection)?,
+            speaker: StagedPlaybackSession::prepare_replies(selection)?,
             next_reply: 0,
             has_frames: false,
             retired: false,
