@@ -254,17 +254,14 @@ pub(super) fn prepare_hosts(
     if !fragment.placements.iter().any(selected) {
         return Ok(Vec::new());
     }
-    fragment
-        .placements
-        .iter()
-        .map(|placement| {
-            if selected(placement) {
-                GeneratedSpeechCommitHost::new(placement.gear_id.as_str()).map(Some)
-            } else {
-                Ok(None)
-            }
-        })
-        .collect()
+    let mut hosts = Vec::with_capacity(fragment.placements.len());
+    for placement in &fragment.placements {
+        let host = selected(placement)
+            .then(|| GeneratedSpeechCommitHost::new(placement.gear_id.as_str()))
+            .transpose()?;
+        hosts.push(host);
+    }
+    Ok(hosts)
 }
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
