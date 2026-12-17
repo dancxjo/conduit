@@ -591,6 +591,40 @@ fn a_standing_mask_requires_matching_closing_face_and_show_flows() {
         Err(MaskPlotError::MissingPlannedBoundary),
     );
 
+    let occurrence = |revision, text: &str| {
+        Face::new(
+            revision,
+            FaceBasis {
+                body_id: None,
+                wake_id: None,
+                source_document_id: None,
+                checked_plot_id: None,
+                expanded_plot_id: None,
+                plan_id: None,
+                active_play_id: None,
+                sign_ids: vec![],
+            },
+            vec![FaceSubject { identity: "plot/conversation".into(), role: FaceRole::Plot, name: "Conversation".into() }],
+            vec![],
+            vec![],
+            vec![FaceText { subject: "plot/conversation".into(), text: text.into() }],
+        ).unwrap()
+    };
+    let first = occurrence(1, "First reply");
+    let next = occurrence(2, "Follow-up");
+    let placement = planned.show_placement();
+    let play = bind_active_play(&planned.plan.plan_id, &placement.host_id, &placement.boot_id, 1);
+    let prepare = |face: &Face, sign| MaskShow::prepared_in_flow(
+        &planned, face, play.clone(), "plot/conversation".into(), "show/standing".into(), SignId::from(sign),
+    ).unwrap();
+    let first_show = prepare(&first, "sign/first-reply");
+    let next_show = prepare(&next, "sign/follow-up");
+    first_show.validate(&first).unwrap();
+    next_show.validate(&next).unwrap();
+    assert_eq!(first_show.show.active_play_id, next_show.show.active_play_id);
+    assert_ne!(first_show.show_id, next_show.show_id);
+    assert_eq!(first_show.validate(&next), Err(MaskShowError::StaleFace));
+
     let mixed = source
         .replace("show: Show...| >>", "show: Show >>")
         .replace("web/stream-dom", "web/mixed-dom");

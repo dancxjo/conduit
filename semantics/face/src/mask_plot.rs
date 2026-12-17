@@ -137,7 +137,7 @@ impl PlannedMaskPlot {
 
     /// Admit a standing Mask whose checked Face and Show bindings are Flows.
     pub fn admit_flow(mask: &MaskPlot, plan: &Plan) -> Result<Self, MaskPlotError> {
-        Self::validate_temporal_parts(mask, plan, PortTemporal::Flow { closes: true })?;
+        Self::validate_flow_parts(mask, plan)?;
         Ok(Self {
             mask: mask.clone(),
             plan: plan.clone(),
@@ -148,6 +148,10 @@ impl PlannedMaskPlot {
     /// This is canonical validation work, not cached authority or admission.
     pub(crate) fn validate_parts(mask: &MaskPlot, plan: &Plan) -> Result<(), MaskPlotError> {
         Self::validate_temporal_parts(mask, plan, PortTemporal::Value)
+    }
+
+    pub(crate) fn validate_flow_parts(mask: &MaskPlot, plan: &Plan) -> Result<(), MaskPlotError> {
+        Self::validate_temporal_parts(mask, plan, PortTemporal::Flow { closes: true })
     }
 
     fn validate_temporal_parts(
