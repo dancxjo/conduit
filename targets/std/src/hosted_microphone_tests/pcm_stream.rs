@@ -68,11 +68,15 @@ fn offers_first_block_before_provider_exit_and_preserves_short_block() {
 }
 
 #[test]
-fn incomplete_sample_and_provider_loss_remain_distinct() {
+fn incomplete_sample_provider_loss_and_discontinuity_remain_distinct() {
     let _process = microphone_process();
     for (script, expected) in [
         ("#!/bin/sh\nprintf x\n", MicrophoneFailure::ShortCapture),
         ("#!/bin/sh\nexit 9\n", MicrophoneFailure::ProviderLost),
+        (
+            "#!/bin/sh\nprintf 'overrun!!!\\n' >&2\nprintf 'abcdefghijkl'\n",
+            MicrophoneFailure::CaptureDiscontinuity,
+        ),
     ] {
         let (root, mut adapter) = stream_fixture(script, "stream-terminal");
         let prepared = adapter.prepare_finite_pcm(18, 6).unwrap();
