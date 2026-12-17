@@ -49,7 +49,7 @@ fn completion_step(
 
 #[test]
 fn reply_completion_waits_until_the_entire_pcm_block_fits() {
-    let block_bytes = conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES;
+    let block_bytes = conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES;
     let mut operation = SpeechSynthesisBack {
         continuation: value(9, 1),
         pending: Some(RequestId(0)),

@@ -44,8 +44,6 @@ pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityO
 }
 pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-reply-stream@1";
 pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-stream-next@1";
-pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 =
-    crate::SPEECH_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 
 pub fn ryan_reply_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     let ordinary = ryan_streaming_offer(provider);
@@ -53,7 +51,7 @@ pub fn ryan_reply_streaming_offer(provider: ResourceContentRequirement) -> Capab
     call.contract_id = RYAN_REPLY_STREAM_OPERATION.into();
     call.target_kind = Some(kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND));
     call.maximum_input_bytes = conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32;
-    call.maximum_output_bytes = RYAN_REPLY_PCM_BLOCK_BYTES;
+    call.maximum_output_bytes = crate::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES;
     BackOfferBuilder::new(
         conduit_tongues::speech_synthesize_reply_events_contract(),
         Back {

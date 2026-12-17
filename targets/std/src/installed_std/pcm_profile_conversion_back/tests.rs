@@ -94,7 +94,7 @@ fn completion_preserves_reply_order_and_resets_frame_position() {
     let mut host = PcmProfileConversionHost::new(Some(0));
     let mut output = Vec::new();
     let frame = block(0, 4, 7);
-    let mut event = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize];
+    let mut event = [0; conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_INPUT_BYTES as usize];
 
     for reply in 0..2 {
         let length = PcmReplyEvent::Frame {
