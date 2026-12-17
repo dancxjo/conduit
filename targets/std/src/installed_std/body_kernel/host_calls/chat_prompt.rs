@@ -15,9 +15,10 @@ pub(in crate::installed_std::body_kernel) fn retained_table_bytes(nodes: usize) 
     nodes * core::mem::size_of::<Option<BodyChatPromptHost>>()
 }
 
-pub(in crate::installed_std::body_kernel) struct ResidentChatPrompts(
-    Vec<Option<BodyChatPromptHost>>,
-);
+pub(in crate::installed_std::body_kernel) struct ResidentChatPrompts {
+    hosts: Vec<Option<BodyChatPromptHost>>,
+    provider_backing: usize,
+}
 
 impl ResidentChatPrompts {
     pub(in crate::installed_std::body_kernel) fn prepare(
