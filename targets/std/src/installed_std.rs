@@ -130,6 +130,7 @@ mod navigation_backs;
 mod pacing_backs;
 mod pattern_comparison_back;
 mod pcm_profile_conversion_back;
+mod reply_playback_verifier;
 mod preparation;
 mod prepared_host_calls;
 #[cfg(all(test, unix))]

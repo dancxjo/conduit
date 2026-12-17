@@ -29,6 +29,7 @@ impl AudioStreamBudget {
             conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION => 22_050,
             conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            | conduit_std_offers::REPLY_PLAYBACK_VERIFIER_IMPLEMENTATION
             | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             | conduit_std_offers::AUDIO_WAV_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION => 48_000,

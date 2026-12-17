@@ -128,6 +128,27 @@ pub fn audio_convert_pcm_reply_contract() -> StandardKindContract {
     contract
 }
 
+pub const REPLY_PLAYBACK_VERIFIER_KIND: &str = "audio/verify-reply-playback";
+pub const REPLY_PLAYBACK_VERIFIER_REVISION: &str = "conduit.std/audio-verify-reply-playback@1";
+pub const VERIFIED_REPLY_PLAYBACK_VALUE_KIND: &str = "audio/verified-reply-playback@1";
+
+pub fn reply_playback_verifier_contract() -> StandardKindContract {
+    let mut contract = audio_observed_reply_play_contract();
+    contract.kind_id = kind_id(REPLY_PLAYBACK_VERIFIER_KIND);
+    contract.plain_name = "Verify reply playback".into();
+    contract.summary = "Match a speaker drain to the PCM sent for the same reply.".into();
+    let mut observed = contract.outputs[0].clone();
+    observed.port_id = port_id("observed");
+    observed.direction = PortDirection::Input;
+    contract.inputs.push(observed);
+    contract.outputs[0].value_kind = kind_id(VERIFIED_REPLY_PLAYBACK_VALUE_KIND);
+    contract.limits.max_queue_bytes = AUDIO_OBSERVED_REPLY_INPUT_BYTES
+        + 2 * conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32;
+    contract.hosted_implementation_required = false;
+    contract.example = "verified: audio/verify-reply-playback".into();
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

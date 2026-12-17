@@ -31,8 +31,8 @@ mod tests {
         .unwrap();
         source.check().unwrap();
         let form = source.expand_entry_for_authoring().unwrap();
-        assert_eq!(form.expanded.gears.len(), 4);
-        assert_eq!(form.expanded.connections.len(), 3);
+        assert_eq!(form.expanded.gears.len(), 5);
+        assert_eq!(form.expanded.connections.len(), 5);
     }
 
     #[test]

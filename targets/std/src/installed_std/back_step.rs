@@ -354,6 +354,7 @@ installed_step_dispatch!(
     FaceTee,
     AudioRenderDemand,
     AudioPlay,
+    ReplyPlaybackVerifier,
     AudioTone,
     MeasurementPlot,
     StartupChime,

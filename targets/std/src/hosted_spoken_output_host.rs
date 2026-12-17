@@ -278,6 +278,7 @@ impl crate::StdHost {
         advertisement.capabilities.extend([
             conduit_std_offers::audio_convert_pcm_profile_offer(),
             conduit_std_offers::audio_convert_pcm_reply_offer(),
+            conduit_std_offers::reply_playback_verifier_offer(),
         ]);
         advertisement
             .capabilities

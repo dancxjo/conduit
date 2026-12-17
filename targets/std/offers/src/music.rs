@@ -208,6 +208,24 @@ pub fn audio_observed_reply_play_offer() -> CapabilityOffer {
     )
 }
 
+pub const REPLY_PLAYBACK_VERIFIER_IMPLEMENTATION: &str = "std/kernel-verify-reply-playback@1";
+
+pub fn reply_playback_verifier_offer() -> CapabilityOffer {
+    conduit_semantic_catalog::realization_offer(
+        conduit_semantic_catalog::reply_playback_verifier_contract(),
+        conduit_semantic_catalog::REPLY_PLAYBACK_VERIFIER_REVISION,
+        identity(
+            "audio-verify-reply-playback",
+            "std/verify-reply-playback-s16le-48000-stereo@1",
+            REPLY_PLAYBACK_VERIFIER_IMPLEMENTATION,
+            "conduit-std-host/verify-reply-playback@1",
+        ),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
 pub fn audio_tone_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_tone_semantic_contract();
     BackOfferBuilder::new(

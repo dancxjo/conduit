@@ -227,6 +227,7 @@ pub(super) enum InstalledBack {
     FaceTee(FaceTeeBack),
     AudioRenderDemand(AudioRenderDemandBack),
     AudioPlay(AudioPlayBack),
+    ReplyPlaybackVerifier(super::reply_playback_verifier::Verifier),
     AudioTone(AudioToneBack),
     MeasurementPlot(Box<super::measurement_plot_back::MeasurementPlotBack>),
     StartupChime(super::startup_chime_back::StdStartupChimeBack),

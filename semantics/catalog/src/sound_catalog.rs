@@ -19,6 +19,10 @@ pub fn install_sound_catalogs(
         "ReplyPlaybackCompletion",
         conduit_core::kind_id(conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND),
     )?;
+    startup.insert_value_kind_alias(
+        "VerifiedReplyPlayback",
+        conduit_core::kind_id(super::VERIFIED_REPLY_PLAYBACK_VALUE_KIND),
+    )?;
     for (contract, revision) in sound_contracts_with_revisions() {
         if contract.kind_id.as_str() == super::PCM_CLIP_FRAMES_KIND {
             super::install_audio_clip_frames_catalog(startup, profile)?;

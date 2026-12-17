@@ -100,6 +100,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::patchbay_interaction_offer(),
             conduit_std_offers::audio_play_alsa_hw_offer(),
             conduit_std_offers::audio_observed_reply_play_offer(),
+            conduit_std_offers::reply_playback_verifier_offer(),
             conduit_std_offers::startup_chime_offer(),
             conduit_std_offers::silent_startup_chime_offer(),
             conduit_std_offers::measurement_plot_std_offer(),

@@ -116,6 +116,7 @@ impl StdHost {
                 conduit_std_offers::generated_reply_speech_commit_offer(),
                 conduit_std_offers::audio_convert_pcm_profile_offer(),
                 conduit_std_offers::audio_convert_pcm_reply_offer(),
+                conduit_std_offers::reply_playback_verifier_offer(),
                 conduit_std_offers::text_literal_offer(),
             ])
             .filter(|offer| {
