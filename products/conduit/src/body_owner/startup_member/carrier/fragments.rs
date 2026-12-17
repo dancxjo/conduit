@@ -107,6 +107,10 @@ impl Carrier {
         })?;
         match self.receive()? {
             Reply::FragmentCordArmed { cord: actual } if actual.as_ref() == cord => Ok(()),
+            Reply::Refused { code } if !code.is_empty() && code.len() <= 256 => Err(format!(
+                "startup member refused protected Cord {:?} arming: {code}",
+                cord.connection
+            )),
             _ => Err("startup member armed a different protected Cord".into()),
         }
     }
@@ -128,6 +132,10 @@ impl Carrier {
     ) -> Result<(), String> {
         match self.receive()? {
             Reply::FragmentCordPrepared { cord: actual } if actual.as_ref() == cord => Ok(()),
+            Reply::Refused { code } if !code.is_empty() && code.len() <= 256 => Err(format!(
+                "startup member refused protected Cord {:?} preparation: {code}",
+                cord.connection
+            )),
             _ => Err("startup member retained a different protected Cord".into()),
         }
     }
