@@ -324,3 +324,56 @@ fn endpoint_fragment_funds_exact_driver_backing_before_preparation() {
     let _drivers = prepare_operations(fragment, &lowered, &mut values, &play, None, None).unwrap();
     assert_eq!(probe.finish_bytes(), expected);
 }
+
+#[test]
+fn speech_commit_provider_reservation_matches_prepared_allocations() {
+    use conduit_core::kind_id;
+    use conduit_tongues::{RECOGNITION_EVENT_VALUE_KIND, SPEAKABLE_TEXT_VALUE_KIND};
+
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
+    conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile).unwrap();
+    startup
+        .insert_value_kind_alias("RecognitionEvent", kind_id(RECOGNITION_EVENT_VALUE_KIND))
+        .unwrap();
+    startup
+        .insert_value_kind_alias("SpeakableText", kind_id(SPEAKABLE_TEXT_VALUE_KIND))
+        .unwrap();
+    let source = r#"plot commits (
+        >> events: RecognitionEvent...|
+        >> text: Text...| <= 1024B
+        turns: ChatMessage...| >>
+        segments: SpeakableText...| >>
+    ) {
+        recognize: speech/commit-recognized-turn
+        generate: speech/commit-generated-text
+        events >> recognize.events
+        recognize.message >> turns
+        text >> generate.generated
+        generate.segments >> segments
+    }"#;
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let expanded = expand_canonical_plot(&checked, "commits", &profile).unwrap();
+    let mut host = crate::StdHost::new();
+    host.advertisement.capabilities.extend([
+        conduit_std_offers::recognized_turn_commit_offer(),
+        conduit_std_offers::generated_speech_commit_offer(),
+    ]);
+    let plan = host.plan_expanded_local(&expanded).unwrap();
+    let [fragment] = plan.fragments.as_slice() else {
+        panic!("expected one speech commit fragment");
+    };
+    let expected = [
+        super::super::recognized_turn_commit_back::preparation_bytes(fragment),
+        super::super::generated_speech_commit_back::preparation_bytes(fragment),
+    ];
+    assert!(expected.iter().all(|bytes| *bytes > 0));
+    let recognized_probe = crate::allocation_probe::begin();
+    let _recognized = super::super::recognized_turn_commit_back::prepare_hosts(fragment);
+    assert_eq!(recognized_probe.finish_bytes(), expected[0]);
+    let generated_probe = crate::allocation_probe::begin();
+    let _generated = super::super::generated_speech_commit_back::prepare_hosts(fragment).unwrap();
+    assert_eq!(generated_probe.finish_bytes(), expected[1]);
+}
