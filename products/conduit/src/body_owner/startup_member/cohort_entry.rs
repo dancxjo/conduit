@@ -4,9 +4,9 @@ use super::{
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
+#[path = "cohort_entry/plot_selection.rs"]
 mod plot_selection;
 
-use conduit_core::CheckedPlotId;
 use conduit_planner::PlanningOptions;
 use conduit_std_host::{RunControl, RunControlRequestId};
 use plot_selection::PlotSelection;
