@@ -293,7 +293,7 @@ impl CohortWorker {
                         result
                     };
                 }
-                let result = owner.cancel_after_drive_refusal(root, &mut self.cohort);
+                let result = owner.cancel_after_drive_failure(root, &mut self.cohort);
                 if owner.execution_persistence_pending {
                     return Ok(false);
                 }

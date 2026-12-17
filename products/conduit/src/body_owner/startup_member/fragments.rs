@@ -85,7 +85,7 @@ pub(super) struct FragmentMemberCohort {
     play: BodyPlayIdentity,
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
-    drive_refused: bool,
+    can_cancel_after_drive_failure: bool,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
@@ -250,7 +250,7 @@ impl Owner {
             play: play.clone(),
             abort_started: false,
             terminal_round: None,
-            drive_refused: false,
+            can_cancel_after_drive_failure: false,
             run,
             prepared: Vec::with_capacity(members.len()),
             local,
@@ -325,7 +325,7 @@ impl Owner {
                 match member.carrier.drive_fragments(&member.receipt)? {
                     super::carrier::DriveReply::Progress(progress) => merge(&mut result, progress),
                     super::carrier::DriveReply::Refused(code) => {
-                        cohort.drive_refused = true;
+                        cohort.can_cancel_after_drive_failure = true;
                         return Err(format!("member refused to drive fragments: {code}"));
                     }
                 }
@@ -337,7 +337,12 @@ impl Owner {
                     .send(|| member.carrier.send_fragment_drive(&member.receipt))?;
             }
             if let Some(local) = &mut cohort.local {
-                merge(&mut result, local.drive(&mut self.host, control)?);
+                let local_progress = local.drive(&mut self.host, control).inspect_err(|_| {
+                    // The local turn has returned. Stop can settle the original
+                    // outstanding member Drives before cancelling the exact Play.
+                    cohort.can_cancel_after_drive_failure = true;
+                })?;
+                merge(&mut result, local_progress);
             }
             for member in &mut cohort.prepared {
                 if let DriveRound::Waiting(sent_at) = member.drive {
@@ -349,7 +354,7 @@ impl Owner {
                         )
                     });
                     if let Err(error) = response {
-                        cohort.drive_refused = member.drive.refused();
+                        cohort.can_cancel_after_drive_failure = member.drive.refused();
                         return Err(error);
                     }
                 }
