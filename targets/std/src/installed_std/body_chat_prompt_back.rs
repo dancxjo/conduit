@@ -296,6 +296,65 @@ mod tests {
     }
 
     #[test]
+    fn queued_chat_waits_for_context_installation() {
+        let mut back = BodyChatPromptBack {
+            pending: None,
+            next_request: 0,
+            queued_human: None,
+            context_ready: false,
+            closed: [false; 3],
+        };
+        let message = ValueRef {
+            slot: 0,
+            generation: 1,
+            byte_len: 12,
+        };
+        let context = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 128,
+        };
+        let bytes = StepInputBytes::<3>::test_frame([None; 3], None);
+        let queued = [Some(message), None, None];
+        let mut initial = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
+        assert_eq!(back.step(&mut initial, &bytes), StepOutcome::Await);
+        assert!(initial.test_host_request().is_none());
+
+        let mut both = StepIo::<3>::test_frame(
+            [Some(message), None, Some(context)],
+            [false; 3],
+            [None; 3],
+            None,
+            16,
+        );
+        assert_eq!(back.step(&mut both, &bytes), StepOutcome::Progress);
+        assert_eq!(both.test_host_request().unwrap().call, HostCallId(2));
+
+        let mut pending = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
+        assert_eq!(back.step(&mut pending, &bytes), StepOutcome::Await);
+        assert!(pending.test_host_request().is_none());
+
+        let mut completed = StepIo::<3>::test_frame(
+            queued,
+            [false; 3],
+            [None; 3],
+            Some((
+                RequestId(0),
+                conduit_kernel::HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: None,
+                    failure: None,
+                },
+            )),
+            16,
+        );
+        assert_eq!(back.step(&mut completed, &bytes), StepOutcome::Progress);
+        let mut ready = StepIo::<3>::test_frame(queued, [false; 3], [None; 3], None, 16);
+        assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+        assert_eq!(ready.test_host_request().unwrap().call, HostCallId(0));
+    }
+
+    #[test]
     fn installed_prompt_host_owns_bounded_history_across_stateless_model_requests() {
         let mut host = BodyChatPromptHost::new();
         assert!(host
