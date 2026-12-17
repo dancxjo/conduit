@@ -45,7 +45,10 @@ impl ReplyPlayback {
                 let completion = if self.has_frames {
                     self.speaker.drain()?;
                     self.rearm = true;
-                    ReplyPlaybackCompletion::Drained { reply }
+                    ReplyPlaybackCompletion::Drained {
+                        reply,
+                        observed: self.speaker.drained_pcm()?,
+                    }
                 } else {
                     ReplyPlaybackCompletion::Empty { reply }
                 };
@@ -82,7 +85,10 @@ impl ReplyPlayback {
 mod tests {
     use super::*;
     use crate::hosted_audio::{AlsaPlaybackObservation, FakePlaybackBehavior, SOURCE_CLOCK_ID};
-    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+    use conduit_audio::{
+        ObservedPcmDrain, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn two_replies_drain_independently_before_flow_closure() {
@@ -127,7 +133,14 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 sink.event(&wire[..n]),
-                Ok(Some(ReplyPlaybackCompletion::Drained { reply }))
+                Ok(Some(ReplyPlaybackCompletion::Drained {
+                    reply,
+                    observed: ObservedPcmDrain {
+                        frames: 1,
+                        blocks: 1,
+                        pcm_sha256: Sha256::digest([1, 2, 3, 4]).into(),
+                    },
+                }))
             );
             assert!(sink.report().drain_completed);
             assert_eq!(sink.report().metrics.frames_committed, 1);

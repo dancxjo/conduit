@@ -177,8 +177,8 @@ pub fn audio_play_alsa_hw_offer() -> CapabilityOffer {
 }
 
 pub const AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION: &str =
-    "std/kernel-audio-play-observed-replies@2";
-pub const AUDIO_OBSERVED_REPLY_PLAY_OPERATION: &str = "conduit.host/audio-play-observed-reply@2";
+    "std/kernel-audio-play-observed-replies@3";
+pub const AUDIO_OBSERVED_REPLY_PLAY_OPERATION: &str = "conduit.host/audio-play-observed-reply@3";
 
 pub fn audio_observed_reply_play_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_observed_reply_play_contract();
@@ -188,9 +188,9 @@ pub fn audio_observed_reply_play_offer() -> CapabilityOffer {
         conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_REVISION,
         identity(
             "audio-play-observed-pcm-replies",
-            "std/alsa-hw-s16le-48000-stereo-p256-observed-replies@2",
+            "std/alsa-hw-s16le-48000-stereo-p256-observed-replies@3",
             AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
-            "conduit-std-host/alsa-observed-replies@2",
+            "conduit-std-host/alsa-observed-replies@3",
         ),
         vec![HostCallRequirement {
             contract_id: HostCallContractId::from(AUDIO_OBSERVED_REPLY_PLAY_OPERATION),

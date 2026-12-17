@@ -145,6 +145,17 @@ impl FakePlaybackSession {
         self.lifecycle
     }
 
+    pub(super) fn drained_pcm(&self) -> Result<conduit_audio::ObservedPcmDrain, PlaybackFailure> {
+        if !self.drain_completed || self.metrics.blocks_committed == 0 {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        Ok(conduit_audio::ObservedPcmDrain {
+            frames: self.metrics.frames_committed,
+            blocks: self.metrics.blocks_committed,
+            pcm_sha256: self.committed_pcm.clone().finalize().into(),
+        })
+    }
+
     pub(crate) fn report(&self) -> PlaybackReport {
         PlaybackReport {
             backend: "deterministic-playback-fixture@1",

@@ -323,6 +323,15 @@ impl PlaybackSession {
         }
     }
 
+    fn drained_pcm(&self) -> Result<conduit_audio::ObservedPcmDrain, PlaybackFailure> {
+        match self {
+            Self::Alsa(session) => session.drained_pcm(),
+            #[cfg(test)]
+            Self::Fake(session) => session.drained_pcm(),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
     fn resolved_direct(selection: HostedPlaybackSelection) -> Self {
         #[cfg(test)]
         if let Some(behavior) = selection.fake_behavior {
