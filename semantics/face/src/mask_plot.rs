@@ -62,6 +62,19 @@ impl MaskPlot {
     /// Admit one canonical authoring Plot as a Mask. The graph remains an
     /// ordinary Plot graph; only its public role boundary is Mask-specific.
     pub fn admit(plot: &conduit_plot::ExpandedAuthoringPlot) -> Result<Self, MaskPlotError> {
+        Self::admit_with_temporal(plot, PortTemporal::Value)
+    }
+
+    /// A standing Mask preserves Face and Show as matched, closing Flows.
+    /// Interaction retains its own independent Flow.
+    pub fn admit_flow(plot: &conduit_plot::ExpandedAuthoringPlot) -> Result<Self, MaskPlotError> {
+        Self::admit_with_temporal(plot, PortTemporal::Flow { closes: true })
+    }
+
+    fn admit_with_temporal(
+        plot: &conduit_plot::ExpandedAuthoringPlot,
+        face_show: PortTemporal,
+    ) -> Result<Self, MaskPlotError> {
         plot.expanded
             .validate_expansion()
             .map_err(|_| MaskPlotError::InvalidPlot)?;
@@ -77,7 +90,7 @@ impl MaskPlot {
             "face",
             FACE_VALUE_KIND,
             PortDirection::Input,
-            PortTemporal::Value,
+            face_show,
         )
         .ok_or(MaskPlotError::MissingFaceInput)?;
         let interaction = required_port(
@@ -93,7 +106,7 @@ impl MaskPlot {
             "show",
             SHOW_VALUE_KIND,
             PortDirection::Output,
-            PortTemporal::Value,
+            face_show,
         )
         .ok_or(MaskPlotError::MissingShowOutput)?;
         Ok(Self {
@@ -122,9 +135,26 @@ impl PlannedMaskPlot {
         })
     }
 
+    /// Admit a standing Mask whose checked Face and Show bindings are Flows.
+    pub fn admit_flow(mask: &MaskPlot, plan: &Plan) -> Result<Self, MaskPlotError> {
+        Self::validate_temporal_parts(mask, plan, PortTemporal::Flow { closes: true })?;
+        Ok(Self {
+            mask: mask.clone(),
+            plan: plan.clone(),
+        })
+    }
+
     /// Check borrowed immutable parts without constructing another owned Plan.
     /// This is canonical validation work, not cached authority or admission.
     pub(crate) fn validate_parts(mask: &MaskPlot, plan: &Plan) -> Result<(), MaskPlotError> {
+        Self::validate_temporal_parts(mask, plan, PortTemporal::Value)
+    }
+
+    fn validate_temporal_parts(
+        mask: &MaskPlot,
+        plan: &Plan,
+        face_show: PortTemporal,
+    ) -> Result<(), MaskPlotError> {
         if !conduit_core::verify_plan(plan)
             || plan.source_document_id != mask.plot_identity.source_document_id
             || plan.checked_plot_id != mask.plot_identity.checked_plot_id
@@ -137,7 +167,7 @@ impl PlannedMaskPlot {
                 &mask.face_input,
                 PortDirection::Input,
                 FACE_VALUE_KIND,
-                PortTemporal::Value,
+                face_show,
             ),
             (
                 &mask.interaction_output,
@@ -149,7 +179,7 @@ impl PlannedMaskPlot {
                 &mask.show_output,
                 PortDirection::Output,
                 SHOW_VALUE_KIND,
-                PortTemporal::Value,
+                face_show,
             ),
         ] {
             if !plan.fragments.iter().any(|fragment| {
