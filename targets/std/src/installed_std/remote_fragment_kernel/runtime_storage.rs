@@ -34,8 +34,13 @@ impl InstalledRemoteFragment {
             add(conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES)?;
         }
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
-        // The measured profiles do not prepare provider placement copies,
-        // optional output adapters, or a durable Text-generation store.
+        let (text_output_bytes, model_output_bytes) = output_storage::output_buffer_sizes(lowered);
+        add(text_output_bytes)?;
+        add(model_output_bytes)?;
+        if model_output_bytes != 0 {
+            // The model scratch carries the exact partition Play identity.
+            add(64)?;
+        }
         add("value/text".len())?;
         // bind_active_play returns the digest and three owned identity strings.
         add(64)?;
