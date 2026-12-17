@@ -28,9 +28,6 @@ pub(super) struct CompletedReplyTextBack {
 impl<const PORTS: usize> StepBack<PORTS> for CompletedReplyTextBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         const PORT: PortId = PortId(0);
-        if self.emitted {
-            self.clear();
-        }
         if io.input(PORT).is_none() {
             if !io.input_closed(PORT) {
                 return StepOutcome::Await;
@@ -85,6 +82,12 @@ impl<const PORTS: usize> StepBack<PORTS> for CompletedReplyTextBack {
 
     fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
         (port == PortId(0) && self.emitted).then(|| &self.text[..self.length])
+    }
+
+    fn step_committed(&mut self) {
+        if self.emitted {
+            self.clear();
+        }
     }
 
     fn cancel(&mut self) {

@@ -27,9 +27,14 @@ pub const MAXIMUM_MODEL_TEXT_BYTES: u32 = 256;
 pub const COMPLETED_REPLY_TO_TEXT_KIND: &str = "llm/completed-reply-to-text";
 pub const COMPLETED_REPLY_TO_TEXT_REVISION: &str = "conduit.llm/completed-reply-to-text@1";
 
-pub fn completed_reply_to_text_contract() -> ModelTextContract {
+pub fn completed_reply_to_text_contract() -> Kind {
+    use conduit_core::{
+        CheckedValueContract, FrontValueContract, FrontValueLocation, KindSemanticLaw,
+    };
+
     let flow = PortTemporal::Flow { closes: true };
-    ModelTextContract {
+    let input_bytes = crate::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32;
+    let mut contract = ModelTextContract {
         kind_id: kind_id(COMPLETED_REPLY_TO_TEXT_KIND),
         kind_contract_revision: KindIdentity::from(COMPLETED_REPLY_TO_TEXT_REVISION),
         inputs: vec![port_with_temporal(
@@ -47,9 +52,33 @@ pub fn completed_reply_to_text_contract() -> ModelTextContract {
         limits: CapabilityLimits {
             max_active_instances: 1,
             max_queue_items: MAXIMUM_GENERATED_TEXT_IN_FLIGHT_ITEMS,
-            max_queue_bytes: crate::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+            max_queue_bytes: input_bytes + MAXIMUM_MODEL_TEXT_BYTES,
         },
     }
+    .into_semantic_capability_contract();
+    let values = [
+        (
+            FrontValueLocation::Input(port_id("reply")),
+            crate::GENERATED_REPLY_EVENT_VALUE_KIND,
+            input_bytes,
+        ),
+        (
+            FrontValueLocation::Output(port_id("text")),
+            TEXT_VALUE_KIND,
+            MAXIMUM_MODEL_TEXT_BYTES,
+        ),
+    ];
+    contract.semantic_laws.push(KindSemanticLaw::ValueContracts(
+        values
+            .into_iter()
+            .map(|(location, value_kind, bytes)| FrontValueContract {
+                location,
+                contract: CheckedValueContract::new(kind_id(value_kind), bytes, vec![])
+                    .expect("finite completed reply projection"),
+            })
+            .collect(),
+    ));
+    contract
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -186,9 +215,9 @@ pub fn install_model_text_catalog(
     use conduit_plot::KindSignature;
 
     for contract in [
-        model_result_to_text_contract(),
-        model_result_flow_to_text_contract(),
-        generated_chunk_to_text_contract(),
+        model_result_to_text_contract().into_semantic_capability_contract(),
+        model_result_flow_to_text_contract().into_semantic_capability_contract(),
+        generated_chunk_to_text_contract().into_semantic_capability_contract(),
         completed_reply_to_text_contract(),
     ] {
         startup.insert(KindSignature {
@@ -196,7 +225,7 @@ pub fn install_model_text_catalog(
             startup_parameters: vec![],
         })?;
         profile
-            .insert_kind(contract.into_semantic_capability_contract())
+            .insert_kind(contract)
             .map_err(|error| error.to_string())?;
     }
     Ok(())

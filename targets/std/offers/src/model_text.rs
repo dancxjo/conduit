@@ -74,7 +74,7 @@ pub const COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION: &str = "std/completed-repl
 
 pub fn completed_reply_to_text_std_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
-        conduit_ai::completed_reply_to_text_contract().into_semantic_capability_contract(),
+        conduit_ai::completed_reply_to_text_contract(),
         Back {
             capability_id: COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION.into(),
             implementation_id: COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION.into(),
