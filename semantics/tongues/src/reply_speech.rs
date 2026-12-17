@@ -8,6 +8,44 @@ use crate::{
 use conduit_ai::GeneratedReplyEvent;
 
 pub const COMMITTED_REPLY_SPEECH_VALUE_KIND: &str = "speech/committed-reply-event@1";
+pub const SPEECH_COMMIT_STREAMING_REPLIES_KIND: &str = "speech/commit-streaming-replies";
+
+pub fn speech_commit_streaming_replies_contract() -> conduit_core::Kind {
+    use conduit_core::{
+        kind_id, CheckedValueContract, FrontValueContract, FrontValueLocation, KindSemanticLaw,
+    };
+
+    let mut kind = crate::speech_commit_contract().into_semantic_capability_contract();
+    kind.kind_id = kind_id(SPEECH_COMMIT_STREAMING_REPLIES_KIND);
+    kind.kind_contract_revision = "conduit.speech/commit-streaming-replies@1".into();
+    kind.inputs[0].value_kind = kind_id(conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND);
+    kind.outputs[0].value_kind = kind_id(COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    let ports = [
+        (
+            FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
+            kind.inputs[0].value_kind.clone(),
+            conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+        ),
+        (
+            FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
+            kind.outputs[0].value_kind.clone(),
+            MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+        ),
+    ];
+    kind.limits.max_queue_bytes = ports.iter().map(|(_, _, bytes)| bytes).copied().sum();
+    kind.semantic_laws.push(KindSemanticLaw::ValueContracts(
+        ports
+            .into_iter()
+            .map(|(location, value_kind, bytes)| FrontValueContract {
+                location,
+                contract: CheckedValueContract::new(value_kind, bytes, vec![])
+                    .expect("finite reply commitment value"),
+            })
+            .collect(),
+    ));
+    kind
+}
+
 const MAGIC: &[u8; 8] = b"CDTSRP01";
 const HEADER_BYTES: usize = 17;
 pub const MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES: usize =

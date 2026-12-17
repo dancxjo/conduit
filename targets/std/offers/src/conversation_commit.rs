@@ -77,6 +77,46 @@ pub fn generated_speech_commit_offer() -> CapabilityOffer {
     offer
 }
 
+pub const GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION: &str =
+    "std/generated-reply-speech-commit@1";
+pub const GENERATED_REPLY_SPEECH_PUSH_OPERATION: &str =
+    "conduit.host/generated-reply-speech-push@1";
+pub const GENERATED_REPLY_SPEECH_DRAIN_OPERATION: &str =
+    "conduit.host/generated-reply-speech-drain@1";
+pub const GENERATED_REPLY_SPEECH_CLOSE_OPERATION: &str =
+    "conduit.host/generated-reply-speech-close@1";
+
+pub fn generated_reply_speech_commit_offer() -> CapabilityOffer {
+    let mut offer = BackOfferBuilder::new(
+        conduit_tongues::speech_commit_streaming_replies_contract(),
+        Back {
+            capability_id: GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION.into(),
+            execution_profile_id: "std/generated-reply-speech-commit-kernel@1".into(),
+            implementation_id: GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/generated-reply-speech-commit@1".into(),
+            host_calls: [
+                GENERATED_REPLY_SPEECH_PUSH_OPERATION,
+                GENERATED_REPLY_SPEECH_DRAIN_OPERATION,
+                GENERATED_REPLY_SPEECH_CLOSE_OPERATION,
+            ]
+            .into_iter()
+            .map(|operation| HostCallRequirement {
+                contract_id: operation.into(),
+                target_kind: Some(kind_id(conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND)),
+                maximum_in_flight: 1,
+                maximum_input_bytes: conduit_ai::MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+                maximum_output_bytes: conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+            })
+            .collect(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build();
+    offer.host_calls.sort();
+    offer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

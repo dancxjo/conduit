@@ -242,6 +242,18 @@ pub fn install_speech_commit_catalog(
     })?;
     profile
         .insert_kind(crate::speech_commit_semantic_contract())
+        .map_err(|error| error.to_string())?;
+    let reply = crate::speech_commit_streaming_replies_contract();
+    startup.insert_value_kind_alias(
+        "GeneratedReplyEvent",
+        kind_id(conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND),
+    )?;
+    startup.insert(KindSignature {
+        kind: reply.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(reply)
         .map_err(|error| error.to_string())
 }
 

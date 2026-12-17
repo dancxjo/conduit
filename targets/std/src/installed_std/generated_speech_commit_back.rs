@@ -7,13 +7,32 @@ use conduit_kernel::{
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
     ValueRef,
 };
-use std::collections::VecDeque;
+mod host;
+pub(super) use host::GeneratedSpeechCommitHost;
 
 pub(super) static FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION,
     budget,
     prepare,
 };
+
+pub(super) static REPLY_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+pub(super) fn handles(operation: &str) -> bool {
+    matches!(
+        operation,
+        conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
+            | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
+            | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_PUSH_OPERATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_DRAIN_OPERATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_CLOSE_OPERATION
+    )
+}
 
 pub(super) struct GeneratedSpeechCommitBack {
     maximum_input: u32,
@@ -163,67 +182,17 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 
 impl GeneratedSpeechCommitBack {}
 
-pub(super) struct GeneratedSpeechCommitHost {
-    committer: conduit_tongues::StreamingSpeechCommitter,
-    queued: VecDeque<conduit_tongues::SpeakableSegment>,
-    output: Vec<u8>,
-}
-
-impl GeneratedSpeechCommitHost {
-    fn new(identity: &str) -> Result<Self, String> {
-        Ok(Self {
-            committer: conduit_tongues::StreamingSpeechCommitter::new(identity)
-                .map_err(|error| format!("prepare speech committer: {error:?}"))?,
-            queued: VecDeque::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS),
-            output: Vec::with_capacity(conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize),
-        })
-    }
-
-    pub(super) fn execute(
-        &mut self,
-        contract: &str,
-        input: &[u8],
-    ) -> Result<Option<&[u8]>, String> {
-        match contract {
-            conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION => {
-                let delta = std::str::from_utf8(input)
-                    .map_err(|_| "generated speech delta is not UTF-8")?;
-                self.queued.extend(
-                    self.committer
-                        .push(delta)
-                        .map_err(|error| format!("commit generated speech: {error:?}"))?,
-                );
-            }
-            conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION => {}
-            conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION => {
-                self.queued.extend(
-                    self.committer
-                        .close()
-                        .map_err(|error| format!("close generated speech: {error:?}"))?,
-                );
-            }
-            _ => return Err("unknown generated speech commit operation".into()),
-        }
-        self.output.clear();
-        if let Some(segment) = self.queued.pop_front() {
-            serde_json::to_writer(&mut self.output, &segment)
-                .map_err(|error| format!("encode speakable segment: {error}"))?;
-            Ok(Some(&self.output))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub(super) fn cancel(&mut self) {
-        self.committer.cancel();
-        self.queued.clear();
-        self.output.clear();
-    }
-}
-
 fn selected(placement: &conduit_core::PlannedGear) -> bool {
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
+    )
+}
+
+fn replies(placement: &PlannedGear) -> bool {
     placement.implementation_id.as_str()
-        == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+        == conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
 }
 
 pub(super) fn preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize {
@@ -240,10 +209,19 @@ pub(super) fn preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize 
     table
         + selected
             .map(|placement| {
-                placement.gear_id.as_str().len()
-                    + conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize
-                    + conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
-                        * core::mem::size_of::<conduit_tongues::SpeakableSegment>()
+                let identity_bytes = placement.gear_id.as_str().len();
+                if replies(placement) {
+                    let slots = conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1;
+                    2 * identity_bytes
+                        + conduit_tongues::MAXIMUM_PENDING_SPEECH_BYTES
+                        + (slots + 1) * conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES
+                        + 2 * slots * core::mem::size_of::<conduit_tongues::CommittedReplySpeech>()
+                } else {
+                    identity_bytes
+                        + conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize
+                        + conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
+                            * core::mem::size_of::<conduit_tongues::SpeakableSegment>()
+                }
             })
             .sum::<usize>()
 }
@@ -257,7 +235,7 @@ pub(super) fn prepare_hosts(
     let mut hosts = Vec::with_capacity(fragment.placements.len());
     for placement in &fragment.placements {
         let host = selected(placement)
-            .then(|| GeneratedSpeechCommitHost::new(placement.gear_id.as_str()))
+            .then(|| GeneratedSpeechCommitHost::new(placement.gear_id.as_str(), replies(placement)))
             .transpose()?;
         hosts.push(host);
     }
@@ -266,6 +244,19 @@ pub(super) fn prepare_hosts(
 
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
+    if replies(placement) {
+        let call = &placement.host_calls[0];
+        let replies = conduit_tongues::MAXIMUM_SPEECH_REPLIES_PER_PLAY as usize;
+        return Ok(BackBudget {
+            value_items: 2,
+            value_bytes: call.maximum_input_bytes + call.maximum_output_bytes,
+            host_requests: conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS as usize
+                + replies * (conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 2)
+                + 1,
+            sign_items: 64,
+            maximum_value_bytes: call.maximum_input_bytes.max(call.maximum_output_bytes),
+        });
+    }
     Ok(BackBudget {
         value_items: (conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS + 1) as u16,
         value_bytes: conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES * 2,
@@ -276,7 +267,11 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::generated_speech_commit_offer();
+    let offer = if replies(placement) {
+        conduit_std_offers::generated_reply_speech_commit_offer()
+    } else {
+        conduit_std_offers::generated_speech_commit_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.inputs != offer.inputs
@@ -299,21 +294,25 @@ fn prepare(
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
+    let [push, drain, close] = if replies(placement) {
+        [
+            conduit_std_offers::GENERATED_REPLY_SPEECH_PUSH_OPERATION,
+            conduit_std_offers::GENERATED_REPLY_SPEECH_DRAIN_OPERATION,
+            conduit_std_offers::GENERATED_REPLY_SPEECH_CLOSE_OPERATION,
+        ]
+    } else {
+        [
+            conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
+            conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION,
+            conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION,
+        ]
+    };
     Ok(InstalledBack::GeneratedSpeechCommit(
         GeneratedSpeechCommitBack {
             maximum_input: placement.host_calls[0].maximum_input_bytes,
-            push_call: operation_index(
-                placement,
-                conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
-            )?,
-            drain_call: operation_index(
-                placement,
-                conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION,
-            )?,
-            close_call: operation_index(
-                placement,
-                conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION,
-            )?,
+            push_call: operation_index(placement, push)?,
+            drain_call: operation_index(placement, drain)?,
+            close_call: operation_index(placement, close)?,
             pending: None,
             next_request: 0,
             trigger: None,
@@ -430,7 +429,7 @@ mod tests {
 
     #[test]
     fn stable_boundaries_flow_in_order_and_close_flushes_the_tail() {
-        let mut host = GeneratedSpeechCommitHost::new("answer/test").expect("host");
+        let mut host = GeneratedSpeechCommitHost::new("answer/test", false).expect("host");
         let first = host
             .execute(
                 conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
@@ -456,7 +455,7 @@ mod tests {
 
     #[test]
     fn cancellation_discards_pending_unsaid_text() {
-        let mut host = GeneratedSpeechCommitHost::new("answer/cancel").expect("host");
+        let mut host = GeneratedSpeechCommitHost::new("answer/cancel", false).expect("host");
         assert!(host
             .execute(
                 conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,

@@ -85,6 +85,7 @@ fn package_catalog() -> PackageCatalogContribution {
         .chain(conduit_std_offers::direct_mask_semantic_offers())
         .chain([
             conduit_std_offers::recognized_turn_commit_offer(),
+            conduit_std_offers::generated_reply_speech_commit_offer(),
             conduit_std_offers::environment_recording_history_offer()
                 .expect("shipped original recording Source descriptor"),
             conduit_std_offers::environment_recording_pair_history_offer()

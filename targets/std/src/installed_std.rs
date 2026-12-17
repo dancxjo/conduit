@@ -1123,12 +1123,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION
             {
                 body_conversation_context_host.cancel();
-            } else if matches!(
-                cancelled_operation.contract_id.as_str(),
-                conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
-                    | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
-                    | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
-            ) {
+            } else if generated_speech_commit_back::handles(cancelled_operation.contract_id.as_str()) {
                 generated_speech_commit_hosts
                     .get_mut(usize::from(cancellation.node.0))
                     .and_then(Option::as_mut)
@@ -2627,12 +2622,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     )
                     .map_err(|error| format!("complete recognized-turn commit: {error:?}"))?;
                 continue;
-            } else if matches!(
-                contract.as_str(),
-                conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
-                    | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
-                    | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
-            ) {
+            } else if generated_speech_commit_back::handles(contract.as_str()) {
                 let completion = generated_speech_commit_hosts
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)

@@ -178,6 +178,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::FACE_TEE_IMPLEMENTATION
             | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
             | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
             // SpeechSynthesisBack is inline. Its continuation lives in the
             // funded value store, and remote voice stream storage is charged
             // independently by speech_stream_backing_bytes.

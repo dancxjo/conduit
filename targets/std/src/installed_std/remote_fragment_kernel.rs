@@ -412,12 +412,7 @@ impl InstalledRemoteFragment {
                 .ok_or_else(|| "remote recognized-turn request has no admitted host".to_string())?
                 .execute(input)?;
             (HostCallDisposition::Completed, output)
-        } else if matches!(
-            contract,
-            conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
-                | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
-                | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
-        ) {
+        } else if super::generated_speech_commit_back::handles(contract) {
             let output = self
                 .generated_speech_commit_hosts
                 .get_mut(usize::from(request.node.0))
