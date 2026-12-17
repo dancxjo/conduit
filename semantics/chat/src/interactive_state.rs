@@ -26,13 +26,33 @@ pub struct ChatFaceConfiguration {
     pub maximum_history_items: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ChatFaceState {
     configuration: ChatFaceConfiguration,
     connection: ChatConnectionState,
     revision: u64,
     next_message: u64,
     messages: VecDeque<(u64, String)>,
+    unused_messages: Vec<String>,
+}
+
+impl Clone for ChatFaceState {
+    fn clone(&self) -> Self {
+        let mut retained =
+            Self::new(self.configuration.clone()).expect("checked chat configuration");
+        retained.connection = self.connection;
+        retained.revision = self.revision;
+        retained.next_message = self.next_message;
+        for (sequence, message) in &self.messages {
+            let mut slot = retained
+                .unused_messages
+                .pop()
+                .expect("funded chat history slot");
+            slot.push_str(message);
+            retained.messages.push_back((*sequence, slot));
+        }
+        retained
+    }
 }
 
 impl ChatFaceConfiguration {
@@ -57,12 +77,16 @@ impl ChatFaceState {
     pub fn new(configuration: ChatFaceConfiguration) -> Result<Self, ChatStateRefusal> {
         configuration.validate()?;
         let maximum_history_items = configuration.maximum_history_items;
+        let unused_messages = (0..maximum_history_items)
+            .map(|_| String::with_capacity(configuration.maximum_message_bytes as usize))
+            .collect();
         Ok(Self {
             configuration,
             connection: ChatConnectionState::Connecting,
             revision: 1,
             next_message: 0,
             messages: VecDeque::with_capacity(maximum_history_items),
+            unused_messages,
         })
     }
 
@@ -84,18 +108,23 @@ impl ChatFaceState {
         if bytes.len() > self.configuration.maximum_message_bytes as usize {
             return Err(ChatStateRefusal::OversizeMessage);
         }
-        let message = core::str::from_utf8(bytes)
-            .map_err(|_| ChatStateRefusal::MalformedMessage)?
-            .into();
+        let message =
+            core::str::from_utf8(bytes).map_err(|_| ChatStateRefusal::MalformedMessage)?;
         let sequence = self.next_message;
         self.next_message = self
             .next_message
             .checked_add(1)
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
-        if self.messages.len() == self.configuration.maximum_history_items {
-            self.messages.pop_front();
-        }
-        self.messages.push_back((sequence, message));
+        let mut slot = if self.messages.len() == self.configuration.maximum_history_items {
+            self.messages.pop_front().expect("full chat history").1
+        } else {
+            self.unused_messages
+                .pop()
+                .expect("funded chat history slot")
+        };
+        slot.clear();
+        slot.push_str(message);
+        self.messages.push_back((sequence, slot));
         self.bump_revision()
     }
 

@@ -85,6 +85,7 @@ fn package_catalog() -> PackageCatalogContribution {
         .chain(conduit_std_offers::direct_mask_semantic_offers())
         .chain([
             conduit_std_offers::recognized_turn_commit_offer(),
+            conduit_std_offers::chat_state_std_offer(),
             conduit_std_offers::chat_submit_std_offer(),
             conduit_std_offers::generated_reply_speech_commit_offer(),
             conduit_std_offers::environment_recording_history_offer()

@@ -125,3 +125,22 @@ pub fn chat_submit_std_offer() -> CapabilityOffer {
     )
     .build()
 }
+
+pub const CHAT_STATE_STD_IMPLEMENTATION: &str = "std/chat-state@1";
+pub const CHAT_STATE_STD_MAXIMUM_UPDATES: u32 = CHAT_SUBMIT_STD_MAXIMUM_TURNS * 2 + 2;
+
+pub fn chat_state_std_offer() -> CapabilityOffer {
+    BackOfferBuilder::new(
+        conduit_chat::chat_state_semantic_contract(),
+        Back {
+            capability_id: "std-chat-state".into(),
+            execution_profile_id: "std/chat-state-bounded@1".into(),
+            implementation_id: CHAT_STATE_STD_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/chat-state@1".into(),
+            host_calls: Vec::new(),
+            resource_requirements: Vec::new(),
+            authority_requirements: Vec::new(),
+        },
+    )
+    .build()
+}
