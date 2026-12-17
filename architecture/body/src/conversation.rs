@@ -104,7 +104,7 @@ impl BodyConversationContext {
             display_name,
             body,
             wake,
-            presence,
+            Some(presence),
             plan.map(|plan| &plan.plan_id),
             plan,
             line_availability,
@@ -113,11 +113,12 @@ impl BodyConversationContext {
     }
 
     /// Project the Body-wide committed Plan, including its resident and Mask Lines.
+    /// An absent presence table leaves Host availability unobserved.
     pub fn from_current_realization(
         display_name: &str,
         body: &Body,
         realization: &BodyLifecycleRealization,
-        presence: &HostPresenceTable,
+        presence: Option<&HostPresenceTable>,
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
@@ -157,7 +158,7 @@ impl BodyConversationContext {
         display_name: &str,
         body: &Body,
         wake: &Wake,
-        presence: &HostPresenceTable,
+        presence: Option<&HostPresenceTable>,
         plan_id: Option<&PlanId>,
         plans: impl IntoIterator<Item = &'a Plan>,
         line_availability: &[LineAvailabilitySign],
@@ -176,10 +177,10 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
+        if presence.is_some_and(|table| table.body_id != body.body_id) {
             return Err(BodyConversationContextRefusal::WrongPresenceBody);
         }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+        if presence.is_some_and(|table| table.leases.len() > MAXIMUM_CONVERSATION_HOSTS) {
             return Err(BodyConversationContextRefusal::HostCapacityExceeded);
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
@@ -249,8 +250,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|table| &table.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,

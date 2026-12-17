@@ -408,7 +408,7 @@ fn conversation_projects_the_committed_body_plan_and_refuses_another_play() {
         "Pete",
         &body,
         &realization,
-        &presence,
+        Some(&presence),
         &[],
         7,
     )
@@ -418,13 +418,25 @@ fn conversation_projects_the_committed_body_plan_and_refuses_another_play() {
     assert_eq!(context.basis.revision, 7);
     assert_eq!(context.active_plots.len(), 2);
 
+    let unobserved = BodyConversationContext::from_current_realization(
+        "Pete",
+        &body,
+        &realization,
+        None,
+        &[],
+        7,
+    )
+    .unwrap();
+    assert_eq!(unobserved.active_play_id, context.active_play_id);
+    assert!(unobserved.hosts.is_empty());
+
     realization.play = Some(BodyPlayIdentity::bind(&realization.plan, 2));
     assert_eq!(
         BodyConversationContext::from_current_realization(
             "Pete",
             &body,
             &realization,
-            &presence,
+            Some(&presence),
             &[],
             8
         ),

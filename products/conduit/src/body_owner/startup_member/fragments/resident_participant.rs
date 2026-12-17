@@ -86,6 +86,43 @@ impl ResidentParticipant {
         result
     }
 
+    pub(super) fn publish_conversation_context(owner: &Owner) -> Result<(), String> {
+        let scope = owner
+            .session
+            .realization()
+            .ok_or("owner Started scope is absent")?;
+        let host = owner.host.current();
+        let selected = scope
+            .plan
+            .plots
+            .iter()
+            .flat_map(|resident| &resident.plan.fragments)
+            .filter(|fragment| fragment.host_id == host.advertisement().host_id)
+            .flat_map(|fragment| &fragment.placements)
+            .any(|gear| {
+                gear.implementation_id.as_str()
+                    == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+            });
+        if !selected {
+            return Ok(());
+        }
+        let evidence = owner.session.evidence();
+        let context = conduit_body::BodyConversationContext::from_current_realization(
+            &evidence.friendly_name,
+            &evidence.body,
+            scope,
+            None,
+            &[],
+            0,
+        )
+        .map_err(|error| format!("project committed Body conversation context: {error:?}"))?;
+        host.body_conversation_context_source()
+            .ok_or("resident Plan selected Body context without an admitted owner source")?
+            .replace(&context)
+            .map_err(|error| format!("publish committed Body conversation context: {error:?}"))?;
+        Ok(())
+    }
+
     pub(super) fn publish_patchbay(&self, owner: &mut Owner) {
         owner.runtime_patchbay = self.patchbay.clone();
     }

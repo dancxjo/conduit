@@ -144,11 +144,19 @@ pub(crate) fn archive_execution(
 }
 
 pub(crate) fn resume_service(
-    host: conduit_std_host::StdHost,
+    mut host: conduit_std_host::StdHost,
     root: &Path,
 ) -> Result<Owner, String> {
     state::recover(root)?;
     let retained = state::load(root)?.ok_or("installed Host has no retained Body")?;
+    if host.image_identity().is_some()
+        && host.advertisement().capabilities.iter().any(|back| {
+            back.implementation_id.as_str()
+                == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+        })
+    {
+        host.prepare_body_conversation_context(&retained.body_id)?;
+    }
     let mut owner = Owner::resume(host, retained)?;
     if let Some(sources) = retained_source::workset(root)? {
         for source in &sources {
