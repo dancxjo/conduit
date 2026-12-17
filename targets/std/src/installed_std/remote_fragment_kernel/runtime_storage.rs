@@ -25,6 +25,7 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(super::super::body_chat_prompt_back::provider_preparation_bytes(fragment))?;
         add(super::super::recognized_turn_commit_back::preparation_bytes(fragment))?;
         add(super::super::generated_speech_commit_back::preparation_bytes(fragment))?;
         let whisper_language =

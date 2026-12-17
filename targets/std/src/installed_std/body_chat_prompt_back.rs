@@ -188,20 +188,36 @@ impl BodyChatPromptHost {
     }
 }
 
+fn is_prompt(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str() == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+}
+
+pub(super) fn provider_preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize {
+    let prompts = fragment
+        .placements
+        .iter()
+        .filter(|placement| is_prompt(placement))
+        .count();
+    if prompts == 0 {
+        return 0;
+    }
+    fragment.placements.len() * core::mem::size_of::<Option<BodyChatPromptHost>>()
+        + prompts
+            * (conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES
+                + conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS
+                    * core::mem::size_of::<conduit_chat::BodyChatHistoryItem>())
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(is_prompt) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
+        .map(|placement| is_prompt(placement).then(BodyChatPromptHost::new))
         .collect()
 }
 
