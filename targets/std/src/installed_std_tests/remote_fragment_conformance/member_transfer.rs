@@ -180,8 +180,24 @@ pub(super) fn check_committed_tick(
     };
     #[cfg(unix)]
     {
-        assert_eq!(sink_turn(sink), MemberTcpDataTurn::Received(completed));
-        assert_eq!(sink_turn(sink), MemberTcpDataTurn::CompletedTerminal);
+        // The sink may send its own completion before the peer's frame is
+        // readable. Require both exact transitions, in either arrival order.
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(DEADLINE_MILLIS.into());
+        let mut sent = false;
+        let mut received = false;
+        while !(sent && received) {
+            match sink_turn(sink) {
+                MemberTcpDataTurn::CompletedTerminal if !sent => sent = true,
+                MemberTcpDataTurn::Received(event) if !received && event == completed => {
+                    received = true;
+                }
+                MemberTcpDataTurn::Idle if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                other => panic!("unexpected protected terminal turn: {other:?}"),
+            }
+        }
         assert_eq!(sink_turn(sink), MemberTcpDataTurn::Idle);
     }
     #[cfg(not(unix))]
