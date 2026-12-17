@@ -407,6 +407,19 @@ mod tests {
     fn installed_prompt_host_owns_bounded_history_across_stateless_model_requests() {
         let mut host = BodyChatPromptHost::new();
         assert!(host
+            .execute(
+                conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION,
+                b"Too early"
+            )
+            .is_err());
+        assert!(host
+            .execute(
+                conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION,
+                b"Too early"
+            )
+            .is_err());
+        assert!(host.state.history().is_empty());
+        assert!(host
             .execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &context())
             .unwrap()
             .is_none());
