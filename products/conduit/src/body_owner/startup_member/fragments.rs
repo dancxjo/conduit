@@ -18,6 +18,7 @@ mod cohort_drive;
 mod cohort_run;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 #[path = "fragments/committed_turn.rs"]
+mod chat_ingress;
 mod committed_turn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
@@ -377,6 +378,7 @@ impl Owner {
         }
         if let Some(local) = &mut cohort.local {
             local.route_turn(self)?;
+            local.deliver_spoken_chat()?;
             local.confirm_mask_playback(
                 cohort.prepared.iter().flat_map(|member| {
                     member.playback.iter().filter(|completion| {

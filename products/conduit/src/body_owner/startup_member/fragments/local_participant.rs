@@ -120,6 +120,14 @@ impl LocalParticipant {
         turn.route(origin, play, &face, &show)
     }
 
+    pub(super) fn deliver_spoken_chat(&mut self) -> Result<(), String> {
+        if let Some(turn) = &mut self.turn {
+            let active = self.active.as_mut().ok_or("spoken turn fragment is not committed")?;
+            turn.deliver_chat(active)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn confirm_mask_playback(
         &mut self,
         remote_playback: impl Iterator<Item = FragmentPlaybackCompletion>,

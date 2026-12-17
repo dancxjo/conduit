@@ -1,4 +1,5 @@
 //! One bounded Body-owned turn accepted from the selected recognition commit.
+use super::chat_ingress::ChatIngress;
 use crate::durable_host_control::{
     prepare_committed_turn_bytes, PreparedSpokenTurn, SpokenAttention,
 };
@@ -17,6 +18,9 @@ pub(super) struct CommittedTurn {
     sequence: Option<u64>,
     last_received: Option<u64>,
     last_answered: Option<u64>,
+    last_chat_submitted: Option<u64>,
+    last_chat_unavailable: Option<u64>,
+    chat: Option<ChatIngress>,
     length: usize,
     bytes: [u8; TURN_BYTES],
     attention: SpokenAttention,
@@ -68,6 +72,9 @@ impl CommittedTurn {
                 sequence: None,
                 last_received: None,
                 last_answered: None,
+                last_chat_submitted: None,
+                last_chat_unavailable: None,
+                chat: ChatIngress::prepare(scope, receipt)?,
                 length: 0,
                 bytes: [0; TURN_BYTES],
                 attention: SpokenAttention::new(
@@ -169,6 +176,8 @@ impl CommittedTurn {
             "fore": self.port,
             "last_received_sequence": last_received,
             "last_drained_property_sequence": self.last_answered,
+            "last_submitted_chat_sequence": self.last_chat_submitted,
+            "last_unavailable_chat_sequence": self.last_chat_unavailable,
             "pending_sequence": self.sequence,
         }))
     }
@@ -179,6 +188,7 @@ impl CommittedTurn {
         self.sequence = None;
         self.property_checked = false;
         self.direct_property = None;
+        self.routed = None;
     }
 
     pub(super) fn route(
@@ -206,6 +216,27 @@ impl CommittedTurn {
         match routed {
             PreparedSpokenTurn::Listening(_) => self.clear(),
             routed => self.routed = Some(routed),
+        }
+        Ok(())
+    }
+
+    pub(super) fn deliver_chat(
+        &mut self,
+        active: &mut CommittedMemberFragments,
+    ) -> Result<(), String> {
+        let (Some(sequence), Some(PreparedSpokenTurn::Chat(interaction))) =
+            (self.sequence, self.routed.as_ref())
+        else {
+            return Ok(());
+        };
+        let Some(chat) = &mut self.chat else {
+            self.last_chat_unavailable = Some(sequence);
+            self.clear();
+            return Ok(());
+        };
+        if chat.offer(interaction, active)? {
+            self.last_chat_submitted = Some(sequence);
+            self.clear();
         }
         Ok(())
     }

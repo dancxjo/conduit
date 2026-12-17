@@ -201,6 +201,31 @@ impl FaceInteraction {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(MAX_FACE_INTERACTION_BYTES);
+        self.write_encoded(&mut bytes);
+        bytes
+    }
+
+    /// Encode into previously admitted storage, preserving its contents on refusal.
+    pub fn encode_within(&self, bytes: &mut Vec<u8>) -> Result<(), FaceInteractionRefusal> {
+        let length = interaction_encoded_len(
+            [
+                self.identity.as_str().len(),
+                self.face_id.len(),
+                self.show_id.len(),
+                self.action_id.len(),
+                self.target.len(),
+            ],
+            &self.arguments,
+        )?;
+        if length > bytes.capacity() {
+            return Err(FaceInteractionRefusal::QueuePressure);
+        }
+        bytes.clear();
+        self.write_encoded(bytes);
+        Ok(())
+    }
+
+    fn write_encoded(&self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(b"CFI2");
         for field in [
             self.identity.as_str(),
@@ -209,17 +234,16 @@ impl FaceInteraction {
             &self.action_id,
             &self.target,
         ] {
-            push_field(&mut bytes, field.as_bytes());
+            push_field(bytes, field.as_bytes());
         }
         bytes.extend_from_slice(&self.face_revision.to_le_bytes());
         bytes.extend_from_slice(&self.sequence.to_le_bytes());
         bytes.extend_from_slice(&(self.arguments.len() as u32).to_le_bytes());
         for argument in &self.arguments {
-            push_field(&mut bytes, argument.name.as_bytes());
-            push_field(&mut bytes, argument.value_kind.as_bytes());
-            push_field(&mut bytes, &argument.value);
+            push_field(bytes, argument.name.as_bytes());
+            push_field(bytes, argument.value_kind.as_bytes());
+            push_field(bytes, &argument.value);
         }
-        bytes
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, FaceInteractionRefusal> {
