@@ -10,7 +10,7 @@ use conduit_core::{
 };
 use conduit_plot::{
     check_syntax_document, parse_syntax_document, CanonicalBackCatalog, KindProjection,
-    ProfileCatalog, StartupCatalog,
+    KindSignature, ProfileCatalog, StartupCatalog,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -228,7 +228,13 @@ pub fn install_speech_recognition_adapters(
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
     ] {
-        crate::contract::install_speech_kind(startup, profile, kind)?;
+        startup.insert(KindSignature {
+            kind: kind.kind_id.as_str().to_string(),
+            startup_parameters: Vec::new(),
+        })?;
+        profile
+            .insert_kind(kind)
+            .map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -411,7 +417,7 @@ mod tests {
             >> audio: PcmFrames...|
             turns: ChatMessage...| >>
         ) {
-            endpoints: speech/endpoint-windows(trailing-silence-frames = 60)
+            endpoints: speech/endpoint-windows
             recognize: speech/recognize-windows(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
             commit: speech/commit-recognized-turn
 

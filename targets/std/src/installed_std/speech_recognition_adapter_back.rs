@@ -455,16 +455,6 @@ pub(super) fn validate(
     placement: &PlannedGear,
     offer: &conduit_core::CapabilityOffer,
 ) -> Result<(), String> {
-    if !placement.configuration.is_empty() {
-        return Err("planned speech recognition adapter differs from installed realization".into());
-    }
-    validate_realization(placement, offer)
-}
-
-pub(super) fn validate_realization(
-    placement: &PlannedGear,
-    offer: &conduit_core::CapabilityOffer,
-) -> Result<(), String> {
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.inputs != offer.inputs
@@ -474,6 +464,7 @@ pub(super) fn validate_realization(
         || placement.artifact_id != offer.implementation.artifact_id
         || placement.host_calls != offer.host_calls
         || placement.limits != offer.limits
+        || !placement.configuration.is_empty()
         || !placement.resources.is_empty()
         || !placement.authority.is_empty()
     {
