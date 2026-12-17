@@ -3,8 +3,8 @@
 use alloc::vec::Vec;
 
 use crate::{
-    decode_generated_text_chunk, encode_generated_text_chunk, GeneratedTextChunk,
-    GeneratedTextFlowRefusal, MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES,
+    encode_generated_text_chunk, GeneratedTextChunk, GeneratedTextFlowRefusal,
+    MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES,
 };
 
 pub const GENERATED_REPLY_EVENT_VALUE_KIND: &str = "llm/generated-reply-event@1";
@@ -37,21 +37,68 @@ impl GeneratedReplyEvent {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, GeneratedTextFlowRefusal> {
-        if !(HEADER_BYTES..=MAXIMUM_GENERATED_REPLY_EVENT_BYTES).contains(&bytes.len())
-            || bytes.get(..8) != Some(MAGIC)
-        {
-            return Err(GeneratedTextFlowRefusal::ChunkOverflow);
-        }
-        let reply = u64::from_le_bytes(bytes[8..16].try_into().expect("checked reply header"));
-        let payload = &bytes[HEADER_BYTES..];
-        match bytes[16] {
-            0 => Ok(Self::Delta {
+        match view_generated_reply_event(bytes)? {
+            GeneratedReplyEventView::Delta {
                 reply,
-                chunk: decode_generated_text_chunk(payload)?,
+                sequence,
+                text,
+            } => Ok(Self::Delta {
+                reply,
+                chunk: GeneratedTextChunk::new(sequence, text.into())
+                    .map_err(|_| GeneratedTextFlowRefusal::ChunkOverflow)?,
             }),
-            1 if payload.is_empty() => Ok(Self::Completed { reply }),
-            _ => Err(GeneratedTextFlowRefusal::ChunkOverflow),
+            GeneratedReplyEventView::Completed { reply } => Ok(Self::Completed { reply }),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeneratedReplyEventView<'a> {
+    Delta {
+        reply: u64,
+        sequence: u64,
+        text: &'a str,
+    },
+    Completed {
+        reply: u64,
+    },
+}
+
+impl<'a> From<&'a GeneratedReplyEvent> for GeneratedReplyEventView<'a> {
+    fn from(event: &'a GeneratedReplyEvent) -> Self {
+        match event {
+            GeneratedReplyEvent::Delta { reply, chunk } => Self::Delta {
+                reply: *reply,
+                sequence: *chunk.sequence(),
+                text: chunk.text(),
+            },
+            GeneratedReplyEvent::Completed { reply } => Self::Completed { reply: *reply },
+        }
+    }
+}
+
+/// Borrow the checked reply delta directly from the admitted event bytes.
+pub fn view_generated_reply_event(
+    bytes: &[u8],
+) -> Result<GeneratedReplyEventView<'_>, GeneratedTextFlowRefusal> {
+    if !(HEADER_BYTES..=MAXIMUM_GENERATED_REPLY_EVENT_BYTES).contains(&bytes.len())
+        || bytes.get(..8) != Some(MAGIC)
+    {
+        return Err(GeneratedTextFlowRefusal::ChunkOverflow);
+    }
+    let reply = u64::from_le_bytes(bytes[8..16].try_into().expect("checked reply header"));
+    let payload = &bytes[HEADER_BYTES..];
+    match bytes[16] {
+        0 => {
+            let (sequence, text) = crate::streaming_generation::view_generated_text_chunk(payload)?;
+            Ok(GeneratedReplyEventView::Delta {
+                reply,
+                sequence,
+                text,
+            })
+        }
+        1 if payload.is_empty() => Ok(GeneratedReplyEventView::Completed { reply }),
+        _ => Err(GeneratedTextFlowRefusal::ChunkOverflow),
     }
 }
 
@@ -122,6 +169,15 @@ mod tests {
             chunk: GeneratedTextChunk::new(0, "COPPER KITE".into()).unwrap(),
         };
         let mut encoded = event.encode().unwrap();
+        let borrowed = view_generated_reply_event(&encoded).unwrap();
+        assert_eq!(borrowed, GeneratedReplyEventView::from(&event));
+        let GeneratedReplyEventView::Delta { text, .. } = borrowed else {
+            panic!("expected a borrowed delta");
+        };
+        assert_eq!(
+            text.as_ptr(),
+            encoded[encoded.len() - text.len()..].as_ptr()
+        );
         assert_eq!(GeneratedReplyEvent::decode(&encoded), Ok(event));
         encoded.pop();
         assert_eq!(

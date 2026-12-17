@@ -5,7 +5,7 @@ use crate::{
     StreamingSpeechCommitter, MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES,
 };
 
-use conduit_ai::GeneratedReplyEvent;
+use conduit_ai::{GeneratedReplyEvent, GeneratedReplyEventView};
 
 pub const COMMITTED_REPLY_SPEECH_VALUE_KIND: &str = "speech/committed-reply-event@1";
 pub const SPEECH_COMMIT_STREAMING_REPLIES_KIND: &str = "speech/commit-streaming-replies";
@@ -133,19 +133,27 @@ impl ReplySpeechCommitter {
         &mut self,
         event: GeneratedReplyEvent,
     ) -> Result<Vec<CommittedReplySpeech>, ReplySpeechRefusal> {
+        self.accept_view((&event).into())
+    }
+
+    pub fn accept_view(
+        &mut self,
+        event: GeneratedReplyEventView<'_>,
+    ) -> Result<Vec<CommittedReplySpeech>, ReplySpeechRefusal> {
         let reply = self.reply;
         match event {
-            GeneratedReplyEvent::Delta {
+            GeneratedReplyEventView::Delta {
                 reply: actual,
-                chunk,
-            } if actual == reply && *chunk.sequence() == self.next_chunk => {
+                sequence,
+                text,
+            } if actual == reply && sequence == self.next_chunk => {
                 let next = self
                     .next_chunk
                     .checked_add(1)
                     .ok_or(ReplySpeechRefusal::Sequence)?;
                 let segments = self
                     .committer
-                    .push(chunk.text())
+                    .push(text)
                     .map_err(ReplySpeechRefusal::Commit)?;
                 self.next_chunk = next;
                 Ok(segments
@@ -153,7 +161,7 @@ impl ReplySpeechCommitter {
                     .map(|segment| CommittedReplySpeech::Segment { reply, segment })
                     .collect())
             }
-            GeneratedReplyEvent::Completed { reply: actual } if actual == reply => {
+            GeneratedReplyEventView::Completed { reply: actual } if actual == reply => {
                 let next = reply.checked_add(1).ok_or(ReplySpeechRefusal::Sequence)?;
                 let fresh = StreamingSpeechCommitter::new(self.stream_identity.clone())
                     .map_err(ReplySpeechRefusal::Commit)?;
