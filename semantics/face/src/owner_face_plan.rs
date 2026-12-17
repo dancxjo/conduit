@@ -12,6 +12,9 @@ use crate::{
     SealedMaskPlotRoute,
 };
 
+#[path = "owner_face_plan/route_custody.rs"]
+mod route_custody;
+
 pub const MAX_OWNER_FACE_ROUTES: usize = 8;
 const MAX_OWNER_FACE_PLAN_BYTES: usize = 2 * 1024 * 1024;
 
@@ -47,6 +50,7 @@ pub struct OwnerFacePlan {
     pub face_id: FaceContentId,
     pub face_revision: u64,
     pub face_basis: FaceBasis,
+    #[serde(with = "route_custody")]
     pub routes: Vec<OwnerFaceChildRoute>,
 }
 
@@ -195,7 +199,9 @@ impl OwnerFacePlan {
 
     pub fn verify_seal(&self) -> Result<(), OwnerFacePlanError> {
         self.validate_children()?;
-        if self.bind_identity()? != self.plan_id {
+        if self.bind_identity()? != self.plan_id
+            && !self.legacy_identity().is_ok_and(|id| id == self.plan_id)
+        {
             return Err(OwnerFacePlanError::InvalidIdentity);
         }
         Ok(())
@@ -322,14 +328,29 @@ impl OwnerFacePlan {
     }
 
     fn bind_identity(&self) -> Result<PlanId, OwnerFacePlanError> {
+        self.bind_routes(
+            "conduit.face/owner-face-plan@2",
+            &route_custody::CompactRoutes::from_routes(&self.routes),
+        )
+    }
+
+    fn legacy_identity(&self) -> Result<PlanId, OwnerFacePlanError> {
+        self.bind_routes("conduit.face/owner-face-plan@1", &self.routes)
+    }
+
+    fn bind_routes(
+        &self,
+        schema: &str,
+        routes: &impl Serialize,
+    ) -> Result<PlanId, OwnerFacePlanError> {
         let bytes = serde_json::to_vec(&(
-            "conduit.face/owner-face-plan@1",
+            schema,
             &self.body_id,
             self.workload_revision,
             &self.face_id,
             self.face_revision,
             &self.face_basis,
-            &self.routes,
+            routes,
         ))
         .map_err(|_| OwnerFacePlanError::InvalidIdentity)?;
         if bytes.len() > MAX_OWNER_FACE_PLAN_BYTES {
