@@ -26,6 +26,7 @@ pub struct DirectSpokenMaskPreparation {
     pub available_sign: conduit_core::SignId,
     encoded_face: Vec<u8>,
     wording: std::collections::VecDeque<Vec<u8>>,
+    artifact_play: Option<conduit_core::ActivePlayIdentity>,
     checked_template: Option<conduit_face::SpokenTemplateOpeningEvidence>,
     template_host: Option<conduit_core::HostAdvertisement>,
     template_mask: Option<PlannedMaskPlot>,
@@ -76,10 +77,17 @@ impl DirectSpokenMaskPreparation {
             available_sign,
             encoded_face,
             wording,
+            artifact_play: None,
             checked_template: None,
             template_host: None,
             template_mask: None,
         })
+    }
+
+    /// Select the artifact fragment Play from the authenticated cohort preparation.
+    pub fn with_artifact_play(mut self, play: conduit_core::ActivePlayIdentity) -> Self {
+        self.artifact_play = Some(play);
+        self
     }
 
     /// Prepare one mechanical property reading for the same ordinary Mask.
@@ -266,9 +274,11 @@ impl DirectSpokenMaskSession {
             artifact,
             checked_template: self.prepared.checked_template.clone(),
         };
-        shown
-            .validate(&self.prepared.face)
-            .map_err(|error| format!("invalid direct spoken Show: {error:?}"))?;
+        match &self.prepared.artifact_play {
+            Some(play) => shown.validate_with_artifact_play(&self.prepared.face, play),
+            None => shown.validate(&self.prepared.face),
+        }
+        .map_err(|error| format!("invalid direct spoken Show: {error:?}"))?;
         serde_json::to_vec(&shown).map_err(|error| format!("encode direct spoken Show: {error}"))
     }
 }

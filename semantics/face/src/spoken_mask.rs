@@ -7,6 +7,8 @@ use alloc::string::String;
 use conduit_core::{ActivePlayId, PlacementId, PlanId, SignId};
 use serde::{Deserialize, Serialize};
 
+mod artifact_validation;
+
 use crate::{
     Face, GeneratedContentRole, GeneratedManifestation, ManifestationLifecycle, MaskShow,
     MaskShowError, MAX_GENERATED_WORDING_BYTES,
@@ -148,61 +150,6 @@ impl ArtifactAcknowledgedSpokenShow {
             })
         {
             return Err(SpokenMaskShowError::StaleGeneration);
-        }
-        Ok(())
-    }
-}
-
-impl DirectArtifactAcknowledgedSpokenShow {
-    pub fn validate(&self, face: &Face) -> Result<(), SpokenMaskShowError> {
-        self.artifact.validate_for(&self.show)?;
-        if let Some(template) = &self.checked_template {
-            template
-                .validate(face)
-                .map_err(|_| SpokenMaskShowError::InvalidCheckedTemplate)?;
-        }
-        if self.show.show.lifecycle != ManifestationLifecycle::Available {
-            return Err(SpokenMaskShowError::NotAvailable);
-        }
-        self.show
-            .validate(face)
-            .map_err(SpokenMaskShowError::InvalidShow)
-    }
-}
-
-impl SpokenMaskArtifactReceipt {
-    fn validate_for(&self, show: &MaskShow) -> Result<(), SpokenMaskShowError> {
-        if self.artifact_identity.is_empty()
-            || self.artifact_identity.len() > MAX_SPOKEN_MASK_ARTIFACT_IDENTITY_BYTES
-            || self
-                .artifact_locator
-                .as_ref()
-                .is_some_and(|locator| locator.is_empty() || locator.len() > 4096)
-            || self.content_sha256.len() != 64
-            || !self
-                .content_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(SpokenMaskShowError::InvalidArtifactIdentity);
-        }
-        if self.pcm_bytes == 0 || self.frames == 0 || self.blocks == 0 {
-            return Err(SpokenMaskShowError::EmptyArtifact);
-        }
-        if self.plan_id != show.planned_mask.plan.plan_id
-            || self.active_play_id != show.show.active_play_id
-            || !show
-                .planned_mask
-                .plan
-                .fragments
-                .iter()
-                .flat_map(|fragment| &fragment.placements)
-                .any(|placement| {
-                    placement.placement_id == self.placement_id
-                        && placement.kind_id.as_str() == SPOKEN_ARTIFACT_KIND
-                })
-        {
-            return Err(SpokenMaskShowError::StalePlan);
         }
         Ok(())
     }

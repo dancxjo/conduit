@@ -470,8 +470,8 @@ impl Owner {
             .map_err(super::debug)?;
         // Refuse an oversized Commit while all members still hold preparations.
         encode_all(members, projected.evidence())?;
-        if let Some(local) = local.as_ref() {
-            local.confirm_cords()?;
+        if let Some(local) = local.as_mut() {
+            local.confirm_cords(members.iter().map(|member| &member.receipt))?;
         }
         for member in members.iter_mut() {
             member.carrier.confirm_fragment_cords(&member.receipt)?;

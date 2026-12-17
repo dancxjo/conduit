@@ -24,6 +24,8 @@ pub(super) struct MaskBoundary {
     face: Option<Face>,
     bound_face: Option<Face>,
     show: Option<MaskShow>,
+    artifact_play: Option<ActivePlayIdentity>,
+    speaker_play: Option<ActivePlayIdentity>,
     artifact: Option<conduit_face::SpokenMaskArtifactReceipt>,
     played: Option<FragmentPlaybackCompletion>,
 }
@@ -96,9 +98,69 @@ impl MaskBoundary {
             face: None,
             bound_face: None,
             show: None,
+            artifact_play: None,
+            speaker_play: None,
             artifact: None,
             played: None,
         }))
+    }
+
+    pub(super) fn bind_effect_plays<'a>(
+        &mut self,
+        local: &'a MemberFragmentPreparationReceipt,
+        members: impl Iterator<Item = &'a MemberFragmentPreparationReceipt> + Clone,
+    ) -> Result<(), String> {
+        let preparations = || std::iter::once(local).chain(members.clone());
+        if self.speaks_direct_properties() {
+            self.artifact_play = self.effect_play(preparations(), |placement| {
+                placement.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND
+            })?;
+        }
+        self.speaker_play = self.effect_play(preparations(), |placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+        })?;
+        Ok(())
+    }
+
+    fn effect_play<'a>(
+        &self,
+        preparations: impl Iterator<Item = &'a MemberFragmentPreparationReceipt>,
+        selects: impl Fn(&conduit_core::PlannedGear) -> bool,
+    ) -> Result<Option<ActivePlayIdentity>, String> {
+        let mut selected = self.planned.plan.fragments.iter().flat_map(|fragment| {
+            fragment
+                .placements
+                .iter()
+                .filter(|gear| selects(gear))
+                .map(move |_| fragment)
+        });
+        let Some(fragment) = selected.next() else {
+            return Ok(None);
+        };
+        if selected.next().is_some() {
+            return Err("selected Mask effect has more than one planned placement".into());
+        }
+        let mut matching = preparations
+            .filter(|receipt| {
+                receipt.host_id == fragment.host_id
+                    && receipt.boot_id == fragment.boot_id
+                    && receipt.offer_generation == fragment.offer_generation
+            })
+            .flat_map(|receipt| &receipt.fragments)
+            .filter(|receipt| receipt.fragment_id == fragment.fragment_id);
+        let (Some(receipt), None) = (matching.next(), matching.next()) else {
+            return Err("selected Mask effect has no unique prepared fragment".into());
+        };
+        let play = &receipt.play;
+        if play.plan_id != fragment.plan_id
+            || play.host_id != fragment.host_id
+            || play.boot_id != fragment.boot_id
+            || !play.has_canonical_id()
+        {
+            return Err("selected Mask effect differs from its prepared fragment Play".into());
+        }
+        Ok(Some(play.clone()))
     }
 
     pub(super) fn advance(
@@ -140,16 +202,21 @@ impl MaskBoundary {
                 ConnectionTrack::Payload,
                 |_, sequence, bytes| {
                     decoded = Some(if sequence == 0 {
-                        decode_selected_show(bytes, face, expected, &self.planned).and_then(
-                            |result| {
-                                if requires_pcm && result.1.is_none() {
-                                    return Err(
-                                        "selected speaker Show has no PCM artifact receipt".into(),
-                                    );
-                                }
-                                Ok(result)
-                            },
+                        decode_selected_show(
+                            bytes,
+                            face,
+                            expected,
+                            &self.planned,
+                            self.artifact_play.as_ref(),
                         )
+                        .and_then(|result| {
+                            if requires_pcm && result.1.is_none() {
+                                return Err(
+                                    "selected speaker Show has no PCM artifact receipt".into()
+                                );
+                            }
+                            Ok(result)
+                        })
                     } else {
                         Err("selected Mask Show has an unexpected sequence".into())
                     });
@@ -218,6 +285,10 @@ impl MaskBoundary {
                 Some(command) => prepared.select_property_reading(command)?,
                 None => prepared,
             };
+            let prepared = match &self.artifact_play {
+                Some(play) => prepared.with_artifact_play(play.clone()),
+                None => prepared,
+            };
             fragment.bind_direct_spoken_mask(prepared)
         } else {
             let request = conduit_face::GenerativePresenterRequest::from_face(
@@ -282,7 +353,7 @@ impl MaskBoundary {
             return Ok(false);
         };
         let mut playback = received.filter(|completion| {
-            completion.play.plan_id == self.planned.plan.plan_id
+            Some(&completion.play) == self.speaker_play.as_ref()
                 && self.planned.plan.fragments.iter().any(|fragment| {
                     fragment.host_id == completion.play.host_id
                         && fragment.boot_id == completion.play.boot_id
@@ -327,12 +398,15 @@ fn decode_selected_show(
     face: &Face,
     play: &ActivePlayIdentity,
     planned: &conduit_face::PlannedMaskPlot,
+    artifact_play: Option<&ActivePlayIdentity>,
 ) -> Result<(MaskShow, Option<conduit_face::SpokenMaskArtifactReceipt>), String> {
     let (show, artifact) =
         if let Ok(result) = serde_json::from_slice::<DirectArtifactAcknowledgedSpokenShow>(bytes) {
-            result
-                .validate(face)
-                .map_err(|error| format!("selected direct Mask artifact: {error:?}"))?;
+            match artifact_play {
+                Some(play) => result.validate_with_artifact_play(face, play),
+                None => result.validate(face),
+            }
+            .map_err(|error| format!("selected direct Mask artifact: {error:?}"))?;
             (result.show, Some(result.artifact))
         } else if let Ok(result) = serde_json::from_slice::<ArtifactAcknowledgedSpokenShow>(bytes) {
             result

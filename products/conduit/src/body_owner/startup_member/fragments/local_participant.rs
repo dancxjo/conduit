@@ -152,7 +152,13 @@ impl LocalParticipant {
         self.prepared.receipt()
     }
 
-    pub(super) fn confirm_cords(&self) -> Result<(), String> {
+    pub(super) fn confirm_cords<'a>(
+        &'a mut self,
+        members: impl Iterator<Item = &'a MemberFragmentPreparationReceipt> + Clone,
+    ) -> Result<(), String> {
+        if let Some(mask) = &mut self.mask {
+            mask.bind_effect_plays(self.prepared.receipt(), members)?;
+        }
         self.prepared.require_planned_cord_coverage()
     }
 
