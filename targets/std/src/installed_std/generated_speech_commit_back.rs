@@ -221,13 +221,36 @@ impl GeneratedSpeechCommitHost {
     }
 }
 
+fn selected(placement: &conduit_core::PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+}
+
+pub(super) fn preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize {
+    let mut selected = fragment
+        .placements
+        .iter()
+        .filter(|placement| selected(placement))
+        .peekable();
+    if selected.peek().is_none() {
+        return 0;
+    }
+    let table =
+        core::mem::size_of::<Option<GeneratedSpeechCommitHost>>() * fragment.placements.len();
+    table
+        + selected
+            .map(|placement| {
+                placement.gear_id.as_str().len()
+                    + conduit_tongues::SPEECH_COMMIT_QUEUE_BYTES as usize
+                    + conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS
+                        * core::mem::size_of::<conduit_tongues::SpeakableSegment>()
+            })
+            .sum::<usize>()
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<GeneratedSpeechCommitHost>>, String> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-    };
     if !fragment.placements.iter().any(selected) {
         return Ok(Vec::new());
     }

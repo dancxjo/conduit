@@ -114,13 +114,31 @@ impl RecognizedTurnCommitHost {
     }
 }
 
+fn selected(placement: &conduit_core::PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+}
+
+pub(super) fn preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize {
+    let mut selected = fragment
+        .placements
+        .iter()
+        .filter(|placement| selected(placement))
+        .peekable();
+    if selected.peek().is_none() {
+        return 0;
+    }
+    let table =
+        core::mem::size_of::<Option<RecognizedTurnCommitHost>>() * fragment.placements.len();
+    table
+        + selected
+            .map(|_placement| conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES)
+            .sum::<usize>()
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<RecognizedTurnCommitHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
-    };
     if !fragment.placements.iter().any(selected) {
         return Vec::new();
     }

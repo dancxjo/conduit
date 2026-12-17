@@ -25,6 +25,8 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(super::super::recognized_turn_commit_back::preparation_bytes(fragment))?;
+        add(super::super::generated_speech_commit_back::preparation_bytes(fragment))?;
         let whisper_language =
             super::super::whisper_language::WhisperLanguages::window_backing_bytes(fragment)?;
         if whisper_language != 0 {
