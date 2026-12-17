@@ -17,7 +17,7 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 use std::{
     borrow::BorrowMut,
-    io::{Read, Write},
+    io::{IoSlice, Read, Write},
 };
 
 #[path = "body_clock_line/carrier.rs"]
@@ -692,8 +692,11 @@ fn write_frame(
     if length == 0 {
         return Err(BodyClockLineRefusal::Malformed);
     }
-    write_until(stream, &length.to_be_bytes(), deadline)?;
-    write_until(stream, frame, deadline)
+    let header = length.to_be_bytes();
+    let mut frame_parts = [IoSlice::new(&header), IoSlice::new(frame)];
+    // Submit the header and payload together so a partial frame does not
+    // wait for the peer's delayed TCP acknowledgement.
+    write_until(stream, &mut frame_parts, deadline)
 }
 
 fn read_frame(
@@ -754,10 +757,10 @@ fn read_until(
 
 fn write_until(
     stream: &mut TcpStream,
-    mut bytes: &[u8],
+    mut slices: &mut [IoSlice<'_>],
     deadline: Instant,
 ) -> Result<(), BodyClockLineRefusal> {
-    while !bytes.is_empty() {
+    while !slices.is_empty() {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|duration| !duration.is_zero())
@@ -765,9 +768,9 @@ fn write_until(
         stream
             .set_write_timeout(Some(remaining))
             .map_err(|error| BodyClockLineRefusal::Io(error.kind()))?;
-        match stream.write(bytes) {
+        match stream.write_vectored(slices) {
             Ok(0) => return Err(BodyClockLineRefusal::Io(std::io::ErrorKind::WriteZero)),
-            Ok(length) => bytes = &bytes[length..],
+            Ok(length) => IoSlice::advance_slices(&mut slices, length),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error)
                 if matches!(
