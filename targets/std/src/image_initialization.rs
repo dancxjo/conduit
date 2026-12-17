@@ -25,7 +25,7 @@ mod initial_bases;
 mod playback;
 mod quantity_face;
 mod recognition;
-mod voice;
+pub(crate) mod voice;
 mod reported_generation_face;
 pub(crate) use initial_bases::InitialBases;
 pub(crate) use playback::prepare_playback_on;

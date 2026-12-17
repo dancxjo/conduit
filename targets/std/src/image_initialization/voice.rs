@@ -9,7 +9,7 @@ use conduit_std_offers::{
 };
 use sha2::{Digest, Sha256};
 
-pub(super) struct InitialVoice {
+pub(crate) struct InitialVoice {
     pub(super) entries: [BaseProviderEntry; 2],
     pub(super) adapter: EspeakSpeechAdapter,
     pub(super) artifact: WavArtifactSelection,

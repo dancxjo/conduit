@@ -12,7 +12,7 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
-    pub(super) voice: Option<super::voice::InitialVoice>,
+    pub(crate) voice: Option<super::voice::InitialVoice>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
