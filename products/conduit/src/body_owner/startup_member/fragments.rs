@@ -6,8 +6,9 @@ use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
 
-#[path = "fragments/cohort_completion.rs"]
+#[path = "fragments/cohort_abort.rs"]
 mod cohort_abort;
+#[path = "fragments/cohort_completion.rs"]
 mod cohort_completion;
 #[path = "fragments/cohort_cords.rs"]
 mod cohort_cords;
