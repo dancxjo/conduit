@@ -356,6 +356,17 @@ impl Selection {
             let voice = has_base(conduit_std_offers::SPEECH_SYNTHESIZER_BASE)
                 .then(|| audio::prepare_artifact_voice(&config, _installed))
                 .transpose()?;
+            let conversation_body = image
+                .manifest
+                .implementations
+                .iter()
+                .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+                .then(|| {
+                    let (root, _) =
+                        _installed.ok_or("selected Body context requires an installed owner")?;
+                    crate::durable_host::owner::checked_conversation_body(root)
+                })
+                .transpose()?;
             return super::ambient::initialize(
                 config,
                 image,
@@ -363,6 +374,7 @@ impl Selection {
                 selected.as_ref(),
                 ambient_cache,
                 conduit_std_host::ambient_home_observation::AmbientOwnerEquipment {
+                    conversation_body,
                     compiler,
                     cpu,
                     creche,

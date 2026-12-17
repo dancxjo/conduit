@@ -132,6 +132,10 @@ impl StdHost {
                 })
             })
             .collect();
+        let context_offer = initial
+            .conversation_context
+            .as_ref()
+            .map(|_| conduit_std_offers::body_conversation_context_std_offer());
         let supported = |id: &str| {
             matches!(
                 id,
@@ -146,6 +150,7 @@ impl StdHost {
                     .iter()
                     .any(|offer| offer.implementation.implementation_id.as_str() == id)
             }) || selected_semantics.iter().any(|offer| offer.implementation.implementation_id.as_str() == id)
+                || context_offer.as_ref().is_some_and(|offer| offer.implementation.implementation_id.as_str() == id)
                 || initial.supports_native_implementation(id)
                 || (id == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
                     && initial.playback.as_ref().is_some_and(|(speaker, _)| !speaker.uses_bounded_speech_queue()))
@@ -280,6 +285,7 @@ impl StdHost {
             .map_err(|error| format!("selected timer registry: {error:?}"))?;
         let mut candidates = vec![entry.clone()];
         let mut candidate_capabilities = selected_semantics;
+        candidate_capabilities.extend(context_offer);
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);
         let mut initialized_driver_kinds = BTreeSet::from(["hosted/monotonic-clock@1".into()]);
@@ -429,6 +435,7 @@ impl StdHost {
             host.playback = Some(selected);
             host._playback_memory = Some(lease);
         }
+        host.body_conversation_context = initial.conversation_context.take();
         initial.finish_native(&mut host)?;
         Ok(host)
     }

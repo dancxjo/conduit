@@ -143,20 +143,18 @@ pub(crate) fn archive_execution(
     )?)
 }
 
+pub(super) fn checked_conversation_body(root: &Path) -> Result<conduit_body::BodyId, String> {
+    state::load(root)?
+        .map(|retained| retained.body_id)
+        .ok_or_else(|| "selected Body context requires an installed owner biography".into())
+}
+
 pub(crate) fn resume_service(
-    mut host: conduit_std_host::StdHost,
+    host: conduit_std_host::StdHost,
     root: &Path,
 ) -> Result<Owner, String> {
     state::recover(root)?;
     let retained = state::load(root)?.ok_or("installed Host has no retained Body")?;
-    if host.image_identity().is_some()
-        && host.advertisement().capabilities.iter().any(|back| {
-            back.implementation.implementation_id.as_str()
-                == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
-        })
-    {
-        host.prepare_body_conversation_context(&retained.body_id)?;
-    }
     let mut owner = Owner::resume(host, retained)?;
     if let Some(sources) = retained_source::workset(root)? {
         for source in &sources {

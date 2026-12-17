@@ -3,6 +3,7 @@ use super::*;
 use crate::kernel_preparation::{ImageMemoryLease, StagedImageMemory};
 #[derive(Default)]
 pub(crate) struct InitialBases<'a> {
+    pub(crate) conversation_context: Option<crate::BodyConversationContextSource>,
     #[cfg(target_os = "linux")]
     pub(crate) body_residence: Option<std::sync::Arc<super::InitialBodyResidence>>,
     pub(crate) creche: Option<PreparedImageCreche>,

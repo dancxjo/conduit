@@ -103,6 +103,7 @@ impl<'a> CheckedAmbientHomeSource<'a> {
 
 #[derive(Default)]
 pub struct AmbientOwnerEquipment<'a> {
+    pub conversation_body: Option<conduit_body::BodyId>,
     pub compiler: Option<crate::ImageImmediateSource<'a>>,
     pub cpu: Option<crate::SelectedCpuWorkspace>,
     pub creche: Option<crate::ImageCrecheSlot<'a>>,
@@ -201,6 +202,11 @@ impl crate::StdHost {
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
+        let conversation_context = equipment
+            .conversation_body
+            .as_ref()
+            .map(|body| crate::BodyConversationContextSource::prepare_for_image(body, &memory))
+            .transpose()?;
         let ollama = crate::image_initialization::ollama::InitialOllama::stage_if_selected(
             &config, image, catalog, checked, &memory,
         )?;
@@ -244,6 +250,7 @@ impl crate::StdHost {
             image,
             catalog,
             InitialBases {
+                conversation_context,
                 worker: Some(worker),
                 recognition,
                 voice,
