@@ -107,6 +107,31 @@ fn placement(adapter: &EspeakSpeechAdapter) -> PlannedGear {
 }
 #[test]
 #[cfg(unix)]
+fn provider_admission_uses_the_checked_image_base() {
+    let (_files, discovery) = fixture();
+    let mut adapter = adapter(discovery);
+    let default_base = placement(&adapter);
+    let checked_base = HostBaseId::from("base/checked-voice");
+
+    adapter.bind_image_base(checked_base.clone());
+
+    let selected = placement(&adapter);
+    assert_eq!(
+        selected.resources[0].content.as_ref().unwrap().base_id,
+        checked_base
+    );
+    assert_eq!(
+        adapter.validate_placement(&selected),
+        Ok(conduit_tongues::MAXIMUM_PCM_BYTES)
+    );
+    assert_eq!(
+        adapter.validate_placement(&default_base),
+        Err(EspeakFailure::WrongResource)
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn retained_provider_accepts_new_offer_generation_but_old_placement_stays_stale() {
     let (_files, discovery) = fixture();
     let mut adapter = adapter(discovery);
