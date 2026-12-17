@@ -70,6 +70,23 @@ impl SpokenAttention {
         )
     }
 
+    /// A confirmed reply leaves the full follow-up interval for the listener.
+    pub(crate) fn response_finished(
+        &mut self,
+        play: &BodyPlayIdentity,
+        now: Instant,
+    ) -> Result<(), SpeechFailure> {
+        if play != &self.play || self.active_until.is_none() {
+            return Err(SpeechFailure::Refused(
+                "spoken response has no addressed turn on this Body Play".into(),
+            ));
+        }
+        self.active_until = Some(now.checked_add(self.followup_window).ok_or_else(|| {
+            SpeechFailure::Refused("spoken attention deadline overflow".into())
+        })?);
+        Ok(())
+    }
+
     /// Advance attention only after the selected Mask resolves this turn.
     pub(super) fn resolve<T>(
         &mut self,
@@ -167,6 +184,40 @@ mod tests {
             Err(SpeechFailure::Refused(_))
         ));
     }
+    #[test]
+    fn drained_response_renews_attention_only_on_its_addressed_play() {
+        let play = super::super::tests::fixture_play("source/pete", 2);
+        let mut attention = SpokenAttention::new(
+            play.clone(),
+            conduit_text::AddressSet::new(&["Pete"]).unwrap(),
+            Duration::from_secs(10),
+        );
+        let now = Instant::now();
+        let drain_time = now + Duration::from_secs(12);
+        assert!(attention.response_finished(&play, now).is_err());
+        attention
+            .resolve(&play, "Pete, what time is it?", now, |attended, _| {
+                assert_eq!(attended, SpokenAttendance::Conversation);
+                Ok(())
+            })
+            .unwrap();
+        let mut unrelated = play.clone();
+        unrelated.play_sequence += 1;
+        assert!(attention.response_finished(&unrelated, drain_time).is_err());
+        attention.response_finished(&play, drain_time).unwrap();
+        assert_eq!(
+            attention
+                .resolve(
+                    &play,
+                    "What is your name?",
+                    drain_time + Duration::from_secs(9),
+                    |attended, _| Ok(attended),
+                )
+                .unwrap(),
+            SpokenAttendance::Conversation
+        );
+    }
+
     #[test]
     fn refused_mask_turn_does_not_open_attention() {
         let play = super::super::tests::fixture_play("source/pete", 2);

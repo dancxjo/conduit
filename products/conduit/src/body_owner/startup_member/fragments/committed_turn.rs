@@ -137,10 +137,17 @@ impl CommittedTurn {
         Ok(self.direct_property.as_ref())
     }
 
-    pub(super) fn complete_direct_property(&mut self) {
+    pub(super) fn complete_direct_property(
+        &mut self,
+        play: &BodyPlayIdentity,
+    ) -> Result<(), String> {
         if self.direct_property.is_some() {
+            self.attention
+                .response_finished(play, std::time::Instant::now())
+                .map_err(|error| error.detail())?;
             self.clear();
         }
+        Ok(())
     }
 
     fn clear(&mut self) {

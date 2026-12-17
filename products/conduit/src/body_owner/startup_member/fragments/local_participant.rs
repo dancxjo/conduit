@@ -138,7 +138,7 @@ impl LocalParticipant {
         });
         if mask.confirm_speaker(local_playback.chain(remote_playback))? {
             if let Some(turn) = &mut self.turn {
-                turn.complete_direct_property();
+                turn.complete_direct_property(&self.prepared.receipt().global_play)?;
             }
         }
         Ok(())
