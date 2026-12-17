@@ -22,8 +22,10 @@ exact directional Face and return Line offers, credentials, authority and bounds
 Membership, presence and matching identifiers cannot substitute for these facts.
 
 `OwnerFacePlan` seals at most eight verified child routes and at most
-2 MiB of serialized plan truth. Child Mask Plan and owner route-seal identities
-remain inspectable; the outer identity does not relabel a child Plan. Ordinary
+2 MiB of serialized plan truth. Local child routes that share the same exact
+Host offer reference one copy of that offer in the serialized Plan. Decoding
+restores complete child seals for the existing verification. Child Mask Plan
+and owner route-seal identities remain inspectable. Ordinary
 planning/lowering admits queues, payloads, Host Calls and work for each Mask.
 The seal itself is preparation and performs no platform effect.
 
