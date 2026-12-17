@@ -225,6 +225,46 @@ fn check_fragment_member_plan(include_owner: bool) {
         .plan_fragment_member_workset(&[&first, &first], &plots, None, 1000)
         .is_err());
     assert!(owner.session.realization().is_none());
+    let successor_source = crate::plot_source::parse(
+        r#"plot successor {
+            show: face/text("New work")
+            "new work" >> show
+        }"#,
+    )
+    .unwrap();
+    let successor = successor_source.expand_entry_for_authoring().unwrap();
+    let successor_placements = conduit_planner::default_expanded_placements(
+        &successor.expanded,
+        std::slice::from_ref(advertisements[0]),
+    )
+    .unwrap();
+    let proposed_sources = [
+        FragmentPlotSelection {
+            source: &successor_source,
+            checked: &successor,
+            placements: &successor_placements,
+            ..plots[0]
+        },
+        FragmentPlotSelection { ..plots[1] },
+    ];
+    let proposed_workset =
+        conduit_body::BodyWorkset::from_plots(proposed_sources.iter().map(|plot| {
+            conduit_body::ResidentPlot::new(
+                plot.checked.expanded.source_document_id.clone(),
+                plot.checked.expanded.checked_plot_id.clone(),
+            )
+        }))
+        .unwrap();
+    assert_ne!(proposed_workset, expected);
+    let before_prepare = owner.session.evidence().clone();
+    assert!(owner
+        .prepare_fragment_member_workset(&expected, members, &proposed_sources, false, 1000)
+        .is_err());
+    owner
+        .prepare_fragment_member_workset(&proposed_workset, members, &proposed_sources, false, 1000)
+        .unwrap();
+    assert_eq!(owner.session.evidence(), &before_prepare);
+    assert!(owner.session.realization().is_none());
     let requirement = conduit_core::BodyTimeRequirement::new(
         owner.session.evidence().body.body_id.as_str().to_owned(),
         conduit_core::BodyTimeTolerance::new(10, conduit_core::TemporalScale::Milliseconds),

@@ -23,7 +23,7 @@ pub(super) struct FragmentPlotSelection<'a> {
 }
 
 /// A checked cohort proposal, before the Owner publishes a Body Plan.
-struct PreparedCohortWorkset {
+pub(super) struct PreparedCohortWorkset {
     partitions: Vec<BodyPlotPlan>,
     masks: Vec<BodyMaskTopology>,
     admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
@@ -63,7 +63,7 @@ impl Owner {
         Ok(prepared.admitted_masks)
     }
 
-    fn prepare_fragment_member_workset(
+    pub(super) fn prepare_fragment_member_workset(
         &self,
         required_workset: &BodyWorkset,
         members: &[&StartupMemberSelection],
