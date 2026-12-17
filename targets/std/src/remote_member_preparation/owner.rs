@@ -310,7 +310,7 @@ mod tests {
         };
         let mut timer = crate::ThreadTimer;
         let mut resident = host
-            .prepare_resident_kernel(&request, &play, &mut timer, None, false)
+            .prepare_resident_kernel(&request, &play, &mut timer, &[], false)
             .unwrap();
         assert!(host
             .acknowledge_member_fragment_preparations(&wake, &plan, &[])

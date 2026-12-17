@@ -14,7 +14,8 @@ use conduit_plan_lowering::lowering::FIXED_KERNEL_STORAGE_PROFILE;
 pub struct PreparedResidentKernel {
     kernel: Option<BodyKernel<'static>>,
     source_custody: Option<ImageMemoryLease>,
-    interaction: Option<BodyLiveForeQueue>,
+    interactions: [Option<BodyLiveForeQueue>; conduit_body::MAX_BODY_PLOTS],
+    requires_patchbay_receiver: bool,
     execution: Option<BodyExecutionState<'static>>,
     scope: PreparedStartupScope,
     memory: ImageMemoryLease,
@@ -38,7 +39,7 @@ impl StdHost {
         request: &BodyRunRequest<'_>,
         play: &BodyPlayIdentity,
         timer: &mut impl TimerAdapter,
-        interaction: Option<&BodyLiveForeQueue>,
+        interactions: &[&BodyLiveForeQueue],
         has_face_observer: bool,
     ) -> Result<PreparedResidentKernel, String> {
         if request.plan.body_time_requirement.is_some() {
@@ -61,7 +62,7 @@ impl StdHost {
                         }),
                     ],
                     timer,
-                    interaction,
+                    interactions,
                     has_face_observer,
                 )
             },
@@ -78,7 +79,7 @@ impl PreparedResidentKernel {
         play: &BodyPlayIdentity,
         owners: [Option<NativeBodyOwner<'static, '_>>; 2],
         timer: &mut impl TimerAdapter,
-        interaction: Option<&BodyLiveForeQueue>,
+        interactions: &[&BodyLiveForeQueue],
         has_face_observer: bool,
     ) -> Result<Self, String> {
         let scope = conduit_body::PreparedBodyFragment::prepare_for_host(
@@ -88,7 +89,6 @@ impl PreparedResidentKernel {
             &host.advertisement,
         )
         .map_err(|_| "resident preparation requires the exact current Body assignment")?;
-        let interactions = interaction.as_slice();
         let layout = TickPreparationLayout::prepare_resident_scope(
             request,
             scope,
@@ -158,10 +158,23 @@ impl PreparedResidentKernel {
             FIXED_KERNEL_STORAGE_PROFILE,
         )?;
         let execution = kernel.execution_state(None, None);
+        let requires_patchbay_receiver = request.plan.plots.iter().any(|part| {
+            interactions.iter().any(|queue| {
+                queue.matches_plan(&part.plan, request.control)
+                    && part.plan.fragments[0].placements.iter().any(|gear| {
+                        gear.placement_id == queue.port().placement_id
+                            && gear.implementation_id.as_str()
+                                == conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
+                    })
+            })
+        });
+        let retained_interactions =
+            std::array::from_fn(|index| interactions.get(index).map(|queue| (*queue).clone()));
         Ok(Self {
             kernel: Some(kernel),
             source_custody: None,
-            interaction: interaction.cloned(),
+            interactions: retained_interactions,
+            requires_patchbay_receiver,
             execution: Some(execution),
             scope,
             memory,
@@ -182,7 +195,7 @@ impl PreparedResidentKernel {
         }
         self.kernel.take();
         self.execution.take();
-        self.retire_interaction();
+        self.retire_interactions();
         self.release_reservations(host)
     }
 
@@ -213,7 +226,7 @@ impl PreparedResidentKernel {
             .as_ref()
             .ok_or("resident kernel has been released")?
             .bind_startup(Some(witness))?;
-        if let Some(queue) = &self.interaction {
+        for queue in self.interactions.iter().flatten() {
             queue.mark_play_started();
         }
         self.committed = true;
@@ -238,7 +251,7 @@ impl PreparedResidentKernel {
         if self.terminal.is_some() {
             return Ok(true);
         }
-        if self.interaction.is_some()
+        if self.requires_patchbay_receiver
             && fore_output
                 .as_deref_mut()
                 .and_then(|adapter| adapter.patchbay_interaction_host())
@@ -308,7 +321,7 @@ impl PreparedResidentKernel {
                 None,
                 None,
             );
-        self.retire_interaction();
+        self.retire_interactions();
         if result.cleanup_failure.is_none() {
             self.release_reservations(host)?;
         }
@@ -319,8 +332,8 @@ impl PreparedResidentKernel {
         })
     }
 
-    fn retire_interaction(&mut self) {
-        if let Some(queue) = self.interaction.take() {
+    fn retire_interactions(&mut self) {
+        for queue in self.interactions.iter_mut().filter_map(Option::take) {
             queue.mark_play_terminal();
         }
     }
@@ -340,6 +353,6 @@ impl PreparedResidentKernel {
 
 impl Drop for PreparedResidentKernel {
     fn drop(&mut self) {
-        self.retire_interaction();
+        self.retire_interactions();
     }
 }

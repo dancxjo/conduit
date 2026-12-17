@@ -45,7 +45,8 @@ impl ResidentParticipant {
             &mut ThreadTimer,
             patchbay
                 .as_ref()
-                .map(patchbay_receiver::PreparedPatchbay::queue),
+                .map(patchbay_receiver::PreparedPatchbay::queue)
+                .as_slice(),
             true,
         )?;
         Ok(Self {
