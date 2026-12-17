@@ -97,6 +97,31 @@ printf 'Rosehip House, status\n' > "${out}.txt"
 }
 
 #[test]
+fn blank_audio_marker_completes_without_recognized_text() {
+    let (root, executable, model) = fixture(
+        r#"#!/bin/sh
+while [ "$1" != --output-file ]; do shift; done
+printf ' [BLANK_AUDIO]\n' > "$2.txt"
+"#,
+    );
+    let mut adapter = discover(&executable, &model)
+        .initialize(limits(Duration::from_secs(2)))
+        .unwrap();
+    let audio = pcm(&[1, -2, 3, -4]);
+    let encoded = adapter.recognize(&audio, &english(), || false).unwrap();
+    assert!(matches!(
+        conduit_tongues::decode_speech_recognition_result(&encoded).unwrap(),
+        conduit_tongues::SpeechRecognitionResult::NoSpeech(_)
+    ));
+    let receipt = adapter.take_receipt().unwrap();
+    assert_eq!(receipt.audio_sha256, Sha256::digest(&audio).as_slice());
+    assert_eq!(receipt.text_bytes, 0);
+    assert_eq!(receipt.text_sha256, None);
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn timeout_kills_provider_and_missing_output_is_failure() {
     let (root, executable, model) = fixture("#!/bin/sh\nsleep 2\n");
     let mut adapter = discover(&executable, &model)
