@@ -73,7 +73,20 @@ impl Owner {
         let connection_bases = BTreeMap::new();
         let mut choices = Vec::with_capacity(prepared.len());
         let mut choices_iter = prepared.iter();
-        let mut append = |selected: &PlotSelection, source, checked, mask| {
+        let selected_plots = selection.plots.iter().map(|selected: &PlotSelection| {
+            let retained = sources
+                .iter()
+                .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
+                .ok_or("selected member Plot is absent from the retained workset")?;
+            Ok::<_, &str>((selected, &retained.source, &retained.plot, false))
+        });
+        let selected_masks = selection
+            .masks
+            .iter()
+            .zip(&mask_sources)
+            .map(|(selected, (source, checked))| Ok((&selected.plot, source, checked, true)));
+        for selected in selected_plots.chain(selected_masks) {
+            let (selected, source, checked, mask) = selected?;
             let plan = choices_iter
                 .next()
                 .ok_or("member Plot choices are incomplete")?;
@@ -97,17 +110,6 @@ impl Owner {
                     line_offers: &plan.line_offers,
                 },
             });
-            Ok::<_, String>(())
-        };
-        for selected in &selection.plots {
-            let retained = sources
-                .iter()
-                .find(|source| source.plot.expanded.checked_plot_id == selected.checked_plot_id)
-                .ok_or("selected member Plot is absent from the retained workset")?;
-            append(selected, &retained.source, &retained.plot, false)?;
-        }
-        for (selected, (source, checked)) in selection.masks.iter().zip(&mask_sources) {
-            append(&selected.plot, source, checked, true)?;
         }
         self.prepare_fragment_member_workset(
             required_workset,
