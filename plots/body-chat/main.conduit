@@ -1,7 +1,7 @@
 # A resident encounter gives chat its own Body Fore names alongside other Plots.
 plot resident-body-chat (
-    >> chat-interaction: FaceInteraction...|
-    chat-face: Face...| >>
+    >> chat-interaction: FaceInteraction...| <= 8192B
+    chat-face: Face...| <= 524288B >>
 ) {
     conversation: body-chat
 
@@ -11,8 +11,8 @@ plot resident-body-chat (
 
 # A human conversation with one body. Provider and Presenter choices remain Plan truth.
 plot body-chat (
-    >> interaction: FaceInteraction...|
-    face: Face...| >>
+    >> interaction: FaceInteraction...| <= 8192B
+    face: Face...| <= 524288B >>
 ) {
     ui: chat/state(title = "Body Chat", history-label = "Conversation", input-label = "Message", submit-label = "Send", status-label = "Body", maximum-history-items = 16, maximum-message-bytes = 256)
     submit: chat/submit(action = "chat/send", maximum-message-bytes = 256)
