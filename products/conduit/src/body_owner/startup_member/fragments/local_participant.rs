@@ -1,6 +1,7 @@
 //! Affine fragment and selected socket custody on the coordinating Host.
 use super::{
-    cohort_completion::ReleaseOutcome, committed_turn::CommittedTurn, mask_boundary::MaskBoundary,
+    chat_ingress::ResidentChatIngress, cohort_completion::ReleaseOutcome,
+    committed_turn::CommittedTurn, mask_boundary::MaskBoundary,
 };
 #[cfg(unix)]
 use crate::durable_host_control::startup_member::{
@@ -120,10 +121,16 @@ impl LocalParticipant {
         turn.route(origin, play, &face, &show)
     }
 
-    pub(super) fn deliver_spoken_chat(&mut self) -> Result<(), String> {
+    pub(super) fn deliver_spoken_chat(
+        &mut self,
+        resident: Option<&mut ResidentChatIngress>,
+    ) -> Result<(), String> {
         if let Some(turn) = &mut self.turn {
-            let active = self.active.as_mut().ok_or("spoken turn fragment is not committed")?;
-            turn.deliver_chat(active)?;
+            let active = self
+                .active
+                .as_mut()
+                .ok_or("spoken turn fragment is not committed")?;
+            turn.deliver_chat(active, resident)?;
         }
         Ok(())
     }

@@ -1,5 +1,5 @@
 //! One bounded Body-owned turn accepted from the selected recognition commit.
-use super::chat_ingress::ChatIngress;
+use super::chat_ingress::{ChatIngress, ResidentChatIngress};
 use crate::durable_host_control::{
     prepare_committed_turn_bytes, PreparedSpokenTurn, SpokenAttention,
 };
@@ -155,7 +155,9 @@ impl CommittedTurn {
         play: &BodyPlayIdentity,
     ) -> Result<(), String> {
         if self.direct_property.is_some() {
-            let sequence = self.sequence.ok_or("spoken property reply has no received turn")?;
+            let sequence = self
+                .sequence
+                .ok_or("spoken property reply has no received turn")?;
             self.attention
                 .response_finished(play, std::time::Instant::now())
                 .map_err(|error| error.detail())?;
@@ -223,18 +225,24 @@ impl CommittedTurn {
     pub(super) fn deliver_chat(
         &mut self,
         active: &mut CommittedMemberFragments,
+        resident: Option<&mut ResidentChatIngress>,
     ) -> Result<(), String> {
         let (Some(sequence), Some(PreparedSpokenTurn::Chat(interaction))) =
             (self.sequence, self.routed.as_ref())
         else {
             return Ok(());
         };
-        let Some(chat) = &mut self.chat else {
-            self.last_chat_unavailable = Some(sequence);
-            self.clear();
-            return Ok(());
+        let accepted = match (self.chat.as_mut(), resident) {
+            (Some(chat), None) => chat.offer(interaction, active)?,
+            (None, Some(chat)) => chat.offer(interaction)?,
+            (Some(_), Some(_)) => return Err("spoken chat has two selected input routes".into()),
+            (None, None) => {
+                self.last_chat_unavailable = Some(sequence);
+                self.clear();
+                return Ok(());
+            }
         };
-        if chat.offer(interaction, active)? {
+        if accepted {
             self.last_chat_submitted = Some(sequence);
             self.clear();
         }

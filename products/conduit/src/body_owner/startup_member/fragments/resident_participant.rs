@@ -1,10 +1,10 @@
 //! Ordinary owner-resident kernel custody within the installed cohort.
-use super::cohort_completion::ReleaseOutcome;
+use super::{chat_ingress::ResidentChatIngress, cohort_completion::ReleaseOutcome};
 use crate::durable_host::{
     owner::controller::{continuing::patchbay_receiver, runtime_face, Owner},
     owner::retained_source::RetainedPlotSource,
 };
-use conduit_body::{BodyPlan, BodyPlayIdentity, Wake};
+use conduit_body::{BodyPlan, BodyPlayIdentity, PreparedBodyFragment, Wake};
 use conduit_std_host::{
     body_execution::{
         BodyRunRequest, CommittedBodyStartup, PreparedResidentKernel, ResidentKernelTerminal,
@@ -20,6 +20,7 @@ pub(super) struct ResidentParticipant {
     receiver: runtime_face::RuntimeFaceReceiver,
     terminal: Option<ResidentKernelTerminal>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
+    pub(super) chat: Option<ResidentChatIngress>,
     pub(super) release: ReleaseOutcome,
 }
 
@@ -33,6 +34,16 @@ impl ResidentParticipant {
     ) -> Result<Self, String> {
         let control = RunControl::default();
         let patchbay = patchbay_receiver::prepare(host, wake, plan, sources, control.clone())?;
+        let scope = PreparedBodyFragment::prepare_for_host(wake, plan, play, host.advertisement())
+            .map_err(|_| "resident chat requires the exact current Body assignment")?;
+        let chat = ResidentChatIngress::prepare(scope, control.clone())?;
+        let queues = [
+            patchbay
+                .as_ref()
+                .map(patchbay_receiver::PreparedPatchbay::queue),
+            chat.as_ref().map(ResidentChatIngress::queue),
+        ];
+        let queues: Vec<_> = queues.into_iter().flatten().collect();
         let (sender, receiver) = runtime_face::channel();
         let prepared = host.prepare_resident_kernel(
             &BodyRunRequest {
@@ -43,10 +54,7 @@ impl ResidentParticipant {
             },
             play,
             &mut ThreadTimer,
-            patchbay
-                .as_ref()
-                .map(patchbay_receiver::PreparedPatchbay::queue)
-                .as_slice(),
+            &queues,
             true,
         )?;
         Ok(Self {
@@ -57,6 +65,7 @@ impl ResidentParticipant {
             receiver,
             terminal: None,
             patchbay,
+            chat,
             release: ReleaseOutcome::Pending,
         })
     }

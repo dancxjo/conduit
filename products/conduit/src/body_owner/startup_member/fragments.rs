@@ -379,7 +379,12 @@ impl Owner {
         }
         if let Some(local) = &mut cohort.local {
             local.route_turn(self)?;
-            local.deliver_spoken_chat()?;
+            local.deliver_spoken_chat(
+                cohort
+                    .resident
+                    .as_mut()
+                    .and_then(|resident| resident.chat.as_mut()),
+            )?;
             local.confirm_mask_playback(
                 cohort.prepared.iter().flat_map(|member| {
                     member.playback.iter().filter(|completion| {
