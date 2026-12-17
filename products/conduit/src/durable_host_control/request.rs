@@ -8,6 +8,11 @@ pub(super) enum Request {
         protocol: u16,
         token: Vec<u8>,
     },
+    #[cfg(target_os = "linux")]
+    PlaybackEvidence {
+        protocol: u16,
+        token: Vec<u8>,
+    },
     BodyInspect {
         protocol: u16,
         token: Vec<u8>,
@@ -449,7 +454,9 @@ impl Request {
     pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
         match self {
             #[cfg(target_os = "linux")]
-            Request::BodyAdoptWorkset { token, .. } => token,
+            Request::BodyAdoptWorkset { token, .. } | Request::PlaybackEvidence { token, .. } => {
+                token
+            }
 
             #[cfg(target_os = "linux")]
             Request::MemberRecordingBegin { token, .. }

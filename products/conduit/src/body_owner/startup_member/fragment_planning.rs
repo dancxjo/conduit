@@ -5,7 +5,9 @@ use super::{debug, Owner, StartupMemberSelection};
 use conduit_body::{
     BodyFaceSelector, BodyMaskChainPlan, BodyMaskTopology, BodyPlotPlan, BodyWorkset, ResidentPlot,
 };
-use conduit_core::{BaseImplementationId, HostId, LineSecurity};
+use conduit_core::{
+    BaseImplementationId, HostId, LineSecurity, RealizationAdvertisement, ResourceObservation,
+};
 use conduit_planner::{
     ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions,
 };
@@ -20,6 +22,8 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) options: PlanningOptions<'a>,
     pub(super) connection_limits: &'a BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
+    pub(super) realizations: &'a [RealizationAdvertisement],
+    pub(super) resource_observations: &'a [ResourceObservation],
 }
 
 /// A checked cohort proposal, before the Owner publishes a Body Plan.
@@ -190,6 +194,24 @@ impl Owner {
                 selected.fore_limits,
             )
             .map_err(debug)?;
+            let plan = if selected.realizations.is_empty()
+                && selected.resource_observations.is_empty()
+            {
+                plan
+            } else {
+                if !plan.realization_backs.is_empty() {
+                    return Err(
+                        "selected cohort realization cannot discard Plot back provenance".into(),
+                    );
+                }
+                conduit_planner::seal_exact_plan_with_selected_realizations(
+                    plan,
+                    &hosts,
+                    selected.realizations,
+                    selected.resource_observations,
+                )
+                .map_err(debug)?
+            };
             for fragment in &plan.fragments {
                 planned_hosts.insert(fragment.host_id.clone());
                 for cord in &fragment.connections {

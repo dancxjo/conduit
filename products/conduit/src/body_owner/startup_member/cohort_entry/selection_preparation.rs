@@ -84,6 +84,8 @@ impl Owner {
                 placements: &plan.placements,
                 bases: &base,
                 fore_limits: &plan.fore_limits,
+                realizations: &selected.realizations,
+                resource_observations: &selected.resource_observations,
                 connection_limits: &plan.connection_limits,
                 options: PlanningOptions {
                     connection_bases: &connection_bases,

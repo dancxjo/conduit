@@ -2,7 +2,7 @@
 
 use conduit_core::{
     CapabilityId, CheckedPlotId, ConnectionTrack, GearId, HostId, LineId, LineOffer, PortDirection,
-    PortId,
+    PortId, RealizationAdvertisement, ResourceObservation,
 };
 use conduit_planner::{
     ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoice, PlacementChoices,
@@ -22,6 +22,10 @@ pub(super) struct PlotSelection {
     fore: Vec<SelectedFore>,
     #[serde(default)]
     cords: Vec<SelectedCord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) realizations: Vec<RealizationAdvertisement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) resource_observations: Vec<ResourceObservation>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

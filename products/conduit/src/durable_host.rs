@@ -231,6 +231,12 @@ pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
         } => linux_direct_display::prepare(&manifest, &state_dir, &output, &user, tty),
         HostServiceCommand::Run { state_dir } => run(&state_dir),
         HostServiceCommand::Status { state_dir, json } => status(&state_dir, json),
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::PlaybackEvidence { state_dir } => {
+            let evidence = crate::durable_host_control::selected_playback_evidence(&state_dir)?;
+            println!("{evidence}");
+            Ok(())
+        }
         HostServiceCommand::OwnBody {
             evidence,
             state_dir,

@@ -714,6 +714,11 @@ use request::Request;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Response {
+    #[cfg(target_os = "linux")]
+    PlaybackEvidence {
+        protocol: u16,
+        evidence: serde_json::Value,
+    },
     BodyMemberCarrierReceiver {
         protocol: u16,
         peer: conduit_body::FederationPeer,
@@ -1004,6 +1009,26 @@ pub(crate) use service::serve_with_test_foreground;
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn serve(_state_dir: &Path, _runtime: DurableHostRuntime) -> Result<(), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn selected_playback_evidence(state_dir: &Path) -> Result<serde_json::Value, String> {
+    match body::call(
+        state_dir,
+        Request::PlaybackEvidence {
+            protocol: PROTOCOL,
+            token: body::token(state_dir)?,
+        },
+    )? {
+        Response::PlaybackEvidence {
+            protocol: PROTOCOL,
+            evidence,
+        } => Ok(evidence),
+        Response::Refused { code, .. } => {
+            Err(format!("durable host refused playback evidence: {code}"))
+        }
+        _ => Err("durable host returned the wrong playback evidence response".into()),
+    }
 }
 
 #[cfg(unix)]
@@ -1500,6 +1525,18 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             image_content_digest: truth.image_content_digest.clone(),
             advertisement: truth.advertisement.clone(),
         },
+        #[cfg(target_os = "linux")]
+        Request::PlaybackEvidence { protocol, .. } if protocol == PROTOCOL => runtime
+            .host
+            .selected_playback_evidence()
+            .map(|(realization, observation)| Response::PlaybackEvidence {
+                protocol: PROTOCOL,
+                evidence: serde_json::json!({
+                    "realizations": [realization],
+                    "resource_observations": [observation],
+                }),
+            })
+            .unwrap_or_else(|code| refused(&code)),
         Request::BodyInspect { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_truth()
             .map(|truth| Response::BodyTruth {

@@ -216,6 +216,8 @@ fn check_fragment_member_plan(include_owner: bool) {
             },
             connection_limits: &connection_limits,
             fore_limits: &fore_limits,
+            realizations: &[],
+            resource_observations: &[],
         })
         .collect();
     assert!(owner

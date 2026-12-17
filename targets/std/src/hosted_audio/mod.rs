@@ -8,6 +8,7 @@ mod alsa_aplay;
 mod base_registration;
 mod discovery;
 mod discovery_rows;
+mod evidence;
 mod executable_identity;
 #[cfg(test)]
 mod fake;

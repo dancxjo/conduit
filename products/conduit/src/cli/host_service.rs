@@ -99,6 +99,12 @@ pub(crate) enum HostServiceCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect the selected playback realization for planning.
+    #[cfg(target_os = "linux")]
+    PlaybackEvidence {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
     /// Make this durable host retain one exact validated Body biography.
     #[command(hide = true)]
     OwnBody {
