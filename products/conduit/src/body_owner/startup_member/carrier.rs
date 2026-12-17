@@ -192,13 +192,16 @@ impl Carrier {
         selection: &StartupMemberSelection,
         maximum_millis: u64,
     ) -> Result<(), String> {
-        let Reply::Challenge {
-            session_id,
-            challenge,
-            member_signature,
-        } = self.receive()?
-        else {
-            return Err("startup member did not issue its original challenge".into());
+        let (session_id, challenge, member_signature) = match self.receive()? {
+            Reply::Challenge {
+                session_id,
+                challenge,
+                member_signature,
+            } => (session_id, challenge, member_signature),
+            Reply::Refused { code } if !code.is_empty() && code.len() <= 256 => {
+                return Err(format!("startup member refused original challenge: {code}"));
+            }
+            _ => return Err("startup member did not issue its original challenge".into()),
         };
         if session_id != self.session_id
             || challenge.member_offer_digest != self.offer_digest
