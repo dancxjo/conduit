@@ -446,8 +446,8 @@ mod tests {
         assert_eq!(next_request.context_basis.revision, 5);
         let prompt: serde_json::Value =
             serde_json::from_slice(&next_request.encoded_request).unwrap();
-        assert_eq!(prompt["body"]["offline_hosts"], 1);
-        assert_eq!(prompt["body"]["execution"], "playing");
+        assert_eq!(prompt["data"]["body"]["offline_hosts"], 1);
+        assert_eq!(prompt["data"]["body"]["execution"], "playing");
         assert!(prompt.get("context").is_none());
         assert!(chat
             .history()

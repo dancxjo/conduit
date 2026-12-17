@@ -13,14 +13,27 @@ use crate::{
 };
 use conduit_body::BodyConversationContextBasis;
 
+const BODY_CHAT_INSTRUCTION: &str = concat!(
+    "Answer the final question briefly as this Body. Your name is body.display_name. ",
+    "Use current body evidence for facts about identity and activities. ",
+    "History is prior conversation and may contain mistakes. ",
+    "Describe only specific activities supported by the evidence. ",
+    "Use everyday language. If only the conversation is evident, say you are in a conversation."
+);
+
 #[derive(Serialize)]
 struct Prompt<'a> {
     schema: &'static str,
-    request_identity: &'a str,
     instruction: &'static str,
-    current_message: &'a str,
-    history: PromptHistory<'a>,
+    question: &'a str,
+    data: PromptEvidence<'a>,
+}
+
+#[derive(Serialize)]
+struct PromptEvidence<'a> {
+    request_identity: &'a str,
     body: &'a BodyConversationalSummary,
+    history: PromptHistory<'a>,
 }
 
 struct PromptHistory<'a> {
@@ -114,12 +127,14 @@ impl BodyChatPromptState {
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
             let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
-                request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
-                current_message: message.get(),
-                history: PromptHistory { items: &self.history, omitted },
-                body: &context.summary,
+                schema: "conduit.ai/generation-context@2",
+                instruction: BODY_CHAT_INSTRUCTION,
+                question: message.get(),
+                data: PromptEvidence {
+                    request_identity: &request_identity,
+                    body: &context.summary,
+                    history: PromptHistory { items: &self.history, omitted },
+                },
             };
             let encoded = serde_json::to_vec(&prompt).map_err(|_| BodyChatRefusal::Encoding)?;
             if encoded.len() <= MAXIMUM_BODY_CHAT_PROMPT_BYTES {

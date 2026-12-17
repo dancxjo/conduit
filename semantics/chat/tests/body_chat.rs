@@ -53,6 +53,15 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
     let first = state.request(b"What are you doing?").unwrap();
     let prompt = String::from_utf8(first.encoded_request).unwrap();
+    let generation = conduit_ai::decode_generation_context(&prompt)
+        .unwrap()
+        .expect("Body Chat separates instructions from evidence and the final question");
+    assert_eq!(generation.question().as_deref(), Some("What are you doing?"));
+    assert!(generation.instruction().contains("body.display_name"));
+    let evidence: serde_json::Value = serde_json::from_str(generation.data()).unwrap();
+    assert_eq!(evidence["body"]["display_name"], "Roseau");
+    assert!(evidence.get("instruction").is_none());
+
     assert!(prompt.contains("Roseau"));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));
