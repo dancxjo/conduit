@@ -15,6 +15,8 @@ pub(super) struct CommittedTurn {
     fragment_index: usize,
     port: conduit_core::PortId,
     sequence: Option<u64>,
+    last_received: Option<u64>,
+    last_answered: Option<u64>,
     length: usize,
     bytes: [u8; TURN_BYTES],
     attention: SpokenAttention,
@@ -64,6 +66,8 @@ impl CommittedTurn {
                 fragment_index,
                 port: port.front_port_id.clone(),
                 sequence: None,
+                last_received: None,
+                last_answered: None,
                 length: 0,
                 bytes: [0; TURN_BYTES],
                 attention: SpokenAttention::new(
@@ -101,8 +105,10 @@ impl CommittedTurn {
                 true
             },
         );
-        if observed.is_err() {
-            self.clear();
+        match &observed {
+            Ok(true) => self.last_received = self.sequence,
+            Err(_) => self.clear(),
+            Ok(false) => {}
         }
         if oversized {
             return Err("committed speech Fore exceeded its bounded turn storage".into());
@@ -142,12 +148,29 @@ impl CommittedTurn {
         play: &BodyPlayIdentity,
     ) -> Result<(), String> {
         if self.direct_property.is_some() {
+            let sequence = self.sequence.ok_or("spoken property reply has no received turn")?;
             self.attention
                 .response_finished(play, std::time::Instant::now())
                 .map_err(|error| error.detail())?;
+            self.last_answered = Some(sequence);
             self.clear();
         }
         Ok(())
+    }
+
+    pub(super) fn receipt(
+        &self,
+        preparation: &MemberFragmentPreparationReceipt,
+    ) -> Option<serde_json::Value> {
+        let last_received = self.last_received?;
+        let fragment = preparation.fragments.get(self.fragment_index)?;
+        Some(serde_json::json!({
+            "fragment_play": fragment.play,
+            "fore": self.port,
+            "last_received_sequence": last_received,
+            "last_drained_property_sequence": self.last_answered,
+            "pending_sequence": self.sequence,
+        }))
     }
 
     fn clear(&mut self) {

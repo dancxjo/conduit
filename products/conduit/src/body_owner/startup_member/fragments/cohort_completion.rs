@@ -165,6 +165,7 @@ impl Owner {
                 "preparation": local.receipt(),
                 "release": local.release,
                 "mask": local.mask_receipt(),
+                "spoken_turns": local.committed_speech_receipt(),
             });
         }
         if let Some(resident) = &cohort.resident {
@@ -271,6 +272,7 @@ fn terminal_receipt(
             "preparation": local.receipt(),
             "release": local.release,
             "mask": local.mask_receipt(),
+            "spoken_turns": local.committed_speech_receipt(),
         })),
         "resident": cohort.resident.as_ref().map(ResidentParticipant::receipt),
     })

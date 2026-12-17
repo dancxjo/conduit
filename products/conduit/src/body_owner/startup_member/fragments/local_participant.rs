@@ -148,6 +148,10 @@ impl LocalParticipant {
         self.mask.as_ref().and_then(MaskBoundary::receipt)
     }
 
+    pub(super) fn committed_speech_receipt(&self) -> Option<serde_json::Value> {
+        self.turn.as_ref()?.receipt(self.receipt())
+    }
+
     pub(super) fn receipt(&self) -> &MemberFragmentPreparationReceipt {
         self.prepared.receipt()
     }
