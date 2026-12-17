@@ -27,13 +27,18 @@ pub(in super::super) fn prepare(
     sources: &[super::super::super::retained_source::RetainedPlotSource],
     control: conduit_std_host::RunControl,
 ) -> Result<Option<PreparedPatchbay>, String> {
+    let host_id = &host.advertisement().host_id;
     let mut owners = plan.plots.iter().flat_map(|part| {
-        part.plan.fragments.iter().flat_map(move |fragment| {
-            fragment.placements.iter().filter_map(move |gear| {
-                (gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND)
-                    .then_some((part, gear))
+        part.plan
+            .fragments
+            .iter()
+            .filter(move |fragment| &fragment.host_id == host_id)
+            .flat_map(move |fragment| {
+                fragment.placements.iter().filter_map(move |gear| {
+                    (gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND)
+                        .then_some((part, gear))
+                })
             })
-        })
     });
     let Some((part, gear)) = owners.next() else {
         return Ok(None);
