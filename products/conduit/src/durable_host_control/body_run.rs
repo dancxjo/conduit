@@ -362,13 +362,12 @@ impl DurableHostRuntime {
             }
         }
         if let Some(worker) = running {
-            let play = owner
-                .current_play_id()
-                .ok_or("Body Play has not started yet")?
-                .as_str()
-                .to_owned();
+            let play = owner.current_play_id().map(|id| id.as_str().to_owned());
+            if play.is_none() && !matches!(worker, OwnedRunWorker::Cohort(_)) {
+                return Err("Body Play has not started yet".into());
+            }
             worker.request_lull()?;
-            return Ok((Some(play), true));
+            return Ok((play, true));
         }
         owner.lull()?;
         owner.persist(root)?;

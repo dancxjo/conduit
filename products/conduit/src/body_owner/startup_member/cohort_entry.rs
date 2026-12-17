@@ -272,13 +272,27 @@ impl CohortWorker {
             }
             if owner.session.realization().is_none()
                 && owner.last_execution.as_ref().is_some_and(|receipt| {
-                    receipt["disposition"] == "cancelled"
-                        && receipt["global_play"] == serde_json::json!(self.cohort.play())
+                    matches!(
+                        receipt["disposition"].as_str(),
+                        Some("cancelled" | "aborted")
+                    ) && receipt["global_play"] == serde_json::json!(self.cohort.play())
                 })
             {
                 return Ok(true);
             }
             if self.control.stop_requested() {
+                if owner
+                    .session
+                    .realization()
+                    .is_some_and(|proposal| proposal.play.is_none())
+                {
+                    let result = owner.abort_stopped_fragment_preparation(root, &mut self.cohort);
+                    return if owner.execution_persistence_pending {
+                        Ok(false)
+                    } else {
+                        result
+                    };
+                }
                 let result = owner.cancel_after_drive_refusal(root, &mut self.cohort);
                 if owner.execution_persistence_pending {
                     return Ok(false);

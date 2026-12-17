@@ -7,6 +7,7 @@ use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
 
 #[path = "fragments/cohort_completion.rs"]
+mod cohort_abort;
 mod cohort_completion;
 #[path = "fragments/cohort_cords.rs"]
 mod cohort_cords;
@@ -409,55 +410,6 @@ impl Owner {
             self.require_current_native_member(&member.selection.member)?;
         }
         Ok(())
-    }
-
-    /// Send one Abort for the exact unstarted Play. A definitive response
-    /// releases Owner-side carrier custody. Unknown results remain retained.
-    pub(super) fn abort_fragment_member_cohort(
-        &mut self,
-        cohort: &mut FragmentMemberCohort,
-    ) -> Result<(), String> {
-        let proposal = self
-            .session
-            .realization()
-            .ok_or("member Body proposal is absent")?;
-        if cohort.abort_started
-            || proposal.play.is_some()
-            || !cohort.play.validate_for(&proposal.plan)
-            || cohort.prepared.iter().any(|member| {
-                !matches!(member.commit, CommitOutcome::Prepared)
-                    || member.receipt.global_play != cohort.play
-            })
-        {
-            return Err("fragment Abort requires the exact unstarted cohort".into());
-        }
-        cohort.abort_started = true;
-        let mut first_error = cohort
-            .resident
-            .as_mut()
-            .and_then(|resident| resident.abort(&mut self.host).err());
-        if let Some(local) = &mut cohort.local {
-            if let Err(error) = local.release_prepared(&mut self.host) {
-                first_error.get_or_insert(error);
-            }
-        }
-        cohort.prepared.retain_mut(
-            |member| match member.carrier.abort_fragments(&cohort.play) {
-                Ok(()) => false,
-                Err(error) => {
-                    member.commit = CommitOutcome::AbortUnknown;
-                    first_error.get_or_insert(error);
-                    true
-                }
-            },
-        );
-        if let Some((mut carrier, preparation_error)) = cohort.unacknowledged.take() {
-            if let Err(error) = carrier.abort_fragments(&cohort.play) {
-                cohort.unacknowledged = Some((carrier, preparation_error));
-                first_error.get_or_insert(error);
-            }
-        }
-        first_error.map_or(Ok(()), Err)
     }
 
     /// Commit only after every authenticated assignment is accounted for and
