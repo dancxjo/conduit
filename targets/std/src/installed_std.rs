@@ -839,7 +839,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         Vec::with_capacity(conduit_ai::MAXIMUM_VECTOR_SEARCH_OUTPUT_BYTES as usize);
     let mut synth_output = Vec::with_capacity(synth_back::PCM_BLOCK_BYTES as usize);
     let mut pcm_conversion_output =
-        Vec::with_capacity(conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize);
+        Vec::with_capacity(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize);
     let mut pcm_conversion_hosts = pcm_profile_conversion_back::prepare_hosts(fragment);
     let mut synth_states = fragment
         .placements
@@ -2386,7 +2386,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     )
                     .map_err(|error| format!("complete spoken artifact call: {error:?}"))?;
                 continue;
-            } else if contract.as_str() == pcm_profile_conversion_back::HOST_CALL {
+            } else if pcm_profile_conversion_back::handles(contract.as_str()) {
                 let host = pcm_conversion_hosts
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)

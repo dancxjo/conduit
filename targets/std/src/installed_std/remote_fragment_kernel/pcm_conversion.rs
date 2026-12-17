@@ -12,7 +12,7 @@ pub(super) struct Conversion {
 
 fn selected(fragment: &PlanFragment) -> bool {
     fragment.placements.iter().any(|placement| {
-        placement.implementation_id.as_str() == conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
+        pcm_profile_conversion_back::implements(placement.implementation_id.as_str())
     })
 }
 
@@ -24,9 +24,7 @@ impl InstalledRemoteFragment {
         core::mem::size_of::<Option<PcmProfileConversionHost>>()
             .checked_mul(fragment.placements.len())
             .and_then(|bytes| {
-                bytes.checked_add(
-                    conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
-                )
+                bytes.checked_add(conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize)
             })
             .ok_or_else(|| "remote PCM conversion preparation backing overflow".into())
     }
@@ -36,7 +34,7 @@ impl InstalledRemoteFragment {
             self.pcm_conversion = Conversion {
                 hosts: pcm_profile_conversion_back::prepare_hosts(fragment),
                 output: Vec::with_capacity(
-                    conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
+                    conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES as usize,
                 ),
             };
         }
@@ -52,7 +50,7 @@ impl InstalledRemoteFragment {
             .iter()
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or("remote PCM conversion request has no exact lowered operation")?;
-        if operation.contract_id.as_str() != pcm_profile_conversion_back::HOST_CALL {
+        if !pcm_profile_conversion_back::handles(operation.contract_id.as_str()) {
             return Ok(false);
         }
         let host = self

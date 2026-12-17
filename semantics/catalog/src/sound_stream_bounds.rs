@@ -108,6 +108,26 @@ pub fn audio_convert_pcm_profile_contract() -> StandardKindContract {
     }
 }
 
+pub const AUDIO_CONVERT_PCM_REPLY_KIND: &str = "audio/convert-pcm-replies";
+pub const AUDIO_CONVERT_PCM_REPLY_REVISION: &str = "conduit.std/audio-convert-pcm-replies@2";
+
+pub fn audio_convert_pcm_reply_contract() -> StandardKindContract {
+    let mut contract = audio_convert_pcm_profile_contract();
+    contract.kind_id = kind_id(AUDIO_CONVERT_PCM_REPLY_KIND);
+    contract.plain_name = "Convert reply PCM".into();
+    contract.summary = "Convert each PCM reply while preserving its ordered completion.".into();
+    contract.example = "convert: audio/convert-pcm-replies".into();
+    for port in contract
+        .inputs
+        .iter_mut()
+        .chain(contract.outputs.iter_mut())
+    {
+        port.value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+        port.temporal = PortTemporal::Flow { closes: true };
+    }
+    contract
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

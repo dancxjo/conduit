@@ -266,9 +266,10 @@ impl crate::StdHost {
             Some(conduit_std_offers::deterministic_speech_offer())
         };
         advertisement.capabilities.extend(speech);
-        advertisement
-            .capabilities
-            .push(conduit_std_offers::audio_convert_pcm_profile_offer());
+        advertisement.capabilities.extend([
+            conduit_std_offers::audio_convert_pcm_profile_offer(),
+            conduit_std_offers::audio_convert_pcm_reply_offer(),
+        ]);
         advertisement
             .capabilities
             .extend(conduit_std_offers::spoken_mask_offers());
