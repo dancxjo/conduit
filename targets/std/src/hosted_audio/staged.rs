@@ -383,6 +383,7 @@ mod tests {
         assert_eq!(report.metrics.frames_committed, u64::from(PERIOD_FRAMES));
         assert_eq!(report.controlled_staging_bytes, SPOKEN_QUEUE_BYTES);
         assert_eq!(report.lifecycle, PlaybackLifecycle::StoppedClosed);
+        assert!(report.drain_completed);
     }
 
     #[test]
@@ -391,6 +392,7 @@ mod tests {
             StagedPlaybackSession::prepare(selection(FakePlaybackBehavior::Success)).unwrap();
         session.write_frame(&frame()).unwrap();
         session.stop().unwrap();
+        assert!(!session.report().drain_completed);
         assert_eq!(session.report().metrics.blocks_committed, 0);
         assert_eq!(session.drain(), Err(PlaybackFailure::InvalidLifecycle));
     }

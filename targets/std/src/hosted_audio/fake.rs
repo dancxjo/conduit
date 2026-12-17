@@ -22,6 +22,7 @@ pub(crate) struct FakePlaybackSession {
     selection: HostedPlaybackSelection,
     behavior: FakePlaybackBehavior,
     lifecycle: PlaybackLifecycle,
+    drain_completed: bool,
     metrics: PlaybackMetrics,
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
@@ -33,6 +34,7 @@ impl FakePlaybackSession {
             selection,
             behavior,
             lifecycle: PlaybackLifecycle::ResolvedAvailable,
+            drain_completed: false,
             metrics: PlaybackMetrics {
                 blocks_committed: 0,
                 frames_committed: 0,
@@ -117,6 +119,7 @@ impl FakePlaybackSession {
             return Err(PlaybackFailure::DrainFailed);
         }
         self.lifecycle = PlaybackLifecycle::Drained;
+        self.drain_completed = true;
         self.lifecycle = PlaybackLifecycle::StoppedClosed;
         Ok(())
     }
@@ -140,6 +143,7 @@ impl FakePlaybackSession {
             resource_pool_id: self.selection.pool_id().as_str().to_owned(),
             alsa_target: self.selection.alsa_target(),
             lifecycle: self.lifecycle,
+            drain_completed: self.drain_completed,
             metrics: self.metrics,
             committed_pcm_sha256: format!("{:x}", self.committed_pcm.clone().finalize()),
             timing_class: "deterministic-fixture-not-live-device",

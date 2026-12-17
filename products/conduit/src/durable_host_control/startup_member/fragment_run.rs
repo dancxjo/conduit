@@ -78,7 +78,7 @@ pub(crate) fn playback_completions(
     let mut completions = Vec::new();
     for fragment in active.iter() {
         for (node, report) in fragment.runtime().playback_reports() {
-            if report.lifecycle != conduit_std_host::hosted_audio::PlaybackLifecycle::Drained
+            if !report.drain_completed
                 || report.metrics.frames_committed == 0
                 || report.metrics.underruns != 0
                 || report.metrics.discontinuities != 0

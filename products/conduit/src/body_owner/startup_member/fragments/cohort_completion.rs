@@ -150,7 +150,11 @@ impl Owner {
             .prepared
             .iter()
             .map(|member| {
-                serde_json::json!({"preparation": member.receipt, "release": member.release})
+                serde_json::json!({
+                    "preparation": member.receipt,
+                    "release": member.release,
+                    "playback": member.playback,
+                })
             })
             .collect::<Vec<_>>());
         if let Some(local) = &mut cohort.local {
@@ -160,6 +164,7 @@ impl Owner {
             receipt["owner_fragment"] = serde_json::json!({
                 "preparation": local.receipt(),
                 "release": local.release,
+                "mask": local.mask_receipt(),
             });
         }
         if let Some(resident) = &cohort.resident {

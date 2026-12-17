@@ -62,6 +62,7 @@ pub struct PlaybackReport {
     pub resource_pool_id: String,
     pub alsa_target: String,
     pub lifecycle: PlaybackLifecycle,
+    pub drain_completed: bool,
     pub metrics: PlaybackMetrics,
     /// Exact PCM bytes accepted by this selected sink's successful writes.
     pub committed_pcm_sha256: String,
@@ -96,6 +97,7 @@ pub struct AlsaAplaySession {
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
     lifecycle: PlaybackLifecycle,
+    drain_completed: bool,
     metrics: PlaybackMetrics,
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
@@ -110,6 +112,7 @@ impl AlsaAplaySession {
             stdin: None,
             stderr: None,
             lifecycle: PlaybackLifecycle::ResolvedAvailable,
+            drain_completed: false,
             metrics: PlaybackMetrics::new(),
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
@@ -131,6 +134,7 @@ impl AlsaAplaySession {
             resource_pool_id: self.selection.pool_id().as_str().to_owned(),
             alsa_target: self.selection.alsa_target(),
             lifecycle: self.lifecycle,
+            drain_completed: self.drain_completed,
             metrics: self.metrics,
             committed_pcm_sha256: format!("{:x}", self.committed_pcm.clone().finalize()),
             timing_class: "measured-hosted-best-effort",
@@ -210,6 +214,7 @@ impl AlsaAplaySession {
             return Err(self.classify_terminal_failure());
         }
         self.lifecycle = PlaybackLifecycle::Drained;
+        self.drain_completed = true;
         self.child.take();
         self.stderr.take();
         self.lifecycle = PlaybackLifecycle::StoppedClosed;
