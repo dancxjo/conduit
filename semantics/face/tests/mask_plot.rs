@@ -623,7 +623,7 @@ fn a_standing_mask_requires_matching_closing_face_and_show_flows() {
     next_show.validate(&next).unwrap();
     assert_eq!(first_show.show.active_play_id, next_show.show.active_play_id);
     assert_ne!(first_show.show_id, next_show.show_id);
-    assert_eq!(first_show.validate(&next), Err(MaskShowError::StaleFace));
+    assert_eq!(first_show.validate(&next), Err(MaskShowError::StalePlan));
 
     let mixed = source
         .replace("show: Show...| >>", "show: Show >>")
