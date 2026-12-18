@@ -131,28 +131,47 @@ fn fragment_readiness_and_commit_wire_retain_the_entire_preparation_receipt() {
     );
 
     let retained = session.evidence();
-    let length =
-        Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained, None).unwrap();
-    let bytes = workspace.lock().unwrap().write_buffer()[..length].to_vec();
-    let reply = crate::host_rendezvous::wire_fixture_exchange(&bytes, |command| match command {
-        Command::CommitFragments {
-            session_id: actual,
-            receipt: decoded,
-            biography,
-            context,
-        } => {
-            assert_eq!(actual, session_id);
-            assert_eq!(*decoded, receipt);
-            assert_eq!(*biography, *retained);
-            assert!(context.is_none());
-            Ok(Reply::FragmentsCommitted { receipt: decoded })
-        }
-        _ => panic!("expected fragment Commit"),
-    })
+    let realization = session.realization().unwrap();
+    let context = conduit_body::BodyConversationContext::from_current_body_plan_truth(
+        &retained.friendly_name,
+        &retained.body,
+        &realization.wake,
+        None,
+        &realization.plan,
+        &[],
+        1,
+    )
     .unwrap();
-    crate::durable_host_control::startup_member::preflight::reply(&reply).unwrap();
-    let result: Response = serde_json::from_slice(&reply).unwrap();
-    assert!(
-        matches!(result.reply, Reply::FragmentsCommitted { receipt: actual } if *actual == receipt)
+    assert_eq!(
+        context.active_play_id.as_ref(),
+        Some(&receipt.global_play.active_play_id)
     );
+    for expected in [None, Some(&context)] {
+        let length =
+            Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained, expected)
+                .unwrap();
+        let bytes = workspace.lock().unwrap().write_buffer()[..length].to_vec();
+        let reply =
+            crate::host_rendezvous::wire_fixture_exchange(&bytes, |command| match command {
+                Command::CommitFragments {
+                    session_id: actual,
+                    receipt: decoded,
+                    biography,
+                    context,
+                } => {
+                    assert_eq!(actual, session_id);
+                    assert_eq!(*decoded, receipt);
+                    assert_eq!(*biography, *retained);
+                    assert_eq!(context.as_deref(), expected);
+                    Ok(Reply::FragmentsCommitted { receipt: decoded })
+                }
+                _ => panic!("expected fragment Commit"),
+            })
+            .unwrap();
+        crate::durable_host_control::startup_member::preflight::reply(&reply).unwrap();
+        let result: Response = serde_json::from_slice(&reply).unwrap();
+        assert!(
+            matches!(result.reply, Reply::FragmentsCommitted { receipt: actual } if *actual == receipt)
+        );
+    }
 }
