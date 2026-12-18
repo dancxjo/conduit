@@ -91,6 +91,7 @@ impl ProcessStream {
             failure: None,
         })
     }
+    #[cfg(test)]
     pub(crate) fn read(
         &mut self,
         output: &mut [u8],

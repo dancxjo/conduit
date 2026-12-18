@@ -50,7 +50,7 @@ pub(crate) struct ProcessReport {
     pub stdout_bound_retired: bool,
 }
 const RETIREMENT: Duration = Duration::from_millis(100);
-const POLL: Duration = Duration::from_millis(2);
+pub(super) const POLL: Duration = Duration::from_millis(2);
 
 pub(crate) fn run_process(
     request: &ProcessRequest<'_>,
