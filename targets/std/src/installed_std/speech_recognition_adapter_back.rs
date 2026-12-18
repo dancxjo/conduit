@@ -47,7 +47,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechWindowToClipBack {
             if self.closing {
                 match (outcome.disposition, outcome.output, outcome.failure) {
                     (HostCallDisposition::Completed, Some(output), None) => {
-                        if !io.output_ready(PortId(0)) {
+                        if !io.output_ready_for(PortId(0), output.value.byte_len) {
                             return StepOutcome::Await;
                         }
                         io.consume_host_completion()
@@ -136,7 +136,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechResultToEventStreamBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
