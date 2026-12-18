@@ -64,6 +64,62 @@ pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCoho
 }
 
 impl Owner {
+    /// Send one authenticated Drive on each established carrier before waiting
+    /// for replies. Once sent, settle each successful write even if another
+    /// member refused or its reply became uncertain.
+    fn drive_fragment_cohort(
+        &self,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<FragmentRunProgress, String> {
+        use super::super::carrier::DriveReply;
+
+        cohort.terminal_round = None;
+        self.require_committed_fragment_cohort(cohort)?;
+        let mut sent = 0;
+        let mut error = None;
+        for member in &mut cohort.prepared {
+            match member.carrier.send_drive_fragments(&member.receipt) {
+                Ok(()) => sent += 1,
+                Err(failure) => {
+                    error = Some(failure);
+                    break;
+                }
+            }
+        }
+        let mut result = FragmentRunProgress {
+            progressed: false,
+            kernels_drained: true,
+            cords_terminal: true,
+            pressured: false,
+        };
+        for member in &mut cohort.prepared[..sent] {
+            match member.carrier.receive_fragment_progress(&member.receipt) {
+                Ok(DriveReply::Progress(progress)) => {
+                    result.progressed |= progress.progressed;
+                    result.kernels_drained &= progress.kernels_drained;
+                    result.cords_terminal &= progress.cords_terminal;
+                    result.pressured |= progress.pressured;
+                }
+                Ok(DriveReply::Refused(code)) => {
+                    cohort.drive_refused = true;
+                    if error.is_none() {
+                        error = Some(format!("member refused to drive fragments: {code}"));
+                    }
+                }
+                Err(failure) => {
+                    error.get_or_insert(failure);
+                }
+            }
+        }
+        if let Some(failure) = error {
+            return Err(failure);
+        }
+        if result.kernels_drained && result.cords_terminal && !result.pressured {
+            cohort.terminal_round = Some(result);
+        }
+        Ok(result)
+    }
+
     /// Complete at most one authenticated round. The caller owns the original
     /// cohort across refusal, stop, timeout and every uncertain response.
     pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
