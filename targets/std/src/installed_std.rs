@@ -185,6 +185,7 @@ mod recurrence_back;
 mod recurrence_codec;
 mod recurrence_encoding;
 mod remote_fragment_kernel;
+mod speech_endpoint_back;
 pub(crate) use remote_fragment_kernel::RemoteIngressDeliveryEvidence;
 mod render_demand_back;
 mod rhythm_compare_back;
@@ -759,7 +760,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
     let mut body_chat_prompt_hosts = body_chat_prompt_back::prepare_hosts(fragment);
     let mut chat_state_hosts = chat_state_back::prepare_hosts(fragment)?;
     let mut recognized_turn_commit_hosts = recognized_turn_commit_back::prepare_hosts(fragment);
-    let mut speech_window_hosts = speech_recognition_adapter_back::prepare_window_hosts(fragment);
+    let mut speech_window_hosts = speech_endpoint_back::SpeechWindowHosts::prepare(fragment);
     let mut speech_result_stream_hosts =
         speech_recognition_adapter_back::prepare_result_hosts(fragment);
     let mut generated_speech_commit_hosts = generated_speech_commit_back::prepare_hosts(fragment)?;
@@ -2644,18 +2645,13 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 contract.as_str(),
                 conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION
                     | conduit_std_offers::SPEECH_WINDOW_CLOSE_OPERATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_OPERATION
             ) {
-                let host = speech_window_hosts
-                    .get_mut(usize::from(request.node.0))
-                    .and_then(Option::as_mut)
-                    .ok_or_else(|| "speech-window request has no admitted host".to_string())?;
-                let completion =
-                    if contract.as_str() == conduit_std_offers::SPEECH_WINDOW_PUSH_OPERATION {
-                        host.push(input)?;
-                        None
-                    } else {
-                        Some(host.close()?)
-                    };
+                let completion = speech_window_hosts.execute(
+                    contract.as_str(),
+                    usize::from(request.node.0),
+                    input,
+                )?;
                 let output = completion
                     .map(|encoded| scheduler.store_host_value(encoded))
                     .transpose()

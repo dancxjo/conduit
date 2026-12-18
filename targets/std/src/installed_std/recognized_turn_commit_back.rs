@@ -16,6 +16,7 @@ pub(super) static FACTORY: BackFactory = BackFactory {
 pub(super) struct RecognizedTurnCommitBack {
     pending: Option<RequestId>,
     next_request: u32,
+    maximum_input_bytes: u32,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for RecognizedTurnCommitBack {
@@ -50,10 +51,7 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognizedTurnCommitBack {
             if self.pending.is_some() {
                 return step_fail(FailureCode::InvalidLifecycle, 4);
             }
-            let Ok(input) = BoundedValueRef::new(
-                value,
-                conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32,
-            ) else {
+            let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return step_fail(FailureCode::InvalidInput, 1);
             };
             let request = RequestId(self.next_request);
@@ -85,7 +83,15 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
     StepOutcome::Fail(Failure { code, detail })
 }
 
-impl RecognizedTurnCommitBack {}
+impl RecognizedTurnCommitBack {
+    pub(super) const fn new(maximum_input_bytes: u32) -> Self {
+        Self {
+            pending: None,
+            next_request: 0,
+            maximum_input_bytes,
+        }
+    }
+}
 
 pub(super) struct RecognizedTurnCommitHost {
     output: Box<[u8]>,
@@ -189,10 +195,7 @@ fn prepare(
 ) -> Result<InstalledBack, String> {
     validate(placement)?;
     Ok(InstalledBack::RecognizedTurnCommit(
-        RecognizedTurnCommitBack {
-            pending: None,
-            next_request: 0,
-        },
+        RecognizedTurnCommitBack::new(conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES as u32),
     ))
 }
 

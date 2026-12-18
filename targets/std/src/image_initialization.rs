@@ -111,6 +111,7 @@ impl StdHost {
                     | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
@@ -329,6 +330,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_endpoint_std_offer());
         }
         if manifest
             .implementations
