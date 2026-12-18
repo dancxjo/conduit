@@ -311,4 +311,4 @@ impl ChatStateHost {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::installed_std) mod tests;

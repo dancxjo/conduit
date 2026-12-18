@@ -158,7 +158,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
     }
     let mut bytes = MAX_NODES * core::mem::size_of::<InstalledBack>();
     for placement in &fragment.placements {
-        let budget = back_budget(placement)?;
+        let budget = funded_remote_back_budget(placement)?;
         let slots = match placement.implementation_id.as_str() {
             conduit_std_offers::TICK_IMPLEMENTATION => budget
                 .host_requests
@@ -322,4 +322,12 @@ pub(crate) fn validate_retained_inputs(
         crate::state_value::TypedStateBack::validate_continuation(fragment, state, play, source)?;
     }
     Ok(())
+}
+
+pub(super) fn funded_remote_back_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    if placement.implementation_id.as_str() == conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
+    {
+        return super::chat_state_back::funding::budget(placement).map(|(budget, _)| budget);
+    }
+    back_budget(placement)
 }

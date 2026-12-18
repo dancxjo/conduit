@@ -70,3 +70,27 @@ impl RemoteChatState {
             .map_err(|error| format!("complete remote Chat Host Call: {error:?}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_chat_workspace_fits_its_remote_preparation_bound() {
+        let (_, plan) = super::super::super::chat_state_back::tests::checked_plan();
+        let fragment = &plan.fragments[0];
+        let probe = crate::allocation_probe::begin();
+        let bound = RemoteChatState::preparation_bytes(fragment).unwrap();
+        assert_eq!(probe.finish_bytes(), 0);
+        let state = RemoteChatState::prepare(fragment).unwrap();
+        let mut hosts = state.0.iter().flatten();
+        let workspace = hosts.next().expect("selected Chat state workspace");
+        assert!(hosts.next().is_none());
+        let retained = workspace.retained_heap_bytes().unwrap()
+            + state.0.capacity() * core::mem::size_of::<Option<ChatStateHost>>();
+        assert!(
+            retained <= bound,
+            "{retained} retained bytes exceed {bound}"
+        );
+    }
+}
