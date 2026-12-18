@@ -3728,6 +3728,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                             == conduit_std_offers::WHISPER_SPEECH_IMPLEMENTATION
                             || placement.implementation_id.as_str()
                                 == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                            || placement.implementation_id.as_str()
+                                == conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION
                     })
                     .ok_or_else(|| "Whisper receipt has no exact planned placement".to_string())?;
                 vec![crate::SpeechRecognitionExecutionReceipt {
