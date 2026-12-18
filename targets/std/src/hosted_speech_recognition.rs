@@ -3,11 +3,14 @@
 mod discovery;
 mod host;
 mod process;
+mod recognition_call;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
 };
 pub use discovery::WhisperDiscovery;
+use recognition_call::PendingRecognition;
+pub(crate) use recognition_call::RecognitionProgress;
 
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
@@ -226,13 +229,15 @@ impl WhisperSpeechAdapter {
             return Err(WhisperFailure::UnsupportedPcmProfile);
         }
         let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
-        self.recognize_payload(
+        let mut cancelled = cancelled;
+        let progress = self.launch_recognition(
             payload,
             audio_sha256,
             encoded.len() as u32,
             language,
-            cancelled,
-        )
+            cancelled(),
+        )?;
+        self.wait_for_recognition(progress, cancelled)
     }
 
     pub fn recognize_clip(
@@ -241,6 +246,17 @@ impl WhisperSpeechAdapter {
         language: &conduit_language::LanguageRequest,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, WhisperFailure> {
+        let mut cancelled = cancelled;
+        let progress = self.begin_clip(encoded, language, &mut cancelled)?;
+        self.wait_for_recognition(progress, cancelled)
+    }
+
+    pub(crate) fn begin_clip(
+        &mut self,
+        encoded: &[u8],
+        language: &conduit_language::LanguageRequest,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<RecognitionProgress, WhisperFailure> {
         self.begin_operation()?;
         if encoded.len() > self.limits.maximum_audio_bytes as usize {
             return Err(WhisperFailure::AudioOverflow);
@@ -265,12 +281,12 @@ impl WhisperSpeechAdapter {
             payload.extend_from_slice(block.payload);
         }
         let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
-        self.recognize_payload(
+        self.launch_recognition(
             &payload,
             audio_sha256,
             encoded.len() as u32,
             language,
-            cancelled,
+            cancelled(),
         )
     }
 
@@ -286,15 +302,15 @@ impl WhisperSpeechAdapter {
         Ok(())
     }
 
-    fn recognize_payload(
+    fn launch_recognition(
         &mut self,
         payload: &[u8],
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
         language: &conduit_language::LanguageRequest,
-        mut cancelled: impl FnMut() -> bool,
-    ) -> Result<Vec<u8>, WhisperFailure> {
-        if cancelled() {
+        cancelled: bool,
+    ) -> Result<RecognitionProgress, WhisperFailure> {
+        if cancelled {
             return Err(WhisperFailure::Cancelled);
         }
         // This trusted installed-provider profile verifies finite source bytes;
@@ -304,34 +320,40 @@ impl WhisperSpeechAdapter {
             crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
                 .map_err(WhisperFailure::Language)?;
         if payload.iter().all(|byte| *byte == 0) {
-            return self.finish_recognition("", audio_sha256, audio_extent_bytes, 0);
+            return self
+                .finish_recognition("", audio_sha256, audio_extent_bytes, 0)
+                .map(RecognitionProgress::Completed);
         }
         let files = workspace::CallFiles::create(&self.workspace)?;
         let wav = files.input();
         let output_base = files.output_base();
         write_wav(&wav, payload)?;
         let child = self.spawn(&wav, &output_base, private_language)?;
-        let mut process = process::WhisperProcess::prepare(child)?;
-        let diagnostic_bytes = loop {
-            match process.poll(self.limits.timeout, cancelled())? {
-                std::task::Poll::Ready(bytes) => break bytes,
-                std::task::Poll::Pending => std::thread::sleep(Duration::from_millis(2)),
-            }
-        };
-        let transcript_path = output_base.with_extension("txt");
-        let transcript =
-            workspace::read_transcript(&transcript_path, self.limits.maximum_text_bytes)?;
-        // whisper-cli writes this sentinel to its text file for a no-speech segment.
-        let transcript = match transcript.trim() {
-            "[BLANK_AUDIO]" => "",
-            text => text,
-        };
-        self.finish_recognition(
-            transcript,
+        let process = process::WhisperProcess::prepare(child)?;
+        Ok(RecognitionProgress::Pending(PendingRecognition::new(
+            process,
+            files,
             audio_sha256,
             audio_extent_bytes,
-            diagnostic_bytes,
-        )
+        )))
+    }
+
+    fn wait_for_recognition(
+        &mut self,
+        mut progress: RecognitionProgress,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Vec<u8>, WhisperFailure> {
+        loop {
+            match progress {
+                RecognitionProgress::Completed(result) => return Ok(result),
+                RecognitionProgress::Pending(pending) => {
+                    progress = pending.poll(self, cancelled())?;
+                    if matches!(progress, RecognitionProgress::Pending(_)) {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
+            }
+        }
     }
 
     fn finish_recognition(
