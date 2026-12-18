@@ -99,6 +99,30 @@ pub struct PendingUtterance<'a> {
     pub reason: EnergyEndpointReason,
 }
 
+impl PendingUtterance<'_> {
+    /// Encode the exact capture coordinates and samples into caller-owned
+    /// Cord staging. An undersized buffer leaves the pending window intact.
+    pub fn encode_clip_into(
+        &self,
+        output: &mut [u8],
+    ) -> Result<usize, conduit_audio::PcmClipError> {
+        use conduit_audio::{
+            PcmChannelLayout, PcmClipError, PcmFrameHeader, PcmSampleRepresentation,
+        };
+        let profile = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            crate::ENDPOINT_SAMPLE_RATE_HZ,
+            PcmChannelLayout::Mono,
+            1,
+            self.clock,
+            self.start_frame,
+            false,
+        )
+        .map_err(|_| PcmClipError::MalformedFrame)?;
+        conduit_audio::encode_contiguous_pcm_clip_into(profile, self.pcm, output)
+    }
+}
+
 // Even with a partially filled detector frame, a carrier cannot hold enough
 // new speech for a second utterance after the first emits.
 const _: () = assert!(
@@ -269,6 +293,21 @@ mod tests {
         let pending = endpoint.pending().unwrap();
         assert_eq!((pending.clock, pending.start_frame), (7, 0));
         let expected = pending.pcm.to_vec();
+        let mut clip_bytes = vec![0; conduit_audio::MAXIMUM_PCM_CLIP_BYTES];
+        assert_eq!(
+            pending.encode_clip_into(&mut clip_bytes[..1]),
+            Err(conduit_audio::PcmClipError::BoundExceeded)
+        );
+        let extent = pending.encode_clip_into(&mut clip_bytes).unwrap();
+        let clip = conduit_audio::PcmClipView::decode(&clip_bytes[..extent]).unwrap();
+        assert_eq!(clip.frame_count() as usize * 2, expected.len());
+        let first = clip.frames().next().unwrap().header;
+        assert_eq!((first.clock_id(), first.start_frame()), (7, 0));
+        assert!(clip
+            .frames()
+            .flat_map(|frame| frame.payload)
+            .copied()
+            .eq(expected.iter().copied()));
         let next = pcm(
             7,
             (65 * ENDPOINT_FRAME_SAMPLES) as u64,
