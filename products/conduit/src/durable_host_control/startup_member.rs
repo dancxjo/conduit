@@ -17,6 +17,7 @@ enum Authentication {
 }
 
 mod authentication;
+pub(crate) mod conversation_context;
 mod fragment_run;
 mod fragments;
 pub(crate) mod preflight;
@@ -195,13 +196,16 @@ impl DurableHostRuntime {
                 current.confirm_fragment_cords(&self.host, root, receipt)
             }
             Command::CommitFragments {
-                receipt, biography, ..
+                receipt,
+                biography,
+                context,
+                ..
             } => {
                 let root = self
                     .birth_root
                     .as_deref()
                     .ok_or("member service has no installed state")?;
-                current.commit_fragments(&self.host, root, receipt, &biography)
+                current.commit_fragments(&self.host, root, receipt, &biography, context.as_deref())
             }
             Command::AdvanceFragmentCords { receipt, .. } => {
                 let root = self

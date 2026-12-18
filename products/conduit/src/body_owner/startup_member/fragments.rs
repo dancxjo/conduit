@@ -11,7 +11,10 @@ use conduit_std_host::MemberFragmentPreparationReceipt;
 mod cohort_completion;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
+#[path = "fragments/commit_context.rs"]
+mod commit_context;
 pub(super) use cohort_run::FragmentCohortRunTurn;
+use commit_context::{encode_all, project_commit_context};
 use std::{collections::BTreeSet, path::Path};
 
 enum CommitOutcome {
@@ -455,14 +458,37 @@ impl Owner {
                 wake.clone(),
             )
             .map_err(super::debug)?;
+        let committed = projected
+            .realization()
+            .ok_or("projected Started realization is absent")?;
+        let context = project_commit_context(
+            members,
+            projected.evidence(),
+            &committed.wake,
+            &committed.plan,
+        )?;
         // Refuse an oversized Commit while all members still hold preparations.
-        encode_all(members, projected.evidence())?;
+        encode_all(
+            members,
+            projected.evidence(),
+            &committed.plan,
+            context.as_ref(),
+        )?;
         for member in members.iter_mut() {
             member.carrier.confirm_fragment_cords(&member.receipt)?;
         }
         super::super::continuing::startup::retain_acknowledgment(self, root, play, wake)?;
 
-        let lengths = encode_all(members, self.session.evidence())?;
+        let current = self
+            .session
+            .realization()
+            .ok_or("retained Started realization is absent")?;
+        let lengths = encode_all(
+            members,
+            self.session.evidence(),
+            &current.plan,
+            context.as_ref(),
+        )?;
         let mut first_error = None;
         for (member, length) in members.iter_mut().zip(lengths) {
             match member
@@ -478,17 +504,4 @@ impl Owner {
         }
         first_error.map_or(Ok(()), Err)
     }
-}
-
-fn encode_all(
-    members: &[PreparedFragmentMember],
-    biography: &conduit_body::BodyBiographyEvidence,
-) -> Result<Vec<usize>, String> {
-    members
-        .iter()
-        .map(|member| {
-            let (workspace, session_id) = member.carrier.commit_workspace();
-            Carrier::encode_fragment_commit(&workspace, session_id, &member.receipt, biography)
-        })
-        .collect()
 }

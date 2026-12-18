@@ -132,17 +132,19 @@ fn fragment_readiness_and_commit_wire_retain_the_entire_preparation_receipt() {
 
     let retained = session.evidence();
     let length =
-        Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained).unwrap();
+        Carrier::encode_fragment_commit(&workspace, session_id, &receipt, retained, None).unwrap();
     let bytes = workspace.lock().unwrap().write_buffer()[..length].to_vec();
     let reply = crate::host_rendezvous::wire_fixture_exchange(&bytes, |command| match command {
         Command::CommitFragments {
             session_id: actual,
             receipt: decoded,
             biography,
+            context,
         } => {
             assert_eq!(actual, session_id);
             assert_eq!(*decoded, receipt);
             assert_eq!(*biography, *retained);
+            assert!(context.is_none());
             Ok(Reply::FragmentsCommitted { receipt: decoded })
         }
         _ => panic!("expected fragment Commit"),

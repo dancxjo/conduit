@@ -160,13 +160,14 @@ impl MemberRun {
         root: &Path,
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         biography: &BodyBiographyEvidence,
+        context: Option<&conduit_body::BodyConversationContext>,
     ) -> Result<Reply, String> {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
         authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
         let committed = self.committed_startup(biography)?;
-        let (_, plan, _) = self.scope.as_ref().ok_or("startup scope is absent")?;
+        let (wake, plan, play) = self.scope.as_ref().ok_or("startup scope is absent")?;
         let prepared = self
             .fragments
             .as_mut()
@@ -175,6 +176,9 @@ impl MemberRun {
             return Err("startup commit differs from actual fragment preparation".into());
         }
         prepared.require_planned_cord_coverage()?;
+        super::conversation_context::install_for_commit(
+            host, wake, plan, play, biography, context,
+        )?;
         self.active_fragments =
             Some(host.commit_member_fragment_preparation(prepared, plan, &committed)?);
         self.scope.take();

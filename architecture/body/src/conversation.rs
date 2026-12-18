@@ -128,7 +128,7 @@ impl BodyConversationContext {
             display_name,
             body,
             wake,
-            presence,
+            Some(presence),
             plan.map(CurrentPlan::Plot),
             line_availability,
             revision,
@@ -140,7 +140,7 @@ impl BodyConversationContext {
         display_name: &str,
         body: &Body,
         wake: &Wake,
-        presence: &HostPresenceTable,
+        presence: Option<&HostPresenceTable>,
         plan: &BodyPlan,
         line_availability: &[LineAvailabilitySign],
         revision: u64,
@@ -162,7 +162,7 @@ impl BodyConversationContext {
         display_name: &str,
         body: &Body,
         wake: &Wake,
-        presence: &HostPresenceTable,
+        presence: Option<&HostPresenceTable>,
         plan: Option<CurrentPlan<'_>>,
         line_availability: &[LineAvailabilitySign],
         revision: u64,
@@ -180,10 +180,10 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
+        if presence.is_some_and(|value| value.body_id != body.body_id) {
             return Err(BodyConversationContextRefusal::WrongPresenceBody);
         }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+        if presence.is_some_and(|value| value.leases.len() > MAXIMUM_CONVERSATION_HOSTS) {
             return Err(BodyConversationContextRefusal::HostCapacityExceeded);
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
@@ -253,8 +253,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|value| &value.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,
@@ -368,7 +368,7 @@ mod tests {
                 "Roseau",
                 &body,
                 &playing,
-                &presence,
+                Some(&presence),
                 plan,
                 &[],
                 7,

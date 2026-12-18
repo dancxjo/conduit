@@ -174,6 +174,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         session_id: id,
         receipt,
         biography,
+        context: None,
     };
     assert!(f
         .runtime

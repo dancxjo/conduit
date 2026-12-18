@@ -38,6 +38,8 @@ pub(super) enum FragmentCommand<'a> {
         session_id: [u8; 32],
         receipt: &'a MemberFragmentPreparationReceipt,
         biography: &'a BodyBiographyEvidence,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context: Option<&'a conduit_body::BodyConversationContext>,
     },
     #[serde(rename = "AdvanceFragmentCords")]
     AdvanceCords {
@@ -148,6 +150,7 @@ impl Carrier {
         session_id: [u8; 32],
         receipt: &MemberFragmentPreparationReceipt,
         biography: &BodyBiographyEvidence,
+        context: Option<&conduit_body::BodyConversationContext>,
     ) -> Result<usize, String> {
         codec::encode_retained_command(
             workspace,
@@ -155,6 +158,7 @@ impl Carrier {
                 session_id,
                 receipt,
                 biography,
+                context,
             },
         )
     }

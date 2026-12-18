@@ -54,6 +54,8 @@ pub(crate) enum Command {
         session_id: [u8; 32],
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
         biography: Box<BodyBiographyEvidence>,
+        #[serde(default)]
+        context: Option<Box<conduit_body::BodyConversationContext>>,
     },
     AdvanceFragmentCords {
         session_id: [u8; 32],
