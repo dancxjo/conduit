@@ -64,6 +64,66 @@ pub fn encode_pcm_clip(frames: &[&[u8]]) -> Result<Vec<u8>, PcmClipError> {
     Ok(encoded)
 }
 
+/// Encode contiguous PCM into already admitted storage with canonical block headers.
+pub fn encode_contiguous_pcm_clip_into(
+    profile: PcmFrameHeader,
+    pcm: &[u8],
+    output: &mut [u8],
+) -> Result<usize, PcmClipError> {
+    if pcm.is_empty() {
+        return Err(PcmClipError::Empty);
+    }
+    if profile.discontinuity() {
+        return Err(PcmClipError::Discontinuity);
+    }
+    let width = usize::from(profile.layout().channels())
+        * usize::from(profile.representation().bytes_per_sample());
+    if !pcm.len().is_multiple_of(width) {
+        return Err(PcmClipError::MalformedFrame);
+    }
+    let frames = pcm.len() / width;
+    if frames > MAXIMUM_PCM_CLIP_FRAMES as usize {
+        return Err(PcmClipError::FrameCountOverflow);
+    }
+    profile
+        .start_frame()
+        .checked_add(frames as u64)
+        .ok_or(PcmClipError::FrameCountOverflow)?;
+    let block_frames = usize::from(crate::MAXIMUM_PCM_FRAMES_PER_BLOCK);
+    let blocks = frames.div_ceil(block_frames);
+    if blocks > MAXIMUM_PCM_CLIP_BLOCKS {
+        return Err(PcmClipError::TooManyBlocks);
+    }
+    let bytes = HEADER_BYTES + blocks * (4 + PCM_FRAME_HEADER_ENCODED_LEN) + pcm.len();
+    if bytes > output.len() || bytes > MAXIMUM_PCM_CLIP_BYTES {
+        return Err(PcmClipError::BoundExceeded);
+    }
+    output[..8].copy_from_slice(MAGIC);
+    output[8..10].copy_from_slice(&(blocks as u16).to_le_bytes());
+    output[10..14].copy_from_slice(&(frames as u32).to_le_bytes());
+    let mut offset = HEADER_BYTES;
+    for (block, payload) in pcm.chunks(block_frames * width).enumerate() {
+        let header = PcmFrameHeader::new(
+            profile.representation(),
+            profile.sample_rate_hz(),
+            profile.layout(),
+            (payload.len() / width) as u16,
+            profile.clock_id(),
+            profile.start_frame() + (block * block_frames) as u64,
+            false,
+        )
+        .map_err(|_| PcmClipError::MalformedFrame)?;
+        let extent = PCM_FRAME_HEADER_ENCODED_LEN + payload.len();
+        output[offset..offset + 4].copy_from_slice(&(extent as u32).to_le_bytes());
+        offset += 4;
+        output[offset..offset + PCM_FRAME_HEADER_ENCODED_LEN].copy_from_slice(&header.encode());
+        offset += PCM_FRAME_HEADER_ENCODED_LEN;
+        output[offset..offset + payload.len()].copy_from_slice(payload);
+        offset += payload.len();
+    }
+    Ok(bytes)
+}
+
 /// An immutable, fully validated clip borrowed from admitted input storage.
 /// Construction checks the complete envelope and frame sequence before exposing
 /// any block. Construction and iteration neither allocate nor copy PCM bytes.

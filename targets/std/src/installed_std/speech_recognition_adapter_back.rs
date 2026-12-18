@@ -2,8 +2,8 @@
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_audio::{
-    PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, MAXIMUM_PCM_CLIP_FRAMES,
-    MAXIMUM_PCM_FRAMES_PER_BLOCK,
+    PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation, MAXIMUM_PCM_CLIP_BYTES,
+    MAXIMUM_PCM_CLIP_FRAMES,
 };
 use conduit_core::PlannedGear;
 use conduit_kernel::{
@@ -13,6 +13,7 @@ use conduit_kernel::{
 };
 
 const TARGET_RATE_HZ: u32 = 16_000;
+const WINDOW_PCM_BYTES: usize = MAXIMUM_PCM_CLIP_FRAMES as usize * 2;
 
 pub(super) static WINDOW_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION,
@@ -190,6 +191,8 @@ pub(super) struct SpeechWindowToClipHost {
     source_frames: u64,
     target_frames: u64,
     window: conduit_tongues::AcousticWindow,
+    normalized: Vec<u8>,
+    encoded: Box<[u8]>,
 }
 
 impl SpeechWindowToClipHost {
@@ -201,8 +204,10 @@ impl SpeechWindowToClipHost {
             expected_start_frame: None,
             source_frames: 0,
             target_frames: 0,
-            window: conduit_tongues::AcousticWindow::new(MAXIMUM_PCM_CLIP_FRAMES as usize * 2)
+            window: conduit_tongues::AcousticWindow::new(WINDOW_PCM_BYTES)
                 .expect("canonical Whisper turn fits the portable AcousticWindow bound"),
+            normalized: Vec::with_capacity(WINDOW_PCM_BYTES),
+            encoded: vec![0; MAXIMUM_PCM_CLIP_BYTES].into_boxed_slice(),
         }
     }
 
@@ -244,9 +249,7 @@ impl SpeechWindowToClipHost {
         }
 
         let channels = usize::from(header.layout.channels());
-        let target_items = usize::try_from(target_end - self.target_frames)
-            .map_err(|_| "speech window target item count overflow".to_string())?;
-        let mut normalized_block = Vec::with_capacity(target_items.saturating_mul(2));
+        self.normalized.clear();
         for target in self.target_frames..target_end {
             let source = target
                 .checked_mul(source_rate)
@@ -265,10 +268,10 @@ impl SpeechWindowToClipHost {
                     ((left + right) / 2) as i16
                 }
             };
-            normalized_block.extend_from_slice(&sample.to_le_bytes());
+            self.normalized.extend_from_slice(&sample.to_le_bytes());
         }
         self.window
-            .push(&normalized_block)
+            .push(&self.normalized)
             .map_err(|error| format!("speech AcousticWindow refused normalized PCM: {error:?}"))?;
 
         self.source_frames = source_end;
@@ -279,7 +282,7 @@ impl SpeechWindowToClipHost {
         Ok(())
     }
 
-    pub(super) fn close(&mut self) -> Result<Vec<u8>, String> {
+    pub(super) fn close(&mut self) -> Result<&[u8], String> {
         if self.window.retained_bytes() == 0 {
             return Err("speech recognition window closed without audio".into());
         }
@@ -290,34 +293,20 @@ impl SpeechWindowToClipHost {
         if !raw.len().is_multiple_of(2) {
             return Err("speech AcousticWindow retained a partial signed-16 sample".into());
         }
-        let maximum_payload_bytes = usize::from(MAXIMUM_PCM_FRAMES_PER_BLOCK) * 2;
-        let mut encoded_frames = Vec::with_capacity(raw.len().div_ceil(maximum_payload_bytes));
-        let mut start = 0_u64;
-        for chunk in raw.chunks(maximum_payload_bytes) {
-            let frame_count = u16::try_from(chunk.len() / 2)
-                .map_err(|_| "speech window frame count overflow".to_string())?;
-            let header = PcmFrameHeader::new(
-                PcmSampleRepresentation::Signed16LittleEndian,
-                TARGET_RATE_HZ,
-                PcmChannelLayout::Mono,
-                frame_count,
-                clock,
-                start,
-                false,
-            )
-            .map_err(|error| format!("speech window normalized header: {error:?}"))?;
-            encoded_frames.push(
-                header
-                    .encode_frame(chunk)
-                    .map_err(|error| format!("speech window normalized frame: {error:?}"))?,
-            );
-            start += u64::from(frame_count);
-        }
-        let borrowed = encoded_frames.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        let output = conduit_audio::encode_pcm_clip(&borrowed)
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            TARGET_RATE_HZ,
+            PcmChannelLayout::Mono,
+            1,
+            clock,
+            0,
+            false,
+        )
+        .map_err(|error| format!("speech window normalized header: {error:?}"))?;
+        let extent = conduit_audio::encode_contiguous_pcm_clip_into(header, raw, &mut self.encoded)
             .map_err(|error| format!("encode speech recognition clip: {error:?}"))?;
         self.window.release();
-        Ok(output)
+        Ok(&self.encoded[..extent])
     }
 
     pub(super) fn cancel(&mut self) {
@@ -340,20 +329,44 @@ impl SpeechResultToEventStreamHost {
     pub(super) fn cancel(&mut self) {}
 }
 
+fn selects_window(placement: &conduit_core::PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
+}
+
+pub(super) fn window_hosts_backing_bytes(
+    fragment: &conduit_core::PlanFragment,
+) -> Result<usize, String> {
+    let count = fragment
+        .placements
+        .iter()
+        .filter(|placement| selects_window(placement))
+        .count();
+    if count == 0 {
+        return Ok(0);
+    }
+    count
+        .checked_mul(2 * WINDOW_PCM_BYTES + MAXIMUM_PCM_CLIP_BYTES)
+        .and_then(|windows| {
+            fragment
+                .placements
+                .len()
+                .checked_mul(core::mem::size_of::<Option<SpeechWindowToClipHost>>())
+                .and_then(|hosts| hosts.checked_add(windows))
+        })
+        .ok_or_else(|| "speech window owned backing overflow".into())
+}
+
 pub(super) fn prepare_window_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<SpeechWindowToClipHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_window) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(SpeechWindowToClipHost::new))
+        .map(|placement| selects_window(placement).then(SpeechWindowToClipHost::new))
         .collect()
 }
 
@@ -471,43 +484,5 @@ fn validate(placement: &PlannedGear, offer: &conduit_core::CapabilityOffer) -> R
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn frame(rate: u32, layout: PcmChannelLayout, start: u64, frames: u16) -> Vec<u8> {
-        let channels = usize::from(layout.channels());
-        let mut payload = Vec::with_capacity(usize::from(frames) * channels * 2);
-        for index in 0..usize::from(frames) {
-            let value = (index as i16).wrapping_mul(8);
-            for _ in 0..channels {
-                payload.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            rate,
-            layout,
-            frames,
-            77,
-            start,
-            false,
-        )
-        .unwrap()
-        .encode_frame(&payload)
-        .unwrap()
-    }
-
-    #[test]
-    fn browser_shaped_pcm_normalizes_to_one_canonical_whisper_clip() {
-        let mut host = SpeechWindowToClipHost::new();
-        host.push(&frame(48_000, PcmChannelLayout::StereoLeftRight, 0, 480))
-            .unwrap();
-        host.push(&frame(48_000, PcmChannelLayout::StereoLeftRight, 480, 480))
-            .unwrap();
-        let encoded = host.close().unwrap();
-        let clip = conduit_audio::decode_pcm_clip(&encoded).unwrap();
-        assert_eq!(*clip.profile.sample_rate_hz(), 16_000);
-        assert_eq!(*clip.profile.layout(), PcmChannelLayout::Mono);
-        assert_eq!(clip.frame_count, 320);
-    }
-}
+#[path = "speech_recognition_adapter_back/tests.rs"]
+mod tests;

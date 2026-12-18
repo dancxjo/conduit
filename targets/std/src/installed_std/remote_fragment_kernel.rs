@@ -322,7 +322,7 @@ impl InstalledRemoteFragment {
                 Some(host.close()?)
             };
             let output = output
-                .map(|bytes| self.scheduler.store_host_value(&bytes))
+                .map(|bytes| self.scheduler.store_host_value(bytes))
                 .transpose()
                 .map_err(|error| format!("store remote speech-window output: {error:?}"))?
                 .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
