@@ -63,7 +63,7 @@ impl Worker {
             model_name: owner.model_name.clone(),
             next_request_sequence: owner.next_request_sequence,
             active_stream: None,
-            prepared_stream_request: Default::default(),
+            prepared_stream_storage: Default::default(),
             generation_worker: None,
             generation_transport: transport,
         };

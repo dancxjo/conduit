@@ -1,7 +1,8 @@
 //! Bounded framing for a provider pipe. Partial lines are private until the newline.
 use std::io::{self, BufRead};
 
-pub(super) struct ReplyLine {
+#[derive(Default)]
+pub(in crate::hosted_local_model) struct ReplyLine {
     bytes: Vec<u8>,
     maximum: usize,
 }
@@ -26,7 +27,7 @@ impl ReplyLine {
         &self.bytes
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(in crate::hosted_local_model) fn clear(&mut self) {
         self.bytes.clear();
     }
 

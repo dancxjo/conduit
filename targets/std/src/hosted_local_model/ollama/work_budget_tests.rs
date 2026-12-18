@@ -192,7 +192,7 @@ pub(in crate::hosted_local_model::ollama) fn finite_adapter_fixture() -> OllamaL
         model_name: "fixture".into(),
         next_request_sequence: 7,
         active_stream: None,
-        prepared_stream_request: super::stream_poll::PreparedStreamRequest::prepare(
+        prepared_stream_storage: super::stream_poll::PreparedStreamStorage::prepare(
             offered().maximum_input_bytes(),
             "fixture",
         ),

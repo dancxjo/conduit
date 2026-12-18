@@ -143,11 +143,11 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let prepared_stream_request = if offer
+        let prepared_stream_storage = if offer
             .supported_profiles
             .contains(&LocalModelKindProfile::StreamGenerate)
         {
-            super::stream_poll::PreparedStreamRequest::prepare(
+            super::stream_poll::PreparedStreamStorage::prepare(
                 offer.limits.work.maximum_input_bytes(),
                 &self.model_name,
             )
@@ -160,7 +160,7 @@ impl OllamaDiscovery {
             model_name: self.model_name,
             next_request_sequence: 1,
             active_stream: None,
-            prepared_stream_request,
+            prepared_stream_storage,
             generation_worker: None,
             generation_transport: None,
         };

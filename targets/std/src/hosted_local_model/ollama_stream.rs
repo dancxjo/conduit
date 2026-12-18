@@ -9,13 +9,18 @@ use std::io::BufReader;
 
 mod reply_line;
 mod request_body;
-use reply_line::{LineState, ReplyLine};
+use reply_line::LineState;
+pub(super) use reply_line::ReplyLine;
 use request_body::RequestBody;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::task::Poll;
 use std::time::Duration;
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
+
+pub(super) fn prepare_reply_line() -> ReplyLine {
+    ReplyLine::new(MAXIMUM_LINE_BYTES)
+}
 const PIPE_READ_BUFFER_BYTES: usize = 8 * 1024;
 
 #[derive(Deserialize)]
@@ -43,12 +48,16 @@ pub(super) fn generate(
     maximum_output_bytes: u64,
     sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
+    if conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes).is_none() {
+        return empty(Terminal::OutputBoundExhausted);
+    }
+    let mut reply_line = prepare_reply_line();
     let mut session = match Session::spawn(endpoint, timeout_seconds, maximum_output_bytes) {
         Ok(session) => session,
         Err(evidence) => return evidence,
     };
     loop {
-        match session.next(&body) {
+        match session.next(&body, &mut reply_line) {
             Step::Chunk(chunk) => match sink(&chunk) {
                 StreamingChunkDisposition::Accepted => {}
                 StreamingChunkDisposition::Backpressured => {
@@ -72,7 +81,6 @@ pub(super) struct Session {
     child: Child,
     request: Option<RequestBody<ChildStdin>>,
     reader: BufReader<ChildStdout>,
-    reply_line: ReplyLine,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
     terminal_after_chunk: Option<Terminal>,
@@ -87,7 +95,6 @@ impl Session {
         let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
             return Err(empty(Terminal::OutputBoundExhausted));
         };
-        let reply_line = ReplyLine::new(MAXIMUM_LINE_BYTES);
         let url = format!("{endpoint}/api/generate");
         let mut command = Command::new("curl");
         command.args([
@@ -131,23 +138,22 @@ impl Session {
             child,
             request: Some(RequestBody::new(stdin)),
             reader: BufReader::with_capacity(PIPE_READ_BUFFER_BYTES, stdout),
-            reply_line,
             flow,
             finished: false,
             terminal_after_chunk: None,
         })
     }
 
-    pub(super) fn next(&mut self, body: &[u8]) -> Step {
+    pub(super) fn next(&mut self, body: &[u8], reply_line: &mut ReplyLine) -> Step {
         loop {
-            if let Poll::Ready(step) = self.poll_next(body) {
+            if let Poll::Ready(step) = self.poll_next(body, reply_line) {
                 return step;
             }
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
-    pub(super) fn poll_next(&mut self, body: &[u8]) -> Poll<Step> {
+    pub(super) fn poll_next(&mut self, body: &[u8], reply_line: &mut ReplyLine) -> Poll<Step> {
         if self.finished {
             return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
@@ -164,7 +170,7 @@ impl Session {
             return self.poll_exit(terminal);
         }
 
-        match self.reply_line.read(&mut self.reader) {
+        match reply_line.read(&mut self.reader) {
             Ok(LineState::Complete) => {}
             Ok(LineState::Pending) => return Poll::Pending,
             Ok(LineState::BoundExceeded) => {
@@ -174,8 +180,8 @@ impl Session {
                 return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
             }
         }
-        let response = serde_json::from_slice::<GenerateChunk>(self.reply_line.bytes());
-        self.reply_line.clear();
+        let response = serde_json::from_slice::<GenerateChunk>(reply_line.bytes());
+        reply_line.clear();
         let Ok(response) = response else {
             return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
         };

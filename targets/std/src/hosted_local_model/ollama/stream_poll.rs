@@ -3,7 +3,7 @@ use super::{
     configuration_count, LocalModelStreamStep, OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
 };
 use crate::hosted_local_model::{
-    ollama_stream::{empty, Session, Step},
+    ollama_stream::{empty, prepare_reply_line, ReplyLine, Session, Step},
     HostedLocalModelAdapter,
 };
 use conduit_ai::{GeneratedTextFlowEvidence, GeneratedTextFlowTerminal};
@@ -12,12 +12,13 @@ use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
 #[derive(Default)]
-pub(super) struct PreparedStreamRequest {
+pub(super) struct PreparedStreamStorage {
     bytes: Box<[u8]>,
     len: usize,
+    reply_line: ReplyLine,
 }
 
-impl PreparedStreamRequest {
+impl PreparedStreamStorage {
     pub(super) fn prepare(maximum_input_bytes: u64, model_name: &str) -> Self {
         // JSON may escape each input byte to six ASCII bytes. Sixteen bytes
         // cover the context separators, and 256 cover fixed fields and numbers.
@@ -25,11 +26,12 @@ impl PreparedStreamRequest {
         Self {
             bytes: vec![0; bytes].into_boxed_slice(),
             len: 0,
+            reply_line: prepare_reply_line(),
         }
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
+    pub(super) fn exchange(&mut self) -> (&[u8], &mut ReplyLine) {
+        (&self.bytes[..self.len], &mut self.reply_line)
     }
 
     fn encode(&mut self, request: &impl serde::Serialize) -> Result<(), serde_json::Error> {
@@ -93,13 +95,14 @@ impl OllamaLocalModelAdapter {
         if input.len() as u64 > self.offer.limits.work.maximum_input_bytes() {
             return Err(lost());
         }
-        let mut buffer = std::mem::take(&mut self.prepared_stream_request);
+        let mut buffer = std::mem::take(&mut self.prepared_stream_storage);
         let encoded = self
             .generation_request(input, maximum_tokens, true)
             .map_err(|_| lost())
             .and_then(|request| buffer.encode(&request).map_err(|_| lost()));
-        self.prepared_stream_request = buffer;
+        self.prepared_stream_storage = buffer;
         encoded?;
+        self.prepared_stream_storage.reply_line.clear();
         let session = Session::spawn(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
@@ -166,7 +169,7 @@ mod tests {
     #[test]
     fn prepared_request_reuses_exact_storage_for_escaped_json() {
         let adapter = finite_adapter_fixture();
-        let mut storage = PreparedStreamRequest::prepare(8, &adapter.model_name);
+        let mut storage = PreparedStreamStorage::prepare(8, &adapter.model_name);
         let start = storage.bytes.as_ptr();
         for input in ["\0\0\0\0\0\0\0\0", "next"] {
             let request = adapter.generation_request(input, 64, true).unwrap();
@@ -174,7 +177,7 @@ mod tests {
             let probe = crate::allocation_probe::begin();
             storage.encode(&request).unwrap();
             assert_eq!(probe.finish_bytes(), 0);
-            assert_eq!(storage.as_bytes(), expected);
+            assert_eq!(storage.exchange().0, expected);
             assert_eq!(storage.bytes.as_ptr(), start);
         }
     }
@@ -198,8 +201,8 @@ mod tests {
         let input = conduit_ai::encode_generation_context(instruction, data).unwrap();
         adapter.offer.limits.work =
             conduit_ai::LlmWorkBounds::new(input.len() as u64, 1, 1024, 20, 0).unwrap();
-        adapter.prepared_stream_request =
-            PreparedStreamRequest::prepare(input.len() as u64, &adapter.model_name);
+        adapter.prepared_stream_storage =
+            PreparedStreamStorage::prepare(input.len() as u64, &adapter.model_name);
         assert_eq!(adapter.begin_stream_step(&selected, &input), None);
         let wire_request = server.request();
         let (_, payload) = wire_request.split_once("\r\n\r\n").unwrap();
