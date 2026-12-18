@@ -294,12 +294,15 @@ mod tests {
     #[test]
     fn invalid_output_extent_refuses_before_constructing_the_stream_process() {
         let probe = crate::allocation_probe::begin();
+        let expected = empty(Terminal::OutputBoundExhausted);
+        let refusal_bytes = probe.finish_bytes();
+        let probe = crate::allocation_probe::begin();
         let outcome = Session::spawn("http://127.0.0.1:1", "1", Vec::new(), 0);
-        assert_eq!(probe.finish(), 0);
+        assert_eq!(probe.finish_bytes(), refusal_bytes);
         let Err(evidence) = outcome else {
             panic!("zero output extent entered provider execution");
         };
-        assert_eq!(*evidence.terminal(), Terminal::OutputBoundExhausted);
+        assert_eq!(evidence.terminal(), expected.terminal());
     }
 
     #[test]
