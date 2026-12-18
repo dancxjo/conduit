@@ -326,7 +326,7 @@ pub(crate) fn validate_retained_inputs(
 
 pub(super) fn funded_remote_back_budget(
     placement: &conduit_core::PlannedGear,
-) -> Result<BackBudget, String> {
+) -> Result<super::factory::BackBudget, String> {
     if placement.implementation_id.as_str() == conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
     {
         return super::chat_state_back::funding::budget(placement).map(|(budget, _)| budget);
