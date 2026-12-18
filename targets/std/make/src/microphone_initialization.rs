@@ -145,6 +145,7 @@ mod source_tests {
         assert!(
             profile.contains(conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION)
         );
+        assert!(profile.contains(conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION));
         assert!(profile.contains("fixture/usb-microphone/card-CMTECK/device-0"));
     }
 

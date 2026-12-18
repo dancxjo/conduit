@@ -4,11 +4,12 @@ use conduit_host_make::{
     KindConfigurationRule,
 };
 
-pub(super) fn capabilities() -> [conduit_core::CapabilityOffer; 3] {
+pub(super) fn capabilities() -> [conduit_core::CapabilityOffer; 4] {
     [
         conduit_std_offers::whisper_clip_speech_offer(),
         conduit_std_offers::speech_window_to_clip_std_offer(),
         conduit_std_offers::speech_result_to_event_stream_std_offer(),
+        conduit_std_offers::recognized_turn_commit_offer(),
     ]
 }
 
