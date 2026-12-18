@@ -167,6 +167,8 @@ pub(crate) struct DurableHostTruth {
 #[path = "durable_host_control/presentation_host.rs"]
 mod presentation_host;
 
+mod pool_stream_poll;
+pub(crate) use pool_stream_poll::poll_pool_stream;
 mod pool_member_frames;
 use pool_member_frames::{encode_pool_member_hello_frames, exchange_admitted_pool_member_frame};
 mod remote_fragment_driver;
@@ -1296,7 +1298,10 @@ pub(crate) fn prepare_pool_member(
 }
 
 #[cfg(unix)]
-pub(crate) fn release_remote(state_dir: &Path) -> Result<(), String> {
+pub(crate) fn release_remote(
+    state_dir: &Path,
+    identity: &ActivePlayIdentity,
+) -> Result<(), String> {
     use std::os::unix::net::UnixStream;
     let mut token = read_secret(&state_dir.join("control.token"))?;
     let mut stream = UnixStream::connect(state_dir.join("control.sock"))
@@ -1304,6 +1309,7 @@ pub(crate) fn release_remote(state_dir: &Path) -> Result<(), String> {
     let mut request = Request::ReleaseRemote {
         protocol: PROTOCOL,
         token: token.to_vec(),
+        identity: identity.clone(),
     };
     write_sensitive_frame(&mut stream, &request)?;
     stream
@@ -1368,7 +1374,10 @@ pub(crate) fn exchange_remote(
 }
 
 #[cfg(not(unix))]
-pub(crate) fn release_remote(_state_dir: &Path) -> Result<(), String> {
+pub(crate) fn release_remote(
+    _state_dir: &Path,
+    _identity: &ActivePlayIdentity,
+) -> Result<(), String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
 
@@ -2137,6 +2146,11 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 hello_frames: preparation.hello_frames,
             })
             .unwrap_or_else(|code| refused(&code)),
+        Request::PollPoolStream {
+            protocol,
+            active_play_id,
+            ..
+        } if protocol == PROTOCOL => pool_stream_poll::handle_poll(runtime, &active_play_id),
         Request::ExchangeRemote {
             protocol,
             mut frame,
@@ -2174,10 +2188,18 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 active: exchange.active,
             })
             .unwrap_or_else(|code| refused(&code)),
-        Request::ReleaseRemote { protocol, .. } if protocol == PROTOCOL => runtime
-            .release_remote()
-            .map(|()| Response::RemoteReleased { protocol: PROTOCOL })
-            .unwrap_or_else(|code| refused(&code)),
+        Request::ReleaseRemote {
+            protocol, identity, ..
+        } if protocol == PROTOCOL => match runtime.remote_fragment.as_ref() {
+            Some(fragment) if fragment.identity() != &identity => {
+                refused("remote-release-play-mismatch")
+            }
+            Some(_) => runtime
+                .release_remote()
+                .map(|()| Response::RemoteReleased { protocol: PROTOCOL })
+                .unwrap_or_else(|code| refused(&code)),
+            None => Response::RemoteReleased { protocol: PROTOCOL },
+        },
         _ => refused("protocol"),
     }
 }
@@ -2894,6 +2916,31 @@ mod tests {
             .unwrap()
             .responses
             .is_empty());
-        runtime.release_remote().unwrap();
+        let token = [37; 32];
+        let current = prepared.identity;
+        let stale = conduit_core::bind_active_play(
+            &current.plan_id,
+            &current.host_id,
+            &current.boot_id,
+            current.play_sequence.checked_add(1).unwrap(),
+        );
+        let release = |identity| Request::ReleaseRemote {
+            protocol: PROTOCOL,
+            token: token.to_vec(),
+            identity,
+        };
+        assert!(matches!(
+            handle(release(stale), &token, &mut runtime),
+            Response::Refused { code, .. } if code == "remote-release-play-mismatch"
+        ));
+        assert_eq!(
+            runtime.remote_fragment.as_ref().unwrap().identity(),
+            &current
+        );
+        assert!(matches!(
+            handle(release(current), &token, &mut runtime),
+            Response::RemoteReleased { protocol: PROTOCOL }
+        ));
+        assert!(runtime.remote_fragment.is_none());
     }
 }

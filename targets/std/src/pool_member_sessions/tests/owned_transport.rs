@@ -16,6 +16,11 @@ struct Endpoint {
 
 impl Endpoint {
     fn prepare(socket: UnixStream, binding: SessionBinding, role: SessionRole) -> Self {
+        let machine = SessionMachine::new(binding.clone(), role).unwrap();
+        Self::with_machine(socket, binding, machine)
+    }
+
+    fn with_machine(socket: UnixStream, binding: SessionBinding, machine: SessionMachine) -> Self {
         socket
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -25,7 +30,7 @@ impl Endpoint {
         let maximum = binding.attachment.limits.maximum_frame_bytes as usize;
         Self {
             socket,
-            machine: SessionMachine::new(binding.clone(), role).unwrap(),
+            machine,
             binding,
             input: vec![0; maximum],
             output: vec![0; maximum],
@@ -93,12 +98,36 @@ fn binding() -> SessionBinding {
 }
 
 #[test]
-fn selected_request_session_crosses_owned_socket_with_exact_handshake() {
-    let binding = binding();
+fn selected_consumer_and_worker_exchange_both_port_directions_over_owned_sockets() {
+    let (plan, selection, consumer) = exact_plan();
+    let mut host = crate::StdHost::new().advertisement().clone();
+    host.host_id = HostId::from("host/client");
+    host.offer_generation = OfferGeneration(1);
+    host.boot_id = BootId::from("boot/stale-client");
+    assert!(
+        PoolMemberSessions::prepare_consumer(&plan, selection.clone(), &consumer, &host).is_err()
+    );
+    host.boot_id = BootId::from("boot/client");
+    let owner =
+        PoolMemberSessions::prepare_consumer(&plan, selection.clone(), &consumer, &host).unwrap();
+    let worker =
+        PoolMemberSessions::prepare(&plan, selection, &consumer, &HostId::from("host/worker"))
+            .unwrap();
+    for (owner, worker) in owner.sessions.into_iter().zip(worker.sessions) {
+        assert_eq!(owner.binding.identity(), worker.binding.identity());
+        let (sender, receiver) = match owner.direction {
+            PoolMemberSessionDirection::Input => (owner, worker),
+            PoolMemberSessionDirection::Output => (worker, owner),
+        };
+        exchange_selected_value(sender, receiver);
+    }
+}
+
+fn exchange_selected_value(sender: PoolMemberSession, receiver: PoolMemberSession) {
     let (left, right) = UnixStream::pair().unwrap();
-    let mut source = Endpoint::prepare(left, binding.clone(), SessionRole::Source);
+    let mut source = Endpoint::with_machine(left, sender.binding, sender.machine);
     let worker = std::thread::spawn(move || {
-        let mut sink = Endpoint::prepare(right, binding, SessionRole::Sink);
+        let mut sink = Endpoint::with_machine(right, receiver.binding, receiver.machine);
         assert!(matches!(sink.receive().unwrap(), SessionMessage::Hello(_)));
         sink.hello();
         assert!(matches!(sink.receive().unwrap(), SessionMessage::Ready));

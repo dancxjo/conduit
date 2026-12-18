@@ -6,6 +6,7 @@ pub(super) fn install(
     startup: &mut StartupCatalog,
     profiles: &mut ProfileCatalog,
 ) -> Result<(), String> {
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(startup, profiles)?;
     conduit_tongues::install_speech_recognition_catalog(startup, profiles)?;
     conduit_face::install_spoken_mask_catalog(startup, profiles)?;
     // The sound catalog owns audio/play; do not install it a second time.
@@ -101,6 +102,32 @@ mod tests {
     }
 
     #[test]
+    fn public_catalog_checks_and_expands_finite_microphone_capture() {
+        let source = super::super::parse(
+            r#"
+plot microphone-capture-rehearsal (
+    pcm: PcmFrames...| >>
+) {
+    microphone: media/capture-microphone-pcm
+    "capture" >> microphone.request
+    microphone.pcm >> pcm
+}
+"#,
+        )
+        .unwrap();
+        source.check().unwrap();
+        let authored = source.expand_entry_for_authoring().unwrap();
+        assert!(authored.expanded.gears.iter().any(|gear| {
+            gear.kind_id.as_str() == conduit_semantic_catalog::MICROPHONE_PCM_SOURCE_KIND
+        }));
+        let [output] = authored.output_bindings.as_slice() else {
+            panic!("finite capture must expose one PCM output");
+        };
+        assert_eq!(output.front_port_id.as_str(), "pcm");
+        assert_eq!(output.gear_port_id.as_str(), "pcm");
+    }
+
+    #[test]
     fn public_catalog_checks_and_expands_the_committed_transcript() {
         let source = super::super::parse(include_str!(
             "../../../../plots/live-transcript/main.conduit"
@@ -114,6 +141,37 @@ mod tests {
             .gears
             .iter()
             .any(|gear| gear.kind_id.as_str() == "face/text"));
+    }
+
+    #[test]
+    fn installed_catalog_expands_both_shipped_episode_memory_loops() {
+        for (source, compose) in [
+            (
+                include_str!("../../../../plots/episode-loop/main.conduit"),
+                "body/episode-compose",
+            ),
+            (
+                include_str!("../../../../plots/experience-episode-loop/main.conduit"),
+                "body/episode-compose-experience",
+            ),
+        ] {
+            let program = super::super::parse(source).unwrap();
+            let form = program.expand_entry_for_authoring().unwrap();
+            for kind in [
+                compose,
+                "body/episode-memory",
+                "body/episode-retain",
+                "llm/generate-flow",
+            ] {
+                assert!(
+                    form.expanded
+                        .gears
+                        .iter()
+                        .any(|gear| gear.kind_id.as_str() == kind),
+                    "missing {kind}"
+                );
+            }
+        }
     }
 
     #[test]

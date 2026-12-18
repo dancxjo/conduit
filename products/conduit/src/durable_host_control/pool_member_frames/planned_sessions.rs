@@ -3,8 +3,8 @@
 use conduit_core::*;
 use conduit_std_host::pool_member_sessions::PoolMemberSessions;
 
-pub(super) fn sessions() -> PoolMemberSessions {
-    let (plan, selection, consumer) = exact_plan();
+pub(super) fn sessions(streamed: bool) -> PoolMemberSessions {
+    let (plan, selection, consumer) = exact_plan(streamed);
     assert!(verify_plan(&plan));
     PoolMemberSessions::prepare(&plan, selection, &consumer, &HostId::from("host/worker")).unwrap()
 }
@@ -103,7 +103,7 @@ fn fragment(
     }
 }
 
-fn exact_plan() -> (Plan, PoolSelectionEvidence, PlacementId) {
+fn exact_plan(streamed: bool) -> (Plan, PoolSelectionEvidence, PlacementId) {
     let consumer_id = PlacementId::from("placement/client");
     let input = PortDescriptor {
         port_id: PortId::from("prompt"),
@@ -114,9 +114,17 @@ fn exact_plan() -> (Plan, PoolSelectionEvidence, PlacementId) {
     };
     let output = PortDescriptor {
         port_id: PortId::from("text"),
-        value_kind: KindId::from("value/text"),
+        value_kind: KindId::from(if streamed {
+            conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND
+        } else {
+            "value/text"
+        }),
         direction: PortDirection::Output,
-        temporal: PortTemporal::Value,
+        temporal: if streamed {
+            PortTemporal::Flow { closes: true }
+        } else {
+            PortTemporal::Value
+        },
         abnormal_kind: None,
     };
     let pool_id = SharedPoolId::from("pool/workers");

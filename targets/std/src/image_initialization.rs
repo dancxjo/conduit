@@ -92,6 +92,7 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
+                    | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
                     .iter()
@@ -277,6 +278,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::patchbay_interaction_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::text_literal_offer());
         }
         initial.project_native(
             &config,

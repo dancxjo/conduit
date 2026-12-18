@@ -194,6 +194,7 @@ fn clear_token(request: &mut Request) {
         | Request::ObserveLocalModelPool { .. }
         | Request::PrepareRemote { .. }
         | Request::PreparePoolMember { .. }
+        | Request::PollPoolStream { .. }
         | Request::ExchangeRemote { .. }
         | Request::ReleaseRemote { .. } => {
             unreachable!("Body control client only sends Body and Birth requests")
