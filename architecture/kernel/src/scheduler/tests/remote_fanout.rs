@@ -17,15 +17,23 @@ fn scheduler_with_bound(
     policy: AssignedPressurePolicy,
     bound: u32,
 ) -> FanoutScheduler {
-    let endpoints = [RemoteEndpointId(0), RemoteEndpointId(1)];
-    let mut routes = FixedRoutes::<2, 1>::new(PORTS as u16);
-    routes.seal().unwrap();
     let signs = FixedSignLog::<16>::new_with_remote_storage(
         (16 * core::mem::size_of::<crate::KernelEvent>()) as u32,
         remote_items,
         crate::remote_sign_storage_bytes(remote_items).unwrap(),
     )
     .unwrap();
+    scheduler_with_signs(policy, bound, signs)
+}
+
+fn scheduler_with_signs<E: SignSink>(
+    policy: AssignedPressurePolicy,
+    bound: u32,
+    signs: E,
+) -> FixedScheduler<Driver, FixedValueStore<2, 4>, E, 2, 2, PORTS, 2, 2, 1> {
+    let endpoints = [RemoteEndpointId(0), RemoteEndpointId(1)];
+    let mut routes = FixedRoutes::<2, 1>::new(PORTS as u16);
+    routes.seal().unwrap();
     let capacity = |slot_start| CordCapacity {
         slot_start,
         item_capacity: 1,
@@ -214,6 +222,70 @@ fn empty_remote_fanout_preserves_admitted_coalescing_policy() {
     }
     assert_eq!(scheduler.values().used_items(), 1);
     assert_eq!(scheduler.values().used_bytes(), 0);
+}
+
+#[test]
+fn remote_fanout_coalescing_reports_only_committed_replacements() {
+    use crate::debug_observation::{
+        DebugEventKind, DebugExecutionIdentity, DebugNodeBinding, DebugObservationBuffer,
+        DebugObservationRecord, DebugSubject, ObservedSignSink,
+    };
+    let execution = DebugExecutionIdentity {
+        body: [3; 32],
+        plan: [4; 32],
+        play: [5; 32],
+    };
+    let inner = FixedSignLog::<16>::new_with_remote_storage(
+        (16 * core::mem::size_of::<crate::KernelEvent>()) as u32,
+        16,
+        crate::remote_sign_storage_bytes(16).unwrap(),
+    )
+    .unwrap();
+    let mut signs = ObservedSignSink::detached(
+        inner,
+        execution,
+        [DebugNodeBinding { host: 0, plot: 0 }; 2],
+        [[None; PORTS]; 2],
+    );
+    signs
+        .attach(
+            DebugObservationBuffer::<8>::new(
+                execution,
+                8,
+                8 * core::mem::size_of::<DebugObservationRecord>() as u32,
+                8,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut scheduler = scheduler_with_signs(AssignedPressurePolicy::CoalesceLatest, 4, signs);
+    assert_eq!(
+        scheduler.admit_remote_input_fanout(&TARGETS, 0, b"seed"),
+        Ok(RemoteIngressOutcome::Accepted { sequence: 0 }),
+    );
+    assert_eq!(scheduler.signs.observations().unwrap().len(), 0);
+    assert_eq!(
+        scheduler.admit_remote_input_fanout(
+            &[TARGETS[0], (RemoteEndpointId(99), CordId(1))],
+            1,
+            b"bad"
+        ),
+        Err(SchedulerError::InvalidRemoteCordAccess),
+    );
+    assert_eq!(scheduler.signs.observations().unwrap().len(), 0);
+    assert_eq!(
+        scheduler.admit_remote_input_fanout(&TARGETS, 1, b""),
+        Ok(RemoteIngressOutcome::Accepted { sequence: 1 }),
+    );
+    let history = scheduler.signs.observations().unwrap();
+    assert_eq!(history.len(), 2);
+    for (index, (_, cord)) in TARGETS.iter().enumerate() {
+        let record = history.record(index).unwrap();
+        assert_eq!(record.kind, DebugEventKind::ValueCoalesced);
+        assert_eq!(record.subject, DebugSubject::Cord(*cord));
+        assert_eq!(record.value_bytes, 0);
+    }
+    assert_eq!(scheduler.signs.inner().events().count(), 4);
 }
 
 #[test]
