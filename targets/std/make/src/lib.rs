@@ -173,6 +173,9 @@ fn package_catalog() -> PackageCatalogContribution {
                     conduit_std_offers::AMBIENT_HOME_SOURCE_BASE.into(),
                 ));
             }
+            if implementation == conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION {
+                prerequisites.push(PrerequisiteNode::Base("speech/recognizer".into()));
+            }
             if implementation == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION {
                 prerequisites.push(PrerequisiteNode::Base("audio/speaker".into()));
             }
