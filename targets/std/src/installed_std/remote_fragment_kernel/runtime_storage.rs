@@ -25,6 +25,7 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(chat_state::RemoteChatState::preparation_bytes(fragment)?)?;
         add(super::super::whisper_language::WhisperLanguages::retained_backing_bytes(fragment)?)?;
         add(super::super::speech_recognition_adapter_back::window_hosts_backing_bytes(fragment)?)?;
         add(super::super::speech_endpoint_back::owned_backing_bytes(

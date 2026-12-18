@@ -175,7 +175,10 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
             | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
             | conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
-            | conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION => 0,
+            | conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
