@@ -153,6 +153,21 @@ mod tests {
     };
     #[test]
     fn actual_initialized_recognizer_enters_original_image_registry_without_capture_or_spawn() {
+        assert_selected_recognizer(
+            "speech/recognize-clip",
+            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
+        );
+    }
+
+    #[test]
+    fn actual_initialized_recognizer_selects_clip_flow_without_advertising_singleton() {
+        assert_selected_recognizer(
+            "speech/recognize-clips",
+            conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION,
+        );
+    }
+
+    fn assert_selected_recognizer(kind: &str, implementation: &str) {
         let root = std::env::temp_dir().join(format!(
             "conduit-initial-whisper-{}-{}",
             std::process::id(),
@@ -193,10 +208,7 @@ mod tests {
         configuration.bases.push(ConfigurationBase {kind:"speech/recognizer".into(),implementation:Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into()),implementations:vec![],initialization:Some(serde_json::from_value(serde_json::json!({"executable":executable,"executable_sha256":discovery.executable_sha256,"model":model,"model_sha256":discovery.model_sha256,"model_bytes":discovery.model_bytes,"language_coverage":root.join("coverage.native"),"language_coverage_sha256":coverage_sha,"threads":1,"timeout_milliseconds":2000})).unwrap())});
         for (kind, implementation) in [
             ("time/tick", conduit_std_offers::TICK_IMPLEMENTATION),
-            (
-                "speech/recognize-clip",
-                conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
-            ),
+            (kind, implementation),
         ] {
             configuration.capabilities.push(CapabilityIntent {
                 kind: kind.into(),
@@ -266,6 +278,10 @@ mod tests {
         );
         assert!(host.microphone.is_none());
         assert_eq!(host.advertisement.capabilities.len(), 2);
+        assert!(host.advertisement.capabilities.iter().any(|offer| {
+            offer.kind_id.as_str() == kind
+                && offer.implementation.implementation_id.as_str() == implementation
+        }));
         assert!(host
             .attach_whisper_clip_recognizer(adapter())
             .unwrap_err()
