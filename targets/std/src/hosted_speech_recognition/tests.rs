@@ -122,6 +122,37 @@ printf ' [BLANK_AUDIO]\n' > "$2.txt"
 }
 
 #[test]
+fn exact_digital_silence_carries_no_speech_without_spawning_whisper() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 19\n");
+    let mut adapter = discover(&executable, &model)
+        .initialize(WhisperLimits::clip_recognition(1, Duration::from_secs(2)))
+        .unwrap();
+    let block = pcm(&[0; 4]);
+    let clip = conduit_audio::encode_pcm_clip(&[&block]).unwrap();
+    let encoded = adapter.recognize_clip(&clip, &english(), || false).unwrap();
+    assert!(matches!(
+        conduit_tongues::decode_speech_recognition_result(&encoded).unwrap(),
+        conduit_tongues::SpeechRecognitionResult::NoSpeech(_)
+    ));
+    let receipt = adapter.take_receipt().unwrap();
+    assert_eq!(receipt.audio_sha256, Sha256::digest(&clip).as_slice());
+    assert_eq!(receipt.text_sha256, None);
+    assert_eq!(receipt.diagnostic_bytes, 0);
+    assert_eq!(
+        adapter.recognize_clip(&clip, &english(), || true),
+        Err(WhisperFailure::Cancelled)
+    );
+    let block = pcm(&[0, 0, 0, 1]);
+    let clip = conduit_audio::encode_pcm_clip(&[&block]).unwrap();
+    assert_eq!(
+        adapter.recognize_clip(&clip, &english(), || false),
+        Err(WhisperFailure::ProviderLost)
+    );
+    drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn timeout_kills_provider_and_missing_output_is_failure() {
     let (root, executable, model) = fixture("#!/bin/sh\nsleep 2\n");
     let mut adapter = discover(&executable, &model)
