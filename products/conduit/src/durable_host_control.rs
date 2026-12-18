@@ -290,6 +290,7 @@ impl DurableHostRuntime {
         plan: &Plan,
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
+        demand: Option<&conduit_std_host::LocalModelPoolDemand>,
     ) -> Result<DurableRemotePreparation, String> {
         let advertisement = self.host.advertisement().clone();
         if advertisement.boot_id.as_str() != expected_boot_id
@@ -342,17 +343,25 @@ impl DurableHostRuntime {
             })
             .ok_or_else(|| "host-fragment-absent".to_string())?;
         let admitted = self.host.prepare_remote_fragment(fragment)?;
-        let mut member =
-            match self
-                .host
-                .prepare_local_model_pool_member(plan, selection, consumer_placement_id)
-            {
-                Ok(member) => member,
-                Err(error) => {
-                    self.host.release_remote_fragment(admitted)?;
-                    return Err(error);
-                }
-            };
+        let prepared_member = match demand {
+            Some(binding) => self.host.prepare_local_model_pool_member_for_bound_request(
+                plan,
+                selection,
+                consumer_placement_id,
+                binding,
+            ),
+            None => {
+                self.host
+                    .prepare_local_model_pool_member(plan, selection, consumer_placement_id)
+            }
+        };
+        let mut member = match prepared_member {
+            Ok(member) => member,
+            Err(error) => {
+                self.host.release_remote_fragment(admitted)?;
+                return Err(error);
+            }
+        };
         let hello_frames = match encode_pool_member_hello_frames(member.sessions_mut()) {
             Ok(frames) => frames,
             Err(error) => {
@@ -1239,6 +1248,7 @@ pub(crate) fn prepare_pool_member(
     plan: Plan,
     selection: PoolSelectionEvidence,
     consumer_placement_id: PlacementId,
+    demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
 ) -> Result<DurableRemotePreparation, String> {
     use std::os::unix::net::UnixStream;
     let mut token = read_secret(&state_dir.join("control.token"))?;
@@ -1252,6 +1262,7 @@ pub(crate) fn prepare_pool_member(
         plan: Box::new(plan),
         selection,
         consumer_placement_id,
+        demand,
     };
     write_sensitive_frame(&mut stream, &request)?;
     stream
@@ -1293,6 +1304,7 @@ pub(crate) fn prepare_pool_member(
     _plan: Plan,
     _selection: PoolSelectionEvidence,
     _consumer_placement_id: PlacementId,
+    _demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
 ) -> Result<DurableRemotePreparation, String> {
     Err("no reviewed local durable host control carrier exists on this platform".into())
 }
@@ -2131,6 +2143,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             plan,
             selection,
             consumer_placement_id,
+            demand,
             ..
         } if protocol == PROTOCOL => runtime
             .prepare_pool_member(
@@ -2139,6 +2152,7 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
                 &plan,
                 selection,
                 &consumer_placement_id,
+                demand.as_deref(),
             )
             .map(|preparation| Response::RemotePrepared {
                 protocol: PROTOCOL,
