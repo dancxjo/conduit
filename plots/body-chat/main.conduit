@@ -24,3 +24,14 @@ plot body-chat (
     text.text >> prompt.response
     prompt.body-message >> ui.message
 }
+
+# A resident encounter gives chat its own Body Fore names alongside other Plots.
+plot resident-body-chat (
+    >> chat-interaction: FaceInteraction...|
+    chat-face: Face...| >>
+) {
+    conversation: body-chat
+
+    chat-interaction >> conversation.interaction
+    conversation.face >> chat-face
+}

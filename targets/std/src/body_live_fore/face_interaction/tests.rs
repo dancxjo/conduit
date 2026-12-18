@@ -36,7 +36,7 @@ fn chat_plan(source: &str) -> Plan {
         )
         .map(|(direction, port)| {
             let bytes = match port.as_str() {
-                "interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
+                "interaction" | "chat-interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
                 "face" => conduit_face::MAX_FACE_TOTAL_BYTES,
                 "incoming-message" => {
                     conduit_net::MAXIMUM_EXTERNAL_WEBSOCKET_MESSAGE_BYTES as usize
@@ -174,6 +174,40 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
             Err(conduit_face::FaceInteractionRefusal::DuplicateDelivery)
         );
     });
+}
+
+#[test]
+fn named_resident_interaction_refuses_the_default_fore_identity() {
+    let source = SOURCE
+        .replace(">> interaction:", ">> chat-interaction:")
+        .replace(
+            "interaction >> submit.interaction",
+            "chat-interaction >> submit.interaction",
+        );
+    let plan = chat_plan(&source);
+    let selected = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    let control = RunControl::default();
+    assert!(BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &selected.placement_id,
+        control.clone(),
+        2,
+    )
+    .is_err());
+    let queue = BodyLiveForeQueue::for_face_interaction_fore(
+        &plan,
+        &selected.placement_id,
+        &conduit_core::port_id("chat-interaction"),
+        control,
+        2,
+    )
+    .unwrap();
+    assert_eq!(queue.port(), selected);
+    assert_eq!(queue.port().gear_port_id.as_str(), "interaction");
 }
 
 #[test]

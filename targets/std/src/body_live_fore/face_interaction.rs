@@ -10,6 +10,24 @@ impl BodyLiveForeQueue {
         control: RunControl,
         maximum_items: u16,
     ) -> Result<Self, String> {
+        Self::for_face_interaction_fore(
+            plan,
+            owner,
+            &conduit_core::port_id("interaction"),
+            control,
+            maximum_items,
+        )
+    }
+
+    /// Prepare a queue for an explicitly named resident interaction Fore.
+    /// The declared host-side Gear port and the sealed placement stay exact.
+    pub fn for_face_interaction_fore(
+        plan: &Plan,
+        owner: &conduit_core::PlacementId,
+        fore: &conduit_core::PortId,
+        control: RunControl,
+        maximum_items: u16,
+    ) -> Result<Self, String> {
         if !verify_plan(plan) || !plan.activations.is_empty() || maximum_items == 0 {
             return Err("FaceInteraction ingress requires a sealed finite ordinary Plan".into());
         }
@@ -24,7 +42,7 @@ impl BodyLiveForeQueue {
             return Err("FaceInteraction ingress requires one exact input Fore".into());
         };
         if port.track != ConnectionTrack::Payload
-            || port.front_port_id.as_str() != "interaction"
+            || &port.front_port_id != fore
             || port.gear_port_id.as_str() != "interaction"
             || &port.placement_id != owner
             || port.temporal != (PortTemporal::Flow { closes: true })
