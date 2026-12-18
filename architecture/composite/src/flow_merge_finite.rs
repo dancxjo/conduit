@@ -117,6 +117,9 @@ impl<const PORTS: usize> StepBack<PORTS> for FlowMergeFiniteBack {
             {
                 return fail(1072);
             }
+            if !io.output_ready_for(PortId(0), reference.byte_len) {
+                return StepOutcome::Await;
+            }
             self.output[..bytes.len()].copy_from_slice(bytes);
             self.staged = Some(bytes.len());
             self.staged_side = Some(side);
