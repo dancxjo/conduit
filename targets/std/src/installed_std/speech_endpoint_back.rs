@@ -167,3 +167,7 @@ fn prepare(
         RecognizedTurnCommitBack::new(INPUT_BYTES),
     ))
 }
+
+#[cfg(test)]
+#[path = "speech_endpoint_tests.rs"]
+mod tests;
