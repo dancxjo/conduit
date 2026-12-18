@@ -141,3 +141,45 @@ fn prepare(
         flow: placement.kind_id.as_str() == conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::{HostCallOutcome, ValueRef};
+
+    #[test]
+    fn recognized_text_retains_completion_until_full_cord_byte_credit() {
+        for flow in [false, true] {
+            let id = RequestId(0);
+            let mut back = RecognitionTextBack {
+                pending: Some(id),
+                next_request: 1,
+                emitted: false,
+                flow,
+            };
+            let value = ValueRef {
+                slot: 0,
+                generation: 1,
+                byte_len: 12,
+            };
+            let completion = Some((
+                id,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(BoundedValueRef::new(value, 12).unwrap()),
+                    failure: None,
+                },
+            ));
+            let bytes = StepInputBytes::test_frame([None], None);
+            let mut blocked = StepIo::test_frame([None], [false], [Some(11)], completion, 8);
+            assert_eq!(back.step(&mut blocked, &bytes), StepOutcome::Await);
+            assert!(!blocked.test_host_completion_consumed());
+            assert_eq!(blocked.test_output(PortId(0)), None);
+
+            let mut ready = StepIo::test_frame([None], [false], [Some(12)], completion, 8);
+            assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+            assert!(ready.test_host_completion_consumed());
+            assert_eq!(ready.test_output(PortId(0)), Some(value));
+        }
+    }
+}
