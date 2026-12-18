@@ -177,53 +177,38 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
 }
 
 #[test]
-fn named_resident_interaction_refuses_the_default_fore_identity() {
+fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     let source = SOURCE
-        .replace(">> interaction:", ">> chat-interaction:")
+        .replace(
+            ">> interaction: FaceInteraction",
+            ">> chat-interaction: FaceInteraction",
+        )
         .replace(
             "interaction >> submit.interaction",
             "chat-interaction >> submit.interaction",
         );
     let plan = chat_plan(&source);
-    let selected = plan.fragments[0]
+    let input = plan.fragments[0]
         .fore_ports
         .iter()
         .find(|port| port.direction == PortDirection::Input)
         .unwrap();
-    let control = RunControl::default();
-    assert!(BodyLiveForeQueue::for_face_interaction_plan(
+    assert_eq!(input.front_port_id.as_str(), "chat-interaction");
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
         &plan,
-        &selected.placement_id,
-        control.clone(),
-        2,
-    )
-    .is_err());
-    let queue = BodyLiveForeQueue::for_face_interaction_fore(
-        &plan,
-        &selected.placement_id,
-        &conduit_core::port_id("chat-interaction"),
-        control,
-        2,
+        &input.placement_id,
+        RunControl::default(),
+        3,
     )
     .unwrap();
-    assert!(BodyLiveForeQueue::for_face_interaction_fore(
-        &plan,
-        &selected.placement_id,
-        &conduit_core::port_id("other-interaction"),
-        RunControl::default(),
-        2,
-    )
-    .is_err());
-    assert!(BodyLiveForeQueue::for_face_interaction_fore(
+    assert!(BodyLiveForeQueue::for_face_interaction_plan(
         &plan,
         &conduit_core::PlacementId::from("wrong-placement"),
-        &conduit_core::port_id("chat-interaction"),
         RunControl::default(),
         2,
     )
     .is_err());
-    assert_eq!(queue.port(), selected);
-    assert_eq!(queue.port().gear_port_id.as_str(), "interaction");
+    assert_eq!(queue.port(), input);
 }
 
 #[test]
