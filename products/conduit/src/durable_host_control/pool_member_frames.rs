@@ -120,6 +120,8 @@ pub(super) fn exchange_admitted_pool_member_frame(
                 && member.is_streaming_generation() =>
         {
             member.acknowledge_stream_chunk(sequence)?;
+            // Delivery returns output credit. Forward a ready chunk in this exchange.
+            responses.extend(stream::poll_admitted_pool_stream(host, member)?.responses);
         }
         SessionMessage::InputClosed { .. } if member.is_streaming_generation() => {
             stream::complete_closed_input(member.sessions_mut(), &mut responses)?;
