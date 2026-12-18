@@ -110,6 +110,10 @@ impl InitialWhisper {
         {
             return Err("initialized recognizer artifacts/limits/Language coverage differ from checked Source".into());
         }
+        let mut flow_offer = conduit_std_offers::whisper_clip_flow_offer();
+        flow_offer
+            .realization_properties
+            .clone_from(&offer.realization_properties);
         Ok(Self {
             entry: BaseProviderEntry {
                 base_id: bases[0].id.as_str().into(),
@@ -119,7 +123,7 @@ impl InitialWhisper {
                 mechanism_family: "speech/recognizer".into(),
                 enforcement_class: BaseEnforcementClass::Cooperative,
                 lifecycle: BaseLifecycle::Ready,
-                capabilities: vec![offer],
+                capabilities: vec![offer, flow_offer],
                 resources: vec![resource_offer(
                     &budgets[0].id,
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,
