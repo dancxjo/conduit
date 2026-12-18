@@ -212,6 +212,13 @@ impl WhisperSpeechAdapter {
         offer
     }
 
+    pub(crate) fn clip_flow_offer(&self) -> conduit_core::CapabilityOffer {
+        let mut offer = conduit_std_offers::whisper_clip_flow_offer();
+        offer.realization_properties =
+            crate::hosted_language::properties(self.discovery.coverage.as_ref());
+        offer
+    }
+
     pub fn recognize(
         &mut self,
         encoded: &[u8],

@@ -100,7 +100,9 @@ fn prepare_owned(placement: &conduit_core::PlannedGear) -> Result<PreparedLangua
 fn is_recognition(placement: &conduit_core::PlannedGear) -> bool {
     matches!(
         placement.kind_id.as_str(),
-        conduit_tongues::SPEECH_RECOGNIZE_KIND | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+        conduit_tongues::SPEECH_RECOGNIZE_KIND
+            | conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND
+            | conduit_tongues::SPEECH_RECOGNIZE_CLIPS_KIND
     )
 }
 

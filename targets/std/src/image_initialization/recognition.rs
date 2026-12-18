@@ -110,10 +110,7 @@ impl InitialWhisper {
         {
             return Err("initialized recognizer artifacts/limits/Language coverage differ from checked Source".into());
         }
-        let mut flow_offer = conduit_std_offers::whisper_clip_flow_offer();
-        flow_offer
-            .realization_properties
-            .clone_from(&offer.realization_properties);
+        let flow_offer = adapter.clip_flow_offer();
         Ok(Self {
             entry: BaseProviderEntry {
                 base_id: bases[0].id.as_str().into(),
