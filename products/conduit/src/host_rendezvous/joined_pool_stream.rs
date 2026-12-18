@@ -1,4 +1,4 @@
-//! Poll one selected pool member while its joined Line remains interruptible.
+//! Retain one joined pool member and poll its streamed outputs.
 
 use super::{decode_joined, receive_joined, JoinedIngress, RendezvousLine};
 use conduit_core::{ActivePlayIdentity, Plan, PoolSelectionEvidence};
@@ -6,30 +6,38 @@ use std::{path::Path, time::Duration};
 
 pub(super) struct JoinedPoolStream<'a> {
     state_dir: &'a Path,
-    stream: Option<ActivePlayIdentity>,
+    member: Option<PreparedPoolMember>,
     poll_due: bool,
+}
+
+struct PreparedPoolMember {
+    identity: ActivePlayIdentity,
+    streamed: bool,
 }
 
 impl<'a> JoinedPoolStream<'a> {
     pub(super) fn new(state_dir: &'a Path) -> Self {
         Self {
             state_dir,
-            stream: None,
+            member: None,
             poll_due: false,
         }
     }
 
     pub(super) fn prepared(&mut self, streamed: bool, identity: &ActivePlayIdentity) {
-        self.stream = streamed.then(|| identity.clone());
+        self.member = Some(PreparedPoolMember {
+            identity: identity.clone(),
+            streamed,
+        });
         self.poll_due = false;
     }
 
     pub(super) fn exchanged(&mut self) {
-        self.poll_due = self.stream.is_some();
+        self.poll_due = self.member.as_ref().is_some_and(|member| member.streamed);
     }
 
     pub(super) fn released(&mut self) {
-        self.stream = None;
+        self.member = None;
         self.poll_due = false;
     }
 
@@ -42,12 +50,12 @@ impl<'a> JoinedPoolStream<'a> {
                 return decode_joined(frame);
             }
             let active = self
-                .stream
+                .member
                 .as_ref()
                 .ok_or("pool poll lost its retained remote Play")?;
             let exchange = crate::durable_host_control::poll_pool_stream(
                 self.state_dir,
-                active.active_play_id.as_str(),
+                active.identity.active_play_id.as_str(),
             )?;
             for response in exchange.responses {
                 line.send(&response)?;
@@ -60,10 +68,11 @@ impl<'a> JoinedPoolStream<'a> {
 
 impl Drop for JoinedPoolStream<'_> {
     fn drop(&mut self) {
-        if let Some(active) = self.stream.as_ref() {
-            if let Err(error) = crate::durable_host_control::release_remote(self.state_dir, active)
+        if let Some(member) = self.member.as_ref() {
+            if let Err(error) =
+                crate::durable_host_control::release_remote(self.state_dir, &member.identity)
             {
-                eprintln!("release disconnected pool stream: {error}");
+                eprintln!("release disconnected pool member: {error}");
             }
         }
     }
@@ -88,4 +97,86 @@ pub(super) fn requires_stream(
         return Err("streamed pool requires an interruptible joined Line".into());
     }
     Ok(streamed)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use conduit_core::bind_active_play;
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
+        thread,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn disconnected_single_result_releases_exact_play_over_durable_control() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("conduit-pool-{}-{unique}", std::process::id()));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let token = [42_u8; 32];
+        fs::write(directory.join("control.token"), token).unwrap();
+        let listener = UnixListener::bind(directory.join("control.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let identity = bind_active_play(
+            &"plan/pool-release".into(),
+            &"host/pool-release".into(),
+            &"boot/pool-release".into(),
+            7,
+        );
+        let received = thread::scope(|scope| {
+            let service = scope.spawn(|| {
+                let expires = Instant::now() + Duration::from_secs(2);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if Instant::now() >= expires {
+                                return None;
+                            }
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(error) => panic!("accept fixture control: {error}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                stream.read_to_end(&mut request).unwrap();
+                stream
+                    .write_all(br#"{"kind":"remote-released","protocol":1}"#)
+                    .unwrap();
+                Some(serde_json::from_slice::<serde_json::Value>(&request).unwrap())
+            });
+            {
+                let mut line = JoinedPoolStream::new(&directory);
+                line.prepared(false, &identity);
+                line.exchanged();
+                assert!(!line.poll_due);
+            }
+            service.join().unwrap()
+        });
+        drop(listener);
+        fs::remove_dir_all(directory).unwrap();
+        assert_eq!(
+            received.unwrap(),
+            serde_json::json!({
+                "kind": "release-remote",
+                "protocol": 1,
+                "token": token,
+                "identity": identity,
+            })
+        );
+    }
 }
