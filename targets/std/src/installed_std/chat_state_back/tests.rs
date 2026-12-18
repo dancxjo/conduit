@@ -62,7 +62,12 @@ fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
                 track: ConnectionTrack::Payload,
             },
             ConnectionQueueLimits {
-                item_capacity: 1,
+                // The Body report retains each acknowledged Face delivery.
+                item_capacity: if direction == PortDirection::Output {
+                    3
+                } else {
+                    1
+                },
                 byte_capacity,
             },
         )
