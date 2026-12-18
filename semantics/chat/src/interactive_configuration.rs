@@ -50,7 +50,7 @@ impl ChatFaceConfiguration {
     ) -> Result<Self, ChatStateRefusal> {
         let settings = PlanSettings::read(entries)?;
         let [title, history_label, input_label, submit_label, status_label] =
-            settings.labels.map(str::to_owned);
+            settings.labels.map(alloc::string::String::from);
         let configuration = Self {
             title,
             history_label,
