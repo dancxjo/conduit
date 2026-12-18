@@ -1,4 +1,4 @@
-use conduit_kernel::scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome};
+use conduit_kernel::scheduler::{HostCallBack, StepBack, StepInputBytes, StepIo, StepOutcome};
 use conduit_kernel::{
     BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
     ValueRef,
@@ -12,7 +12,7 @@ const SEND: HostCallId = HostCallId(3);
 
 pub(crate) enum BrowserChatBack {
     State(State),
-    Submit(Request),
+    Submit(HostCallBack),
     Adapter(Request),
     Socket(Socket),
 }
@@ -47,7 +47,7 @@ impl BrowserChatBack {
     }
 
     pub(crate) fn submit() -> Self {
-        Self::Submit(Request::new(
+        Self::Submit(HostCallBack::new(
             conduit_face::MAX_FACE_INTERACTION_BYTES as u32,
         ))
     }
@@ -85,11 +85,12 @@ impl StepBack<PORTS> for BrowserChatBack {
     fn step(
         &mut self,
         io: &mut StepIo<PORTS>,
-        _input_bytes: &StepInputBytes<'_, PORTS>,
+        input_bytes: &StepInputBytes<'_, PORTS>,
     ) -> StepOutcome {
         match self {
             Self::State(state) => state.step(io),
-            Self::Submit(request) | Self::Adapter(request) => request.step(io),
+            Self::Submit(back) => back.step(io, input_bytes),
+            Self::Adapter(request) => request.step(io),
             Self::Socket(socket) => socket.step(io),
         }
     }
@@ -97,9 +98,8 @@ impl StepBack<PORTS> for BrowserChatBack {
     fn cancel(&mut self) {
         match self {
             Self::State(state) => state.pending = None,
-            Self::Submit(request) | Self::Adapter(request) => {
-                request.pending = None;
-            }
+            Self::Submit(back) => <HostCallBack as StepBack<PORTS>>::cancel(back),
+            Self::Adapter(request) => request.pending = None,
             Self::Socket(socket) => socket.pending = None,
         }
     }
