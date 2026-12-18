@@ -98,3 +98,85 @@ pub(super) fn requires_stream(
     }
     Ok(streamed)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use conduit_core::bind_active_play;
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::{fs::DirBuilderExt, net::UnixListener},
+        thread,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn disconnected_single_result_releases_exact_play_over_durable_control() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("conduit-pool-{}-{unique}", std::process::id()));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        let token = [42_u8; 32];
+        fs::write(directory.join("control.token"), token).unwrap();
+        let listener = UnixListener::bind(directory.join("control.sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let identity = bind_active_play(
+            &"plan/pool-release".into(),
+            &"host/pool-release".into(),
+            &"boot/pool-release".into(),
+            7,
+        );
+        let received = thread::scope(|scope| {
+            let service = scope.spawn(|| {
+                let expires = Instant::now() + Duration::from_secs(2);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if Instant::now() >= expires {
+                                return None;
+                            }
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(error) => panic!("accept fixture control: {error}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut request = Vec::new();
+                stream.read_to_end(&mut request).unwrap();
+                stream
+                    .write_all(br#"{"kind":"remote-released","protocol":1}"#)
+                    .unwrap();
+                Some(serde_json::from_slice::<serde_json::Value>(&request).unwrap())
+            });
+            {
+                let mut line = JoinedPoolStream::new(&directory);
+                line.prepared(false, &identity);
+                line.exchanged();
+                assert!(!line.poll_due);
+            }
+            service.join().unwrap()
+        });
+        drop(listener);
+        fs::remove_dir_all(directory).unwrap();
+        assert_eq!(
+            received.unwrap(),
+            serde_json::json!({
+                "kind": "release-remote",
+                "protocol": 1,
+                "token": token,
+                "identity": identity,
+            })
+        );
+    }
+}
