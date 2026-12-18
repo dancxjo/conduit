@@ -230,6 +230,19 @@ fn pressure_reoffers_exact_chunk_before_normal_stream_close() {
     let session = sessions
         .session_for_binding_mut(&output.binding.identity())
         .unwrap();
+    let before = session.machine().checkpoint();
+    let oversize = vec![b'x'; session.binding().limits.maximum_payload_bytes as usize + 1];
+    let error = pool_member_response(
+        session,
+        SessionMessage::Offered {
+            sequence: 0,
+            payload: &oversize,
+        },
+    )
+    .unwrap_err();
+    assert!(error.starts_with("encode remote session frame:"));
+    assert_eq!(session.machine().checkpoint(), before);
+
     let first = pool_member_response(session, offer).unwrap();
     output.receive(&first);
     respond(
