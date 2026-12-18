@@ -155,9 +155,10 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     let message = committed_spoken_chat_message();
     let mut ledger = conduit_face::FaceInteractionLedger::new(2, 3).unwrap();
     let second = spoken_chat_message_for("live-fore-chat-fixture-second");
-    let mut turns = SpokenChatTurns::new(2).unwrap();
+    assert!(SpokenChatTurns::new(&queue, 4).is_err());
+    let mut turns = SpokenChatTurns::new(&queue, 2).unwrap();
     let mut enqueue = |ledger: &mut _, message: &[u8], sequence| {
-        spoken.enqueue_committed_chat(&queue, ledger, &mut turns, &face, &show, message, sequence)
+        spoken.enqueue_committed_chat(ledger, &mut turns, &face, &show, message, sequence)
     };
     assert!(enqueue(&mut ledger, &message, 0).is_err());
     assert!(ledger.front().is_none());

@@ -10,17 +10,30 @@ use conduit_face::{
 use sha2::{Digest, Sha256};
 
 /// One instance belongs to the owner of one finite Wake admission.
-pub struct SpokenChatTurns {
+pub struct SpokenChatTurns<'queue> {
+    queue: &'queue crate::BodyLiveForeQueue,
     admitted: Vec<[u8; 32]>,
     maximum_turns: usize,
 }
 
-impl SpokenChatTurns {
-    pub fn new(maximum_turns: usize) -> Result<Self, String> {
-        if !(1..=conduit_face::MAX_INTERACTION_LEDGER_ADMISSIONS).contains(&maximum_turns) {
+impl<'queue> SpokenChatTurns<'queue> {
+    pub fn new(
+        queue: &'queue crate::BodyLiveForeQueue,
+        maximum_turns: usize,
+    ) -> Result<Self, String> {
+        let port = queue.port();
+        if port.front_port_id.as_str() != "chat-interaction"
+            || port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+        {
+            return Err("spoken turn requires the selected resident Chat interaction Fore".into());
+        }
+        if !(1..=conduit_face::MAX_INTERACTION_LEDGER_ADMISSIONS).contains(&maximum_turns)
+            || maximum_turns > usize::from(queue.maximum_items())
+        {
             return Err("invalid spoken Chat turn capacity".into());
         }
         Ok(Self {
+            queue,
             admitted: Vec::with_capacity(maximum_turns),
             maximum_turns,
         })
@@ -33,20 +46,13 @@ impl SpokenFaceSession {
     /// encounter. Full queues return pressure without accepting the turn.
     pub fn enqueue_committed_chat(
         &self,
-        queue: &crate::BodyLiveForeQueue,
         ledger: &mut FaceInteractionLedger,
-        turns: &mut SpokenChatTurns,
+        turns: &mut SpokenChatTurns<'_>,
         current_face: &Face,
         current_show: &MaskShow,
         encoded_message: &[u8],
         sequence: u64,
     ) -> Result<crate::BodyLiveForeAdmission, String> {
-        let port = queue.port();
-        if port.front_port_id.as_str() != "chat-interaction"
-            || port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
-        {
-            return Err("spoken turn requires the selected resident Chat interaction Fore".into());
-        }
         self.check_current(current_face, current_show)
             .map_err(|refusal| format!("spoken Chat interaction refused: {refusal:?}"))?;
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
@@ -68,7 +74,7 @@ impl SpokenFaceSession {
             }
             Err(refusal) => return Err(format!("spoken Chat admission refused: {refusal:?}")),
         }
-        let admission = queue.submit(&interaction.encode())?;
+        let admission = turns.queue.submit(&interaction.encode())?;
         if matches!(admission, crate::BodyLiveForeAdmission::Accepted { .. }) {
             ledger
                 .admit(interaction)
