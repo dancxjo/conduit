@@ -34,6 +34,9 @@ impl PendingRecognition {
         adapter: &mut WhisperSpeechAdapter,
         cancelled: bool,
     ) -> Result<RecognitionProgress, WhisperFailure> {
+        if !self.files.belongs_to(&adapter.workspace) {
+            return Err(WhisperFailure::ProviderChanged);
+        }
         let diagnostic_bytes = match self.process.poll(adapter.limits.timeout, cancelled)? {
             Poll::Pending => return Ok(RecognitionProgress::Pending(self)),
             Poll::Ready(bytes) => bytes,
