@@ -627,11 +627,17 @@ impl StdHost {
         context: &conduit_body::BodyConversationContext,
     ) -> Result<(), String> {
         let offer = conduit_std_offers::body_conversation_context_std_offer();
-        let newly_offered = !self
+        let installed = self
             .advertisement
             .capabilities
             .iter()
-            .any(|installed| installed.capability_id == offer.capability_id);
+            .find(|installed| installed.capability_id == offer.capability_id);
+        if self.image_identity().is_some()
+            && (installed != Some(&offer) || self.body_conversation_context.is_none())
+        {
+            return Err("checked IMAGE did not initialize the exact Body context source".into());
+        }
+        let newly_offered = installed.is_none();
         let refresh = if newly_offered {
             let mut next = self.advertisement.clone();
             next.capabilities.push(offer);
