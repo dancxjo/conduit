@@ -9,6 +9,22 @@ use conduit_plan_lowering::lowering::KernelIdentityMap;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 
 impl InstalledRemoteFragment {
+    pub(crate) fn retire_confirmed_egress_signs(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+    ) -> Result<(), MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, RemoteCordDirection::Egress)
+            .map_err(MemberCordRefusal::Kernel)?;
+        self.scheduler
+            .retire_confirmed_egress_signs(endpoint, cord, sequence)
+            .map(|_| ())
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("retire confirmed egress Signs: {error:?}"))
+            })
+    }
+
     /// Exact Plan/fragment mapping used by this kernel. This is not a new identity.
     pub fn kernel_identity(&self) -> &KernelIdentityMap {
         &self.lowered.identity
@@ -30,6 +46,22 @@ pub(crate) struct RemoteIngressDeliveryEvidence {
 }
 
 impl InstalledRemoteFragment {
+    pub(crate) fn retire_confirmed_ingress_signs(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+    ) -> Result<(), MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, RemoteCordDirection::Ingress)
+            .map_err(MemberCordRefusal::Kernel)?;
+        self.scheduler
+            .retire_confirmed_ingress_signs(endpoint, cord, sequence)
+            .map(|_| ())
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("retire confirmed ingress Signs: {error:?}"))
+            })
+    }
+
     pub(crate) fn retain_ingress_delivery_evidence(
         &self,
         endpoint: RemoteEndpointId,
@@ -71,10 +103,7 @@ impl InstalledRemoteFragment {
         evidence: &RemoteIngressDeliveryEvidence,
     ) -> Result<bool, MemberCordRefusal> {
         let signs = self.kernel_signs();
-        if signs
-            .retention_gap()
-            .is_some_and(|gap| gap.last_sequence > evidence.admitted.sequence)
-        {
+        if signs.consumption_evidence_lost_after(evidence.admitted.sequence) {
             return Err(MemberCordRefusal::DeliveryEvidence);
         }
         let mut remaining = evidence.queued_through_offer;
