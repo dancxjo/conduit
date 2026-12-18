@@ -224,6 +224,16 @@ impl StdHost {
             .map_err(|error| format!("selected timer registry: {error:?}"))?;
         let mut candidates = vec![entry.clone()];
         let mut candidate_capabilities = Vec::new();
+        if manifest.implementations.iter().any(|id| {
+            matches!(
+                id.as_str(),
+                conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
+            )
+        }) {
+            candidate_capabilities.extend(conduit_std_offers::native_chat_face_offers());
+        }
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);
         let mut initialized_driver_kinds = BTreeSet::from(["hosted/monotonic-clock@1".into()]);
@@ -296,16 +306,6 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
-        }
-        if manifest.implementations.iter().any(|id| {
-            matches!(
-                id.as_str(),
-                conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
-                    | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
-                    | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
-            )
-        }) {
-            candidate_capabilities.extend(conduit_std_offers::native_chat_face_offers());
         }
         initial.project_native(
             &config,
