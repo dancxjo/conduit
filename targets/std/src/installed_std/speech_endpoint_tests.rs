@@ -104,7 +104,32 @@ fn run_pcm_flow(
         )
     })
     .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let cords = authored
+        .expanded
+        .connections
+        .iter()
+        .map(|cord| {
+            let byte_capacity = match cord.sink_port_id.as_str() {
+                "clip" => OUTPUT_BYTES,
+                "result" => conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES,
+                "events" => conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES,
+                other => panic!("unexpected speech input {other}"),
+            };
+            (
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: byte_capacity as u32,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authored,
         &ads,
         &choices,
@@ -118,6 +143,7 @@ fn run_pcm_flow(
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &cords,
         &boundaries,
     )
     .unwrap();
