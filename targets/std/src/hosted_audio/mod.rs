@@ -147,6 +147,10 @@ impl HostedPlaybackSelection {
         }
     }
 
+    pub(crate) fn uses_direct_playback(&self) -> bool {
+        self.delivery_mode == PlaybackDeliveryMode::Direct
+    }
+
     pub fn realization_advertisement(&self, host_id: HostId) -> RealizationAdvertisement {
         use conduit_semantic_catalog::*;
         let profile = compatibility_profile();

@@ -45,10 +45,13 @@ impl StdHost {
             .and_then(|bytes| bytes.checked_add(fragment.boot_id.as_str().len()))
             .ok_or("funded remote identity backing overflow")?;
         let microphone_bytes = self.finite_microphone_backing_bytes(fragment)?;
+        let playback_bytes =
+            InstalledRemoteFragment::playback_backing_bytes(fragment, self.playback.as_ref())?;
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
                 .checked_add(reservation_bytes)
                 .and_then(|bytes| bytes.checked_add(microphone_bytes))
+                .and_then(|bytes| bytes.checked_add(playback_bytes))
                 .and_then(|bytes| bytes.checked_add(identity_bytes))
                 .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
                 .ok_or("funded remote runtime backing overflow")?,
@@ -61,12 +64,13 @@ impl StdHost {
         )?;
         let prepared = (|| {
             let play = self.issue_kernel_play(fragment)?;
-            let runtime = InstalledRemoteFragment::prepare_lowered(
+            let mut runtime = InstalledRemoteFragment::prepare_lowered(
                 fragment,
                 lowered,
                 play.identity().play_sequence,
                 retention,
             )?;
+            runtime.attach_member_playback(fragment, self.playback.as_ref())?;
             let finite_microphone =
                 self.prepare_remote_finite_microphone(fragment, play.identity())?;
             Ok((play.identity, runtime, finite_microphone))
