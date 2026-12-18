@@ -1,16 +1,95 @@
 //! Turn attended, committed speech into the ordinary chat action on this Show.
 
 use super::{ReaderResult, SpokenFaceRefusal, SpokenFaceSession};
-use conduit_chat::{CHAT_MESSAGE_INPUT, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION};
+use conduit_chat::{CHAT_MESSAGE_INPUT, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION, CHAT_SUBMIT_KIND};
 use conduit_face::{
-    Face, FaceInteraction, FaceInteractionArgument, MaskShow, UTF8_TEXT_VALUE_KIND,
+    Face, FaceInteraction, FaceInteractionArgument, FaceInteractionLedger, MaskShow,
+    UTF8_TEXT_VALUE_KIND,
 };
+use sha2::{Digest, Sha256};
 
 /// One outcome for a committed message admitted by the selected speech input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommittedSpokenTurn {
     Reading(ReaderResult),
-    Chat(FaceInteraction),
+    Chat(CommittedChatTurn),
+}
+
+/// Exact Chat interaction and identity of the recognition turn that produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedChatTurn {
+    identity: [u8; 32],
+    interaction: FaceInteraction,
+}
+
+impl CommittedChatTurn {
+    pub fn interaction(&self) -> &FaceInteraction {
+        &self.interaction
+    }
+}
+
+/// Bounded replay custody for the selected Chat Fore of one owner Play.
+pub struct SpokenChatAdmission<'queue> {
+    queue: &'queue crate::BodyLiveForeQueue,
+    admitted: Vec<[u8; 32]>,
+    maximum_turns: usize,
+}
+
+impl<'queue> SpokenChatAdmission<'queue> {
+    pub fn bind(
+        queue: &'queue crate::BodyLiveForeQueue,
+        plan: &conduit_core::Plan,
+        control: &crate::RunControl,
+        maximum_turns: usize,
+    ) -> Result<Self, String> {
+        let port = queue.port();
+        if !conduit_core::verify_plan(plan)
+            || !queue.matches_plan(plan, control)
+            || port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+            || !plan.fragments[0].placements.iter().any(|placement| {
+                placement.placement_id == port.placement_id
+                    && placement.kind_id.as_str() == CHAT_SUBMIT_KIND
+            })
+        {
+            return Err(
+                "spoken Chat requires the selected interaction Fore and Play control".into(),
+            );
+        }
+        if !(1..=conduit_face::MAX_INTERACTION_LEDGER_ADMISSIONS).contains(&maximum_turns)
+            || maximum_turns > usize::from(queue.maximum_items())
+        {
+            return Err("spoken Chat turn capacity exceeds its admitted queue".into());
+        }
+        Ok(Self {
+            queue,
+            admitted: Vec::with_capacity(maximum_turns),
+            maximum_turns,
+        })
+    }
+
+    /// Full preserves the turn for retry. A successful admission retires the
+    /// recognition identity even if a caller later supplies another sequence.
+    pub fn submit(
+        &mut self,
+        ledger: &mut FaceInteractionLedger,
+        face: &Face,
+        show: &MaskShow,
+        turn: CommittedChatTurn,
+    ) -> Result<crate::BodyLiveForeAdmission, String> {
+        if self.admitted.contains(&turn.identity) {
+            return Err("spoken Chat turn already admitted".into());
+        }
+        if self.admitted.len() == self.maximum_turns {
+            return Err("spoken Chat turn capacity exhausted".into());
+        }
+        let result = self
+            .queue
+            .submit_face_interaction(ledger, face, show, turn.interaction)?;
+        if matches!(result, crate::BodyLiveForeAdmission::Accepted { .. }) {
+            self.admitted.push(turn.identity);
+        }
+        Ok(result)
+    }
 }
 
 impl SpokenFaceSession {
@@ -37,8 +116,14 @@ impl SpokenFaceSession {
         )? {
             return Ok(CommittedSpokenTurn::Reading(reading));
         }
+        let identity = Sha256::digest(message.turn_identity.as_bytes()).into();
         self.submit_chat_message(message, sequence)
-            .map(CommittedSpokenTurn::Chat)
+            .map(|interaction| {
+                CommittedSpokenTurn::Chat(CommittedChatTurn {
+                    identity,
+                    interaction,
+                })
+            })
     }
 
     /// Project one committed user message after the caller has admitted it as
@@ -129,12 +214,13 @@ mod tests {
         assert_eq!(interaction.action_id, CHAT_SEND_ACTION);
         assert_eq!(interaction.arguments[0].value.as_slice(), phrase.as_bytes());
         assert_eq!(interaction.sequence, 4);
-        assert_eq!(
-            session
-                .route_committed_turn(&face, &show, &encoded, None, 4)
-                .unwrap(),
-            CommittedSpokenTurn::Chat(interaction.clone()),
-        );
+        let CommittedSpokenTurn::Chat(routed) = session
+            .route_committed_turn(&face, &show, &encoded, None, 4)
+            .unwrap()
+        else {
+            panic!("Chat question did not produce an interaction");
+        };
+        assert_eq!(routed.interaction(), &interaction);
         FaceInteraction::decode(&interaction.encode())
             .unwrap()
             .validate_against(&face, &show)

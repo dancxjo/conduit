@@ -177,6 +177,67 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
 }
 
 #[test]
+fn spoken_chat_retries_under_pressure_and_consumes_one_recognition_identity() {
+    use crate::spoken_face_mask::{
+        available_mask_show, CommittedSpokenTurn, SpokenChatAdmission, SpokenFaceSession,
+    };
+    let plan = chat_plan(SOURCE);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    let control = RunControl::default();
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        control.clone(),
+        3,
+    )
+    .unwrap();
+    assert!(SpokenChatAdmission::bind(&queue, &plan, &RunControl::default(), 3).is_err());
+    let mut admission = SpokenChatAdmission::bind(&queue, &plan, &control, 3).unwrap();
+    queue.mark_play_started();
+    let face = connected_chat_face();
+    let show = available_mask_show(&face);
+    let mut session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let encoded = committed_spoken_message();
+    let mut turn = |sequence| match session
+        .route_committed_turn(&face, &show, &encoded, None, sequence)
+        .unwrap()
+    {
+        CommittedSpokenTurn::Chat(turn) => turn,
+        _ => panic!("expected a committed Chat turn"),
+    };
+    let mut ledger = conduit_face::FaceInteractionLedger::new(2, 2).unwrap();
+    assert_eq!(
+        queue.submit(&terminal_chat_interaction(&face)).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    assert_eq!(
+        admission
+            .submit(&mut ledger, &face, &show, turn(1))
+            .unwrap(),
+        BodyLiveForeAdmission::Full
+    );
+    queue.acknowledge(0).unwrap();
+    assert_eq!(
+        admission
+            .submit(&mut ledger, &face, &show, turn(1))
+            .unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    queue.acknowledge(1).unwrap();
+    assert_eq!(
+        admission
+            .submit(&mut ledger, &face, &show, turn(2))
+            .unwrap_err(),
+        "spoken Chat turn already admitted"
+    );
+    assert_eq!(queue.status().queue_accepted, 2);
+}
+
+#[test]
 fn face_interaction_plan_refuses_an_additional_input() {
     let source = SOURCE
         .replace(
@@ -250,15 +311,11 @@ fn terminal_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
     play.interact(interaction).unwrap().interaction.encode()
 }
 
-fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
-    use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+fn committed_spoken_message() -> Vec<u8> {
     use conduit_tongues::{
         committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
         TextRole,
     };
-
-    let show = available_mask_show(face);
-    let session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     let message = committed_user_message(&RecognitionEvent::CommittedSegment {
         role: TextRole::Recognition,
         segment_id: SegmentId("live-fore-chat-fixture".into()),
@@ -270,7 +327,14 @@ fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
     })
     .unwrap()
     .unwrap();
-    let bytes = encode_committed_user_message(&message).unwrap();
+    encode_committed_user_message(&message).unwrap()
+}
+
+fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
+    use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+    let show = available_mask_show(face);
+    let session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let bytes = committed_spoken_message();
     session
         .submit_committed_chat(face, &show, &bytes, 1)
         .unwrap()
