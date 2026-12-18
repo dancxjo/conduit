@@ -111,6 +111,23 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     assert_eq!(queue.status().kernel_admitted, 1);
 
     let spoken = committed_spoken_chat_interaction(&face);
+    for (encoded, expected) in [
+        (bytes.as_slice(), "What time is it?"),
+        (spoken.as_slice(), "What did I tell you earlier?"),
+    ] {
+        let interaction = conduit_face::FaceInteraction::decode(encoded).unwrap();
+        assert_eq!(interaction.face_id, face.identity);
+        assert_eq!(interaction.face_revision, face.revision);
+        assert_eq!(
+            conduit_chat::chat_interaction_message(
+                &interaction,
+                conduit_chat::CHAT_SEND_ACTION,
+                conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+            )
+            .unwrap(),
+            expected.as_bytes()
+        );
+    }
     assert_eq!(
         queue.submit(&spoken).unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 1 }
