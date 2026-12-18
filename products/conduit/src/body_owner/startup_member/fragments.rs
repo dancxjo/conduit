@@ -318,39 +318,6 @@ impl Owner {
         Ok(ready)
     }
 
-    /// Drive one round across the original committed cohort. Structural
-    /// kernel drain does not establish retained terminal or release custody.
-    pub(super) fn drive_fragment_cohort(
-        &self,
-        cohort: &mut FragmentMemberCohort,
-    ) -> Result<FragmentRunProgress, String> {
-        cohort.terminal_round = None;
-        self.require_committed_fragment_cohort(cohort)?;
-        let mut result = FragmentRunProgress {
-            progressed: false,
-            kernels_drained: true,
-            cords_terminal: true,
-            pressured: false,
-        };
-        for member in &mut cohort.prepared {
-            let progress = match member.carrier.drive_fragments(&member.receipt)? {
-                super::carrier::DriveReply::Progress(progress) => progress,
-                super::carrier::DriveReply::Refused(code) => {
-                    cohort.drive_refused = true;
-                    return Err(format!("member refused to drive fragments: {code}"));
-                }
-            };
-            result.progressed |= progress.progressed;
-            result.kernels_drained &= progress.kernels_drained;
-            result.cords_terminal &= progress.cords_terminal;
-            result.pressured |= progress.pressured;
-        }
-        if result.kernels_drained && result.cords_terminal && !result.pressured {
-            cohort.terminal_round = Some(result);
-        }
-        Ok(result)
-    }
-
     fn require_committed_fragment_cohort(
         &self,
         cohort: &FragmentMemberCohort,
