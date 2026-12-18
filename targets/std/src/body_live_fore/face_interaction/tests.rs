@@ -163,6 +163,27 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     )
     .unwrap();
     assert_eq!(queue.port(), input);
+
+    use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+    let face = connected_chat_face();
+    let show = available_mask_show(&face);
+    let spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let message = committed_spoken_chat_message();
+    let enqueue =
+        |sequence| spoken.enqueue_committed_chat(&queue, &face, &show, &message, sequence);
+    assert!(enqueue(0).is_err());
+    queue.mark_play_started();
+    assert_eq!(
+        enqueue(0).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    assert_eq!(enqueue(1).unwrap(), BodyLiveForeAdmission::Full);
+    assert_eq!(queue.status().queue_accepted, 1);
+    queue.acknowledge(0).unwrap();
+    assert_eq!(
+        enqueue(1).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
 }
 
 #[test]
@@ -241,13 +262,20 @@ fn terminal_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
 
 fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
     use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+    let show = available_mask_show(face);
+    let session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    session
+        .submit_committed_chat(face, &show, &committed_spoken_chat_message(), 1)
+        .unwrap()
+        .encode()
+}
+
+fn committed_spoken_chat_message() -> Vec<u8> {
     use conduit_tongues::{
         committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
         TextRole,
     };
 
-    let show = available_mask_show(face);
-    let session = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     let message = committed_user_message(&RecognitionEvent::CommittedSegment {
         role: TextRole::Recognition,
         segment_id: SegmentId("live-fore-chat-fixture".into()),
@@ -259,9 +287,5 @@ fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
     })
     .unwrap()
     .unwrap();
-    let bytes = encode_committed_user_message(&message).unwrap();
-    session
-        .submit_committed_chat(face, &show, &bytes, 1)
-        .unwrap()
-        .encode()
+    encode_committed_user_message(&message).unwrap()
 }
