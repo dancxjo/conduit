@@ -162,7 +162,12 @@ impl<'a> BodyKernel<'a> {
                 }) {
                     source.budget()
                 } else {
-                    ordinary = if residence.is_some()
+                    ordinary = if funding.is_some()
+                        && placement.implementation_id.as_str()
+                            == super::super::chat_state_back::IMPLEMENTATION
+                    {
+                        super::super::chat_state_back::funding::budget(placement)?.0
+                    } else if residence.is_some()
                         && matches!(
                             placement.implementation_id.as_str(),
                             conduit_std_offers::STATE_VALUE_DURABLE_STD_IMPLEMENTATION
@@ -170,7 +175,8 @@ impl<'a> BodyKernel<'a> {
                                 | conduit_std_offers::JSON_SNAPSHOT_READ_IMPLEMENTATION
                                 | conduit_std_offers::PURE_EXPRESSION_LOCAL_IMPLEMENTATION
                                 | residence::RECORDING_IMPLEMENTATION
-                        ) {
+                        )
+                    {
                         funded::residence::budget(placement)?
                     } else {
                         super::super::preparation::back_budget(placement)?
