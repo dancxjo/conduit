@@ -121,9 +121,10 @@ pub(super) fn finish_stream_step(
 ) -> ModelHostCompletion {
     match step {
         LocalModelStreamStep::Chunk(chunk) => {
-            match conduit_ai::encode_generated_text_chunk(&chunk) {
-                Ok(encoded) => {
-                    output.extend_from_slice(&encoded);
+            let mut encoded = [0; conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES];
+            match conduit_ai::encode_generated_text_chunk_into(&chunk, &mut encoded) {
+                Ok(length) => {
+                    output.extend_from_slice(&encoded[..length]);
                     ModelHostCompletion::Output
                 }
                 Err(_) => ModelHostCompletion::InvalidStructuredResult,

@@ -18,13 +18,26 @@ pub const MAXIMUM_GENERATED_TEXT_IN_FLIGHT_ITEMS: u16 = 8;
 pub fn encode_generated_text_chunk(
     chunk: &GeneratedTextChunk,
 ) -> Result<alloc::vec::Vec<u8>, GeneratedTextFlowRefusal> {
-    let mut encoded =
-        alloc::vec::Vec::with_capacity(GENERATED_TEXT_CHUNK_HEADER_BYTES + chunk.text().len());
-    encoded.extend_from_slice(GENERATED_TEXT_CHUNK_MAGIC);
-    encoded.extend_from_slice(&chunk.sequence().to_le_bytes());
-    encoded.extend_from_slice(&(chunk.text().len() as u32).to_le_bytes());
-    encoded.extend_from_slice(chunk.text().as_bytes());
+    let mut encoded = alloc::vec![0; GENERATED_TEXT_CHUNK_HEADER_BYTES + chunk.text().len()];
+    encode_generated_text_chunk_into(chunk, &mut encoded)?;
     Ok(encoded)
+}
+
+/// Write the canonical envelope without allocating. A short buffer is left intact.
+pub fn encode_generated_text_chunk_into(
+    chunk: &GeneratedTextChunk,
+    output: &mut [u8],
+) -> Result<usize, GeneratedTextFlowRefusal> {
+    let text = chunk.text().as_bytes();
+    let required = GENERATED_TEXT_CHUNK_HEADER_BYTES + text.len();
+    let encoded = output
+        .get_mut(..required)
+        .ok_or(GeneratedTextFlowRefusal::ChunkOverflow)?;
+    encoded[..8].copy_from_slice(GENERATED_TEXT_CHUNK_MAGIC);
+    encoded[8..16].copy_from_slice(&chunk.sequence().to_le_bytes());
+    encoded[16..20].copy_from_slice(&(text.len() as u32).to_le_bytes());
+    encoded[GENERATED_TEXT_CHUNK_HEADER_BYTES..].copy_from_slice(text);
+    Ok(required)
 }
 
 pub fn decode_generated_text_chunk(
@@ -127,6 +140,26 @@ impl BoundedGeneratedTextFlow {
 mod tests {
     use super::*;
     use conduit_plot::rust_binding::NativeRustBinding;
+
+    #[test]
+    fn chunk_encoding_into_storage_preserves_wire_bytes_and_respects_capacity() {
+        let chunk = GeneratedTextChunk::new(7, "One. Deux. 三.".into()).unwrap();
+        let canonical = encode_generated_text_chunk(&chunk).unwrap();
+        let mut output = [0x5a; MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES];
+        let length = encode_generated_text_chunk_into(&chunk, &mut output).unwrap();
+        assert_eq!(&output[..length], canonical);
+        assert_eq!(
+            decode_generated_text_chunk(&output[..length]).unwrap(),
+            chunk
+        );
+        assert!(output[length..].iter().all(|byte| *byte == 0x5a));
+        output.fill(0x5a);
+        assert_eq!(
+            encode_generated_text_chunk_into(&chunk, &mut output[..length - 1]),
+            Err(GeneratedTextFlowRefusal::ChunkOverflow)
+        );
+        assert!(output.iter().all(|byte| *byte == 0x5a));
+    }
 
     #[test]
     fn generated_text_chunks_are_native_bounded_and_keep_the_exact_codec() {
