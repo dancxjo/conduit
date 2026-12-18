@@ -220,6 +220,7 @@ impl EspeakDiscovery {
         );
         let mut bytes = 0u64;
         let mut pronunciations = None;
+        let pronunciations_file = data_root.join(ryan_pronunciation::FILE);
         for (name, path) in &files {
             let mut file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
             let size = file
@@ -232,7 +233,7 @@ impl EspeakDiscovery {
                 .ok_or(EspeakFailure::InvalidProvider)?;
             field(&mut hash, name.as_bytes());
             hash.update(size.to_le_bytes());
-            let read = if name == ryan_pronunciation::FILE {
+            let read = if path == &pronunciations_file {
                 if size > ryan_pronunciation::MAXIMUM_FILE_BYTES {
                     return Err(EspeakFailure::InvalidProvider);
                 }

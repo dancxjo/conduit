@@ -314,3 +314,37 @@ fn selected_voice_needs_exact_artifact_mapping_and_coverage() {
         Err(EspeakFailure::WrongPlacement)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn ryan_discovery_loads_and_validates_the_root_pronunciation_table() {
+    let (fixture, executable) = fixture();
+    let runtime = fixture.0.join("ryan");
+    fs::create_dir(&runtime).unwrap();
+    fs::write(runtime.join("en_US-ryan-medium.onnx"), b"fixture").unwrap();
+    fs::write(
+        runtime.join("en_US-ryan-medium.onnx.json"),
+        br#"{"audio":{"sample_rate":22050}}"#,
+    )
+    .unwrap();
+    let table = runtime.join(ryan_pronunciation::FILE);
+    fs::write(&table, b"Pete Oakesworth\ttext:Pete, Oaksworth\n").unwrap();
+
+    let selected = EspeakDiscovery::inspect_ryan(&executable.executable, &runtime).unwrap();
+    let mut storage = [0; 64];
+    let prepared = selected.pronunciations.as_ref().unwrap();
+    assert_eq!(
+        prepared.render("My name is Pete Oakesworth.", &mut storage),
+        Some(b"My name is Pete, Oaksworth.".as_slice()),
+    );
+
+    fs::write(table, b"Name\ttext:[[unsupported]]\n").unwrap();
+    assert!(matches!(
+        EspeakDiscovery::inspect_ryan(&executable.executable, &runtime),
+        Err(EspeakFailure::InvalidProvider)
+    ));
+    assert!(matches!(
+        selected.verify(),
+        Err(EspeakFailure::ProviderChanged)
+    ));
+}
