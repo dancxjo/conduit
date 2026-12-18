@@ -7,6 +7,26 @@ use conduit_face::{
     UTF8_TEXT_VALUE_KIND,
 };
 
+use sha2::{Digest, Sha256};
+
+/// One instance belongs to the owner of one finite Wake admission.
+pub struct SpokenChatTurns {
+    admitted: Vec<[u8; 32]>,
+    maximum_turns: usize,
+}
+
+impl SpokenChatTurns {
+    pub fn new(maximum_turns: usize) -> Result<Self, String> {
+        if !(1..=conduit_face::MAX_INTERACTION_LEDGER_ADMISSIONS).contains(&maximum_turns) {
+            return Err("invalid spoken Chat turn capacity".into());
+        }
+        Ok(Self {
+            admitted: Vec::with_capacity(maximum_turns),
+            maximum_turns,
+        })
+    }
+}
+
 impl SpokenFaceSession {
     /// Route an attended speech commit through the selected resident Chat input.
     /// The owner supplies the queue and the current Face and Show for this
@@ -15,6 +35,7 @@ impl SpokenFaceSession {
         &self,
         queue: &crate::BodyLiveForeQueue,
         ledger: &mut FaceInteractionLedger,
+        turns: &mut SpokenChatTurns,
         current_face: &Face,
         current_show: &MaskShow,
         encoded_message: &[u8],
@@ -26,8 +47,19 @@ impl SpokenFaceSession {
         {
             return Err("spoken turn requires the selected resident Chat interaction Fore".into());
         }
+        self.check_current(current_face, current_show)
+            .map_err(|refusal| format!("spoken Chat interaction refused: {refusal:?}"))?;
+        let message = conduit_tongues::decode_committed_user_message(encoded_message)
+            .map_err(|_| String::from("invalid committed speech message"))?;
+        let identity: [u8; 32] = Sha256::digest(message.turn_identity.as_bytes()).into();
+        if turns.admitted.contains(&identity) {
+            return Err("spoken Chat turn already admitted".into());
+        }
+        if turns.admitted.len() == turns.maximum_turns {
+            return Err("spoken Chat turn capacity exhausted".into());
+        }
         let interaction = self
-            .submit_committed_chat(current_face, current_show, encoded_message, sequence)
+            .project_chat_text(message.text, sequence)
             .map_err(|refusal| format!("spoken Chat interaction refused: {refusal:?}"))?;
         match ledger.check_admit(&interaction) {
             Ok(()) => {}
@@ -41,6 +73,7 @@ impl SpokenFaceSession {
             ledger
                 .admit(interaction)
                 .expect("exclusive ledger ownership preserves admission preflight");
+            turns.admitted.push(identity);
         }
         Ok(admission)
     }
@@ -58,6 +91,14 @@ impl SpokenFaceSession {
         self.check_current(current_face, current_show)?;
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        self.project_chat_text(message.text, sequence)
+    }
+
+    fn project_chat_text(
+        &self,
+        text: String,
+        sequence: u64,
+    ) -> Result<FaceInteraction, SpokenFaceRefusal> {
         if !self.face.actions.iter().any(|action| {
             action.identity == CHAT_SEND_ACTION
                 && action.intent == CHAT_SEND_ACTION
@@ -73,7 +114,7 @@ impl SpokenFaceSession {
             vec![FaceInteractionArgument {
                 name: CHAT_MESSAGE_INPUT.into(),
                 value_kind: UTF8_TEXT_VALUE_KIND.into(),
-                value: message.text.into_bytes(),
+                value: text.into_bytes(),
             }],
             sequence,
         )

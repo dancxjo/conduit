@@ -147,25 +147,27 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     .unwrap();
     assert_eq!(queue.port(), input);
 
-    use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
+    use crate::spoken_face_mask::{available_mask_show, SpokenChatTurns, SpokenFaceSession};
     let chat = connected_chat_state();
     let face = chat.face().unwrap();
     let show = available_mask_show(&face);
     let spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     let message = committed_spoken_chat_message();
     let mut ledger = conduit_face::FaceInteractionLedger::new(2, 3).unwrap();
-    let enqueue = |ledger: &mut _, sequence| {
-        spoken.enqueue_committed_chat(&queue, ledger, &face, &show, &message, sequence)
+    let second = spoken_chat_message_for("live-fore-chat-fixture-second");
+    let mut turns = SpokenChatTurns::new(2).unwrap();
+    let mut enqueue = |ledger: &mut _, message: &[u8], sequence| {
+        spoken.enqueue_committed_chat(&queue, ledger, &mut turns, &face, &show, message, sequence)
     };
-    assert!(enqueue(&mut ledger, 0).is_err());
+    assert!(enqueue(&mut ledger, &message, 0).is_err());
     assert!(ledger.front().is_none());
     queue.mark_play_started();
     assert_eq!(
-        enqueue(&mut ledger, 0).unwrap(),
+        enqueue(&mut ledger, &message, 0).unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 0 }
     );
     assert_eq!(
-        enqueue(&mut ledger, 1).unwrap(),
+        enqueue(&mut ledger, &second, 1).unwrap(),
         BodyLiveForeAdmission::Full
     );
     assert_eq!(queue.status().queue_accepted, 1);
@@ -189,7 +191,11 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
         .unwrap();
     assert!(ledger.front().is_none());
     assert_eq!(
-        enqueue(&mut ledger, 1).unwrap(),
+        enqueue(&mut ledger, &message, 1).unwrap_err(),
+        "spoken Chat turn already admitted"
+    );
+    assert_eq!(
+        enqueue(&mut ledger, &second, 1).unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 1 }
     );
 }
@@ -279,6 +285,10 @@ fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
 }
 
 fn committed_spoken_chat_message() -> Vec<u8> {
+    spoken_chat_message_for("live-fore-chat-fixture")
+}
+
+fn spoken_chat_message_for(identity: &str) -> Vec<u8> {
     use conduit_tongues::{
         committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId,
         TextRole,
@@ -286,7 +296,7 @@ fn committed_spoken_chat_message() -> Vec<u8> {
 
     let message = committed_user_message(&RecognitionEvent::CommittedSegment {
         role: TextRole::Recognition,
-        segment_id: SegmentId("live-fore-chat-fixture".into()),
+        segment_id: SegmentId(identity.into()),
         text: "What did I tell you earlier?".into(),
         words: Vec::new(),
         language: None,
