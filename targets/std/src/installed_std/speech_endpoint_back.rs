@@ -48,6 +48,52 @@ impl SpeechEndpointHost {
     }
 }
 
+/// The hosted entry resolves both finite and continuous capture geometry
+/// through the exact speech Host Call selected by the Plan.
+pub(super) struct SpeechWindowHosts {
+    finite: Vec<Option<super::speech_recognition_adapter_back::SpeechWindowToClipHost>>,
+    continuous: Vec<Option<SpeechEndpointHost>>,
+}
+
+impl SpeechWindowHosts {
+    pub(super) fn prepare(fragment: &PlanFragment) -> Self {
+        Self {
+            finite: super::speech_recognition_adapter_back::prepare_window_hosts(fragment),
+            continuous: prepare_hosts(fragment),
+        }
+    }
+
+    pub(super) fn execute(
+        &mut self,
+        contract: &str,
+        node: usize,
+        input: &[u8],
+    ) -> Result<Option<&[u8]>, String> {
+        use conduit_std_offers::{
+            SPEECH_ENDPOINT_OPERATION, SPEECH_WINDOW_CLOSE_OPERATION, SPEECH_WINDOW_PUSH_OPERATION,
+        };
+
+        if contract == SPEECH_ENDPOINT_OPERATION {
+            return self
+                .continuous
+                .get_mut(node)
+                .and_then(Option::as_mut)
+                .ok_or_else(|| "speech endpoint request has no admitted host".to_string())?
+                .execute(input);
+        }
+        let host = self
+            .finite
+            .get_mut(node)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| "speech-window request has no admitted host".to_string())?;
+        match contract {
+            SPEECH_WINDOW_CLOSE_OPERATION => host.close().map(Some),
+            SPEECH_WINDOW_PUSH_OPERATION => host.push(input).map(|()| None),
+            _ => Err("unknown speech-window Host Call".into()),
+        }
+    }
+}
+
 fn selected(gear: &PlannedGear) -> bool {
     gear.implementation_id.as_str() == conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
 }
