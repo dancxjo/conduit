@@ -47,10 +47,9 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognizedTurnCommitBack {
                 (HostCallDisposition::Failed, None, Some(failure)) => StepOutcome::Fail(failure),
                 _ => step_fail(FailureCode::InvalidLifecycle, 3),
             }
+        } else if self.pending.is_some() {
+            StepOutcome::Await
         } else if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() {
-                return step_fail(FailureCode::InvalidLifecycle, 4);
-            }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return step_fail(FailureCode::InvalidInput, 1);
             };

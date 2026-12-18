@@ -113,6 +113,7 @@ impl StdHost {
                     | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
@@ -345,6 +346,13 @@ impl StdHost {
         {
             candidate_capabilities
                 .push(conduit_std_offers::speech_result_to_event_stream_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_results_to_events_std_offer());
         }
         if manifest
             .implementations

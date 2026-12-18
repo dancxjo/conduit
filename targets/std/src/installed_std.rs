@@ -15,8 +15,6 @@ mod back_capacity;
 mod back_kind;
 mod back_step;
 mod body_chat_prompt_back;
-mod chat_availability;
-mod chat_state_back;
 mod body_conversation_context_back;
 pub(crate) mod body_kernel;
 mod body_scan_back;
@@ -27,6 +25,8 @@ pub(super) mod calendar_proposal_encoding;
 mod calendar_provider_back;
 mod calendar_provider_host;
 mod catalog;
+mod chat_availability;
+mod chat_state_back;
 pub(super) mod contract;
 mod count_backs;
 mod creche_back;
@@ -2675,19 +2675,22 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .map_err(|error| format!("complete speech-window operation: {error:?}"))?;
                 continue;
             } else if contract.as_str() == conduit_std_offers::SPEECH_RESULT_TO_EVENT_OPERATION {
-                let encoded = speech_result_stream_hosts
+                let event = speech_result_stream_hosts
                     .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
                     .ok_or_else(|| {
                         "speech-result adapter request has no admitted host".to_string()
                     })?
                     .execute(input)?;
-                let value = scheduler
-                    .store_host_value(&encoded)
-                    .map_err(|error| format!("store recognition event: {error:?}"))?;
-                let output =
-                    BoundedValueRef::new(value, lowered_operation.binding.maximum_output_bytes)
-                        .map_err(|error| format!("bound recognition event: {error:?}"))?;
+                let output = event
+                    .map(|encoded| scheduler.store_host_value(&encoded))
+                    .transpose()
+                    .map_err(|error| format!("store recognition event: {error:?}"))?
+                    .map(|value| {
+                        BoundedValueRef::new(value, lowered_operation.binding.maximum_output_bytes)
+                    })
+                    .transpose()
+                    .map_err(|error| format!("bound recognition event: {error:?}"))?;
                 host_calls.record(request)?;
                 scheduler
                     .complete_host_call(
@@ -2695,7 +2698,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                         request.request,
                         HostCallOutcome {
                             disposition: HostCallDisposition::Completed,
-                            output: Some(output),
+                            output,
                             failure: None,
                         },
                     )
@@ -2955,17 +2958,23 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 continue;
             } else if matches!(
                 contract.as_str(),
-                conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
+                conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL
+                    | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
             ) {
-                let host = chat_state_hosts.get_mut(usize::from(request.node.0))
+                let host = chat_state_hosts
+                    .get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
                     .ok_or_else(|| "Chat state request has no prepared owner".to_string())?;
                 let outcome = match host.execute_contract(contract.as_str(), input) {
                     Ok(encoded) => {
-                        let value = scheduler.store_host_value(encoded)
+                        let value = scheduler
+                            .store_host_value(encoded)
                             .map_err(|error| format!("store Chat state Face: {error:?}"))?;
-                        let bounded = BoundedValueRef::new(value, lowered_operation.binding.maximum_output_bytes)
-                            .map_err(|error| format!("bound Chat state Face: {error:?}"))?;
+                        let bounded = BoundedValueRef::new(
+                            value,
+                            lowered_operation.binding.maximum_output_bytes,
+                        )
+                        .map_err(|error| format!("bound Chat state Face: {error:?}"))?;
                         HostCallOutcome {
                             disposition: HostCallDisposition::Completed,
                             output: Some(bounded),
@@ -2975,7 +2984,8 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     Err(refusal) => refusal.outcome(),
                 };
                 host_calls.record(request)?;
-                scheduler.complete_host_call(request.node, request.request, outcome)
+                scheduler
+                    .complete_host_call(request.node, request.request, outcome)
                     .map_err(|error| format!("complete Chat state operation: {error:?}"))?;
                 continue;
             } else if matches!(

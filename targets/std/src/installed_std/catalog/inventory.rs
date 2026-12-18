@@ -75,6 +75,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &WHISPER_SPEECH_FACTORY,
     &WHISPER_CLIP_SPEECH_FACTORY,
     &super::super::whisper_speech_back::CLIPS_FACTORY,
+    &super::super::speech_recognition_adapter_back::RESULTS_FLOW_FACTORY,
     &MICROPHONE_CLIP_FACTORY,
     &CONVERTED_MICROPHONE_CLIP_FACTORY,
     &FINITE_MICROPHONE_FACTORY,

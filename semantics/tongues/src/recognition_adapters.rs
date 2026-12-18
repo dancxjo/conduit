@@ -33,6 +33,8 @@ pub const SPEECH_WINDOW_TO_CLIP_KIND: &str = "speech/window-to-clip";
 pub const SPEECH_WINDOW_TO_CLIP_REVISION: &str = "conduit.speech/window-to-clip@1";
 pub const SPEECH_RESULT_TO_EVENT_STREAM_KIND: &str = "speech/result-to-event-stream";
 pub const SPEECH_RESULT_TO_EVENT_STREAM_REVISION: &str = "conduit.speech/result-to-event-stream@1";
+pub const SPEECH_RESULTS_TO_EVENTS_KIND: &str = "speech/results-to-events";
+pub const SPEECH_RESULTS_TO_EVENTS_REVISION: &str = "conduit.speech/results-to-events@1";
 const STREAMING_RECOGNITION_BACK: &str = r#"plot speech/recognize-stream (
     language-request: LanguageRequest
     audio: audio/pcm-frames@1...| >> events: speech/recognition-event@1...|
@@ -237,6 +239,14 @@ pub fn speech_result_to_event_stream_semantic_contract() -> Kind {
     )
 }
 
+pub fn speech_results_to_events_semantic_contract() -> Kind {
+    let mut definition = speech_result_to_event_stream_definition();
+    definition.kind_id = kind_id(SPEECH_RESULTS_TO_EVENTS_KIND);
+    definition.kind_contract_revision = KindIdentity::from(SPEECH_RESULTS_TO_EVENTS_REVISION);
+    definition.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    semantic_contract(definition, speech_result_to_event_stream_limits())
+}
+
 fn semantic_contract(definition: KindProjection, limits: CapabilityLimits) -> Kind {
     Kind {
         startup_parameters: Vec::new(),
@@ -259,6 +269,7 @@ pub fn install_speech_recognition_adapters(
         speech_endpoint_to_clips_semantic_contract(),
         speech_window_to_clip_semantic_contract(),
         speech_result_to_event_stream_semantic_contract(),
+        speech_results_to_events_semantic_contract(),
     ] {
         startup.insert(KindSignature {
             kind: kind.kind_id.as_str().to_string(),
@@ -295,6 +306,25 @@ pub fn install_single_shot_streaming_recognition_back(
 pub fn recognition_result_to_terminal_event(
     encoded_result: &[u8],
 ) -> Result<Vec<u8>, RecognitionAdapterRefusal> {
+    let event = recognition_result_event(encoded_result)?.unwrap_or(RecognitionEvent::Completed);
+    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+}
+
+/// Project one result in an open recognition Flow. Silence has no event and
+/// does not signal completion of the enclosing Flow.
+pub fn recognition_result_to_flow_event(
+    encoded_result: &[u8],
+) -> Result<Option<Vec<u8>>, RecognitionAdapterRefusal> {
+    recognition_result_event(encoded_result)?
+        .map(|event| {
+            encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+        })
+        .transpose()
+}
+
+fn recognition_result_event(
+    encoded_result: &[u8],
+) -> Result<Option<RecognitionEvent>, RecognitionAdapterRefusal> {
     let result = decode_speech_recognition_result(encoded_result)
         .map_err(|_| RecognitionAdapterRefusal::InvalidResult)?;
     let event = match result {
@@ -314,9 +344,9 @@ pub fn recognition_result_to_terminal_event(
                 confidence: None,
             }
         }
-        crate::SpeechRecognitionResult::NoSpeech(_) => RecognitionEvent::Completed,
+        crate::SpeechRecognitionResult::NoSpeech(_) => return Ok(None),
     };
-    encode_recognition_event(&event).map_err(|_| RecognitionAdapterRefusal::Encoding)
+    Ok(Some(event))
 }
 
 fn port(
@@ -402,6 +432,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(event, speaking::StreamEvent::Completed);
+        assert!(recognition_result_to_flow_event(&encoded)
+            .unwrap()
+            .is_none());
         assert!(crate::committed_user_message(&event).unwrap().is_none());
     }
 
