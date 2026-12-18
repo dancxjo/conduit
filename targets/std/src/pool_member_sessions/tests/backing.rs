@@ -16,8 +16,8 @@ fn selected_pool_session_backing_is_allocation_free_and_matches_retained_binding
     let selection = member.selection();
     for capacity in [
         selection.plan_id.0.capacity(),
-        selection.pool_id.0.capacity(),
-        selection.operation_id.0.capacity(),
+        selection.pool_id.retained_backing_bytes(),
+        selection.operation_id.retained_backing_bytes(),
         selection.sign_id.0.capacity(),
         selection.observation_sign_ids.capacity() * size_of::<SignId>(),
     ] {
