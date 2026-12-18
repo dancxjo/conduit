@@ -153,3 +153,6 @@ fn checked_resources(
     }
     Ok(resources)
 }
+
+#[cfg(test)]
+mod tests;
