@@ -126,7 +126,12 @@ mod tests {
 
     #[test]
     fn held_provider_leaves_the_stream_call_pending_and_releases_in_order() {
-        let server = Server::start([Response::Hold("{\"response\":\"First.\",\"done\":true}\n")]);
+        let sentences = ["First.", " Second.", " Third."];
+        let server = Server::start([Response::Hold(concat!(
+            "{\"response\":\"First.\",\"done\":false}\n",
+            "{\"response\":\" Second.\",\"done\":false}\n",
+            "{\"response\":\" Third.\",\"done\":true}\n",
+        ))]);
         let mut adapter = finite_adapter_fixture();
         adapter.endpoint = server.endpoint.clone();
         let mut selected = placement();
@@ -165,16 +170,25 @@ mod tests {
                 Some(LocalModelStreamStep::Chunk(chunk)) => received.push(chunk),
                 Some(LocalModelStreamStep::Terminal(evidence)) => {
                     assert_eq!(*evidence.terminal(), GeneratedTextFlowTerminal::Completed);
+                    assert_eq!(*evidence.chunks(), sentences.len() as u64);
+                    assert_eq!(
+                        *evidence.generated_bytes(),
+                        sentences
+                            .iter()
+                            .map(|sentence| sentence.len() as u64)
+                            .sum::<u64>(),
+                    );
                     break;
                 }
                 None => std::thread::sleep(Duration::from_millis(1)),
             }
             assert!(Instant::now() < deadline, "stream failed to reach terminal");
         }
-        let [chunk] = received.as_slice() else {
-            panic!("expected the held chunk exactly once");
-        };
-        assert_eq!(chunk.text().as_str(), "First.");
+        assert_eq!(received.len(), sentences.len());
+        for (index, (chunk, sentence)) in received.iter().zip(sentences).enumerate() {
+            assert_eq!(*chunk.sequence(), index as u64);
+            assert_eq!(chunk.text().as_str(), sentence);
+        }
         assert_eq!(adapter.poll_stream_step(), None);
         assert!(server.requests.try_recv().is_err());
     }
