@@ -86,8 +86,8 @@ fn checked_worker_refuses_undersized_image_memory_before_provider_warmup() {
         vision_supported: false,
     };
     let result =
-        discovery.initialize_checked(8, vec![LocalModelKindProfile::StreamGenerate], |limits| {
-            checked_resources(&image, limits)
+        discovery.initialize_checked(8, vec![LocalModelKindProfile::StreamGenerate], |offer| {
+            checked_resources(&image, &offer.limits)
         });
     let Err(refusal) = result else {
         panic!("undersized model budget unexpectedly admitted");
