@@ -34,6 +34,7 @@ fn offers_first_block_before_provider_exit_and_preserves_short_block() {
     );
     let prepared = adapter.prepare_finite_pcm(17, 6).unwrap();
     let mut stream = adapter.begin_finite_pcm(prepared, || false).unwrap();
+    let first_block_allocations = crate::allocation_probe::begin();
     let MicrophonePcmPoll::Ready(first) = next(&mut stream).unwrap() else {
         panic!("first block was unavailable before the provider finished");
     };
@@ -46,8 +47,10 @@ fn offers_first_block_before_provider_exit_and_preserves_short_block() {
     );
     assert!(stream.acknowledge(first));
     assert!(!stream.acknowledge(first));
+    assert_eq!(first_block_allocations.finish_bytes(), 0);
     fs::write(root.join("arecord.go"), b"").unwrap();
 
+    let remaining_allocations = crate::allocation_probe::begin();
     let MicrophonePcmPoll::Ready(second) = next(&mut stream).unwrap() else {
         panic!("missing second PCM block");
     };
@@ -64,6 +67,7 @@ fn offers_first_block_before_provider_exit_and_preserves_short_block() {
     assert!(stream.acknowledge(tail));
     assert_eq!(next(&mut stream).unwrap(), MicrophonePcmPoll::Complete);
     assert!(stream.pending().is_none());
+    assert_eq!(remaining_allocations.finish_bytes(), 0);
     fs::remove_dir_all(root).unwrap();
 }
 
