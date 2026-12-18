@@ -36,9 +36,14 @@ pub fn sample_ollama_runtime(
         name,
         digest,
     )?;
-    state.runtime_version = Some(decode_version(&read_only(endpoint, "/api/version", 512)?)?);
+    state.runtime_version = Some(read_runtime_version(endpoint)?);
     Ok(state)
 }
+pub(super) fn read_runtime_version(endpoint: &str) -> Result<String, String> {
+    validate_endpoint(endpoint)?;
+    decode_version(&read_only(endpoint, "/api/version", 512)?)
+}
+
 fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl");
     command.args([
