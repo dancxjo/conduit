@@ -37,6 +37,11 @@ fn installed_endpoint_emits_two_clips_in_one_pcm_flow() {
     host.advertisement
         .capabilities
         .push(conduit_std_offers::speech_endpoint_std_offer());
+    host.advertisement
+        .capabilities
+        .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+    host.kernel_resources =
+        crate::kernel_preparation::KernelResourceLedger::new(&host.advertisement).unwrap();
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profiles = conduit_plot::ProfileCatalog::new();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profiles).unwrap();
