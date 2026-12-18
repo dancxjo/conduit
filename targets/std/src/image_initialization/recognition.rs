@@ -189,6 +189,10 @@ mod tests {
                 "speech/recognize-clip",
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION,
             ),
+            (
+                conduit_tongues::SPEECH_RECOGNIZE_CLIPS_KIND,
+                conduit_std_offers::WHISPER_CLIP_FLOW_IMPLEMENTATION,
+            ),
         ] {
             configuration.capabilities.push(CapabilityIntent {
                 kind: kind.into(),
@@ -257,7 +261,20 @@ mod tests {
             identity
         );
         assert!(host.microphone.is_none());
-        assert_eq!(host.advertisement.capabilities.len(), 2);
+        let advertisement = host.advertisement();
+        assert_eq!(advertisement.capabilities.len(), 3);
+        assert!(advertisement
+            .capabilities
+            .contains(&adapter().clip_flow_offer()));
+        let whisper_pools = advertisement
+            .resources
+            .iter()
+            .filter(|pool| {
+                pool.class_id.as_str() == conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS
+            })
+            .map(|pool| (pool.pool_id.as_str(), pool.capacity_units))
+            .collect::<Vec<_>>();
+        assert_eq!(whisper_pools, [("speech/whisper", 1)]);
         assert!(host
             .attach_whisper_clip_recognizer(adapter())
             .unwrap_err()
