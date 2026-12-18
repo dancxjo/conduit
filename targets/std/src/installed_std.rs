@@ -2963,22 +2963,23 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 let host = chat_state_hosts.get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
                     .ok_or_else(|| "Chat state request has no prepared owner".to_string())?;
-                let (disposition, output) = match host.execute_contract(contract.as_str(), input) {
+                let outcome = match host.execute_contract(contract.as_str(), input) {
                     Ok(encoded) => {
                         let value = scheduler.store_host_value(encoded)
                             .map_err(|error| format!("store Chat state Face: {error:?}"))?;
                         let bounded = BoundedValueRef::new(value, lowered_operation.binding.maximum_output_bytes)
                             .map_err(|error| format!("bound Chat state Face: {error:?}"))?;
-                        (HostCallDisposition::Completed, Some(bounded))
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Completed,
+                            output: Some(bounded),
+                            failure: None,
+                        }
                     }
-                    Err(_) => (HostCallDisposition::Denied, None),
+                    Err(refusal) => refusal.outcome(),
                 };
                 host_calls.record(request)?;
-                scheduler.complete_host_call(request.node, request.request, HostCallOutcome {
-                    disposition,
-                    output,
-                    failure: None,
-                }).map_err(|error| format!("complete Chat state operation: {error:?}"))?;
+                scheduler.complete_host_call(request.node, request.request, outcome)
+                    .map_err(|error| format!("complete Chat state operation: {error:?}"))?;
                 continue;
             } else if matches!(
                 contract.as_str(),

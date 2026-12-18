@@ -3,7 +3,8 @@ use conduit_chat::{
 };
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
-    BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, PortId, RequestId,
+    BoundedValueRef, Failure, FailureCode, HostCallDisposition, HostCallId, HostCallOutcome,
+    PortId, RequestId,
 };
 use std::io::{self, Cursor, Write};
 
@@ -104,6 +105,34 @@ pub enum ChatHostRefusal {
     Extent,
 }
 
+impl ChatHostRefusal {
+    pub(super) fn outcome(self) -> HostCallOutcome {
+        use ChatStateRefusal as State;
+        let (disposition, code) = match self {
+            Self::InvalidConnection
+            | Self::State(State::EmptyMessage | State::OversizeMessage | State::MalformedMessage) => {
+                (HostCallDisposition::Denied, FailureCode::HostCallDenied)
+            }
+            Self::State(State::SequenceExhausted) => (
+                HostCallDisposition::Failed,
+                FailureCode::IdentityCapacityExhausted,
+            ),
+            Self::Output | Self::Extent => {
+                (HostCallDisposition::Failed, FailureCode::StorageExhausted)
+            }
+            Self::InvalidOperation
+            | Self::State(State::InvalidConfiguration | State::InvalidFace) => {
+                (HostCallDisposition::Failed, FailureCode::InvalidLifecycle)
+            }
+        };
+        HostCallOutcome {
+            disposition,
+            output: None,
+            failure: Some(Failure { code, detail: 0 }),
+        }
+    }
+}
+
 impl From<ChatStateRefusal> for ChatHostRefusal {
     fn from(value: ChatStateRefusal) -> Self {
         Self::State(value)
@@ -195,7 +224,8 @@ pub(super) fn offer() -> conduit_core::CapabilityOffer {
 
 fn configuration(placement: &conduit_core::PlannedGear) -> Result<ChatFaceConfiguration, String> {
     let expected = offer();
-    if placement.kind_id != expected.kind_id
+    if placement.semantic_contract != expected.semantic_contract
+        || placement.kind_id != expected.kind_id
         || placement.kind_contract_revision != expected.kind_contract_revision
         || placement.execution_profile_id != expected.implementation.execution_profile_id
         || placement.implementation_id != expected.implementation.implementation_id
@@ -203,6 +233,9 @@ fn configuration(placement: &conduit_core::PlannedGear) -> Result<ChatFaceConfig
         || placement.inputs != expected.inputs
         || placement.outputs != expected.outputs
         || placement.host_calls != expected.host_calls
+        || placement.limits != expected.limits
+        || !placement.resources.is_empty()
+        || !placement.authority.is_empty()
     {
         return Err("planned Chat state differs from the selected Back".into());
     }
@@ -291,6 +324,15 @@ mod tests {
         check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
     };
     use std::collections::BTreeMap;
+
+    #[test]
+    fn chat_input_refusal_is_distinct_from_admitted_storage_failure() {
+        let malformed = ChatHostRefusal::State(ChatStateRefusal::MalformedMessage).outcome();
+        let storage = ChatHostRefusal::Output.outcome();
+        assert_eq!(malformed.disposition, HostCallDisposition::Denied);
+        assert_eq!(storage.disposition, HostCallDisposition::Failed);
+        assert_eq!(storage.failure.unwrap().code, FailureCode::StorageExhausted);
+    }
 
     #[test]
     fn selected_chat_state_publishes_canonical_faces_through_ordinary_fores() {
