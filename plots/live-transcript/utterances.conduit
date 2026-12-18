@@ -1,0 +1,21 @@
+# Recognize successive utterances from normalized PCM. The per-Play activation
+# bound is explicit. Neither utterance completion nor recognition closes audio.
+plot recognize-english-utterance (
+    >> clip: audio/pcm-clip@1 <= 786432B
+    result: speech/recognition-result@2 <= 4096B >>
+) {
+    provider: speech/recognize-clip(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
+    clip >> provider.clip
+    provider.result >> result
+}
+
+plot recognize-utterances (
+    >> audio: audio/pcm-frames@1...|
+    results: speech/recognition-result@2...| <= 4096B >>
+) {
+    windows: speech/endpoint-to-clips
+    recognize: activate(maximum-items = 64) recognize-english-utterance()
+    audio >> windows.frames
+    windows.clips >> recognize.clip
+    recognize.result >> results
+}
