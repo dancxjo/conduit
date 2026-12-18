@@ -216,6 +216,30 @@ mod tests {
     }
 
     #[test]
+    fn repeated_recognition_retains_the_provider_denial() {
+        use conduit_kernel::HostCallOutcome;
+
+        let request = RequestId(1);
+        let mut back = RecognizedTurnCommitBack::new(64);
+        back.pending = Some(request);
+        let failure = Failure {
+            code: FailureCode::HostCallDenied,
+            detail: 17,
+        };
+        let completion = Some((
+            request,
+            HostCallOutcome {
+                disposition: HostCallDisposition::Denied,
+                output: None,
+                failure: Some(failure),
+            },
+        ));
+        let data = StepInputBytes::test_frame([None], None);
+        let mut frame = StepIo::<1>::test_frame([None], [false], [None], completion, 16);
+        assert_eq!(back.step(&mut frame, &data), StepOutcome::Fail(failure));
+    }
+
+    #[test]
     fn only_tongues_committed_recognition_emits_a_body_turn() {
         let mut host = RecognizedTurnCommitHost::new();
         let partial = StreamEvent::PartialHypothesis {
