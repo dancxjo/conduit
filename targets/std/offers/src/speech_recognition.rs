@@ -56,6 +56,27 @@ pub fn whisper_clip_speech_offer() -> CapabilityOffer {
     )
 }
 
+pub const WHISPER_CLIP_FLOW_IMPLEMENTATION: &str = "std/hosted-whisper-clip-flow@1";
+
+pub fn whisper_clip_flow_offer() -> CapabilityOffer {
+    let single = whisper_clip_speech_offer();
+    offer(
+        conduit_tongues::speech_recognize_clips_contract(),
+        Identity {
+            capability: "speech-recognize-clip-flow-whisper-s16le-16000-mono",
+            profile: "std/whisper-clip-flow-kernel@1",
+            implementation: WHISPER_CLIP_FLOW_IMPLEMENTATION,
+            artifact: "conduit-std-host/whisper-clip-flow@1",
+        },
+        single
+            .host_calls
+            .into_iter()
+            .next()
+            .expect("one clip Host Call"),
+        single.resource_requirements,
+    )
+}
+
 pub const RECOGNITION_TO_TEXT_STD_PROFILE: &str = "std/recognition-to-text-hosted@1";
 pub const RECOGNITION_TO_TEXT_STD_IMPLEMENTATION: &str = "std/recognition-to-text@1";
 pub const RECOGNITION_TO_TEXT_STD_ARTIFACT: &str = "conduit-std-host/recognition-to-text@1";

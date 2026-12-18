@@ -112,7 +112,10 @@ impl SpeechRecognitionContract {
 fn recognition_requires_language(kind: &KindId) -> bool {
     matches!(
         kind.as_str(),
-        SPEECH_RECOGNIZE_KIND | SPEECH_RECOGNIZE_CLIP_KIND | crate::STREAMING_SPEECH_RECOGNIZE_KIND
+        SPEECH_RECOGNIZE_KIND
+            | SPEECH_RECOGNIZE_CLIP_KIND
+            | crate::STREAMING_SPEECH_RECOGNIZE_KIND
+            | crate::SPEECH_RECOGNIZE_CLIPS_KIND
     )
 }
 
@@ -262,6 +265,7 @@ pub fn install_speech_recognition_catalog(
     for contract in [
         speech_recognition_contract(),
         speech_clip_recognition_contract(),
+        crate::speech_recognize_clips_contract(),
         speech_recognition_to_text_contract(),
         streaming_speech_recognition_contract(),
         committed_recognition_turn_contract(),

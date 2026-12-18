@@ -19,6 +19,12 @@ pub(super) static CLIP_FACTORY: BackFactory = BackFactory {
     prepare: prepare_clip,
 };
 
+pub(super) static CLIP_FLOW_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::WHISPER_CLIP_FLOW_IMPLEMENTATION,
+    budget: clip_flow_budget,
+    prepare: prepare_clip_flow,
+};
+
 pub(super) struct WhisperSpeechBack {
     pending: bool,
     emitted: bool,
@@ -154,13 +160,22 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
 
 fn clip_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate_offer(placement, &conduit_std_offers::whisper_clip_speech_offer())?;
-    Ok(BackBudget {
+    Ok(clip_storage())
+}
+
+fn clip_flow_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    validate_offer(placement, &conduit_std_offers::whisper_clip_flow_offer())?;
+    Ok(clip_storage())
+}
+
+fn clip_storage() -> BackBudget {
+    BackBudget {
         value_items: 1,
         value_bytes: conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES as u32,
         host_requests: 1,
         sign_items: 16,
         maximum_value_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
-    })
+    }
 }
 
 fn prepare(
@@ -185,4 +200,16 @@ fn prepare_clip(
         emitted: false,
         maximum_input_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
     }))
+}
+
+fn prepare_clip_flow(
+    placement: &PlannedGear,
+    _: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    validate_offer(placement, &conduit_std_offers::whisper_clip_flow_offer())?;
+    Ok(InstalledBack::RecognizedTurnCommit(
+        super::recognized_turn_commit_back::RecognizedTurnCommitBack::new(
+            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+        ),
+    ))
 }

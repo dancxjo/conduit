@@ -1,22 +1,14 @@
-# Recognize successive utterances from normalized PCM. The per-Play activation
-# bound is explicit. Neither utterance completion nor recognition closes audio.
-plot recognize-english-utterance (
-    >> clip: audio/pcm-clip@1 <= 786432B
-    result: speech/recognition-result@2 <= 4096B >>
-) {
-    provider: speech/recognize-clip(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
-    clip >> provider.clip
-    provider.result >> result
-}
-
+# Turn normalized continuous PCM into attended input candidates.
+# Each recognition uses one clip, while the microphone Flow stays open.
 plot recognize-utterances (
     >> audio: audio/pcm-frames@1...|
     turns: ChatMessage...| >>
 ) {
     windows: speech/endpoint-to-clips
-    recognize: activate(maximum-items = 64) recognize-english-utterance()
+    recognize: speech/recognize-clips(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
     events: speech/results-to-events
     commit: speech/commit-recognized-turn
+
     audio >> windows.frames
     windows.clips >> recognize.clip
     recognize.result >> events.result

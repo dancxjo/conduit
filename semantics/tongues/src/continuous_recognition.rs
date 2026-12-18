@@ -49,3 +49,16 @@ pub fn speech_results_to_events_semantic_contract() -> Kind {
     definition.inputs[0].temporal = PortTemporal::Flow { closes: true };
     semantic_contract(definition, crate::speech_result_to_event_stream_limits())
 }
+
+/// Each complete clip is an independent recognition request in the same Flow.
+pub const SPEECH_RECOGNIZE_CLIPS_KIND: &str = "speech/recognize-clips";
+pub const SPEECH_RECOGNIZE_CLIPS_REVISION: &str = "conduit.speech/recognize-clips@1";
+
+pub fn speech_recognize_clips_contract() -> crate::SpeechRecognitionContract {
+    let mut contract = crate::speech_clip_recognition_contract();
+    contract.kind_id = kind_id(SPEECH_RECOGNIZE_CLIPS_KIND);
+    contract.kind_contract_revision = KindIdentity::from(SPEECH_RECOGNIZE_CLIPS_REVISION);
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract
+}
