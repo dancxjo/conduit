@@ -55,3 +55,50 @@ fn prepare(
         .map_err(|error| format!("prepare finite Text merge: {error:?}"))?;
     Ok(InstalledBack::FlowMergeText(back))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_kernel::{scheduler::StepBack, HostedValueStore, PortId};
+
+    #[test]
+    fn installed_merge_funds_one_text_envelope_and_keeps_both_closes() {
+        let offer = flow_merge_text_offer();
+        let planned = conduit_core::planned_gear_from_parts! {
+            placement_id: "placement/text-merge".into(),
+            gear_id: "merge".into(),
+            kind_id: offer.kind_id,
+            kind_contract_revision: offer.kind_contract_revision,
+            execution_profile_id: offer.implementation.execution_profile_id,
+            configuration: vec![],
+            host_id: "host/std".into(),
+            boot_id: "boot/std".into(),
+            offer_generation: conduit_core::OfferGeneration(1),
+            capability_id: offer.capability_id,
+            implementation_id: offer.implementation.implementation_id,
+            artifact_id: offer.implementation.artifact_id,
+            base: None,
+            realization_characteristics: vec![],
+            limits: offer.limits,
+            inputs: offer.inputs,
+            outputs: offer.outputs,
+            semantic_contract: offer.semantic_contract,
+            terminal_transductions: vec![],
+            host_calls: offer.host_calls,
+            resources: vec![],
+            authority: vec![],
+            pool_references: vec![],
+        };
+        let factory = super::super::catalog::factory(&planned.implementation_id).unwrap();
+        let budget = (factory.budget)(&planned).unwrap();
+        assert_eq!(budget.value_items, 3);
+        assert_eq!(budget.value_bytes, FLOW_MERGE_TEXT_MAXIMUM_BYTES * 3);
+        assert_eq!(budget.maximum_value_bytes, FLOW_MERGE_TEXT_MAXIMUM_BYTES);
+        assert_eq!(budget.host_requests, 0);
+        let mut values = HostedValueStore::new(32, 256, 2048).unwrap();
+        let driver = (factory.prepare)(&planned, &mut values).unwrap();
+        let contracts = <InstalledBack as StepBack<2>>::terminal_transductions(&driver);
+        assert_eq!(contracts[0].unwrap().input, PortId(0));
+        assert_eq!(contracts[1].unwrap().input, PortId(1));
+    }
+}
