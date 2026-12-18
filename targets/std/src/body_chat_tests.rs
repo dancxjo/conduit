@@ -2,7 +2,7 @@ use crate::{StdHost, StdHostConfig};
 use conduit_body::{Body, BodyConversationContext, BodyConversationContextBasis};
 use conduit_core::{BootId, CheckedPlotId, HostId, OfferGeneration, SignId, SourceDocumentId};
 
-fn context() -> BodyConversationContext {
+pub(super) fn context() -> BodyConversationContext {
     let body = Body::born(
         SourceDocumentId::from("source/body-chat"),
         CheckedPlotId::from("checked/body-chat"),
