@@ -113,6 +113,7 @@ impl StdHost {
             unreachable!("finite microphone custody was checked");
         };
         let Some(request) = capture.pending else {
+            capture.host.poll_provider_between_pulls(cancelled);
             return Ok(false);
         };
         let adapter = self
