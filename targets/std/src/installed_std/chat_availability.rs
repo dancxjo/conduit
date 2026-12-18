@@ -81,21 +81,21 @@ impl<const PORTS: usize> StepBack<PORTS> for CurrentConnection {
         let Some(value) = io.input(PORT) else {
             return StepOutcome::Await;
         };
-        if bytes
+        let Some(boolean) = bytes
             .input(PORT)
-            .is_none_or(|input| InfoBool::decode(input).is_err())
-            || value.byte_len != BOOL_ENCODED_LEN as u32
-        {
+            .and_then(|input| InfoBool::decode(input).ok())
+        else {
             return StepOutcome::Fail(Failure {
                 code: FailureCode::InvalidInput,
                 detail: 0,
             });
-        }
+        };
         if !io.output_ready_for(PORT, value.byte_len) {
             return StepOutcome::Await;
         }
-        let input = io.take_input(PORT).expect("bounded connection input");
-        io.send(PORT, input)
+        io.consume(PORT).expect("observed connection input");
+        let canonical = CanonicalValue::new(&boolean.encode()).expect("one exact Boolean byte");
+        io.send_canonical(PORT, canonical)
             .expect("bounded current Boolean output");
         self.emitted = true;
         StepOutcome::Progress
