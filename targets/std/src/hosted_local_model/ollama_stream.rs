@@ -5,7 +5,6 @@ use conduit_ai::GeneratedTextFlowTerminal as Terminal;
 use serde::Deserialize;
 #[cfg(test)]
 use std::io::BufRead;
-use std::io::BufReader;
 
 mod reply_line;
 mod request_body;
@@ -21,7 +20,6 @@ const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES
 pub(super) fn prepare_reply_line() -> ReplyLine {
     ReplyLine::new(MAXIMUM_LINE_BYTES)
 }
-const PIPE_READ_BUFFER_BYTES: usize = 8 * 1024;
 
 #[derive(Deserialize)]
 struct GenerateChunk {
@@ -80,7 +78,7 @@ pub(super) enum Step {
 pub(super) struct Session {
     child: Child,
     request: Option<RequestBody<ChildStdin>>,
-    reader: BufReader<ChildStdout>,
+    reader: ChildStdout,
     flow: conduit_ai::BoundedGeneratedTextFlow,
     finished: bool,
     terminal_after_chunk: Option<Terminal>,
@@ -137,7 +135,7 @@ impl Session {
         Ok(Self {
             child,
             request: Some(RequestBody::new(stdin)),
-            reader: BufReader::with_capacity(PIPE_READ_BUFFER_BYTES, stdout),
+            reader: stdout,
             flow,
             finished: false,
             terminal_after_chunk: None,
@@ -181,7 +179,7 @@ impl Session {
             }
         }
         let response = serde_json::from_slice::<GenerateChunk>(reply_line.bytes());
-        reply_line.clear();
+        reply_line.consume();
         let Ok(response) = response else {
             return Poll::Ready(Step::Terminal(self.finish(Terminal::ProviderLost)));
         };
