@@ -215,7 +215,6 @@ impl Owner {
 
 #[cfg(test)]
 mod tests {
-    use super::super::carrier::DriveReply;
     use super::*;
 
     #[test]
