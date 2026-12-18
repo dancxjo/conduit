@@ -5,7 +5,7 @@ use super::{
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
 use std::time::Instant;
 
@@ -151,16 +151,13 @@ impl AlsaAplaySession {
             return Err(self.classify_terminal_failure());
         }
         let started = Instant::now();
-        self.stdin
+        let stdin = self
+            .stdin
             .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .write_all(payload)
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
-        self.stdin
-            .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
-            .flush()
-            .map_err(|_| PlaybackFailure::WriteFailed)?;
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        if let Err(error) = stdin.write_all(payload).and_then(|()| stdin.flush()) {
+            return Err(self.classify_write_failure(error));
+        }
         self.committed_pcm.update(payload);
         let elapsed = micros(started.elapsed());
         self.metrics.minimum_write_micros = Some(
@@ -311,7 +308,33 @@ impl AlsaAplaySession {
             .map_err(|_| PlaybackFailure::ProviderLost)
     }
 
+    fn classify_write_failure(&mut self, error: io::Error) -> PlaybackFailure {
+        // The child can close stdin after the pre-write exit check. Inspect
+        // only a diagnostic already available, even if the child is still alive.
+        if cfg!(unix)
+            && error.kind() == io::ErrorKind::BrokenPipe
+            && self
+                .stderr
+                .as_ref()
+                .is_some_and(|stderr| crate::hosted_process::prepare_pipe(stderr).is_ok())
+        {
+            return self.classify_failure(PlaybackFailure::WriteFailed);
+        }
+        PlaybackFailure::WriteFailed
+    }
+
     fn classify_terminal_failure(&mut self) -> PlaybackFailure {
+        let fallback = if self.metrics.blocks_committed == 0 {
+            self.lifecycle = PlaybackLifecycle::Failed;
+            PlaybackFailure::OpenFailed
+        } else {
+            self.lifecycle = PlaybackLifecycle::ProviderLost;
+            PlaybackFailure::ProviderLost
+        };
+        self.classify_failure(fallback)
+    }
+
+    fn classify_failure(&mut self, fallback: PlaybackFailure) -> PlaybackFailure {
         let mut diagnostic = [0_u8; MAXIMUM_DIAGNOSTIC_BYTES];
         let length = self
             .stderr
@@ -326,12 +349,8 @@ impl AlsaAplaySession {
         } else if diagnostic.contains("busy") {
             self.lifecycle = PlaybackLifecycle::Failed;
             PlaybackFailure::DeviceBusy
-        } else if self.metrics.blocks_committed == 0 {
-            self.lifecycle = PlaybackLifecycle::Failed;
-            PlaybackFailure::OpenFailed
         } else {
-            self.lifecycle = PlaybackLifecycle::ProviderLost;
-            PlaybackFailure::ProviderLost
+            fallback
         }
     }
 }
@@ -412,6 +431,39 @@ mod tests {
         assert!(session.child.is_none());
         assert_eq!(session.lifecycle(), PlaybackLifecycle::ProviderLost);
         assert_eq!(session.metrics.frames_committed, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_pipe_classifies_only_available_diagnostics_without_waiting_for_exit() {
+        for (diagnostic, expected, underruns) in [
+            ("underrun", PlaybackFailure::Underrun, 1),
+            ("", PlaybackFailure::WriteFailed, 0),
+        ] {
+            let mut child = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    r#"if [ -n "$1" ]; then printf '%s\n' "$1" >&2; fi; exec 0<&-; printf R; exec /bin/sleep 30"#,
+                    "playback-child",
+                    diagnostic,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            let mut session = AlsaAplaySession::resolved(selection());
+            session.stdin = child.stdin.take();
+            session.stderr = child.stderr.take();
+            session.child = Some(child);
+
+            assert!(!session.child_exited().unwrap());
+            assert_eq!(session.write_frame(&frame(0, false)), Err(expected));
+            assert_eq!(session.metrics().underruns, underruns);
+            assert_eq!(session.metrics().frames_committed, 0);
+            assert!(!session.child_exited().unwrap());
+        }
     }
 
     #[test]
