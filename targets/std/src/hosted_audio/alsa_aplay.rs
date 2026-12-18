@@ -311,7 +311,8 @@ impl AlsaAplaySession {
     fn classify_write_failure(&mut self, error: io::Error) -> PlaybackFailure {
         // The child can close stdin after the pre-write exit check. Inspect
         // only a diagnostic already available, even if the child is still alive.
-        if error.kind() == io::ErrorKind::BrokenPipe
+        if cfg!(unix)
+            && error.kind() == io::ErrorKind::BrokenPipe
             && self
                 .stderr
                 .as_ref()
