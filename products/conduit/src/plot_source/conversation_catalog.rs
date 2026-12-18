@@ -55,7 +55,15 @@ mod tests {
             super::super::parse(include_str!("../../../../plots/body-chat/main.conduit")).unwrap();
         source.check().unwrap();
         let form = source.expand_entry_for_authoring().unwrap();
-        assert_eq!(form.expanded.name, "body-chat");
+        assert_eq!(form.expanded.name, "resident-body-chat");
+        let [input] = form.input_bindings.as_slice() else {
+            panic!("resident Chat must expose exactly one interaction input");
+        };
+        let [output] = form.output_bindings.as_slice() else {
+            panic!("resident Chat must expose exactly one Face output");
+        };
+        assert_eq!(input.front_port_id.as_str(), "chat-interaction");
+        assert_eq!(output.front_port_id.as_str(), "chat-face");
         for kind in [
             "chat/state",
             "chat/submit",
