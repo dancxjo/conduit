@@ -183,14 +183,37 @@ fn pool_member_reservation_is_atomic_and_releases_exact_capacity() {
     let placement = &plan.fragments[0].placements[0];
     let mut ledger = KernelResourceLedger::new(&host).expect("ledger installs");
 
+    let plan_id = plan.plan_id.clone();
+    let probe = crate::allocation_probe::begin();
     let first = ledger
         .reserve_pool_member(
             &host,
-            plan.plan_id.clone(),
+            plan_id,
             &placement.capability_id,
             &placement.resources,
         )
         .expect("selected member reserves its exact capability and resources");
+    let requested_bytes = probe.finish_bytes();
+    let binding_bytes = placement
+        .resources
+        .iter()
+        .map(|binding| {
+            assert!(
+                binding.compute.is_none()
+                    && binding.protected.is_none()
+                    && binding.content.is_none()
+            );
+            core::mem::size_of::<conduit_core::ResourceBinding>()
+                + binding.pool_id.as_str().len()
+                + binding.class_id.as_str().len()
+        })
+        .sum::<usize>();
+    assert_eq!(
+        requested_bytes,
+        binding_bytes
+            + core::mem::size_of::<(conduit_core::CapabilityId, u16)>()
+            + placement.capability_id.as_str().len()
+    );
     let overlap = ledger
         .reserve_pool_member(
             &host,
@@ -204,6 +227,29 @@ fn pool_member_reservation_is_atomic_and_releases_exact_capacity() {
     ledger
         .release(first)
         .expect("member release restores capacity");
+
+    let mut occupied = placement.resources[0].clone();
+    occupied.units = host
+        .resources
+        .iter()
+        .find(|pool| pool.pool_id == occupied.pool_id)
+        .unwrap()
+        .capacity_units;
+    let occupied = core::slice::from_ref(&occupied);
+    super::PoolUsage::reserve_all(&mut ledger.pools, occupied).unwrap();
+    let before = ledger.instances.clone();
+    let pressure = ledger
+        .reserve_pool_member(
+            &host,
+            plan.plan_id.clone(),
+            &placement.capability_id,
+            &placement.resources,
+        )
+        .expect_err("external resource pressure refuses after checking instance credit");
+    assert!(pressure.contains("above capacity"), "{pressure}");
+    assert_eq!(ledger.instances, before);
+    super::PoolUsage::release_all(&mut ledger.pools, occupied).unwrap();
+
     let replacement = ledger
         .reserve_pool_member(
             &host,
