@@ -1,6 +1,8 @@
 //! Borrowed closed cooperative Tick/startup footprint before materialization.
 mod fore;
 mod materialization;
+mod metadata;
+use metadata::metadata;
 pub(super) mod residence;
 mod startup;
 use super::*;
@@ -10,9 +12,7 @@ use crate::{
 };
 use conduit_core::{HostAdvertisement, PortDirection};
 use conduit_kernel::{HostedSignLog, ValueRef};
-use conduit_plan_lowering::fragment_set::{
-    lower_local_fragment_set_layout_from_plans, FragmentSetLayout,
-};
+use conduit_plan_lowering::fragment_set::lower_local_fragment_set_layout_from_plans;
 use core::mem::size_of;
 
 pub(crate) struct TickPreparationLayout {
@@ -174,6 +174,9 @@ impl TickPreparationLayout {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
+                        | super::super::chat_state_back::IMPLEMENTATION
+                        | super::super::chat_availability::LITERAL
+                        | super::super::chat_availability::ADAPTER
                 ) && !(residence.is_some() && residence::supports_back(gear))
                     && !(gear.implementation_id.as_str()
                         == super::super::patchbay_interaction_factory::IMPLEMENTATION
@@ -205,12 +208,22 @@ impl TickPreparationLayout {
                 } else {
                     None
                 };
-                let budget = match source {
-                    Some(source) => source.budget(&part.plan.fragments[0], gear)?,
-                    None if residence.is_some() && residence::supports_back(gear) => {
-                        residence::budget(gear)?
-                    }
-                    None => super::super::preparation::back_budget(gear)?,
+                let (budget, chat_backing) = if gear.implementation_id.as_str()
+                    == super::super::chat_state_back::IMPLEMENTATION
+                {
+                    let (budget, backing) = super::super::chat_state_back::funding::budget(gear)?;
+                    (budget, Some(backing))
+                } else {
+                    (
+                        match source {
+                            Some(source) => source.budget(&part.plan.fragments[0], gear)?,
+                            None if residence.is_some() && residence::supports_back(gear) => {
+                                residence::budget(gear)?
+                            }
+                            None => super::super::preparation::back_budget(gear)?,
+                        },
+                        None,
+                    )
                 };
                 items = items
                     .checked_add(budget.value_items)
@@ -226,7 +239,15 @@ impl TickPreparationLayout {
                 requests = requests
                     .checked_add(budget.host_requests)
                     .ok_or("Tick request budget overflow")?;
-                let backing = if let Some(source) = source {
+                let backing = if let Some(backing) = chat_backing {
+                    backing
+                } else if matches!(
+                    gear.implementation_id.as_str(),
+                    super::super::chat_availability::LITERAL
+                        | super::super::chat_availability::ADAPTER
+                ) {
+                    0
+                } else if let Some(source) = source {
                     source
                         .body_preparation_backing_bound(request.plan, gear)?
                         .checked_add(size_of::<Option<native_source::NativeSourceRoute<'_>>>())
@@ -396,46 +417,6 @@ impl TickPreparationLayout {
             clock_identity_bytes,
         })
     }
-}
-fn metadata(bytes: &mut usize, layout: &FragmentSetLayout, parts: usize) -> Result<(), String> {
-    let nodes = usize::from(layout.nodes);
-    add(bytes, array::<Option<String>>(MAX_NODES)?)?;
-    add(
-        bytes,
-        array::<Option<super::super::typed_record_back::TypedRecordHost>>(nodes)?,
-    )?;
-    add(
-        bytes,
-        array::<Option<super::super::image_text_back::ImageTextHost>>(nodes)?,
-    )?;
-    add(
-        bytes,
-        array::<Option<super::super::image_text_record_back::ImageTextRecordHost>>(nodes)?,
-    )?;
-    add(
-        bytes,
-        array::<Option<super::super::text_state_back::TextStateHost>>(nodes)?,
-    )?;
-    add(
-        bytes,
-        array::<super::super::data_text_host::DataTextGenerationHosts<'_>>(parts)?,
-    )?;
-    add(
-        bytes,
-        "value/text"
-            .len()
-            .checked_mul(parts)
-            .ok_or("Tick data metadata overflow")?,
-    )?;
-    add(bytes, array::<LoweredFragmentActivations>(parts)?)?;
-    // Fragment/Plan reference lists plus one table binding reference list.
-    add(bytes, array::<&conduit_core::PlanFragment>(parts)?)?;
-    add(bytes, array::<&conduit_core::Plan>(parts)?)?;
-    add(
-        bytes,
-        array::<&conduit_plan_lowering::lowering::LoweredPlanFragment>(parts)?,
-    )?;
-    Ok(())
 }
 fn lifecycle_backing(
     bytes: &mut usize,

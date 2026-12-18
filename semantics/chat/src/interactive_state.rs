@@ -451,3 +451,6 @@ pub fn maximum_wire_specimen(
     state.revision = u64::MAX;
     state.face()
 }
+
+mod backing;
+pub use backing::{chat_preparation_layout, ChatPreparationLayout};

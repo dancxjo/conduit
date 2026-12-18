@@ -112,6 +112,7 @@ impl<'a> BodyKernel<'a> {
                 && !typed_record_codec(&operation.contract_id)
                 && !image_text(&operation.contract_id)
                 && !text_state(&operation.contract_id)
+                && !super::super::chat_state_back::accepts_contract(operation.contract_id.as_str())
                 && !residence::supports(operation)
                 && !data_text::is_file(&operation.contract_id)
                 && !input_semantic(&operation.contract_id)
@@ -353,6 +354,11 @@ impl<'a> BodyKernel<'a> {
                 );
             }
         }
+        let chat_state_hosts = super::super::chat_state_back::funding::prepare_body_hosts(
+            &fragments,
+            usize::from(lowered.nodes),
+            funding.is_some(),
+        )?;
         let mut text_state_hosts = Vec::with_capacity(usize::from(lowered.nodes));
         for host in fragments.iter().flat_map(|fragment| {
             fragment
@@ -471,6 +477,7 @@ impl<'a> BodyKernel<'a> {
             image_text_hosts,
             image_text_record_hosts,
             text_state_hosts,
+            chat_state_hosts,
             data_text_hosts,
             input_keymaps,
             requests: Vec::with_capacity(request_capacity),

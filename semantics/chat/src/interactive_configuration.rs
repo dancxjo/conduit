@@ -4,11 +4,14 @@ use conduit_core::{ConfigurationEntry, ConfigurationValue};
 
 use crate::{ChatFaceConfiguration, ChatStateRefusal};
 
-impl ChatFaceConfiguration {
-    /// Read the canonical configuration of a selected chat state Back.
-    pub fn from_plan_configuration(
-        entries: &[ConfigurationEntry],
-    ) -> Result<Self, ChatStateRefusal> {
+struct PlanSettings<'a> {
+    labels: [&'a str; 5],
+    history_items: usize,
+    message_bytes: u32,
+}
+
+impl<'a> PlanSettings<'a> {
+    fn read(entries: &'a [ConfigurationEntry]) -> Result<Self, ChatStateRefusal> {
         let invalid = || ChatStateRefusal::InvalidConfiguration;
         let value = |key: &str| {
             entries
@@ -18,26 +21,61 @@ impl ChatFaceConfiguration {
                 .ok_or_else(invalid)
         };
         let text = |key| match value(key)? {
-            ConfigurationValue::Text(value) => Ok(value.clone()),
+            ConfigurationValue::Text(value) => Ok(value.as_str()),
             _ => Err(invalid()),
         };
         let count = |key| match value(key)? {
             ConfigurationValue::U64(value) => Ok(*value),
             _ => Err(invalid()),
         };
+        Ok(Self {
+            labels: [
+                text("title")?,
+                text("history-label")?,
+                text("input-label")?,
+                text("submit-label")?,
+                text("status-label")?,
+            ],
+            history_items: usize::try_from(count("maximum-history-items")?)
+                .map_err(|_| invalid())?,
+            message_bytes: u32::try_from(count("maximum-message-bytes")?).map_err(|_| invalid())?,
+        })
+    }
+}
+
+impl ChatFaceConfiguration {
+    /// Read the canonical configuration of a selected chat state Back.
+    pub fn from_plan_configuration(
+        entries: &[ConfigurationEntry],
+    ) -> Result<Self, ChatStateRefusal> {
+        let settings = PlanSettings::read(entries)?;
+        let [title, history_label, input_label, submit_label, status_label] =
+            settings.labels.map(str::to_owned);
         let configuration = Self {
-            title: text("title")?,
-            history_label: text("history-label")?,
-            input_label: text("input-label")?,
-            submit_label: text("submit-label")?,
-            status_label: text("status-label")?,
-            maximum_history_items: usize::try_from(count("maximum-history-items")?)
-                .map_err(|_| invalid())?,
-            maximum_message_bytes: u32::try_from(count("maximum-message-bytes")?)
-                .map_err(|_| invalid())?,
+            title,
+            history_label,
+            input_label,
+            submit_label,
+            status_label,
+            maximum_history_items: settings.history_items,
+            maximum_message_bytes: settings.message_bytes,
         };
         configuration.validate()?;
         Ok(configuration)
+    }
+
+    /// Bound the selected Chat workspace before allocating its labels or history.
+    pub fn planned_preparation(
+        entries: &[ConfigurationEntry],
+    ) -> Result<(crate::ChatPreparationLayout, u32), ChatStateRefusal> {
+        let settings = PlanSettings::read(entries)?;
+        let workspace = crate::chat_preparation_layout(
+            settings.labels.map(str::len),
+            settings.message_bytes as usize,
+            settings.history_items,
+        )
+        .ok_or(ChatStateRefusal::InvalidConfiguration)?;
+        Ok((workspace, settings.message_bytes))
     }
 }
 

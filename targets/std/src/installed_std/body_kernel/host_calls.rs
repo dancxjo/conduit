@@ -169,6 +169,33 @@ impl BodyKernel<'_> {
             )?;
             return Ok(());
         }
+        if super::super::chat_state_back::accepts_contract(operation.contract_id.as_str()) {
+            let host = self
+                .chat_state_hosts
+                .get_mut(usize::from(request.node.0))
+                .and_then(Option::as_mut)
+                .ok_or("Body Chat state has no admitted host")?;
+            let outcome = match host.execute_contract(operation.contract_id.as_str(), input) {
+                Ok(encoded) => HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output: Some(
+                        BoundedValueRef::new(
+                            self.scheduler
+                                .store_host_value(encoded)
+                                .map_err(|error| format!("store Body Chat Face: {error:?}"))?,
+                            operation.binding.maximum_output_bytes,
+                        )
+                        .map_err(|error| format!("bound Body Chat Face: {error:?}"))?,
+                    ),
+                    failure: None,
+                },
+                Err(refusal) => refusal.outcome(),
+            };
+            self.scheduler
+                .complete_host_call(request.node, request.request, outcome)
+                .map_err(|error| format!("complete Body Chat Host Call: {error:?}"))?;
+            return Ok(());
+        }
         if text_state(&operation.contract_id) {
             let completion = self
                 .text_state_hosts

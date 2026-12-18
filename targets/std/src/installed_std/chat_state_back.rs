@@ -208,6 +208,7 @@ impl ChatStateHost {
 }
 
 use super::back::{BackBudget, BackFactory, InstalledBack};
+pub(super) mod funding;
 
 pub(super) const IMPLEMENTATION: &str = "std/chat-state@1";
 const PROFILE: &str = "std/chat-state-kernel@1";
@@ -294,6 +295,13 @@ pub(super) fn prepare_hosts(
                 .map_err(|error| format!("prepare Chat state host: {error:?}"))
         })
         .collect()
+}
+
+pub(super) fn accepts_contract(contract: &str) -> bool {
+    matches!(
+        contract,
+        conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
+    )
 }
 
 impl ChatStateHost {
@@ -403,10 +411,18 @@ mod tests {
             &bounds,
         )
         .unwrap();
-        assert!(plan.fragments[0]
+        let fragment = &plan.fragments[0];
+        let placement = fragment
             .placements
             .iter()
-            .any(|gear| gear.implementation_id.as_str() == IMPLEMENTATION));
+            .find(|gear| gear.implementation_id.as_str() == IMPLEMENTATION)
+            .unwrap();
+        let (budget, peak_bytes) = funding::budget(placement).unwrap();
+        let hosts =
+            funding::prepare_body_hosts(&[fragment], fragment.placements.len(), true).unwrap();
+        let host = hosts.iter().flatten().next().unwrap();
+        assert!(host.retained_heap_bytes().unwrap() <= peak_bytes);
+        assert!(host.bytes.len() <= budget.maximum_value_bytes as usize);
         let inputs = [
             b"What are you doing?".as_slice(),
             b"I am talking with you.".as_slice(),

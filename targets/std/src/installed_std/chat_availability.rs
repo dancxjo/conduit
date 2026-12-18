@@ -4,8 +4,8 @@ use conduit_kernel::{
     CanonicalValue, Failure, FailureCode, PortId,
 };
 
-const LITERAL: &str = "std/boolean-literal@1";
-const ADAPTER: &str = "std/chat-current-connection@1";
+pub(super) const LITERAL: &str = "std/boolean-literal@1";
+pub(super) const ADAPTER: &str = "std/chat-current-connection@1";
 const PORT: PortId = PortId(0);
 
 pub fn literal_offer() -> CapabilityOffer {
