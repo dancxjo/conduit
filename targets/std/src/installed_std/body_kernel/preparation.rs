@@ -89,6 +89,7 @@ impl<'a> BodyKernel<'a> {
                 &lowered.partitions,
                 live,
                 funding.is_none() || has_fore_output,
+                residence.map(|context| context.selection.current_output_capacity),
             )?
         } else {
             BodyForeRoute::prepare_with_current(

@@ -5,8 +5,8 @@
 //! selection evidence and admitted by the immutable Plan.
 
 use conduit_core::{
-    HostId, PlacementId, Plan, PoolMemberSessionDirection, PoolSelectionDisposition,
-    PoolSelectionEvidence, PortId,
+    HostAdvertisement, HostId, PlacementId, Plan, PoolMemberSessionDirection,
+    PoolSelectionDisposition, PoolSelectionEvidence, PortId,
 };
 use conduit_wire::{SessionBinding, SessionMachine, SessionRole};
 
@@ -38,12 +38,47 @@ pub struct PoolMemberSessions {
     sessions: Vec<PoolMemberSession>,
 }
 
+enum Participant<'a> {
+    Member(&'a HostId),
+    Consumer(&'a HostAdvertisement),
+}
+
 impl PoolMemberSessions {
     pub fn prepare(
         plan: &Plan,
         selection: PoolSelectionEvidence,
         consumer_placement_id: &PlacementId,
         local_host_id: &HostId,
+    ) -> Result<Self, String> {
+        Self::prepare_participant(
+            plan,
+            selection,
+            consumer_placement_id,
+            Participant::Member(local_host_id),
+        )
+    }
+
+    /// Prepare the opposite endpoint of each admitted port on the exact
+    /// consumer Host. This does not select a member or start its operation.
+    pub fn prepare_consumer(
+        plan: &Plan,
+        selection: PoolSelectionEvidence,
+        consumer_placement_id: &PlacementId,
+        consumer: &HostAdvertisement,
+    ) -> Result<Self, String> {
+        Self::prepare_participant(
+            plan,
+            selection,
+            consumer_placement_id,
+            Participant::Consumer(consumer),
+        )
+    }
+
+    fn prepare_participant(
+        plan: &Plan,
+        selection: PoolSelectionEvidence,
+        consumer_placement_id: &PlacementId,
+        participant: Participant<'_>,
     ) -> Result<Self, String> {
         selection
             .validate(plan)
@@ -67,9 +102,34 @@ impl PoolMemberSessions {
                 || "selected pool realization is absent".to_string(),
             )?))
             .ok_or_else(|| "selected pool realization is outside the plan".to_string())?;
-        if &realization.host_id != local_host_id {
-            return Err("selected pool realization belongs to another host".into());
-        }
+        let roles = match participant {
+            Participant::Member(local_host_id) => {
+                if &realization.host_id != local_host_id {
+                    return Err("selected pool realization belongs to another host".into());
+                }
+                [SessionRole::Sink, SessionRole::Source]
+            }
+            Participant::Consumer(host) => {
+                let mut matching = plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .filter(|placement| &placement.placement_id == consumer_placement_id);
+                let placement = matching
+                    .next()
+                    .ok_or("selected pool consumer placement is missing")?;
+                if matching.next().is_some()
+                    || placement.host_id != host.host_id
+                    || placement.boot_id != host.boot_id
+                    || placement.offer_generation != host.offer_generation
+                {
+                    return Err(
+                        "selected pool consumer differs from current Host/Boot/offer".into(),
+                    );
+                }
+                [SessionRole::Source, SessionRole::Sink]
+            }
+        };
         let session_count = pool
             .member_front
             .inputs()
@@ -81,18 +141,19 @@ impl PoolMemberSessions {
         }
 
         let mut sessions = Vec::with_capacity(session_count);
-        for (direction, ports, role) in [
+        for ((direction, ports), role) in [
             (
                 PoolMemberSessionDirection::Input,
                 pool.member_front.inputs(),
-                SessionRole::Sink,
             ),
             (
                 PoolMemberSessionDirection::Output,
                 pool.member_front.outputs(),
-                SessionRole::Source,
             ),
-        ] {
+        ]
+        .into_iter()
+        .zip(roles)
+        {
             for port in ports {
                 let binding = SessionBinding::from_selected_pool_operation(
                     plan,

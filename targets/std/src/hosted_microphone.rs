@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod pcm_stream;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
 use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
@@ -70,6 +72,8 @@ pub enum MicrophoneFailure {
     Timeout = 14,
     Cancelled = 15,
     InexactFormat = 16,
+    CaptureDiscontinuity = 17,
+    InsufficientBacking = 18,
 }
 
 impl core::fmt::Display for MicrophoneFailure {
@@ -123,9 +127,32 @@ pub struct AlsaMicrophoneAdapter {
     selection: AlsaMicrophoneObservation,
     limits: MicrophoneLimits,
     last_receipt: Option<MicrophoneCaptureReceipt>,
+    _image_metadata: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl AlsaMicrophoneAdapter {
+    pub(crate) fn retain_image_metadata(
+        &mut self,
+        lease: crate::kernel_preparation::ImageMemoryLease,
+    ) {
+        self._image_metadata = Some(lease);
+    }
+
+    pub(crate) fn finite_pcm_implementation_id(&self) -> &'static str {
+        match self.format {
+            AlsaMicrophoneFormat::ExactHardware => {
+                conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            }
+            AlsaMicrophoneFormat::AlsaPlug => {
+                conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            }
+        }
+    }
+
+    pub(crate) fn capture_format(&self) -> AlsaMicrophoneFormat {
+        self.format
+    }
+
     pub fn implementation_id(&self) -> &'static str {
         self.format.implementation_id()
     }
@@ -159,6 +186,29 @@ impl AlsaMicrophoneAdapter {
         &mut self,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<u8>, MicrophoneFailure> {
+        let buffers = self.prepare_capture_buffers()?;
+        let pipes = self.begin_capture_pipes(buffers, &mut cancelled)?;
+        let (status, audio, diagnostics) = pipes.finish(cancelled)?;
+        self.finish_capture(
+            status.success(),
+            audio,
+            diagnostics,
+            raw_bytes_for_duration(self.limits.capture_milliseconds),
+        )
+    }
+
+    fn prepare_capture_buffers(&self) -> Result<provider_io::CaptureBuffers, MicrophoneFailure> {
+        provider_io::CaptureBuffers::prepare(
+            raw_bytes_for_duration(self.limits.capture_milliseconds),
+            MAXIMUM_DIAGNOSTIC_BYTES,
+        )
+    }
+
+    fn begin_capture_pipes(
+        &mut self,
+        buffers: provider_io::CaptureBuffers,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<provider_io::CapturePipes, MicrophoneFailure> {
         self.last_receipt = None;
         if cancelled() {
             return Err(MicrophoneFailure::Cancelled);
@@ -176,17 +226,7 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        let mut child = self.spawn()?;
-        let maximum_audio_bytes = raw_bytes_for_duration(self.limits.capture_milliseconds);
-        let (status, audio, diagnostics) = provider_io::collect(
-            &mut child,
-            maximum_audio_bytes,
-            MAXIMUM_DIAGNOSTIC_BYTES,
-            started,
-            self.limits.timeout,
-            cancelled,
-        )?;
-        self.finish_capture(status.success(), audio, diagnostics, maximum_audio_bytes)
+        provider_io::CapturePipes::attach(self.spawn()?, buffers, started, self.limits.timeout)
     }
 
     fn finish_capture(
@@ -308,6 +348,7 @@ impl AlsaMicrophoneAdapter {
     }
 }
 
+#[derive(Default)]
 struct BoundedRead {
     bytes: Vec<u8>,
     overflowed: bool,

@@ -114,9 +114,11 @@ mod math_backs;
 mod measurement_plot_back;
 #[cfg(test)]
 pub(crate) use measurement_plot_back::tests::plan as measurement_plan_fixture;
+mod finite_microphone_back;
+pub(crate) mod finite_microphone_host;
 mod math_host;
 mod microphone_clip_back;
-mod microphone_host;
+pub(crate) mod microphone_host;
 mod midi_input_back;
 mod midi_output_back;
 mod model_host;
@@ -2652,7 +2654,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                         Some(host.close()?)
                     };
                 let output = completion
-                    .map(|encoded| scheduler.store_host_value(&encoded))
+                    .map(|encoded| scheduler.store_host_value(encoded))
                     .transpose()
                     .map_err(|error| format!("store speech-window output: {error:?}"))?
                     .map(|value| {

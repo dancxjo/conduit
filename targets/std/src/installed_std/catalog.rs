@@ -36,6 +36,9 @@ use super::face_composition::{
 #[cfg(test)]
 use super::face_composition::{TEST_FACE_SINK_FACTORY, TEST_GRAPHICS_SINK_FACTORY};
 use super::final_normalized_pattern_back::FACTORY as FINAL_NORMALIZED_PATTERN_FACTORY;
+use super::finite_microphone_back::{
+    CONVERTED_FACTORY as CONVERTED_FINITE_MICROPHONE_FACTORY, FACTORY as FINITE_MICROPHONE_FACTORY,
+};
 use super::flow_collect_back::FACTORY as FLOW_COLLECT_FACTORY;
 use super::flow_first_back::FLOW_FIRST_FACTORY;
 use super::flow_gate_back::FLOW_GATE_SCALAR_FACTORY;

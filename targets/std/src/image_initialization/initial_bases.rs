@@ -12,6 +12,7 @@ pub(crate) struct InitialBases<'a> {
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
+    pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -26,6 +27,7 @@ impl InitialBases<'_> {
     fn initial_entries(&self) -> impl Iterator<Item = &BaseProviderEntry> {
         [
             self.cpu.as_ref(),
+            self.microphone.as_ref().map(|microphone| &microphone.entry),
             self.creche.as_ref().map(|selected| &selected.entry),
             self.worker.as_ref().map(|worker| &worker.definition().base),
             self.compiler
@@ -296,6 +298,9 @@ impl InitialBases<'_> {
         }
         if let Some(worker) = self.worker.take() {
             worker.finish(_host)?;
+        }
+        if let Some(microphone) = self.microphone.take() {
+            _host.microphone = Some(microphone.adapter);
         }
         if let Some(recognition) = self.recognition.take() {
             _host.speech_recognition = Some(recognition.adapter);

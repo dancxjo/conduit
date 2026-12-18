@@ -257,7 +257,7 @@ fn cancellation_kills_and_reaps_the_provider() {
 fn authorized_microphone_clip_runs_through_whisper_in_one_plan_play() {
     let _process = microphone_process();
     let microphone_script = format!(
-        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\ndd if=/dev/zero bs=320 count=1 2>/dev/null\n",
+        "#!/bin/sh\nif [ \"$2\" = -l ]; then printf '{}'; exit 0; fi\nprintf '\\001'; dd if=/dev/zero bs=319 count=1 2>/dev/null\n",
         listing().replace('\n', "\\n")
     );
     let (microphone_root, microphone_executable) = fixture(&microphone_script, "plan-microphone");
@@ -478,3 +478,24 @@ mod provider_drift;
 
 #[path = "hosted_microphone_tests/pipe_deadline.rs"]
 mod pipe_deadline;
+
+#[path = "hosted_microphone_tests/pcm_stream.rs"]
+mod pcm_stream;
+
+#[path = "hosted_microphone_tests/finite_remote.rs"]
+mod finite_remote;
+
+#[test]
+fn reviewed_microphone_refuses_executable_drift_before_provider_invocation() {
+    let _process = microphone_process();
+    let (root, executable) = fixture(
+        "#!/bin/sh\ntouch \"$0.invoked\"\nexit 1\n",
+        "reviewed-microphone-drift",
+    );
+    assert!(matches!(
+        AlsaMicrophoneDiscovery::inspect_reviewed(&executable, &"0".repeat(64)),
+        Err(MicrophoneFailure::SelectionDrift)
+    ));
+    assert!(!root.join("arecord.invoked").exists());
+    fs::remove_dir_all(root).unwrap();
+}

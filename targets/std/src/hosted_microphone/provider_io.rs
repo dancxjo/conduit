@@ -2,50 +2,145 @@
 use super::*;
 use std::process::ExitStatus;
 
-pub(super) fn collect(
-    child: &mut Child,
-    output_limit: usize,
-    diagnostic_limit: usize,
+pub(super) struct CaptureBuffers {
+    audio: Pipe,
+    diagnostic: Pipe,
+}
+
+impl CaptureBuffers {
+    pub(super) fn prepare(
+        output_limit: usize,
+        diagnostic_limit: usize,
+    ) -> Result<Self, MicrophoneFailure> {
+        Ok(Self {
+            audio: Pipe::prepare(output_limit)?,
+            diagnostic: Pipe::prepare(diagnostic_limit)?,
+        })
+    }
+}
+
+pub(super) struct CapturePipes {
+    child: Child,
+    output: std::process::ChildStdout,
+    diagnostics: std::process::ChildStderr,
+    audio: Pipe,
+    diagnostic: Pipe,
+    status: Option<ExitStatus>,
     started: Instant,
     timeout: Duration,
-    mut cancelled: impl FnMut() -> bool,
-) -> Result<(ExitStatus, BoundedRead, BoundedRead), MicrophoneFailure> {
-    let result = (|| {
-        let mut output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        let mut diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
-        nonblocking(&output)?;
-        nonblocking(&diagnostics)?;
-        let mut audio = Pipe::new(output_limit);
-        let mut diagnostic = Pipe::new(diagnostic_limit);
-        let mut status = None;
-        loop {
-            if cancelled() {
-                return Err(MicrophoneFailure::Cancelled);
+}
+
+impl CapturePipes {
+    pub(super) fn attach(
+        mut child: Child,
+        buffers: CaptureBuffers,
+        started: Instant,
+        timeout: Duration,
+    ) -> Result<Self, MicrophoneFailure> {
+        let streams = (|| {
+            let output = child.stdout.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+            let diagnostics = child.stderr.take().ok_or(MicrophoneFailure::SpawnFailed)?;
+            nonblocking(&output)?;
+            nonblocking(&diagnostics)?;
+            Ok((output, diagnostics))
+        })();
+        let (output, diagnostics) = match streams {
+            Ok(streams) => streams,
+            Err(error) => {
+                stop(&mut child);
+                return Err(error);
             }
-            if started.elapsed() >= timeout {
-                return Err(MicrophoneFailure::Timeout);
-            }
-            // One bounded read from each pipe per poll: a noisy writer cannot
-            // starve the cancellation or deadline checks.
-            audio.poll(&mut output)?;
-            diagnostic.poll(&mut diagnostics)?;
-            if status.is_none() {
-                status = child
-                    .try_wait()
-                    .map_err(|_| MicrophoneFailure::ProviderLost)?;
-            }
-            if let Some(status) = status {
-                if audio.eof && diagnostic.eof {
-                    return Ok((status, audio.value, diagnostic.value));
-                }
+        };
+        Ok(Self {
+            child,
+            output,
+            diagnostics,
+            audio: buffers.audio,
+            diagnostic: buffers.diagnostic,
+            status: None,
+            started,
+            timeout,
+        })
+    }
+
+    pub(super) fn audio(&self) -> &[u8] {
+        &self.audio.value.bytes
+    }
+
+    pub(super) fn diagnostics(&self) -> &[u8] {
+        &self.diagnostic.value.bytes
+    }
+
+    pub(super) fn finish(
+        mut self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(ExitStatus, BoundedRead, BoundedRead), MicrophoneFailure> {
+        let status = loop {
+            if let Some(status) = self.poll(&mut cancelled)? {
+                break status;
             }
             std::thread::sleep(Duration::from_millis(2));
-        }
-    })();
-    if result.is_err() {
-        stop(child);
+        };
+        Ok((
+            status,
+            std::mem::take(&mut self.audio.value),
+            std::mem::take(&mut self.diagnostic.value),
+        ))
     }
-    result
+
+    pub(super) fn poll(
+        &mut self,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Result<Option<ExitStatus>, MicrophoneFailure> {
+        if cancelled() {
+            return Err(MicrophoneFailure::Cancelled);
+        }
+        if self.started.elapsed() >= self.timeout {
+            return Err(MicrophoneFailure::Timeout);
+        }
+        // At most one read per pipe keeps cancellation and timeout observable
+        // even when the provider keeps writing after the caller starts polling.
+        self.audio.poll(&mut self.output)?;
+        self.diagnostic.poll(&mut self.diagnostics)?;
+        validate_capture_continuity(self.diagnostics())?;
+        if self.status.is_none() {
+            self.status = self
+                .child
+                .try_wait()
+                .map_err(|_| MicrophoneFailure::ProviderLost)?;
+        }
+        if self.audio.eof && self.diagnostic.eof {
+            Ok(self.status)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+fn validate_capture_continuity(diagnostics: &[u8]) -> Result<(), MicrophoneFailure> {
+    if [
+        b"overrun!!!".as_slice(),
+        b"fatal overrun:",
+        b"capture stream format change?",
+        b"Suspended. Trying resume.",
+    ]
+    .iter()
+    .any(|message| {
+        diagnostics
+            .windows(message.len())
+            .any(|part| part == *message)
+    }) {
+        return Err(MicrophoneFailure::CaptureDiscontinuity);
+    }
+    Ok(())
+}
+
+impl Drop for CapturePipes {
+    fn drop(&mut self) {
+        if self.status.is_none() {
+            stop(&mut self.child);
+        }
+    }
 }
 
 struct Pipe {
@@ -54,15 +149,19 @@ struct Pipe {
     eof: bool,
 }
 impl Pipe {
-    fn new(maximum: usize) -> Self {
-        Self {
+    fn prepare(maximum: usize) -> Result<Self, MicrophoneFailure> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(maximum)
+            .map_err(|_| MicrophoneFailure::InsufficientBacking)?;
+        Ok(Self {
             value: BoundedRead {
-                bytes: Vec::with_capacity(maximum),
+                bytes,
                 overflowed: false,
             },
             maximum,
             eof: false,
-        }
+        })
     }
     fn poll(&mut self, reader: &mut impl Read) -> Result<(), MicrophoneFailure> {
         if self.eof {

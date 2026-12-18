@@ -94,6 +94,31 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        if checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == "audio/microphone")
+        {
+            if self.requires_scanout()?
+                || checked.configuration().bases.iter().any(|base| {
+                    base.initialization.is_some()
+                        && !matches!(base.kind.as_str(), "audio/microphone" | "audio/speaker")
+                })
+            {
+                return Err(
+                    "selected microphone IMAGE requires its independent equipment scope".into(),
+                );
+            }
+            let speaker = self.prepare_playback(&config.boot_id, config.offer_generation)?;
+            return StdHost::from_selected_timer_and_finite_microphone_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                speaker.as_ref(),
+            );
+        }
         let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed

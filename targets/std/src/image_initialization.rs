@@ -20,6 +20,7 @@ mod environment_recording_history;
 pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
+mod finite_microphone;
 mod initial_bases;
 mod playback;
 mod quantity_face;
@@ -91,6 +92,8 @@ impl StdHost {
                     | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
+                    | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
                     .iter()
@@ -277,6 +280,20 @@ impl StdHost {
         {
             candidate_capabilities.push(conduit_std_offers::patchbay_interaction_offer());
         }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::text_literal_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
+        }
         initial.project_native(
             &config,
             &mut registry,
@@ -320,7 +337,8 @@ impl StdHost {
                         || has_native
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
-                        || initial.has_body_residence(),
+                        || initial.has_body_residence()
+                        || initial.microphone.is_some(),
                 },
             },
         )

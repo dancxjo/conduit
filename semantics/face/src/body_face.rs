@@ -298,6 +298,13 @@ impl BodyFace {
                 value: FacePropertyValue::Text(focus_label(&focus)),
             },
         ];
+        if let Some(name) = names.body_name {
+            properties.push(FaceProperty {
+                subject: body_subject.clone(),
+                name: "canonical-name".into(),
+                value: FacePropertyValue::Text(name.into()),
+            });
+        }
         let body_phrase = names
             .body_name
             .map(String::from)

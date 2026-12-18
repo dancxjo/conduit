@@ -1,6 +1,39 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
 impl SpokenFaceSession {
+    /// Resolve an explicit reading from a committed turn delivered by the
+    /// admitted speech input. Use the selected addresses to recognize an
+    /// optional vocative. Other messages belong to the conversation action.
+    pub fn command_committed_reading(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        encoded_message: &[u8],
+        addresses: Option<&conduit_text::AddressSet>,
+        sequence: u64,
+    ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
+        let message = conduit_tongues::decode_committed_user_message(encoded_message)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        let mut command = ReaderCommand::requested_reading(&message.text);
+        if let Some(addresses) = addresses.filter(|_| command.is_none()) {
+            let addressed = addresses
+                .detect(&message.text)
+                .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+            if let conduit_text::AddressDetection::Addressed(addressed) = addressed {
+                command = ReaderCommand::requested_reading(addressed.utterance());
+            }
+        }
+        let Some(command) = command else {
+            return Ok(None);
+        };
+        let result = self.command(current_face, current_show, command, sequence)?;
+        self.correlation.update(b"committed-recognition-message\0");
+        self.correlation
+            .update((encoded_message.len() as u64).to_le_bytes());
+        self.correlation.update(encoded_message);
+        Ok(Some(result))
+    }
+
     /// The caller must supply its *current* producer Face and currently
     /// acknowledged Show. A stale session cannot continue to act or speak.
     pub fn command(
@@ -88,6 +121,7 @@ impl SpokenFaceSession {
             }
             ReaderCommand::ReadAll
             | ReaderCommand::ReadCurrentTime
+            | ReaderCommand::ReadBodyName
             | ReaderCommand::ReadRole(_)
             | ReaderCommand::ReadCurrentItems
             | ReaderCommand::Next
@@ -101,12 +135,21 @@ impl SpokenFaceSession {
             | ReaderCommand::PreviousRole(_)
             | ReaderCommand::FocusSubject(_)
             | ReaderCommand::FocusAction(_) => {
-                let time_requested = command == ReaderCommand::ReadCurrentTime;
+                let speech = match command {
+                    ReaderCommand::ReadCurrentTime => ProjectionSpeech::CivilMinute,
+                    ReaderCommand::ReadBodyName => ProjectionSpeech::BodyName,
+                    _ => ProjectionSpeech::Exact,
+                };
                 let reading_command = match command {
                     ReaderCommand::ReadCurrentTime => FaceReadingCommand::ReadRoleProperty(
                         FaceRole::Semantic(conduit_core::kind_id("time/civil-observation")),
                         conduit_face::FaceDisclosureLevel::Primary,
                         "local-time".into(),
+                    ),
+                    ReaderCommand::ReadBodyName => FaceReadingCommand::ReadRoleProperty(
+                        FaceRole::Body,
+                        conduit_face::FaceDisclosureLevel::Primary,
+                        "canonical-name".into(),
                     ),
                     ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
                         role,
@@ -163,8 +206,10 @@ impl SpokenFaceSession {
                 if outcome.at_boundary {
                     self.begin_message(if reading_current_items {
                         "No current items.".into()
-                    } else if time_requested {
+                    } else if speech == ProjectionSpeech::CivilMinute {
                         "The current time is unavailable.".into()
+                    } else if speech == ProjectionSpeech::BodyName {
+                        "My name is unavailable.".into()
                     } else if reading_role {
                         "No matching current subject.".into()
                     } else if moving_backward {
@@ -173,11 +218,7 @@ impl SpokenFaceSession {
                         "No next matching item. Focus unchanged.".into()
                     });
                 } else {
-                    self.begin_cursor_clauses(if time_requested {
-                        ProjectionSpeech::CivilMinute
-                    } else {
-                        ProjectionSpeech::Exact
-                    });
+                    self.begin_cursor_clauses(speech);
                 }
             }
             ReaderCommand::Stop => {
