@@ -2654,7 +2654,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                         Some(host.close()?)
                     };
                 let output = completion
-                    .map(|encoded| scheduler.store_host_value(&encoded))
+                    .map(|encoded| scheduler.store_host_value(encoded))
                     .transpose()
                     .map_err(|error| format!("store speech-window output: {error:?}"))?
                     .map(|value| {
