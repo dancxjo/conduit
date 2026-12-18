@@ -165,7 +165,11 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
-            conduit_std_offers::TICK_FACE_IMPLEMENTATION => 0,
+            conduit_std_offers::TICK_FACE_IMPLEMENTATION
+            | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+            | conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
