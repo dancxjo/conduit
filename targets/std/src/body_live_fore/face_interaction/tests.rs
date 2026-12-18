@@ -206,6 +206,22 @@ fn named_resident_interaction_refuses_the_default_fore_identity() {
         2,
     )
     .unwrap();
+    assert!(BodyLiveForeQueue::for_face_interaction_fore(
+        &plan,
+        &selected.placement_id,
+        &conduit_core::port_id("other-interaction"),
+        RunControl::default(),
+        2,
+    )
+    .is_err());
+    assert!(BodyLiveForeQueue::for_face_interaction_fore(
+        &plan,
+        &conduit_core::PlacementId::from("wrong-placement"),
+        &conduit_core::port_id("chat-interaction"),
+        RunControl::default(),
+        2,
+    )
+    .is_err());
     assert_eq!(queue.port(), selected);
     assert_eq!(queue.port().gear_port_id.as_str(), "interaction");
 }
