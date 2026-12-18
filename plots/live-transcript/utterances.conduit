@@ -10,3 +10,15 @@ plot recognize-utterances (
     windows.clips >> recognize.clips
     recognize.results >> results
 }
+
+# The caller supplies results selected as external speech by the active Mask.
+plot commit-utterance-results (
+    >> results: speech/recognition-result@2...| <= 4096B
+    turns: ChatMessage...| >>
+) {
+    events: speech/results-to-events
+    commit: speech/commit-recognized-turn
+    results >> events.result
+    events.events >> commit.events
+    commit.message >> turns
+}
