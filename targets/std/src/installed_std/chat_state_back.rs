@@ -315,7 +315,7 @@ impl ChatStateHost {
 mod tests {
     use super::*;
     use crate::{ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter};
-    use conduit_core::{kind_id, port_id, BaseImplementationId, ConnectionTrack, PortDirection};
+    use conduit_core::{port_id, BaseImplementationId, ConnectionTrack, PortDirection};
     use conduit_planner::{
         default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
         ForeBoundaryKey, PlanningOptions,
@@ -340,17 +340,18 @@ mod tests {
         let mut profile = conduit_plot::ProfileCatalog::new();
         conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
         conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
-        startup
-            .insert_value_kind_alias("LiveBool", kind_id(conduit_core::BOOL_INFO_ID))
+        conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile)
             .unwrap();
         let source = r#"plot steady-chat (
             >> line: Text...| <= 256B
-            >> ready: $LiveBool
             face: Face...| >>
         ) {
+            available: boolean/literal(value = true)
+            current: chat/current-connection
             chat: chat/state
+            available.value >> current.source
+            current.value >> chat.live
             line >> chat.message
-            ready >> chat.live
             chat.face >> face
         }."#;
         let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
@@ -358,11 +359,12 @@ mod tests {
             expand_canonical_plot_for_authoring(&checked, "steady-chat", &profile).unwrap();
         let mut host = crate::StdHost::new();
         host.install_test_capability(offer());
+        host.install_test_capability(crate::installed_std::chat_availability::literal_offer());
+        host.install_test_capability(crate::installed_std::chat_availability::connection_offer());
         let hosts = [host.advertisement().clone()];
         let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
         let bounds = [
             ("line", PortDirection::Input, 256),
-            ("ready", PortDirection::Input, 1),
             (
                 "face",
                 PortDirection::Output,
@@ -393,7 +395,7 @@ mod tests {
                 connection_bases: &BTreeMap::new(),
                 line_candidates: &BTreeMap::new(),
                 connection_item_capacity: 1,
-                connection_byte_capacity: 256,
+                connection_byte_capacity: 1,
                 authority_grants: &[],
                 protected_resource_grants: &[],
                 line_offers: &[],
@@ -401,18 +403,18 @@ mod tests {
             &bounds,
         )
         .unwrap();
-        assert_eq!(
-            plan.fragments[0].placements[0].implementation_id.as_str(),
-            IMPLEMENTATION
-        );
+        assert!(plan.fragments[0]
+            .placements
+            .iter()
+            .any(|gear| gear.implementation_id.as_str() == IMPLEMENTATION));
         let inputs = [
-            ("ready", vec![1]),
-            ("line", b"I am talking with you.".to_vec()),
+            b"What are you doing?".as_slice(),
+            b"I am talking with you.".as_slice(),
         ]
-        .map(|(name, bytes)| ExternalForeInput {
-            front_port_id: port_id(name),
+        .map(|bytes| ExternalForeInput {
+            front_port_id: port_id("line"),
             track: ConnectionTrack::Payload,
-            bytes,
+            bytes: bytes.to_vec(),
         });
         #[derive(Default)]
         struct Collector(Vec<conduit_face::Face>);
@@ -426,7 +428,7 @@ mod tests {
         }
         let mut faces = Collector::default();
         let report = host
-            .run_external_plot_to(
+            .run_external_plot_sequence_to(
                 plan.fragments[0].clone(),
                 &inputs,
                 &mut faces,
@@ -434,7 +436,7 @@ mod tests {
                 &mut crate::ThreadTimer,
             )
             .unwrap();
-        assert_eq!(faces.0.len(), 2);
+        assert_eq!(faces.0.len(), 3);
         assert!(faces
             .0
             .last()

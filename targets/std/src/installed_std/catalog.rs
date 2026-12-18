@@ -13,6 +13,7 @@ use super::audio_tone_back::FACTORY as AUDIO_TONE_FACTORY;
 use super::back::BackFactory;
 use super::body_chat_prompt_back::FACTORY as BODY_CHAT_PROMPT_FACTORY;
 use super::chat_state_back::FACTORY as CHAT_STATE_FACTORY;
+use super::chat_availability::{BOOL_LITERAL_FACTORY, CURRENT_CONNECTION_FACTORY};
 use super::body_conversation_context_back::FACTORY as BODY_CONVERSATION_CONTEXT_FACTORY;
 use super::bool_face::BOOL_FACE_FACTORY;
 use super::calendar_proposal_back::FACTORY as CALENDAR_PROPOSAL_FACTORY;

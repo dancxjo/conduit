@@ -237,6 +237,8 @@ pub(super) enum InstalledBack {
     HousePrompt(HousePromptBack),
     BodyChatPrompt(BodyChatPromptBack),
     ChatState(super::chat_state_back::ChatStateBack),
+    ChatBoolLiteral(super::chat_availability::BoolLiteral),
+    ChatCurrentConnection(super::chat_availability::CurrentConnection),
     BodyConversationContext(BodyConversationContextBack),
     LocalModel(LocalModelBack),
     LocalVision(LocalVisionBack),

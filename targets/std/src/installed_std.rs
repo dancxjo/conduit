@@ -15,6 +15,7 @@ mod back_capacity;
 mod back_kind;
 mod back_step;
 mod body_chat_prompt_back;
+mod chat_availability;
 mod chat_state_back;
 mod body_conversation_context_back;
 pub(crate) mod body_kernel;
