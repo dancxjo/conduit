@@ -58,9 +58,17 @@ pub(crate) fn install_member_contact(
     membership::install_member_contact(state, descriptor, authorize)
 }
 
-pub(crate) fn current_joined_credential(
+pub(crate) fn current_joined_startup_scope(
     state_dir: &Path,
-) -> Result<conduit_body::MembershipCredential, String> {
+) -> Result<
+    (
+        conduit_body::MembershipCredential,
+        conduit_body::FederationPeer,
+    ),
+    String,
+> {
     let installation = read_installation(&state_dir.join("installation.json"))?;
-    membership::load_joined_credential(state_dir, &installation)
+    let credential = membership::load_joined_credential(state_dir, &installation)?;
+    let contact = membership::selected_contact_for_credential(state_dir, &credential)?;
+    Ok((credential, contact.owner))
 }
