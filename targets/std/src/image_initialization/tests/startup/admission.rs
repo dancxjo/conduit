@@ -2,6 +2,34 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 #[test]
+fn checked_speaker_selects_ordinary_audio_play_for_a_spoken_mask() {
+    let (config, selected, _, _) = fixture::equipment(FakePlaybackBehavior::Success, 67108864);
+    let source = fixture::source(67108864)
+        .replace("sound/startup-chime", "audio/play")
+        .replace(
+            conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION,
+            conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+        );
+    let catalog = conduit_workspace_make::catalog();
+    let packages = conduit_workspace_make::package_set();
+    let checked = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &packages,
+    )
+    .unwrap();
+    let image = super::super::image(&source);
+    let host = StdHost::from_selected_timer_and_playback_image(
+        config, &image, &catalog, &checked, &selected,
+    )
+    .unwrap();
+
+    let offers = &host.advertisement().capabilities;
+    assert!(offers.contains(&conduit_std_offers::audio_play_alsa_hw_offer()));
+    assert!(!offers.contains(&conduit_std_offers::startup_chime_offer()));
+}
+
+#[test]
 fn checked_speaker_refuses_stale_identity_and_cannot_reset_original_charge() {
     let metadata_host =
         super::super::host(&super::super::image(super::super::SOURCE), "boot/metadata").unwrap();
