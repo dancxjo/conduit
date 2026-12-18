@@ -88,7 +88,7 @@ mod tests {
             1,
         )
         .unwrap();
-        let validate = |snapshot| {
+        let validate = |snapshot: &BodyConversationContext| {
             validate_commit_basis(&current.wake, &receipt.global_play, evidence, snapshot)
         };
 
