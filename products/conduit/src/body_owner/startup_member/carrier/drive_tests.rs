@@ -35,8 +35,13 @@ fn pinned_members_can_receive_both_drive_requests_before_either_reply() {
             first_received.recv_timeout(Duration::from_secs(5)).unwrap();
         });
 
-    first.send_drive_fragments(&first_receipt).unwrap();
-    second.send_drive_fragments(&second_receipt).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    first
+        .send_drive_fragments(&first_receipt, deadline)
+        .unwrap();
+    second
+        .send_drive_fragments(&second_receipt, deadline)
+        .unwrap();
     for (carrier, receipt) in [(&mut first, first_receipt), (&mut second, second_receipt)] {
         assert!(matches!(
             carrier.receive_fragment_progress(&receipt),

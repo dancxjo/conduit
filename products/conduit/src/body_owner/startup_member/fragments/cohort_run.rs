@@ -76,11 +76,15 @@ impl Owner {
         cohort.terminal_round = None;
         cohort.drive_refused = false;
         self.require_committed_fragment_cohort(cohort)?;
+        let deadline = cohort.run.deadline();
         let mut sent = 0;
         let mut unknown = None;
         let mut refusal = None;
         for member in &mut cohort.prepared {
-            match member.carrier.send_drive_fragments(&member.receipt) {
+            match member
+                .carrier
+                .send_drive_fragments(&member.receipt, deadline)
+            {
                 Ok(()) => sent += 1,
                 Err(failure) => {
                     unknown = Some(failure);

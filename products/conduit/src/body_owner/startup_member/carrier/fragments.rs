@@ -193,14 +193,16 @@ impl Carrier {
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
     ) -> Result<DriveReply, String> {
-        self.send_drive_fragments(receipt)?;
+        self.send_drive_fragments(receipt, Instant::now() + self.timeout)?;
         self.receive_fragment_progress(receipt)
     }
 
     pub(in super::super) fn send_drive_fragments(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
+        deadline: Instant,
     ) -> Result<(), String> {
+        self.line.tighten_io_deadline(deadline);
         self.send_command(&FragmentCommand::Drive {
             session_id: self.session_id,
             receipt,
