@@ -25,6 +25,7 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(super::super::whisper_language::WhisperLanguages::retained_backing_bytes(fragment)?)?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         // The measured profiles do not prepare provider placement copies,
         // optional output adapters, or a durable Text-generation store.
@@ -67,7 +68,8 @@ mod tests {
         assert_eq!(layout_probe.finish_bytes(), 0);
         let preparation_probe = crate::allocation_probe::begin();
         let runtime =
-            InstalledRemoteFragment::prepare_lowered(fragment, lowered, 1, retention).unwrap();
+            InstalledRemoteFragment::prepare_lowered(fragment, lowered, 1, retention, None)
+                .unwrap();
         assert_eq!(preparation_probe.finish_bytes(), expected);
         drop(runtime);
 
