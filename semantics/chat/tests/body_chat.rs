@@ -53,6 +53,14 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
     let first = state.request(b"What are you doing?").unwrap();
     let prompt = String::from_utf8(first.encoded_request).unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&prompt).unwrap();
+    assert_eq!(wire["schema"], "conduit.body/chat-prompt-value@3");
+    assert_eq!(wire["current_chat_activity"], "I am talking with you.");
+    assert!(wire["instruction"]
+        .as_str()
+        .unwrap()
+        .contains("body.execution field is a Conduit runtime status"));
+    assert!(wire["body"].get("current_chat_activity").is_none());
     assert!(prompt.contains("Roseau"));
     assert!(prompt.contains("\"present_hosts\":1"));
     assert!(prompt.contains("\"active_plots\":1"));

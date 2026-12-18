@@ -269,6 +269,7 @@ struct Prompt<'a> {
     request_identity: &'a str,
     instruction: &'static str,
     current_message: &'a str,
+    current_chat_activity: &'static str,
     history: &'a VecDeque<BodyChatHistoryItem>,
     body: &'a BodyConversationalSummary,
 }
@@ -322,7 +323,7 @@ impl BodyChatPromptState {
         let mut recent_history = self.history.clone();
         let (request_identity, encoded_request) = loop {
             let mut digest = Sha256::new();
-            digest.update(b"conduit-body-chat-request-v1\0");
+            digest.update(b"conduit-body-chat-request-v2\0");
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
             for item in &recent_history {
@@ -331,10 +332,11 @@ impl BodyChatPromptState {
             }
             let request_identity = format!("body-chat-request/{:x}", digest.finalize());
             let prompt = Prompt {
-                schema: "conduit.body/chat-prompt-value@2",
+                schema: "conduit.body/chat-prompt-value@3",
                 request_identity: &request_identity,
-                instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
+                instruction: "Answer briefly in the first person from current facts and labeled history. A requested or suggested action is not evidence that it occurred. The body.execution field is a Conduit runtime status; the value playing means checked workloads are running. It does not identify a game or any other activity. For your name, use body.display_name exactly. For current activity, use current_chat_activity. If asked about an activity unsupported by the supplied facts, say you have no evidence of doing it.",
                 current_message: message.get(),
+                current_chat_activity: "I am talking with you.",
                 history: &recent_history,
                 body: &self.model_context,
             };
