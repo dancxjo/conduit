@@ -151,6 +151,23 @@ mod source_tests {
     }
 
     #[test]
+    fn endpoint_image_selects_processing_without_a_microphone_base() {
+        let original = include_str!("../../profiles/linux-computer.host.conduit");
+        let selected = original.replace(
+            "  limits =",
+            r#"  capability = {kind: "speech/endpoint-to-clips", pinned_implementation: "std/speech-endpoint@1"}
+  limits ="#,
+        );
+        let original = checked(original).unwrap();
+        let selected = checked(&selected).unwrap();
+        assert_ne!(original.configuration_id(), selected.configuration_id());
+        let profile = conduit_host_make::canonical_profile_json(selected.profile()).unwrap();
+        let profile = String::from_utf8(profile).unwrap();
+        assert!(profile.contains(conduit_std_offers::SPEECH_ENDPOINT_STD_IMPLEMENTATION));
+        assert!(!profile.contains(conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION));
+    }
+
+    #[test]
     fn microphone_source_round_trips_and_initialization_changes_exact_identity() {
         let first = checked(&source()).unwrap();
         let encoded = canonical_host_configuration_conduit(first.configuration()).unwrap();
