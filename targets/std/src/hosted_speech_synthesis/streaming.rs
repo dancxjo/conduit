@@ -96,20 +96,8 @@ impl<'a> StreamingSpeech<'a> {
             pcm_hash: Sha256::new(),
         })
     }
-    pub fn next(
-        &mut self,
-        input: &[u8],
-        cancelled: impl Fn() -> bool,
-    ) -> Result<Option<&[u8]>, EspeakFailure> {
-        let mut input = Some(input);
-        loop {
-            match self.poll_next(input.take(), &cancelled)? {
-                SpeechRead::Pending => std::thread::sleep(crate::hosted_process::POLL),
-                SpeechRead::Progress => {}
-                SpeechRead::Block => return Ok(Some(self.block())),
-                SpeechRead::End => return Ok(None),
-            }
-        }
+    pub fn cancel(&mut self) {
+        self.process.take();
     }
 
     pub fn block(&self) -> &[u8] {
