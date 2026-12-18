@@ -66,9 +66,6 @@ fn read_with_biography(
     if let Some(binding) = &value.body_state {
         read_checked_biography(binding)?;
     }
-    if let Some(checked_image) = checked_image {
-        *checked_image = drive_image_digest;
-    }
     Ok(value)
 }
 
