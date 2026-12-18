@@ -94,6 +94,7 @@ fn package_catalog() -> PackageCatalogContribution {
             conduit_std_offers::reported_generation_pair_face_offer()
                 .expect("shipped paired reported generation Face descriptor"),
             conduit_std_offers::body_wake_offer(),
+            conduit_std_offers::body_conversation_context_std_offer(),
             conduit_std_offers::patchbay_interaction_offer(),
             conduit_std_offers::startup_chime_offer(),
             conduit_std_offers::silent_startup_chime_offer(),

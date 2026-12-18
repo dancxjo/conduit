@@ -62,6 +62,62 @@ fn selected_recurring_timer_does_not_advertise_unselected_finite_timer() {
     assert!(!implements(conduit_std_offers::TICK_IMPLEMENTATION));
 }
 
+#[test]
+fn checked_context_source_keeps_its_offer_when_owner_publishes_first_snapshot() {
+    use crate::hosted_body_conversation_context::BodyConversationContextPoll;
+    use crate::kernel_preparation::StagedImageMemory;
+
+    let source = SOURCE.replace(
+        "  limits =",
+        concat!(
+            "  capability = {kind: \"body/conversation-context\", ",
+            "pinned_implementation: \"std/body-conversation-context@2\"}\n  limits ="
+        ),
+    );
+    let image = image(&source);
+    let catalog = conduit_workspace_make::catalog();
+    let packages = conduit_workspace_make::package_set();
+    let checked = check_host_configuration(
+        parse_host_configuration_conduit(&source).unwrap(),
+        &catalog,
+        &packages,
+    )
+    .unwrap();
+    let config = StdHostConfig {
+        host_id: "fixture/context".into(),
+        boot_id: "boot/context".into(),
+        offer_generation: OfferGeneration(1),
+    };
+    let memory = StagedImageMemory::verified(&config, &image, &checked, &catalog).unwrap();
+    let mut host = StdHost::from_selected_initial_bases(
+        config.clone(),
+        &image,
+        &catalog,
+        InitialBases {
+            memory: Some(memory),
+            ..InitialBases::default()
+        },
+    )
+    .unwrap();
+    let advertisement = host.advertisement().clone();
+    assert!(advertisement
+        .capabilities
+        .contains(&conduit_std_offers::body_conversation_context_std_offer()));
+    let context_source = host.body_conversation_context_source().unwrap();
+    assert_eq!(
+        context_source.poll_after(None, |_| ()),
+        BodyConversationContextPoll::Pending
+    );
+
+    host.install_body_conversation_context(&crate::body_chat_tests::context())
+        .unwrap();
+    assert_eq!(host.advertisement(), &advertisement);
+    assert!(matches!(
+        context_source.poll_after(None, conduit_chat::decode_body_conversation_context),
+        BodyConversationContextPoll::Current { value: Ok(_), .. }
+    ));
+}
+
 fn plan(host: &StdHost) -> conduit_core::Plan {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();

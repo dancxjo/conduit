@@ -1,7 +1,7 @@
 //! Initial construction of the explicitly supported IMAGE-bound timer subset.
 //! Serial and storage declarations remain uninitialized and publish no offers.
 //! Bounds are logical admission limits, never a claim about process RSS.
-use crate::{StdHost, StdHostConfig};
+use crate::{BodyConversationContextSource, StdHost, StdHostConfig};
 use conduit_core::*;
 use conduit_host_make::{
     bind_runtime_offer, HostImage, MakeCatalog, RuntimeFacts, RuntimeOfferInputs,
@@ -78,6 +78,19 @@ impl StdHost {
         let has_native = initial.has_native();
         let bytes = image_frame(&config, image)?;
         let manifest = &image.manifest;
+        let context_source = if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
+        {
+            let memory = initial
+                .memory
+                .as_ref()
+                .ok_or("selected Body context source needs checked IMAGE memory")?;
+            Some(BodyConversationContextSource::prepare_image(memory)?)
+        } else {
+            None
+        };
         let ambient_face = ambient_face::prepare(&config, image, &initial)?;
         let quantity_face = initial.quantity_face.take();
         if ambient_face.is_some() && quantity_face.is_some() {
@@ -99,6 +112,8 @@ impl StdHost {
                     .iter()
                     .any(|offer| offer.implementation.implementation_id.as_str() == id)
             }) || initial.supports_native_implementation(id)
+                || (context_source.is_some()
+                    && id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
                 || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
         };
         if !manifest.target.starts_with("std/")
@@ -294,6 +309,9 @@ impl StdHost {
         {
             candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
         }
+        if context_source.is_some() {
+            candidate_capabilities.push(conduit_std_offers::body_conversation_context_std_offer());
+        }
         initial.project_native(
             &config,
             &mut registry,
@@ -377,6 +395,7 @@ impl StdHost {
             host.playback = Some(selected);
             host._playback_memory = Some(lease);
         }
+        host.body_conversation_context = context_source;
         initial.finish_native(&mut host)?;
         Ok(host)
     }

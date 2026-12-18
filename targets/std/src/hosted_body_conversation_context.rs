@@ -1,5 +1,6 @@
 //! Supervisor-owned, bounded current body-context feed.
 
+use crate::kernel_preparation::{ImageMemoryLease, StagedImageMemory};
 use conduit_body::BodyConversationContext;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,7 @@ pub struct BodyConversationContextSource {
 }
 
 struct SourceState {
+    _image_backing: Option<ImageMemoryLease>,
     basis: Option<SourceBasis>,
     encoded: Box<[u8]>,
     encoded_len: usize,
@@ -61,16 +63,26 @@ pub(crate) enum BodyConversationContextPoll<T> {
 
 impl BodyConversationContextSource {
     pub(crate) fn new(context: &BodyConversationContext) -> Result<Self, String> {
-        let source = Self::prepare_empty();
+        let source = Self::prepare_empty(None);
         source
             .replace(context)
             .map_err(|error| format!("Body conversation context: {error:?}"))?;
         Ok(source)
     }
 
-    pub(crate) fn prepare_empty() -> Self {
+    pub(crate) fn prepare_image(memory: &StagedImageMemory<'_>) -> Result<Self, String> {
+        let bytes = 2 * conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
+            + core::mem::size_of::<Mutex<SourceState>>()
+            + 2 * core::mem::size_of::<usize>()
+            + ImageMemoryLease::owned_backing_bytes();
+        let lease = memory.reserve(bytes)?;
+        Ok(Self::prepare_empty(Some(lease)))
+    }
+
+    fn prepare_empty(image_backing: Option<ImageMemoryLease>) -> Self {
         Self {
             shared: Arc::new(Mutex::new(SourceState {
+                _image_backing: image_backing,
                 basis: None,
                 encoded: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
                 encoded_len: 0,
@@ -218,7 +230,7 @@ mod tests {
 
     #[test]
     fn prepared_source_waits_for_a_valid_first_snapshot() {
-        let source = BodyConversationContextSource::prepare_empty();
+        let source = BodyConversationContextSource::prepare_empty(None);
         let capacity = source.allocation_capacity();
         let mut invalid = context(4, true);
         invalid.basis.wake_sequence += 1;
