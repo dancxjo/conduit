@@ -9,8 +9,7 @@ use conduit_std_offers::{
     LOCAL_MODEL_OPERATION, LOCAL_MODEL_QUEUE_ITEM_RESOURCE, LOCAL_MODEL_QUEUE_KIB_RESOURCE,
 };
 
-pub const BASE: &str = "model/inference";
-pub const DRIVER: &str = "hosted/ollama@1";
+use conduit_std_offers::{LOCAL_MODEL_IMAGE_BASE as BASE, LOCAL_MODEL_IMAGE_DRIVER as DRIVER};
 pub const RESOURCES: [&str; 5] = [
     LOCAL_MODEL_MEMORY_RESOURCE,
     LOCAL_MODEL_COMPUTE_RESOURCE,

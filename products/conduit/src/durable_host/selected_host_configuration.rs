@@ -20,6 +20,8 @@ mod ambient;
 mod environment_recording_history;
 #[path = "selected_host_configuration/image.rs"]
 mod image;
+#[path = "selected_host_configuration/model_worker.rs"]
+mod model_worker;
 #[path = "selected_host_configuration/microphone.rs"]
 mod microphone;
 #[path = "selected_host_configuration/playback.rs"]
