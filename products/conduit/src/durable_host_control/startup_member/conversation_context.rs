@@ -41,6 +41,20 @@ pub(super) fn install_for_commit(
         }
         (true, Some(context)) => context,
     };
+    validate_commit_basis(wake, play, biography, context)?;
+    host.body_conversation_context_source()
+        .ok_or("member IMAGE did not initialize the selected Body context source")?
+        .replace(context)
+        .map_err(|error| format!("committed Body context refused: {error:?}"))?;
+    Ok(())
+}
+
+fn validate_commit_basis(
+    wake: &Wake,
+    play: &BodyPlayIdentity,
+    biography: &BodyBiographyEvidence,
+    context: &BodyConversationContext,
+) -> Result<(), String> {
     if context.body_id != play.body_id
         || context.wake_id != play.wake_id
         || context.wake_sequence != wake.wake_sequence
@@ -52,9 +66,38 @@ pub(super) fn install_for_commit(
             "Body context differs from the committed Body, Wake, Plan, Play or name".into(),
         );
     }
-    host.body_conversation_context_source()
-        .ok_or("member IMAGE did not initialize the selected Body context source")?
-        .replace(context)
-        .map_err(|error| format!("committed Body context refused: {error:?}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_context_refuses_foreign_play_and_name() {
+        let (_, session, receipt, _) = super::super::prepared_wire_custody();
+        let current = session.realization().unwrap();
+        let evidence = session.evidence();
+        let context = BodyConversationContext::from_current_body_plan_truth(
+            &evidence.friendly_name,
+            &evidence.body,
+            &current.wake,
+            None,
+            &current.plan,
+            &[],
+            1,
+        )
+        .unwrap();
+        let validate = |snapshot| {
+            validate_commit_basis(&current.wake, &receipt.global_play, evidence, snapshot)
+        };
+
+        validate(&context).unwrap();
+        let mut foreign = context.clone();
+        foreign.active_play_id = Some(conduit_core::ActivePlayId::from("play/foreign"));
+        assert!(validate(&foreign).is_err());
+        let mut foreign = context;
+        foreign.display_name.push_str(" foreign");
+        assert!(validate(&foreign).is_err());
+    }
 }
