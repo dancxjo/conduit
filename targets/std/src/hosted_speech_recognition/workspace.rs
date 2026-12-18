@@ -29,6 +29,9 @@ impl CallFiles {
         private_directory(&root)?;
         Ok(Self { root })
     }
+    pub(super) fn belongs_to(&self, workspace: &Path) -> bool {
+        self.root.parent() == Some(workspace)
+    }
     pub(super) fn input(&self) -> PathBuf {
         self.root.join("input.wav")
     }
