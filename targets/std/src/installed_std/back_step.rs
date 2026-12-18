@@ -362,6 +362,7 @@ installed_step_dispatch!(
     ExternalWebSocketListener,
     HousePrompt,
     BodyChatPrompt,
+    ChatState,
     BodyConversationContext,
     LocalModel,
     LocalVision,
