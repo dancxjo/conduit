@@ -59,8 +59,8 @@ impl KernelResourceLedger {
             .ok_or("remote reservation pools overflow")?)?;
         for pool in &self.pools {
             add(pool
-                .tick_clone_backing_bytes()
-                .ok_or("remote reservation compute pools unsupported")?)?;
+                .remote_clone_backing_bytes()
+                .ok_or("remote reservation pool clone backing overflow")?)?;
         }
         let instances = self
             .instances
@@ -141,16 +141,37 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_remote_reservation_shape_matches_staged_allocation() {
+    fn ordinary_remote_reservation_shape_matches_staged_allocation_with_an_unselected_compute_pool()
+    {
         let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
-        for advertisement in [&exact.source_advertisement, &exact.sink_advertisement] {
+        for mut advertisement in [exact.source_advertisement, exact.sink_advertisement] {
+            advertisement.resources.push(conduit_core::ResourceOffer {
+                pool_id: "std/test-compute".into(),
+                class_id: "conduit.resource/compute/shared-lane@1".into(),
+                capacity_units: 4,
+                content: None,
+                compute: Some(conduit_core::ComputePoolContract {
+                    service_guarantee: conduit_core::ComputeServiceGuarantee::Shared,
+                    architecture_base_id: "test/hosted-base".into(),
+                    architecture_base_kind: conduit_core::ArchitectureBaseKind::HostedOs,
+                    topology_groups: vec![conduit_core::ComputeTopologyGroup {
+                        group_id: "test/group".into(),
+                        lane_capacity: 4,
+                        numa_domain: Some("test/numa".into()),
+                        cache_domain: Some("test/cache".into()),
+                        performance_class: Some("test/performance".into()),
+                        nominal_clock_hz: None,
+                    }],
+                    protected_preemption: None,
+                }),
+            });
             let fragment = exact
                 .plan
                 .fragments
                 .iter()
                 .find(|f| f.host_id == advertisement.host_id)
                 .unwrap();
-            let ledger = KernelResourceLedger::new(advertisement).unwrap();
+            let ledger = KernelResourceLedger::new(&advertisement).unwrap();
             let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
             let layout_probe = crate::allocation_probe::begin();
             let expected = ledger.remote_reservation_backing_bytes(fragment).unwrap();
@@ -158,7 +179,7 @@ mod tests {
             let measured = crate::allocation_probe::begin();
             let mut staged = ledger.clone();
             let reservation = staged
-                .reserve_funded_placement_resources(advertisement, fragment, &lowered)
+                .reserve_funded_placement_resources(&advertisement, fragment, &lowered)
                 .unwrap();
             assert_eq!(measured.finish_bytes(), expected);
             staged.release(reservation).unwrap();
