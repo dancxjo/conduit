@@ -143,12 +143,24 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
+        let prepared_stream_request = if offer
+            .supported_profiles
+            .contains(&LocalModelKindProfile::StreamGenerate)
+        {
+            super::stream_poll::PreparedStreamRequest::prepare(
+                offer.limits.work.maximum_input_bytes(),
+                &self.model_name,
+            )
+        } else {
+            Default::default()
+        };
         let adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
             model_name: self.model_name,
             next_request_sequence: 1,
             active_stream: None,
+            prepared_stream_request,
             generation_worker: None,
             generation_transport: None,
         };

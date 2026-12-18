@@ -40,6 +40,7 @@ pub struct OllamaLocalModelAdapter {
     model_name: String,
     next_request_sequence: u64,
     active_stream: Option<stream_poll::ActiveStream>,
+    prepared_stream_request: stream_poll::PreparedStreamRequest,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
 }
@@ -457,7 +458,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
             .as_mut()
             .expect("stream is initialized")
             .session
-            .next();
+            .next(self.prepared_stream_request.as_bytes());
         self.finish_stream_step(step)
     }
 
@@ -475,7 +476,12 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
 
     #[cfg(unix)]
     fn poll_stream_step(&mut self) -> Option<LocalModelStreamStep> {
-        match self.active_stream.as_mut()?.session.poll_next() {
+        match self
+            .active_stream
+            .as_mut()?
+            .session
+            .poll_next(self.prepared_stream_request.as_bytes())
+        {
             std::task::Poll::Ready(step) => Some(self.finish_stream_step(step)),
             std::task::Poll::Pending => None,
         }

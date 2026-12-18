@@ -43,12 +43,12 @@ pub(super) fn generate(
     maximum_output_bytes: u64,
     sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
 ) -> conduit_ai::GeneratedTextFlowEvidence {
-    let mut session = match Session::spawn(endpoint, timeout_seconds, body, maximum_output_bytes) {
+    let mut session = match Session::spawn(endpoint, timeout_seconds, maximum_output_bytes) {
         Ok(session) => session,
         Err(evidence) => return evidence,
     };
     loop {
-        match session.next() {
+        match session.next(&body) {
             Step::Chunk(chunk) => match sink(&chunk) {
                 StreamingChunkDisposition::Accepted => {}
                 StreamingChunkDisposition::Backpressured => {
@@ -82,7 +82,6 @@ impl Session {
     pub(super) fn spawn(
         endpoint: &str,
         timeout_seconds: &str,
-        body: Vec<u8>,
         maximum_output_bytes: u64,
     ) -> Result<Self, conduit_ai::GeneratedTextFlowEvidence> {
         let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
@@ -130,7 +129,7 @@ impl Session {
         }
         Ok(Self {
             child,
-            request: Some(RequestBody::new(stdin, body)),
+            request: Some(RequestBody::new(stdin)),
             reader: BufReader::with_capacity(PIPE_READ_BUFFER_BYTES, stdout),
             reply_line,
             flow,
@@ -139,21 +138,21 @@ impl Session {
         })
     }
 
-    pub(super) fn next(&mut self) -> Step {
+    pub(super) fn next(&mut self, body: &[u8]) -> Step {
         loop {
-            if let Poll::Ready(step) = self.poll_next() {
+            if let Poll::Ready(step) = self.poll_next(body) {
                 return step;
             }
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
-    pub(super) fn poll_next(&mut self) -> Poll<Step> {
+    pub(super) fn poll_next(&mut self, body: &[u8]) -> Poll<Step> {
         if self.finished {
             return Poll::Ready(Step::Terminal(self.flow.finish(Terminal::ProviderLost)));
         }
         if let Some(request) = &mut self.request {
-            match request.poll_write() {
+            match request.poll_write(body) {
                 Ok(Poll::Ready(())) => self.request = None,
                 Ok(Poll::Pending) => return Poll::Pending,
                 Err(_) => {
@@ -297,7 +296,7 @@ mod tests {
         let expected = empty(Terminal::OutputBoundExhausted);
         let refusal_bytes = probe.finish_bytes();
         let probe = crate::allocation_probe::begin();
-        let outcome = Session::spawn("http://127.0.0.1:1", "1", Vec::new(), 0);
+        let outcome = Session::spawn("http://127.0.0.1:1", "1", 0);
         assert_eq!(probe.finish_bytes(), refusal_bytes);
         let Err(evidence) = outcome else {
             panic!("zero output extent entered provider execution");

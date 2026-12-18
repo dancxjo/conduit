@@ -8,30 +8,25 @@ const MAXIMUM_WRITE_BYTES: usize = 16 * 1024;
 
 pub(super) struct RequestBody<W> {
     writer: W,
-    bytes: Vec<u8>,
     sent: usize,
 }
 
 impl<W: Write> RequestBody<W> {
-    pub(super) fn new(writer: W, bytes: Vec<u8>) -> Self {
-        Self {
-            writer,
-            bytes,
-            sent: 0,
-        }
+    pub(super) fn new(writer: W) -> Self {
+        Self { writer, sent: 0 }
     }
 
-    pub(super) fn poll_write(&mut self) -> io::Result<Poll<()>> {
-        if self.sent == self.bytes.len() {
+    pub(super) fn poll_write(&mut self, bytes: &[u8]) -> io::Result<Poll<()>> {
+        if self.sent == bytes.len() {
             return Ok(Poll::Ready(()));
         }
 
-        let end = self.bytes.len().min(self.sent + MAXIMUM_WRITE_BYTES);
-        match self.writer.write(&self.bytes[self.sent..end]) {
+        let end = bytes.len().min(self.sent + MAXIMUM_WRITE_BYTES);
+        match self.writer.write(&bytes[self.sent..end]) {
             Ok(0) => Err(io::ErrorKind::WriteZero.into()),
             Ok(written) => {
                 self.sent += written;
-                if self.sent == self.bytes.len() {
+                if self.sent == bytes.len() {
                     Ok(Poll::Ready(()))
                 } else {
                     Ok(Poll::Pending)
@@ -79,11 +74,12 @@ mod tests {
             }
         }
 
-        let mut request = RequestBody::new(Pipe::default(), b"unchanged request".to_vec());
-        assert_eq!(request.poll_write().unwrap(), Poll::Pending);
-        assert_eq!(request.poll_write().unwrap(), Poll::Pending);
-        assert_eq!(request.poll_write().unwrap(), Poll::Ready(()));
-        assert_eq!(request.poll_write().unwrap(), Poll::Ready(()));
+        let body = b"unchanged request";
+        let mut request = RequestBody::new(Pipe::default());
+        assert_eq!(request.poll_write(body).unwrap(), Poll::Pending);
+        assert_eq!(request.poll_write(body).unwrap(), Poll::Pending);
+        assert_eq!(request.poll_write(body).unwrap(), Poll::Ready(()));
+        assert_eq!(request.poll_write(body).unwrap(), Poll::Ready(()));
         assert_eq!(request.writer.sent, b"unchanged request");
         assert_eq!(request.writer.attempts, 3);
     }
