@@ -87,6 +87,8 @@ pub use live_conversation_flow::*;
 
 mod shared_pool;
 pub use shared_pool::*;
+mod interaction_message;
+pub use interaction_message::chat_interaction_message;
 mod interactive_state;
 pub use interactive_state::*;
 mod interactive_catalog;

@@ -307,15 +307,13 @@ impl BrowserChatSession {
                         .map_err(|_| -232)?
                         .to_vec();
                     let interaction = FaceInteraction::decode(&input).map_err(|_| -239)?;
-                    let argument = interaction
-                        .arguments
-                        .iter()
-                        .find(|argument| argument.name == conduit_chat::CHAT_MESSAGE_INPUT)
-                        .ok_or(-239)?;
-                    let value = self
-                        .scheduler
-                        .store_host_value(&argument.value)
-                        .map_err(|_| -232)?;
+                    let message = conduit_chat::chat_interaction_message(
+                        &interaction,
+                        conduit_chat::CHAT_SEND_ACTION,
+                        conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+                    )
+                    .map_err(|_| -239)?;
+                    let value = self.scheduler.store_host_value(message).map_err(|_| -232)?;
                     let output =
                         BoundedValueRef::new(value, conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES)
                             .map_err(|_| -232)?;
