@@ -5,13 +5,13 @@ use conduit_core::{
     HostCallContractId, HostCallRequirement, ImplementationId,
 };
 
-pub const DETERMINISTIC_SPEECH_PROFILE: &str = "conduit-proof/speech-s16le-22050-mono-p25@1";
-pub const DETERMINISTIC_SPEECH_IMPLEMENTATION: &str = "conduit-proof/deterministic-speech@2";
+pub const DETERMINISTIC_SPEECH_PROFILE: &str = "conduit-proof/speech-s16le-22050-mono-p117@1";
+pub const DETERMINISTIC_SPEECH_IMPLEMENTATION: &str = "conduit-proof/deterministic-speech@3";
 pub const DETERMINISTIC_STREAMING_SPEECH_PROFILE: &str =
-    "conduit-proof/streaming-speech-s16le-22050-mono-p25@1";
+    "conduit-proof/streaming-speech-s16le-22050-mono-p117@1";
 pub const DETERMINISTIC_STREAMING_SPEECH_IMPLEMENTATION: &str =
-    "conduit-proof/deterministic-streaming-speech@2";
-pub const DETERMINISTIC_SPEECH_ARTIFACT: &str = "conduit-std-host/proof-deterministic-speech@2";
+    "conduit-proof/deterministic-streaming-speech@3";
+pub const DETERMINISTIC_SPEECH_ARTIFACT: &str = "conduit-std-host/proof-deterministic-speech@3";
 pub const DETERMINISTIC_SPEECH_OPERATION: &str = "conduit.host/proof-speech-next@1";
 const _: () =
     assert!(conduit_tongues::MAXIMUM_PCM_BYTES == crate::AUDIO_CONVERT_PCM_INPUT_MAXIMUM_BYTES);
