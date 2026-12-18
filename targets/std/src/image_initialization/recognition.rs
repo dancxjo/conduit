@@ -119,7 +119,16 @@ impl InitialWhisper {
                 mechanism_family: "speech/recognizer".into(),
                 enforcement_class: BaseEnforcementClass::Cooperative,
                 lifecycle: BaseLifecycle::Ready,
-                capabilities: vec![offer],
+                capabilities: if image
+                    .manifest
+                    .implementations
+                    .iter()
+                    .any(|id| id == conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION)
+                {
+                    vec![offer, adapter.clips_offer()]
+                } else {
+                    vec![offer]
+                },
                 resources: vec![resource_offer(
                     &budgets[0].id,
                     conduit_std_offers::WHISPER_PROCESS_RESOURCE_CLASS,

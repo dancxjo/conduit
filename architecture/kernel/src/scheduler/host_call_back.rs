@@ -9,6 +9,7 @@ pub struct HostCallBack {
     maximum_input_bytes: u32,
     pending: Option<RequestId>,
     next_request: u32,
+    maximum_requests: u32,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
@@ -43,9 +44,12 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
                 _ => return failure(FailureCode::InvalidLifecycle, 182),
             }
         }
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() {
-                return failure(FailureCode::InvalidLifecycle, 183);
+            if self.next_request >= self.maximum_requests {
+                return failure(FailureCode::WorkBudgetExhausted, 183);
             }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input_bytes) else {
                 return failure(FailureCode::InvalidInput, 184);
@@ -62,7 +66,7 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
             self.pending = Some(request);
             return StepOutcome::Progress;
         }
-        if io.input_closed(PortId(0)) && self.pending.is_none() {
+        if io.input_closed(PortId(0)) {
             io.consume_closed(PortId(0))
                 .expect("observed bounded Host Call input closure");
             return StepOutcome::Complete;
@@ -77,10 +81,15 @@ impl<const PORTS: usize> StepBack<PORTS> for HostCallBack {
 
 impl HostCallBack {
     pub const fn new(maximum_input_bytes: u32) -> Self {
+        Self::bounded(maximum_input_bytes, u32::MAX)
+    }
+
+    pub const fn bounded(maximum_input_bytes: u32, maximum_requests: u32) -> Self {
         Self {
             maximum_input_bytes,
             pending: None,
             next_request: 0,
+            maximum_requests,
         }
     }
 }

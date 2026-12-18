@@ -72,8 +72,11 @@ impl StdHost {
                 match self.speech_recognition.as_ref() {
                     Some(recognizer) => Some(recognizer.discovery()),
                     None if fragment.placements.iter().any(|placement| {
-                        placement.implementation_id.as_str()
-                            == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                        matches!(
+                            placement.implementation_id.as_str(),
+                            conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                                | conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION
+                        )
                     }) =>
                     {
                         return Err("selected IMAGE recognition provider missing".into());
