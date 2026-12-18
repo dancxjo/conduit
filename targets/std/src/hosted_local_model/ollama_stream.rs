@@ -16,6 +16,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 const MAXIMUM_LINE_BYTES: usize = conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNK_BYTES + 8 * 1024;
+const PIPE_READ_BUFFER_BYTES: usize = 8 * 1024;
 
 #[derive(Deserialize)]
 struct GenerateChunk {
@@ -84,6 +85,10 @@ impl Session {
         body: Vec<u8>,
         maximum_output_bytes: u64,
     ) -> Result<Self, conduit_ai::GeneratedTextFlowEvidence> {
+        let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
+            return Err(empty(Terminal::OutputBoundExhausted));
+        };
+        let reply_line = ReplyLine::new(MAXIMUM_LINE_BYTES);
         let url = format!("{endpoint}/api/generate");
         let mut command = Command::new("curl");
         command.args([
@@ -123,18 +128,11 @@ impl Session {
             let _ = child.wait();
             return Err(empty(conduit_ai::GeneratedTextFlowTerminal::ProviderLost));
         }
-        let Some(flow) = conduit_ai::BoundedGeneratedTextFlow::new(maximum_output_bytes) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(empty(
-                conduit_ai::GeneratedTextFlowTerminal::OutputBoundExhausted,
-            ));
-        };
         Ok(Self {
             child,
             request: Some(RequestBody::new(stdin, body)),
-            reader: BufReader::new(stdout),
-            reply_line: ReplyLine::new(MAXIMUM_LINE_BYTES),
+            reader: BufReader::with_capacity(PIPE_READ_BUFFER_BYTES, stdout),
+            reply_line,
             flow,
             finished: false,
             terminal_after_chunk: None,
@@ -292,6 +290,17 @@ fn decode(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn invalid_output_extent_refuses_before_constructing_the_stream_process() {
+        let probe = crate::allocation_probe::begin();
+        let outcome = Session::spawn("http://127.0.0.1:1", "1", Vec::new(), 0);
+        assert_eq!(probe.finish(), 0);
+        let Err(evidence) = outcome else {
+            panic!("zero output extent entered provider execution");
+        };
+        assert_eq!(*evidence.terminal(), Terminal::OutputBoundExhausted);
+    }
 
     #[test]
     fn incremental_lines_cross_the_boundary_before_completion() {
