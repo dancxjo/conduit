@@ -127,68 +127,17 @@ impl SessionBinding {
         selection
             .validate(plan)
             .map_err(|_| WireError::InvalidSession)?;
-        if selection.disposition != PoolSelectionDisposition::Selected {
-            return Err(WireError::InvalidSession);
-        }
-        let realization_index = usize::from(
-            selection
-                .selected_realization
-                .ok_or(WireError::InvalidSession)?,
-        );
-        let pool = exact_pool(plan, &selection.pool_id)?;
-        if !pool.member_sessions_required || !pool.consumers.contains(consumer_placement_id) {
-            return Err(WireError::InvalidSession);
-        }
-        let realization = pool
-            .realization_envelope
-            .get(realization_index)
-            .ok_or(WireError::InvalidSession)?;
-        let consumer = plan
-            .fragments
-            .iter()
-            .flat_map(|fragment| &fragment.placements)
-            .find(|placement| &placement.placement_id == consumer_placement_id)
-            .ok_or(WireError::InvalidSession)?;
-        let port = match direction {
-            PoolMemberSessionDirection::Input => pool.member_front.inputs(),
-            PoolMemberSessionDirection::Output => pool.member_front.outputs(),
-        }
-        .iter()
-        .find(|port| &port.port_id == port_id)
-        .ok_or(WireError::InvalidSession)?;
-        let (source_host, source_boot, sink_host, sink_boot) = match direction {
-            PoolMemberSessionDirection::Input => (
-                &consumer.host_id,
-                &consumer.boot_id,
-                &realization.host_id,
-                &realization.boot_id,
-            ),
-            PoolMemberSessionDirection::Output => (
-                &realization.host_id,
-                &realization.boot_id,
-                &consumer.host_id,
-                &consumer.boot_id,
-            ),
-        };
-        let matching_lines = realization
-            .admitted_lines
-            .iter()
-            .filter(|line| {
-                line.binding.source.host_id == *source_host
-                    && line.binding.source.boot_id == *source_boot
-                    && line.binding.sink.host_id == *sink_host
-                    && line.binding.sink.boot_id == *sink_boot
-            })
-            .collect::<alloc::vec::Vec<_>>();
-        if matching_lines.len() != 1 {
-            return Err(WireError::InvalidSession);
-        }
-        let source_fragment = exact_fragment(plan, source_host, source_boot)?;
-        let sink_fragment = exact_fragment(plan, sink_host, sink_boot)?;
+        let route = owned_layout::SelectedPoolRoute::borrow(
+            plan,
+            selection,
+            consumer_placement_id,
+            direction,
+            port_id,
+        )?;
         Self::from_exact_line(
             plan.plan_id.clone(),
-            source_fragment.fragment_id.clone(),
-            sink_fragment.fragment_id.clone(),
+            route.source_fragment.clone(),
+            route.sink_fragment.clone(),
             conduit_core::pool_member_session_connection_id(
                 &plan.plan_id,
                 &selection.pool_id,
@@ -196,14 +145,10 @@ impl SessionBinding {
                 direction,
                 port_id,
             ),
-            port.value_kind.clone(),
-            port.abnormal_kind.clone(),
-            SessionLimits {
-                maximum_in_flight_items: pool.member_limits.queue_item_capacity,
-                maximum_payload_bytes: pool.member_limits.queue_byte_capacity,
-                maximum_buffered_bytes: pool.member_limits.queue_byte_capacity,
-            },
-            matching_lines[0],
+            route.port.value_kind.clone(),
+            route.port.abnormal_kind.clone(),
+            route.limits,
+            route.line,
         )
     }
 

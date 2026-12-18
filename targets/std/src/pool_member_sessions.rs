@@ -9,6 +9,7 @@ use conduit_core::{
     PoolSelectionDisposition, PoolSelectionEvidence, PortId,
 };
 use conduit_wire::{SessionBinding, SessionMachine, SessionRole};
+mod owned_layout;
 
 const MAXIMUM_POOL_MEMBER_SESSIONS: usize = 16;
 
@@ -203,6 +204,7 @@ impl PoolMemberSessions {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod backing;
     #[cfg(unix)]
     mod owned_transport;
 

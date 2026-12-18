@@ -30,6 +30,11 @@ impl SharedPoolId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Heap bytes retained by this identifier when moved into owned evidence.
+    pub fn retained_backing_bytes(&self) -> usize {
+        self.0.capacity()
+    }
 }
 
 impl From<&str> for SharedPoolId {
@@ -71,6 +76,11 @@ pub struct PoolOperationId(String);
 impl PoolOperationId {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Heap bytes retained by this identifier when moved into owned evidence.
+    pub fn retained_backing_bytes(&self) -> usize {
+        self.0.capacity()
     }
 }
 
