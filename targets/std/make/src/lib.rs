@@ -83,6 +83,7 @@ fn package_catalog() -> PackageCatalogContribution {
     let mut implementations: BTreeMap<_, _> = conduit_std_offers::supported_nucleus_offers()
         .into_iter()
         .chain(recognition_initialization::capabilities())
+        .chain(conduit_std_offers::native_chat_face_offers())
         .chain([
             conduit_std_offers::environment_recording_history_offer()
                 .expect("shipped original recording Source descriptor"),

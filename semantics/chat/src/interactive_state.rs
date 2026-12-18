@@ -1,6 +1,6 @@
 //! Finite chat application state projected as portable Face truth.
 
-use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use conduit_face::{
     Face, FaceAction, FaceActionAvailability, FaceBasis, FaceDisclosure, FaceDisclosureLevel,
     FaceProperty, FacePropertyValue, FaceRelationship, FaceRelationshipKind, FaceRole, FaceSubject,
@@ -32,7 +32,185 @@ pub struct ChatFaceState {
     connection: ChatConnectionState,
     revision: u64,
     next_message: u64,
-    messages: VecDeque<(u64, String)>,
+    messages: Vec<RetainedMessage>,
+    oldest_message: usize,
+    message_count: usize,
+}
+
+#[derive(Debug, Clone)]
+struct RetainedMessage {
+    sequence: u64,
+    len: usize,
+    bytes: [u8; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
+}
+
+impl RetainedMessage {
+    const EMPTY: Self = Self {
+        sequence: 0,
+        len: 0,
+        bytes: [0; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
+    };
+
+    fn replace(&mut self, sequence: u64, text: &str) {
+        self.sequence = sequence;
+        let len = text.len();
+        if len < self.len {
+            self.bytes[len..self.len].fill(0);
+        }
+        self.bytes[..len].copy_from_slice(text.as_bytes());
+        self.len = len;
+    }
+
+    fn text(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).expect("stored a verified chat message")
+    }
+}
+
+const CHAT_MESSAGE_ID_CAPACITY: usize = "chat/message/".len() + 20;
+
+struct MessageFaceFields {
+    subject: FaceSubject,
+    relationship: FaceRelationship,
+    text: FaceText,
+}
+
+pub struct PreparedChatFace {
+    configuration: ChatFaceConfiguration,
+    face: Face,
+    spare: Vec<MessageFaceFields>,
+    base_subjects: usize,
+    base_relationships: usize,
+    base_text: usize,
+    unavailable_action: FaceActionAvailability,
+}
+
+impl PreparedChatFace {
+    pub fn new(configuration: ChatFaceConfiguration) -> Result<Self, ChatStateRefusal> {
+        let empty_state = ChatFaceState::new(configuration.clone())?;
+        let mut face = empty_state.face()?;
+        let maximum = configuration.maximum_history_items;
+        let base_subjects = face.subjects.len();
+        let base_relationships = face.relationships.len();
+        let base_text = face.text.len();
+        face.subjects.reserve_exact(maximum);
+        face.relationships.reserve_exact(maximum);
+        face.text.reserve_exact(maximum);
+        face.text[0]
+            .text
+            .reserve_exact("Disconnected".len() - "Connecting".len());
+        let mut spare = Vec::with_capacity(maximum);
+        for _ in 0..maximum {
+            spare.push(MessageFaceFields {
+                subject: FaceSubject {
+                    identity: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
+                    name: "Chat message".into(),
+                    role: FaceRole::Item,
+                },
+                relationship: FaceRelationship {
+                    source: "chat/history".into(),
+                    target: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
+                    kind: FaceRelationshipKind::Contains,
+                },
+                text: FaceText {
+                    subject: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
+                    text: String::with_capacity(configuration.maximum_message_bytes as usize),
+                },
+            });
+        }
+        if let FaceActionAvailability::Unavailable { reason_code, .. } =
+            &mut face.actions[0].availability
+        {
+            reason_code
+                .reserve_exact("connection/disconnected".len() - "connection/connecting".len());
+        }
+        Ok(Self {
+            configuration,
+            face,
+            spare,
+            base_subjects,
+            base_relationships,
+            base_text,
+            unavailable_action: FaceActionAvailability::Available,
+        })
+    }
+
+    pub fn project(&mut self, state: &ChatFaceState) -> Result<&Face, ChatStateRefusal> {
+        use core::fmt::Write;
+        if self.configuration != state.configuration {
+            return Err(ChatStateRefusal::InvalidConfiguration);
+        }
+        while self.face.subjects.len() - self.base_subjects > state.message_count {
+            self.spare.push(MessageFaceFields {
+                subject: self.face.subjects.pop().expect("dynamic subject"),
+                relationship: self.face.relationships.pop().expect("dynamic relationship"),
+                text: self.face.text.pop().expect("dynamic text"),
+            });
+        }
+        while self.face.subjects.len() - self.base_subjects < state.message_count {
+            let next = self.spare.pop().expect("prepared message face slot");
+            self.face.subjects.push(next.subject);
+            self.face.relationships.push(next.relationship);
+            self.face.text.push(next.text);
+        }
+        let status = &mut self.face.text[0].text;
+        status.clear();
+        status.push_str(connection_text(state.connection));
+        set_prepared_action(
+            &mut self.face.actions[0].availability,
+            state.connection,
+            &mut self.unavailable_action,
+        );
+        for (index, message) in state.ordered_messages().enumerate() {
+            let identity = &mut self.face.subjects[self.base_subjects + index].identity;
+            identity.clear();
+            write!(identity, "chat/message/{}", message.sequence).expect("writing to String");
+            let relationship = &mut self.face.relationships[self.base_relationships + index];
+            relationship.target.clear();
+            relationship.target.push_str(identity);
+            let text = &mut self.face.text[self.base_text + index];
+            text.subject.clear();
+            text.subject.push_str(identity);
+            text.text.clear();
+            text.text.push_str(message.text());
+        }
+        self.face.revision = state.revision;
+        self.face
+            .reseal_prepared()
+            .map_err(|_| ChatStateRefusal::InvalidFace)?;
+        Ok(&self.face)
+    }
+}
+
+fn connection_text(connection: ChatConnectionState) -> &'static str {
+    match connection {
+        ChatConnectionState::Connecting => "Connecting",
+        ChatConnectionState::Connected => "Connected",
+        ChatConnectionState::Disconnected => "Disconnected",
+    }
+}
+
+fn set_prepared_action(
+    action: &mut FaceActionAvailability,
+    connection: ChatConnectionState,
+    spare: &mut FaceActionAvailability,
+) {
+    if matches!(action, FaceActionAvailability::Available)
+        != (connection == ChatConnectionState::Connected)
+    {
+        core::mem::swap(action, spare);
+    }
+    if let FaceActionAvailability::Unavailable { reason_code, .. } = action {
+        reason_code.clear();
+        reason_code.push_str(connection_reason(connection).expect("unavailable action"));
+    }
+}
+
+fn connection_reason(connection: ChatConnectionState) -> Option<&'static str> {
+    match connection {
+        ChatConnectionState::Connected => None,
+        ChatConnectionState::Connecting => Some("connection/connecting"),
+        ChatConnectionState::Disconnected => Some("connection/disconnected"),
+    }
 }
 
 impl ChatFaceConfiguration {
@@ -62,7 +240,9 @@ impl ChatFaceState {
             connection: ChatConnectionState::Connecting,
             revision: 1,
             next_message: 0,
-            messages: VecDeque::with_capacity(maximum_history_items),
+            messages: vec![RetainedMessage::EMPTY; maximum_history_items],
+            oldest_message: 0,
+            message_count: 0,
         })
     }
 
@@ -84,19 +264,27 @@ impl ChatFaceState {
         if bytes.len() > self.configuration.maximum_message_bytes as usize {
             return Err(ChatStateRefusal::OversizeMessage);
         }
-        let message = core::str::from_utf8(bytes)
-            .map_err(|_| ChatStateRefusal::MalformedMessage)?
-            .into();
-        let sequence = self.next_message;
-        self.next_message = self
+        let message =
+            core::str::from_utf8(bytes).map_err(|_| ChatStateRefusal::MalformedMessage)?;
+        let next_message = self
             .next_message
             .checked_add(1)
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
-        if self.messages.len() == self.configuration.maximum_history_items {
-            self.messages.pop_front();
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ChatStateRefusal::SequenceExhausted)?;
+        let capacity = self.messages.len();
+        let slot = (self.oldest_message + self.message_count) % capacity;
+        self.messages[slot].replace(self.next_message, message);
+        if self.message_count == capacity {
+            self.oldest_message = (self.oldest_message + 1) % capacity;
+        } else {
+            self.message_count += 1;
         }
-        self.messages.push_back((sequence, message));
-        self.bump_revision()
+        self.next_message = next_message;
+        self.revision = next_revision;
+        Ok(())
     }
 
     pub fn face(&self) -> Result<Face, ChatStateRefusal> {
@@ -129,20 +317,15 @@ impl ChatFaceState {
         ];
         let mut text = vec![FaceText {
             subject: "chat/status".into(),
-            text: match self.connection {
-                ChatConnectionState::Connecting => "Connecting",
-                ChatConnectionState::Connected => "Connected",
-                ChatConnectionState::Disconnected => "Disconnected",
-            }
-            .into(),
+            text: connection_text(self.connection).into(),
         }];
-        for (sequence, message) in &self.messages {
-            let identity = format!("chat/message/{sequence}");
+        for message in self.ordered_messages() {
+            let identity = format!("chat/message/{}", message.sequence);
             subjects.push(subject(&identity, FaceRole::Item, "Chat message"));
             relationships.push(contains("chat/history", &identity));
             text.push(FaceText {
                 subject: identity,
-                text: message.clone(),
+                text: message.text().into(),
             });
         }
         Face::new_with_semantics(
@@ -180,11 +363,8 @@ impl ChatFaceState {
                 )
                 .expect("checked chat configuration has a finite text contract")],
                 disclosure: FaceDisclosureLevel::CurrentAction,
-                availability: match self.connection {
-                    ChatConnectionState::Connected => FaceActionAvailability::Available,
-                    ChatConnectionState::Connecting => unavailable("connection/connecting"),
-                    ChatConnectionState::Disconnected => unavailable("connection/disconnected"),
-                },
+                availability: connection_reason(self.connection)
+                    .map_or(FaceActionAvailability::Available, unavailable),
             }],
             vec![FaceDisclosure {
                 subject: "chat/document".into(),
@@ -194,8 +374,15 @@ impl ChatFaceState {
         .map_err(|_| ChatStateRefusal::InvalidFace)
     }
 
+    fn ordered_messages(&self) -> impl Iterator<Item = &RetainedMessage> {
+        self.messages[self.oldest_message..]
+            .iter()
+            .chain(self.messages[..self.oldest_message].iter())
+            .take(self.message_count)
+    }
+
     pub fn history_len(&self) -> usize {
-        self.messages.len()
+        self.message_count
     }
 
     pub fn revision(&self) -> u64 {
@@ -246,3 +433,24 @@ fn empty_basis() -> FaceBasis {
         sign_ids: Vec::new(),
     }
 }
+
+/// Preparation specimen in the existing canonical schema. It fills the
+/// configured message capacity using six-byte JSON escapes per input byte.
+pub fn maximum_wire_specimen(
+    configuration: ChatFaceConfiguration,
+) -> Result<Face, ChatStateRefusal> {
+    let mut state = ChatFaceState::new(configuration)?;
+    state.set_connection(ChatConnectionState::Disconnected)?;
+    let cap = state.configuration.maximum_history_items;
+    state.next_message = u64::MAX - cap as u64;
+    let payload = [1u8; MAXIMUM_CHAT_MESSAGE_BYTES as usize];
+    let maximum = state.configuration.maximum_message_bytes as usize;
+    for _ in 0..cap {
+        state.receive(&payload[..maximum])?;
+    }
+    state.revision = u64::MAX;
+    state.face()
+}
+
+mod backing;
+pub use backing::{chat_preparation_layout, ChatPreparationLayout};

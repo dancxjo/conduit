@@ -236,6 +236,7 @@ impl BodyKernel<'_> {
             vector(&self.image_text_hosts)?,
             vector(&self.image_text_record_hosts)?,
             vector(&self.text_state_hosts)?,
+            vector(&self.chat_state_hosts)?,
             vector(&self.data_text_hosts)?,
             vector(&self.requests)?,
             self.scheduler.values().reserved_storage_bytes(),
@@ -243,6 +244,13 @@ impl BodyKernel<'_> {
             lifecycle,
         ] {
             add(&mut bytes, count)?;
+        }
+        for host in self.chat_state_hosts.iter().flatten() {
+            add(
+                &mut bytes,
+                host.retained_heap_bytes()
+                    .ok_or("prepared Chat workspace could not be accounted")?,
+            )?;
         }
         self.error_diagnostic = Some(diagnostic::Diagnostic::prepare());
         self.cleanup_diagnostic = Some(diagnostic::Diagnostic::prepare());
