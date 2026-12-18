@@ -9,8 +9,7 @@ pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
 };
 pub use discovery::WhisperDiscovery;
-use recognition_call::PendingRecognition;
-pub(crate) use recognition_call::RecognitionProgress;
+pub(crate) use recognition_call::{PendingRecognition, RecognitionProgress};
 
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
