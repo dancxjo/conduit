@@ -7,6 +7,29 @@ use conduit_face::{
 };
 
 impl SpokenFaceSession {
+    /// Route an attended speech commit through the selected resident Chat input.
+    /// The owner supplies the queue and the current Face and Show for this
+    /// encounter. Full queues return pressure without accepting the turn.
+    pub fn enqueue_committed_chat(
+        &self,
+        queue: &crate::BodyLiveForeQueue,
+        current_face: &Face,
+        current_show: &MaskShow,
+        encoded_message: &[u8],
+        sequence: u64,
+    ) -> Result<crate::BodyLiveForeAdmission, String> {
+        let port = queue.port();
+        if port.front_port_id.as_str() != "chat-interaction"
+            || port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND
+        {
+            return Err("spoken turn requires the selected resident Chat interaction Fore".into());
+        }
+        let interaction = self
+            .submit_committed_chat(current_face, current_show, encoded_message, sequence)
+            .map_err(|refusal| format!("spoken Chat interaction refused: {refusal:?}"))?;
+        queue.submit(&interaction.encode())
+    }
+
     /// Project one committed user message after the caller has admitted it as
     /// a conversation turn. The selected Face and Show must still be current.
     /// The owner remains responsible for bounded delivery of the interaction.
