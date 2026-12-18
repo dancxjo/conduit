@@ -97,7 +97,7 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     assert_eq!(queue.status().queue_accepted, 0);
     assert!(queue.face_interaction_backing_bytes().is_some());
 
-    let face = connected_chat_face();
+    let face = connected_chat_state().face().unwrap();
     let bytes = terminal_chat_interaction(&face);
     assert!(queue.submit(&bytes).is_err());
     queue.mark_play_started();
@@ -148,7 +148,8 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     assert_eq!(queue.port(), input);
 
     use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
-    let face = connected_chat_face();
+    let chat = connected_chat_state();
+    let face = chat.face().unwrap();
     let show = available_mask_show(&face);
     let spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     let message = committed_spoken_chat_message();
@@ -171,7 +172,14 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     queue.with_front(|front, _| {
         let (sequence, bytes) = front.unwrap();
         assert_eq!(sequence, 0);
-        assert!(ledger.front().unwrap().matches_encoding(bytes));
+        assert_eq!(
+            chat.submitted_message(bytes, &ledger).unwrap(),
+            "What did I tell you earlier?"
+        );
+        assert_eq!(
+            chat.submitted_message(&terminal_chat_interaction(&face), &ledger),
+            Err(conduit_chat::ChatSubmissionRefusal::DifferentAdmittedInteraction)
+        );
     });
     queue.acknowledge(0).unwrap();
     ledger
@@ -219,7 +227,7 @@ fn face_interaction_plan_refuses_an_additional_input() {
     .is_err());
 }
 
-fn connected_chat_face() -> conduit_face::Face {
+fn connected_chat_state() -> conduit_chat::ChatFaceState {
     use conduit_chat::{ChatConnectionState, ChatFaceConfiguration, ChatFaceState};
 
     let mut chat = ChatFaceState::new(ChatFaceConfiguration {
@@ -233,7 +241,7 @@ fn connected_chat_face() -> conduit_face::Face {
     })
     .unwrap();
     chat.set_connection(ChatConnectionState::Connected).unwrap();
-    chat.face().unwrap()
+    chat
 }
 
 fn terminal_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
