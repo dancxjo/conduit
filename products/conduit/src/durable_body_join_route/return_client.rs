@@ -122,6 +122,7 @@ fn exchange(
     .map_err(|e| format!("member return TLS:{e:?}"))?;
     line.set_read_timeout(Some(timeout))
         .map_err(|e| format!("member return timeout:{e:?}"))?;
+    let challenge_deadline = std::time::Instant::now() + timeout;
     send(
         &mut line,
         &MemberReturnFrame::Advertise {
@@ -139,6 +140,23 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
+    // A pinned peer can be slightly ahead of this Host. Wait only within
+    // the original attempt and still validate against a fresh local sample.
+    let now = current_time_millis()?;
+    if let Some(ahead) = challenge
+        .issued_at_millis
+        .checked_sub(now)
+        .filter(|ahead| *ahead > 0)
+    {
+        let wait = Duration::from_millis(ahead);
+        if wait >= challenge_deadline.saturating_duration_since(std::time::Instant::now()) {
+            return Err("return challenge is not currently bounded".into());
+        }
+        std::thread::sleep(wait);
+        if std::time::Instant::now() >= challenge_deadline {
+            return Err("return challenge is not currently bounded".into());
+        }
+    }
     let proof = super::super::membership::sign_return_challenge(
         state,
         prior,
