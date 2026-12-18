@@ -210,18 +210,9 @@ impl ChatStateHost {
 use super::back::{BackBudget, BackFactory, InstalledBack};
 pub(super) mod funding;
 
-pub(super) const IMPLEMENTATION: &str = "std/chat-state@1";
-const PROFILE: &str = "std/chat-state-kernel@1";
-const ARTIFACT: &str = "conduit-std-host/chat-state@1";
-
-pub(super) fn offer() -> conduit_core::CapabilityOffer {
-    let mut offer = conduit_chat::chat_state_offer();
-    offer.capability_id = "std/chat-state".into();
-    offer.implementation.implementation_id = IMPLEMENTATION.into();
-    offer.implementation.execution_profile_id = PROFILE.into();
-    offer.implementation.artifact_id = ARTIFACT.into();
-    offer
-}
+pub(super) use conduit_std_offers::{
+    native_chat_state_offer as offer, NATIVE_CHAT_STATE_IMPLEMENTATION as IMPLEMENTATION,
+};
 
 fn configuration(placement: &conduit_core::PlannedGear) -> Result<ChatFaceConfiguration, String> {
     let expected = offer();

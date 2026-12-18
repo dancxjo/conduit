@@ -194,3 +194,37 @@ mod owner_identity;
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod startup;
+
+#[test]
+fn checked_image_advertises_only_selected_native_chat_face_backs() {
+    let offers = conduit_std_offers::native_chat_face_offers();
+    let native_state = &offers[2];
+    let pinned = format!(
+        "  capability = {{kind: \"{}\", pinned_implementation: \"{}\"}}\n  need =",
+        native_state.kind_id.as_str(),
+        native_state.implementation.implementation_id.as_str(),
+    );
+    let selected = image(&SOURCE.replace("  need =", &pinned));
+    let current = host(&selected, "boot/native-chat-state").unwrap();
+    let current = &current.advertisement().capabilities;
+
+    assert_eq!(
+        current
+            .iter()
+            .find(|candidate| candidate.capability_id == native_state.capability_id),
+        Some(native_state),
+    );
+    for unselected in &offers[..2] {
+        assert!(!current.iter().any(|candidate| {
+            candidate.implementation.implementation_id
+                == unselected.implementation.implementation_id
+        }));
+    }
+    assert!(native_state.host_calls.iter().all(|call| {
+        selected
+            .manifest
+            .host_calls
+            .iter()
+            .any(|contract| contract == call.contract_id.as_str())
+    }));
+}

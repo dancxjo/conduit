@@ -1,42 +1,15 @@
-use conduit_core::{CapabilityOffer, InfoBool, BOOL_ENCODED_LEN};
+use conduit_core::{InfoBool, BOOL_ENCODED_LEN};
 use conduit_kernel::{
     scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
     CanonicalValue, Failure, FailureCode, PortId,
 };
+pub(super) use conduit_std_offers::{
+    native_chat_connection_offer as connection_offer, native_chat_literal_offer as literal_offer,
+    NATIVE_CHAT_CONNECTION_IMPLEMENTATION as ADAPTER,
+    NATIVE_CHAT_LITERAL_IMPLEMENTATION as LITERAL,
+};
 
-pub(super) const LITERAL: &str = "std/boolean-literal@1";
-pub(super) const ADAPTER: &str = "std/chat-current-connection@1";
 const PORT: PortId = PortId(0);
-
-pub fn literal_offer() -> CapabilityOffer {
-    conduit_semantic_catalog::realization_offer(
-        conduit_semantic_catalog::bool_literal_contract(),
-        conduit_semantic_catalog::VALUE_PRIMITIVE_CONTRACT_REVISION,
-        conduit_semantic_catalog::RealizationOfferIdentity {
-            capability: LITERAL,
-            execution_profile: LITERAL,
-            implementation: LITERAL,
-            artifact: "conduit-std-host/boolean-literal@1",
-        },
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-}
-
-pub fn connection_offer() -> CapabilityOffer {
-    let mut offer = conduit_chat::browser_chat_family()
-        .capabilities
-        .into_iter()
-        .find(|offer| offer.kind_id.as_str() == conduit_chat::CHAT_CURRENT_CONNECTION_KIND)
-        .expect("catalogued current connection contract");
-    offer.capability_id = ADAPTER.into();
-    offer.implementation.implementation_id = ADAPTER.into();
-    offer.implementation.execution_profile_id = ADAPTER.into();
-    offer.implementation.artifact_id = "conduit-std-host/chat-current-connection@1".into();
-    offer.host_calls.clear();
-    offer
-}
 
 pub struct BoolLiteral {
     value: InfoBool,

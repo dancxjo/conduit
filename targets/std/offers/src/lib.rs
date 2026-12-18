@@ -137,6 +137,8 @@ mod house_conversation;
 pub use house_conversation::*;
 mod body_chat;
 pub use body_chat::*;
+mod native_chat;
+pub use native_chat::*;
 mod model_text;
 pub use model_text::*;
 #[cfg(feature = "speech")]

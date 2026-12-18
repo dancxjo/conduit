@@ -93,6 +93,9 @@ impl StdHost {
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
@@ -293,6 +296,16 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::speech_window_to_clip_std_offer());
+        }
+        if manifest.implementations.iter().any(|id| {
+            matches!(
+                id.as_str(),
+                conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
+            )
+        }) {
+            candidate_capabilities.extend(conduit_std_offers::native_chat_face_offers());
         }
         initial.project_native(
             &config,
