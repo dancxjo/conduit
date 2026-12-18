@@ -25,6 +25,7 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(super::super::whisper_language::WhisperLanguages::retained_backing_bytes(fragment)?)?;
         add(super::super::speech_recognition_adapter_back::window_hosts_backing_bytes(fragment)?)?;
         add(super::super::speech_recognition_adapter_back::result_hosts_backing_bytes(fragment)?)?;
         add(super::super::recognized_turn_commit_back::owned_backing_bytes(fragment)?)?;
@@ -70,7 +71,8 @@ mod tests {
         assert_eq!(layout_probe.finish_bytes(), 0);
         let preparation_probe = crate::allocation_probe::begin();
         let runtime =
-            InstalledRemoteFragment::prepare_lowered(fragment, lowered, 1, retention).unwrap();
+            InstalledRemoteFragment::prepare_lowered(fragment, lowered, 1, retention, None)
+                .unwrap();
         assert_eq!(preparation_probe.finish_bytes(), expected);
         drop(runtime);
 
