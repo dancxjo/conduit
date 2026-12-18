@@ -146,11 +146,11 @@ pub struct WaitingPatchbayFore<'a> {
 
 /// Wake an external producer on every preparation, admission, and start
 /// refusal, including paths before the kernel has begun to run.
-struct LiveForeTerminalGuard<'a>(Option<&'a BodyLiveForeQueue>);
+struct LiveForeTerminalGuard<'a>(&'a [&'a BodyLiveForeQueue]);
 
 impl Drop for LiveForeTerminalGuard<'_> {
     fn drop(&mut self) {
-        if let Some(queue) = self.0 {
+        for queue in self.0 {
             queue.mark_play_terminal();
         }
     }
@@ -190,8 +190,8 @@ pub struct BodyRunReport {
     pub fore_deliveries: Vec<ExternalForeDelivery>,
     /// Stopped delivery, including an adapter error with unknown external outcome.
     pub fore_pending_output: Option<BodyForePendingOutput>,
-    /// Host-staged versus kernel-admitted live values at terminal. Neither
-    /// count claims that the Todo state transition committed.
+    /// Terminal counts for one live queue. For multiple inputs, inspect each
+    /// retained queue handle for its separate disposition.
     pub live_fore_status: Option<BodyLiveForeStatus>,
     pub clock_observations: Vec<ObservedKernelEvent>,
     pub clock_quality: Option<BodyTimeQuality>,

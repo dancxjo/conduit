@@ -3,22 +3,21 @@ use super::*;
 
 pub(super) fn output_items(
     port: &conduit_core::PlannedForePort,
-    interaction: Option<&BodyLiveForeQueue>,
+    interaction_items: u16,
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> u16 {
     match (residence, port.temporal) {
         (Some(selected), conduit_core::PortTemporal::Current) => selected.current_output_capacity,
         (Some(_), conduit_core::PortTemporal::Value) => 1,
-        _ => port
-            .item_capacity
-            .max(interaction.map_or(1, BodyLiveForeQueue::maximum_items)),
+        _ => port.item_capacity.max(interaction_items.max(1)),
     }
 }
 
 pub(super) fn backing(
     bytes: &mut usize,
     request: &BodyRunRequest<'_>,
-    interaction: Option<&BodyLiveForeQueue>,
+    interactions: &[&BodyLiveForeQueue],
+    interaction_items: u16,
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> Result<(), String> {
     use conduit_plan_lowering::lowering::LoweredForePort;
@@ -41,7 +40,7 @@ pub(super) fn backing(
         if let Some(contract) = &port.value_contract {
             add(&mut descriptor, contract.value_kind.0.len())?;
         }
-        if let Some(queue) = interaction.filter(|queue| queue.port() == port) {
+        if let Some(queue) = interactions.iter().find(|queue| queue.port() == port) {
             add(bytes, descriptor)?;
             add(bytes, size_of::<LoweredForePort>())?;
             add(bytes, size_of::<(usize, &LoweredForePort)>())?;
@@ -75,7 +74,7 @@ pub(super) fn backing(
         add(bytes, size_of::<LoweredForePort>())?;
         add(bytes, size_of::<fore_route::OutputSlots>())?;
         add(bytes, size_of::<(usize, &LoweredForePort)>())?;
-        let count = usize::from(output_items(port, interaction, residence));
+        let count = usize::from(output_items(port, interaction_items, residence));
         outputs = outputs
             .checked_add(count)
             .ok_or("Tick Fore slot overflow")?;
@@ -118,16 +117,14 @@ pub(super) fn backing(
     Ok(())
 }
 
-pub(super) fn validate_interaction(
+pub(super) fn validate_interactions(
     request: &BodyRunRequest<'_>,
-    queue: &BodyLiveForeQueue,
-) -> Result<(), String> {
-    let mut plans = request
-        .plan
-        .plots
-        .iter()
-        .filter(|part| queue.matches_plan(&part.plan, request.control));
-    let inputs = request
+    queues: &[&BodyLiveForeQueue],
+) -> Result<u16, String> {
+    if queues.is_empty() {
+        return Ok(0);
+    }
+    let input_count = request
         .plan
         .plots
         .iter()
@@ -135,12 +132,31 @@ pub(super) fn validate_interaction(
         .flat_map(|fragment| &fragment.fore_ports)
         .filter(|port| port.direction == PortDirection::Input)
         .count();
-    if inputs != 1
-        || plans.next().is_none()
-        || plans.next().is_some()
-        || queue.face_interaction_backing_bytes().is_none()
-    {
-        return Err("funded interaction requires one exact local FaceInteraction Fore".into());
+    if input_count != queues.len() || queues.len() > conduit_body::MAX_BODY_PLOTS {
+        return Err("funded interaction queues differ from the sealed Fore input extent".into());
     }
-    Ok(())
+    queues
+        .iter()
+        .enumerate()
+        .try_fold(0_u16, |total, (index, queue)| {
+            let matching_plans = request
+                .plan
+                .plots
+                .iter()
+                .filter(|part| queue.matches_plan(&part.plan, request.control))
+                .count();
+            if matching_plans != 1
+                || queue.face_interaction_backing_bytes().is_none()
+                || queues[..index]
+                    .iter()
+                    .any(|prior| prior.port() == queue.port())
+            {
+                return Err(
+                    "funded interaction requires distinct exact local FaceInteraction Fores".into(),
+                );
+            }
+            total
+                .checked_add(queue.maximum_items())
+                .ok_or_else(|| "funded interaction lifetime overflow".into())
+        })
 }
