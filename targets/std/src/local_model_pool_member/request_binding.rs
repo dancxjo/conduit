@@ -28,6 +28,41 @@ pub struct LocalModelPoolDemand {
 }
 
 impl LocalModelPoolDemand {
+    /// Bind the exact request accounted for by the generic cost selector.
+    /// This correlates a completed admission decision without reranking it.
+    pub fn from_forecast(
+        plan: &conduit_core::Plan,
+        selection: &conduit_core::PoolCostSelectionAccount,
+        forecast: &conduit_planner::resource_cost::PoolForecastPreparationAccount,
+        demand: CostDemand<'_>,
+    ) -> Result<Self, String> {
+        selection
+            .validate(plan)
+            .map_err(|error| format!("validate local-model cost selection: {error:?}"))?;
+        let binding = Self::from_checked(&selection.evidence, demand)?;
+        let [input] = forecast.inputs.as_slice() else {
+            return Err("local-model forecast does not describe one input".into());
+        };
+        if forecast.binding.plan != binding.plan
+            || forecast.binding.pool != binding.pool
+            || forecast.binding.operation != binding.operation
+            || forecast.binding.realization != binding.realization
+            || forecast.binding.demand != selection.demand
+            || !selection.sources.iter().any(|source| {
+                source.realization == binding.realization && source.sign == forecast.source.sign_id
+            })
+            || forecast.configuration_digest
+                != conduit_core::pool_operation_configuration_digest(&binding.configuration)
+            || input.port != binding.input_port
+            || input.kind != binding.input_kind
+            || input.bytes != binding.input_bytes as usize
+            || input.digest != binding.input_digest
+        {
+            return Err("local-model request differs from the selected forecast".into());
+        }
+        Ok(binding)
+    }
+
     pub fn from_checked(
         selection: &PoolSelectionEvidence,
         demand: CostDemand<'_>,
