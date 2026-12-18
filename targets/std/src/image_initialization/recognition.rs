@@ -22,7 +22,7 @@ impl StdHost {
         )?;
         let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
         Self::from_selected_initial_bases(
-            config,
+            config.clone(),
             image,
             catalog,
             InitialBases {
