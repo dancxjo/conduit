@@ -1,7 +1,100 @@
 //! Checked request preparation before native member resource admission.
 //! This binds meaning and bytes, never selects a provider or changes the Plan.
-use conduit_core::{CapabilityOffer, CheckedFront, ConfigurationValue, PlannedGear};
+use conduit_core::{
+    CapabilityOffer, CheckedFront, ConfigurationEntry, ConfigurationValue, KindId, PlanId,
+    PlannedGear, PoolOperationId, PoolSelectionEvidence, PortId, SharedPoolId,
+};
 use conduit_planner::resource_cost::CostDemand;
+use serde::{Deserialize, Serialize};
+
+/// Content-free binding for one selected pool operation. It is correlation
+/// evidence. The owner and worker must still establish ordinary admission.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalModelPoolDemand {
+    plan: PlanId,
+    pool: SharedPoolId,
+    operation: PoolOperationId,
+    realization: u16,
+    kind: KindId,
+    input_port: PortId,
+    input_kind: KindId,
+    input_bytes: u32,
+    input_digest: [u8; 32],
+    configuration: Vec<ConfigurationEntry>,
+}
+
+impl LocalModelPoolDemand {
+    pub fn from_checked(
+        selection: &PoolSelectionEvidence,
+        demand: CostDemand<'_>,
+    ) -> Result<Self, String> {
+        let gear = demand.class().gear();
+        let [input] = demand.inputs() else {
+            return Err("local-model demand requires one checked input".into());
+        };
+        if gear.configuration.len() > 16 || !gear.terminal_transductions.is_empty() {
+            return Err(
+                "local-model demand requires a bounded ordinary generation contract".into(),
+            );
+        }
+        Ok(Self {
+            plan: selection.plan_id.clone(),
+            pool: selection.pool_id.clone(),
+            operation: selection.operation_id.clone(),
+            realization: selection
+                .selected_realization
+                .ok_or("no selected pool realization")?,
+            kind: gear.kind_id.clone(),
+            input_port: input.port.clone(),
+            input_kind: input.value.value_kind.clone(),
+            input_bytes: u32::try_from(input.value.encoded.len())
+                .map_err(|_| "local-model demand extent overflowed")?,
+            input_digest: conduit_core::pool_operation_input_digest(&input.value.encoded),
+            configuration: gear.configuration.clone(),
+        })
+    }
+
+    pub(super) fn admit(
+        &self,
+        selection: &PoolSelectionEvidence,
+        sealed_front: &CheckedFront,
+        offer: &CapabilityOffer,
+        limits: &conduit_ai::LlmWorkBounds,
+        placement: &mut PlannedGear,
+    ) -> Result<RequestBinding, String> {
+        let [port] = offer.inputs.as_slice() else {
+            return Err("selected local-model Back has no single input".into());
+        };
+        if self.plan != selection.plan_id
+            || self.pool != selection.pool_id
+            || self.operation != selection.operation_id
+            || Some(self.realization) != selection.selected_realization
+            || self.kind != offer.kind_id
+            || self.input_port != port.port_id
+            || self.input_kind != port.value_kind
+            || offer.checked_front() != *sealed_front
+            || self.input_bytes as usize > conduit_planner::resource_cost::MAXIMUM_COST_INPUT_BYTES
+        {
+            return Err("local-model demand differs from the selected operation or Fore".into());
+        }
+        validate_work_bounds(
+            &self.configuration,
+            &offer.semantic_contract,
+            &offer.startup_parameters,
+            limits,
+            self.input_bytes,
+        )?;
+        placement.configuration.clone_from(&self.configuration);
+        placement
+            .semantic_contract
+            .clone_from(&offer.semantic_contract);
+        Ok(RequestBinding {
+            bytes: self.input_bytes,
+            digest: self.input_digest,
+        })
+    }
+}
 
 pub(super) struct RequestBinding {
     bytes: u32,
