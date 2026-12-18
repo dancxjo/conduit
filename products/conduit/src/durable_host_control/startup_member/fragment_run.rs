@@ -11,7 +11,13 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        authentication::validate_prepared_fragment(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            root,
+            self.checked_drive_image,
+        )?;
         if self
             .fragments
             .as_ref()
