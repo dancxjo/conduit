@@ -104,9 +104,9 @@ fn selected_chat_state_publishes_canonical_faces_through_ordinary_fores() {
         .unwrap();
     let (budget, peak_bytes) = funding::budget(placement).unwrap();
     let hosts = funding::prepare_body_hosts(&[fragment], fragment.placements.len(), true).unwrap();
-    let host = hosts.iter().flatten().next().unwrap();
-    assert!(host.retained_heap_bytes().unwrap() <= peak_bytes);
-    assert!(host.bytes.len() <= budget.maximum_value_bytes as usize);
+    let workspace = hosts.iter().flatten().next().unwrap();
+    assert!(workspace.retained_heap_bytes().unwrap() <= peak_bytes);
+    assert!(workspace.bytes.len() <= budget.maximum_value_bytes as usize);
     let inputs = [
         b"What are you doing?".as_slice(),
         b"I am talking with you.".as_slice(),
