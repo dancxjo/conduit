@@ -2,6 +2,7 @@
 
 mod discovery;
 mod host;
+mod process;
 mod workspace;
 pub use crate::hosted_language::{
     language_request_literal, read_language_coverage, read_language_request, HostedLanguageRefusal,
@@ -11,14 +12,13 @@ pub use discovery::WhisperDiscovery;
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const MAXIMUM_DIAGNOSTIC_BYTES: usize = 8 * 1024;
 static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,38 +310,14 @@ impl WhisperSpeechAdapter {
         let wav = files.input();
         let output_base = files.output_base();
         write_wav(&wav, payload)?;
-        let mut child = self.spawn(&wav, &output_base, private_language)?;
-        let stderr = child.stderr.take();
-        let diagnostics =
-            std::thread::spawn(move || bounded_read(stderr, MAXIMUM_DIAGNOSTIC_BYTES));
-        let started = Instant::now();
-        let status = loop {
-            if cancelled() {
-                stop(&mut child);
-                let _ = diagnostics.join();
-                return Err(WhisperFailure::Cancelled);
-            }
-            if started.elapsed() >= self.limits.timeout {
-                stop(&mut child);
-                let _ = diagnostics.join();
-                return Err(WhisperFailure::Timeout);
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => std::thread::sleep(Duration::from_millis(2)),
-                Err(_) => {
-                    stop(&mut child);
-                    let _ = diagnostics.join();
-                    return Err(WhisperFailure::ProviderLost);
-                }
+        let child = self.spawn(&wav, &output_base, private_language)?;
+        let mut process = process::WhisperProcess::prepare(child)?;
+        let diagnostic_bytes = loop {
+            match process.poll(self.limits.timeout, cancelled())? {
+                std::task::Poll::Ready(bytes) => break bytes,
+                std::task::Poll::Pending => std::thread::sleep(Duration::from_millis(2)),
             }
         };
-        let diagnostics = diagnostics
-            .join()
-            .map_err(|_| WhisperFailure::ReadFailed)??;
-        if !status.success() {
-            return Err(WhisperFailure::ProviderLost);
-        }
         let transcript_path = output_base.with_extension("txt");
         let transcript =
             workspace::read_transcript(&transcript_path, self.limits.maximum_text_bytes)?;
@@ -354,7 +330,7 @@ impl WhisperSpeechAdapter {
             transcript,
             audio_sha256,
             audio_extent_bytes,
-            diagnostics.len(),
+            diagnostic_bytes,
         )
     }
 
@@ -463,26 +439,6 @@ fn write_wav(path: &Path, payload: &[u8]) -> Result<(), WhisperFailure> {
         .map_err(|_| WhisperFailure::InvalidProvider)?;
     file.write_all(payload)
         .map_err(|_| WhisperFailure::InvalidProvider)
-}
-
-fn bounded_read(reader: Option<impl Read>, maximum: usize) -> Result<Vec<u8>, WhisperFailure> {
-    let Some(reader) = reader else {
-        return Ok(Vec::new());
-    };
-    let mut bytes = Vec::with_capacity(maximum + 1);
-    reader
-        .take((maximum + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| WhisperFailure::ReadFailed)?;
-    if bytes.len() > maximum {
-        return Err(WhisperFailure::OutputOverflow);
-    }
-    Ok(bytes)
-}
-
-fn stop(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]
