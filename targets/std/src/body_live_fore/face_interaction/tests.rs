@@ -116,7 +116,7 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
         (spoken.as_slice(), "What did I tell you earlier?"),
     ] {
         let interaction = conduit_face::FaceInteraction::decode(encoded).unwrap();
-        assert_eq!(interaction.face_id, face.identity.as_str());
+        assert_eq!(interaction.face_id, face.identity);
         assert_eq!(interaction.face_revision, face.revision);
         assert_eq!(
             conduit_chat::chat_interaction_message(
