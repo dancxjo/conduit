@@ -180,8 +180,11 @@ impl Owner {
         index: usize,
     ) -> Result<bool, String> {
         use crate::durable_host_control::startup_member::FragmentCordRequest;
-        if cohort.abort_started || cohort.unacknowledged.is_some() {
+        if cohort.abort_started {
             return Err("fragment Cord requires definitively prepared member custody".into());
+        }
+        if let Some(refusal) = cohort.preparation_refusal() {
+            return Err(format!("fragment Prepare unconfirmed: {refusal}"));
         }
         let proposal = self
             .session
