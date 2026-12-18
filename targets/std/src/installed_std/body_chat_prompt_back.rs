@@ -13,8 +13,9 @@ pub(super) static FACTORY: BackFactory = BackFactory {
 };
 
 pub(super) struct BodyChatPromptBack {
-    pending: Option<RequestId>,
+    pending: Option<(RequestId, u16)>,
     next_request: u32,
+    context_ready: bool,
     queued_human: Option<ValueRef>,
     emit_human: bool,
     closed: [bool; 3],
@@ -23,25 +24,29 @@ pub(super) struct BodyChatPromptBack {
 impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         if let Some((request, outcome)) = io.host_completion() {
-            if self.pending != Some(request) {
+            let Some((expected, port)) = self.pending else {
+                return step_fail(FailureCode::InvalidLifecycle, 4);
+            };
+            if request != expected {
                 return step_fail(FailureCode::InvalidLifecycle, 4);
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
-                (HostCallDisposition::Completed, Some(output), None) => {
-                    if self.queued_human.is_some() {
-                        if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
+                (HostCallDisposition::Completed, Some(output), None) if port != 2 => {
+                    if let Some(human) = self.queued_human {
+                        if !io.output_ready_for(PortId(0), output.value.byte_len)
+                            || !io.output_ready_for(PortId(1), human.byte_len)
+                        {
                             return StepOutcome::Await;
                         }
-                        let human = self.queued_human.expect("queued human message");
                         io.consume_host_completion()
                             .expect("observed Body Chat prompt completion");
                         io.send(PortId(0), output.value)
                             .expect("ready Body Chat prompt output");
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
+                        self.emit_human = true;
                     } else {
-                        if !io.output_ready(PortId(2)) {
+                        if !io.output_ready_for(PortId(2), output.value.byte_len) {
                             return StepOutcome::Await;
                         }
                         io.consume_host_completion()
@@ -52,9 +57,10 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
-                (HostCallDisposition::Completed, None, None) => {
+                (HostCallDisposition::Completed, None, None) if port == 2 => {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
+                    self.context_ready = true;
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
@@ -65,7 +71,19 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
+        if !self.context_ready
+            && self.closed[2]
+            && [PortId(0), PortId(1)]
+                .iter()
+                .any(|port| io.input(*port).is_some())
+        {
+            return step_fail(FailureCode::InvalidLifecycle, 7);
+        }
+        let input_order: &[u16] = if self.context_ready { &[0, 1, 2] } else { &[2] };
+        for &port in input_order {
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
@@ -91,7 +109,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             io.request_host_call(request, HostCallId(port), input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
-            self.pending = Some(request);
+            self.pending = Some((request, port));
             return StepOutcome::Progress;
         }
         for port in 0..3_u16 {
@@ -110,8 +128,16 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         self.queued_human == Some(value)
     }
 
+    fn step_committed(&mut self) {
+        if self.emit_human {
+            self.queued_human = None;
+            self.emit_human = false;
+        }
+    }
+
     fn cancel(&mut self) {
         self.pending = None;
+        self.context_ready = false;
         self.queued_human = None;
         self.emit_human = false;
     }
@@ -238,6 +264,7 @@ fn prepare(
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
         pending: None,
         next_request: 0,
+        context_ready: false,
         queued_human: None,
         emit_human: false,
         closed: [false; 3],
@@ -251,6 +278,166 @@ mod tests {
         Body, BodyConversationContext, BodyConversationContextBasis, BodyConversationHost,
     };
     use conduit_core::{CheckedPlotId, HostId, SignId, SourceDocumentId};
+
+    fn pending_back(human: Option<ValueRef>) -> BodyChatPromptBack {
+        BodyChatPromptBack {
+            pending: Some((RequestId(3), if human.is_some() { 0 } else { 1 })),
+            next_request: 4,
+            context_ready: true,
+            queued_human: human,
+            emit_human: false,
+            closed: [false; 3],
+        }
+    }
+
+    #[test]
+    fn first_message_waits_for_acknowledged_body_context() {
+        let human = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 9,
+        };
+        let context = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 64,
+        };
+        let input = StepInputBytes::test_frame([None; 3], None);
+        let mut back = pending_back(None);
+        back.pending = None;
+        back.context_ready = false;
+
+        let mut early =
+            StepIo::test_frame([Some(human), None, None], [false; 3], [None; 3], None, 8);
+        assert_eq!(back.step(&mut early, &input), StepOutcome::Await);
+        assert!(!early.test_consumed(PortId(0)));
+        assert!(early.test_host_request().is_none());
+
+        let mut both = StepIo::test_frame(
+            [Some(human), None, Some(context)],
+            [false; 3],
+            [None; 3],
+            None,
+            8,
+        );
+        assert_eq!(back.step(&mut both, &input), StepOutcome::Progress);
+        assert_eq!(both.test_host_request().unwrap().1, HostCallId(2));
+        assert!(!both.test_consumed(PortId(0)));
+
+        let context_ack = Some((
+            RequestId(4),
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: None,
+                failure: None,
+            },
+        ));
+        let mut acknowledged = StepIo::test_frame(
+            [Some(human), None, None],
+            [false; 3],
+            [None; 3],
+            context_ack,
+            8,
+        );
+        assert_eq!(back.step(&mut acknowledged, &input), StepOutcome::Progress);
+        assert!(!acknowledged.test_consumed(PortId(0)));
+
+        let mut message =
+            StepIo::test_frame([Some(human), None, None], [false; 3], [None; 3], None, 8);
+        assert_eq!(back.step(&mut message, &input), StepOutcome::Progress);
+        assert_eq!(message.test_host_request().unwrap().1, HostCallId(0));
+        assert!(message.test_consumed(PortId(0)));
+    }
+
+    #[test]
+    fn model_request_and_human_message_wait_for_both_complete_outputs() {
+        let human = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 9,
+        };
+        let prompt = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 42,
+        };
+        let completion = Some((
+            RequestId(3),
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(prompt, 42).unwrap()),
+                failure: None,
+            },
+        ));
+        let input = StepInputBytes::test_frame([None; 3], None);
+        let mut back = pending_back(Some(human));
+        for credits in [[Some(41), Some(9), None], [Some(42), Some(8), None]] {
+            let mut io = StepIo::test_frame([None; 3], [false; 3], credits, completion, 8);
+            assert_eq!(back.step(&mut io, &input), StepOutcome::Await);
+            assert_eq!(io.test_output(PortId(0)), None);
+            assert_eq!(io.test_output(PortId(1)), None);
+            assert_eq!(back.queued_human, Some(human));
+        }
+        let mut io = StepIo::test_frame(
+            [None; 3],
+            [false; 3],
+            [Some(42), Some(9), None],
+            completion,
+            8,
+        );
+        assert_eq!(back.step(&mut io, &input), StepOutcome::Progress);
+        assert_eq!(io.test_output(PortId(0)), Some(prompt));
+        assert_eq!(io.test_output(PortId(1)), Some(human));
+        assert!(back.pending.is_none());
+        // During commit the scheduler asks whether the completed call's
+        // input reference transfers to the outgoing human message.
+        assert!(StepBack::<3>::retains_host_call_input(
+            &back,
+            RequestId(3),
+            human
+        ));
+        StepBack::<3>::step_committed(&mut back);
+        assert!(!StepBack::<3>::retains_host_call_input(
+            &back,
+            RequestId(3),
+            human
+        ));
+    }
+
+    #[test]
+    fn response_waits_for_completion_and_sufficient_byte_credit() {
+        let reply = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 12,
+        };
+        let mut back = pending_back(None);
+        let input = StepInputBytes::test_frame([None; 3], None);
+        let mut waiting =
+            StepIo::test_frame([Some(reply), None, None], [false; 3], [None; 3], None, 8);
+        assert_eq!(back.step(&mut waiting, &input), StepOutcome::Await);
+        assert!(!waiting.test_consumed(PortId(0)));
+        assert!(waiting.test_host_request().is_none());
+        let completion = Some((
+            RequestId(3),
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(reply, 12).unwrap()),
+                failure: None,
+            },
+        ));
+        for (bytes, expected) in [(11, StepOutcome::Await), (12, StepOutcome::Progress)] {
+            let mut io = StepIo::test_frame(
+                [None; 3],
+                [false; 3],
+                [None, None, Some(bytes)],
+                completion,
+                8,
+            );
+            assert_eq!(back.step(&mut io, &input), expected);
+            assert_eq!(io.test_output(PortId(2)), (bytes == 12).then_some(reply));
+        }
+    }
 
     fn context() -> Vec<u8> {
         let body = Body::born(
