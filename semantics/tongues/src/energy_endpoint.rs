@@ -78,6 +78,87 @@ impl EnergyEndpoint {
     }
 }
 
+/// A prepared one-window output slot. The owner acknowledges the exact window
+/// only after its downstream Cord has accepted it.
+pub struct QueuedEnergyEndpoint {
+    endpoint: EnergyEndpoint,
+    output: Box<[u8]>,
+    pending: Option<(u64, u64, usize, EnergyEndpointReason)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointAdmission {
+    Accepted,
+    Full,
+}
+
+pub struct PendingUtterance<'a> {
+    pub clock: u64,
+    pub start_frame: u64,
+    pub pcm: &'a [u8],
+    pub reason: EnergyEndpointReason,
+}
+
+// Even with a partially filled detector frame, a carrier cannot hold enough
+// new speech for a second utterance after the first emits.
+const _: () = assert!(
+    conduit_audio::MAXIMUM_PCM_FRAMES_PER_BLOCK as usize / ENDPOINT_FRAME_SAMPLES + 1
+        < MINIMUM_SPEECH
+);
+
+impl QueuedEnergyEndpoint {
+    pub fn new(trailing_frames: usize) -> Option<Self> {
+        Some(Self {
+            endpoint: EnergyEndpoint::with_trailing_frames(trailing_frames)?,
+            output: vec![0; EnergyEndpoint::backing_bytes()].into_boxed_slice(),
+            pending: None,
+        })
+    }
+
+    pub const fn backing_bytes() -> usize {
+        2 * EnergyEndpoint::backing_bytes()
+    }
+
+    pub fn push(&mut self, carrier: &[u8]) -> Result<EndpointAdmission, EndpointPcmRefusal> {
+        if self.pending.is_some() {
+            return Ok(EndpointAdmission::Full);
+        }
+        let (header, _) = conduit_audio::PcmFrameHeader::decode_frame(carrier)
+            .map_err(|_| EndpointPcmRefusal::MalformedCarrier)?;
+        self.endpoint.push(carrier, |start, bytes, reason| {
+            self.output[..bytes.len()].copy_from_slice(bytes);
+            self.pending = Some((header.clock_id(), start, bytes.len(), reason));
+        })?;
+        Ok(EndpointAdmission::Accepted)
+    }
+
+    pub fn pending(&self) -> Option<PendingUtterance<'_>> {
+        let (clock, start_frame, len, reason) = self.pending?;
+        Some(PendingUtterance {
+            clock,
+            start_frame,
+            pcm: &self.output[..len],
+            reason,
+        })
+    }
+
+    pub fn acknowledge(&mut self, clock: u64, start_frame: u64) -> bool {
+        if !self
+            .pending
+            .is_some_and(|(active_clock, start, ..)| active_clock == clock && start == start_frame)
+        {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+
+    pub fn reset(&mut self) {
+        self.endpoint.reset();
+        self.pending = None;
+    }
+}
+
 struct Window {
     pcm: Box<[u8]>,
     frames: usize,
@@ -174,6 +255,33 @@ fn is_speech(frame: &[u8; ENDPOINT_FRAME_BYTES]) -> bool {
 mod tests {
     use super::*;
     use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+
+    #[test]
+    fn queued_window_holds_exact_bytes_and_does_not_consume_a_pressured_carrier() {
+        let mut endpoint = QueuedEnergyEndpoint::new(40).unwrap();
+        for frame in 0..65 {
+            let samples = [if frame < 25 { 16 } else { 0 }; ENDPOINT_FRAME_BYTES];
+            assert_eq!(
+                endpoint.push(&pcm(7, (frame * ENDPOINT_FRAME_SAMPLES) as u64, &samples)),
+                Ok(EndpointAdmission::Accepted)
+            );
+        }
+        let pending = endpoint.pending().unwrap();
+        assert_eq!((pending.clock, pending.start_frame), (7, 0));
+        let expected = pending.pcm.to_vec();
+        let next = pcm(
+            7,
+            (65 * ENDPOINT_FRAME_SAMPLES) as u64,
+            &[16; ENDPOINT_FRAME_BYTES],
+        );
+        assert_eq!(endpoint.push(&next), Ok(EndpointAdmission::Full));
+        assert!(!endpoint.acknowledge(8, 0));
+        assert_eq!(endpoint.pending().unwrap().pcm, expected);
+        assert!(endpoint.acknowledge(7, 0));
+        assert_eq!(endpoint.push(&next), Ok(EndpointAdmission::Accepted));
+        endpoint.reset();
+        assert!(endpoint.pending().is_none());
+    }
 
     #[test]
     fn selected_silence_bound_keeps_a_short_pause_and_closes_at_four_hundred_ms() {
