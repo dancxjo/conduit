@@ -369,20 +369,28 @@ mod tests {
         let first = host
             .execute(
                 conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
-                b"Hello there. More",
+                b"Hello there. Second sentence. Last",
             )
             .expect("push")
             .expect("first segment");
         assert_eq!(decode(first).text, "Hello there. ");
-        assert!(host
+        let second = host
             .execute(conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION, b"")
             .expect("drain")
+            .expect("second segment");
+        assert_eq!(decode(second).text, "Second sentence. ");
+        assert!(host
+            .execute(
+                conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION,
+                b" sentence",
+            )
+            .expect("remainder delta")
             .is_none());
         let final_segment = host
             .execute(conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION, b"")
             .expect("close")
             .expect("final segment");
-        assert_eq!(decode(final_segment).text, "More");
+        assert_eq!(decode(final_segment).text, "Last sentence");
         assert!(host
             .execute(conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION, b"")
             .expect("final drain")
