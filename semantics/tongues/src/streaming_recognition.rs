@@ -174,6 +174,24 @@ pub fn encode_committed_user_message(
     Ok(encoded)
 }
 
+/// Encode using backing already reserved by the caller.
+pub fn encode_committed_user_message_into(
+    message: &CommittedUserMessage,
+    output: &mut [u8],
+) -> Result<usize, StreamingRecognitionRefusal> {
+    project_committed_turn_text(message)?;
+    let limit = output.len().min(MAXIMUM_COMMITTED_USER_MESSAGE_BYTES);
+    let mut output = std::io::Cursor::new(&mut output[..limit]);
+    serde_json::to_writer(&mut output, message).map_err(|error| {
+        if error.is_io() {
+            StreamingRecognitionRefusal::BoundExceeded
+        } else {
+            StreamingRecognitionRefusal::InvalidEvent
+        }
+    })?;
+    Ok(output.position() as usize)
+}
+
 /// Read the bounded message Flow value without discarding its turn identity.
 pub fn decode_committed_user_message(
     encoded: &[u8],
@@ -206,6 +224,25 @@ fn flow_port(name: &str, value_kind: &str, direction: PortDirection) -> PortDesc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committed_message_serialization_matches_existing_bytes_and_refuses_short_backing() {
+        let message = CommittedUserMessage {
+            role: "user".into(),
+            source: "committed-external-speech".into(),
+            turn_identity: "tongues/whisper-fixture/turn".into(),
+            text: "A quote: \"time\". Qué hora es?".into(),
+        };
+        let expected = encode_committed_user_message(&message).unwrap();
+        let mut output = [0; MAXIMUM_COMMITTED_USER_MESSAGE_BYTES];
+        let written = encode_committed_user_message_into(&message, &mut output).unwrap();
+        assert_eq!(&output[..written], expected);
+        assert_eq!(
+            encode_committed_user_message_into(&message, &mut output[..written - 1]),
+            Err(StreamingRecognitionRefusal::BoundExceeded),
+        );
+    }
+
     use speaking::{SegmentId, StreamEvent, TextRole};
 
     fn committed(role: TextRole, text: &str) -> StreamEvent {
