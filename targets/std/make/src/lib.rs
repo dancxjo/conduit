@@ -17,11 +17,11 @@ mod directory_initialization;
 mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
+mod local_model_initialization;
 mod microphone_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
-mod local_model_initialization;
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
