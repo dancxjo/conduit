@@ -32,6 +32,11 @@ impl PoolMemberSession {
     pub fn machine_mut(&mut self) -> &mut SessionMachine {
         &mut self.machine
     }
+
+    /// Borrow the exact binding and advance its machine without copying identifiers.
+    pub fn binding_and_machine_mut(&mut self) -> (&SessionBinding, &mut SessionMachine) {
+        (&self.binding, &mut self.machine)
+    }
 }
 
 pub struct PoolMemberSessions {

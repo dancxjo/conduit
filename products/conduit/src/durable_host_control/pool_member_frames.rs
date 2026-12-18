@@ -143,13 +143,14 @@ fn pool_member_response(
     session: &mut conduit_std_host::pool_member_sessions::PoolMemberSession,
     message: SessionMessage<'_>,
 ) -> Result<Vec<u8>, String> {
-    let binding = session.binding().clone();
+    let (binding, machine) = session.binding_and_machine_mut();
     let response = binding.frame(message);
-    session
-        .machine_mut()
+    // If framing refuses, no outbound sequence or credit has been committed.
+    let encoded = encode_remote_frame(binding, response)?;
+    machine
         .admit_outbound(response)
         .map_err(|error| format!("admit pool member session response: {error:?}"))?;
-    encode_remote_frame(&binding, response)
+    Ok(encoded)
 }
 
 fn fail_pool_member(sessions: &mut PoolMemberSessions, code: u16) -> Result<Vec<Vec<u8>>, String> {
