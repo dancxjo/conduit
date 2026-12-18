@@ -11,6 +11,9 @@ use std::time::Instant;
 
 const MAXIMUM_DIAGNOSTIC_BYTES: usize = 4_096;
 
+#[cfg(target_os = "linux")]
+mod nonblocking;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackLifecycle {
     ResolvedAvailable,
@@ -100,6 +103,8 @@ pub struct AlsaAplaySession {
     committed_pcm: Sha256,
     expected_start_frame: Option<u64>,
     play_started: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    poll_writes: bool,
 }
 
 impl AlsaAplaySession {
@@ -114,6 +119,8 @@ impl AlsaAplaySession {
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
             play_started: None,
+            #[cfg(target_os = "linux")]
+            poll_writes: false,
         }
     }
 
@@ -141,6 +148,10 @@ impl AlsaAplaySession {
     }
 
     pub fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
+        #[cfg(target_os = "linux")]
+        if self.poll_writes {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
         let (header, payload) =
             PcmFrameHeader::decode_frame(encoded).map_err(|_| PlaybackFailure::InvalidPcm)?;
         self.validate_header(header)?;
@@ -157,6 +168,14 @@ impl AlsaAplaySession {
             .ok_or(PlaybackFailure::InvalidLifecycle)?;
         if let Err(error) = stdin.write_all(payload).and_then(|()| stdin.flush()) {
             return Err(self.classify_write_failure(error));
+        }
+        self.record_frame_commit(header, payload, started);
+        Ok(())
+    }
+
+    fn record_frame_commit(&mut self, header: PcmFrameHeader, payload: &[u8], started: Instant) {
+        if header.discontinuity {
+            self.metrics.discontinuities = self.metrics.discontinuities.saturating_add(1);
         }
         self.committed_pcm.update(payload);
         let elapsed = micros(started.elapsed());
@@ -188,7 +207,6 @@ impl AlsaAplaySession {
         } else {
             self.lifecycle = PlaybackLifecycle::Active;
         }
-        Ok(())
     }
 
     pub fn drain(&mut self) -> Result<(), PlaybackFailure> {
@@ -306,7 +324,7 @@ impl AlsaAplaySession {
         Ok(())
     }
 
-    fn validate_header(&mut self, header: PcmFrameHeader) -> Result<(), PlaybackFailure> {
+    fn validate_header(&self, header: PcmFrameHeader) -> Result<(), PlaybackFailure> {
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SAMPLE_RATE_HZ
             || header.layout != PcmChannelLayout::StereoLeftRight
@@ -320,11 +338,6 @@ impl AlsaAplaySession {
             if header.start_frame != expected && !header.discontinuity {
                 return Err(PlaybackFailure::DiscontinuousInput);
             }
-            if header.discontinuity {
-                self.metrics.discontinuities = self.metrics.discontinuities.saturating_add(1);
-            }
-        } else if header.discontinuity {
-            self.metrics.discontinuities = 1;
         }
         Ok(())
     }
@@ -400,7 +413,7 @@ mod tests {
     use super::*;
     use conduit_core::{BootId, OfferGeneration};
 
-    fn selection() -> HostedPlaybackSelection {
+    pub(super) fn selection() -> HostedPlaybackSelection {
         HostedPlaybackSelection::from_observation(
             super::super::AlsaPlaybackObservation {
                 card_index: 7,
@@ -415,7 +428,7 @@ mod tests {
         )
     }
 
-    fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
+    pub(super) fn frame(start: u64, discontinuity: bool) -> Vec<u8> {
         PcmFrameHeader::new(
             PcmSampleRepresentation::Signed16LittleEndian,
             SAMPLE_RATE_HZ,
@@ -446,7 +459,7 @@ mod tests {
             session.validate_header(PcmFrameHeader::decode_frame(&frame(999, true)).unwrap().0),
             Ok(())
         );
-        assert_eq!(session.metrics.discontinuities, 1);
+        assert_eq!(session.metrics.discontinuities, 0);
         assert_eq!(session.lifecycle(), PlaybackLifecycle::ResolvedAvailable);
     }
 
