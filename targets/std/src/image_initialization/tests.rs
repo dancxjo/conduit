@@ -228,3 +228,72 @@ fn checked_image_advertises_only_selected_native_chat_face_backs() {
             .any(|contract| contract == call.contract_id.as_str())
     }));
 }
+
+#[test]
+fn checked_image_seals_native_chat_face_placements_from_the_retained_offers() {
+    let offers = conduit_std_offers::native_chat_face_offers();
+    let mut pins = String::new();
+    for offer in &offers {
+        use std::fmt::Write as _;
+        writeln!(
+            pins,
+            "  capability = {{kind: \"{}\", pinned_implementation: \"{}\"}}",
+            offer.kind_id.as_str(),
+            offer.implementation.implementation_id.as_str(),
+        )
+        .unwrap();
+    }
+    pins.push_str("  need =");
+    let current = host(
+        &image(&SOURCE.replace("  need =", &pins)),
+        "boot/native-chat-plan",
+    )
+    .unwrap();
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile).unwrap();
+    let checked = check_syntax_document(
+        &parse_syntax_document(
+            r#"plot resident-chat-face (
+                >> message: Text...| <= 256B
+                face: Face...| >>
+            ) {
+                available: boolean/literal(value = true)
+                connection: chat/current-connection
+                chat: chat/state
+                available.value >> connection.source
+                connection.value >> chat.live
+                message >> chat.message
+                chat.face >> face
+            }."#,
+        ),
+        &startup,
+    )
+    .unwrap();
+    let expanded = expand_canonical_plot(&checked, "resident-chat-face", &profile).unwrap();
+    let plan = current.plan_expanded_local(&expanded).unwrap();
+    assert!(conduit_core::verify_plan(&plan));
+    let fragment = &plan.fragments[0];
+    assert_eq!(fragment.host_id, current.advertisement().host_id);
+    assert_eq!(fragment.boot_id, current.advertisement().boot_id);
+    assert_eq!(
+        fragment.offer_generation,
+        current.advertisement().offer_generation
+    );
+    assert_eq!(fragment.placements.len(), offers.len());
+    for offer in offers {
+        let placement = fragment
+            .placements
+            .iter()
+            .find(|gear| gear.implementation_id == offer.implementation.implementation_id)
+            .unwrap();
+        assert_eq!(placement.artifact_id, offer.implementation.artifact_id);
+        assert_eq!(
+            placement.kind_contract_revision,
+            offer.kind_contract_revision
+        );
+        assert_eq!(placement.host_calls, offer.host_calls);
+    }
+}
