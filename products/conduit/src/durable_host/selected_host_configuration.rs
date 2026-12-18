@@ -20,10 +20,10 @@ mod ambient;
 mod environment_recording_history;
 #[path = "selected_host_configuration/image.rs"]
 mod image;
-#[path = "selected_host_configuration/model_worker.rs"]
-mod model_worker;
 #[path = "selected_host_configuration/microphone.rs"]
 mod microphone;
+#[path = "selected_host_configuration/model_worker.rs"]
+mod model_worker;
 #[path = "selected_host_configuration/playback.rs"]
 mod playback;
 #[path = "selected_host_configuration/regional.rs"]
@@ -152,6 +152,15 @@ impl Selection {
             return Err(
                 "selected CPU, Crèche or compiler requires its exact canonical --image".into(),
             );
+        }
+        if self.host_image.is_none()
+            && checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == conduit_std_offers::LOCAL_MODEL_IMAGE_BASE)
+        {
+            return Err("selected model worker requires its exact canonical --image".into());
         }
         if checked.configuration_id() != self.configuration_id {
             return Err("retained Host configuration identity changed".into());

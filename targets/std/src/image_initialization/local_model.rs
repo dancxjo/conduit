@@ -103,26 +103,11 @@ impl InitialLocalModel {
                 "initialized Ollama model name or digest differs from the checked Base".into(),
             );
         }
-        let adapter =
-            discovered.initialize(memory_mib, vec![LocalModelKindProfile::StreamGenerate])?;
-        let mut resources = resource_offers(&adapter.offer().limits);
-        for resource in &mut resources {
-            let mut budgets = image
-                .manifest
-                .resource_budgets
-                .iter()
-                .filter(|budget| budget.class == resource.class_id.as_str());
-            let selected = budgets
-                .next()
-                .ok_or("checked IMAGE omitted a model budget")?;
-            if budgets.next().is_some() || selected.slots != resource.capacity_units {
-                return Err(format!(
-                    "checked model budget differs from initialized capacity for {}",
-                    resource.class_id.as_str(),
-                ));
-            }
-            resource.pool_id = selected.id.as_str().into();
-        }
+        let (adapter, resources) = discovered.initialize_checked(
+            memory_mib,
+            vec![LocalModelKindProfile::StreamGenerate],
+            |limits| checked_resources(image, limits),
+        )?;
         let capabilities = adapter
             .offer()
             .capability_offers()
@@ -142,4 +127,29 @@ impl InitialLocalModel {
             adapter,
         })
     }
+}
+
+fn checked_resources(
+    image: &HostImage,
+    limits: &conduit_ai::LocalModelLimits,
+) -> Result<Vec<ResourceOffer>, String> {
+    let mut resources = resource_offers(limits);
+    for resource in &mut resources {
+        let mut budgets = image
+            .manifest
+            .resource_budgets
+            .iter()
+            .filter(|budget| budget.class == resource.class_id.as_str());
+        let selected = budgets
+            .next()
+            .ok_or("checked IMAGE omitted a model budget")?;
+        if budgets.next().is_some() || selected.slots != resource.capacity_units {
+            return Err(format!(
+                "checked model budget differs from initialized capacity for {}",
+                resource.class_id.as_str(),
+            ));
+        }
+        resource.pool_id = selected.id.as_str().into();
+    }
+    Ok(resources)
 }
