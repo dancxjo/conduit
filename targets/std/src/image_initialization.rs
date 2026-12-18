@@ -120,7 +120,12 @@ impl StdHost {
             }) || initial.supports_native_implementation(id)
                 || (context_source.is_some()
                     && id == conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION)
-                || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
+                || (has_playback
+                    && matches!(
+                        id,
+                        conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION
+                            | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                    ))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()
