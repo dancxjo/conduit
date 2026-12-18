@@ -127,3 +127,69 @@ fn text(
 fn configuration<T>(_: T) -> HostedLanguageRefusal {
     HostedLanguageRefusal::Configuration
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use conduit_language::{
+        LanguageId, LanguageRequest, LanguageVariety, LanguageVarietyPolicy, VarietyId,
+    };
+    use conduit_plot::rust_binding::NativeRustBinding;
+
+    #[test]
+    fn exact_variety_accepts_matching_language_and_refuses_invalid_requests() {
+        let english = LanguageId::new("language/english".into()).unwrap();
+        let french = LanguageId::new("language/french".into()).unwrap();
+        let variety = LanguageVariety::new(
+            VarietyId::new("variety/british-english".into()).unwrap(),
+            english.clone(),
+        )
+        .unwrap();
+        let digest = LanguageRequest::semantic_type()
+            .unwrap()
+            .semantic_digest()
+            .unwrap();
+        let accepted = LanguageRequest::new(
+            english.clone(),
+            Some(variety.clone()),
+            LanguageVarietyPolicy::ExactVariety,
+        )
+        .unwrap()
+        .encode()
+        .unwrap();
+        let request = BorrowedLanguageRequest::parse(&accepted, digest).unwrap();
+        assert_eq!(request.language, "language/english");
+        assert_eq!(request.variety, Some("variety/british-english"));
+        assert!(request.exact_variety);
+        let missing = LanguageRequest::new(english, None, LanguageVarietyPolicy::ExactVariety)
+            .unwrap()
+            .encode()
+            .unwrap();
+        assert!(matches!(
+            BorrowedLanguageRequest::parse(&missing, digest),
+            Err(HostedLanguageRefusal::Coverage(
+                LanguageCoverageRefusal::MissingVariety
+            ))
+        ));
+        let foreign = LanguageRequest::new(
+            french,
+            Some(variety),
+            LanguageVarietyPolicy::LanguageSufficient,
+        )
+        .unwrap()
+        .encode()
+        .unwrap();
+        assert!(matches!(
+            BorrowedLanguageRequest::parse(&foreign, digest),
+            Err(HostedLanguageRefusal::Coverage(
+                LanguageCoverageRefusal::VarietyLanguage
+            ))
+        ));
+        let mut foreign_type = digest;
+        foreign_type[0] ^= 1;
+        assert!(matches!(
+            BorrowedLanguageRequest::parse(&accepted, foreign_type),
+            Err(HostedLanguageRefusal::Configuration)
+        ));
+    }
+}
