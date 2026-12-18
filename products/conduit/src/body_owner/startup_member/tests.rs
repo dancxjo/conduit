@@ -170,25 +170,49 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     let line_candidates = BTreeMap::new();
     let fore_limits = BTreeMap::new();
     let bases = ["conduit.base/local@1".into()];
+    let cord_limits: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let [cord] = source.plot.expanded.connections.as_slice() else {
+                panic!("fixture must expose one exact Cord");
+            };
+            BTreeMap::from([(
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                conduit_planner::ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: conduit_text::MAX_TEXT_BYTES,
+                },
+            )])
+        })
+        .collect();
     let plots: Vec<_> = sources
         .iter()
         .zip(&choices)
-        .map(|(source, placements)| FragmentPlotSelection {
-            source: &source.source,
-            checked: &source.plot,
-            placements,
-            bases: &bases,
-            options: conduit_planner::PlanningOptions {
-                connection_bases: &connection_bases,
-                line_candidates: &line_candidates,
-                connection_item_capacity: conduit_core::DEFAULT_CONNECTION_ITEM_CAPACITY,
-                connection_byte_capacity: conduit_core::DEFAULT_CONNECTION_BYTE_CAPACITY,
-                authority_grants: &[],
-                protected_resource_grants: &[],
-                line_offers: &[],
+        .zip(&cord_limits)
+        .map(
+            |((source, placements), cord_limits)| FragmentPlotSelection {
+                source: &source.source,
+                checked: &source.plot,
+                placements,
+                bases: &bases,
+                options: conduit_planner::PlanningOptions {
+                    connection_bases: &connection_bases,
+                    line_candidates: &line_candidates,
+                    connection_item_capacity: conduit_core::DEFAULT_CONNECTION_ITEM_CAPACITY,
+                    connection_byte_capacity: conduit_core::DEFAULT_CONNECTION_BYTE_CAPACITY,
+                    authority_grants: &[],
+                    protected_resource_grants: &[],
+                    line_offers: &[],
+                },
+                fore_limits: &fore_limits,
+                cord_limits,
             },
-            fore_limits: &fore_limits,
-        })
+        )
         .collect();
     assert!(owner
         .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
@@ -210,6 +234,18 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     assert_eq!(proposed.plan.workset, expected);
     assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
     assert!(proposed.play.is_none());
+    for fragment in proposed
+        .plan
+        .plots
+        .iter()
+        .flat_map(|plot| &plot.plan.fragments)
+    {
+        let [cord] = fragment.connections.as_slice() else {
+            panic!("fixture must retain one exact Cord");
+        };
+        assert_eq!(cord.item_capacity, 1);
+        assert_eq!(cord.byte_capacity, conduit_text::MAX_TEXT_BYTES);
+    }
     assert_eq!(
         owner
             .prepare_fragment_member_cohort(&[&first, &first], 1000)
