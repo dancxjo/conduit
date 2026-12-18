@@ -169,7 +169,7 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
             )
         })
         .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
+    let mut plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authoring,
         &advertisements,
         &placements,
@@ -187,10 +187,35 @@ fn speech_conversion_feeds_the_selected_playback_base_through_plan_and_play() {
         &BTreeMap::new(),
     )
     .unwrap();
-    assert!(plan.fragments[0].placements.iter().any(|placement| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-    }));
+    // This fixture combines independently checked Cord limits with the exact
+    // deterministic playback realization retained by its Host.
+    let realization = host
+        .playback
+        .as_ref()
+        .unwrap()
+        .realization_advertisement(host.advertisement().host_id.clone());
+    let output = plan.fragments[0]
+        .placements
+        .iter_mut()
+        .find(|placement| {
+            placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+        })
+        .expect("fixture selected the admitted audio/play implementation");
+    assert_eq!(output.capability_id, realization.capability_id);
+    assert_eq!(output.host_id, realization.host_id);
+    assert_eq!(output.boot_id, realization.boot_id);
+    assert_eq!(output.offer_generation, realization.offer_generation);
+    output.realization_characteristics = realization.characteristics;
+    let plan = conduit_core::seal_plan_with_completion(
+        conduit_core::PlotIdentity {
+            source_document_id: plan.source_document_id,
+            checked_plot_id: plan.checked_plot_id,
+            expanded_plot_id: plan.expanded_plot_id,
+        },
+        plan.completion_policy,
+        plan.fragments,
+    );
 
     let report = host
         .run_fragment_to(
