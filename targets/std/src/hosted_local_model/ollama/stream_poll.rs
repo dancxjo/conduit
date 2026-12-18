@@ -1,7 +1,6 @@
 //! Custody of the one incremental Ollama output stream.
 use super::{
-    configuration_count, stream_storage::PreparedStreamStorage, LocalModelStreamStep,
-    OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
+    configuration_count, LocalModelStreamStep, OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
 };
 use crate::hosted_local_model::{
     ollama_stream::{empty, Session, Step},
@@ -70,7 +69,6 @@ impl OllamaLocalModelAdapter {
             .and_then(|request| buffer.encode(&request).map_err(|_| lost()));
         self.prepared_stream_storage = buffer;
         encoded?;
-        self.prepared_stream_storage.reply_line.clear();
         let session = Session::spawn(
             &self.endpoint,
             REQUEST_TIMEOUT_SECONDS,
@@ -125,6 +123,7 @@ impl OllamaLocalModelAdapter {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::hosted_local_model::ollama::stream_storage::PreparedStreamStorage;
     use crate::hosted_local_model::{
         ollama::{
             generation_transport::test_support::{Response, Server},
@@ -138,7 +137,7 @@ mod tests {
     fn prepared_request_reuses_exact_storage_for_escaped_json() {
         let adapter = finite_adapter_fixture();
         let mut storage = PreparedStreamStorage::prepare(8, &adapter.model_name);
-        let start = storage.bytes.as_ptr();
+        let start = storage.exchange().0.as_ptr();
         for input in ["\0\0\0\0\0\0\0\0", "next"] {
             let request = adapter.generation_request(input, 64, true).unwrap();
             let expected = serde_json::to_vec(&request).unwrap();
@@ -146,7 +145,7 @@ mod tests {
             storage.encode(&request).unwrap();
             assert_eq!(probe.finish_bytes(), 0);
             assert_eq!(storage.exchange().0, expected);
-            assert_eq!(storage.bytes.as_ptr(), start);
+            assert_eq!(storage.exchange().0.as_ptr(), start);
         }
     }
 

@@ -6,7 +6,7 @@ use std::io::Cursor;
 pub(super) struct PreparedStreamStorage {
     bytes: Box<[u8]>,
     len: usize,
-    pub(super) reply_line: ReplyLine,
+    reply_line: ReplyLine,
 }
 
 impl PreparedStreamStorage {
@@ -33,6 +33,7 @@ impl PreparedStreamStorage {
         let mut cursor = Cursor::new(self.bytes.as_mut());
         serde_json::to_writer(&mut cursor, request)?;
         self.len = cursor.position() as usize;
+        self.reply_line.clear();
         Ok(())
     }
 }
