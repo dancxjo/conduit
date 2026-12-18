@@ -1,47 +1,15 @@
 //! Custody of the one incremental Ollama output stream.
 use super::{
-    configuration_count, LocalModelStreamStep, OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
+    configuration_count, stream_storage::PreparedStreamStorage, LocalModelStreamStep,
+    OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
 };
 use crate::hosted_local_model::{
-    ollama_stream::{empty, prepare_reply_line, ReplyLine, Session, Step},
+    ollama_stream::{empty, Session, Step},
     HostedLocalModelAdapter,
 };
 use conduit_ai::{GeneratedTextFlowEvidence, GeneratedTextFlowTerminal};
 use conduit_core::{PlacementId, PlannedGear};
 use sha2::{Digest, Sha256};
-use std::io::Cursor;
-
-#[derive(Default)]
-pub(super) struct PreparedStreamStorage {
-    bytes: Box<[u8]>,
-    len: usize,
-    reply_line: ReplyLine,
-}
-
-impl PreparedStreamStorage {
-    pub(super) fn prepare(maximum_input_bytes: u64, model_name: &str) -> Self {
-        // JSON may escape each input byte to six ASCII bytes. Sixteen bytes
-        // cover the context separators, and 256 cover fixed fields and numbers.
-        let bytes = 6 * (maximum_input_bytes as usize + model_name.len() + 16) + 256;
-        Self {
-            bytes: vec![0; bytes].into_boxed_slice(),
-            len: 0,
-            reply_line: prepare_reply_line(),
-        }
-    }
-
-    pub(super) fn exchange(&mut self) -> (&[u8], &mut ReplyLine) {
-        (&self.bytes[..self.len], &mut self.reply_line)
-    }
-
-    fn encode(&mut self, request: &impl serde::Serialize) -> Result<(), serde_json::Error> {
-        self.len = 0;
-        let mut cursor = Cursor::new(self.bytes.as_mut());
-        serde_json::to_writer(&mut cursor, request)?;
-        self.len = cursor.position() as usize;
-        Ok(())
-    }
-}
 
 pub(super) struct ActiveStream {
     placement: PlacementId,

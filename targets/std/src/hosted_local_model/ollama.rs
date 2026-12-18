@@ -26,6 +26,7 @@ mod request;
 mod run_identity;
 mod runtime_state;
 mod stream_poll;
+mod stream_storage;
 mod work_budget;
 pub use discovery::OllamaDiscovery;
 pub(super) use protocol::curl_json;
@@ -40,7 +41,7 @@ pub struct OllamaLocalModelAdapter {
     model_name: String,
     next_request_sequence: u64,
     active_stream: Option<stream_poll::ActiveStream>,
-    prepared_stream_storage: stream_poll::PreparedStreamStorage,
+    prepared_stream_storage: stream_storage::PreparedStreamStorage,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
 }

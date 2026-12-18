@@ -147,7 +147,7 @@ impl OllamaDiscovery {
             .supported_profiles
             .contains(&LocalModelKindProfile::StreamGenerate)
         {
-            super::stream_poll::PreparedStreamStorage::prepare(
+            super::stream_storage::PreparedStreamStorage::prepare(
                 offer.limits.work.maximum_input_bytes(),
                 &self.model_name,
             )
