@@ -7,7 +7,7 @@ use super::*;
 
 fn configuration() -> String {
     let mut selection = format!(
-        r#"  base = {{kind: "{BASE}", implementation: "{DRIVER}", initialization: {{endpoint: "http://127.0.0.1:11434", model: "gemma3:latest", model_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", admitted_memory_mib: 4096}}}}
+        r#"  base = {{kind: "{BASE}", implementation: "{DRIVER}", initialization: {{endpoint: "http://127.0.0.1:11434", model: "gemma3:latest", offer_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", model_memory_mib: 4096}}}}
   capability = {{kind: "{LLM_STREAM_GENERATE_KIND}", pinned_implementation: "{LOCAL_MODEL_IMPLEMENTATION}"}}
 "#,
     );
@@ -33,7 +33,7 @@ fn streaming_model_requires_its_exact_base_and_all_resource_classes() {
     let packages = MakePackageSet::compose(&[&crate::HostedMakePackage]).unwrap();
     let catalog = MakeCatalog::canonical().with_packages(&packages);
     let source = configuration();
-    let check = |source| {
+    let check = |source: &str| {
         check_host_configuration(
             parse_host_configuration_conduit(source).unwrap(),
             &catalog,

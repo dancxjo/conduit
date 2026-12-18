@@ -284,7 +284,7 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::contract(),
             ),
             (
-                local_model_initialization::DRIVER.into(),
+                conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER.into(),
                 local_model_initialization::contract(),
             ),
             (

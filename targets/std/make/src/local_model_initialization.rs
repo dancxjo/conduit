@@ -28,9 +28,9 @@ pub(super) fn contract() -> BaseInitializationContract {
         fields: vec![
             text("endpoint", 2048),
             text("model", 256),
-            text("model_digest", 71),
+            text("offer_sha256", 64),
             KindConfigurationField {
-                key: "admitted_memory_mib".into(),
+                key: "model_memory_mib".into(),
                 default_value: ConfigurationValue::U64(1),
                 rule: KindConfigurationRule::U64Range {
                     minimum: 1,

@@ -86,7 +86,7 @@ impl OllamaDiscovery {
         self,
         admitted_memory_mib: u32,
         mut profiles: Vec<LocalModelKindProfile>,
-        check: impl FnOnce(&LocalModelLimits) -> Result<T, String>,
+        check: impl FnOnce(&LocalModelOffer) -> Result<T, String>,
     ) -> Result<(OllamaLocalModelAdapter, T), String> {
         if profiles.contains(&LocalModelKindProfile::Generate)
             && !profiles.contains(&LocalModelKindProfile::GenerateFlow)
@@ -153,7 +153,7 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
-        let checked = check(&offer.limits)?;
+        let checked = check(&offer)?;
         let adapter = OllamaLocalModelAdapter {
             offer,
             endpoint: self.endpoint,
@@ -162,6 +162,7 @@ impl OllamaDiscovery {
             active_stream: None,
             generation_worker: None,
             generation_transport: None,
+            _image_backing: None,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to

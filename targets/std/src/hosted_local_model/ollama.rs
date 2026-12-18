@@ -42,6 +42,7 @@ pub struct OllamaLocalModelAdapter {
     active_stream: Option<stream_poll::ActiveStream>,
     generation_worker: Option<generation_worker::Worker>,
     generation_transport: Option<generation_transport::Transport>,
+    pub(crate) _image_backing: Option<crate::kernel_preparation::ImageMemoryLease>,
 }
 
 impl HostedLocalModelAdapter for OllamaLocalModelAdapter {

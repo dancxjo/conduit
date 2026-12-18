@@ -10,5 +10,5 @@ pub fn local_model_stream_contract() -> conduit_ai::LlmSemanticContract {
         .expect("catalogued streaming local-model contract")
 }
 
-pub const LOCAL_MODEL_IMAGE_BASE: &str = "model/inference";
-pub const LOCAL_MODEL_IMAGE_DRIVER: &str = "hosted/ollama@1";
+pub const LOCAL_MODEL_IMAGE_BASE: &str = "compute/ollama";
+pub const LOCAL_MODEL_IMAGE_DRIVER: &str = "std/ollama-generation-provider@1";

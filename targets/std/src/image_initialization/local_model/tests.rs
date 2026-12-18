@@ -12,24 +12,41 @@ fn checked_worker_refuses_undersized_image_memory_before_provider_warmup() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let digest = format!("sha256:{}", "a".repeat(64));
     let mut equipment = format!(
-        r#"  base = {{kind: "{LOCAL_MODEL_IMAGE_BASE}", implementation: "{LOCAL_MODEL_IMAGE_DRIVER}", initialization: {{endpoint: "{endpoint}", model: "fixture:latest", model_digest: "{digest}", admitted_memory_mib: 8}}}}
+        r#"  base = {{kind: "{LOCAL_MODEL_IMAGE_BASE}", implementation: "{LOCAL_MODEL_IMAGE_DRIVER}", initialization: {{endpoint: "{endpoint}", model: "fixture:latest", offer_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", model_memory_mib: 8}}}}
   capability = {{kind: "llm/generate-stream", pinned_implementation: "std/local-open-weight-model@1"}}
 "#,
     );
-    for (index, (class, slots)) in [
-        (conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE, 7),
-        (conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE, 4),
-        (conduit_ai::LOCAL_MODEL_INFERENCE_SLOT_RESOURCE, 1),
-        (conduit_ai::LOCAL_MODEL_QUEUE_ITEM_RESOURCE, 1),
-        (conduit_ai::LOCAL_MODEL_QUEUE_KIB_RESOURCE, 8),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (id, class, slots) in [
+        (
+            "std/local-model-memory",
+            conduit_ai::LOCAL_MODEL_MEMORY_RESOURCE,
+            7,
+        ),
+        (
+            "std/local-model-compute",
+            conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE,
+            4,
+        ),
+        (
+            "std/local-model-inference-slots",
+            conduit_ai::LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
+            1,
+        ),
+        (
+            "std/local-model-queue-items",
+            conduit_ai::LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
+            1,
+        ),
+        (
+            "std/local-model-queue-kib",
+            conduit_ai::LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+            8,
+        ),
+    ] {
         use std::fmt::Write as _;
         writeln!(
             equipment,
-            r#"  need = {{id: "model/pool-{index}", class: "{class}", slots: {slots}, bytes: 1}}"#,
+            r#"  need = {{id: "{id}", class: "{class}", slots: {slots}, bytes: 1}}"#,
         )
         .unwrap();
     }

@@ -65,6 +65,7 @@ impl Worker {
             active_stream: None,
             generation_worker: None,
             generation_transport: transport,
+            _image_backing: None,
         };
         let table = placements.clone();
         let (submit, requests) = sync_channel::<Slot>(1);
