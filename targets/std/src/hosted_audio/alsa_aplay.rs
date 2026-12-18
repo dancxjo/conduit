@@ -192,17 +192,47 @@ impl AlsaAplaySession {
     }
 
     pub fn drain(&mut self) -> Result<(), PlaybackFailure> {
-        if self.child.is_none() || self.lifecycle == PlaybackLifecycle::StoppedClosed {
-            return Err(PlaybackFailure::InvalidLifecycle);
+        if self.poll_drain()?.is_ready() {
+            return Ok(());
         }
-        self.lifecycle = PlaybackLifecycle::DrainRequested;
-        self.stdin.take();
         let status = self
             .child
             .as_mut()
             .ok_or(PlaybackFailure::InvalidLifecycle)?
             .wait()
             .map_err(|_| PlaybackFailure::DrainFailed)?;
+        self.finish_drain(status)
+    }
+
+    /// Close input once and observe the exact playback process without waiting.
+    /// Pending retains the original session and does not acknowledge device drain.
+    pub fn poll_drain(&mut self) -> Result<std::task::Poll<()>, PlaybackFailure> {
+        use std::task::Poll;
+        if self.child.is_none()
+            || !matches!(
+                self.lifecycle,
+                PlaybackLifecycle::FirstFrameCommitted
+                    | PlaybackLifecycle::Active
+                    | PlaybackLifecycle::DrainRequested
+            )
+        {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        if self.lifecycle != PlaybackLifecycle::DrainRequested {
+            self.lifecycle = PlaybackLifecycle::DrainRequested;
+            self.stdin.take();
+        }
+        let child = self
+            .child
+            .as_mut()
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        match child.try_wait().map_err(|_| PlaybackFailure::DrainFailed)? {
+            Some(status) => self.finish_drain(status).map(Poll::Ready),
+            None => Ok(Poll::Pending),
+        }
+    }
+
+    fn finish_drain(&mut self, status: std::process::ExitStatus) -> Result<(), PlaybackFailure> {
         if !status.success() {
             return Err(self.classify_terminal_failure());
         }
@@ -464,6 +494,45 @@ mod tests {
             assert_eq!(session.metrics().frames_committed, 0);
             assert!(!session.child_exited().unwrap());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_device_drain_retains_a_cancellable_child() {
+        let mut session = AlsaAplaySession::resolved(selection());
+        let child = Command::new("/bin/sh")
+            .args(["-c", "kill -STOP $$; exit 0"])
+            .spawn()
+            .unwrap();
+        let child_id = child.id();
+        session.child = Some(child);
+        session.lifecycle = PlaybackLifecycle::FirstFrameCommitted;
+
+        assert_eq!(session.poll_drain(), Ok(std::task::Poll::Pending));
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::DrainRequested);
+        assert_eq!(session.child.as_ref().unwrap().id(), child_id);
+        assert_eq!(session.poll_drain(), Ok(std::task::Poll::Pending));
+
+        session.stop().unwrap();
+        assert!(session.child.is_none());
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn completed_device_drain_releases_the_original_child() {
+        let mut session = AlsaAplaySession::resolved(selection());
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        session.child = Some(child);
+        session.lifecycle = PlaybackLifecycle::Active;
+
+        assert_eq!(session.poll_drain(), Ok(std::task::Poll::Ready(())));
+        assert!(session.child.is_none());
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
     }
 
     #[test]
