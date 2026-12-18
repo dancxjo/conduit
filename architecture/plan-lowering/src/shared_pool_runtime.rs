@@ -148,6 +148,9 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             .lowered
             .lower_selection_facts(current, self.first_member_node, self.play)
             .map_err(SharedPoolRuntimeError::Observation)?;
+        if operation_id.as_str().is_empty() || selection_sign_id.as_str().is_empty() {
+            return Err(SharedPoolRuntimeError::InvalidEvidence);
+        }
         let mut selected_signs = [0_u16; OBSERVATION_SIGNS];
         match admit_selected_pool_member(
             &mut self.kernel,
@@ -250,19 +253,17 @@ impl<const MEMBER_SLOTS: usize, const POOL_SIGNS: usize, const OBSERVATION_SIGNS
             .filter(|observation| observation.realization == realization)
             .map(|observation| facts.observation_sign_ids[usize::from(observation.sign)].clone())
             .collect::<Vec<_>>();
-        if observation_sign_ids.is_empty() {
-            return Err(SharedPoolRuntimeError::InvalidEvidence);
-        }
-        self.kernel
-            .fail_member(member)
-            .map_err(SharedPoolRuntimeError::Lifecycle)?;
-        self.evidence(
+        let evidence = self.evidence(
             operation_id,
             Some(realization),
             observation_sign_ids,
             PoolSelectionDisposition::ProviderLost,
             loss_sign_id,
-        )
+        )?;
+        self.kernel
+            .fail_member(member)
+            .map_err(SharedPoolRuntimeError::Lifecycle)?;
+        Ok(evidence)
     }
 
     fn evidence(
