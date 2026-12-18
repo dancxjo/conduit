@@ -4,16 +4,22 @@ pub(super) const FILE: &str = "pronunciations.tsv";
 pub(super) const MAXIMUM_FILE_BYTES: u64 = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Pronunciations(Vec<(String, String)>);
+pub(super) struct Pronunciations(Vec<(String, Rendering)>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Rendering {
+    Phonemes(String),
+    Text(String),
+}
 
 impl Pronunciations {
     pub(super) fn parse(bytes: &[u8], supported: impl Fn(char) -> bool) -> Option<Self> {
         if bytes.is_empty() || bytes.len() as u64 > MAXIMUM_FILE_BYTES {
             return None;
         }
-        let mut entries: Vec<(String, String)> = Vec::new();
+        let mut entries: Vec<(String, Rendering)> = Vec::new();
         for line in std::str::from_utf8(bytes).ok()?.lines() {
-            let (term, phonemes) = line.split_once('\t')?;
+            let (term, rendering) = line.split_once('\t')?;
             if entries.len() == 8
                 || term.is_empty()
                 || term.len() > 64
@@ -22,17 +28,33 @@ impl Pronunciations {
                     .chars()
                     .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’'))
                 || !term.chars().any(char::is_alphabetic)
-                || phonemes.is_empty()
-                || phonemes.len() > 128
-                || phonemes.trim() != phonemes
-                || !phonemes
-                    .chars()
-                    .all(|c| !c.is_control() && !matches!(c, '[' | ']') && supported(c))
+                || rendering.is_empty()
+                || rendering.len() > 128
+                || rendering.trim() != rendering
                 || entries.iter().any(|(existing, _)| existing == term)
             {
                 return None;
             }
-            entries.push((term.into(), phonemes.into()));
+            let rendering = if let Some(text) = rendering.strip_prefix("text:") {
+                if text.trim() != text
+                    || !text.chars().any(char::is_alphabetic)
+                    || !text
+                        .chars()
+                        .all(|c| c.is_alphabetic() || matches!(c, ' ' | ',' | '-' | '\'' | '’'))
+                {
+                    return None;
+                }
+                Rendering::Text(text.into())
+            } else {
+                if !rendering
+                    .chars()
+                    .all(|c| !c.is_control() && !matches!(c, '[' | ']') && supported(c))
+                {
+                    return None;
+                }
+                Rendering::Phonemes(rendering.into())
+            };
+            entries.push((term.into(), rendering));
         }
         entries.sort_by_key(|(term, _)| std::cmp::Reverse(term.len()));
         Some(Self(entries))
@@ -52,14 +74,23 @@ impl Pronunciations {
                         .strip_prefix(term)
                         .is_some_and(|tail| tail.chars().next().is_none_or(|c| !word_character(c)))
             });
-            if let Some((term, phonemes)) = pronunciation {
-                let end = length + phonemes.len() + 4;
-                let target = storage.get_mut(length..end)?;
-                let close = phonemes.len() + 2;
-                target[..2].copy_from_slice(b"[[");
-                target[2..close].copy_from_slice(phonemes.as_bytes());
-                target[close..].copy_from_slice(b"]]");
-                length = end;
+            if let Some((term, rendering)) = pronunciation {
+                match rendering {
+                    Rendering::Phonemes(phonemes) => {
+                        let close = phonemes.len() + 2;
+                        let target = storage.get_mut(length..length + close + 2)?;
+                        target[..2].copy_from_slice(b"[[");
+                        target[2..close].copy_from_slice(phonemes.as_bytes());
+                        target[close..].copy_from_slice(b"]]");
+                        length += target.len();
+                    }
+                    Rendering::Text(text) => {
+                        storage
+                            .get_mut(length..length + text.len())?
+                            .copy_from_slice(text.as_bytes());
+                        length += text.len();
+                    }
+                }
                 remaining = &remaining[term.len()..];
                 boundary = false;
             } else {
@@ -98,6 +129,20 @@ mod tests {
             std::str::from_utf8(mapping.render(source, &mut storage).unwrap()).unwrap(),
             "[[piːt oʊkswɜθ]], Oakesworthy and McOakesworth."
         );
+    }
+
+    #[test]
+    fn sends_text_hints_through_the_native_sentence_phonemizer() {
+        let mapping =
+            Pronunciations::parse(b"Pete Oakesworth\ttext:Pete, Oaksworth\n", |_| false).unwrap();
+        let mut storage = [0; 64];
+        assert_eq!(
+            mapping.render("My name is Pete Oakesworth.", &mut storage),
+            Some(b"My name is Pete, Oaksworth.".as_slice()),
+        );
+        assert!(Pronunciations::parse(b"Name\ttext:[[Name]]", |_| true).is_none());
+        assert!(Pronunciations::parse(b"Name\ttext: Name", |_| true).is_none());
+        assert!(Pronunciations::parse(b"Name\ttext:", |_| true).is_none());
     }
 
     #[test]
