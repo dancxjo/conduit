@@ -230,7 +230,8 @@ impl WhisperSpeechAdapter {
         let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
         let mut cancelled = cancelled;
         let progress = self.launch_recognition(
-            payload,
+            core::iter::once(payload),
+            payload.len(),
             audio_sha256,
             encoded.len() as u32,
             language,
@@ -275,13 +276,10 @@ impl WhisperSpeechAdapter {
                 total.checked_add(block.payload.len())
             })
             .ok_or(WhisperFailure::AudioOverflow)?;
-        let mut payload = Vec::with_capacity(payload_bytes);
-        for block in clip.blocks {
-            payload.extend_from_slice(block.payload);
-        }
         let audio_sha256: [u8; 32] = Sha256::digest(encoded).into();
         self.launch_recognition(
-            &payload,
+            clip.blocks.iter().map(|block| block.payload),
+            payload_bytes,
             audio_sha256,
             encoded.len() as u32,
             language,
@@ -301,9 +299,10 @@ impl WhisperSpeechAdapter {
         Ok(())
     }
 
-    fn launch_recognition(
+    fn launch_recognition<'audio>(
         &mut self,
-        payload: &[u8],
+        payload: impl Iterator<Item = &'audio [u8]> + Clone,
+        payload_bytes: usize,
         audio_sha256: [u8; 32],
         audio_extent_bytes: u32,
         language: &conduit_language::LanguageRequest,
@@ -318,7 +317,7 @@ impl WhisperSpeechAdapter {
         let private_language =
             crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
                 .map_err(WhisperFailure::Language)?;
-        if payload.iter().all(|byte| *byte == 0) {
+        if payload.clone().flatten().all(|byte| *byte == 0) {
             return self
                 .finish_recognition("", audio_sha256, audio_extent_bytes, 0)
                 .map(RecognitionProgress::Completed);
@@ -326,7 +325,7 @@ impl WhisperSpeechAdapter {
         let files = workspace::CallFiles::create(&self.workspace)?;
         let wav = files.input();
         let output_base = files.output_base();
-        write_wav(&wav, payload)?;
+        write_wav(&wav, payload, payload_bytes)?;
         let child = self.spawn(&wav, &output_base, private_language)?;
         let process = process::WhisperProcess::prepare(child)?;
         Ok(RecognitionProgress::Pending(PendingRecognition::new(
@@ -434,8 +433,12 @@ impl Drop for WhisperSpeechAdapter {
     }
 }
 
-fn write_wav(path: &Path, payload: &[u8]) -> Result<(), WhisperFailure> {
-    let payload_len = u32::try_from(payload.len()).map_err(|_| WhisperFailure::AudioOverflow)?;
+fn write_wav<'audio>(
+    path: &Path,
+    payload: impl Iterator<Item = &'audio [u8]>,
+    payload_bytes: usize,
+) -> Result<(), WhisperFailure> {
+    let payload_len = u32::try_from(payload_bytes).map_err(|_| WhisperFailure::AudioOverflow)?;
     let riff_len = payload_len
         .checked_add(36)
         .ok_or(WhisperFailure::AudioOverflow)?;
@@ -458,8 +461,11 @@ fn write_wav(path: &Path, payload: &[u8]) -> Result<(), WhisperFailure> {
         .map_err(|_| WhisperFailure::InvalidProvider)?;
     file.write_all(&payload_len.to_le_bytes())
         .map_err(|_| WhisperFailure::InvalidProvider)?;
-    file.write_all(payload)
-        .map_err(|_| WhisperFailure::InvalidProvider)
+    for block in payload {
+        file.write_all(block)
+            .map_err(|_| WhisperFailure::InvalidProvider)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
