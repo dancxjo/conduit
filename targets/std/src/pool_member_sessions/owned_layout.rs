@@ -42,8 +42,8 @@ impl PoolMemberSessions {
             Ok(())
         };
         add(selection.plan_id.0.capacity())?;
-        add(selection.pool_id.0.capacity())?;
-        add(selection.operation_id.0.capacity())?;
+        add(selection.pool_id.retained_backing_bytes())?;
+        add(selection.operation_id.retained_backing_bytes())?;
         add(selection.sign_id.0.capacity())?;
         add(selection
             .observation_sign_ids
