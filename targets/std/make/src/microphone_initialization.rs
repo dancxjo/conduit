@@ -133,12 +133,14 @@ mod source_tests {
     #[test]
     fn finite_microphone_source_resolves_with_an_explicit_device_budget() {
         let source = source().replace("  limits =", r#"  capability = {kind: "media/capture-microphone-pcm", pinned_implementation: "std/alsa-microphone-pcm@1"}
+  capability = {kind: "speech/window-to-clip", pinned_implementation: "std/speech-window-to-clip@1"}
   need = {id: "std/audio/alsa-input/fixture/usb-microphone/card-CMTECK/device-0", class: "conduit.resource/audio-capture-alsa-hw@1", slots: 1, bytes: 96000}
   limits ="#);
         let checked = checked(&source).unwrap();
         let profile = conduit_host_make::canonical_profile_json(checked.profile()).unwrap();
         let profile = String::from_utf8(profile).unwrap();
         assert!(profile.contains(conduit_std_offers::FINITE_MICROPHONE_PCM_IMPLEMENTATION));
+        assert!(profile.contains(conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION));
         assert!(profile.contains("fixture/usb-microphone/card-CMTECK/device-0"));
     }
 
