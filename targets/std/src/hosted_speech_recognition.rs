@@ -178,9 +178,9 @@ impl WhisperSpeechAdapter {
 
     pub(crate) fn validate_language_declaration(
         &self,
-        expected: &conduit_language::LanguageCoverage,
+        expected: [u8; 32],
     ) -> Result<(), WhisperFailure> {
-        if self.discovery.coverage.as_ref() != Some(expected) {
+        if self.discovery.coverage_digest != Some(expected) {
             return Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact));
         }
         Ok(())

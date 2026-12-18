@@ -17,6 +17,7 @@ pub struct WhisperDiscovery {
     pub model_sha256: String,
     pub model_bytes: u64,
     pub(super) coverage: Option<conduit_language::LanguageCoverage>,
+    pub(super) coverage_digest: Option<[u8; 32]>,
 }
 
 impl WhisperDiscovery {
@@ -37,6 +38,13 @@ impl WhisperDiscovery {
     ) -> Result<Self, WhisperFailure> {
         crate::hosted_language::declare(&self.provider_identity(), &coverage)
             .map_err(WhisperFailure::Language)?;
+        let property =
+            conduit_language::language_coverage_property(coverage.clone()).map_err(|refusal| {
+                WhisperFailure::Language(crate::hosted_language::HostedLanguageRefusal::Coverage(
+                    refusal,
+                ))
+            })?;
+        self.coverage_digest = Some(Sha256::digest(property.canonical_value()).into());
         self.coverage = Some(coverage);
         Ok(self)
     }
@@ -73,6 +81,7 @@ impl WhisperDiscovery {
             executable,
             model,
             coverage: None,
+            coverage_digest: None,
         })
     }
 }

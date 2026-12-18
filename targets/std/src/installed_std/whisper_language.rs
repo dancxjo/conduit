@@ -1,12 +1,14 @@
 //! Language requests retained per exact prepared recognition gear, before play.
 use conduit_core::PlanFragment;
-use conduit_language::LanguageRequest;
+use conduit_language::{admit_language_coverage, LanguageCoverage, LanguageRequest};
+use conduit_plot::rust_binding::NativeRustBinding;
+use sha2::{Digest, Sha256};
 
 pub(super) struct WhisperLanguages(Vec<Option<PreparedWhisperLanguage>>);
 
 pub(super) struct PreparedWhisperLanguage {
     request: LanguageRequest,
-    coverage: conduit_language::LanguageCoverage,
+    coverage_digest: [u8; 32],
 }
 
 impl WhisperLanguages {
@@ -48,11 +50,18 @@ impl WhisperLanguages {
             if slot.is_some() {
                 return Err("recognition Language node is duplicated".into());
             }
-            let request = crate::hosted_language::admit(placement)
+            let request = crate::hosted_language::request(placement)
                 .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
-            let coverage = crate::hosted_language::coverage(placement)
+            let property = crate::hosted_language::exact_coverage_property(placement)
                 .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
-            *slot = Some(PreparedWhisperLanguage { request, coverage });
+            let coverage = LanguageCoverage::decode(property.canonical_value())
+                .map_err(|error| format!("recognition declaration preparation: {error:?}"))?;
+            admit_language_coverage(&request, Some(&coverage))
+                .map_err(|error| format!("recognition Language preparation: {error:?}"))?;
+            *slot = Some(PreparedWhisperLanguage {
+                request,
+                coverage_digest: Sha256::digest(property.canonical_value()).into(),
+            });
         }
         Ok(Self(prepared))
     }
@@ -78,7 +87,7 @@ impl PreparedWhisperLanguage {
         crate::hosted_speech_recognition::RecognitionProgress,
         crate::hosted_speech_recognition::WhisperFailure,
     > {
-        adapter.validate_language_declaration(&self.coverage)?;
+        adapter.validate_language_declaration(self.coverage_digest)?;
         adapter.begin_clip(input, &self.request, cancelled)
     }
 }
@@ -92,7 +101,7 @@ pub(super) fn execute(
 ) -> Result<Vec<u8>, crate::hosted_speech_recognition::WhisperFailure> {
     let adapter =
         adapter.ok_or(crate::hosted_speech_recognition::WhisperFailure::MissingProvider)?;
-    adapter.validate_language_declaration(&language.coverage)?;
+    adapter.validate_language_declaration(language.coverage_digest)?;
     if contract == conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION {
         super::whisper_speech_back::execute_clip(Some(adapter), input, &language.request, cancelled)
     } else {
