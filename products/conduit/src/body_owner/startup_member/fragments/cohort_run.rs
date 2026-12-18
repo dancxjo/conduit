@@ -74,14 +74,16 @@ impl Owner {
         use super::super::carrier::DriveReply;
 
         cohort.terminal_round = None;
+        cohort.drive_refused = false;
         self.require_committed_fragment_cohort(cohort)?;
         let mut sent = 0;
-        let mut error = None;
+        let mut unknown = None;
+        let mut refusal = None;
         for member in &mut cohort.prepared {
             match member.carrier.send_drive_fragments(&member.receipt) {
                 Ok(()) => sent += 1,
                 Err(failure) => {
-                    error = Some(failure);
+                    unknown = Some(failure);
                     break;
                 }
             }
@@ -101,18 +103,21 @@ impl Owner {
                     result.pressured |= progress.pressured;
                 }
                 Ok(DriveReply::Refused(code)) => {
-                    cohort.drive_refused = true;
-                    if error.is_none() {
-                        error = Some(format!("member refused to drive fragments: {code}"));
-                    }
+                    refusal.get_or_insert(code);
                 }
                 Err(failure) => {
-                    error.get_or_insert(failure);
+                    unknown.get_or_insert(failure);
                 }
             }
         }
-        if let Some(failure) = error {
+        // A typed refusal permits operator cleanup only after every sent
+        // request has a known reply. Unknown custody takes precedence.
+        if let Some(failure) = unknown {
             return Err(failure);
+        }
+        if let Some(code) = refusal {
+            cohort.drive_refused = true;
+            return Err(format!("member refused to drive fragments: {code}"));
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
