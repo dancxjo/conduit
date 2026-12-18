@@ -54,6 +54,22 @@ impl Owner {
         if supplied != self.session.evidence().body.workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
+        let offers_kind = |kind: &str| {
+            hosts.iter().any(|host| {
+                host.capabilities
+                    .iter()
+                    .any(|offer| offer.kind_id.as_str() == kind)
+            })
+        };
+        let streaming_recognition = conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND;
+        let can_refine_recognition = !offers_kind(streaming_recognition)
+            && [
+                conduit_tongues::SPEECH_WINDOW_TO_CLIP_KIND,
+                conduit_tongues::SPEECH_RECOGNIZE_CLIP_KIND,
+                conduit_tongues::SPEECH_RESULT_TO_EVENT_STREAM_KIND,
+            ]
+            .into_iter()
+            .all(offers_kind);
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
         for selected in plots {
@@ -81,6 +97,23 @@ impl Owner {
             if checked != *selected.checked {
                 return Err("multi-host Source differs from the retained checked Plot".into());
             }
+            let checked = if can_refine_recognition
+                && checked
+                    .expanded
+                    .gears
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == streaming_recognition)
+            {
+                let realized = selected
+                    .source
+                    .expand_member_recognition_back(&checked.expanded.name)?;
+                if resident(&realized) != resident(&checked) {
+                    return Err("native recognition Back changed the retained Plot identity".into());
+                }
+                realized
+            } else {
+                checked
+            };
             let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
                 &checked,
                 &hosts,

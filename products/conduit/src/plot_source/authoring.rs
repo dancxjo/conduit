@@ -20,6 +20,27 @@ impl CanonicalSource {
         self.expand_checked_for_authoring(&checked, entry)
     }
 
+    #[allow(dead_code)] // Used by the installed native member planner.
+    pub(crate) fn expand_member_recognition_back(
+        &self,
+        entry: &str,
+    ) -> Result<conduit_plot::ExpandedAuthoringPlot, String> {
+        let checked = self.check()?;
+        let mut backs = dsp_source_backs_for(&checked)?.cloned().unwrap_or_default();
+        conduit_tongues::install_single_shot_streaming_recognition_back(
+            self.startup,
+            self.profiles,
+            &mut backs,
+        )?;
+        conduit_plot::expand_canonical_plot_for_authoring_with_backs(
+            &checked,
+            entry,
+            self.profiles,
+            &backs,
+        )
+        .map_err(|diagnostic| diagnostic.to_string())
+    }
+
     fn expand_checked_for_authoring(
         &self,
         checked: &conduit_plot::CheckedSyntaxDocument,
@@ -45,6 +66,46 @@ impl CanonicalSource {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_recognition_back_preserves_source_identity_and_maps_audio_cord() {
+        let source = super::super::parse(
+            r#"plot recognition-member (
+    >> pcm: PcmFrames...|
+) {
+    recognize: speech/recognize-stream(language-request = {language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty)})
+    pcm >> recognize.audio
+}
+"#,
+        )
+        .unwrap();
+        let portable = source
+            .expand_named_for_authoring("recognition-member")
+            .unwrap();
+        let native = source
+            .expand_member_recognition_back("recognition-member")
+            .unwrap();
+        assert_eq!(
+            portable.expanded.checked_plot_id,
+            native.expanded.checked_plot_id
+        );
+        assert_eq!(
+            portable.expanded.source_document_id,
+            native.expanded.source_document_id
+        );
+        assert_ne!(
+            portable.expanded.expanded_plot_id,
+            native.expanded.expanded_plot_id
+        );
+        let [input] = native.input_bindings.as_slice() else {
+            panic!("expected one recognition audio Fore");
+        };
+        assert_eq!(
+            input.gear_id.as_str(),
+            "recognition-member/recognize/window"
+        );
+        assert_eq!(input.gear_port_id.as_str(), "frames");
+    }
+
     #[test]
     fn owned_capture_keeps_its_original_source_allocation() {
         let captured = String::from(include_str!("../../../../plots/clock/main.conduit"));
