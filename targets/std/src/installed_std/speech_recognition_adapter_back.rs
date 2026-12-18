@@ -188,8 +188,7 @@ pub(super) struct SpeechWindowToClipHost {
     source_layout: Option<PcmChannelLayout>,
     source_clock_id: Option<u64>,
     expected_start_frame: Option<u64>,
-    source_frames: u64,
-    target_frames: u64,
+    normalized_start_frame: Option<u64>,
     window: conduit_tongues::AcousticWindow,
     normalized: Vec<u8>,
     encoded: Box<[u8]>,
@@ -202,8 +201,7 @@ impl SpeechWindowToClipHost {
             source_layout: None,
             source_clock_id: None,
             expected_start_frame: None,
-            source_frames: 0,
-            target_frames: 0,
+            normalized_start_frame: None,
             window: conduit_tongues::AcousticWindow::new(WINDOW_PCM_BYTES)
                 .expect("canonical Whisper turn fits the portable AcousticWindow bound"),
             normalized: Vec::with_capacity(WINDOW_PCM_BYTES),
@@ -227,38 +225,32 @@ impl SpeechWindowToClipHost {
             {
                 return Err("speech window PCM profile or clock changed mid-turn".into());
             }
-        } else {
-            self.source_rate_hz = Some(header.sample_rate_hz);
-            self.source_layout = Some(header.layout);
-            self.source_clock_id = Some(header.clock_id);
-            self.expected_start_frame = Some(header.start_frame);
         }
 
-        let source_rate = u64::from(header.sample_rate_hz);
-        let source_begin = self.source_frames;
+        let source_rate = u128::from(header.sample_rate_hz);
+        let target_rate = u128::from(TARGET_RATE_HZ);
+        let source_begin = header.start_frame;
         let source_end = source_begin
             .checked_add(u64::from(header.frame_count))
             .ok_or_else(|| "speech window source extent overflow".to_string())?;
-        let target_end = source_end
-            .checked_mul(u64::from(TARGET_RATE_HZ))
-            .and_then(|value| value.checked_add(source_rate - 1))
-            .map(|value| value / source_rate)
-            .ok_or_else(|| "speech window target extent overflow".to_string())?;
-        if target_end > u64::from(MAXIMUM_PCM_CLIP_FRAMES) {
+        // Each source extent owns exactly the points on the 16 kHz grid that
+        // map into it, preserving position even when a window starts mid-clock.
+        let project = |position| {
+            u64::try_from((u128::from(position) * target_rate).div_ceil(source_rate))
+                .map_err(|_| "speech window target extent overflow".to_string())
+        };
+        let target_begin = project(source_begin)?;
+        let target_end = project(source_end)?;
+        let available_frames = (WINDOW_PCM_BYTES - self.window.retained_bytes()) / 2;
+        if target_end - target_begin > available_frames as u64 {
             return Err("speech recognition window exceeded its finite turn extent".into());
         }
 
         let channels = usize::from(header.layout.channels());
         self.normalized.clear();
-        for target in self.target_frames..target_end {
-            let source = target
-                .checked_mul(source_rate)
-                .map(|value| value / u64::from(TARGET_RATE_HZ))
-                .ok_or_else(|| "speech window resampling extent overflow".to_string())?;
-            if source < source_begin || source >= source_end {
-                return Err("speech window resampling crossed an unretained source block".into());
-            }
-            let local = usize::try_from(source - source_begin)
+        for target in target_begin..target_end {
+            let source = (u128::from(target) * source_rate) / target_rate;
+            let local = usize::try_from(source - u128::from(source_begin))
                 .map_err(|_| "speech window source index overflow".to_string())?;
             let sample = match header.layout {
                 PcmChannelLayout::Mono => read_sample(payload, local)?,
@@ -274,11 +266,11 @@ impl SpeechWindowToClipHost {
             .push(&self.normalized)
             .map_err(|error| format!("speech AcousticWindow refused normalized PCM: {error:?}"))?;
 
-        self.source_frames = source_end;
-        self.target_frames = target_end;
-        self.expected_start_frame = header
-            .start_frame
-            .checked_add(u64::from(header.frame_count));
+        self.source_rate_hz = Some(header.sample_rate_hz);
+        self.source_layout = Some(header.layout);
+        self.source_clock_id = Some(header.clock_id);
+        self.expected_start_frame = Some(source_end);
+        self.normalized_start_frame.get_or_insert(target_begin);
         Ok(())
     }
 
@@ -299,7 +291,8 @@ impl SpeechWindowToClipHost {
             PcmChannelLayout::Mono,
             1,
             clock,
-            0,
+            self.normalized_start_frame
+                .ok_or("speech recognition window has no starting frame")?,
             false,
         )
         .map_err(|error| format!("speech window normalized header: {error:?}"))?;
