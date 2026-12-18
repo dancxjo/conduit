@@ -152,19 +152,36 @@ fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
     let show = available_mask_show(&face);
     let spoken = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     let message = committed_spoken_chat_message();
-    let enqueue =
-        |sequence| spoken.enqueue_committed_chat(&queue, &face, &show, &message, sequence);
-    assert!(enqueue(0).is_err());
+    let mut ledger = conduit_face::FaceInteractionLedger::new(2, 3).unwrap();
+    let enqueue = |ledger: &mut _, sequence| {
+        spoken.enqueue_committed_chat(&queue, ledger, &face, &show, &message, sequence)
+    };
+    assert!(enqueue(&mut ledger, 0).is_err());
+    assert!(ledger.front().is_none());
     queue.mark_play_started();
     assert_eq!(
-        enqueue(0).unwrap(),
+        enqueue(&mut ledger, 0).unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 0 }
     );
-    assert_eq!(enqueue(1).unwrap(), BodyLiveForeAdmission::Full);
-    assert_eq!(queue.status().queue_accepted, 1);
-    queue.acknowledge(0).unwrap();
     assert_eq!(
-        enqueue(1).unwrap(),
+        enqueue(&mut ledger, 1).unwrap(),
+        BodyLiveForeAdmission::Full
+    );
+    assert_eq!(queue.status().queue_accepted, 1);
+    queue.with_front(|front, _| {
+        let (sequence, bytes) = front.unwrap();
+        assert_eq!(sequence, 0);
+        assert!(ledger.front().unwrap().matches_encoding(bytes));
+    });
+    queue.acknowledge(0).unwrap();
+    ledger
+        .finish_front(conduit_face::FaceInteractionDisposition::Accepted {
+            operation_request_id: "fixture/chat/0".into(),
+        })
+        .unwrap();
+    assert!(ledger.front().is_none());
+    assert_eq!(
+        enqueue(&mut ledger, 1).unwrap(),
         BodyLiveForeAdmission::Accepted { sequence: 1 }
     );
 }

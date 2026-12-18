@@ -3,7 +3,8 @@
 use super::{SpokenFaceRefusal, SpokenFaceSession};
 use conduit_chat::{CHAT_MESSAGE_INPUT, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION};
 use conduit_face::{
-    Face, FaceInteraction, FaceInteractionArgument, MaskShow, UTF8_TEXT_VALUE_KIND,
+    Face, FaceInteraction, FaceInteractionArgument, FaceInteractionLedger, MaskShow,
+    UTF8_TEXT_VALUE_KIND,
 };
 
 impl SpokenFaceSession {
@@ -13,6 +14,7 @@ impl SpokenFaceSession {
     pub fn enqueue_committed_chat(
         &self,
         queue: &crate::BodyLiveForeQueue,
+        ledger: &mut FaceInteractionLedger,
         current_face: &Face,
         current_show: &MaskShow,
         encoded_message: &[u8],
@@ -27,7 +29,20 @@ impl SpokenFaceSession {
         let interaction = self
             .submit_committed_chat(current_face, current_show, encoded_message, sequence)
             .map_err(|refusal| format!("spoken Chat interaction refused: {refusal:?}"))?;
-        queue.submit(&interaction.encode())
+        match ledger.check_admit(&interaction) {
+            Ok(()) => {}
+            Err(conduit_face::FaceInteractionRefusal::QueuePressure) => {
+                return Ok(crate::BodyLiveForeAdmission::Full);
+            }
+            Err(refusal) => return Err(format!("spoken Chat admission refused: {refusal:?}")),
+        }
+        let admission = queue.submit(&interaction.encode())?;
+        if matches!(admission, crate::BodyLiveForeAdmission::Accepted { .. }) {
+            ledger
+                .admit(interaction)
+                .expect("exclusive ledger ownership preserves admission preflight");
+        }
+        Ok(admission)
     }
 
     /// Project one committed user message after the caller has admitted it as
