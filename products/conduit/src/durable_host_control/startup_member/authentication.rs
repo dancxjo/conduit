@@ -32,7 +32,9 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let (retained, pinned) = crate::durable_host::current_joined_startup_scope(root)?;
+        let scope = crate::durable_host::current_joined_startup_scope(root)?;
+        let retained = scope.credential();
+        let pinned = scope.owner();
         let actual = self.host.advertisement();
         let actual_offer_digest: [u8; 32] = sha2::Sha256::digest(
             serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
@@ -42,11 +44,11 @@ impl DurableHostRuntime {
             return Err("startup challenge differs from current observed offer".into());
         }
         if session.id == [0; 32]
-            || session.member != retained
+            || session.member != *retained
             || retained.host_id != actual.host_id
             || retained.boot_id != actual.boot_id
-            || session.owner != pinned
-            || challenge.federation.responder != pinned
+            || session.owner != *pinned
+            || challenge.federation.responder != *pinned
             || challenge.body_id != retained.body_id
             || challenge.part_id != retained.part_id
             || challenge.credential_id != retained.credential_id
@@ -68,9 +70,7 @@ impl DurableHostRuntime {
             .checked_add(30_000)
             .ok_or("startup challenge expiry overflow")?;
         let challenge = Box::new(challenge.bind_session()?);
-        let member_signature = crate::durable_host::sign_startup_member_challenge(
-            root, &retained, actual, &challenge, now,
-        )?;
+        let member_signature = scope.sign_challenge(root, actual, &challenge, now)?;
         let reply = Reply::Challenge {
             session_id: session.id,
             challenge: challenge.clone(),
@@ -159,14 +159,16 @@ pub(super) fn validate_current(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<(), String> {
-    let (credential, pinned) = crate::durable_host::current_joined_startup_scope(root)?;
+    let scope = crate::durable_host::current_joined_startup_scope(root)?;
+    let credential = scope.credential();
+    let pinned = scope.owner();
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
     .into();
-    if session.member != credential
-        || session.owner != pinned
-        || challenge.federation.responder != pinned
+    if session.member != *credential
+        || session.owner != *pinned
+        || challenge.federation.responder != *pinned
         || challenge.member_offer_digest != digest
         || challenge.federation.initiator.host_id != actual.host_id
         || challenge.federation.initiator.boot_id != actual.boot_id
@@ -176,5 +178,5 @@ pub(super) fn validate_current(
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
+    challenge.validate(pinned, crate::durable_host::current_time_millis()?)
 }

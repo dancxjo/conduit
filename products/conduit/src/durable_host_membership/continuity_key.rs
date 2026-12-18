@@ -129,8 +129,28 @@ pub(crate) fn sign_member_carrier_challenge(
     if super::load_joined_credential(state, &installation)? != *credential {
         return Err("carrier credential differs from installed membership".into());
     }
-    validate_member_scope(state, credential)?;
-    let record = read(&state.join("body").join(PATH))?;
+    sign_member_carrier_with_checked_scope(state, credential, actual, context, challenge, now)
+}
+
+pub(in crate::durable_host) fn sign_member_carrier_with_checked_scope(
+    state: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+    context: &MemberCarrierSigningContext<'_>,
+    challenge: &conduit_body::FederationChallenge,
+    now: u64,
+) -> Result<[u8; 64], String> {
+    require_directory(state)?;
+    let body = state.join("body");
+    require_directory(&body)?;
+    let record = read(&body.join(PATH))?;
+    if record.schema != SCHEMA
+        || record.body_id != credential.body_id.as_str()
+        || record.part_id != credential.part_id.as_str()
+        || record.host_id != credential.host_id.as_str()
+    {
+        return Err("retained private key differs from returning member".into());
+    }
     let key = SpawnInvitationSecret::from_csprng_bytes(record.secret)
         .map_err(|_| "invalid retained continuity key")?;
     let ids = [

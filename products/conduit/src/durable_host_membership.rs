@@ -20,6 +20,7 @@ pub(super) use continuity_key::recording::residence::RecordingRecovery;
 pub(super) use continuity_key::recording::residence::RecordingResidence;
 #[cfg(any(target_os = "linux", test))]
 pub(super) use continuity_key::recording::{sign_pending_recording, PendingProducerChallenge};
+pub(super) use continuity_key::sign_member_carrier_with_checked_scope;
 #[cfg(test)]
 pub(super) use continuity_key::tests::{
     complete as complete_fixture_join, fixture as producer_fixture,

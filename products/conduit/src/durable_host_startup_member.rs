@@ -7,34 +7,53 @@ pub(crate) fn current_joined_owner_pin(
     membership::selected_owner_pin(state_dir)
 }
 
-/// Sign only the typed, independently pinned original startup encounter.
-pub(crate) fn sign_startup_member_challenge(
-    state_dir: &Path,
-    credential: &conduit_body::MembershipCredential,
-    actual: &conduit_core::HostAdvertisement,
-    challenge: &conduit_std_host::body_execution::StartupOwnerChallenge,
-    now: u64,
-) -> Result<[u8; 64], String> {
-    let owner = membership::selected_owner_pin(state_dir)?;
-    challenge.validate(&owner, now)?;
-    if challenge.body_id != credential.body_id
-        || challenge.part_id != credential.part_id
-        || challenge.credential_id != credential.credential_id
-    {
-        return Err("startup challenge differs from original member scope".into());
+/// Fresh, checked credential and pin for a single member control command.
+pub(crate) struct JoinedStartupScope {
+    credential: conduit_body::MembershipCredential,
+    owner: conduit_body::FederationPeer,
+}
+
+impl JoinedStartupScope {
+    pub(crate) fn credential(&self) -> &conduit_body::MembershipCredential {
+        &self.credential
     }
-    let federation = &challenge.federation;
-    let context = membership::MemberCarrierSigningContext {
-        receiver: &owner,
-        session: &federation.session_id,
-        line: &federation.line_id,
-        security: federation.line_security,
-        maximum_frames: federation.maximum_frames,
-        maximum_millis: 30_000,
-    };
-    membership::sign_member_carrier_challenge(
-        state_dir, credential, actual, &context, federation, now,
-    )
+
+    pub(crate) fn owner(&self) -> &conduit_body::FederationPeer {
+        &self.owner
+    }
+
+    pub(crate) fn sign_challenge(
+        &self,
+        state_dir: &Path,
+        actual: &conduit_core::HostAdvertisement,
+        challenge: &conduit_std_host::body_execution::StartupOwnerChallenge,
+        now: u64,
+    ) -> Result<[u8; 64], String> {
+        challenge.validate(&self.owner, now)?;
+        if challenge.body_id != self.credential.body_id
+            || challenge.part_id != self.credential.part_id
+            || challenge.credential_id != self.credential.credential_id
+        {
+            return Err("startup challenge differs from original member scope".into());
+        }
+        let federation = &challenge.federation;
+        let context = membership::MemberCarrierSigningContext {
+            receiver: &self.owner,
+            session: &federation.session_id,
+            line: &federation.line_id,
+            security: federation.line_security,
+            maximum_frames: federation.maximum_frames,
+            maximum_millis: 30_000,
+        };
+        membership::sign_member_carrier_with_checked_scope(
+            state_dir,
+            &self.credential,
+            actual,
+            &context,
+            federation,
+            now,
+        )
+    }
 }
 
 /// Read the original retained membership without issuing or replacing it.
@@ -70,5 +89,8 @@ pub(crate) fn current_joined_startup_scope(
     let installation = read_installation(&state_dir.join("installation.json"))?;
     let credential = membership::load_joined_credential(state_dir, &installation)?;
     let contact = membership::selected_contact_for_credential(state_dir, &credential)?;
-    Ok((credential, contact.owner))
+    Ok(JoinedStartupScope {
+        credential,
+        owner: contact.owner,
+    })
 }
