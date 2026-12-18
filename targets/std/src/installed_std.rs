@@ -195,6 +195,7 @@ mod robotics_effect;
 mod sequence_normalization_back;
 mod simple_face_host;
 mod speech_recognition_adapter_back;
+mod speech_result_flow_back;
 mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
