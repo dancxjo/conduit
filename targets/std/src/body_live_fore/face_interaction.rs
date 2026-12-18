@@ -24,7 +24,6 @@ impl BodyLiveForeQueue {
             return Err("FaceInteraction ingress requires one exact input Fore".into());
         };
         if port.track != ConnectionTrack::Payload
-            || port.front_port_id.as_str() != "interaction"
             || port.gear_port_id.as_str() != "interaction"
             || &port.placement_id != owner
             || port.temporal != (PortTemporal::Flow { closes: true })
@@ -57,6 +56,35 @@ impl BodyLiveForeQueue {
                 started_at: None,
                 idle_stop: None,
             })),
+        })
+    }
+
+    /// The owner supplies its current Face and Show and the selected interaction
+    /// queue. Commit ledger custody before the queue can expose the interaction.
+    pub fn submit_face_interaction(
+        &self,
+        ledger: &mut conduit_face::FaceInteractionLedger,
+        face: &conduit_face::Face,
+        show: &conduit_face::MaskShow,
+        interaction: conduit_face::FaceInteraction,
+    ) -> Result<BodyLiveForeAdmission, String> {
+        if self.port.value_kind.as_str() != conduit_face::FACE_INTERACTION_VALUE_KIND {
+            return Err("FaceInteraction requires its selected live Fore kind".into());
+        }
+        interaction
+            .validate_against(face, show)
+            .map_err(|refusal| format!("live Fore FaceInteraction: {refusal:?}"))?;
+        match ledger.check_admit(&interaction) {
+            Ok(()) => {}
+            Err(conduit_face::FaceInteractionRefusal::QueuePressure) => {
+                return Ok(BodyLiveForeAdmission::Full);
+            }
+            Err(refusal) => return Err(format!("live Fore FaceInteraction ledger: {refusal:?}")),
+        }
+        self.submit_with_admission(&interaction.encode(), || {
+            ledger
+                .admit(interaction)
+                .map_err(|refusal| format!("live Fore FaceInteraction ledger: {refusal:?}"))
         })
     }
 

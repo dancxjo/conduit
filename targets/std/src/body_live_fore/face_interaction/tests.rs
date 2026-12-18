@@ -36,7 +36,7 @@ fn chat_plan(source: &str) -> Plan {
         )
         .map(|(direction, port)| {
             let bytes = match port.as_str() {
-                "interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
+                "interaction" | "chat-interaction" => conduit_face::MAX_FACE_INTERACTION_BYTES,
                 "face" => conduit_face::MAX_FACE_TOTAL_BYTES,
                 "incoming-message" => {
                     conduit_net::MAXIMUM_EXTERNAL_WEBSOCKET_MESSAGE_BYTES as usize
@@ -118,6 +118,90 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
     queue.with_front(|front, _| assert_eq!(front, Some((1, spoken.as_slice()))));
     queue.acknowledge(1).unwrap();
     assert_eq!(queue.status().kernel_admitted, 2);
+}
+
+#[test]
+fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
+    let source = SOURCE
+        .replace(
+            ">> interaction: FaceInteraction",
+            ">> chat-interaction: FaceInteraction",
+        )
+        .replace(
+            "interaction >> submit.interaction",
+            "chat-interaction >> submit.interaction",
+        );
+    let plan = chat_plan(&source);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    assert_eq!(input.front_port_id.as_str(), "chat-interaction");
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    assert_eq!(queue.port(), input);
+}
+
+#[test]
+fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
+    use crate::spoken_face_mask::available_mask_show;
+    let plan = chat_plan(SOURCE);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    queue.mark_play_started();
+    let face = connected_chat_face();
+    let show = available_mask_show(&face);
+    let bytes = committed_spoken_chat_interaction(&face);
+    let interaction = conduit_face::FaceInteraction::decode(&bytes).unwrap();
+    let mut ledger = conduit_face::FaceInteractionLedger::new(1, 2).unwrap();
+    assert_eq!(
+        queue.submit(&bytes).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 0 }
+    );
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Full
+    );
+    assert!(ledger.check_admit(&interaction).is_ok());
+    queue.acknowledge(0).unwrap();
+
+    let mut stale = face.clone();
+    stale.revision += 1;
+    assert!(queue
+        .submit_face_interaction(&mut ledger, &stale, &show, interaction.clone())
+        .is_err());
+    assert!(ledger.check_admit(&interaction).is_ok());
+    assert_eq!(
+        queue
+            .submit_face_interaction(&mut ledger, &face, &show, interaction.clone())
+            .unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence: 1 }
+    );
+    queue.with_front(|front, _| {
+        assert_eq!(front, Some((1, bytes.as_slice())));
+        assert_eq!(
+            ledger.check_admit(&interaction),
+            Err(conduit_face::FaceInteractionRefusal::DuplicateDelivery)
+        );
+    });
 }
 
 #[test]
