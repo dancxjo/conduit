@@ -110,6 +110,14 @@ impl FiniteMicrophoneHost {
         }
     }
 
+    /// Drain an already-started provider while the Back waits for Cord credit.
+    /// The stream retains the next block or failure for the next exact pull.
+    pub(crate) fn poll_provider_between_pulls(&mut self, cancelled: impl FnMut() -> bool) {
+        if let Capture::Running(stream) = &mut self.capture {
+            let _ = stream.poll(cancelled);
+        }
+    }
+
     /// Release staged PCM only after the scheduler accepts its completion.
     pub(crate) fn acknowledge(&mut self, request: RequestId) -> bool {
         if request.0 != self.next {
@@ -198,6 +206,24 @@ mod tests {
             Err(PullError::Identity)
         );
         std::fs::write(root.join("arecord.go"), b"").unwrap();
+        // A short tail becomes ready only after both pipes and the child close.
+        // Exercise that drain without admitting the continuation Host Call.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            host.poll_provider_between_pulls(|| false);
+            if matches!(&host.capture, Capture::Running(stream)
+                if stream.pending().is_some_and(|(header, _)| header.frame_count() == 16))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "provider did not drain between pulls"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(host.next, 1);
+        assert!(host.staged.is_none());
         let next_marker = super::super::finite_microphone_back::CONTINUE_CAPTURE;
         let tail = block(&mut host, &mut adapter, RequestId(1), next_marker);
         let (tail_header, _) = PcmFrameHeader::decode_frame(&tail).unwrap();
