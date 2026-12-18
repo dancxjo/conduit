@@ -166,6 +166,20 @@ pub(super) fn validate_current(
     validate_custody(session, challenge, actual, &credential, &pinned)
 }
 
+// Only the checked installed IMAGE may be reused. The current joined
+// credential, owner contact, and signed scope are validated on every call.
+pub(super) fn validate_prepared_fragment(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    root: &Path,
+    mut verified_image: Option<[u8; 32]>,
+) -> Result<(), String> {
+    let (credential, owner) =
+        crate::durable_host::current_joined_drive_custody(root, &mut verified_image)?;
+    validate_custody(session, challenge, actual, &credential, &owner)
+}
+
 pub(super) fn validate_custody(
     session: &Session,
     challenge: &StartupOwnerChallenge,
