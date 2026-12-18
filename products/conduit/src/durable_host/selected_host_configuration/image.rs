@@ -94,6 +94,14 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let model_worker = checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == conduit_std_offers::LOCAL_MODEL_IMAGE_BASE);
+        if model_worker {
+            return super::model_worker::initialize(self, config, image, &checked);
+        }
         if checked
             .configuration()
             .bases

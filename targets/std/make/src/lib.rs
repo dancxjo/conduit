@@ -21,6 +21,7 @@ mod microphone_initialization;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
+mod local_model_initialization;
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
@@ -214,6 +215,7 @@ fn package_catalog() -> PackageCatalogContribution {
         })
         .collect();
     implementations.extend([
+        local_model_initialization::metadata(),
         (
             conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION.into(),
             creche_initialization::metadata(),
@@ -282,6 +284,10 @@ fn package_catalog() -> PackageCatalogContribution {
                 regional_initialization::contract(),
             ),
             (
+                conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER.into(),
+                local_model_initialization::contract(),
+            ),
+            (
                 conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION.into(),
                 recognition_initialization::whisper_initialization_contract(),
             ),
@@ -300,6 +306,7 @@ fn package_catalog() -> PackageCatalogContribution {
         ]),
         implementations,
         dependencies: BTreeMap::from([
+            local_model_initialization::base_dependency(),
             creche_initialization::resource_dependency(),
             source_check_initialization::resource_dependency(),
             (
@@ -403,6 +410,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                local_model_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),

@@ -76,8 +76,18 @@ impl OllamaDiscovery {
     pub fn initialize(
         self,
         admitted_memory_mib: u32,
-        mut profiles: Vec<LocalModelKindProfile>,
+        profiles: Vec<LocalModelKindProfile>,
     ) -> Result<OllamaLocalModelAdapter, String> {
+        self.initialize_checked(admitted_memory_mib, profiles, |_| Ok(()))
+            .map(|(adapter, ())| adapter)
+    }
+
+    pub(crate) fn initialize_checked<T>(
+        self,
+        admitted_memory_mib: u32,
+        mut profiles: Vec<LocalModelKindProfile>,
+        check: impl FnOnce(&LocalModelOffer) -> Result<T, String>,
+    ) -> Result<(OllamaLocalModelAdapter, T), String> {
         if profiles.contains(&LocalModelKindProfile::Generate)
             && !profiles.contains(&LocalModelKindProfile::GenerateFlow)
         {
@@ -143,6 +153,7 @@ impl OllamaDiscovery {
         offer
             .validate()
             .map_err(|error| format!("local Ollama offer validation: {error:?}"))?;
+        let checked = check(&offer)?;
         let prepared_stream_storage = if offer
             .supported_profiles
             .contains(&LocalModelKindProfile::StreamGenerate)
@@ -163,6 +174,7 @@ impl OllamaDiscovery {
             prepared_stream_storage,
             generation_worker: None,
             generation_transport: None,
+            _image_backing: None,
         };
         if needs_completion {
             // One token is not enough for every completion-capable model to
@@ -176,6 +188,6 @@ impl OllamaDiscovery {
                 return Err("local model warmup produced no output".to_string());
             }
         }
-        Ok(adapter)
+        Ok((adapter, checked))
     }
 }
