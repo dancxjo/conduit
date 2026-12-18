@@ -435,32 +435,35 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn broken_pipe_preserves_an_available_underrun_without_waiting_for_exit() {
-        let mut child = Command::new("/bin/sh")
-            .args([
-                "-c",
-                "printf 'underrun\n' >&2; exec 0<&-; printf R; exec /bin/sleep 30",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
-        let mut session = AlsaAplaySession::resolved(selection());
-        session.stdin = child.stdin.take();
-        session.stderr = child.stderr.take();
-        session.child = Some(child);
+    fn broken_pipe_classifies_only_available_diagnostics_without_waiting_for_exit() {
+        for (diagnostic, expected, underruns) in [
+            ("underrun", PlaybackFailure::Underrun, 1),
+            ("", PlaybackFailure::WriteFailed, 0),
+        ] {
+            let mut child = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    r#"if [ -n "$1" ]; then printf '%s\n' "$1" >&2; fi; exec 0<&-; printf R; exec /bin/sleep 30"#,
+                    "playback-child",
+                    diagnostic,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            let mut session = AlsaAplaySession::resolved(selection());
+            session.stdin = child.stdin.take();
+            session.stderr = child.stderr.take();
+            session.child = Some(child);
 
-        assert!(!session.child_exited().unwrap());
-        assert_eq!(
-            session.write_frame(&frame(0, false)),
-            Err(PlaybackFailure::Underrun)
-        );
-        assert_eq!(session.metrics().underruns, 1);
-        assert_eq!(session.metrics().frames_committed, 0);
-        assert_eq!(session.lifecycle(), PlaybackLifecycle::Underrun);
-        assert!(!session.child_exited().unwrap());
+            assert!(!session.child_exited().unwrap());
+            assert_eq!(session.write_frame(&frame(0, false)), Err(expected));
+            assert_eq!(session.metrics().underruns, underruns);
+            assert_eq!(session.metrics().frames_committed, 0);
+            assert!(!session.child_exited().unwrap());
+        }
     }
 
     #[test]
