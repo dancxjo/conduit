@@ -441,6 +441,46 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_windows_survive_uneven_carriers_across_turn_boundaries() {
+        let starts = [20, 113];
+        let frames = 190 * ENDPOINT_FRAME_SAMPLES;
+        let samples = (0..frames)
+            .flat_map(|sample| {
+                let frame = sample / ENDPOINT_FRAME_SAMPLES;
+                let active = starts
+                    .iter()
+                    .any(|start| (*start..*start + 30).contains(&frame));
+                let value = if active {
+                    4100 + (sample % 521) as i16
+                } else {
+                    0
+                };
+                value.to_le_bytes()
+            })
+            .collect::<Vec<_>>();
+
+        let windows = |carrier_frames: usize| {
+            let mut endpoint = QueuedEnergyEndpoint::new(40).unwrap();
+            let mut output = Vec::new();
+            for (index, payload) in samples.chunks(carrier_frames * 2).enumerate() {
+                let input = pcm(7, (index * carrier_frames) as u64, payload);
+                assert_eq!(endpoint.push(&input), Ok(EndpointAdmission::Accepted));
+                if let Some(clip) = endpoint.pending() {
+                    let (clock, start) = (clip.clock, clip.start_frame);
+                    output.push((clock, start, clip.reason, clip.pcm.to_vec()));
+                    assert!(endpoint.acknowledge(clock, start));
+                }
+            }
+            output
+        };
+
+        let aligned = windows(ENDPOINT_FRAME_SAMPLES);
+        assert_eq!(aligned.len(), 2);
+        assert_eq!(windows(2047), aligned);
+        assert_eq!(windows(333), aligned);
+    }
+
+    #[test]
     fn quiet_leading_sound_survives_late_threshold_crossing() {
         let mut endpoint = EnergyEndpoint::default();
         let backing_capacity = endpoint.allocation_capacity();
@@ -472,12 +512,12 @@ mod tests {
         assert_eq!(endpoint.allocation_capacity(), backing_capacity);
     }
 
-    fn pcm(clock: u64, start: u64, frame: &[u8; ENDPOINT_FRAME_BYTES]) -> Vec<u8> {
+    fn pcm(clock: u64, start: u64, frame: &[u8]) -> Vec<u8> {
         PcmFrameHeader::new(
             PcmSampleRepresentation::Signed16LittleEndian,
             16_000,
             PcmChannelLayout::Mono,
-            ENDPOINT_FRAME_SAMPLES as u16,
+            u16::try_from(frame.len() / 2).unwrap(),
             clock,
             start,
             false,
