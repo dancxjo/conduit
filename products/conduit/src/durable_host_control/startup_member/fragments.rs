@@ -34,7 +34,16 @@ impl MemberRun {
             return Err("fragment preparation differs from authenticated Body Play".into());
         }
         let actual = host.advertisement();
-        authentication::validate_current(&self.session, authenticated, actual, root)?;
+        let mut verified_image = None;
+        let (credential, owner) =
+            crate::durable_host::current_joined_drive_custody(root, &mut verified_image)?;
+        authentication::validate_custody(
+            &self.session,
+            authenticated,
+            actual,
+            &credential,
+            &owner,
+        )?;
         let local_fragments = plan
             .plots
             .iter()
@@ -78,6 +87,7 @@ impl MemberRun {
         let receipt = Box::new(prepared.receipt().clone());
         self.scope = Some((wake, plan, global_play));
         self.fragments = Some(prepared);
+        self.checked_drive_image = verified_image;
         Ok(Reply::FragmentsPrepared { receipt })
     }
 
