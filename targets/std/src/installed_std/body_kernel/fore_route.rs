@@ -443,7 +443,7 @@ mod tests {
                 .find(|port| port.direction == PortDirection::Output)
                 .unwrap();
             output.temporal = temporal;
-            let route = BodyForeRoute::prepare_live(&parts, &queue, true, Some(4)).unwrap();
+            let route = BodyForeRoute::prepare_live(&parts, &[&queue], true, Some(4)).unwrap();
             assert_eq!(route.output_slots[0].available.len(), capacity);
             assert_eq!(route.current_capacity, Some(4));
         }
