@@ -88,3 +88,22 @@ pub(crate) fn current_joined_startup_scope(
         owner: contact.owner,
     })
 }
+
+pub(crate) fn current_joined_drive_custody(
+    state_dir: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<
+    (
+        conduit_body::MembershipCredential,
+        conduit_body::FederationPeer,
+    ),
+    String,
+> {
+    let installation = installation_read::read_installation_for_member_drive(
+        &state_dir.join("installation.json"),
+        checked_image,
+    )?;
+    let credential = membership::load_joined_credential(state_dir, &installation)?;
+    let owner = membership::selected_contact_for_credential(state_dir, &credential)?.owner;
+    Ok((credential, owner))
+}

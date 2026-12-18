@@ -89,6 +89,7 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
+            checked_drive_image: None,
             #[cfg(unix)]
             armed_tcp: None,
             authentication: Authentication::Pending {
@@ -162,6 +163,16 @@ pub(super) fn validate_current(
     let scope = crate::durable_host::current_joined_startup_scope(root)?;
     let credential = scope.credential();
     let pinned = scope.owner();
+    validate_custody(session, challenge, actual, credential, pinned)
+}
+
+pub(super) fn validate_custody(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    credential: &conduit_body::MembershipCredential,
+    pinned: &conduit_body::FederationPeer,
+) -> Result<(), String> {
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
