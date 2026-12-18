@@ -97,7 +97,7 @@ fn exact_startup_scope_authenticates_through_the_existing_federation_verifier() 
 #[test]
 fn issuance_leaves_clock_skew_headroom_without_extending_acceptance() {
     let (identity, mut challenge, _) = fixture();
-    let member_now = 1_000;
+    let member_now = 10_000;
     let owner_now = member_now - 55;
     challenge.federation.expires_at_millis = member_now + MAX_AUTH_TTL_MILLIS;
     let full_window = challenge.clone().bind_session().unwrap();
