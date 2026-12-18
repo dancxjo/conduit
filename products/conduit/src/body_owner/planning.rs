@@ -153,13 +153,17 @@ impl Owner {
         wake_grants: &[(&str, AuthorityGrant)],
     ) -> Result<BodyPlotPlan, String> {
         let mut grants: Vec<_> = self.host.native_source_planning_grants().cloned().collect();
-        grants.extend(wake_grants.iter().filter_map(|(kind, grant)| {
-            plot.expanded
-                .gears
+        grants.extend(
+            wake_grants
                 .iter()
-                .any(|gear| gear.kind_id.as_str() == *kind)
-                .then(|| grant.clone())
-        }));
+                .filter(|(kind, _)| {
+                    plot.expanded
+                        .gears
+                        .iter()
+                        .any(|gear| gear.kind_id.as_str() == *kind)
+                })
+                .map(|(_, grant)| grant.clone()),
+        );
         let hosts = [self.host.advertisement().clone()];
         let mut placement_hosts = hosts.clone();
         let chime_implementation = if wake_grants
