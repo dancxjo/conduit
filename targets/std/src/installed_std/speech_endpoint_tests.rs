@@ -261,12 +261,12 @@ fi
     ]);
 
     #[derive(Default)]
-    struct Turns(Vec<(u64, String)>);
+    struct Turns(Vec<(u64, conduit_tongues::CommittedUserMessage)>);
     impl ExternalForeOutputAdapter for Turns {
         fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
             let message = conduit_tongues::decode_committed_user_message(&output.bytes)
                 .map_err(|error| format!("committed message: {error:?}"))?;
-            self.0.push((output.sequence, message.text));
+            self.0.push((output.sequence, message));
             Ok(())
         }
     }
@@ -279,12 +279,17 @@ fi
         conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
         &mut turns,
     );
+    let [(first_sequence, first), (second_sequence, second)] = turns.0.as_slice() else {
+        panic!("expected exactly two committed turns");
+    };
     assert_eq!(
-        turns.0,
-        [
-            (0, "What time is it?".into()),
-            (1, "What is your name?".into())
-        ]
+        (*first_sequence, first.text.as_str()),
+        (0, "What time is it?")
     );
+    assert_eq!(
+        (*second_sequence, second.text.as_str()),
+        (1, "What is your name?")
+    );
+    assert_ne!(first.turn_identity, second.turn_identity);
     fs::remove_dir_all(root).unwrap();
 }
