@@ -118,6 +118,19 @@ fn checked_context_source_keeps_its_offer_when_owner_publishes_first_snapshot() 
     ));
 }
 
+#[test]
+fn checked_image_refuses_an_unselected_context_source_before_mutating_host_truth() {
+    let mut host = host(&image(SOURCE), "boot/no-context").unwrap();
+    let advertisement = host.advertisement().clone();
+
+    let error = host
+        .install_body_conversation_context(&crate::body_chat_tests::context())
+        .unwrap_err();
+    assert!(error.contains("did not initialize the exact Body context source"));
+    assert_eq!(host.advertisement(), &advertisement);
+    assert!(host.body_conversation_context_source().is_none());
+}
+
 fn plan(host: &StdHost) -> conduit_core::Plan {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
