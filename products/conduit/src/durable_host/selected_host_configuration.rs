@@ -317,6 +317,9 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
                 }
+                Some(conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER) => {
+                    // The exact checked IMAGE is required before its model Base can initialize.
+                }
                 Some(conduit_workspace_make::CPU_IMPLEMENTATION) => {
                     conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)?;
                 }
