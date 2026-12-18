@@ -300,11 +300,17 @@ impl WhisperSpeechAdapter {
         // This trusted installed-provider profile verifies finite source bytes;
         // it does not claim hostile-code confinement of the operating system.
         self.discovery.verify()?;
+        let private_language =
+            crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
+                .map_err(WhisperFailure::Language)?;
+        if payload.iter().all(|byte| *byte == 0) {
+            return self.finish_recognition("", audio_sha256, audio_extent_bytes, 0);
+        }
         let files = workspace::CallFiles::create(&self.workspace)?;
         let wav = files.input();
         let output_base = files.output_base();
         write_wav(&wav, payload)?;
-        let mut child = self.spawn(&wav, &output_base, language)?;
+        let mut child = self.spawn(&wav, &output_base, private_language)?;
         let stderr = child.stderr.take();
         let diagnostics =
             std::thread::spawn(move || bounded_read(stderr, MAXIMUM_DIAGNOSTIC_BYTES));
@@ -344,6 +350,21 @@ impl WhisperSpeechAdapter {
             "[BLANK_AUDIO]" => "",
             text => text,
         };
+        self.finish_recognition(
+            transcript,
+            audio_sha256,
+            audio_extent_bytes,
+            diagnostics.len(),
+        )
+    }
+
+    fn finish_recognition(
+        &mut self,
+        transcript: &str,
+        audio_sha256: [u8; 32],
+        audio_extent_bytes: u32,
+        diagnostic_bytes: usize,
+    ) -> Result<Vec<u8>, WhisperFailure> {
         if transcript.len() > self.limits.maximum_text_bytes as usize {
             return Err(WhisperFailure::OutputOverflow);
         }
@@ -375,7 +396,7 @@ impl WhisperSpeechAdapter {
             audio_sha256,
             text_sha256,
             text_bytes: transcript.len() as u16,
-            diagnostic_bytes: diagnostics.len() as u16,
+            diagnostic_bytes: diagnostic_bytes as u16,
         });
         Ok(encoded_result)
     }
@@ -388,11 +409,8 @@ impl WhisperSpeechAdapter {
         &self,
         wav: &Path,
         output_base: &Path,
-        language: &conduit_language::LanguageRequest,
+        private_language: &str,
     ) -> Result<Child, WhisperFailure> {
-        let private_language =
-            crate::hosted_language::provider_language(self.discovery.coverage.as_ref(), language)
-                .map_err(WhisperFailure::Language)?;
         Command::new(&self.discovery.executable)
             .args(["--language", private_language])
             .args(["--model"])
