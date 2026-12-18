@@ -35,7 +35,7 @@ impl<const PORTS: usize> StepBack<PORTS> for GeneratedSpeechCommitBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     let Some(trigger) = self.trigger else {
@@ -318,6 +318,52 @@ mod tests {
 
     fn decode(encoded: &[u8]) -> conduit_tongues::SpeakableSegment {
         serde_json::from_slice(encoded).expect("decode segment")
+    }
+
+    #[test]
+    fn committed_segment_waits_for_full_output_credit_before_draining() {
+        let input = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 4,
+        };
+        let segment = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 12,
+        };
+        let request = RequestId(3);
+        let mut back = GeneratedSpeechCommitBack {
+            maximum_input: 64,
+            push_call: HostCallId(0),
+            drain_call: HostCallId(1),
+            close_call: HostCallId(2),
+            pending: Some(request),
+            next_request: 4,
+            trigger: Some(input),
+            closing: false,
+            drain_after_emit: false,
+        };
+        let completion = Some((
+            request,
+            conduit_kernel::HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(segment, 12).unwrap()),
+                failure: None,
+            },
+        ));
+        let bytes = StepInputBytes::test_frame([None], None);
+        let mut short = StepIo::test_frame([None], [false], [Some(11)], completion, 8);
+        assert_eq!(back.step(&mut short, &bytes), StepOutcome::Await);
+        assert!(!short.test_host_completion_consumed());
+        assert_eq!(short.test_output(PortId(0)), None);
+        assert!(short.test_host_request().is_none());
+
+        let mut ready = StepIo::test_frame([None], [false], [Some(12)], completion, 8);
+        assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+        assert!(ready.test_host_completion_consumed());
+        assert_eq!(ready.test_output(PortId(0)), Some(segment));
+        assert_eq!(ready.test_host_request().unwrap().1, HostCallId(1));
     }
 
     #[test]
