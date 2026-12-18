@@ -4,8 +4,10 @@ use super::{
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
-use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer};
-use conduit_planner::{PlacementChoice, PlacementChoices, PlanningOptions};
+use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer, PortId};
+use conduit_planner::{
+    ConnectionEndpoints, ConnectionQueueLimits, PlacementChoice, PlacementChoices, PlanningOptions,
+};
 use conduit_std_host::{RunControl, RunControlRequestId};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -35,6 +37,8 @@ pub(crate) struct CohortSelection {
 struct PlotSelection {
     checked_plot_id: CheckedPlotId,
     placements: Vec<SelectedPlacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cords: Vec<SelectedCord>,
     lines: Vec<SelectedLine>,
     queue_items: u16,
     queue_bytes: u32,
@@ -46,6 +50,17 @@ struct SelectedPlacement {
     gear: GearId,
     host: HostId,
     capability: CapabilityId,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectedCord {
+    source_gear: GearId,
+    source_port: PortId,
+    sink_gear: GearId,
+    sink_port: PortId,
+    queue_items: u16,
+    queue_bytes: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -188,6 +203,7 @@ struct PlotChoices {
     placements: PlacementChoices,
     line_candidates: BTreeMap<(GearId, GearId), Vec<LineId>>,
     line_offers: Vec<LineOffer>,
+    cord_limits: BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
 }
 
 impl PlotSelection {
@@ -226,12 +242,29 @@ impl PlotSelection {
         if self.queue_items == 0 || self.queue_bytes == 0 {
             return Err("startup member Plot requires finite nonzero queue bounds".into());
         }
+        let mut cord_limits = BTreeMap::new();
+        for cord in &self.cords {
+            let endpoints = (
+                cord.source_gear.clone(),
+                cord.source_port.clone(),
+                cord.sink_gear.clone(),
+                cord.sink_port.clone(),
+            );
+            let limits = ConnectionQueueLimits {
+                item_capacity: cord.queue_items,
+                byte_capacity: cord.queue_bytes,
+            };
+            if cord_limits.insert(endpoints, limits).is_some() {
+                return Err("startup member Plot repeats a Cord queue selection".into());
+            }
+        }
         Ok(PlotChoices {
             placements: PlacementChoices {
                 by_gear: placements,
             },
             line_candidates,
             line_offers: line_offers.into_values().collect(),
+            cord_limits,
         })
     }
 }
@@ -304,6 +337,7 @@ impl Owner {
                     placements: &plan.placements,
                     bases: &base,
                     fore_limits: &fore_limits,
+                    cord_limits: &plan.cord_limits,
                     options: PlanningOptions {
                         connection_bases: &connection_bases,
                         line_candidates: &plan.line_candidates,
@@ -407,32 +441,5 @@ impl CohortWorker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cohort_selection_preserves_exact_gear_host_and_back_choices() {
-        let mut plot: PlotSelection = serde_json::from_value(serde_json::json!({
-            "checked_plot_id": "plot/checked",
-            "placements": [{"gear": "clock/source", "host": "host/a", "capability": "back/tick"}],
-            "lines": [],
-            "queue_items": 1,
-            "queue_bytes": 8
-        }))
-        .unwrap();
-        let choices = plot.prepare().unwrap();
-        let selected = choices
-            .placements
-            .by_gear
-            .get(&GearId::from("clock/source"))
-            .unwrap();
-        assert_eq!(selected.host_id, HostId::from("host/a"));
-        assert_eq!(selected.capability_id, CapabilityId::from("back/tick"));
-        plot.placements.push(SelectedPlacement {
-            gear: "clock/source".into(),
-            host: "host/b".into(),
-            capability: "back/foreign".into(),
-        });
-        assert!(plot.prepare().is_err());
-    }
-}
+#[path = "cohort_entry/tests.rs"]
+mod tests;
