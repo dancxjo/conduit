@@ -171,7 +171,7 @@ fn run_pcm_flow(
 
 #[cfg(target_os = "linux")]
 #[test]
-fn installed_recognition_emits_two_results_in_one_pcm_flow() {
+fn installed_recognition_emits_two_results_and_two_commits_in_closing_flows() {
     use crate::hosted_speech_recognition::{WhisperDiscovery, WhisperLimits};
     use crate::{StdHostComposition, StdHostConfig};
     use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
@@ -261,5 +261,59 @@ fi
     assert_eq!((first.0, first.1.as_str()), (0, "What time is it?"));
     assert_eq!((second.0, second.1.as_str()), (1, "What is your name?"));
     assert_ne!(first.2, second.2);
+
+    host.advertisement.capabilities.extend([
+        conduit_std_offers::speech_results_to_events_std_offer(),
+        conduit_std_offers::recognized_turn_commit_offer(),
+    ]);
+    #[derive(Default)]
+    struct Turns(Vec<(u64, conduit_tongues::CommittedUserMessage)>);
+    impl ExternalForeOutputAdapter for Turns {
+        fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
+            let turn = conduit_tongues::decode_committed_user_message(&output.bytes)
+                .map_err(|error| format!("committed message: {error:?}"))?;
+            self.0.push((output.sequence, turn));
+            Ok(())
+        }
+    }
+
+    // Each fixture clip represents authorized external speech. Exercise the
+    // explicit commit Gear in the same Play as endpointing and recognition.
+    let source = concat!(
+        include_str!("../../../../plots/live-transcript/utterances.conduit"),
+        r#"
+        plot fixture-turns (
+            >> audio: audio/pcm-frames@1...|
+            turns: ChatMessage...| >>
+        ) {
+            listen: recognize-utterances()
+            commit: commit-utterance-results()
+            audio >> listen.audio
+            listen.results >> commit.results
+            commit.turns >> turns
+        }
+        "#,
+    );
+    let mut turns = Turns::default();
+    run_pcm_flow(
+        &mut host,
+        source,
+        "fixture-turns",
+        "turns",
+        conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
+        &mut turns,
+    );
+    let [first_turn, second_turn] = turns.0.as_slice() else {
+        panic!("one Play must deliver exactly two committed turns");
+    };
+    assert_eq!(
+        (first_turn.0, first_turn.1.text.as_str()),
+        (first.0, first.1.as_str())
+    );
+    assert_eq!(
+        (second_turn.0, second_turn.1.text.as_str()),
+        (second.0, second.1.as_str())
+    );
+    assert_ne!(first_turn.1.turn_identity, second_turn.1.turn_identity);
     fs::remove_dir_all(root).unwrap();
 }
