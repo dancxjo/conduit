@@ -310,7 +310,7 @@ impl WhisperSpeechAdapter {
         let wav = files.input();
         let output_base = files.output_base();
         write_wav(&wav, payload)?;
-        let mut child = self.spawn(&wav, &output_base, &private_language)?;
+        let mut child = self.spawn(&wav, &output_base, private_language)?;
         let stderr = child.stderr.take();
         let diagnostics =
             std::thread::spawn(move || bounded_read(stderr, MAXIMUM_DIAGNOSTIC_BYTES));
