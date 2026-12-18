@@ -1,8 +1,9 @@
 //! Checked request preparation before native member resource admission.
 //! This binds meaning and bytes, never selects a provider or changes the Plan.
 use conduit_core::{
-    CapabilityOffer, CheckedFront, ConfigurationEntry, ConfigurationValue, KindId, PlanId,
-    PlannedGear, PoolOperationId, PoolSelectionEvidence, PortId, SharedPoolId,
+    CapabilityOffer, CheckedFront, ConfigurationEntry, ConfigurationValue, KindId, KindIdentity,
+    PlanId, PlannedGear, PoolOperationId, PoolSelectionDisposition, PoolSelectionEvidence, PortId,
+    SharedPoolId, SignId,
 };
 use conduit_planner::resource_cost::CostDemand;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,9 @@ pub struct LocalModelPoolDemand {
     pool: SharedPoolId,
     operation: PoolOperationId,
     realization: u16,
+    selection_sign: SignId,
     kind: KindId,
+    kind_revision: KindIdentity,
     input_port: PortId,
     input_kind: KindId,
     input_bytes: u32,
@@ -29,6 +32,9 @@ impl LocalModelPoolDemand {
         selection: &PoolSelectionEvidence,
         demand: CostDemand<'_>,
     ) -> Result<Self, String> {
+        if selection.disposition != PoolSelectionDisposition::Selected {
+            return Err("local-model demand requires an admitted selection".into());
+        }
         let gear = demand.class().gear();
         let [input] = demand.inputs() else {
             return Err("local-model demand requires one checked input".into());
@@ -45,7 +51,9 @@ impl LocalModelPoolDemand {
             realization: selection
                 .selected_realization
                 .ok_or("no selected pool realization")?,
+            selection_sign: selection.sign_id.clone(),
             kind: gear.kind_id.clone(),
+            kind_revision: gear.kind_contract_revision.clone(),
             input_port: input.port.clone(),
             input_kind: input.value.value_kind.clone(),
             input_bytes: u32::try_from(input.value.encoded.len())
@@ -66,11 +74,14 @@ impl LocalModelPoolDemand {
         let [port] = offer.inputs.as_slice() else {
             return Err("selected local-model Back has no single input".into());
         };
-        if self.plan != selection.plan_id
+        if selection.disposition != PoolSelectionDisposition::Selected
+            || self.selection_sign != selection.sign_id
+            || self.plan != selection.plan_id
             || self.pool != selection.pool_id
             || self.operation != selection.operation_id
             || Some(self.realization) != selection.selected_realization
             || self.kind != offer.kind_id
+            || self.kind_revision != offer.kind_contract_revision
             || self.input_port != port.port_id
             || self.input_kind != port.value_kind
             || offer.checked_front() != *sealed_front

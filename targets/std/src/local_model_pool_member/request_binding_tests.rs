@@ -289,18 +289,22 @@ fn swapped_request_refuses_before_effect_and_keeps_the_operation_consumed() {
         let encoded = serde_json::to_vec(&checked).unwrap();
         assert!(!encoded.windows(input.len()).any(|window| window == input));
         let decoded: LocalModelPoolDemand = serde_json::from_slice(&encoded).unwrap();
-        let different_operation = PoolSelectionEvidence {
-            operation_id: "fixture/another-operation".into(),
-            ..selection.clone()
-        };
-        assert!(host
-            .prepare_local_model_pool_member_for_bound_request(
-                &plan,
-                different_operation,
-                &consumer,
-                &decoded,
-            )
-            .is_err());
+        for changed in [
+            PoolSelectionEvidence {
+                operation_id: "fixture/another-operation".into(),
+                ..selection.clone()
+            },
+            PoolSelectionEvidence {
+                disposition: PoolSelectionDisposition::ProviderLost,
+                ..selection.clone()
+            },
+        ] {
+            assert!(host
+                .prepare_local_model_pool_member_for_bound_request(
+                    &plan, changed, &consumer, &decoded,
+                )
+                .is_err());
+        }
         let mut member = host
             .prepare_local_model_pool_member_for_bound_request(
                 &plan, selection, &consumer, &decoded,
