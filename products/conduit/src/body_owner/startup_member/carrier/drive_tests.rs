@@ -5,6 +5,8 @@ use conduit_std_host::secure_websocket::SecureWebSocketListener;
 use std::{
     fs,
     net::{SocketAddr, TcpListener},
+    path::PathBuf,
+    sync::mpsc,
     thread,
 };
 
@@ -14,10 +16,51 @@ fn pinned_drive_distinguishes_member_refusal_from_unknown_reply() {
     verify_drive_reply(false);
 }
 
-fn verify_drive_reply(refuse: bool) {
-    const REFUSAL: &str = "fixture drive refused";
+const REFUSAL: &str = "fixture drive refused";
+
+#[test]
+fn pinned_members_can_receive_both_drive_requests_before_either_reply() {
+    let (first_sent, first_received) = mpsc::channel();
+    let (second_sent, second_received) = mpsc::channel();
+    let (mut first, first_server, first_receipt, first_root) =
+        prepare_drive_peer("overlap-first", true, move || {
+            first_sent.send(()).unwrap();
+            second_received
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+        });
+    let (mut second, second_server, second_receipt, second_root) =
+        prepare_drive_peer("overlap-second", true, move || {
+            second_sent.send(()).unwrap();
+            first_received.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+
+    first.send_drive_fragments(&first_receipt).unwrap();
+    second.send_drive_fragments(&second_receipt).unwrap();
+    for (carrier, receipt) in [(&mut first, first_receipt), (&mut second, second_receipt)] {
+        assert!(matches!(
+            carrier.receive_fragment_progress(&receipt),
+            Ok(DriveReply::Refused(code)) if code == REFUSAL
+        ));
+    }
+    first_server.join().unwrap();
+    second_server.join().unwrap();
+    fs::remove_dir_all(first_root).unwrap();
+    fs::remove_dir_all(second_root).unwrap();
+}
+
+fn prepare_drive_peer(
+    label: &str,
+    refuse: bool,
+    before_reply: impl FnOnce() + Send + 'static,
+) -> (
+    Carrier,
+    thread::JoinHandle<()>,
+    MemberFragmentPreparationReceipt,
+    PathBuf,
+) {
     let root = std::env::temp_dir().join(format!(
-        "conduit-drive-disposition-{}-{refuse}",
+        "conduit-drive-disposition-{}-{label}",
         std::process::id()
     ));
     fs::create_dir(&root).unwrap();
@@ -50,7 +93,7 @@ fn verify_drive_reply(refuse: bool) {
             plan_id: "plan/drive-disposition".into(),
             play_sequence: 1,
         },
-        host_id: "host/drive-disposition".into(),
+        host_id: format!("host/drive-{label}").into(),
         boot_id: "boot/drive-disposition".into(),
         offer_generation: OfferGeneration(1),
         fragments: Vec::new(),
@@ -72,11 +115,12 @@ fn verify_drive_reply(refuse: bool) {
             })
         })
         .unwrap();
+        before_reply();
         if refuse {
             peer.send_binary(&response).unwrap();
         }
     });
-    let mut carrier = Carrier {
+    let carrier = Carrier {
         line: SecureWebSocketClientLine::connect_pinned(
             address,
             &format!("wss://localhost:{}/conduit", address.port()),
@@ -96,6 +140,12 @@ fn verify_drive_reply(refuse: bool) {
             .unwrap()
             .into_shared(),
     };
+    (carrier, server, receipt, root)
+}
+
+fn verify_drive_reply(refuse: bool) {
+    let label = if refuse { "refused" } else { "unknown" };
+    let (mut carrier, server, receipt, root) = prepare_drive_peer(label, refuse, || {});
     let reply = carrier.drive_fragments(&receipt);
     if refuse {
         assert!(matches!(reply, Ok(DriveReply::Refused(code)) if code == REFUSAL));
