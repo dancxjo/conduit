@@ -10,7 +10,7 @@ pub struct BodyConversationContextSource {
 }
 
 struct SourceState {
-    basis: SourceBasis,
+    basis: Option<SourceBasis>,
     encoded: Box<[u8]>,
     encoded_len: usize,
     staging: Box<[u8]>,
@@ -61,21 +61,24 @@ pub(crate) enum BodyConversationContextPoll<T> {
 
 impl BodyConversationContextSource {
     pub(crate) fn new(context: &BodyConversationContext) -> Result<Self, String> {
-        let mut encoded = vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice();
-        let encoded_len =
-            conduit_chat::encode_body_conversation_context_slice(context, &mut encoded)
-                .map_err(|error| format!("Body conversation context: {error:?}"))?;
-        let fingerprint = Sha256::digest(&encoded[..encoded_len]).into();
-        Ok(Self {
+        let source = Self::prepare_empty();
+        source
+            .replace(context)
+            .map_err(|error| format!("Body conversation context: {error:?}"))?;
+        Ok(source)
+    }
+
+    pub(crate) fn prepare_empty() -> Self {
+        Self {
             shared: Arc::new(Mutex::new(SourceState {
-                basis: SourceBasis::from_context(context),
-                encoded,
-                encoded_len,
+                basis: None,
+                encoded: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
+                encoded_len: 0,
                 staging: vec![0; conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES].into_boxed_slice(),
-                fingerprint,
+                fingerprint: [0; 32],
                 lost: false,
             })),
-        })
+        }
     }
 
     pub fn replace(
@@ -89,33 +92,36 @@ impl BodyConversationContextSource {
         if state.lost {
             return Err(BodyConversationContextUpdateRefusal::SourceLost);
         }
-        let current = state.basis;
         let candidate = SourceBasis::from_context(context);
-        if candidate.body_sha256 != current.body_sha256 {
-            return Err(BodyConversationContextUpdateRefusal::DifferentBody);
-        }
-        if candidate.wake_sequence < current.wake_sequence
-            || (candidate.wake_sequence == current.wake_sequence
-                && candidate.revision < current.revision)
-        {
-            return Err(BodyConversationContextUpdateRefusal::StaleBasis);
+        if let Some(current) = state.basis {
+            if candidate.body_sha256 != current.body_sha256 {
+                return Err(BodyConversationContextUpdateRefusal::DifferentBody);
+            }
+            if candidate.wake_sequence < current.wake_sequence
+                || (candidate.wake_sequence == current.wake_sequence
+                    && candidate.revision < current.revision)
+            {
+                return Err(BodyConversationContextUpdateRefusal::StaleBasis);
+            }
         }
         let staging_len =
             conduit_chat::encode_body_conversation_context_slice(context, &mut state.staging)
                 .map_err(|_| BodyConversationContextUpdateRefusal::InvalidContext)?;
-        if candidate == current {
+        if state.basis == Some(candidate) {
             return if state.staging[..staging_len] == state.encoded[..state.encoded_len] {
                 Ok(BodyConversationContextReplacement::Coalesced)
             } else {
                 Err(BodyConversationContextUpdateRefusal::ConflictingBasis)
             };
         }
-        if candidate.wake_sequence == current.wake_sequence
-            && candidate.wake_sha256 != current.wake_sha256
-        {
-            return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
+        if let Some(current) = state.basis {
+            if candidate.wake_sequence == current.wake_sequence
+                && candidate.wake_sha256 != current.wake_sha256
+            {
+                return Err(BodyConversationContextUpdateRefusal::ConflictingBasis);
+            }
         }
-        state.basis = candidate;
+        state.basis = Some(candidate);
         let SourceState {
             encoded, staging, ..
         } = &mut *state;
@@ -144,7 +150,7 @@ impl BodyConversationContextSource {
         if state.lost {
             return BodyConversationContextPoll::Lost;
         }
-        if delivered == Some(state.fingerprint) {
+        if state.basis.is_none() || delivered == Some(state.fingerprint) {
             return BodyConversationContextPoll::Pending;
         }
         BodyConversationContextPoll::Current {
@@ -208,6 +214,34 @@ mod tests {
             lines: vec![],
             recent_sign_ids: vec![],
         }
+    }
+
+    #[test]
+    fn prepared_source_waits_for_a_valid_first_snapshot() {
+        let source = BodyConversationContextSource::prepare_empty();
+        let capacity = source.allocation_capacity();
+        let mut invalid = context(4, true);
+        invalid.basis.wake_sequence += 1;
+        assert_eq!(
+            source.replace(&invalid),
+            Err(BodyConversationContextUpdateRefusal::InvalidContext)
+        );
+        assert_eq!(
+            source.poll_after(None, |_| panic!("empty source published a value")),
+            BodyConversationContextPoll::<()>::Pending
+        );
+
+        let first = context(3, true);
+        assert_eq!(
+            source.replace(&first),
+            Ok(BodyConversationContextReplacement::Published)
+        );
+        let expected = conduit_chat::encode_body_conversation_context(&first).unwrap();
+        assert!(matches!(
+            source.poll_after(None, <[u8]>::to_vec),
+            BodyConversationContextPoll::Current { value, .. } if value == expected
+        ));
+        assert_eq!(source.allocation_capacity(), capacity);
     }
 
     #[test]
