@@ -272,8 +272,53 @@ fn checked_image_seals_native_chat_face_placements_from_the_retained_offers() {
         &startup,
     )
     .unwrap();
-    let expanded = expand_canonical_plot(&checked, "resident-chat-face", &profile).unwrap();
-    let plan = current.plan_expanded_local(&expanded).unwrap();
+    use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
+    let authored =
+        conduit_plot::expand_canonical_plot_for_authoring(&checked, "resident-chat-face", &profile)
+            .unwrap();
+    let hosts = core::slice::from_ref(current.advertisement());
+    let placements =
+        conduit_planner::default_expanded_placements(&authored.expanded, hosts).unwrap();
+    let fore_bounds = [
+        ("message", PortDirection::Input, 256),
+        (
+            "face",
+            PortDirection::Output,
+            conduit_face::MAX_FACE_TOTAL_BYTES as u32,
+        ),
+    ]
+    .into_iter()
+    .map(|(port, direction, byte_capacity)| {
+        (
+            ForeBoundaryKey {
+                direction,
+                front_port_id: port_id(port),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_options(
+        &authored,
+        hosts,
+        &placements,
+        &[BaseImplementationId::from("conduit.base/local@1")],
+        PlanningOptions {
+            connection_bases: &Default::default(),
+            line_candidates: &Default::default(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 1,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &fore_bounds,
+    )
+    .unwrap();
     assert!(conduit_core::verify_plan(&plan));
     let fragment = &plan.fragments[0];
     assert_eq!(fragment.host_id, current.advertisement().host_id);
