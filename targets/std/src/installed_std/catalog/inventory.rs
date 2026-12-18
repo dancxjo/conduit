@@ -84,6 +84,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &SPEECH_ENDPOINT_FACTORY,
     &SPEECH_WINDOW_FACTORY,
     &SPEECH_RESULT_STREAM_FACTORY,
+    &super::super::speech_result_flow_back::FACTORY,
     &KEYBOARD_INPUT_FACTORY,
     &super::super::keyboard_input_back::button::FACTORY,
     &super::super::keyboard_input_back::button::indicator::MAPPER,

@@ -78,6 +78,20 @@ pub fn speech_endpoint_std_offer() -> CapabilityOffer {
     )
 }
 
+pub const SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION: &str = "std/speech-results-to-events@1";
+
+pub fn speech_results_to_events_std_offer() -> CapabilityOffer {
+    let single = speech_result_to_event_stream_std_offer();
+    offer(
+        conduit_tongues::speech_results_to_events_semantic_contract(),
+        "std-speech-results-to-events-v1",
+        "std/speech-results-events-kernel@1",
+        SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION,
+        "conduit-std-host/speech-results-to-events@1",
+        single.host_calls,
+    )
+}
+
 fn offer(
     contract: Kind,
     capability: &str,

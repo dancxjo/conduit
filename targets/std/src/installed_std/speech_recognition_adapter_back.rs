@@ -364,8 +364,11 @@ pub(super) fn prepare_window_hosts(
 }
 
 fn selects_result(placement: &conduit_core::PlannedGear) -> bool {
-    placement.implementation_id.as_str()
-        == conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+            | conduit_std_offers::SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION
+    )
 }
 
 pub(super) fn result_hosts_backing_bytes(

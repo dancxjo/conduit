@@ -184,6 +184,7 @@ mod recurrence_codec;
 mod recurrence_encoding;
 mod remote_fragment_kernel;
 mod speech_endpoint_back;
+mod speech_result_flow_back;
 pub(crate) use remote_fragment_kernel::RemoteIngressDeliveryEvidence;
 mod render_demand_back;
 mod rhythm_compare_back;

@@ -24,7 +24,9 @@ pub use energy_endpoint::*;
 
 mod analysis;
 mod analysis_math;
+mod continuous_recognition;
 mod contract;
+pub use continuous_recognition::*;
 #[cfg(feature = "speech")]
 mod execution;
 mod house_conversation;

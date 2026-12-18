@@ -11,11 +11,15 @@ plot recognize-english-utterance (
 
 plot recognize-utterances (
     >> audio: audio/pcm-frames@1...|
-    results: speech/recognition-result@2...| <= 4096B >>
+    turns: ChatMessage...| >>
 ) {
     windows: speech/endpoint-to-clips
     recognize: activate(maximum-items = 64) recognize-english-utterance()
+    events: speech/results-to-events
+    commit: speech/commit-recognized-turn
     audio >> windows.frames
     windows.clips >> recognize.clip
-    recognize.result >> results
+    recognize.result >> events.result
+    events.events >> commit.events
+    commit.message >> turns
 }
