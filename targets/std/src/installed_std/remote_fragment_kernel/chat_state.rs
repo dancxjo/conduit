@@ -93,4 +93,25 @@ mod tests {
             "{retained} retained bytes exceed {bound}"
         );
     }
+
+    #[test]
+    fn admitted_remote_chat_dispatches_the_selected_connection_call() {
+        let (host, plan) = super::super::super::chat_state_back::tests::checked_plan();
+        let mut runtime =
+            InstalledRemoteFragment::prepare(host.advertisement(), &plan.fragments[0], 1).unwrap();
+        let request = (0..8)
+            .find_map(|_| {
+                runtime.step().unwrap();
+                runtime.next_host_request()
+            })
+            .expect("the checked live source reaches the Chat Host Call");
+        let work = runtime.host_request_view(request).unwrap();
+        assert_eq!(
+            work.contract_id.as_str(),
+            conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL
+        );
+        assert_eq!(work.input, &conduit_core::InfoBool::new(true).encode());
+        assert!(runtime.complete_portable_host_call(request).unwrap());
+        runtime.step().unwrap();
+    }
 }
