@@ -96,7 +96,8 @@ fn verify_drive_reply(refuse: bool) {
             .unwrap()
             .into_shared(),
     };
-    let reply = carrier.drive_fragments(&receipt);
+    carrier.send_fragment_drive(&receipt).unwrap();
+    let reply = carrier.receive_fragment_drive(&receipt);
     if refuse {
         assert!(matches!(reply, Ok(DriveReply::Refused(code)) if code == REFUSAL));
     } else {

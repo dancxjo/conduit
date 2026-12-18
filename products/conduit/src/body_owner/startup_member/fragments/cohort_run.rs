@@ -1,4 +1,5 @@
 //! Advance the selected cohort without inventing retries or terminal evidence.
+use super::super::carrier::DriveReply;
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,65 @@ pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCoho
 }
 
 impl Owner {
+    /// Drive one round across the original committed cohort. Structural
+    /// kernel drain does not establish retained terminal or release custody.
+    fn drive_fragment_cohort(
+        &self,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<FragmentRunProgress, String> {
+        cohort.terminal_round = None;
+        self.require_committed_fragment_cohort(cohort)?;
+        let mut result = FragmentRunProgress {
+            progressed: false,
+            kernels_drained: true,
+            cords_terminal: true,
+            pressured: false,
+        };
+        // Each protected carrier owns at most one Drive. Start the members
+        // before waiting so their bounded execution windows can overlap.
+        let mut sent = 0;
+        let mut uncertain = None;
+        for member in &mut cohort.prepared {
+            if let Err(error) = member.carrier.send_fragment_drive(&member.receipt) {
+                uncertain = Some(error);
+                break;
+            }
+            sent += 1;
+        }
+
+        // Drain every sent Drive even after a refusal so a later control
+        // operation cannot mistake the pending reply for its own response.
+        let mut refusal = None;
+        for member in &mut cohort.prepared[..sent] {
+            match member.carrier.receive_fragment_drive(&member.receipt) {
+                Ok(DriveReply::Progress(progress)) => {
+                    result.progressed |= progress.progressed;
+                    result.kernels_drained &= progress.kernels_drained;
+                    result.cords_terminal &= progress.cords_terminal;
+                    result.pressured |= progress.pressured;
+                }
+                Ok(DriveReply::Refused(code)) => {
+                    refusal.get_or_insert(code);
+                }
+                Err(error) => {
+                    uncertain.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(error) = uncertain {
+            cohort.drive_refused = false;
+            return Err(error);
+        }
+        if let Some(code) = refusal {
+            cohort.drive_refused = true;
+            return Err(format!("member refused to drive fragments: {code}"));
+        }
+        if result.kernels_drained && result.cords_terminal && !result.pressured {
+            cohort.terminal_round = Some(result);
+        }
+        Ok(result)
+    }
+
     /// Complete at most one authenticated round. The caller owns the original
     /// cohort across refusal, stop, timeout and every uncertain response.
     pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
@@ -155,6 +215,7 @@ impl Owner {
 
 #[cfg(test)]
 mod tests {
+    use super::super::carrier::DriveReply;
     use super::*;
 
     #[test]

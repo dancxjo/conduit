@@ -188,14 +188,20 @@ impl Carrier {
         }
     }
 
-    pub(in super::super) fn drive_fragments(
+    pub(in super::super) fn send_fragment_drive(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
-    ) -> Result<DriveReply, String> {
+    ) -> Result<(), String> {
         self.send_command(&FragmentCommand::Drive {
             session_id: self.session_id,
             receipt,
-        })?;
+        })
+    }
+
+    pub(in super::super) fn receive_fragment_drive(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<DriveReply, String> {
         match self.receive()? {
             Reply::FragmentRunProgress {
                 receipt: actual,
