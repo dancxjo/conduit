@@ -44,7 +44,14 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognizedTurnCommitBack {
                     StepOutcome::Progress
                 }
                 (HostCallDisposition::Cancelled, _, _) => step_fail(FailureCode::Cancelled, 0),
-                (HostCallDisposition::Failed, None, Some(failure)) => StepOutcome::Fail(failure),
+                (
+                    HostCallDisposition::Denied | HostCallDisposition::Failed,
+                    None,
+                    Some(failure),
+                ) => StepOutcome::Fail(failure),
+                (HostCallDisposition::Denied, None, None) => {
+                    step_fail(FailureCode::HostCallDenied, 0)
+                }
                 _ => step_fail(FailureCode::InvalidLifecycle, 3),
             }
         } else if let Some(value) = io.input(PortId(0)) {
