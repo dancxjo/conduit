@@ -32,8 +32,8 @@ pub(super) use owner_pin::prepare_member_contact;
 #[cfg(all(target_os = "linux", feature = "native-display"))]
 pub(super) use owner_pin::selected_contact as selected_member_contact;
 pub(super) use owner_pin::{
-    export_member_contact, install_member_contact, selected_owner as selected_owner_pin,
-    MemberContact,
+    export_member_contact, install_member_contact, selected_contact_for_credential,
+    selected_owner as selected_owner_pin, MemberContact,
 };
 #[path = "durable_host_membership/returned.rs"]
 mod returned;
