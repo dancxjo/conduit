@@ -87,6 +87,8 @@ impl ReaderCommand {
         [
             "what time is it",
             "what time is it now",
+            "what time is it right now",
+            "and what time is it right now",
             "what is the current time",
             "what is the time",
             "what's the time",

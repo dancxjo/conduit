@@ -127,7 +127,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
         let question = recognize(match sequence {
             2 => "Pete, what time is it?",
             8 => "Pete Oakesworth, what’s the current time?",
-            _ => "Could you tell me the time?",
+            _ => "And what time is it right now?",
         });
         let encoded = conduit_tongues::encode_committed_user_message(&question).unwrap();
         let mut invalid = recognize("What time is it?");
@@ -141,6 +141,7 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             "What are you doing?",
             "Another name, what time is it?",
             "What time did you say it was?",
+            "And what time was it earlier?",
         ] {
             let other = conduit_tongues::encode_committed_user_message(&recognize(text)).unwrap();
             assert!(reader
