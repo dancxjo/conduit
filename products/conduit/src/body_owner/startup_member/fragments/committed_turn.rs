@@ -185,20 +185,19 @@ impl CommittedTurn {
         }
         let show = mask
             .and_then(|mask| mask.current_show(&face).cloned())
-            .or_else(|| owner.selected_owner_show().ok());
+            .or_else(|| {
+                owner.selected_owner_show().ok().filter(|show| {
+                    show.planned_mask
+                        .plan
+                        .fragments
+                        .iter()
+                        .flat_map(|fragment| &fragment.placements)
+                        .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
+                })
+            });
         let Some(show) = show else {
             return Ok(false);
         };
-        let uses_spoken_artifact = show
-            .planned_mask
-            .plan
-            .fragments
-            .iter()
-            .flat_map(|fragment| &fragment.placements)
-            .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND);
-        if self.output.is_none() && !uses_spoken_artifact {
-            return Ok(false);
-        }
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
             .map_err(|error| format!("selected spoken Mask refused: {error:?}"))?;
         let ordinal = sequence
