@@ -13,11 +13,19 @@ fn speaker_endpoint_requires_the_exact_prepared_fragment() {
         generation: OfferGeneration(2),
     };
     let play = bind_active_play(&endpoint.plan, &endpoint.host, &endpoint.boot, 1);
+    let body = conduit_body::Body::born(
+        "source/reading-speaker".into(),
+        "checked/reading-speaker".into(),
+        1,
+        "sign/reading-speaker-born".into(),
+    )
+    .unwrap();
+    let (_, wake) = body.wake(1, "sign/reading-speaker-wake".into()).unwrap();
     let mut receipt = MemberFragmentPreparationReceipt {
         global_play: BodyPlayIdentity {
             active_play_id: "play/whole-body".into(),
-            body_id: "body/original".into(),
-            wake_id: "wake/continuous".into(),
+            body_id: body.body_id,
+            wake_id: wake.wake_id,
             plan_id: "plan/whole-body".into(),
             play_sequence: 1,
         },
