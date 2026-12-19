@@ -119,6 +119,7 @@ impl Owner {
             runtime_face_inspection: false,
             runtime_face_library: false,
             runtime_face: None,
+            runtime_clock_face: None,
             runtime_patchbay: None,
             patchbay_inspection: false,
             todo_live: None,

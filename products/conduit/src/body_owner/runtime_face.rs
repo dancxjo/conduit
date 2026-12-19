@@ -15,6 +15,7 @@ pub(super) struct RuntimeFaceSender(SyncSender<CommittedFaceContribution>);
 pub(super) struct RuntimeFaceReceiver {
     incoming: Receiver<CommittedFaceContribution>,
     last_request: Cell<Option<conduit_kernel::RequestId>>,
+    last_clock_request: Cell<Option<conduit_kernel::RequestId>>,
 }
 
 pub(super) fn channel() -> (RuntimeFaceSender, RuntimeFaceReceiver) {
@@ -24,6 +25,7 @@ pub(super) fn channel() -> (RuntimeFaceSender, RuntimeFaceReceiver) {
         RuntimeFaceReceiver {
             incoming: receiver,
             last_request: Cell::new(None),
+            last_clock_request: Cell::new(None),
         },
     )
 }
@@ -52,37 +54,56 @@ impl RuntimeFaceReceiver {
             if frame.scope().is_retired() {
                 return Ok(());
             }
-            if !owner.runtime_face_scope_matches_current(&frame) {
-                return Err("Home Face differs from the current Body execution".into());
-            }
-            if owner.runtime_face.as_ref().is_some_and(|previous| {
+            let placement = owner
+                .runtime_face_current_placement(&frame)
+                .ok_or("resident Face differs from the current Body execution")?;
+            let clock = placement.implementation_id.as_str()
+                == conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION;
+            let (previous, last_request) = if clock {
+                (owner.runtime_clock_face.as_ref(), &self.last_clock_request)
+            } else {
+                (owner.runtime_face.as_ref(), &self.last_request)
+            };
+            if previous.is_some_and(|previous| {
                 !previous.scope().is_retired()
-                    && (previous.scope().placement() != frame.scope().placement()
-                        || previous.request() >= frame.request())
+                    && previous.scope().placement() != frame.scope().placement()
             }) {
-                return Err("Home Face differs from its retained route or request order".into());
+                return Err("resident Face differs from its retained route".into());
             }
-            if self
-                .last_request
+            if last_request
                 .get()
                 .is_some_and(|previous| previous >= frame.request())
             {
-                return Err("Home Face request did not advance".into());
+                return Err("resident Face request did not advance on its exact route".into());
             }
-            self.last_request.set(Some(frame.request()));
-            if owner.current_home_fragment().is_some_and(|previous| {
-                previous == frame.fragment()
-                    || ambient_cadence::same_presented_minute(previous, frame.fragment())
+            last_request.set(Some(frame.request()));
+            if previous.is_some_and(|previous| {
+                !previous.scope().is_retired()
+                    && (previous.fragment() == frame.fragment()
+                        || ambient_cadence::same_presented_minute(
+                            previous.fragment(),
+                            frame.fragment(),
+                        ))
             }) {
                 return Ok(());
             }
-            // The selected Patchbay Face only exposes the availability of
-            // the Home route. Replacing a hidden Home frame leaves that Face
-            // and its acknowledged Show current.
-            if !owner.patchbay_inspection || owner.current_home_fragment().is_none() {
+            // A selected Patchbay inspection keeps its Show when its hidden
+            // sources change. A clock already supplied by the primary Face
+            // also leaves the published revision alone.
+            let visible_clock = !clock
+                || owner
+                    .current_resident_face(owner.runtime_face.as_ref())
+                    .is_none_or(|primary| offers_separate_clock(primary, frame.fragment()));
+            if visible_clock
+                && (!owner.patchbay_inspection || owner.current_home_fragment().is_none())
+            {
                 owner.advance_runtime_face_revision()?;
             }
-            owner.runtime_face = Some(frame);
+            if clock {
+                owner.runtime_clock_face = Some(frame);
+            } else {
+                owner.runtime_face = Some(frame);
+            }
         }
         Ok(())
     }
@@ -214,8 +235,23 @@ impl Owner {
     }
 
     pub(super) fn current_home_fragment(&self) -> Option<&conduit_face::FaceFragment> {
-        self.runtime_face
-            .as_ref()
+        self.current_resident_face(self.runtime_face.as_ref())
+            .or_else(|| self.current_resident_face(self.runtime_clock_face.as_ref()))
+    }
+
+    pub(super) fn alongside_clock_fragment(
+        &self,
+        primary: &conduit_face::FaceFragment,
+    ) -> Option<&conduit_face::FaceFragment> {
+        self.current_resident_face(self.runtime_clock_face.as_ref())
+            .filter(|clock| offers_separate_clock(primary, clock))
+    }
+
+    fn current_resident_face<'a>(
+        &self,
+        frame: Option<&'a CommittedFaceContribution>,
+    ) -> Option<&'a conduit_face::FaceFragment> {
+        frame
             .filter(|frame| {
                 !frame.scope().is_retired() && self.runtime_face_scope_matches_current(frame)
             })
@@ -226,17 +262,20 @@ impl Owner {
         &self,
         frame: &CommittedFaceContribution,
     ) -> bool {
+        self.runtime_face_current_placement(frame).is_some()
+    }
+
+    fn runtime_face_current_placement(
+        &self,
+        frame: &CommittedFaceContribution,
+    ) -> Option<&conduit_core::PlannedGear> {
         if self.workset_recovery_required || self.execution_persistence_pending {
-            return false;
+            return None;
         }
         let scope = frame.scope();
         let host = self.host.advertisement();
-        let Some(realization) = self.session.realization() else {
-            return false;
-        };
-        let Some(play) = &realization.play else {
-            return false;
-        };
+        let realization = self.session.realization()?;
+        let play = realization.play.as_ref()?;
         if play != scope.body_play()
             || self.session.evidence().body_id != play.body_id
             || realization.wake.body_id != play.body_id
@@ -258,34 +297,51 @@ impl Owner {
                 .required_interaction_context
                 .is_some()
         {
-            return false;
+            return None;
         }
-        realization.plan.plots.iter().any(|entry| {
-            entry.plan.plan_id == *scope.partition_plan()
-                && entry.plot.source_document_id == scope.plot().source_document_id
-                && entry.plot.checked_plot_id == scope.plot().checked_plot_id
-                && self
-                    .session
-                    .evidence()
-                    .body
-                    .workset
-                    .plots()
-                    .contains(&entry.plot)
-                && entry.plan.fragments.iter().any(|fragment| {
-                    fragment.fragment_id == *scope.fragment()
-                        && fragment.expanded_plot_id == scope.plot().expanded_plot_id
-                        && fragment.host_id == *scope.host()
-                        && fragment.boot_id == *scope.boot()
-                        && fragment.offer_generation == host.offer_generation
-                        && fragment.placements.iter().any(|placement| {
-                            placement.placement_id == *scope.placement()
-                                && placement.host_id == *scope.host()
-                                && placement.boot_id == *scope.boot()
-                                && placement.host_calls.get(scope.call().0 as usize).is_some()
-                        })
-                })
-        })
+        realization
+            .plan
+            .plots
+            .iter()
+            .filter(|entry| {
+                entry.plan.plan_id == *scope.partition_plan()
+                    && entry.plot.source_document_id == scope.plot().source_document_id
+                    && entry.plot.checked_plot_id == scope.plot().checked_plot_id
+                    && self
+                        .session
+                        .evidence()
+                        .body
+                        .workset
+                        .plots()
+                        .contains(&entry.plot)
+            })
+            .flat_map(|entry| &entry.plan.fragments)
+            .filter(|fragment| {
+                fragment.fragment_id == *scope.fragment()
+                    && fragment.expanded_plot_id == scope.plot().expanded_plot_id
+                    && fragment.host_id == *scope.host()
+                    && fragment.boot_id == *scope.boot()
+                    && fragment.offer_generation == host.offer_generation
+            })
+            .flat_map(|fragment| &fragment.placements)
+            .find(|placement| {
+                placement.placement_id == *scope.placement()
+                    && placement.host_id == *scope.host()
+                    && placement.boot_id == *scope.boot()
+                    && placement.host_calls.get(scope.call().0 as usize).is_some()
+            })
     }
+}
+
+fn offers_separate_clock(
+    primary: &conduit_face::FaceFragment,
+    clock: &conduit_face::FaceFragment,
+) -> bool {
+    clock.basis.checked_plot_id != primary.basis.checked_plot_id
+        && !primary.subjects.iter().any(|subject| {
+            matches!(&subject.role, conduit_face::FaceRole::Semantic(kind)
+                if kind.as_str() == "time/civil-observation")
+        })
 }
 
 #[cfg(test)]
@@ -331,4 +387,39 @@ fn home_library_navigation_keeps_the_body_and_rejects_the_retired_show() {
         .identity
         .contains("/overview/"));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn resident_clock_is_visible_alongside_chat_without_duplicating_an_existing_clock() {
+    use conduit_face::{FaceContributionBasis, FaceFragment, FaceRole, FaceSubject};
+
+    let fragment = |plot: &str, role| FaceFragment {
+        basis: FaceContributionBasis {
+            checked_plot_id: conduit_core::CheckedPlotId::from(plot),
+            plan_id: "plan/clock-and-chat".into(),
+            active_play_id: "play/clock-and-chat".into(),
+            required_interaction_context: None,
+        },
+        subjects: vec![FaceSubject {
+            identity: "current".into(),
+            role,
+            name: "Current".into(),
+        }],
+        relationships: vec![],
+        composition: vec![],
+        properties: vec![],
+        text: vec![],
+        actions: vec![],
+        disclosures: vec![],
+        temporal_references: vec![],
+        temporal_facts: vec![],
+    };
+    let civil_clock = || FaceRole::Semantic(conduit_core::kind_id("time/civil-observation"));
+    let clock = fragment("checked/clock", civil_clock());
+    let chat = fragment("checked/chat", FaceRole::Document);
+    let combined_home = fragment("checked/home", civil_clock());
+    assert!(offers_separate_clock(&chat, &clock));
+    assert!(!offers_separate_clock(&clock, &clock));
+    assert!(!offers_separate_clock(&combined_home, &clock));
 }

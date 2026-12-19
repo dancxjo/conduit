@@ -278,9 +278,13 @@ impl Owner {
                 });
             }
         }
+        let clock = home
+            .filter(|_| !self.patchbay_inspection)
+            .and_then(|primary| self.alongside_clock_fragment(primary));
         let routes = home
             .into_iter()
             .chain(patchbay.as_ref())
+            .chain(clock)
             .map(|fragment| &fragment.basis)
             .collect::<Vec<_>>();
         let inspection = if self.patchbay_inspection {
@@ -299,6 +303,12 @@ impl Owner {
             contributions.push(FaceContribution::from_face(
                 FaceContributionRole::Inspection,
                 fragment.clone(),
+            ));
+        }
+        if let Some(clock) = clock {
+            contributions.push(FaceContribution::from_face(
+                FaceContributionRole::Transient,
+                clock.clone(),
             ));
         }
         if self.runtime_face_library {
