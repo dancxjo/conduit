@@ -73,3 +73,63 @@ fn confirmed_egress_retirement_reuses_capacity_for_the_next_value() {
         assert_eq!(scheduler.signs().remote_len, 0);
     }
 }
+
+#[test]
+fn confirmed_ordered_ingress_reuses_capacity_after_consumption() {
+    let endpoint = RemoteEndpointId(0);
+    let mut routes = FixedRoutes::<2, 1>::new(PORTS as u16);
+    routes.seal().unwrap();
+    let signs = crate::HostedSignLog::new_with_remote_storage(
+        8,
+        8 * core::mem::size_of::<crate::KernelEvent>() as u32,
+        1,
+        crate::remote_sign_storage_bytes(1).unwrap(),
+    )
+    .unwrap();
+    let mut scheduler = FixedScheduler::<_, _, _, 1, 1, PORTS, 1, 2, 1>::new(
+        [node([Some(CordId(0)), None])],
+        [CordSpec::remote_ingress(
+            CordId(0),
+            endpoint,
+            (NodeId(0), PortId(0)),
+            CordCapacity {
+                slot_start: 0,
+                item_capacity: 1,
+                byte_capacity: 4,
+                pressure_policy: Default::default(),
+            },
+        )],
+        routes,
+        [Driver::Sink {
+            seen: [None; 4],
+            len: 0,
+            stall: false,
+        }],
+        FixedValueStore::<1, 4>::new(4).unwrap(),
+        signs,
+    )
+    .unwrap();
+
+    for sequence in 0..2 {
+        assert_eq!(
+            scheduler.admit_remote_input(endpoint, CordId(0), sequence, b"data"),
+            Ok(RemoteIngressOutcome::Accepted { sequence })
+        );
+        assert_eq!(
+            scheduler.retire_confirmed_ingress_signs(endpoint, CordId(0), sequence),
+            Err(SchedulerError::RemoteDeliveryRejected)
+        );
+        for _ in 0..2 {
+            if scheduler.cord_usage(CordId(0)).unwrap().0 == 0 {
+                break;
+            }
+            scheduler.step().unwrap();
+        }
+        assert_eq!(scheduler.cord_usage(CordId(0)).unwrap(), (0, 0));
+        assert_eq!(
+            scheduler.retire_confirmed_ingress_signs(endpoint, CordId(0), sequence),
+            Ok(1)
+        );
+        assert_eq!(scheduler.signs().remote_len, 0);
+    }
+}

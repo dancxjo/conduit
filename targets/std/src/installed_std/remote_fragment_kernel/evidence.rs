@@ -46,6 +46,22 @@ pub(crate) struct RemoteIngressDeliveryEvidence {
 }
 
 impl InstalledRemoteFragment {
+    pub(crate) fn retire_confirmed_ingress_signs(
+        &mut self,
+        endpoint: RemoteEndpointId,
+        sequence: u64,
+    ) -> Result<(), MemberCordRefusal> {
+        let cord = self
+            .endpoint_cord(endpoint, RemoteCordDirection::Ingress)
+            .map_err(MemberCordRefusal::Kernel)?;
+        self.scheduler
+            .retire_confirmed_ingress_signs(endpoint, cord, sequence)
+            .map(|_| ())
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("retire confirmed ingress Signs: {error:?}"))
+            })
+    }
+
     pub(crate) fn retain_ingress_delivery_evidence(
         &self,
         endpoint: RemoteEndpointId,

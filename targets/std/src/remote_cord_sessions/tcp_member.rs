@@ -334,6 +334,9 @@ impl TcpMemberCord {
         let sequence = evidence.sequence;
         self.send(local, SessionMessage::Delivered { sequence })?;
         self.delivery = None;
+        local
+            .runtime_mut()
+            .retire_confirmed_ingress_signs(self.cord.endpoint(), sequence)?;
         Ok(true)
     }
 
