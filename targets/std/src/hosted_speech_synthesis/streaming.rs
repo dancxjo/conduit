@@ -145,8 +145,12 @@ impl StreamingSpeech {
         placement: &PlannedGear,
     ) -> Result<Self, EspeakFailure> {
         adapter.validate_placement(placement)?;
-        Ok(Self {
-            limits: StreamLimits::from_placement(placement)?,
+        Ok(Self::with_limits(StreamLimits::from_placement(placement)?))
+    }
+
+    fn with_limits(limits: StreamLimits) -> Self {
+        Self {
+            limits,
             process: None,
             ryan: None,
             warming_ryan: false,
@@ -170,7 +174,7 @@ impl StreamingSpeech {
             block: Vec::with_capacity(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize),
             text_hash: Sha256::new(),
             pcm_hash: Sha256::new(),
-        })
+        }
     }
     pub(crate) fn retire(&mut self) {
         self.process.take();
@@ -212,6 +216,7 @@ impl StreamingSpeech {
         if self.process.is_some()
             || self.ryan.as_ref().is_some_and(RyanWorker::active)
             || self.ryan_ended
+            || self.segment_boundary_sent
         {
             return if input == [0] {
                 Ok(())
@@ -514,6 +519,30 @@ fn terminal(value: StreamFailure) -> EspeakFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn segment_marker_accepts_its_final_continuation_after_worker_eof() {
+        let (_files, discovery) = super::super::tests::fixture();
+        let adapter = super::super::tests::adapter(discovery);
+        let mut stream = StreamingSpeech::with_limits(StreamLimits {
+            maximum_bytes: 4096,
+            maximum_millis: 1000,
+            maximum_segments: 3,
+            maximum_replies: 2,
+        });
+        stream.segments = 1;
+        stream.segment_boundary_sent = true;
+
+        assert_eq!(
+            stream.begin_pull(&adapter, b"another segment", || false),
+            Err(EspeakFailure::InvalidText)
+        );
+        assert_eq!(stream.begin_pull(&adapter, &[0], || false), Ok(()));
+        assert_eq!(stream.poll_block(&adapter, || false), Ok(Poll::Ready(None)));
+        assert!(!stream.segment_boundary_sent);
+    }
+
     #[test]
     fn process_pcm_budget_failure_keeps_its_work_exhaustion_identity() {
         let pcm = terminal(StreamFailure::StdoutBoundExceeded);

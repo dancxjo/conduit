@@ -6,14 +6,14 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
+pub(super) struct Fixture(PathBuf);
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 #[cfg(unix)]
-fn fixture() -> (Fixture, EspeakDiscovery) {
+pub(super) fn fixture() -> (Fixture, EspeakDiscovery) {
     use std::os::unix::{fs::symlink, fs::PermissionsExt};
     let root = std::env::temp_dir().join(format!(
         "conduit-espeak-provider-{}-{}",
@@ -33,7 +33,7 @@ fn fixture() -> (Fixture, EspeakDiscovery) {
     let discovery = EspeakDiscovery::inspect(&executable, &data, "en-us", &[engine]).unwrap();
     (Fixture(root), discovery)
 }
-fn adapter(discovery: EspeakDiscovery) -> EspeakSpeechAdapter {
+pub(super) fn adapter(discovery: EspeakDiscovery) -> EspeakSpeechAdapter {
     let coverage = crate::hosted_language::tests::fixture_coverage(
         &discovery.provider_identity(),
         "en-us",
