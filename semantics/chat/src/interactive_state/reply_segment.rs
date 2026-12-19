@@ -23,7 +23,7 @@ pub(super) struct ReplyPosition {
 }
 
 impl ReplyPosition {
-    fn new(stream: &str, sequence: u32) -> Self {
+    pub(super) fn new(stream: &str, sequence: u32) -> Self {
         let mut bytes = [0; MAXIMUM_CHAT_REPLY_STREAM_BYTES];
         bytes[..stream.len()].copy_from_slice(stream.as_bytes());
         Self {

@@ -467,8 +467,8 @@ fn empty_basis() -> FaceBasis {
     }
 }
 
-/// Preparation specimen in the existing canonical schema. It fills the
-/// configured message capacity using six-byte JSON escapes per input byte.
+/// Preparation specimen covering the maximum retained authored reply rows.
+/// Controls realize the maximum six JSON bytes per input byte.
 pub fn maximum_wire_specimen(
     configuration: ChatFaceConfiguration,
 ) -> Result<Face, ChatStateRefusal> {
@@ -476,10 +476,14 @@ pub fn maximum_wire_specimen(
     state.set_connection(ChatConnectionState::Disconnected)?;
     let cap = state.configuration.maximum_history_items;
     state.next_message = u64::MAX - cap as u64;
-    let payload = [1u8; MAXIMUM_CHAT_MESSAGE_BYTES as usize];
-    let maximum = state.configuration.maximum_message_bytes as usize;
+    let payload = "\u{1}".repeat(MAXIMUM_CHAT_REPLY_SEGMENT_BYTES);
+    let stream = "\u{1}".repeat(MAXIMUM_CHAT_REPLY_STREAM_BYTES);
     for _ in 0..cap {
-        state.receive(&payload[..maximum])?;
+        // This storage specimen covers even combinations that cannot arise in
+        // one valid conversation, without relaxing actual admission checks.
+        let mut position = ReplyPosition::new(&stream, u32::MAX);
+        position.complete = true;
+        state.record_message(&payload, Some(BodyChatRole::Body), Some(position))?;
     }
     state.revision = u64::MAX;
     state.face()
