@@ -113,6 +113,7 @@ fn recorded_response_can_finish_without_a_presentation_route() {
         context_ready: true,
         awaiting_response: true,
         closed: [false; 3],
+        feedback: None,
     };
     let bytes = StepInputBytes::test_frame([None; 3], None);
     let mut blocked = StepIo::test_frame(
