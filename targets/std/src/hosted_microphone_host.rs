@@ -128,6 +128,17 @@ impl crate::StdHost {
         )
     }
 
+    pub fn standing_microphone_authority_grant(
+        &self,
+        grant_id: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.selected_microphone_grant(
+            grant_id,
+            conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION,
+            conduit_std_offers::START_MICROPHONE_PCM_OPERATION,
+        )
+    }
+
     fn selected_microphone_grant(
         &self,
         grant_id: &str,

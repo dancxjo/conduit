@@ -80,13 +80,24 @@ impl InitialMicrophone {
             ),
             _ => return Err("selected microphone Base has no reviewed ALSA implementation".into()),
         };
-        if !image
-            .manifest
-            .implementations
-            .iter()
-            .any(|implementation| implementation == offer.implementation.implementation_id.as_str())
-        {
-            return Err("IMAGE did not select the matching finite microphone Back".into());
+        let standing = conduit_std_offers::stoppable_microphone_pcm_offer();
+        let selected = |offer: &conduit_core::CapabilityOffer| {
+            image.manifest.implementations.iter().any(|implementation| {
+                implementation == offer.implementation.implementation_id.as_str()
+            })
+        };
+        let mut capabilities = Vec::new();
+        if selected(&offer) {
+            capabilities.push(offer);
+        }
+        if selected(&standing) {
+            if format != AlsaMicrophoneFormat::AlsaPlug {
+                return Err("standing microphone requires the selected ALSA plug Base".into());
+            }
+            capabilities.push(standing);
+        }
+        if capabilities.is_empty() {
+            return Err("IMAGE did not select a matching microphone PCM Back".into());
         }
         let contract = catalog
             .initialization_contracts
@@ -173,7 +184,7 @@ impl InitialMicrophone {
                 mechanism_family: BASE_KIND.into(),
                 enforcement_class: BaseEnforcementClass::Cooperative,
                 lifecycle: BaseLifecycle::Ready,
-                capabilities: vec![offer],
+                capabilities,
                 resources: vec![resource_offer(
                     &pool_id,
                     MICROPHONE_CAPTURE_RESOURCE_CLASS,

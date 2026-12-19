@@ -65,6 +65,7 @@ pub(super) fn with_finite_pcm(
     for capability in [
         conduit_std_offers::finite_microphone_pcm_offer(),
         conduit_std_offers::converted_finite_microphone_pcm_offer(),
+        conduit_std_offers::stoppable_microphone_pcm_offer(),
     ] {
         catalog.implementations.insert(
             capability
@@ -76,12 +77,11 @@ pub(super) fn with_finite_pcm(
                 kind: capability.kind_id.as_str().to_owned(),
                 contract_revision: capability.kind_contract_revision.as_str().to_owned(),
                 targets: offer().target_patterns,
-                prerequisites: vec![
-                    resource.clone(),
-                    PrerequisiteNode::HostCall(
-                        conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION.into(),
-                    ),
-                ],
+                prerequisites: core::iter::once(resource.clone())
+                    .chain(capability.host_calls.iter().map(|call| {
+                        PrerequisiteNode::HostCall(call.contract_id.as_str().to_owned())
+                    }))
+                    .collect(),
             },
         );
     }
