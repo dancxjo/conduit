@@ -1,4 +1,5 @@
 //! One ordered utterance, fixed PCM storage, demand-driven real synthesis.
+use super::ryan_worker::{RyanWorker, SCRIPT as RYAN_WORKER_SCRIPT};
 use super::*;
 use crate::hosted_process::stream::{ProcessStream, StreamFailure};
 use conduit_audio::{
@@ -65,6 +66,7 @@ impl StreamLimits {
 pub(crate) struct StreamingSpeech {
     limits: StreamLimits,
     process: Option<ProcessStream>,
+    ryan: Option<RyanWorker>,
     identity: Option<String>,
     next_sequence: u32,
     frames: u64,
@@ -76,6 +78,7 @@ pub(crate) struct StreamingSpeech {
         [u8; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize + PCM_REPLY_EVENT_PREFIX_BYTES],
     clock: u64,
     segment_bytes: usize,
+    ryan_ended: bool,
     header: [u8; 44],
     header_read: usize,
     payload: [u8; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
@@ -94,9 +97,18 @@ enum ReplyBoundary {
 
 impl StreamingSpeech {
     pub(crate) fn admitted_backing_bytes(adapter: &EspeakSpeechAdapter) -> Result<usize, String> {
+        let worker_script_bytes = if adapter.is_ryan() {
+            RYAN_WORKER_SCRIPT.len() + 16
+        } else {
+            0
+        };
         let command = crate::hosted_process::layout::process_layout(
             adapter.discovery.executable.as_os_str().len(),
-            adapter.arguments.iter().map(|argument| argument.len()),
+            adapter
+                .arguments
+                .iter()
+                .map(|argument| argument.len())
+                .chain([worker_script_bytes]),
             0,
             4096,
         )?;
@@ -134,6 +146,7 @@ impl StreamingSpeech {
         Ok(Self {
             limits: StreamLimits::from_placement(placement)?,
             process: None,
+            ryan: None,
             identity: None,
             next_sequence: 0,
             frames: 0,
@@ -145,6 +158,7 @@ impl StreamingSpeech {
                 + PCM_REPLY_EVENT_PREFIX_BYTES],
             clock: 0,
             segment_bytes: 0,
+            ryan_ended: false,
             header: [0; 44],
             header_read: 0,
             payload: [0; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
@@ -156,6 +170,7 @@ impl StreamingSpeech {
     }
     pub(crate) fn retire(&mut self) {
         self.process.take();
+        self.ryan.take();
     }
 
     pub fn next(
@@ -184,7 +199,10 @@ impl StreamingSpeech {
             self.retire();
             return Err(EspeakFailure::Cancelled);
         }
-        if self.process.is_some() {
+        if self.process.is_some()
+            || self.ryan.as_ref().is_some_and(RyanWorker::active)
+            || self.ryan_ended
+        {
             return if input == [0] {
                 Ok(())
             } else {
@@ -232,17 +250,29 @@ impl StreamingSpeech {
             return Err(EspeakFailure::Cancelled);
         }
         let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
-        let process = ProcessStream::start(&ProcessRequest {
-            program: &adapter.discovery.executable,
-            arguments: &adapter.arguments,
-            environment: &adapter.environment,
-            stdin: segment.text.as_bytes(),
-            maximum_stdout_bytes: remaining + 44,
-            maximum_stderr_bytes: 4096,
-            timeout: adapter.timeout,
-            require_process_group: true,
-        })
-        .map_err(|_| EspeakFailure::SpawnFailed)?;
+        if adapter.is_ryan() && self.limits.maximum_replies != 0 {
+            if self.ryan.is_none() {
+                self.ryan = Some(RyanWorker::start(adapter)?);
+            }
+            self.ryan
+                .as_mut()
+                .expect("retained Ryan worker")
+                .begin(&segment.text)?;
+        } else {
+            self.process = Some(
+                ProcessStream::start(&ProcessRequest {
+                    program: &adapter.discovery.executable,
+                    arguments: &adapter.arguments,
+                    environment: &adapter.environment,
+                    stdin: segment.text.as_bytes(),
+                    maximum_stdout_bytes: remaining + 44,
+                    maximum_stderr_bytes: 4096,
+                    timeout: adapter.timeout,
+                    require_process_group: true,
+                })
+                .map_err(|_| EspeakFailure::SpawnFailed)?,
+            );
+        }
         self.header_read = if adapter.is_ryan() {
             self.header.len()
         } else {
@@ -260,7 +290,6 @@ impl StreamingSpeech {
             .update((segment.text.len() as u32).to_le_bytes());
         self.text_hash.update(segment.text.as_bytes());
         self.segment_bytes = 0;
-        self.process = Some(process);
         Ok(())
     }
 
@@ -323,8 +352,8 @@ impl StreamingSpeech {
         adapter: &EspeakSpeechAdapter,
         cancelled: impl Fn() -> bool,
     ) -> Result<Poll<bool>, EspeakFailure> {
-        let process = self.process.as_mut().ok_or(EspeakFailure::InvalidText)?;
         if self.header_read < self.header.len() {
+            let process = self.process.as_mut().ok_or(EspeakFailure::InvalidText)?;
             match process
                 .poll_read(&mut self.header[self.header_read..], &cancelled)
                 .map_err(terminal)?
@@ -343,9 +372,17 @@ impl StreamingSpeech {
             validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
             wav::pcm(&validation, 2)?;
         }
-        let read = process
-            .poll_read(&mut self.payload[self.payload_read..], &cancelled)
-            .map_err(terminal)?;
+        let read = if self.ryan_ended {
+            Some(0)
+        } else if let Some(worker) = self.ryan.as_mut() {
+            worker.poll_read(&mut self.payload[self.payload_read..], &cancelled)?
+        } else {
+            self.process
+                .as_mut()
+                .ok_or(EspeakFailure::InvalidText)?
+                .poll_read(&mut self.payload[self.payload_read..], &cancelled)
+                .map_err(terminal)?
+        };
         let eof = match read {
             None => return Ok(Poll::Pending),
             Some(0) => true,
@@ -364,6 +401,7 @@ impl StreamingSpeech {
         }
         self.segment_bytes += count;
         if eof {
+            self.ryan_ended = self.ryan.is_some();
             let riff = u32::from_le_bytes(self.header[4..8].try_into().unwrap());
             let data = u32::from_le_bytes(self.header[40..44].try_into().unwrap());
             if self.segment_bytes == 0
@@ -378,10 +416,11 @@ impl StreamingSpeech {
             if count == 0 {
                 adapter.discovery.verify()?;
                 if cancelled() {
-                    self.process.take();
+                    self.retire();
                     return Err(EspeakFailure::Cancelled);
                 }
                 self.process.take();
+                self.ryan_ended = false;
                 return Ok(Poll::Ready(false));
             }
         }
@@ -389,7 +428,7 @@ impl StreamingSpeech {
         if next * 2 > u64::from(self.limits.maximum_bytes)
             || next * 1000 > u64::from(self.limits.maximum_millis) * 22_050
         {
-            self.process.take();
+            self.retire();
             return Err(EspeakFailure::OutputOverflow);
         }
         let header = PcmFrameHeader::new(
