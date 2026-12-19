@@ -48,6 +48,8 @@ pub(crate) fn call(state_dir: &Path, mut request: Request) -> Result<Response, S
         Request::BodyStart { .. }
         | Request::BodyStartRenewing { .. }
         | Request::BodyReturn { .. } => Duration::from_secs(10),
+        #[cfg(target_os = "linux")]
+        Request::BodyAdoptWorkset { .. } => Duration::from_secs(10),
         _ => CONTROL_DEADLINE,
     };
     let mut bytes = serde_json::to_vec(&request)
@@ -135,7 +137,7 @@ fn remaining(deadline: Instant) -> Result<Duration, String> {
 fn clear_token(request: &mut Request) {
     match request {
         #[cfg(target_os = "linux")]
-        Request::BodyAdoptWorkset { token, .. } => token,
+        Request::BodyAdoptWorkset { token, .. } => token.fill(0),
 
         #[cfg(all(test, feature = "member-return-prototype"))]
         Request::BodyMemberImageReturn { token, .. } => token.fill(0),
