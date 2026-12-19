@@ -2,7 +2,9 @@
 #![allow(dead_code)] // The installed multi-host selection entrance is being connected.
 
 use super::{debug, Owner, StartupMemberSelection};
-use conduit_body::{BodyPlotPlan, BodyWorkset, ResidentPlot};
+use conduit_body::{
+    BodyFaceSelector, BodyMaskChainPlan, BodyMaskTopology, BodyPlotPlan, BodyWorkset, ResidentPlot,
+};
 use conduit_core::{BaseImplementationId, HostId, LineSecurity};
 use conduit_planner::{
     ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions,
@@ -10,6 +12,7 @@ use conduit_planner::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct FragmentPlotSelection<'a> {
+    pub(super) mask: bool,
     pub(super) source: &'a crate::plot_source::CanonicalSource,
     pub(super) checked: &'a conduit_plot::ExpandedAuthoringPlot,
     pub(super) placements: &'a PlacementChoices,
@@ -17,6 +20,11 @@ pub(super) struct FragmentPlotSelection<'a> {
     pub(super) options: PlanningOptions<'a>,
     pub(super) cord_limits: &'a BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     pub(super) fore_limits: &'a BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
+}
+
+pub(super) struct PreparedCohortWorkset {
+    partitions: Vec<BodyPlotPlan>,
+    masks: Vec<BodyMaskTopology>,
 }
 
 impl Owner {
@@ -39,13 +47,13 @@ impl Owner {
 
     pub(super) fn propose_fragment_member_plans(
         &mut self,
-        partitions: Vec<BodyPlotPlan>,
+        prepared: PreparedCohortWorkset,
         body_time: Option<conduit_core::BodyTimeRequirement>,
     ) -> Result<(), String> {
         propose_cohort_plan(
             &mut self.session,
             self.host.advertisement(),
-            partitions,
+            prepared,
             body_time,
         )
     }
@@ -57,7 +65,7 @@ impl Owner {
         members: &[&StartupMemberSelection],
         plots: &[FragmentPlotSelection<'_>],
         now_millis: u64,
-    ) -> Result<Vec<BodyPlotPlan>, String> {
+    ) -> Result<PreparedCohortWorkset, String> {
         self.require_workset_recovered()?;
         if self.host.is_playing() || self.session.realization().is_some() || members.len() < 2 {
             return Err(
@@ -80,13 +88,19 @@ impl Owner {
             hosts.push(advertisement.clone());
         }
 
-        let supplied = BodyWorkset::from_plots(plots.iter().map(|plot| resident(plot.checked)))
-            .map_err(debug)?;
+        let supplied = BodyWorkset::from_plots(
+            plots
+                .iter()
+                .filter(|plot| !plot.mask)
+                .map(|plot| resident(plot.checked)),
+        )
+        .map_err(debug)?;
         if &supplied != required_workset {
             return Err("multi-host Sources must cover the retained workset".into());
         }
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
+        let mut chains = Vec::new();
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
                 !members
@@ -137,29 +151,60 @@ impl Owner {
                     }
                 }
             }
-            partitions.push(BodyPlotPlan {
-                plot: resident(&checked),
-                plan,
-            });
+            if selected.mask {
+                let mask = conduit_face::MaskPlot::admit(&checked).map_err(debug)?;
+                let admitted = conduit_face::PlannedMaskPlot::admit(&mask, &plan).map_err(debug)?;
+                let placement = admitted
+                    .plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .find(|placement| placement.gear_id == mask.face_input.gear_id)
+                    .ok_or("selected cohort Mask has no Face placement")?;
+                chains.push(BodyMaskChainPlan {
+                    stage_placement_ids: vec![placement.placement_id.clone()],
+                    plan,
+                });
+            } else {
+                partitions.push(BodyPlotPlan {
+                    plot: resident(&checked),
+                    plan,
+                });
+            }
         }
         if planned_hosts != selected_hosts {
             return Err("multi-host Plan does not use the exact selected member set".into());
         }
-        Ok(partitions)
+        let masks = if chains.is_empty() {
+            Vec::new()
+        } else {
+            vec![BodyMaskTopology {
+                face: BodyFaceSelector {
+                    plot: None,
+                    source_placement_id: None,
+                },
+                chains,
+            }]
+        };
+        Ok(PreparedCohortWorkset { partitions, masks })
     }
 }
 
 pub(super) fn propose_cohort_plan(
     session: &mut conduit_body::BodyLifecycleSession,
     owner: &conduit_core::HostAdvertisement,
-    partitions: Vec<BodyPlotPlan>,
+    prepared: PreparedCohortWorkset,
     body_time: Option<conduit_core::BodyTimeRequirement>,
 ) -> Result<(), String> {
+    let PreparedCohortWorkset { partitions, masks } = prepared;
     match body_time {
+        Some(_) if !masks.is_empty() => {
+            return Err("selected cohort Masks require an untimed Body Plan".into())
+        }
         Some(requirement) => {
             session.propose_with_body_time(partitions, requirement, &owner.host_id, &owner.boot_id)
         }
-        None => session.propose(partitions, &owner.host_id, &owner.boot_id),
+        None => session.propose_with_masks(partitions, masks, &owner.host_id, &owner.boot_id),
     }
     .map_err(debug)?;
     Ok(())

@@ -196,6 +196,7 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         .zip(&cord_limits)
         .map(
             |((source, placements), cord_limits)| FragmentPlotSelection {
+                mask: false,
                 source: &source.source,
                 checked: &source.plot,
                 placements,
