@@ -25,6 +25,8 @@ pub struct FaceInteractionLedger {
     queued: VecDeque<FaceInteraction>,
     evidence: Vec<FaceInteractionEvidence>,
     retired: Vec<FaceInteractionId>,
+    argument_limit: Option<usize>,
+    argument_storage: Vec<Vec<FaceInteractionArgumentEvidence>>,
 }
 
 impl FaceInteractionLedger {
@@ -45,13 +47,40 @@ impl FaceInteractionLedger {
             queued: VecDeque::with_capacity(maximum_queued),
             evidence: Vec::with_capacity(maximum_evidence),
             retired: Vec::with_capacity(MAX_INTERACTION_LEDGER_ADMISSIONS),
+            argument_limit: None,
+            argument_storage: Vec::new(),
         })
+    }
+
+    /// Fund reusable argument evidence for an exact selected action family.
+    /// Prepare before admitting any interactions.
+    pub fn new_with_prepared_evidence(
+        maximum_queued: usize,
+        maximum_evidence: usize,
+        maximum_arguments: usize,
+    ) -> Result<Self, FaceInteractionRefusal> {
+        if maximum_arguments > crate::MAX_FACE_ACTION_ARGUMENTS {
+            return Err(FaceInteractionRefusal::UnknownArgument);
+        }
+        let mut ledger = Self::new(maximum_queued, maximum_evidence)?;
+        ledger.argument_limit = Some(maximum_arguments);
+        ledger.argument_storage = Vec::with_capacity(maximum_evidence);
+        ledger
+            .argument_storage
+            .extend((0..maximum_evidence).map(|_| Vec::with_capacity(maximum_arguments)));
+        Ok(ledger)
     }
 
     /// Preflight is stable while the caller holds exclusive ledger ownership.
     /// It lets an external finite queue refuse pressure without admitting an
     /// interaction that the caller could not then submit.
     pub fn check_admit(&self, interaction: &FaceInteraction) -> Result<(), FaceInteractionRefusal> {
+        if self
+            .argument_limit
+            .is_some_and(|maximum| interaction.arguments.len() > maximum)
+        {
+            return Err(FaceInteractionRefusal::UnknownArgument);
+        }
         if self
             .queued
             .iter()
@@ -69,7 +98,12 @@ impl FaceInteractionLedger {
         {
             return Err(FaceInteractionRefusal::EvidenceExhausted);
         }
-        if self.evidence.len() == self.maximum_evidence {
+        let reserved = if self.argument_limit.is_some() {
+            self.queued.len()
+        } else {
+            0
+        };
+        if self.evidence.len() + reserved >= self.maximum_evidence {
             return Err(FaceInteractionRefusal::EvidenceExhausted);
         }
         if self.queued.len() == self.maximum_queued {
@@ -110,6 +144,20 @@ impl FaceInteractionLedger {
             .queued
             .pop_front()
             .expect("front was checked before disposition validation");
+        let mut arguments = if self.argument_limit.is_some() {
+            self.argument_storage
+                .pop()
+                .expect("funded evidence argument slot")
+        } else {
+            Vec::with_capacity(interaction.arguments.len())
+        };
+        arguments.extend(interaction.arguments.into_iter().map(|argument| {
+            FaceInteractionArgumentEvidence {
+                name: argument.name,
+                value_kind: argument.value_kind,
+                value_bytes: argument.value.len() as u32,
+            }
+        }));
         self.evidence.push(FaceInteractionEvidence {
             interaction_id: interaction.identity,
             face_id: interaction.face_id,
@@ -117,15 +165,7 @@ impl FaceInteractionLedger {
             show_id: interaction.show_id,
             action_id: interaction.action_id,
             target: interaction.target,
-            arguments: interaction
-                .arguments
-                .into_iter()
-                .map(|argument| FaceInteractionArgumentEvidence {
-                    name: argument.name,
-                    value_kind: argument.value_kind,
-                    value_bytes: argument.value.len() as u32,
-                })
-                .collect(),
+            arguments,
             sequence: interaction.sequence,
             disposition,
         });
@@ -161,11 +201,13 @@ impl FaceInteractionLedger {
         {
             return Err(FaceEvidenceAckRefusal::MismatchedPrefix);
         }
-        self.retired.extend(
-            self.evidence
-                .drain(..expected.len())
-                .map(|entry| entry.interaction_id),
-        );
+        for mut evidence in self.evidence.drain(..expected.len()) {
+            self.retired.push(evidence.interaction_id);
+            if self.argument_limit.is_some() {
+                evidence.arguments.clear();
+                self.argument_storage.push(evidence.arguments);
+            }
+        }
         Ok(())
     }
 }
