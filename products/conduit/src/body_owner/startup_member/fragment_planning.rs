@@ -20,6 +20,7 @@ pub(super) struct FragmentPlotSelection<'a> {
 }
 
 impl Owner {
+    #[cfg(test)]
     pub(super) fn plan_fragment_member_workset(
         &mut self,
         members: &[&StartupMemberSelection],
@@ -33,6 +34,14 @@ impl Owner {
             plots,
             now_millis,
         )?;
+        self.propose_fragment_member_plans(partitions, body_time)
+    }
+
+    pub(super) fn propose_fragment_member_plans(
+        &mut self,
+        partitions: Vec<BodyPlotPlan>,
+        body_time: Option<conduit_core::BodyTimeRequirement>,
+    ) -> Result<(), String> {
         let owner = self.host.advertisement();
         match body_time {
             Some(requirement) => self.session.propose_with_body_time(

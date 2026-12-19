@@ -297,6 +297,31 @@ impl Owner {
         )?;
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
+        let partitions = self.prepare_cohort_selection(
+            &self.session.evidence().body.workset,
+            &sources,
+            &selection,
+        )?;
+        self.propose_fragment_member_plans(partitions, selection.body_time)?;
+        self.persist(root)?;
+        let members: Vec<_> = selection.members.iter().collect();
+        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        Ok(CohortWorker {
+            cohort,
+            control: RunControl::default(),
+            stopped: false,
+        })
+    }
+}
+
+impl Owner {
+    pub(super) fn prepare_cohort_selection(
+        &self,
+        workset: &conduit_body::BodyWorkset,
+        sources: &[super::super::super::retained_source::RetainedPlotSource],
+        selection: &CohortSelection,
+    ) -> Result<Vec<conduit_body::BodyPlotPlan>, String> {
+        selection.validate()?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }
@@ -350,19 +375,12 @@ impl Owner {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        self.plan_fragment_member_workset(
+        self.prepare_fragment_member_workset(
+            workset,
             &members,
             &choices,
-            selection.body_time,
             crate::durable_host::current_time_millis()?,
-        )?;
-        self.persist(root)?;
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
-        Ok(CohortWorker {
-            cohort,
-            control: RunControl::default(),
-            stopped: false,
-        })
+        )
     }
 }
 
