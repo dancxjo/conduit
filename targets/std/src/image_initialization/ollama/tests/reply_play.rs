@@ -17,6 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod reading;
+
 const FIRST: &[u8] =
     b"Repeat exactly these three sentences with no introduction: One bell rang. Two birds flew. Three leaves fell.";
 const SECOND: &[u8] =
@@ -197,7 +199,10 @@ pub(super) fn verify(host: &mut StdHost) {
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence: reply },
         );
-        while receiver.committed.0 == reply || receiver.face_completed <= reply {
+        while receiver.committed.0 == reply
+            || receiver.face_completed <= reply
+            || receiver.reading.completed.len() <= reply as usize
+        {
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "Ollama reply proof timed out"
@@ -226,6 +231,12 @@ pub(super) fn verify(host: &mut StdHost) {
     );
     assert_eq!(receiver.face_completed, 2);
     receiver.verify_face();
+    assert_eq!(receiver.reading.completed, receiver.replies);
+    assert!(
+        receiver.reading.refresh_withheld,
+        "a newer Face must wait for in-flight speech"
+    );
+
     host.release_remote_fragment(fragment).unwrap();
     assert_eq!(memory.load(Ordering::Acquire), baseline);
 }
@@ -272,6 +283,7 @@ struct Replies {
     face_completed: u64,
     last_face: Option<Face>,
     replies: Vec<String>,
+    reading: reading::Reading,
 }
 
 impl Replies {
@@ -297,6 +309,7 @@ impl Replies {
         {
             self.face_overlap = true;
         }
+        self.reading.observe(&face);
         self.last_face = Some(face);
     }
 
