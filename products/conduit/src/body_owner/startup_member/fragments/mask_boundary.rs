@@ -171,6 +171,7 @@ impl MaskBoundary {
             .filter(|fragment| fragment.identity() == play)
             .ok_or("cohort Mask fragment Play differs from its receipt")?;
         if let Some(standing) = self.standing.as_mut() {
+            standing.available = speaker_is_available;
             if !standing.bound {
                 if !speaker_is_available || face.is_none() {
                     return Ok(false);

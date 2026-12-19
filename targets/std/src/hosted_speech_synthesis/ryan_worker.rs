@@ -78,6 +78,10 @@ impl RyanWorker {
         Err(EspeakFailure::InvalidProvider)
     }
 
+    pub(super) fn is_ready(&self) -> bool {
+        self.ready
+    }
+
     pub(super) fn active(&self) -> bool {
         self.request_len != 0
     }

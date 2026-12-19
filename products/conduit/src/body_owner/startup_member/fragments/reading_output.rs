@@ -67,6 +67,7 @@ pub(super) struct ReadingOutput {
     output: PortId,
     provider_sha256: String,
     speaker: conduit_core::PlacementId,
+    voice: conduit_core::PlacementId,
     next_input: u64,
     next_reply: u64,
     pending: Option<InFlightReading>,
@@ -171,6 +172,7 @@ impl ReadingOutput {
                 output: output.front_port_id.clone(),
                 provider_sha256: host.selected_spoken_reply_digest(voice)?,
                 speaker: speaker.placement_id.clone(),
+                voice: voice.placement_id.clone(),
                 next_input: 0,
                 next_reply: 0,
                 pending: None,
@@ -191,9 +193,13 @@ impl ReadingOutput {
             .find(|part| part.fragment_id == self.fragment && part.play.plan_id == self.plan)
             .and_then(|part| active.iter().find(|member| member.identity() == &part.play))
             .is_some_and(|member| {
-                member
-                    .runtime()
-                    .member_observed_speaker_is_available(&self.speaker)
+                let runtime = member.runtime();
+                runtime.member_observed_speaker_is_available(&self.speaker)
+                    && runtime.member_ryan_voice_is_ready(&self.voice)
+                    && matches!(
+                        runtime.local_fore_terminal(&self.output, ConnectionTrack::Payload),
+                        Ok(None)
+                    )
             })
     }
 

@@ -30,6 +30,13 @@ fn selected(fragment: &PlanFragment) -> impl Iterator<Item = &PlannedGear> + Clo
 }
 
 impl InstalledRemoteFragment {
+    pub fn member_ryan_voice_is_ready(&self, placement: &conduit_core::PlacementId) -> bool {
+        self.speech_streams.iter().any(|stream| {
+            self.lowered.identity.placement_for_node(stream.node) == Some(placement)
+                && stream.speech.ryan_is_ready()
+        })
+    }
+
     pub(crate) fn speech_stream_backing_bytes(
         fragment: &PlanFragment,
         adapter: Option<&EspeakSpeechAdapter>,

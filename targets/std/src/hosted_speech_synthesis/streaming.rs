@@ -174,6 +174,11 @@ impl StreamingSpeech {
         self.process.take();
         self.ryan.take();
         self.warming_ryan = false;
+        self.ryan_ended = false;
+    }
+
+    pub(crate) fn ryan_is_ready(&self) -> bool {
+        self.ryan.as_ref().is_some_and(RyanWorker::is_ready) && !self.warming_ryan
     }
 
     pub fn next(

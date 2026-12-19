@@ -9,6 +9,7 @@ use std::io::Cursor;
 pub(super) struct StandingShow {
     pending: Option<PendingFace>,
     pub(super) bound: bool,
+    pub(super) available: bool,
     latest: Option<MaskShow>,
     sequence: u64,
     extent: usize,
@@ -104,6 +105,7 @@ impl StandingShow {
     pub(super) fn current_show(&self, face: &Face) -> Option<&MaskShow> {
         self.latest
             .as_ref()
+            .filter(|_| self.available)
             .filter(|show| show.face_id == face.identity && show.face_revision == face.revision)
     }
 
