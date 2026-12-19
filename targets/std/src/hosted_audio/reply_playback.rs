@@ -159,7 +159,13 @@ impl ReplyPlayback {
 
     pub(super) fn lifecycle(&self) -> super::PlaybackLifecycle {
         let lifecycle = self.speaker.lifecycle();
-        if self.drained_blocks != 0 && lifecycle == super::PlaybackLifecycle::Drained {
+        if !self.retired
+            && self.drained_blocks != 0
+            && matches!(
+                lifecycle,
+                super::PlaybackLifecycle::Drained | super::PlaybackLifecycle::StoppedClosed
+            )
+        {
             return super::PlaybackLifecycle::Active;
         }
         lifecycle
@@ -255,7 +261,7 @@ mod tests {
                 sink.lifecycle(),
                 super::super::PlaybackLifecycle::StoppedClosed
             );
-            assert_eq!(sink.report().metrics.frames_committed, 1);
+            assert_eq!(sink.report().metrics.frames_committed, 2);
             assert_eq!(
                 sink.event(&wire[..n]),
                 Err(PlaybackFailure::DiscontinuousInput)
