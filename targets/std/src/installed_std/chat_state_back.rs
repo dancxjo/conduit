@@ -300,7 +300,7 @@ fn budget(placement: &conduit_core::PlannedGear) -> Result<BackBudget, String> {
     Ok(BackBudget {
         value_items: 2,
         value_bytes: output + input_extent(placement, configuration.maximum_message_bytes),
-        host_requests: 2,
+        host_requests: placement.host_calls.len(),
         sign_items: 32,
         maximum_value_bytes: output,
     })
