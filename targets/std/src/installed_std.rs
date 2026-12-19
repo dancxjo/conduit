@@ -116,6 +116,7 @@ mod math_backs;
 mod measurement_plot_back;
 #[cfg(test)]
 pub(crate) use measurement_plot_back::tests::plan as measurement_plan_fixture;
+mod completed_reply_text_back;
 mod finite_microphone_back;
 pub(crate) mod finite_microphone_host;
 mod math_host;

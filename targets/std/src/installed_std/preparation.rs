@@ -165,6 +165,12 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
                 .checked_mul(2)
                 .ok_or("finite Tick driver backing overflow")?,
             conduit_std_offers::TIME_EVERY_IMPLEMENTATION => 1,
+            conduit_std_offers::COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION => {
+                bytes = bytes
+                    .checked_add(conduit_ai::MAXIMUM_MODEL_TEXT_BYTES as usize)
+                    .ok_or("finite completed reply text backing overflow")?;
+                0
+            }
             conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION => {
                 bytes = bytes
                     .checked_add(super::local_model_back::REPLY_EVENTS_BACKING_BYTES)

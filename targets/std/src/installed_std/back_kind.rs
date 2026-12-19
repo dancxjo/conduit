@@ -243,6 +243,7 @@ pub(super) enum InstalledBack {
     ChatSubmit(conduit_kernel::scheduler::HostCallBack),
     ChatBoolLiteral(super::chat_availability::BoolLiteral),
     ChatCurrentConnection(super::chat_availability::CurrentConnection),
+    CompletedReplyText(super::completed_reply_text_back::CompletedReplyTextBack),
     BodyConversationContext(BodyConversationContextBack),
     LocalModel(LocalModelBack),
     LocalVision(LocalVisionBack),

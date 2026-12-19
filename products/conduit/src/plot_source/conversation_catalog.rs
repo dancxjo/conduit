@@ -87,7 +87,8 @@ mod tests {
             "chat/state",
             "chat/submit",
             "body/chat-prompt",
-            "llm/generate-flow",
+            "llm/generate-reply-events",
+            "llm/completed-reply-to-text",
         ] {
             assert!(
                 form.expanded
@@ -108,6 +109,11 @@ mod tests {
         source.check().unwrap();
         let authored = source.expand_entry_for_authoring().unwrap();
         assert_eq!(authored.input_bindings.len(), 2);
+        assert!(authored
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| { gear.kind_id.as_str() == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND }));
         assert!(authored
             .expanded
             .gears

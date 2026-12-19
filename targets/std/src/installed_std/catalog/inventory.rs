@@ -257,6 +257,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::chat_state_back::submit::FACTORY,
     &BOOL_LITERAL_FACTORY,
     &CURRENT_CONNECTION_FACTORY,
+    &super::super::completed_reply_text_back::FACTORY,
     &BODY_CONVERSATION_CONTEXT_FACTORY,
     &HTTP_CLIENT_FACTORY,
     &HTTP_SERVER_FACTORY,

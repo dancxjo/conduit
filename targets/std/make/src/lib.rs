@@ -86,6 +86,7 @@ fn package_catalog() -> PackageCatalogContribution {
         .chain([conduit_std_offers::native_chat_authored_state_offer()])
         .chain([conduit_std_offers::native_chat_submit_offer()])
         .chain([
+            conduit_std_offers::completed_reply_to_text_std_offer(),
             conduit_std_offers::generated_reply_speech_commit_offer(),
             conduit_std_offers::environment_recording_history_offer()
                 .expect("shipped original recording Source descriptor"),
