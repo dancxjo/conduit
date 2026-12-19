@@ -21,7 +21,7 @@ use authored::chat_authored_state_contract;
 pub use authored::chat_authored_state_offer;
 
 pub const CHAT_AUTHORED_STATE_KIND: &str = "chat/authored-state";
-pub const CHAT_AUTHORED_STATE_REVISION: &str = "conduit.chat/authored-state@1";
+pub const CHAT_AUTHORED_STATE_REVISION: &str = "conduit.chat/authored-state@2";
 pub const CHAT_STATE_HUMAN_HOST_CALL: &str = "conduit.chat/state-human@1";
 pub const CHAT_STATE_REPLY_HOST_CALL: &str = "conduit.chat/state-reply@1";
 pub const CHAT_STATE_BODY_HOST_CALL: &str = "conduit.chat/state-body@1";
@@ -346,8 +346,8 @@ pub fn install_browser_chat_catalogs(
 
     conduit_face::install_mask_plot_value_aliases(startup)?;
     startup.insert_value_kind_alias(
-        "SpeakableSegment",
-        kind_id(crate::CHAT_REPLY_SEGMENT_VALUE_KIND),
+        "CommittedReplySpeech",
+        kind_id(crate::CHAT_REPLY_EVENT_VALUE_KIND),
     )?;
     for kind in [chat_state_contract(), chat_authored_state_contract()] {
         let name = kind.kind_id.as_str().to_string();

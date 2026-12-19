@@ -10,7 +10,7 @@ pub fn chat_authored_state_offer() -> CapabilityOffer {
             chat_message_host_call(CHAT_STATE_BODY_HOST_CALL),
             host_call(
                 CHAT_STATE_REPLY_HOST_CALL,
-                crate::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES,
+                crate::MAXIMUM_CHAT_REPLY_EVENT_BYTES,
                 MAX_FACE_TOTAL_BYTES as u32,
             ),
         ],
@@ -30,7 +30,7 @@ pub(super) fn chat_authored_state_contract() -> Kind {
     ));
     contract.inputs.push(port(
         "body-reply",
-        crate::CHAT_REPLY_SEGMENT_VALUE_KIND,
+        crate::CHAT_REPLY_EVENT_VALUE_KIND,
         PortDirection::Input,
         PortTemporal::Flow { closes: true },
     ));

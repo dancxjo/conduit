@@ -56,14 +56,14 @@ pub fn native_chat_state_offer() -> CapabilityOffer {
     offer
 }
 
-pub const NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION: &str = "std/chat-authored-state@1";
+pub const NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION: &str = "std/chat-authored-state@2";
 
 pub fn native_chat_authored_state_offer() -> CapabilityOffer {
     let mut offer = conduit_chat::chat_authored_state_offer();
     offer.capability_id = "std/chat-authored-state".into();
     offer.implementation.implementation_id = NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION.into();
-    offer.implementation.execution_profile_id = "std/chat-authored-state-kernel@1".into();
-    offer.implementation.artifact_id = "conduit-std-host/chat-authored-state@1".into();
+    offer.implementation.execution_profile_id = "std/chat-authored-state-kernel@2".into();
+    offer.implementation.artifact_id = "conduit-std-host/chat-authored-state@2".into();
     offer
 }
 

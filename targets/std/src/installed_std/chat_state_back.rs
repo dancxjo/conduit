@@ -88,7 +88,7 @@ impl<const PORTS: usize> StepBack<PORTS> for ChatStateBack {
             (
                 REPLY,
                 REPLY_CALL,
-                conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES,
+                conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES,
             ),
         ];
         let source_count = if self.authored { 4 } else { 2 };
@@ -198,6 +198,8 @@ pub struct ChatStateHost {
     state: ChatFaceState,
     projection: PreparedChatFace,
     bytes: Box<[u8]>,
+    next_reply: u64,
+    reply_open: bool,
 }
 
 #[derive(Default)]
@@ -234,7 +236,32 @@ impl ChatStateHost {
             state: ChatFaceState::new(configuration.clone())?,
             projection: PreparedChatFace::new(configuration)?,
             bytes: vec![0; wire_bytes].into_boxed_slice(),
+            next_reply: 0,
+            reply_open: false,
         })
+    }
+
+    fn receive_reply_event(&mut self, input: &[u8]) -> Result<(), ChatStateRefusal> {
+        let (reply, segment) = conduit_tongues::committed_reply_parts(input)
+            .map_err(|_| ChatStateRefusal::MalformedMessage)?;
+        if reply != self.next_reply {
+            return Err(ChatStateRefusal::MalformedMessage);
+        }
+        if let Some(segment) = segment {
+            self.state
+                .receive_ordered_reply_envelope(segment, !self.reply_open)?;
+            self.reply_open = true;
+        } else {
+            let next = reply
+                .checked_add(1)
+                .ok_or(ChatStateRefusal::SequenceExhausted)?;
+            if self.reply_open {
+                self.state.complete_current_reply()?;
+            }
+            self.next_reply = next;
+            self.reply_open = false;
+        }
+        Ok(())
     }
 
     pub fn execute(
@@ -258,7 +285,7 @@ impl ChatStateHost {
             BODY_CALL => self
                 .state
                 .receive_authored_text(input, BodyChatRole::Body)?,
-            REPLY_CALL => self.state.receive_reply_envelope(input)?,
+            REPLY_CALL => self.receive_reply_event(input)?,
             _ => return Err(ChatHostRefusal::InvalidOperation),
         }
         let face = self.projection.project(&self.state)?;
@@ -341,7 +368,7 @@ pub(super) static AUTHORED_FACTORY: BackFactory = BackFactory {
 
 fn input_extent(placement: &conduit_core::PlannedGear, message_bytes: u32) -> u32 {
     if placement.implementation_id.as_str() == AUTHORED_IMPLEMENTATION {
-        message_bytes.max(conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES)
+        message_bytes.max(conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES)
     } else {
         message_bytes
     }

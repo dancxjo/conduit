@@ -3,7 +3,8 @@ use super::*;
 use crate::FixedEvidenceText;
 use serde::{Deserialize, Serialize};
 
-pub const CHAT_REPLY_SEGMENT_VALUE_KIND: &str = "speech/speakable-text@1";
+pub const CHAT_REPLY_EVENT_VALUE_KIND: &str = "speech/committed-reply-event@1";
+pub const MAXIMUM_CHAT_REPLY_EVENT_BYTES: u32 = 2_065;
 pub const MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES: u32 = 2_048;
 
 #[derive(Deserialize, Serialize)]
@@ -33,6 +34,22 @@ struct CanonicalSegment<'a> {
 impl ChatFaceState {
     /// Record the exact canonical segment carried by an admitted reply Cord.
     pub fn receive_reply_envelope(&mut self, input: &[u8]) -> Result<(), ChatStateRefusal> {
+        self.receive_reply_envelope_with_boundary(input, None)
+    }
+
+    pub fn receive_ordered_reply_envelope(
+        &mut self,
+        input: &[u8],
+        starts_reply: bool,
+    ) -> Result<(), ChatStateRefusal> {
+        self.receive_reply_envelope_with_boundary(input, Some(starts_reply))
+    }
+
+    fn receive_reply_envelope_with_boundary(
+        &mut self,
+        input: &[u8],
+        starts_reply: Option<bool>,
+    ) -> Result<(), ChatStateRefusal> {
         let malformed = ChatStateRefusal::MalformedMessage;
         if input.len() > MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES as usize {
             return Err(ChatStateRefusal::OversizeMessage);
@@ -65,6 +82,17 @@ impl ChatFaceState {
         }
         if consumed != input.len() || input != encoded {
             return Err(malformed);
+        }
+        match starts_reply {
+            Some(true) if canonical.sequence != 0 => return Err(malformed),
+            Some(false)
+                if !self.latest_reply_position().is_some_and(|reply| {
+                    reply.stream() == canonical.stream_identity && !reply.complete
+                }) =>
+            {
+                return Err(malformed)
+            }
+            _ => {}
         }
         self.receive_reply_segment(CommittedChatReplySegment {
             stream: canonical.stream_identity,

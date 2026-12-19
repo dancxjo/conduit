@@ -45,7 +45,7 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
         source
             .replace(
                 ">> line: Text...| <= 256B",
-                ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B\n        >> segment: SpeakableSegment...|",
+                ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B\n        >> segment: CommittedReplySpeech...|",
             )
             .replace("chat: chat/state", "chat: chat/authored-state")
             .replace(
@@ -80,7 +80,7 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
     .chain(authored_roles.then_some((
         "segment",
         PortDirection::Input,
-        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES,
+        conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES,
     )))
     .map(|(name, direction, byte_capacity)| {
         (
@@ -93,7 +93,7 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
                 // The Body report retains each acknowledged Face delivery.
                 item_capacity: if direction == PortDirection::Output {
                     if authored_roles {
-                        4
+                        5
                     } else {
                         3
                     }
@@ -185,12 +185,12 @@ fn selected_chat_state_publishes_canonical_faces_through_ordinary_fores() {
 fn authored_chat_records_roles_from_exact_input_ports() {
     let (mut host, plan) = make_checked_plan(true);
     assert_eq!(
-        conduit_chat::CHAT_REPLY_SEGMENT_VALUE_KIND,
-        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND
+        conduit_chat::CHAT_REPLY_EVENT_VALUE_KIND,
+        conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND
     );
     assert_eq!(
-        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES as usize,
-        conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES
+        conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES as usize,
+        conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES
     );
     let segment = conduit_tongues::SpeakableSegment::new(
         "pete/reply/1".into(),
@@ -204,7 +204,15 @@ fn authored_chat_records_roles_from_exact_input_ports() {
         ("reply", b"Same words.".to_vec()),
         (
             "segment",
-            conduit_tongues::encode_speakable_segment(&segment).unwrap(),
+            conduit_tongues::CommittedReplySpeech::Segment { reply: 0, segment }
+                .encode()
+                .unwrap(),
+        ),
+        (
+            "segment",
+            conduit_tongues::CommittedReplySpeech::Completed { reply: 0 }
+                .encode()
+                .unwrap(),
         ),
     ]
     .map(|(name, bytes)| ExternalForeInput {
@@ -232,6 +240,11 @@ fn authored_chat_records_roles_from_exact_input_ports() {
         property.subject == reply.subject
             && property.name == conduit_chat::CHAT_REPLY_STREAM
             && property.value == conduit_face::FacePropertyValue::Text("pete/reply/1".into())
+    }));
+    assert!(final_face.properties.iter().any(|property| {
+        property.subject == reply.subject
+            && property.name == conduit_chat::CHAT_REPLY_COMPLETE
+            && property.value == conduit_face::FacePropertyValue::Count(1)
     }));
     let roles: Vec<_> = final_face
         .text

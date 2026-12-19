@@ -77,6 +77,21 @@ impl ChatFaceState {
         )
     }
 
+    pub(super) fn latest_reply_position(&self) -> Option<&ReplyPosition> {
+        self.ordered_messages()
+            .filter_map(|row| row.reply.as_ref())
+            .last()
+    }
+
+    /// Close the last row admitted by the selected ordered reply producer.
+    pub fn complete_current_reply(&mut self) -> Result<(), ChatStateRefusal> {
+        let reply = self
+            .latest_reply_position()
+            .cloned()
+            .ok_or(ChatStateRefusal::MalformedMessage)?;
+        self.complete_reply(reply.stream(), reply.sequence)
+    }
+
     /// Close the exact retained stream at its last committed text segment.
     pub fn complete_reply(
         &mut self,

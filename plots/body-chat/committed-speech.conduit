@@ -15,7 +15,6 @@ plot body-chat (
     model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 256, maximum-work-units = 4096, maximum-history-items = 0)
     text: llm/completed-reply-to-text
     commit: speech/commit-streaming-replies
-    segment: speech/reply-segment
 
     available.value >> availability.source
     availability.value >> ui.live
@@ -31,8 +30,7 @@ plot body-chat (
     model.result >> text.reply
     text.text >> prompt.response
     model.result >> commit.generated
-    commit.segments >> segment.replies
-    segment.segment >> ui.body-reply
+    commit.segments >> ui.body-reply
 }
 
 plot resident-body-chat (

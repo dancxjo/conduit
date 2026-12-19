@@ -176,8 +176,8 @@ fn supports_live_input(
     }
     let supported = match port.gear_port_id.as_str() {
         "body-reply" => {
-            port.value_kind.as_str() == conduit_chat::CHAT_REPLY_SEGMENT_VALUE_KIND
-                && port.byte_capacity <= conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES
+            port.value_kind.as_str() == conduit_chat::CHAT_REPLY_EVENT_VALUE_KIND
+                && port.byte_capacity <= conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES
         }
         "body-message" => {
             port.value_kind.as_str() == conduit_text::TEXT_VALUE_KIND
