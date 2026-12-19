@@ -24,7 +24,10 @@ pub(super) use continuity_key::recording::{sign_pending_recording, PendingProduc
 pub(super) use continuity_key::tests::{
     complete as complete_fixture_join, fixture as producer_fixture,
 };
-pub(super) use continuity_key::{sign_member_carrier_challenge, MemberCarrierSigningContext};
+pub(super) use continuity_key::{
+    sign_member_carrier_challenge, sign_member_carrier_with_checked_scope,
+    MemberCarrierSigningContext,
+};
 #[path = "durable_host_membership/owner_pin.rs"]
 mod owner_pin;
 #[cfg(unix)]
