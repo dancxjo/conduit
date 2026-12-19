@@ -5,10 +5,10 @@ use conduit_planner::{
 };
 use std::collections::BTreeMap;
 
-pub(super) fn admit(
+pub(crate) fn admit(
     plot: &conduit_plot::ExpandedAuthoringPlot,
     selected: &PlacementChoices,
-    host: &HostAdvertisement,
+    hosts: &[HostAdvertisement],
     cords: &mut BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     boundaries: &mut BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 ) -> Result<(), String> {
@@ -34,12 +34,15 @@ pub(super) fn admit(
             .by_gear
             .get(gear)
             .ok_or("resident Chat has an unplaced Gear")?;
-        host.capabilities
+        hosts
             .iter()
-            .find(|offer| {
-                placement.host_id == host.host_id && placement.capability_id == offer.capability_id
+            .find(|host| placement.host_id == host.host_id)
+            .and_then(|host| {
+                host.capabilities
+                    .iter()
+                    .find(|offer| placement.capability_id == offer.capability_id)
             })
-            .ok_or_else(|| "resident Chat Gear has no exact local Back".into())
+            .ok_or_else(|| "resident Chat Gear has no exact selected Back".into())
     };
     if offer(&input.gear_id)?
         .implementation

@@ -37,7 +37,7 @@ fn owner_chat_plan_admits_exact_fores_and_respects_each_selected_cord() {
     let mut cords = BTreeMap::new();
     let mut boundaries = BTreeMap::new();
 
-    admit(&plot, &placements, &hosts[0], &mut cords, &mut boundaries).unwrap();
+    admit(&plot, &placements, &hosts, &mut cords, &mut boundaries).unwrap();
     assert_eq!(boundaries.len(), 2);
     assert_eq!(cords.len(), 3);
     for ((_, port, _, _), limit) in &cords {

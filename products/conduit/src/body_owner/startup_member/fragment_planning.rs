@@ -154,6 +154,15 @@ impl Owner {
                 .all(|placement| placement.host_id == owner.host_id);
             let mut cord_limits = selected.cord_limits.clone();
             let mut fore_limits = selected.fore_limits.clone();
+            if !selected.mask {
+                super::super::planning::chat::admit(
+                    &checked,
+                    selected.placements,
+                    &hosts,
+                    &mut cord_limits,
+                    &mut fore_limits,
+                )?;
+            }
             let reading = if local_only && !selected.mask {
                 super::super::planning::reading_output::admit(
                     &checked,

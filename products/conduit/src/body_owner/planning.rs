@@ -8,7 +8,7 @@ use conduit_core::{
 use std::collections::BTreeMap;
 
 #[path = "planning/chat.rs"]
-mod chat;
+pub(super) mod chat;
 #[path = "planning/reading_output.rs"]
 pub(super) mod reading_output;
 
@@ -227,7 +227,7 @@ impl Owner {
         chat::admit(
             plot,
             &placements,
-            &hosts[0],
+            &hosts,
             &mut connection_queues,
             &mut boundaries,
         )?;
