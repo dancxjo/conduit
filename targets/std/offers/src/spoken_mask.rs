@@ -192,14 +192,7 @@ pub fn spoken_mask_offers() -> Vec<CapabilityOffer> {
             vec![],
             vec![],
         ),
-        semantic_offer(
-            conduit_face::CLOSING_NO_INTERACTION_KIND,
-            "spoken-mask-no-interaction",
-            NO_INTERACTION_IMPLEMENTATION,
-            vec![],
-            vec![],
-            vec![],
-        ),
+        closing_no_interaction_offer(),
     ]
 }
 
@@ -215,6 +208,17 @@ pub fn generated_stream_speech_offer() -> CapabilityOffer {
             conduit_face::MAX_GENERATIVE_PRESENTER_OUTPUT_BYTES as u32,
             1024,
         )],
+        vec![],
+        vec![],
+    )
+}
+
+pub fn closing_no_interaction_offer() -> CapabilityOffer {
+    semantic_offer(
+        conduit_face::CLOSING_NO_INTERACTION_KIND,
+        "spoken-mask-no-interaction",
+        NO_INTERACTION_IMPLEMENTATION,
+        vec![],
         vec![],
         vec![],
     )

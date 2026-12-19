@@ -106,6 +106,9 @@ impl StdHost {
                     | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
                     | conduit_std_offers::COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::REPLY_SEGMENT_STD_IMPLEMENTATION
+                    | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
+                    | conduit_std_offers::STANDING_SPOKEN_SHOW_IMPLEMENTATION
+                    | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
@@ -385,6 +388,9 @@ impl StdHost {
             candidate_capabilities.push(conduit_std_offers::reply_segment_std_offer());
         }
         for offer in [
+            conduit_std_offers::audio_convert_pcm_reply_offer(),
+            conduit_std_offers::standing_spoken_show_offer(),
+            conduit_std_offers::closing_no_interaction_offer(),
             conduit_std_offers::body_chat_prompt_std_offer(),
             conduit_std_offers::body_conversation_context_std_offer(),
             conduit_std_offers::committed_turn_to_text_std_offer(),
