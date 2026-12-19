@@ -3,9 +3,56 @@ use conduit_body::BodyPlan;
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_std_host::{
-    spoken_face_mask::{ObservedReadingPacket, SpokenFaceSession, SpokenTurnReceipt},
+    spoken_face_mask::{
+        ObservedReadingPacket, SpokenChatReply, SpokenDelivery, SpokenFaceSession, SpokenSegment,
+        SpokenTurnOutcome, SpokenTurnReceipt,
+    },
     CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
+
+/// The ordinary output accepts the same packet and speaker receipt for an
+/// ambient reading or a sequence of committed Chat Face rows.
+pub(super) enum SelectedReading<'a> {
+    Face(&'a mut SpokenFaceSession),
+    Reply(&'a mut SpokenChatReply),
+}
+
+impl SelectedReading<'_> {
+    fn next(&mut self) -> Result<Option<SpokenSegment>, String> {
+        match self {
+            Self::Face(reader) => reader.next_segment().map_err(|error| format!("{error:?}")),
+            Self::Reply(reader) => reader
+                .next_segment_up_to(conduit_tongues::MAXIMUM_SPEAKABLE_SEGMENT_BYTES)
+                .map_err(|error| format!("{error:?}")),
+        }
+    }
+
+    fn acknowledge(
+        &mut self,
+        delivery: SpokenDelivery,
+    ) -> Result<Option<SpokenTurnReceipt>, String> {
+        match self {
+            Self::Face(reader) => reader
+                .acknowledge(delivery)
+                .map_err(|error| format!("{error:?}")),
+            Self::Reply(reader) => reader
+                .acknowledge(delivery)
+                .map_err(|error| format!("{error:?}")),
+        }
+    }
+
+    fn finished(&self, receipt: Option<&SpokenTurnReceipt>) -> Result<bool, String> {
+        match self {
+            Self::Face(_) => Ok(true),
+            Self::Reply(reader) => {
+                if receipt.is_some_and(|receipt| receipt.outcome != SpokenTurnOutcome::Completed) {
+                    return Ok(true);
+                }
+                reader.is_complete().map_err(|error| format!("{error:?}"))
+            }
+        }
+    }
+}
 
 struct InFlightReading {
     packet: ObservedReadingPacket,
@@ -137,7 +184,7 @@ impl ReadingOutput {
     /// reached its terminal receipt. A full Cord keeps the original packet.
     pub(super) fn advance(
         &mut self,
-        reader: &mut SpokenFaceSession,
+        mut reader: SelectedReading<'_>,
         receipt: &MemberFragmentPreparationReceipt,
         active: &mut CommittedMemberFragments,
     ) -> Result<(bool, bool), String> {
@@ -152,11 +199,9 @@ impl ReadingOutput {
             .filter(|member| member.identity() == play)
             .ok_or("spoken output differs from its original protected Play")?;
         if self.pending.is_none() {
-            let Some(segment) = reader
-                .next_segment()
-                .map_err(|error| format!("{error:?}"))?
-            else {
-                return Ok((true, true));
+            let Some(segment) = reader.next()? else {
+                let finished = reader.finished(None)?;
+                return Ok((finished, finished));
             };
             let packet = ObservedReadingPacket::prepare(
                 segment,
@@ -222,7 +267,7 @@ impl ReadingOutput {
             let completed = reader
                 .acknowledge(delivery)
                 .map_err(|error| format!("acknowledge selected speech output: {error:?}"))?;
-            let ended = completed.is_some();
+            let ended = completed.is_some() && reader.finished(completed.as_ref())?;
             if let Some(completed) = completed {
                 self.last_reading = Some(completed);
             }

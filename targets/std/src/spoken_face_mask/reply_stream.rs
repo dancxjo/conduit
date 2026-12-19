@@ -97,6 +97,10 @@ impl SpokenChatReply {
         Ok(complete)
     }
 
+    pub fn has_pending_row(&self) -> bool {
+        self.reading_segment
+    }
+
     /// The exact source required by the existing selected speaker executor.
     pub fn source(&self) -> (&Face, &MaskShow) {
         (self.reader.face(), self.reader.show())

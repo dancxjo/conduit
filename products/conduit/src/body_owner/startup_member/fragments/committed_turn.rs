@@ -1,16 +1,25 @@
 //! Admit committed recognition through the current spoken Mask in the same Wake.
-use super::Owner;
+use super::{reading_output::SelectedReading, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
-    spoken_face_mask::{CommittedSpokenTurn, SpokenFaceRefusal, SpokenFaceSession},
+    spoken_face_mask::{
+        CommittedSpokenTurn, SpokenChatReply, SpokenFaceRefusal, SpokenFaceSession,
+    },
     BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 const TURN_BYTES: usize = conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES;
 const FOLLOWUP_WINDOW: Duration = Duration::from_secs(45);
+
+struct AwaitingReply {
+    prior_streams: BTreeSet<String>,
+    reader: Option<SpokenChatReply>,
+    deadline: Instant,
+}
 
 pub(super) struct CommittedTurn {
     fragment: FragmentId,
@@ -21,6 +30,7 @@ pub(super) struct CommittedTurn {
     pending: Option<(u64, usize)>,
     bytes: [u8; TURN_BYTES],
     reading: Option<SpokenFaceSession>,
+    reply: Option<AwaitingReply>,
     output: Option<super::reading_output::ReadingOutput>,
 }
 
@@ -77,6 +87,7 @@ impl CommittedTurn {
                     pending: None,
                     bytes: [0; TURN_BYTES],
                     reading: None,
+                    reply: None,
                     output: super::reading_output::ReadingOutput::prepare(plan, host)?,
                 });
             }
@@ -104,7 +115,8 @@ impl CommittedTurn {
                 .output
                 .as_mut()
                 .ok_or("active reading lost its selected output")?;
-            let (progressed, ended) = output.advance(reader, receipt, active)?;
+            let (progressed, ended) =
+                output.advance(SelectedReading::Face(reader), receipt, active)?;
             if ended {
                 self.reading = None;
                 self.active_until = Some(
@@ -114,6 +126,9 @@ impl CommittedTurn {
                 );
             }
             return Ok(progressed);
+        }
+        if self.reply.is_some() {
+            return self.advance_reply(owner, receipt, active, mask);
         }
         let newly_delivered = if self.pending.is_none() {
             let index = receipt
@@ -140,6 +155,69 @@ impl CommittedTurn {
             false
         };
         Ok(self.dispatch(owner, &receipt.global_play, mask)? || newly_delivered)
+    }
+
+    fn advance_reply(
+        &mut self,
+        owner: &mut Owner,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &mut CommittedMemberFragments,
+        mask: Option<&super::mask_boundary::MaskBoundary>,
+    ) -> Result<bool, String> {
+        let pending = self.reply.as_mut().expect("retained reply");
+        if pending
+            .reader
+            .as_ref()
+            .is_none_or(|reader| !reader.has_pending_row())
+        {
+            if Instant::now() >= pending.deadline {
+                self.reply = None;
+                return Ok(true);
+            }
+            let face = owner.local_face_snapshot()?;
+            if pending
+                .reader
+                .as_ref()
+                .is_none_or(|reader| face.revision > reader.source().0.revision)
+            {
+                let Some(show) = current_spoken_show(owner, &face, mask) else {
+                    return Ok(false);
+                };
+                if let Some(reader) = pending.reader.as_mut() {
+                    reader
+                        .refresh(face, show)
+                        .map_err(|error| format!("refresh spoken reply: {error:?}"))?;
+                } else {
+                    let mut fresh = reply_streams(&face)
+                        .filter(|stream| !pending.prior_streams.contains(*stream));
+                    let Some(stream) = fresh.next() else {
+                        return Ok(false);
+                    };
+                    if fresh.any(|other| other != stream) {
+                        return Err("spoken turn has more than one new Chat reply".into());
+                    }
+                    let stream = stream.to_owned();
+                    pending.reader = Some(
+                        SpokenChatReply::new(face, show, &stream)
+                            .map_err(|error| format!("prepare spoken reply: {error:?}"))?,
+                    );
+                }
+            }
+        }
+        let Some(reader) = pending.reader.as_mut() else {
+            return Ok(false);
+        };
+        let output = self
+            .output
+            .as_mut()
+            .ok_or("spoken reply lost its selected output")?;
+        let (progressed, ended) =
+            output.advance(SelectedReading::Reply(reader), receipt, active)?;
+        if ended {
+            self.reply = None;
+            self.active_until = Instant::now().checked_add(FOLLOWUP_WINDOW);
+        }
+        Ok(progressed)
     }
 
     fn dispatch(
@@ -183,19 +261,7 @@ impl CommittedTurn {
         {
             return Err("committed recognition differs from the current Body Face".into());
         }
-        let show = mask
-            .and_then(|mask| mask.current_show(&face).cloned())
-            .or_else(|| {
-                owner.selected_owner_show().ok().filter(|show| {
-                    show.planned_mask
-                        .plan
-                        .fragments
-                        .iter()
-                        .flat_map(|fragment| &fragment.placements)
-                        .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
-                })
-            });
-        let Some(show) = show else {
+        let Some(show) = current_spoken_show(owner, &face, mask) else {
             return Ok(false);
         };
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
@@ -225,7 +291,15 @@ impl CommittedTurn {
         match turn {
             CommittedSpokenTurn::Chat(interaction) => {
                 match owner.submit_resident_chat(&face, &show, &interaction)? {
-                    BodyLiveForeAdmission::Accepted { .. } => {}
+                    BodyLiveForeAdmission::Accepted { .. } => {
+                        if self.output.is_some() {
+                            self.reply = Some(AwaitingReply {
+                                prior_streams: reply_streams(&face).map(str::to_owned).collect(),
+                                reader: None,
+                                deadline,
+                            });
+                        }
+                    }
                     BodyLiveForeAdmission::Full => return Ok(false),
                 }
             }
@@ -245,4 +319,35 @@ impl CommittedTurn {
         self.bytes[..length].fill(0);
         self.pending = None;
     }
+}
+
+fn current_spoken_show(
+    owner: &mut Owner,
+    face: &conduit_face::Face,
+    mask: Option<&super::mask_boundary::MaskBoundary>,
+) -> Option<conduit_face::MaskShow> {
+    mask.and_then(|mask| mask.current_show(face).cloned())
+        .or_else(|| {
+            owner.selected_owner_show().ok().filter(|show| {
+                show.planned_mask
+                    .plan
+                    .fragments
+                    .iter()
+                    .flat_map(|fragment| &fragment.placements)
+                    .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
+            })
+        })
+}
+
+fn reply_streams(face: &conduit_face::Face) -> impl Iterator<Item = &str> {
+    face.properties
+        .iter()
+        .filter_map(|property| match &property.value {
+            conduit_face::FacePropertyValue::Text(stream)
+                if property.name == conduit_chat::CHAT_REPLY_STREAM =>
+            {
+                Some(stream.as_str())
+            }
+            _ => None,
+        })
 }
