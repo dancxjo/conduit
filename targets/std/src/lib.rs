@@ -591,6 +591,7 @@ fn add_local_model_offers(
     advertisement.capabilities.extend([
         conduit_std_offers::house_prompt_std_offer(),
         conduit_std_offers::body_chat_prompt_std_offer(),
+        conduit_std_offers::seeded_body_chat_prompt_std_offer(),
         conduit_std_offers::episode_compose_offer(),
         conduit_std_offers::episode_experience_compose_offer(),
         conduit_std_offers::episode_recall_experience_offer(),

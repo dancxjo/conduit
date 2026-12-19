@@ -12,6 +12,22 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static SEEDED_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Feedback {
+    Seed,
+    Ready,
+    Response,
+}
+
+// The seeded Back orders the exact Host Calls canonically by contract ID.
+const SEEDED_CALLS_BY_INPUT: [HostCallId; 3] = [HostCallId(1), HostCallId(2), HostCallId(0)];
+
 pub(super) struct BodyChatPromptBack {
     pending: Option<RequestId>,
     next_request: u32,
@@ -19,6 +35,7 @@ pub(super) struct BodyChatPromptBack {
     emit_human: bool,
     context_ready: bool,
     awaiting_response: bool,
+    feedback: Option<Feedback>,
     closed: [bool; 3],
 }
 
@@ -44,6 +61,9 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("ready Body Chat human-message output");
                         self.queued_human = None;
                         self.awaiting_response = io.input_connected(PortId(1));
+                        if self.feedback.is_some() {
+                            self.feedback = Some(Feedback::Response);
+                        }
                     } else {
                         let output_port = PortId(2);
                         let publish = io.output_connected(output_port);
@@ -53,6 +73,9 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                         io.consume_host_completion()
                             .expect("observed Body Chat response completion");
                         self.awaiting_response = false;
+                        if self.feedback.is_some() {
+                            self.feedback = Some(Feedback::Ready);
+                        }
                         if publish {
                             io.send(output_port, output.value)
                                 .expect("ready Body Chat response output");
@@ -83,6 +106,20 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             let Some(value) = io.input(id) else {
                 continue;
             };
+            if let Some(feedback) = self.feedback {
+                match (port, feedback, value.byte_len) {
+                    (1, Feedback::Seed, 0) => {
+                        io.consume(id).expect("present Body Chat feedback seed");
+                        self.feedback = Some(Feedback::Ready);
+                        return StepOutcome::Progress;
+                    }
+                    (1, Feedback::Response, bytes) if bytes > 0 => {}
+                    (1, _, _) => return step_fail(FailureCode::InvalidInput, 8),
+                    (0, Feedback::Ready, _) if self.context_ready => {}
+                    (0, _, _) => continue,
+                    _ => {}
+                }
+            }
             let maximum = if port == 2 {
                 conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
             } else {
@@ -101,7 +138,12 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            let call = if self.feedback.is_some() {
+                SEEDED_CALLS_BY_INPUT[usize::from(port)]
+            } else {
+                HostCallId(port)
+            };
+            io.request_host_call(request, call, input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -185,7 +227,11 @@ impl BodyChatPromptHost {
 }
 
 fn selects_prompt(placement: &PlannedGear) -> bool {
-    placement.implementation_id.as_str() == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            | conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION
+    )
 }
 
 pub(super) fn retained_backing_bytes(
@@ -227,12 +273,19 @@ pub(super) fn prepare_hosts(
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_chat_prompt_std_offer();
+    let offer = if placement.implementation_id.as_str()
+        == conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION
+    {
+        conduit_std_offers::seeded_body_chat_prompt_std_offer()
+    } else {
+        conduit_std_offers::body_chat_prompt_std_offer()
+    };
     if placement.kind_id != offer.kind_id
+        || placement.capability_id != offer.capability_id
         || placement.kind_contract_revision != offer.kind_contract_revision
         || placement.execution_profile_id.as_str()
             != conduit_std_offers::BODY_CHAT_PROMPT_STD_PROFILE
-        || placement.artifact_id.as_str() != conduit_std_offers::BODY_CHAT_PROMPT_STD_ARTIFACT
+        || placement.artifact_id != offer.implementation.artifact_id
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
@@ -262,6 +315,9 @@ fn prepare(
         next_request: 0,
         queued_human: None,
         emit_human: false,
+        feedback: (placement.implementation_id.as_str()
+            == conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION)
+            .then_some(Feedback::Seed),
         context_ready: false,
         awaiting_response: false,
         closed: [false; 3],
@@ -323,6 +379,7 @@ mod tests {
             queued_human: None,
             emit_human: false,
             context_ready: false,
+            feedback: None,
             awaiting_response: false,
             closed: [false; 3],
         };
@@ -439,6 +496,129 @@ mod tests {
             assert_eq!(probe.finish(), 0);
             reference.record_response(reply).unwrap();
         }
+    }
+
+    #[test]
+    fn seeded_prompt_discards_only_the_seed_and_serializes_replies() {
+        use conduit_kernel::HostCallOutcome;
+
+        let mut back = BodyChatPromptBack {
+            pending: None,
+            next_request: 0,
+            queued_human: None,
+            emit_human: false,
+            feedback: Some(Feedback::Seed),
+            context_ready: false,
+            awaiting_response: false,
+            closed: [false; 3],
+        };
+        let value = |slot, byte_len| ValueRef {
+            slot,
+            generation: 1,
+            byte_len,
+        };
+        let human = value(1, 20);
+        let seed = value(2, 0);
+        let context = value(3, 96);
+        let reply = value(4, 24);
+        let request = value(5, 128);
+        let step = |back: &mut BodyChatPromptBack, io: &mut StepIo<3>| {
+            back.step(io, &StepInputBytes::test_frame([None; 3], None))
+        };
+        let outputs = [Some(4096), Some(256), Some(256)];
+
+        let mut missing_context =
+            StepIo::test_frame([Some(human), None, None], [false; 3], outputs, None, 8);
+        assert_eq!(step(&mut back, &mut missing_context), StepOutcome::Await);
+        let mut initial_context = StepIo::test_frame(
+            [Some(human), Some(seed), Some(context)],
+            [false; 3],
+            outputs,
+            None,
+            8,
+        );
+        assert_eq!(step(&mut back, &mut initial_context), StepOutcome::Progress);
+        assert_eq!(
+            initial_context.test_host_request().unwrap().1,
+            HostCallId(0)
+        );
+
+        let completed = |request, output| {
+            Some((
+                RequestId(request),
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output,
+                    failure: None,
+                },
+            ))
+        };
+        let mut context_ready = StepIo::test_frame(
+            [Some(human), Some(seed), None],
+            [false; 3],
+            outputs,
+            completed(0, None),
+            8,
+        );
+        assert_eq!(step(&mut back, &mut context_ready), StepOutcome::Progress);
+        let mut feed_seed = StepIo::test_frame(
+            [Some(human), Some(seed), None],
+            [false; 3],
+            outputs,
+            None,
+            8,
+        );
+        assert_eq!(step(&mut back, &mut feed_seed), StepOutcome::Progress);
+        assert!(feed_seed.test_consumed(PortId(1)));
+        assert!(feed_seed.test_host_request().is_none());
+        assert!(feed_seed.test_output(PortId(2)).is_none());
+
+        let mut first = StepIo::test_frame([Some(human), None, None], [false; 3], outputs, None, 8);
+        assert_eq!(step(&mut back, &mut first), StepOutcome::Progress);
+        assert_eq!(first.test_host_request().unwrap().1, HostCallId(1));
+        let mut first_ready = StepIo::test_frame(
+            [None; 3],
+            [false; 3],
+            outputs,
+            completed(1, Some(BoundedValueRef::new(request, 4096).unwrap())),
+            8,
+        );
+        assert_eq!(step(&mut back, &mut first_ready), StepOutcome::Progress);
+
+        let mut early_next =
+            StepIo::test_frame([Some(human), None, None], [false; 3], outputs, None, 8);
+        assert_eq!(step(&mut back, &mut early_next), StepOutcome::Await);
+        assert!(!early_next.test_consumed(PortId(0)));
+        let mut duplicate_seed =
+            StepIo::test_frame([None, Some(seed), None], [false; 3], outputs, None, 8);
+        assert!(matches!(
+            step(&mut back, &mut duplicate_seed),
+            StepOutcome::Fail(_)
+        ));
+
+        let mut real_reply = StepIo::test_frame(
+            [Some(human), Some(reply), None],
+            [false; 3],
+            outputs,
+            None,
+            8,
+        );
+        assert_eq!(step(&mut back, &mut real_reply), StepOutcome::Progress);
+        assert_eq!(real_reply.test_host_request().unwrap().1, HostCallId(2));
+        assert!(!real_reply.test_consumed(PortId(0)));
+        let mut reply_ready = StepIo::test_frame(
+            [None; 3],
+            [false; 3],
+            outputs,
+            completed(2, Some(BoundedValueRef::new(reply, 256).unwrap())),
+            8,
+        );
+        assert_eq!(step(&mut back, &mut reply_ready), StepOutcome::Progress);
+        assert_eq!(reply_ready.test_output(PortId(2)), Some(reply));
+        let mut second =
+            StepIo::test_frame([Some(human), None, None], [false; 3], outputs, None, 8);
+        assert_eq!(step(&mut back, &mut second), StepOutcome::Progress);
+        assert_eq!(second.test_host_request().unwrap().1, HostCallId(1));
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub(super) fn install(
     conduit_semantic_catalog::install_value_primitive_catalogs(startup, profiles)?;
     conduit_chat::install_body_chat_catalog(startup, profiles)?;
     conduit_semantic_catalog::install_seeded_text_flow_kind(startup, profiles)?;
+    conduit_chat::install_seeded_body_chat_prompt_kind(startup, profiles)?;
     for kind in [
         conduit_std_offers::spoken_segment_forward_contract(),
         conduit_std_offers::playback_receipt_forward_contract(),

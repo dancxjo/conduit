@@ -69,6 +69,10 @@ mod episode_outcome;
 pub use episode_integration::*;
 mod body_chat;
 pub use body_chat::*;
+#[cfg(feature = "plot-catalog")]
+mod seeded_chat_prompt;
+#[cfg(feature = "plot-catalog")]
+pub use seeded_chat_prompt::*;
 mod conversation_request_evidence;
 #[cfg(feature = "conversation-flow")]
 mod episode_loop;

@@ -56,6 +56,24 @@ pub fn body_chat_prompt_std_offer() -> CapabilityOffer {
     .build()
 }
 
+pub const SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION: &str = "std/seeded-body-chat-prompt@1";
+
+pub fn seeded_body_chat_prompt_std_offer() -> CapabilityOffer {
+    let mut offer = body_chat_prompt_std_offer();
+    let kind = conduit_chat::seeded_body_chat_prompt_semantic_contract();
+    offer.kind_id = kind.kind_id.clone();
+    offer.kind_contract_revision = kind.kind_contract_revision.clone();
+    offer.semantic_contract = kind.semantic_contract();
+    offer.capability_id = "seeded-body-chat-prompt".into();
+    offer.implementation.implementation_id = SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION.into();
+    offer.implementation.artifact_id = "conduit-std-host/seeded-body-chat-prompt@1".into();
+    for call in &mut offer.host_calls {
+        call.target_kind = Some(kind.kind_id.clone());
+    }
+    offer.host_calls.sort();
+    offer
+}
+
 pub fn body_conversation_context_std_offer() -> CapabilityOffer {
     let contract = conduit_chat::body_conversation_context_semantic_contract();
     let target_kind = contract.kind_id.clone();
