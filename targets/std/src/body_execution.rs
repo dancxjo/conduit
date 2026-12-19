@@ -106,6 +106,12 @@ pub struct BodyRunRequest<'a> {
 pub trait BodyForeOutputAdapter {
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String>;
 
+    /// Observe a delivery after the kernel records its terminal acknowledgement.
+    /// A failed observation leaves the confirmed delivery in the Body report.
+    fn observe_delivered(&mut self, _output: &ExternalForeDelivery) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Opt in to funded local output alongside the selected live Patchbay input.
     fn accepts_patchbay_fore_output(&self) -> bool {
         false

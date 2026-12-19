@@ -346,6 +346,10 @@ impl<'a> BodyForeRoute<'a> {
                 let delivery_index = self.deliveries.len();
                 self.deliveries.push(delivery);
                 let delivery = &self.deliveries[delivery_index];
+                output
+                    .as_deref_mut()
+                    .expect("acknowledged delivery has an installed adapter")
+                    .observe_delivered(delivery)?;
                 if slots.input_origin.is_none() {
                     if let Some(map) = map.as_deref_mut() {
                         map.acknowledge_lowered(

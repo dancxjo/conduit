@@ -164,6 +164,15 @@ impl BodyForeOutputAdapter for Owner<'_> {
     }
 
     fn deliver(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
+        if delivery.track == ConnectionTrack::Payload
+            && delivery.front_port_id.as_str() != "chat-face"
+        {
+            return Err("Chat adapter received an unselected output".into());
+        }
+        Ok(())
+    }
+
+    fn observe_delivered(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
         if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }

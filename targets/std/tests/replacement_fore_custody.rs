@@ -28,6 +28,10 @@ impl BodyForeOutputAdapter for EffectThenError {
         self.received.push(delivery.clone());
         Err("external acknowledgement lost after effect".into())
     }
+
+    fn observe_delivered(&mut self, _: &ExternalForeDelivery) -> Result<(), String> {
+        panic!("an uncertain Fore effect cannot publish a delivered observation")
+    }
 }
 
 #[test]

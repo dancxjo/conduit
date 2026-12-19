@@ -47,6 +47,15 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
     }
 
     fn deliver(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
+        if delivery.track == ConnectionTrack::Payload
+            && delivery.front_port_id.as_str() != "chat-face"
+        {
+            return Err("Chat adapter received an unselected output".into());
+        }
+        Ok(())
+    }
+
+    fn observe_delivered(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
         if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }
@@ -55,7 +64,7 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
         let index = self.outputs;
         self.outputs += 1;
         if index == 0 || index == 5 {
-            return self.interactions.deliver(delivery);
+            return self.interactions.observe_delivered(delivery);
         }
         if index == 1 {
             assert!(face.text.iter().any(|row| row.text == TYPED));
@@ -88,7 +97,7 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
             self.replies.close()?;
             // The ordinary committed spoken interaction is offered only after
             // all three reply rows appeared, using the same running Wake.
-            self.interactions.deliver(delivery)
+            self.interactions.observe_delivered(delivery)
         }
     }
 }
