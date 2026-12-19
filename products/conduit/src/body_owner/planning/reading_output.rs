@@ -33,7 +33,7 @@ pub(crate) fn admit(
         conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND,
     ) || !front_matches(
         front_output,
-        conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND,
+        conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_VALUE_KIND,
     ) {
         return Ok(None);
     }
@@ -89,7 +89,8 @@ pub(crate) fn admit(
                     && &cord.sink_gear_id == sink
                     && cord.sink_port_id.as_str() == "audio"
                     && cord.track == ConnectionTrack::Payload
-                    && cord.value_kind.as_str() == conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+                    && cord.value_kind.as_str()
+                        == conduit_std_host::spoken_face_mask::PCM_REPLY_EVENT_VALUE_KIND
             })
             .ok_or("reading output lacks its exact ordered PCM Cord")?;
         cords.insert(
@@ -114,7 +115,7 @@ pub(crate) fn admit(
         (
             PortDirection::Output,
             output,
-            conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32,
+            conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_BYTES as u32,
         ),
     ] {
         boundaries.insert(

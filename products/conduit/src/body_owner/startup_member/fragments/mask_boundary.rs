@@ -12,6 +12,7 @@ use conduit_std_host::{
     MemberFragmentPreparationReceipt,
 };
 
+#[path = "mask_boundary/standing.rs"]
 mod standing;
 
 struct PendingFace {

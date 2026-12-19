@@ -138,7 +138,8 @@ impl ReadingOutput {
                             && cord.sink_placement_id == to.placement_id
                             && cord.sink_port_id.as_str() == "audio"
                             && cord.track == ConnectionTrack::Payload
-                            && cord.value_kind.as_str() == conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
+                            && cord.value_kind.as_str()
+                                == conduit_std_host::spoken_face_mask::PCM_REPLY_EVENT_VALUE_KIND
                             && cord.selected_line.is_none()
                     })
                 };
@@ -169,8 +170,9 @@ impl ReadingOutput {
                     && port.placement_id == speaker.placement_id
                     && port.gear_port_id.as_str() == "completion"
                     && port.value_kind.as_str()
-                        == conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND
-                    && port.byte_capacity as usize >= conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES
+                        == conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_VALUE_KIND
+                    && port.byte_capacity as usize
+                        >= conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_BYTES
             });
             let (Some(input), Some(output)) = (inputs.clone().next(), outputs.clone().next())
             else {

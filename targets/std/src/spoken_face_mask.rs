@@ -472,3 +472,8 @@ impl SpokenFaceSession {
 fn sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
+
+pub use conduit_audio::{
+    PCM_REPLY_EVENT_VALUE_KIND, REPLY_PLAYBACK_COMPLETION_BYTES,
+    REPLY_PLAYBACK_COMPLETION_VALUE_KIND,
+};

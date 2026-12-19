@@ -20,6 +20,7 @@ mod committed_turn;
 mod local_participant;
 #[path = "fragments/mask_boundary.rs"]
 mod mask_boundary;
+#[path = "fragments/reading_output.rs"]
 mod reading_output;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 use local_participant::LocalParticipant;

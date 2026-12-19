@@ -388,6 +388,7 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
         discovery
             .declared_language_coverage()
             .ok_or("speech provider has no reviewed Language coverage")?
+            .clone()
             .encode()
             .map_err(|error| format!("encode selected Language coverage: {error:?}"))?,
     );
