@@ -229,13 +229,16 @@ impl EspeakDiscovery {
         let mut remaining = MAXIMUM_FILES;
         collect(&data_root, &data_root, 0, &mut remaining, &mut files)?;
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut hash = Sha256::new();
+        use sha2_dispatch::{Digest as DispatchDigest, Sha256 as DispatchSha256};
+
+        let mut hash = DispatchSha256::new();
+        let mut buffer = [0; 8192];
         hash.update(
             b"conduit.ryan-onnx/provider-closure@1\0raw-22050-mono-noise-0.4-0.4-length-1.08\0",
         );
         let mut bytes = 0u64;
         for (name, path) in &files {
-            let mut file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
+            let file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
             let size = file
                 .metadata()
                 .map_err(|_| EspeakFailure::InvalidProvider)?
@@ -244,10 +247,21 @@ impl EspeakDiscovery {
                 .checked_add(size)
                 .filter(|n| *n <= 512 * 1024 * 1024)
                 .ok_or(EspeakFailure::InvalidProvider)?;
-            field(&mut hash, name.as_bytes());
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
             hash.update(size.to_le_bytes());
-            let read = std::io::copy(&mut (&mut file).take(size + 1), &mut hash)
-                .map_err(|_| EspeakFailure::ProviderChanged)?;
+            let mut file = file.take(size + 1);
+            let mut read = 0;
+            loop {
+                let count = file
+                    .read(&mut buffer)
+                    .map_err(|_| EspeakFailure::ProviderChanged)?;
+                if count == 0 {
+                    break;
+                }
+                read += count as u64;
+                hash.update(&buffer[..count]);
+            }
             if read != size {
                 return Err(EspeakFailure::ProviderChanged);
             }
