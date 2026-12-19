@@ -260,3 +260,33 @@ fn live_cadenced_operator_recalls_across_a_replacement_host() {
     );
     println!("Live cadenced operator: episodes 1, 2, 3; one Body/Wake; distinct Plans, Plays, source Signs and model runs; historical label recalled.");
 }
+
+#[test]
+fn dry_run_json_reports_the_exact_cadence_without_plain_text() {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args([
+            "--dry-run",
+            "--json",
+            "prove",
+            "pete",
+            "std-cognition",
+            "--utterance",
+            "first",
+            "--utterance",
+            "second",
+            "--reflection-after",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "schema": "conduit.pete/cognition-dry-run@1",
+            "utterances": 2,
+            "reflections": 1,
+        })
+    );
+}
