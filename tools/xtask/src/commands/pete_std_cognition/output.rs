@@ -7,6 +7,7 @@ pub(super) struct EpisodeOutput {
     checkpoint_episode: u64,
     delivered_episode: u64,
     acknowledged_episode: u64,
+    print_response: bool,
 }
 
 impl ExternalForeOutputAdapter for EpisodeOutput {
@@ -26,7 +27,8 @@ impl ExternalForeOutputAdapter for EpisodeOutput {
             archive_episode(archive, &episode, &delivery.bytes)?;
         }
         match episode.response() {
-            Some(response) => println!("{}", response.content()),
+            Some(response) if self.print_response => println!("{}", response.content()),
+            Some(_) => (),
             None => eprintln!(
                 "Episode {} ended without a model response.",
                 episode.episode()
@@ -44,6 +46,7 @@ impl EpisodeOutput {
         archive: Option<std::fs::File>,
         journal: Option<EpisodeCheckpointResidence>,
         completed: u64,
+        print_response: bool,
     ) -> Self {
         Self {
             delivered,
@@ -52,6 +55,7 @@ impl EpisodeOutput {
             checkpoint_episode: completed,
             delivered_episode: completed,
             acknowledged_episode: completed,
+            print_response,
         }
     }
     pub(super) fn acknowledged_episode(&self) -> u64 {
