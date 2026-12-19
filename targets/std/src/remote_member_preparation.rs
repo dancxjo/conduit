@@ -183,12 +183,16 @@ impl StdHost {
         for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
             let prepared = prepare_fragment(self, scope).and_then(|mut admitted| {
-                if let Err(error) = admitted.runtime_mut().bind_member_clock_face(
-                    wake,
-                    scope,
-                    &self.advertisement,
-                    ticket.memory.as_ref(),
-                ) {
+                if let Err(error) = admitted
+                    .runtime_mut()
+                    .bind_member_clock_face(
+                        wake,
+                        scope,
+                        &self.advertisement,
+                        ticket.memory.as_ref(),
+                    )
+                    .and_then(|()| admitted.runtime_mut().bind_native_clock(self, wake, scope))
+                {
                     return match self.release_remote_fragment(admitted) {
                         Ok(()) => Err(error),
                         Err(release) => Err(format!(

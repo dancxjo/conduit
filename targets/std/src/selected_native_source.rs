@@ -124,13 +124,27 @@ impl crate::StdHost {
 pub(crate) struct PreparedNativeSource<'a> {
     pub(crate) node: NodeId,
     operation: BoundBaseOperation,
-    provider: &'a mut NativeProvider,
+    provider: Option<PreparedNativeProvider<'a>>,
     output: Box<[u8]>,
     next_request: u32,
     pending: Option<NativePending>,
     cancelled: bool,
     cancellation_started: Option<std::time::Instant>,
 }
+enum PreparedNativeProvider<'a> {
+    Borrowed(&'a mut NativeProvider),
+    Owned(Box<InitializedNativeSource>),
+}
+
+impl PreparedNativeProvider<'_> {
+    fn provider(&mut self) -> &mut NativeProvider {
+        match self {
+            Self::Borrowed(provider) => provider,
+            Self::Owned(source) => &mut source.provider,
+        }
+    }
+}
+
 struct NativePending {
     request: conduit_kernel::scheduler::HostCallRequest,
     generation: u64,
@@ -146,6 +160,10 @@ impl PreparedNativeSource<'_> {
     pub(crate) fn input_bytes(&self) -> u32 {
         self.operation.inspection().scope.maximum_parameter_bytes
     }
+    pub(crate) fn output_bytes(&self) -> u32 {
+        self.operation.inspection().scope.maximum_result_bytes
+    }
+
     pub(crate) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -153,7 +171,9 @@ impl PreparedNativeSource<'_> {
         self.cancelled = true;
         self.cancellation_started
             .get_or_insert_with(std::time::Instant::now);
-        if let NativeProvider::Worker(worker) = self.provider {
+        if let Some(NativeProvider::Worker(worker)) =
+            self.provider.as_mut().map(PreparedNativeProvider::provider)
+        {
             worker.cancel();
         }
     }
@@ -179,7 +199,12 @@ impl PreparedNativeSource<'_> {
             .next_request
             .checked_add(1)
             .ok_or("native Source request sequence exhausted")?;
-        match self.provider {
+        let provider = self
+            .provider
+            .as_mut()
+            .ok_or("native Source provider was retired")?
+            .provider();
+        match provider {
             NativeProvider::Immediate(provider) => {
                 let result = provider.read(input, &mut self.output);
                 let bytes = result.as_ref().copied().unwrap_or(0);
@@ -223,7 +248,12 @@ impl PreparedNativeSource<'_> {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
-        let NativeProvider::Worker(worker) = self.provider else {
+        let provider = self
+            .provider
+            .as_mut()
+            .ok_or("native Source provider was retired")?
+            .provider();
+        let NativeProvider::Worker(worker) = provider else {
             return Err("immediate Source cannot own pending IO".into());
         };
         if self
@@ -265,6 +295,22 @@ impl PreparedNativeSource<'_> {
         Ok(Some((pending.request, &self.output[..bytes])))
     }
 }
+impl PreparedNativeSource<'static> {
+    /// Return the independently initialized owner only once all request custody is settled.
+    pub(crate) fn restore_owner(&mut self) -> Result<InitializedNativeSource, String> {
+        if self.pending.is_some() {
+            return Err("native Source still owns a pending request".into());
+        }
+        match self.provider.take() {
+            Some(PreparedNativeProvider::Owned(owner)) => Ok(*owner),
+            provider => {
+                self.provider = provider;
+                Err("native Source has no transferable provider".into())
+            }
+        }
+    }
+}
+
 impl Drop for PreparedNativeSource<'_> {
     fn drop(&mut self) {
         if self.pending.is_none() {

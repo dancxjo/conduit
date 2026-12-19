@@ -21,6 +21,27 @@ impl RemoteSchedulerStorage {
         let mut maximum_value_bytes = super::super::TICK_ENCODED_LEN;
         let mut sign_items = 32_u16;
         for placement in &fragment.placements {
+            if super::native_clock::selected(placement) {
+                for cord in fragment.connections.iter().filter(|cord| {
+                    cord.source_placement_id == placement.placement_id
+                        && cord.selected_line.is_none()
+                }) {
+                    let maximum = u64::from(cord.item_capacity)
+                        * u64::from(
+                            placement
+                                .host_calls
+                                .first()
+                                .ok_or("selected clock call missing")?
+                                .maximum_output_bytes,
+                        );
+                    value_items = value_items
+                        .checked_add(cord.item_capacity)
+                        .ok_or("member clock queue items overflow")?;
+                    value_bytes = value_bytes
+                        .checked_add(u64::from(cord.byte_capacity).min(maximum) as u32)
+                        .ok_or("member clock queue bytes overflow")?;
+                }
+            }
             let budget = preparation::funded_remote_back_budget(placement)?;
             value_items = value_items
                 .checked_add(budget.value_items)

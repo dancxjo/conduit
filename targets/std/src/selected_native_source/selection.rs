@@ -107,13 +107,19 @@ impl InitializedNativeSource {
         lowered: &LoweredPlanFragment,
         active: &ActivePlayIdentity,
     ) -> Result<Option<PreparedNativeSource<'a>>, String> {
-        self.prepare_scoped(
+        let Some(parts) = self.prepare_parts(
             registry,
             host,
             fragment,
             lowered,
             PlayScope::Fragment(active),
-        )
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(parts.bind(PreparedNativeProvider::Borrowed(
+            &mut self.provider,
+        ))))
     }
     pub(crate) fn prepare_body<'a>(
         &'a mut self,
@@ -127,7 +133,7 @@ impl InitializedNativeSource {
             &conduit_body::BodyPlayIdentity,
         ),
     ) -> Result<Option<PreparedNativeSource<'a>>, String> {
-        self.prepare_scoped(
+        let Some(parts) = self.prepare_parts(
             registry,
             host,
             fragment,
@@ -137,16 +143,57 @@ impl InitializedNativeSource {
                 plan: context.1,
                 play: context.2,
             },
-        )
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(parts.bind(PreparedNativeProvider::Borrowed(
+            &mut self.provider,
+        ))))
     }
-    fn prepare_scoped<'a>(
-        &'a mut self,
+    /// Keep the original provider in a long-lived member runtime.
+    pub(crate) fn prepare_owned_body(
+        self,
+        registry: &BaseRegistry,
+        host: &HostAdvertisement,
+        fragment: &PlanFragment,
+        lowered: &LoweredPlanFragment,
+        context: (&Wake, &BodyPlan, &BodyPlayIdentity),
+    ) -> Result<PreparedNativeSource<'static>, (Self, String)> {
+        if !matches!(self.provider, NativeProvider::Worker(_)) {
+            return Err((
+                self,
+                "protected member Source requires an initialized native worker".into(),
+            ));
+        }
+        match self.prepare_parts(
+            registry,
+            host,
+            fragment,
+            lowered,
+            PlayScope::Body {
+                wake: context.0,
+                plan: context.1,
+                play: context.2,
+            },
+        ) {
+            Ok(Some(parts)) => Ok(parts.bind(PreparedNativeProvider::Owned(Box::new(self)))),
+            Ok(None) => Err((
+                self,
+                "member native Source has no selected placement".into(),
+            )),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    fn prepare_parts(
+        &self,
         registry: &BaseRegistry,
         host: &HostAdvertisement,
         fragment: &PlanFragment,
         lowered: &LoweredPlanFragment,
         play: PlayScope<'_>,
-    ) -> Result<Option<PreparedNativeSource<'a>>, String> {
+    ) -> Result<Option<NativeSourceParts>, String> {
         let d = &self.definition;
         let mut gears = fragment.placements.iter().filter(|gear| self.matches(gear));
         let Some(gear) = gears.next() else {
@@ -335,15 +382,31 @@ impl InitializedNativeSource {
         .map_err(|error| format!("native Source selection: {error:?}"))?;
         let operation = BoundBaseOperation::bind(table, handle, claim)
             .map_err(|(_, _, _, error)| format!("native Source binding: {error:?}"))?;
-        Ok(Some(PreparedNativeSource {
+        Ok(Some(NativeSourceParts {
             node,
             operation,
-            provider: &mut self.provider,
             output: vec![0; d.output_bytes as usize].into_boxed_slice(),
+        }))
+    }
+}
+
+struct NativeSourceParts {
+    node: NodeId,
+    operation: BoundBaseOperation,
+    output: Box<[u8]>,
+}
+
+impl NativeSourceParts {
+    fn bind(self, provider: PreparedNativeProvider<'_>) -> PreparedNativeSource<'_> {
+        PreparedNativeSource {
+            node: self.node,
+            operation: self.operation,
+            output: self.output,
+            provider: Some(provider),
             next_request: 0,
             pending: None,
             cancelled: false,
             cancellation_started: None,
-        }))
+        }
     }
 }

@@ -215,6 +215,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
             | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
+            | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
             | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
             | conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
             | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
@@ -376,6 +377,22 @@ pub(super) fn funded_remote_back_budget(
 ) -> Result<super::factory::BackBudget, String> {
     if super::chat_state_back::selected(placement) {
         return super::chat_state_back::funding::budget(placement).map(|(budget, _)| budget);
+    }
+    if super::remote_fragment_kernel::native_clock::selected(placement) {
+        let [call] = placement.host_calls.as_slice() else {
+            return Err("selected clock Source has no exact native Host Call".into());
+        };
+        let value_bytes = call
+            .maximum_input_bytes
+            .checked_add(call.maximum_output_bytes)
+            .ok_or("selected clock Source value bound overflow")?;
+        return Ok(super::factory::BackBudget {
+            value_items: 2,
+            value_bytes,
+            maximum_value_bytes: call.maximum_input_bytes.max(call.maximum_output_bytes),
+            host_requests: 1,
+            sign_items: 16,
+        });
     }
     back_budget(placement)
 }

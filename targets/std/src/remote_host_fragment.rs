@@ -255,7 +255,11 @@ impl StdHost {
             );
         }
         if finite_microphone::is_pcm_pull(
-            fragment.runtime.host_request_view(request)?.contract_id.as_str(),
+            fragment
+                .runtime
+                .host_request_view(request)?
+                .contract_id
+                .as_str(),
         ) {
             return self.stage_remote_finite_microphone(fragment, request, cancelled);
         }
@@ -380,6 +384,15 @@ impl StdHost {
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
     ) -> Result<(), String> {
+        if fragment.runtime.native_clock_retiring()? {
+            return Err("member clock provider is still settling cancellation".into());
+        }
+        if fragment.runtime.has_native_clock() && self.native_source.is_some() {
+            return Err("member clock owner has an occupied Host slot".into());
+        }
+        if let Some(owner) = fragment.runtime.restore_native_clock()? {
+            self.native_source = Some(owner);
+        }
         fragment.retire_finite_microphone()?;
         fragment.runtime.retire_member_playback()?;
         fragment.runtime.retire_speech_streams();

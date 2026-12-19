@@ -35,6 +35,30 @@ impl StdHost {
         let retention = RemoteSignRetention::default();
         let runtime_bytes =
             InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
+        let (native_clock_bytes, native_clock) =
+            if let Some(placement) = InstalledRemoteFragment::selected_native_clock(fragment)? {
+                let owner = self
+                    .native_source
+                    .as_ref()
+                    .filter(|owner| owner.matches(placement))
+                    .ok_or("selected IMAGE has no matching native clock provider")?;
+                let bytes = owner
+                    .body_preparation_backing_bound(scope.plan(), placement)?
+                    .checked_add(core::mem::size_of::<
+                        crate::selected_native_source::InitializedNativeSource,
+                    >())
+                    .ok_or("member clock provider backing overflow")?;
+                let node = lowered
+                    .identity
+                    .node_for_placement(&placement.placement_id)
+                    .ok_or("member clock has no lowered Source node")?;
+                let [call] = placement.host_calls.as_slice() else {
+                    return Err("member clock Source lacks its exact Host Call".into());
+                };
+                (bytes, Some((node, call.maximum_input_bytes)))
+            } else {
+                (0, None)
+            };
         let reservation_bytes = self
             .kernel_resources
             .remote_reservation_backing_bytes(fragment)?;
@@ -58,6 +82,7 @@ impl StdHost {
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
                 .checked_add(reservation_bytes)
+                .and_then(|bytes| bytes.checked_add(native_clock_bytes))
                 .and_then(|bytes| bytes.checked_add(microphone_bytes))
                 .and_then(|bytes| bytes.checked_add(playback_bytes))
                 .and_then(|bytes| bytes.checked_add(speech_bytes))
@@ -74,7 +99,7 @@ impl StdHost {
         )?;
         let prepared = (|| {
             let play = self.issue_kernel_play(fragment)?;
-            let mut runtime = InstalledRemoteFragment::prepare_lowered(
+            let mut runtime = InstalledRemoteFragment::prepare_lowered_with_native_clock(
                 fragment,
                 lowered,
                 play.identity().play_sequence,
@@ -93,6 +118,7 @@ impl StdHost {
                     }
                     None => None,
                 },
+                native_clock,
             )?;
             runtime.attach_member_playback(fragment, self.playback.as_ref())?;
             runtime.prepare_speech_streams(fragment, self.speech_synthesis.as_ref())?;

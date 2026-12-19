@@ -25,6 +25,7 @@ mod clock_face;
 mod cord_bridge;
 mod evidence;
 mod local_fore;
+pub(crate) mod native_clock;
 pub(crate) use evidence::RemoteIngressDeliveryEvidence;
 mod vision;
 mod voice;
@@ -85,6 +86,7 @@ pub struct InstalledRemoteFragment {
     worker_text_basis: Option<crate::worker_text_result::WorkerTextBasis>,
     chat_state: chat_state::RemoteChatState,
     clock_face: Option<Box<clock_face::MemberClockFace>>,
+    native_clock: Option<native_clock::NativeClock>,
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
@@ -160,6 +162,27 @@ impl InstalledRemoteFragment {
         retention: RemoteSignRetention,
         recognizer: Option<&crate::hosted_speech_recognition::WhisperDiscovery>,
     ) -> Result<Self, String> {
+        Self::prepare_lowered_with_native_clock(
+            fragment,
+            lowered,
+            play_sequence,
+            retention,
+            recognizer,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_lowered_with_native_clock(
+        fragment: &PlanFragment,
+        lowered: LoweredPlanFragment,
+        play_sequence: u64,
+        retention: RemoteSignRetention,
+        recognizer: Option<&crate::hosted_speech_recognition::WhisperDiscovery>,
+        native: Option<(conduit_kernel::NodeId, u32)>,
+    ) -> Result<Self, String> {
+        if Self::selected_native_clock(fragment)?.is_some() != native.is_some() {
+            return Err("native clock preparation requires its selected funded Source".into());
+        }
         super::microphone_pcm_back::validate_fragment(fragment)?;
         super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
@@ -188,8 +211,18 @@ impl InstalledRemoteFragment {
             #[cfg(target_os = "linux")]
             None,
         )?;
-        let drivers =
-            preparation::prepare_operations(fragment, &lowered, &mut values, &play, None, None)?;
+        let drivers = preparation::prepare_operations_with_native(
+            fragment,
+            &lowered,
+            &mut values,
+            &play,
+            None,
+            None,
+            preparation::NativePreparation {
+                native_source: native,
+                hosted_frame: None,
+            },
+        )?;
         let mut tables = KernelTables::prepare(&[&lowered])?;
         tables.bind_fusions(fragment, &lowered)?;
         let signs = storage.sign_log()?;
@@ -233,6 +266,7 @@ impl InstalledRemoteFragment {
             scheduler,
             chat_state: chat_state::RemoteChatState::prepare(fragment, &lowered.identity)?,
             clock_face: None,
+            native_clock: None,
             body_time_required: false,
             lowered,
             placements,

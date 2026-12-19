@@ -43,6 +43,9 @@ impl CommittedMemberFragments {
             return Err("member kernel turn belongs to another Host incarnation".into());
         }
         if control.stop_requested() {
+            if part.runtime_mut().native_clock_retiring()? {
+                return Ok(MemberKernelTurn::HostWork);
+            }
             part.retire_finite_microphone()?;
             part.runtime_mut().retire_member_playback()?;
             part.runtime_mut().retire_speech_streams();
@@ -59,7 +62,8 @@ impl CommittedMemberFragments {
             Err(refusal) => return Err(format!("member kernel clock: {refusal:?}")),
         };
         if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
-            if !part.runtime_mut().cancel_member_deadline(cancellation)?
+            if !part.runtime_mut().cancel_native_clock(cancellation)
+                && !part.runtime_mut().cancel_member_deadline(cancellation)?
                 && !part.cancel_finite_microphone_pull(cancellation)?
                 && !part.runtime_mut().cancel_member_playback(cancellation)?
                 && !part.runtime_mut().cancel_speech_pull(cancellation)?
@@ -78,6 +82,7 @@ impl CommittedMemberFragments {
             return Ok(MemberKernelTurn::HostWork);
         }
         if part.runtime_mut().poll_member_deadline(timer)?
+            || part.runtime_mut().poll_native_clock()?
             || part.runtime_mut().poll_member_clock_face()?
             || part.runtime_mut().poll_member_playback()?
             || part
@@ -109,6 +114,7 @@ impl CommittedMemberFragments {
             }
 
             if part.runtime_mut().arm_member_deadline(request, timer)?
+                || part.runtime_mut().dispatch_native_clock(request)?
                 || part.runtime_mut().dispatch_member_clock_face(request)?
                 || part.runtime_mut().begin_member_playback(request)?
                 || part.runtime_mut().begin_speech_pull(
