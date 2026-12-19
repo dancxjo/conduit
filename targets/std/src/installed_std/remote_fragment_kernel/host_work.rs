@@ -42,6 +42,10 @@ impl InstalledRemoteFragment {
             .map_err(|error| format!("complete remote std host-call: {error:?}"))
     }
 
+    pub(crate) fn host_call_is_pending(&self, request: HostCallRequest) -> bool {
+        self.scheduler.host_call_is_pending(request)
+    }
+
     pub fn host_request_view(
         &self,
         request: HostCallRequest,

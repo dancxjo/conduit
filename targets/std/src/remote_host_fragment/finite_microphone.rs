@@ -18,6 +18,7 @@ pub(super) fn is_pcm_pull(contract: &str) -> bool {
 pub(super) struct RemoteFiniteMicrophone {
     host: FiniteMicrophoneHost,
     pending: Option<HostCallRequest>,
+    standing: bool,
 }
 
 impl StdHost {
@@ -93,16 +94,18 @@ impl StdHost {
         let digest = clock.finalize();
         let clock = u64::from_le_bytes(digest[..8].try_into().expect("eight clock bytes")).max(1);
         let adapter = self.microphone.as_ref().unwrap();
-        let host =
-            if placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION {
-                FiniteMicrophoneHost::prepare_standing(adapter, clock)
-            } else {
-                FiniteMicrophoneHost::prepare(adapter, clock)
-            }
-            .map_err(|e| e.to_string())?;
+        let standing =
+            placement.implementation_id.as_str() == STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
+        let host = if standing {
+            FiniteMicrophoneHost::prepare_standing(adapter, clock)
+        } else {
+            FiniteMicrophoneHost::prepare(adapter, clock)
+        }
+        .map_err(|e| e.to_string())?;
         Ok(Some(Box::new(RemoteFiniteMicrophone {
             host,
             pending: None,
+            standing,
         })))
     }
 
@@ -116,10 +119,21 @@ impl StdHost {
         if !is_pcm_pull(view.contract_id.as_str()) {
             return Ok(false);
         }
+        if !fragment.runtime.host_call_is_pending(request) {
+            return Err("microphone pull no longer belongs to a dispatched Host Call".into());
+        }
         let capture = fragment
             .finite_microphone
             .as_mut()
             .ok_or("finite microphone pull has no prepared provider")?;
+        let operation = match (capture.standing, request.request.0) {
+            (false, _) => conduit_std_offers::FINITE_MICROPHONE_PCM_OPERATION,
+            (true, 0) => conduit_std_offers::START_MICROPHONE_PCM_OPERATION,
+            (true, _) => conduit_std_offers::MICROPHONE_PCM_OPERATION,
+        };
+        if view.contract_id.as_str() != operation {
+            return Err("microphone pull differs from the selected capture operation".into());
+        }
         if capture.pending.is_some() {
             return Err("finite microphone already has a pending pull".into());
         }
