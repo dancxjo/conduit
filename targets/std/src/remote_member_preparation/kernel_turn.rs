@@ -44,6 +44,7 @@ impl CommittedMemberFragments {
         }
         if control.stop_requested() {
             part.retire_finite_microphone();
+            part.runtime_mut().retire_member_playback()?;
             part.runtime_mut()
                 .cancel_member_model_stream(host.local_model.as_deref_mut());
             part.runtime_mut().cancel()?;
@@ -57,6 +58,7 @@ impl CommittedMemberFragments {
         if let Some(cancellation) = part.runtime_mut().next_member_host_cancellation() {
             if !part.runtime_mut().cancel_member_deadline(cancellation)?
                 && !part.cancel_finite_microphone_pull(cancellation)?
+                && !part.runtime_mut().cancel_member_playback(cancellation)?
                 && !part.runtime_mut().cancel_pending_member_model_stream(
                     cancellation,
                     host.local_model.as_deref_mut(),
@@ -69,6 +71,7 @@ impl CommittedMemberFragments {
             return Ok(MemberKernelTurn::HostWork);
         }
         if part.runtime_mut().poll_member_deadline(timer)?
+            || part.runtime_mut().poll_member_playback()?
             || host.poll_remote_body_conversation_context(part)?
             || host.poll_remote_finite_microphone(part, || control.stop_requested())?
             || part
@@ -90,6 +93,7 @@ impl CommittedMemberFragments {
             }
 
             if part.runtime_mut().arm_member_deadline(request, timer)?
+                || part.runtime_mut().begin_member_playback(request)?
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || host.complete_remote_microphone_host_call(part, request, || {
                     control.stop_requested()

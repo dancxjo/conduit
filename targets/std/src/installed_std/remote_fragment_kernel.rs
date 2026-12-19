@@ -67,6 +67,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+mod playback;
 mod runtime_storage;
 mod scheduler_storage;
 mod streaming_model;
@@ -100,6 +101,7 @@ pub struct InstalledRemoteFragment {
     vision_call_identity: Option<vision::VisionCallIdentity>,
     deadlines: timer::MemberDeadlines,
     pending_body_context: Option<HostCallRequest>,
+    playback: Option<playback::RemotePlayback>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
 }
@@ -228,6 +230,7 @@ impl InstalledRemoteFragment {
             vision_call_identity,
             deadlines: timer::MemberDeadlines::new(),
             pending_body_context: None,
+            playback: None,
             delivered_body_context: None,
             data_text_hosts,
         })

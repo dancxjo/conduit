@@ -200,6 +200,13 @@ pub(super) fn prepare_session(
     placement: &PlannedGear,
     selected: Option<&crate::hosted_audio::HostedPlaybackSelection>,
 ) -> Result<crate::hosted_audio::PlaybackSession, String> {
+    crate::hosted_audio::PlaybackSession::resolved(selected_playback(placement, selected)?.clone())
+}
+
+pub(super) fn selected_playback<'a>(
+    placement: &PlannedGear,
+    selected: Option<&'a crate::hosted_audio::HostedPlaybackSelection>,
+) -> Result<&'a crate::hosted_audio::HostedPlaybackSelection, String> {
     validate(placement)?;
     let selected = selected.ok_or_else(|| {
         "planned audio/play has no exact selected hosted playback resource".to_string()
@@ -214,7 +221,7 @@ pub(super) fn prepare_session(
     {
         return Err("planned audio/play resource is stale or differs from selection".to_string());
     }
-    crate::hosted_audio::PlaybackSession::resolved(selected.clone())
+    Ok(selected)
 }
 
 pub(super) fn execute(
@@ -236,7 +243,9 @@ pub(super) fn execute(
     }
 }
 
-fn failure_outcome(error: crate::hosted_audio::PlaybackFailure) -> conduit_kernel::HostCallOutcome {
+pub(super) fn failure_outcome(
+    error: crate::hosted_audio::PlaybackFailure,
+) -> conduit_kernel::HostCallOutcome {
     use crate::hosted_audio::PlaybackFailure;
     let (disposition, code, detail) = match error {
         PlaybackFailure::StaleObservation => (

@@ -299,7 +299,7 @@ impl StdHost {
                 return Err(error);
             }
         };
-        let runtime = match InstalledRemoteFragment::prepare(
+        let mut runtime = match InstalledRemoteFragment::prepare(
             &advertisement,
             fragment,
             play.identity().play_sequence,
@@ -310,6 +310,10 @@ impl StdHost {
                 return Err(error);
             }
         };
+        if let Err(error) = runtime.attach_member_playback(fragment, self.playback.as_ref()) {
+            self.kernel_resources.release(reservation)?;
+            return Err(error);
+        }
         let finite_microphone =
             match self.prepare_remote_finite_microphone(fragment, play.identity()) {
                 Ok(prepared) => prepared,
@@ -365,6 +369,7 @@ impl StdHost {
         fragment: &mut AdmittedRemoteFragment,
     ) -> Result<(), String> {
         fragment.retire_finite_microphone();
+        fragment.runtime.retire_member_playback()?;
         let reservation = fragment
             .reservation
             .as_ref()
