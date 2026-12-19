@@ -63,9 +63,7 @@ fn owned_layout(
         || !fragment.execution_regions.is_empty()
         || fragment.placements.iter().any(|p| {
             !p.terminal_transductions.is_empty()
-                || p.resources
-                    .iter()
-                    .any(|r| r.protected.is_some() || r.compute.is_some())
+                || p.resources.iter().any(|r| r.protected.is_some())
         })
         || fragment.connections.iter().any(|c| {
             c.resource.as_ref().is_some_and(|resource| {
@@ -179,8 +177,17 @@ fn owned_layout(
         for resource in &p.resources {
             bytes.add(resource.pool_id.as_str().len())?;
             bytes.add(resource.class_id.as_str().len())?;
-            // The content residence is cloned once into the identity map;
-            // the lowered kernel resource binding itself is entirely inline.
+            // The lowered kernel binding is inline. The identity map owns
+            // one clone of the checked compute entitlement and content residence.
+            if let Some(compute) = &resource.compute {
+                bytes.add(compute.architecture_base_id.as_str().len())?;
+                if let Some(topology) = &compute.topology_group_id {
+                    bytes.add(topology.as_str().len())?;
+                }
+                if let Some(performance) = &compute.performance_class {
+                    bytes.add(performance.as_str().len())?;
+                }
+            }
             if let Some(content) = &resource.content {
                 for text in [
                     content.contract.content_profile.as_str(),

@@ -8,6 +8,8 @@ use conduit_host_make::{
 };
 use sha2::{Digest, Sha256};
 
+mod reply_play;
+
 #[test]
 #[ignore = "requires already-local gemma3:latest in a live Ollama service"]
 fn selected_ollama_image_initializes_the_exact_reply_event_back() {
@@ -52,6 +54,11 @@ fn selected_ollama_image_initializes_the_exact_reply_event_back() {
             .into(),
         pinned_implementation: Some(conduit_std_offers::TICK_IMPLEMENTATION.into()),
     });
+    let commit = conduit_std_offers::generated_reply_speech_commit_offer();
+    source.capabilities.push(CapabilityIntent {
+        kind: commit.kind_id.as_str().into(),
+        pinned_implementation: Some(commit.implementation.implementation_id.as_str().into()),
+    });
     source.resources.push(ResourceBudget {
         id: "timer/main".into(),
         class: TIMER_RESOURCE_CLASS.into(),
@@ -81,7 +88,7 @@ fn selected_ollama_image_initializes_the_exact_reply_event_back() {
         },
     )
     .unwrap();
-    let host = StdHost::from_selected_timer_and_audio_image(
+    let mut host = StdHost::from_selected_timer_and_audio_image(
         StdHostConfig {
             host_id: "host/checked-ollama-replies".into(),
             boot_id: "boot/checked-ollama-replies".into(),
@@ -100,4 +107,5 @@ fn selected_ollama_image_initializes_the_exact_reply_event_back() {
     assert!(!host.advertisement().capabilities.iter().any(|offer| {
         offer.implementation.implementation_id.as_str() == conduit_ai::LOCAL_MODEL_IMPLEMENTATION
     }));
+    reply_play::verify(&mut host);
 }
