@@ -34,6 +34,8 @@ mod selection_recovery_tests;
 mod body_status;
 #[path = "durable_host/installation_read.rs"]
 mod installation_read;
+#[path = "durable_host/workset_proposal.rs"]
+pub(crate) mod workset_proposal;
 pub(crate) use body_status::run as body_status;
 #[cfg(target_os = "linux")]
 mod ambient_owner_upgrade;

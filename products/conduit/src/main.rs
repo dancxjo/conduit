@@ -307,6 +307,7 @@ fn main() {
             command: Some(cli::BodyCommand::ArchiveExecution { state_dir, receipts, expected_index }),
         }) => durable_host::owner::archive_execution(&state_dir, receipts, expected_index.as_deref()),
         Some(cli::Command::Body { command: Some(cli::BodyCommand::Rename(args)) }) => body_rename::run(args),
+        Some(cli::Command::Body { command: Some(cli::BodyCommand::ProposeWorkset(args)) }) => durable_host::workset_proposal::propose(args),
         Some(cli::Command::Body { command: None }) => {
             current_state_dir().and_then(|state_dir| durable_host::body_status(&state_dir, false))
         }
