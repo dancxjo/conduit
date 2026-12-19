@@ -353,7 +353,8 @@ impl SpokenFaceSession {
                     || receipt.speech_play_id.is_empty()
                     || receipt.text_sha256 != packet.text_sha256
                     || receipt.pcm_bytes == 0
-                    || receipt.pcm_bytes > conduit_tongues::MAXIMUM_STREAM_PCM_BYTES
+                    // Receipts may describe the converted speaker PCM.
+                    || receipt.pcm_bytes > MAXIMUM_SPEAKER_PCM_BYTES
                     || !sha256_hex(&receipt.provider_sha256)
                     || !sha256_hex(&receipt.pcm_sha256)
                 {
