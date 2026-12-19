@@ -41,8 +41,18 @@ impl InstalledRemoteFragment {
 /// A cursor into the original kernel's Sign log, plus this offer's queue position.
 pub(crate) struct RemoteIngressDeliveryEvidence {
     pub(crate) sequence: u64,
-    admitted: KernelEvent,
-    queued_through_offer: u16,
+    proof: IngressProof,
+}
+
+enum IngressProof {
+    Ordered {
+        endpoint: RemoteEndpointId,
+        cord: conduit_kernel::CordId,
+    },
+    Sign {
+        admitted: KernelEvent,
+        queued_through_offer: u16,
+    },
 }
 
 impl InstalledRemoteFragment {
@@ -70,6 +80,19 @@ impl InstalledRemoteFragment {
         let cord = self
             .endpoint_cord(endpoint, RemoteCordDirection::Ingress)
             .map_err(MemberCordRefusal::Kernel)?;
+        if self
+            .scheduler
+            .ordered_ingress_delivery_observed(endpoint, cord, sequence)
+            .map_err(|error| {
+                MemberCordRefusal::Kernel(format!("inspect ordered ingress admission: {error:?}"))
+            })?
+            .is_some()
+        {
+            return Ok(RemoteIngressDeliveryEvidence {
+                sequence,
+                proof: IngressProof::Ordered { endpoint, cord },
+            });
+        }
         let signs = self.kernel_signs();
         let identity = RemoteLifecycleIdentity {
             endpoint,
@@ -99,8 +122,10 @@ impl InstalledRemoteFragment {
         }
         Ok(RemoteIngressDeliveryEvidence {
             sequence,
-            admitted,
-            queued_through_offer,
+            proof: IngressProof::Sign {
+                admitted,
+                queued_through_offer,
+            },
         })
     }
 
@@ -108,20 +133,41 @@ impl InstalledRemoteFragment {
         &self,
         evidence: &RemoteIngressDeliveryEvidence,
     ) -> Result<bool, MemberCordRefusal> {
+        let (admitted, queued_through_offer) = match evidence.proof {
+            IngressProof::Ordered { endpoint, cord } => {
+                return self
+                    .scheduler
+                    .ordered_ingress_delivery_observed(endpoint, cord, evidence.sequence)
+                    .map_err(|error| {
+                        MemberCordRefusal::Kernel(format!(
+                            "observe ordered ingress delivery: {error:?}"
+                        ))
+                    })?
+                    .ok_or_else(|| {
+                        MemberCordRefusal::Kernel(
+                            "ordered ingress changed its pressure policy".into(),
+                        )
+                    });
+            }
+            IngressProof::Sign {
+                admitted,
+                queued_through_offer,
+            } => (admitted, queued_through_offer),
+        };
         let signs = self.kernel_signs();
-        if signs.consumption_evidence_lost_after(evidence.admitted.sequence) {
+        if signs.consumption_evidence_lost_after(admitted.sequence) {
             return Err(MemberCordRefusal::Kernel(format!(
                 "ingress consumption evidence evicted after Sign {} for sequence {}",
-                evidence.admitted.sequence, evidence.sequence
+                admitted.sequence, evidence.sequence
             )));
         }
-        let mut remaining = evidence.queued_through_offer;
+        let mut remaining = queued_through_offer;
         for event in signs
             .events()
-            .filter(|event| event.sequence > evidence.admitted.sequence)
+            .filter(|event| event.sequence > admitted.sequence)
         {
             // A planned local input port has exactly one incoming Cord.
-            if event.node != evidence.admitted.node || event.port != evidence.admitted.port {
+            if event.node != admitted.node || event.port != admitted.port {
                 continue;
             }
             match event.kind {

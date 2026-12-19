@@ -59,23 +59,9 @@ where
         endpoint: RemoteEndpointId,
         cord: CordId,
     ) -> Result<u16, SchedulerError> {
-        let index = usize::from(cord.0);
-        let spec = self
-            .cord_specs
-            .get(index)
-            .filter(|_| index < self.active_cords)
-            .ok_or(SchedulerError::InvalidRemoteCordAccess)?;
-        if spec.source != CordEndpoint::Remote(endpoint) || spec.sink_local().is_none() {
-            return Err(SchedulerError::InvalidRemoteCordAccess);
-        }
-        if spec.pressure_policy != AssignedPressurePolicy::PreserveOrder {
+        let Some(consumed_before) = self.ordered_ingress_consumed_before(endpoint, cord)? else {
             return Ok(0);
-        }
-        let state = &self.cords[index];
-        let consumed_before = state
-            .next_remote_sequence
-            .checked_sub(u64::from(state.len))
-            .ok_or(SchedulerError::RemoteSequenceRejected)?;
+        };
         let Some(consumed) = consumed_before.checked_sub(1) else {
             return Ok(0);
         };
@@ -91,6 +77,43 @@ where
         cord: CordId,
         sequence: u64,
     ) -> Result<u16, SchedulerError> {
+        match self.ordered_ingress_delivery_observed(endpoint, cord, sequence)? {
+            None => return Ok(0),
+            Some(false) => return Err(SchedulerError::RemoteDeliveryRejected),
+            Some(true) => {}
+        }
+        confirmed_delivery_signs::retire_payload_signs(
+            &mut self.signs,
+            endpoint,
+            cord,
+            RemoteCordDirection::Ingress,
+            sequence + 1,
+        )
+        .map_err(SchedulerError::Sign)
+    }
+
+    /// Observe an admitted sequence in the exact ordered ingress queue.
+    /// Coalescing Cords require their separate observation path.
+    pub fn ordered_ingress_delivery_observed(
+        &self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+        sequence: u64,
+    ) -> Result<Option<bool>, SchedulerError> {
+        let Some(consumed_before) = self.ordered_ingress_consumed_before(endpoint, cord)? else {
+            return Ok(None);
+        };
+        if self.cancelled || sequence >= self.cords[usize::from(cord.0)].next_remote_sequence {
+            return Err(SchedulerError::RemoteDeliveryRejected);
+        }
+        Ok(Some(sequence < consumed_before))
+    }
+
+    fn ordered_ingress_consumed_before(
+        &self,
+        endpoint: RemoteEndpointId,
+        cord: CordId,
+    ) -> Result<Option<u64>, SchedulerError> {
         let index = usize::from(cord.0);
         let spec = self
             .cord_specs
@@ -101,23 +124,13 @@ where
             return Err(SchedulerError::InvalidRemoteCordAccess);
         }
         if spec.pressure_policy != AssignedPressurePolicy::PreserveOrder {
-            return Ok(0);
+            return Ok(None);
         }
         let state = &self.cords[index];
-        let consumed_before = state
+        state
             .next_remote_sequence
             .checked_sub(u64::from(state.len))
-            .ok_or(SchedulerError::RemoteSequenceRejected)?;
-        if self.cancelled || sequence >= consumed_before {
-            return Err(SchedulerError::RemoteDeliveryRejected);
-        }
-        confirmed_delivery_signs::retire_payload_signs(
-            &mut self.signs,
-            endpoint,
-            cord,
-            RemoteCordDirection::Ingress,
-            sequence + 1,
-        )
-        .map_err(SchedulerError::Sign)
+            .map(Some)
+            .ok_or(SchedulerError::RemoteSequenceRejected)
     }
 }
