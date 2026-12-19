@@ -52,17 +52,46 @@ impl Owner {
         self.cancel_committed_fragment_cohort(root, cohort, receipt, "operator")
     }
 
-    pub(super) fn cancel_at_fragment_deadline(
+    pub(super) fn stop_prepared_fragment_cohort(
         &mut self,
         root: &Path,
         cohort: &mut FragmentMemberCohort,
+        reason: &'static str,
+    ) -> Result<(), String> {
+        self.ensure_execution_retained(root)?;
+        super::super::super::state::require_execution_capacity_for(root, 1)?;
+        let authority = self.host.advertisement();
+        let mut lulled = self.session.clone();
+        lulled
+            .lull(&authority.host_id, &authority.boot_id, None)
+            .map_err(super::super::debug)?;
+        self.abort_fragment_member_cohort(cohort)?;
+        let receipt = serde_json::json!({
+            "schema": "conduit.body/member-cohort-execution@1",
+            "disposition": "aborted-before-start",
+            "stop_reason": reason,
+            "proposed_play": cohort.play,
+            "owner_fragment": owner_fragment_receipt(cohort),
+        });
+        self.retain_execution(root, lulled, receipt)?;
+        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
+            chat.mark_cohort_terminal();
+        }
+        Ok(())
+    }
+
+    pub(super) fn stop_committed_fragment_cohort(
+        &mut self,
+        root: &Path,
+        cohort: &mut FragmentMemberCohort,
+        reason: &'static str,
     ) -> Result<bool, String> {
         let receipt = serde_json::json!({
             "schema": "conduit.body/member-cohort-execution@1",
             "disposition": "interrupted",
             "global_play": cohort.play,
         });
-        self.cancel_committed_fragment_cohort(root, cohort, receipt, "service-deadline")
+        self.cancel_committed_fragment_cohort(root, cohort, receipt, reason)
     }
 
     fn cancel_committed_fragment_cohort(

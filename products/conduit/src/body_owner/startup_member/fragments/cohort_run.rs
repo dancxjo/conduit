@@ -81,24 +81,33 @@ impl Owner {
             }
             _ => {}
         }
-        if control.stop_requested() {
-            return Err("member cohort stop requested; original custody retained".into());
-        }
         let now = Instant::now();
-        if cohort.run.stop_window_open(now) {
+        let stop_reason = if control.stop_requested() && now < cohort.run.deadline() {
+            Some("operator")
+        } else if cohort.run.stop_window_open(now) {
+            Some("service-deadline")
+        } else {
+            None
+        };
+        if let Some(reason) = stop_reason {
             match phase {
                 Phase::Prepared => {
-                    return Err("member cohort reached the stop window before Commit; original preparation custody retained".into());
+                    cohort.run.phase = Phase::Uncertain;
+                    self.stop_prepared_fragment_cohort(root, cohort, reason)?;
+                    cohort.run.phase = Phase::Released;
+                    return Ok(Turn::Released);
                 }
                 Phase::CordStartup | Phase::Execution => {
                     cohort.run.phase = Phase::Uncertain;
-                    if self.cancel_at_fragment_deadline(root, cohort)? {
+                    if self.stop_committed_fragment_cohort(root, cohort, reason)? {
                         cohort.run.phase = Phase::Released;
                         return Ok(Turn::Released);
                     }
-                    return Err("member deadline release is unconfirmed".into());
+                    return Err("member stop release is unconfirmed".into());
                 }
-                _ => {}
+                // A round that already completed must retain and release its
+                // normal terminal evidence before this worker leaves custody.
+                Phase::Terminal | Phase::Released | Phase::Uncertain => {}
             }
         }
         if let Some(until) = cohort.run.ready_at(now)? {
