@@ -69,7 +69,7 @@ mod tests {
         let source =
             super::super::parse(include_str!("../../../../plots/body-chat/main.conduit")).unwrap();
         source.check().unwrap();
-        let form = source.expand_entry_for_authoring().unwrap();
+        let form = source.expand_named_for_authoring("body-chat").unwrap();
         assert_eq!(form.expanded.name, "body-chat");
         for kind in [
             "chat/state",
