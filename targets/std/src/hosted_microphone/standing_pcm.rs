@@ -7,6 +7,11 @@ const BLOCK_BYTES: usize = MICROPHONE_PCM_BLOCK_FRAMES as usize * BYTES_PER_SAMP
 // Only poll for fresh audio while fewer than one complete block is buffered.
 const AUDIO_CAPACITY: usize = BLOCK_BYTES + 4096;
 
+// The AArch64 Pi target has a 64 MiB checked heap arena. The single ALSA
+// capture process must leave room for the admitted kernel and stream.
+#[cfg(target_arch = "aarch64")]
+const PROVIDER_ADDRESS_SPACE: usize = 32 * 1024 * 1024;
+#[cfg(not(target_arch = "aarch64"))]
 const PROVIDER_ADDRESS_SPACE: usize = 128 * 1024 * 1024;
 const PROVIDER_LAUNCH_BACKING: usize = 64 * 1024;
 
