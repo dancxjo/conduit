@@ -41,6 +41,7 @@ pub(super) fn prepare_hosts<'a>(
                 placement.implementation_id.as_str(),
                 conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
                     | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+                    | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
             ) {
                 let adapter = adapter.ok_or("planned eSpeak stream provider is not initialized")?;
                 return crate::hosted_speech_synthesis::streaming::StreamingSpeech::prepare(

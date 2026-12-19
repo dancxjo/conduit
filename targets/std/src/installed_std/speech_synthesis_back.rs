@@ -13,6 +13,11 @@ pub(super) static RYAN_STREAM_FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+pub(super) static RYAN_REPLY_STREAM_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION,
+    budget,
+    prepare,
+};
 pub(super) static ESPEAK_STREAM_FACTORY: BackFactory = BackFactory {
     implementation_id: conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION,
     budget,
@@ -41,6 +46,8 @@ pub(super) struct SpeechSynthesisBack {
     next_request: u32,
     emitted_blocks: u16,
     maximum_blocks: u16,
+    maximum_input: u32,
+    maximum_output: u32,
     streaming: bool,
     input_closed: bool,
     started: bool,
@@ -59,8 +66,8 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None)
                     if self.emitted_blocks < self.maximum_blocks
-                        && output.admitted_bytes == conduit_std_offers::SPEECH_PCM_BLOCK_BYTES
-                        && output.value.byte_len <= conduit_std_offers::SPEECH_PCM_BLOCK_BYTES =>
+                        && output.admitted_bytes == self.maximum_output
+                        && output.value.byte_len <= self.maximum_output =>
                 {
                     if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
@@ -111,12 +118,7 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
             if self.started || self.pending.is_some() || self.input_closed {
                 return step_fail(FailureCode::InvalidLifecycle, 8);
             }
-            let maximum = if self.streaming {
-                conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32
-            } else {
-                conduit_tongues::MAXIMUM_TEXT_BYTES
-            };
-            let Ok(input) = BoundedValueRef::new(value, maximum) else {
+            let Ok(input) = BoundedValueRef::new(value, self.maximum_input) else {
                 return step_fail(FailureCode::InvalidInput, 1);
             };
             if value.byte_len == 0 {
@@ -167,6 +169,14 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 
 impl SpeechSynthesisBack {}
 
+fn is_streaming(placement: &PlannedGear) -> bool {
+    matches!(
+        placement.kind_id.as_str(),
+        conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND
+            | conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND
+    )
+}
+
 pub(super) fn maximum_output_bytes(placement: &PlannedGear) -> Result<u32, String> {
     let value = placement
         .configuration
@@ -178,7 +188,7 @@ pub(super) fn maximum_output_bytes(placement: &PlannedGear) -> Result<u32, Strin
         .ok_or_else(|| "speech synthesis output bound is missing".to_string())?;
     let value = u32::try_from(value)
         .map_err(|_| "speech synthesis output bound does not fit the kernel".to_string())?;
-    let maximum = if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
+    let maximum = if is_streaming(placement) {
         conduit_tongues::MAXIMUM_STREAM_PCM_BYTES
     } else {
         conduit_tongues::MAXIMUM_PCM_BYTES
@@ -192,20 +202,17 @@ pub(super) fn maximum_output_bytes(placement: &PlannedGear) -> Result<u32, Strin
 fn maximum_blocks(placement: &PlannedGear) -> Result<u16, String> {
     let bytes = maximum_output_bytes(placement)?;
     let payload_per_block = u32::from(conduit_std_offers::SPEECH_FRAMES_PER_BLOCK) * 2;
-    let partial_segment_blocks =
-        if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
+    let extra_outputs = if is_streaming(placement) {
+        let limits =
             crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
-                .map_err(|error| error.to_string())?
-                .maximum_segments
-                - 1
-        } else {
-            0
-        };
-    let blocks = u16::try_from(bytes.div_ceil(payload_per_block) + partial_segment_blocks)
+                .map_err(|error| error.to_string())?;
+        limits.maximum_segments - 1 + limits.maximum_replies
+    } else {
+        0
+    };
+    let blocks = u16::try_from(bytes.div_ceil(payload_per_block) + extra_outputs)
         .map_err(|_| "speech synthesis block bound does not fit the kernel".to_string())?;
-    if placement.kind_id.as_str() != conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND
-        && blocks > conduit_std_offers::SPEECH_MAXIMUM_BLOCKS
-    {
+    if !is_streaming(placement) && blocks > conduit_std_offers::SPEECH_MAXIMUM_BLOCKS {
         return Err("speech synthesis block bound exceeds its execution profile".into());
     }
     Ok(blocks)
@@ -223,7 +230,8 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
         }
         conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION
         | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
-        | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION => {
+        | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+        | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION => {
             let [resource] = placement.resources.as_slice() else {
                 return Err("planned speech provider resource is missing".into());
             };
@@ -232,6 +240,10 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
                 .as_ref()
                 .ok_or("planned speech provider content is missing")?;
             if placement.implementation_id.as_str()
+                == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+            {
+                conduit_std_offers::ryan_reply_streaming_offer(content.contract.clone())
+            } else if placement.implementation_id.as_str()
                 == conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
             {
                 conduit_std_offers::ryan_streaming_offer(content.contract.clone())
@@ -272,6 +284,7 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
         conduit_std_offers::ESPEAK_SPEECH_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
+            | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
     ) {
         let resource = &placement.resources[0];
         if resource.class_id != offer.resource_requirements[0].class_id
@@ -284,7 +297,7 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
         return Err("deterministic speech proof requires no Host resource or authority".into());
     }
     maximum_output_bytes(placement)?;
-    if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
+    if is_streaming(placement) {
         crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
             .map_err(|e| e.to_string())?;
     }
@@ -294,27 +307,29 @@ pub(super) fn validate(placement: &PlannedGear) -> Result<(), String> {
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     let maximum_blocks = maximum_blocks(placement)?;
-    let maximum_input = placement
+    let call = placement
         .host_calls
         .first()
-        .ok_or("synthesis host call is missing")?
-        .maximum_input_bytes;
+        .ok_or("synthesis host call is missing")?;
     Ok(BackBudget {
         // The source Text remains live until its first host completion while
         // that completion stores one output block. The continuation marker is
         // retained for all later pulls.
         value_items: 3,
-        value_bytes: 1 + maximum_input + conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
+        value_bytes: 1 + call.maximum_input_bytes + call.maximum_output_bytes,
         host_requests: usize::from(maximum_blocks)
-            + if placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND {
-                crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(placement)
-                    .map_err(|e| e.to_string())?
-                    .maximum_segments as usize
+            + if is_streaming(placement) {
+                let limits =
+                    crate::hosted_speech_synthesis::streaming::StreamLimits::from_placement(
+                        placement,
+                    )
+                    .map_err(|e| e.to_string())?;
+                (limits.maximum_segments + limits.maximum_replies) as usize
             } else {
                 1
             },
         sign_items: 64,
-        maximum_value_bytes: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES.max(maximum_input),
+        maximum_value_bytes: call.maximum_output_bytes.max(call.maximum_input_bytes),
     })
 }
 
@@ -326,13 +341,21 @@ fn prepare(
     let continuation = values
         .store(&[0])
         .map_err(|error| format!("store speech continuation marker: {error:?}"))?;
-    let streaming = placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND;
+    let streaming = is_streaming(placement);
     Ok(InstalledBack::SpeechSynthesis(SpeechSynthesisBack {
         continuation,
         pending: None,
         next_request: 0,
         emitted_blocks: 0,
         maximum_blocks: maximum_blocks(placement)?,
+        maximum_input: if placement.kind_id.as_str()
+            == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND
+        {
+            conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES as u32
+        } else {
+            placement.host_calls[0].maximum_input_bytes
+        },
+        maximum_output: placement.host_calls[0].maximum_output_bytes,
         streaming,
         input_closed: false,
         started: false,

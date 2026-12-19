@@ -276,6 +276,28 @@ impl EspeakSpeechAdapter {
             offer.capability_id,
         )
     }
+    pub(crate) fn reply_streaming_offer(&self) -> Option<CapabilityOffer> {
+        if !self.is_ryan() {
+            return None;
+        }
+        let mut offer =
+            conduit_std_offers::ryan_reply_streaming_offer(self.discovery.content_requirement());
+        offer.realization_properties =
+            crate::hosted_language::properties(self.discovery.coverage.as_ref());
+        Some(offer)
+    }
+
+    pub(crate) fn reply_streaming_authority_grant(&self) -> Option<AuthorityGrant> {
+        let offer = self.reply_streaming_offer()?;
+        Some(authority_grant(
+            &format!("{}/reply-stream", self.grant.as_str()),
+            &offer.authority_requirements[0],
+            self.host.clone(),
+            self.boot.clone(),
+            offer.capability_id,
+        ))
+    }
+
     pub fn validate_placement(&self, placement: &PlannedGear) -> Result<u32, EspeakFailure> {
         if placement.host_id != self.host
             || placement.boot_id != self.boot
@@ -283,12 +305,16 @@ impl EspeakSpeechAdapter {
         {
             return Err(EspeakFailure::StaleProvider);
         }
-        let streaming =
-            placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND;
+        let kind = placement.kind_id.as_str();
+        let reply_streaming = kind == conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND;
+        let streaming = kind == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND || reply_streaming;
         if self.is_ryan() && !streaming {
             return Err(EspeakFailure::WrongPlacement);
         }
-        let offer = if streaming {
+        let offer = if reply_streaming {
+            self.reply_streaming_offer()
+                .ok_or(EspeakFailure::WrongPlacement)?
+        } else if streaming {
             self.streaming_offer()
         } else {
             self.offer()
@@ -332,7 +358,10 @@ impl EspeakSpeechAdapter {
         let [authority] = placement.authority.as_slice() else {
             return Err(EspeakFailure::WrongAuthority);
         };
-        let grant = if streaming {
+        let grant = if reply_streaming {
+            self.reply_streaming_authority_grant()
+                .ok_or(EspeakFailure::WrongAuthority)?
+        } else if streaming {
             self.streaming_authority_grant()
         } else {
             self.authority_grant()

@@ -41,6 +41,36 @@ pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityO
     offer.authority_requirements[0].host_call_contract_id = RYAN_STREAM_OPERATION.into();
     offer
 }
+pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-reply-stream@1";
+pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-stream-next@1";
+pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 =
+    crate::SPEECH_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+
+pub fn ryan_reply_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
+    let ordinary = ryan_streaming_offer(provider);
+    let mut call = ordinary.host_calls[0].clone();
+    call.contract_id = RYAN_REPLY_STREAM_OPERATION.into();
+    call.target_kind = Some(kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND));
+    call.maximum_input_bytes = conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32;
+    call.maximum_output_bytes = RYAN_REPLY_PCM_BLOCK_BYTES;
+    BackOfferBuilder::new(
+        conduit_tongues::speech_synthesize_reply_events_contract(),
+        Back {
+            capability_id: RYAN_REPLY_STREAM_IMPLEMENTATION.into(),
+            execution_profile_id: "std/ryan-onnx-reply-stream-s16le-22050-mono@1".into(),
+            implementation_id: RYAN_REPLY_STREAM_IMPLEMENTATION.into(),
+            artifact_id: "conduit-std-host/ryan-onnx-reply-stream@1".into(),
+            authority_requirements: vec![AuthorityRequirement {
+                contract_id: AuthorityContractId::from(ESPEAK_EXECUTE_AUTHORITY),
+                host_call_contract_id: call.contract_id.clone(),
+                subject_kind: kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND),
+            }],
+            host_calls: vec![call],
+            resource_requirements: ordinary.resource_requirements,
+        },
+    )
+    .build()
+}
 fn speech_offer(provider: ResourceContentRequirement, streaming: bool) -> CapabilityOffer {
     let contract = if streaming {
         conduit_tongues::streaming_synthesize_semantic_contract()
