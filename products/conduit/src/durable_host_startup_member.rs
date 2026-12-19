@@ -64,3 +64,17 @@ pub(crate) fn current_joined_credential(
     let installation = read_installation(&state_dir.join("installation.json"))?;
     membership::load_joined_credential(state_dir, &installation)
 }
+
+/// Reuse only deterministic IMAGE checks for identical installation bytes.
+pub(crate) fn current_joined_drive_custody(
+    state: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<(conduit_body::MembershipCredential, conduit_body::FederationPeer), String> {
+    let installation = installation_read::read_installation_for_member_drive(
+        &state.join("installation.json"),
+        checked_image,
+    )?;
+    let (credential, contact) =
+        membership::selected_custody_for_installation(state, &installation)?;
+    Ok((credential, contact.owner))
+}
