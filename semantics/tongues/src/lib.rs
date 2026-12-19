@@ -46,6 +46,7 @@ mod research_report;
 mod signs;
 #[cfg(feature = "speech")]
 mod specimen;
+mod reply_speech;
 mod speech_commit;
 mod speech_recognition;
 mod streaming_recognition;
@@ -68,6 +69,7 @@ pub use research_plot::*;
 pub use research_report::*;
 #[cfg(feature = "speech")]
 pub use specimen::*;
+pub use reply_speech::*;
 pub use speech_commit::*;
 pub use speech_recognition::*;
 pub use streaming_recognition::*;
