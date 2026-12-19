@@ -252,6 +252,15 @@ impl CommittedTurn {
             .addresses
             .detect(&message.text)
             .map_err(|error| format!("committed recognition address refused: {error:?}"))?;
+        if matches!(&address, AddressDetection::NotAddressed)
+            && self
+                .output
+                .as_ref()
+                .is_some_and(|output| output.is_recent_speaker_text(&message.text, now))
+        {
+            self.clear(length);
+            return Ok(true);
+        }
         let deadline = now
             .checked_add(FOLLOWUP_WINDOW)
             .ok_or("spoken follow-up deadline overflow")?;

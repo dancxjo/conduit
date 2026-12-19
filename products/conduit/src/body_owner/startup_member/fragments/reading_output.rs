@@ -10,6 +10,12 @@ use conduit_std_host::{
     CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+const RECENT_SPEAKER_PACKETS: usize = 4;
+const RETURNED_TEXT_WINDOW: Duration = Duration::from_secs(5);
+
 /// The ordinary output accepts the same packet and speaker receipt for an
 /// ambient reading or a sequence of committed Chat Face rows.
 pub(super) enum SelectedReading<'a> {
@@ -58,6 +64,7 @@ struct InFlightReading {
     packet: ObservedReadingPacket,
     inputs: [Vec<u8>; 2],
     submitted: usize,
+    text: String,
 }
 
 pub(super) struct ReadingOutput {
@@ -72,6 +79,7 @@ pub(super) struct ReadingOutput {
     next_reply: u64,
     pending: Option<InFlightReading>,
     last_reading: Option<SpokenTurnReceipt>,
+    recent_speaker_text: VecDeque<(Instant, String)>,
 }
 
 impl ReadingOutput {
@@ -177,6 +185,7 @@ impl ReadingOutput {
                 next_reply: 0,
                 pending: None,
                 last_reading: None,
+                recent_speaker_text: VecDeque::with_capacity(RECENT_SPEAKER_PACKETS),
             });
         }
         Ok(selected)
@@ -201,6 +210,15 @@ impl ReadingOutput {
                         Ok(None)
                     )
             })
+    }
+
+    /// Suppress an exact, recent unaddressed repetition of confirmed playback.
+    /// This text check conveys no acoustic attribution for other recognition.
+    pub(super) fn is_recent_speaker_text(&self, recognized: &str, now: Instant) -> bool {
+        self.recent_speaker_text.iter().any(|(drained, spoken)| {
+            now.saturating_duration_since(*drained) <= RETURNED_TEXT_WINDOW
+                && same_spoken_words(spoken, recognized)
+        })
     }
 
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {
@@ -240,6 +258,7 @@ impl ReadingOutput {
                 let finished = reader.finished(None)?;
                 return Ok((finished, finished));
             };
+            let text = segment.segment.text.clone();
             let packet = ObservedReadingPacket::prepare(
                 segment,
                 self.next_reply,
@@ -257,6 +276,7 @@ impl ReadingOutput {
                 packet,
                 inputs: [segment, completion],
                 submitted: 0,
+                text,
             });
         }
         if let Some(terminal) = member
@@ -313,12 +333,20 @@ impl ReadingOutput {
             if !delivered {
                 return Ok((false, false));
             }
+            let played = matches!(&delivery, SpokenDelivery::Completed(_));
             let completed = reader
                 .acknowledge(delivery)
                 .map_err(|error| format!("acknowledge selected speech output: {error:?}"))?;
             let ended = completed.is_some() && reader.finished(completed.as_ref())?;
             if let Some(completed) = completed {
                 self.last_reading = Some(completed);
+            }
+            if played {
+                if self.recent_speaker_text.len() == RECENT_SPEAKER_PACKETS {
+                    self.recent_speaker_text.pop_front();
+                }
+                self.recent_speaker_text
+                    .push_back((Instant::now(), std::mem::take(&mut pending.text)));
             }
             self.pending = None;
             self.next_reply = self
@@ -328,5 +356,44 @@ impl ReadingOutput {
             return Ok((delivered, ended));
         }
         Ok((delivered, false))
+    }
+}
+
+fn same_spoken_words(spoken: &str, recognized: &str) -> bool {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+    }
+    let mut expected = words(spoken);
+    let mut actual = words(recognized);
+    let (Some(left), Some(right)) = (expected.next(), actual.next()) else {
+        return false;
+    };
+    if !left.eq_ignore_ascii_case(right) {
+        return false;
+    }
+    loop {
+        match (expected.next(), actual.next()) {
+            (None, None) => return true,
+            (Some(left), Some(right)) if left.eq_ignore_ascii_case(right) => {}
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_spoken_words;
+
+    #[test]
+    fn playback_text_matching_is_whole_utterance_and_ignores_punctuation() {
+        assert!(same_spoken_words("It is 12:00 PM.", "it is 12 00 pm"));
+        assert!(!same_spoken_words("It is 12:00 PM.", "It is 12"));
+        assert!(!same_spoken_words(
+            "It is 12:00 PM.",
+            "It is 12:00 PM and sunny"
+        ));
+        assert!(!same_spoken_words("An aim", "A naim"));
+        assert!(!same_spoken_words(".", "!"));
     }
 }
