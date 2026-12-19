@@ -26,7 +26,8 @@ impl AudioStreamBudget {
         // These are the already admitted profiles of the installed consumers;
         // this counter does not infer duration from the source clock position.
         let sample_rate_hz = match placement.implementation_id.as_str() {
-            conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION => 22_050,
+            conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION => 22_050,
             conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_WAV_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION => 48_000,

@@ -2,11 +2,14 @@
 use super::super::pcm_profile_conversion_back::{self, PcmProfileConversionHost};
 use super::*;
 
-fn uses_pcm_conversion(lowered: &LoweredPlanFragment) -> bool {
+fn output_capacity(lowered: &LoweredPlanFragment) -> usize {
     lowered
         .host_calls
         .iter()
-        .any(|operation| operation.contract_id.as_str() == pcm_profile_conversion_back::HOST_CALL)
+        .filter(|operation| pcm_profile_conversion_back::handles(operation.contract_id.as_str()))
+        .map(|operation| operation.binding.maximum_output_bytes as usize)
+        .max()
+        .unwrap_or(0)
 }
 
 pub(super) struct PreparedConversion {
@@ -19,27 +22,23 @@ impl InstalledRemoteFragment {
         fragment: &PlanFragment,
         lowered: &LoweredPlanFragment,
     ) -> Result<usize, String> {
-        if !uses_pcm_conversion(lowered) {
+        let capacity = output_capacity(lowered);
+        if capacity == 0 {
             return Ok(0);
         }
         fragment
             .placements
             .len()
             .checked_mul(core::mem::size_of::<Option<PcmProfileConversionHost>>())
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
-                )
-            })
+            .and_then(|bytes| bytes.checked_add(capacity))
             .ok_or_else(|| "remote PCM conversion backing overflow".into())
     }
 
     pub(crate) fn prepare_pcm_conversion(&mut self, fragment: &PlanFragment) {
-        self.pcm_conversion = uses_pcm_conversion(&self.lowered).then(|| PreparedConversion {
+        let capacity = output_capacity(&self.lowered);
+        self.pcm_conversion = (capacity > 0).then(|| PreparedConversion {
             hosts: pcm_profile_conversion_back::prepare_hosts(fragment),
-            output: Vec::with_capacity(
-                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES as usize,
-            ),
+            output: Vec::with_capacity(capacity),
         });
     }
 
@@ -52,8 +51,8 @@ impl InstalledRemoteFragment {
             .host_calls
             .iter()
             .find(|operation| operation.node == request.node && operation.call == request.call)
-            .ok_or("remote PCM request has no exact lowered operation")?;
-        if operation.contract_id.as_str() != pcm_profile_conversion_back::HOST_CALL {
+            .ok_or("remote PCM conversion request has no exact lowered operation")?;
+        if !pcm_profile_conversion_back::handles(operation.contract_id.as_str()) {
             return Ok(false);
         }
         let Some(prepared) = &mut self.pcm_conversion else {
@@ -64,32 +63,12 @@ impl InstalledRemoteFragment {
             .get_mut(usize::from(request.node.0))
             .and_then(Option::as_mut)
             .ok_or("remote PCM conversion has no exact admitted state")?;
-        let input = self
-            .scheduler
-            .host_value(request.input.value)
-            .map_err(|error| format!("read remote PCM conversion input: {error:?}"))?;
-        let outcome = match host.convert(input, &mut prepared.output) {
-            Ok(()) => {
-                let value = self
-                    .scheduler
-                    .store_host_value(&prepared.output)
-                    .map_err(|error| format!("store remote converted PCM: {error:?}"))?;
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output: Some(
-                        BoundedValueRef::new(value, operation.binding.maximum_output_bytes)
-                            .map_err(|error| format!("bound remote converted PCM: {error:?}"))?,
-                    ),
-                    failure: None,
-                }
-            }
-            Err(failure) => HostCallOutcome {
-                disposition: HostCallDisposition::Failed,
-                output: None,
-                failure: Some(failure),
-            },
-        };
-        self.complete_host_call(request, outcome)?;
+        host.complete(
+            &mut self.scheduler,
+            request,
+            &mut prepared.output,
+            operation.binding.maximum_output_bytes,
+        )?;
         Ok(true)
     }
 }

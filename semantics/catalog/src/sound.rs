@@ -389,7 +389,11 @@ pub fn stream_semantics(kind: &str) -> Option<StreamSemantics> {
             CancellationDisposition::CancelAndReleaseFiniteState,
             SoundTerminalBehavior::CompletesWhenInputsClose,
         ),
-        MUSIC_INPUT_KIND | MUSIC_PLAY_KIND | MUSIC_SYNTH_KIND | AUDIO_CONVERT_PCM_PROFILE_KIND => (
+        MUSIC_INPUT_KIND
+        | MUSIC_PLAY_KIND
+        | MUSIC_SYNTH_KIND
+        | AUDIO_CONVERT_PCM_PROFILE_KIND
+        | AUDIO_CONVERT_PCM_REPLY_KIND => (
             MAXIMUM_MUSICAL_EVENT_ITEMS,
             MAXIMUM_MUSICAL_EVENT_BYTES,
             MAXIMUM_SIMULTANEOUS_NOTES,
