@@ -342,3 +342,5 @@ fn checked_image_seals_native_chat_face_placements_from_the_retained_offers() {
         assert_eq!(placement.host_calls, offer.host_calls);
     }
 }
+
+mod native_chat_submit;
