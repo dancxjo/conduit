@@ -97,3 +97,6 @@ pub(super) fn admit(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
