@@ -138,6 +138,60 @@ pub fn streaming_synthesize_semantic_contract() -> Kind {
     kind
 }
 
+pub const SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND: &str = "speech/synthesize-reply-events";
+pub const MAXIMUM_SPEECH_REPLIES_PER_PLAY: u32 = 32;
+
+/// Reply completion shares the output Flow with PCM and preserves ordering.
+pub fn speech_synthesize_reply_events_contract() -> Kind {
+    use conduit_core::{
+        CheckedValueContract, FrontValueContract, FrontValueLocation, KindSemanticLaw,
+    };
+
+    let mut kind = streaming_synthesize_semantic_contract();
+    kind.kind_id = kind_id(SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND);
+    kind.kind_contract_revision = KindIdentity::from("conduit.speech/synthesize-reply-events@2");
+    let input_kind = kind_id(crate::COMMITTED_REPLY_SPEECH_VALUE_KIND);
+    kind.inputs[0].value_kind = input_kind.clone();
+    kind.outputs[0].value_kind = kind_id(conduit_audio::PCM_REPLY_EVENT_VALUE_KIND);
+    kind.startup_parameters.push(FrontStartupParameter {
+        name: "maximum-replies".into(),
+        value_type: kind_id("value/count"),
+        has_default: true,
+    });
+    kind.configuration.push(KindConfigurationField {
+        key: "maximum-replies".into(),
+        default_value: conduit_core::ConfigurationValue::U64(4),
+        rule: KindConfigurationRule::U64Range {
+            minimum: 1,
+            maximum: u64::from(MAXIMUM_SPEECH_REPLIES_PER_PLAY),
+        },
+    });
+    kind.semantic_laws
+        .push(KindSemanticLaw::ValueContracts(vec![
+            FrontValueContract {
+                location: FrontValueLocation::Input(kind.inputs[0].port_id.clone()),
+                contract: CheckedValueContract::new(
+                    input_kind,
+                    crate::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite committed reply value"),
+            },
+            FrontValueContract {
+                location: FrontValueLocation::Output(kind.outputs[0].port_id.clone()),
+                contract: CheckedValueContract::new(
+                    kind.outputs[0].value_kind.clone(),
+                    conduit_audio::MAXIMUM_PCM_FRAME_BYTES
+                        + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+                        + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32,
+                    vec![],
+                )
+                .expect("finite reply PCM value"),
+            },
+        ]));
+    kind
+}
+
 fn synthesis_semantic_contract(contract: SpeechContract) -> Kind {
     let mut kind = contract.into_semantic_capability_contract();
     kind.configuration = vec![KindConfigurationField {
@@ -196,8 +250,13 @@ pub fn install_speech_synthesis_catalog(
     profile: &mut ProfileCatalog,
 ) -> Result<(), String> {
     conduit_language::install_language_request_type(startup)?;
+    startup.insert_value_kind_alias(
+        "CommittedReplySpeech",
+        kind_id(crate::COMMITTED_REPLY_SPEECH_VALUE_KIND),
+    )?;
     install_contract(startup, profile, synthesize_contract(), true)?;
-    install_contract(startup, profile, streaming_synthesize_contract(), true)
+    install_contract(startup, profile, streaming_synthesize_contract(), true)?;
+    install_synthesis_kind(startup, profile, speech_synthesize_reply_events_contract())
 }
 
 fn install_contract(
@@ -215,6 +274,14 @@ fn install_contract(
     } else {
         contract.into_semantic_capability_contract()
     };
+    install_synthesis_kind(startup, profile, kind)
+}
+
+fn install_synthesis_kind(
+    startup: &mut StartupCatalog,
+    profile: &mut ProfileCatalog,
+    kind: Kind,
+) -> Result<(), String> {
     startup.insert(KindSignature {
         kind: kind.kind_id.as_str().into(),
         startup_parameters: kind
