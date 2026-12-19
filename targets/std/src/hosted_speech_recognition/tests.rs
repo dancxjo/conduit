@@ -153,6 +153,31 @@ fn exact_digital_silence_carries_no_speech_without_spawning_whisper() {
 }
 
 #[test]
+fn pending_recognition_cannot_complete_on_another_adapter() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexec sleep 60\n");
+    let discovery = discover(&executable, &model);
+    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(2));
+    let mut original = discovery.clone().initialize(limits).unwrap();
+    let mut other = discovery.initialize(limits).unwrap();
+    let block = pcm(&[1; 4]);
+    let clip = conduit_audio::encode_pcm_clip(&[&block]).unwrap();
+    let RecognitionProgress::Pending(pending) =
+        original.begin_clip(&clip, &english(), || false).unwrap()
+    else {
+        panic!("fixture never started recognition");
+    };
+    assert!(matches!(
+        pending.poll(&mut other, false),
+        Err(WhisperFailure::ProviderChanged)
+    ));
+    assert!(other.take_receipt().is_none());
+    assert!(original.take_receipt().is_none());
+    assert!(!original.workspace.join("turn").exists());
+    drop((original, other));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn timeout_kills_provider_and_missing_output_is_failure() {
     let (root, executable, model) = fixture("#!/bin/sh\nsleep 2\n");
     let mut adapter = discover(&executable, &model)
@@ -260,5 +285,30 @@ fn another_artifact_cannot_lend_coverage_and_source_drift_is_distinct() {
         Err(WhisperFailure::ProviderChanged)
     );
     drop(adapter);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn recognition_matches_exact_coverage_declaration() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexit 99\n");
+    let discovery = discover(&executable, &model);
+    let coverage = discovery.coverage.as_ref().unwrap().clone();
+    let property = conduit_language::language_coverage_property(coverage).unwrap();
+    let expected: [u8; 32] = Sha256::digest(property.canonical_value()).into();
+    let alternate = crate::hosted_language::tests::fixture_coverage(
+        &discovery.provider_identity(),
+        "fr",
+        "language/french",
+    );
+    let alternate = conduit_language::language_coverage_property(alternate).unwrap();
+    let actual = discovery
+        .initialize(limits(Duration::from_secs(1)))
+        .unwrap();
+    actual.validate_language_declaration(expected).unwrap();
+    assert_eq!(
+        actual.validate_language_declaration(Sha256::digest(alternate.canonical_value()).into()),
+        Err(WhisperFailure::Language(HostedLanguageRefusal::Artifact)),
+    );
+    drop(actual);
     fs::remove_dir_all(root).unwrap();
 }
