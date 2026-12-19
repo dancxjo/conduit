@@ -52,6 +52,7 @@ impl SpokenChatReply {
             return Err(SpokenFaceRefusal::SpeechPressure.into());
         }
         let present = self.reader.face();
+        let selected = self.reader.show();
         if face.revision <= present.revision {
             return Err(SpokenFaceRefusal::StaleFace.into());
         }
@@ -59,7 +60,9 @@ impl SpokenChatReply {
             || face.basis.wake_id != present.basis.wake_id
             || face.basis.plan_id != present.basis.plan_id
             || face.basis.active_play_id != present.basis.active_play_id
-            || show.mask_plot != self.reader.show().mask_plot
+            || show.mask_plot != selected.mask_plot
+            || show.planned_mask.plan.plan_id != selected.planned_mask.plan.plan_id
+            || show.show.active_play_id != selected.show.active_play_id
         {
             return Err(SpokenChatReplyRefusal::DifferentSource);
         }
