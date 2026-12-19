@@ -222,6 +222,9 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::FACE_TEE_IMPLEMENTATION
+            // Both forwarding drivers live inline in InstalledBack.
+            | conduit_std_offers::SPOKEN_SEGMENT_FORWARD_IMPLEMENTATION
+            | conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION
             | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
             | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
