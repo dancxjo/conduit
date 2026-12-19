@@ -25,6 +25,7 @@ pub(super) struct FragmentPlotSelection<'a> {
 pub(super) struct PreparedCohortWorkset {
     partitions: Vec<BodyPlotPlan>,
     masks: Vec<BodyMaskTopology>,
+    pub(super) includes_coordinator: bool,
 }
 
 impl Owner {
@@ -67,18 +68,30 @@ impl Owner {
         now_millis: u64,
     ) -> Result<PreparedCohortWorkset, String> {
         self.require_workset_recovered()?;
-        if self.host.is_playing() || self.session.realization().is_some() || members.len() < 2 {
+        let owner = self.host.advertisement();
+        let includes_coordinator = plots.iter().any(|plot| {
+            plot.placements
+                .by_gear
+                .values()
+                .any(|placement| placement.host_id == owner.host_id)
+        });
+        let host_count = members.len() + usize::from(includes_coordinator);
+        if self.host.is_playing() || self.session.realization().is_some() || host_count < 2 {
             return Err(
                 "multi-host planning requires an idle owner and multiple current members".into(),
             );
         }
         let mut selected_hosts = BTreeSet::<HostId>::new();
-        let mut hosts = Vec::with_capacity(members.len());
+        let mut hosts = Vec::with_capacity(host_count);
+        if includes_coordinator {
+            selected_hosts.insert(owner.host_id.clone());
+            hosts.push(owner.clone());
+        }
         for item in members {
             self.require_current_native_member(&item.member)?;
             let advertisement = &item.member.host_advertisement;
             item.validate(advertisement, now_millis)?;
-            if advertisement.host_id == self.host.advertisement().host_id
+            if advertisement.host_id == owner.host_id
                 || !selected_hosts.insert(advertisement.host_id.clone())
             {
                 return Err(
@@ -103,9 +116,14 @@ impl Owner {
         let mut chains = Vec::new();
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
-                !members
+                !(members
                     .iter()
                     .any(|member| member.authority_grants.contains(grant))
+                    || (includes_coordinator
+                        && self
+                            .host
+                            .native_source_planning_grants()
+                            .any(|selected| selected == grant)))
             }) || selected
                 .options
                 .protected_resource_grants
@@ -117,7 +135,8 @@ impl Owner {
                 })
             {
                 return Err(
-                    "multi-host Plan includes a grant outside the selected member scopes".into(),
+                    "multi-host Plan includes a grant outside the selected owner or member scopes"
+                        .into(),
                 );
             }
             let checked = selected
@@ -186,7 +205,11 @@ impl Owner {
                 chains,
             }]
         };
-        Ok(PreparedCohortWorkset { partitions, masks })
+        Ok(PreparedCohortWorkset {
+            partitions,
+            masks,
+            includes_coordinator,
+        })
     }
 }
 
@@ -196,7 +219,14 @@ pub(super) fn propose_cohort_plan(
     prepared: PreparedCohortWorkset,
     body_time: Option<conduit_core::BodyTimeRequirement>,
 ) -> Result<(), String> {
-    let PreparedCohortWorkset { partitions, masks } = prepared;
+    let PreparedCohortWorkset {
+        partitions,
+        masks,
+        includes_coordinator,
+    } = prepared;
+    if body_time.is_some() && includes_coordinator {
+        return Err("coordinator fragment preparation requires an untimed Body Plan".into());
+    }
     match body_time {
         Some(_) if !masks.is_empty() => {
             return Err("selected cohort Masks require an untimed Body Plan".into())

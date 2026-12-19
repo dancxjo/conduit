@@ -205,6 +205,9 @@ impl Owner {
             &sources,
             &selection,
         )?;
+        if partitions.includes_coordinator {
+            return Err("selected coordinator fragments require local cohort execution".into());
+        }
         if !selection.masks.is_empty() {
             return Err(
                 "selected cohort Mask execution requires the coordinator Face and Show route"
@@ -278,9 +281,22 @@ impl Owner {
                 conduit_std_host::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE,
             ),
         ];
+        let coordinator = self.host.advertisement();
+        let coordinator_selected = prepared.iter().any(|plot| {
+            plot.placements
+                .by_gear
+                .values()
+                .any(|placement| placement.host_id == coordinator.host_id)
+        });
         let authority: Vec<_> = members
             .iter()
-            .flat_map(|item| item.authority_grants.iter().cloned())
+            .flat_map(|item| item.authority_grants.iter())
+            .chain(
+                self.host
+                    .native_source_planning_grants()
+                    .filter(|_| coordinator_selected),
+            )
+            .cloned()
             .collect();
         let protected: Vec<_> = members
             .iter()
