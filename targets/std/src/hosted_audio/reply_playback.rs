@@ -183,7 +183,9 @@ impl ReplyPlayback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hosted_audio::{AlsaPlaybackObservation, FakePlaybackBehavior, SOURCE_CLOCK_ID};
+    use crate::hosted_audio::{
+        AlsaPlaybackObservation, FakePlaybackBehavior, PlaybackLifecycle, SOURCE_CLOCK_ID,
+    };
     use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 
     #[test]
