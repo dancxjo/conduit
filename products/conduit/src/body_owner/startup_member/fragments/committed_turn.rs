@@ -100,7 +100,7 @@ impl CommittedTurn {
     }
 
     pub(super) fn has_pending_turn(&self) -> bool {
-        self.pending.is_some() || self.reading.is_some()
+        self.pending.is_some() || self.reading.is_some() || self.reply.is_some()
     }
 
     pub(super) fn advance(

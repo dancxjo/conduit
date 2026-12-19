@@ -222,6 +222,18 @@ impl ReadingOutput {
                 submitted: 0,
             });
         }
+        if let Some(terminal) = member
+            .runtime()
+            .local_fore_terminal(&self.output, ConnectionTrack::Payload)?
+        {
+            let receipt = reader.acknowledge(SpokenDelivery::Failed(format!(
+                "selected speaker Flow ended before its receipt: {terminal:?}"
+            )))?;
+            self.last_reading =
+                Some(receipt.ok_or("speaker failure did not terminate its reading")?);
+            self.pending = None;
+            return Ok((true, true));
+        }
         let pending = self.pending.as_mut().expect("staged reading packet");
         if let Some(input) = pending.inputs.get(pending.submitted) {
             let expected = self.next_input;
