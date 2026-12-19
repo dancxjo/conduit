@@ -116,8 +116,8 @@ fn read(
             selection.validate()?;
         }
     }
-    // Headless recognition and generation configuration checks are structural.
-    // Other equipment can consult retained files and must be checked afresh.
+    // These selections only validate declaration structure here. The selected
+    // Host Calls still check their own executable and physical equipment.
     let image_digest: Option<[u8; 32]> = checked_image.as_ref().and_then(|_| {
         let selection = value.selected_host_configuration.as_ref()?;
         let image = selection.host_image()?;
@@ -125,9 +125,20 @@ fn read(
             && image.manifest.base_selections.iter().all(|base| {
                 matches!(
                     base.kind.as_str(),
-                    "timer/monotonic"
-                        | "speech/recognizer"
-                        | conduit_std_offers::OLLAMA_BASE_KIND
+                    "timer/monotonic" | "speech/recognizer" | conduit_std_offers::OLLAMA_BASE_KIND
+                ) || matches!(
+                    (base.kind.as_str(), base.driver.as_str()),
+                    (
+                        "audio/microphone",
+                        conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION
+                            | conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+                    ) | (
+                        "audio/speaker",
+                        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+                    ) | (
+                        conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND,
+                        conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+                    )
                 )
             }))
         .then(|| Sha256::digest(&bytes).into())
