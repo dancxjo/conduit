@@ -22,12 +22,19 @@ struct AwaitingReply {
     deadline: Instant,
 }
 
+#[derive(Default)]
+struct ReturnedTextObservation {
+    count: u64,
+    last: Option<(u64, u64)>,
+}
+
 pub(super) struct CommittedTurn {
     fragment: FragmentId,
     plan: PlanId,
     port: PortId,
     addresses: AddressSet,
     active_until: Option<Instant>,
+    returned_text: ReturnedTextObservation,
     pending: Option<(u64, usize)>,
     bytes: [u8; TURN_BYTES],
     reading: Option<SpokenFaceSession>,
@@ -85,6 +92,7 @@ impl CommittedTurn {
                     port: port.front_port_id.clone(),
                     addresses,
                     active_until: None,
+                    returned_text: ReturnedTextObservation::default(),
                     pending: None,
                     bytes: [0; TURN_BYTES],
                     reading: None,
@@ -108,6 +116,16 @@ impl CommittedTurn {
 
     pub(super) fn reading_receipt(&self) -> Option<serde_json::Value> {
         self.output.as_ref()?.receipt()
+    }
+
+    pub(super) fn returned_text_receipt(&self) -> Option<serde_json::Value> {
+        let (recognition_sequence, playback_reply) = self.returned_text.last?;
+        Some(serde_json::json!({
+            "reason": "exact-recent-unaddressed-playback-text",
+            "count": self.returned_text.count,
+            "recognition_fore_sequence": recognition_sequence,
+            "playback_reply_ordinal": playback_reply,
+        }))
     }
 
     pub(super) fn has_pending_turn(&self) -> bool {
@@ -252,14 +270,17 @@ impl CommittedTurn {
             .addresses
             .detect(&message.text)
             .map_err(|error| format!("committed recognition address refused: {error:?}"))?;
-        if matches!(&address, AddressDetection::NotAddressed)
-            && self
+        if matches!(&address, AddressDetection::NotAddressed) {
+            if let Some(playback_reply) = self
                 .output
                 .as_ref()
-                .is_some_and(|output| output.is_recent_speaker_text(&message.text, now))
-        {
-            self.clear(length);
-            return Ok(true);
+                .and_then(|output| output.recent_speaker_match(&message.text, now))
+            {
+                self.returned_text.count = self.returned_text.count.saturating_add(1);
+                self.returned_text.last = Some((sequence, playback_reply));
+                self.clear(length);
+                return Ok(true);
+            }
         }
         let deadline = now
             .checked_add(FOLLOWUP_WINDOW)

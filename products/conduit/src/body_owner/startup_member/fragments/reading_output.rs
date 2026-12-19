@@ -67,6 +67,12 @@ struct InFlightReading {
     text: String,
 }
 
+struct DrainedPacket {
+    at: Instant,
+    reply_ordinal: u64,
+    text: String,
+}
+
 pub(super) struct ReadingOutput {
     fragment: FragmentId,
     plan: PlanId,
@@ -79,7 +85,7 @@ pub(super) struct ReadingOutput {
     next_reply: u64,
     pending: Option<InFlightReading>,
     last_reading: Option<SpokenTurnReceipt>,
-    recent_speaker_text: VecDeque<(Instant, String)>,
+    recent_speaker_text: VecDeque<DrainedPacket>,
 }
 
 impl ReadingOutput {
@@ -214,11 +220,15 @@ impl ReadingOutput {
 
     /// Suppress an exact, recent unaddressed repetition of confirmed playback.
     /// This text check conveys no acoustic attribution for other recognition.
-    pub(super) fn is_recent_speaker_text(&self, recognized: &str, now: Instant) -> bool {
-        self.recent_speaker_text.iter().any(|(drained, spoken)| {
-            now.saturating_duration_since(*drained) <= RETURNED_TEXT_WINDOW
-                && same_spoken_words(spoken, recognized)
-        })
+    pub(super) fn recent_speaker_match(&self, recognized: &str, now: Instant) -> Option<u64> {
+        self.recent_speaker_text
+            .iter()
+            .rev()
+            .find(|packet| {
+                now.saturating_duration_since(packet.at) <= RETURNED_TEXT_WINDOW
+                    && same_spoken_words(&packet.text, recognized)
+            })
+            .map(|packet| packet.reply_ordinal)
     }
 
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {
@@ -345,8 +355,11 @@ impl ReadingOutput {
                 if self.recent_speaker_text.len() == RECENT_SPEAKER_PACKETS {
                     self.recent_speaker_text.pop_front();
                 }
-                self.recent_speaker_text
-                    .push_back((Instant::now(), std::mem::take(&mut pending.text)));
+                self.recent_speaker_text.push_back(DrainedPacket {
+                    at: Instant::now(),
+                    reply_ordinal: self.next_reply,
+                    text: std::mem::take(&mut pending.text),
+                });
             }
             self.pending = None;
             self.next_reply = self

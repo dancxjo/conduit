@@ -111,6 +111,13 @@ impl FragmentMemberCohort {
         {
             receipt.get_or_insert_with(|| serde_json::json!({}))["reading"] = reading;
         }
+        if let Some(returned_text) = self
+            .spoken_turn
+            .as_ref()
+            .and_then(|turn| turn.returned_text_receipt())
+        {
+            receipt.get_or_insert_with(|| serde_json::json!({}))["returned_text"] = returned_text;
+        }
         receipt
     }
 
