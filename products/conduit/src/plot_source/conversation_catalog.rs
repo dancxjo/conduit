@@ -161,33 +161,8 @@ mod tests {
         let completed = gear("llm/completed-reply-to-text");
         let commits = gear("speech/commit-streaming-replies");
         let face = gear(conduit_chat::CHAT_AUTHORED_STATE_KIND);
-        let startup = expanded
-            .connections
-            .iter()
-            .find(|cord| &cord.sink_gear_id == feedback && cord.sink_port_id.as_str() == "seed")
-            .unwrap();
-        let seed = expanded
-            .gears
-            .iter()
-            .find(|gear| gear.gear_id == startup.source_gear_id)
-            .unwrap();
-        let [program] = seed.configuration.as_slice() else {
-            panic!("one checked seed expression program");
-        };
-        let conduit_core::ConfigurationValue::Text(program) = &program.value else {
-            panic!("the seed expression has a portable program");
-        };
-        let program = conduit_plot::PortableExpressionProgram::from_canonical_hex(program).unwrap();
-        let offer =
-            conduit_std_offers::pure_expression_std_offer(&program, seed.inputs[0].temporal)
-                .unwrap();
-        assert!(seed.accepts_realization(&offer));
-        assert!(wired(
-            gear("body/wake"),
-            "pulse",
-            &seed.gear_id,
-            seed.inputs[0].port_id.as_str()
-        ));
+        let seed = gear(conduit_text::TEXT_LITERAL_FLOW_KIND);
+        assert!(wired(seed, "text", feedback, "seed"));
         assert!(wired(model, "result", completed, "reply"));
         assert!(wired(completed, "text", feedback, "next"));
         assert!(wired(feedback, "current", prompt, "response"));

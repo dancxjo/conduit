@@ -25,6 +25,12 @@ pub(super) static TEXT_LITERAL_FACTORY: BackFactory = BackFactory {
     prepare: prepare_text_literal,
 };
 
+pub(super) static TEXT_LITERAL_FLOW_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::TEXT_LITERAL_FLOW_IMPLEMENTATION,
+    budget: text_literal_budget,
+    prepare: prepare_text_literal,
+};
+
 pub(super) static TEXT_UPPER_FACTORY: BackFactory = BackFactory {
     implementation_id: TEXT_UPPER_IMPLEMENTATION,
     budget: text_upper_budget,
@@ -331,6 +337,24 @@ fn maximum_values(placement: &PlannedGear) -> Result<u64, String> {
 }
 
 fn validate_text_literal(placement: &PlannedGear) -> Result<(), String> {
+    if placement.implementation_id.as_str() == conduit_std_offers::TEXT_LITERAL_FLOW_IMPLEMENTATION
+    {
+        let offer = conduit_std_offers::text_literal_flow_offer();
+        validate_identity(
+            placement,
+            conduit_text::TEXT_LITERAL_FLOW_KIND,
+            conduit_text::TEXT_LITERAL_FLOW_CONTRACT_REVISION,
+            TEXT_LITERAL_EXECUTION_PROFILE,
+            conduit_std_offers::TEXT_LITERAL_FLOW_IMPLEMENTATION,
+            TEXT_LITERAL_ARTIFACT,
+            0,
+            1,
+        )?;
+        if placement.outputs != offer.outputs || placement.capability_id != offer.capability_id {
+            return Err("planned Text literal Flow differs from the exact selected Back".into());
+        }
+        return text_configuration(placement, "value", MAX_TEXT_BYTES).map(|_| ());
+    }
     validate_identity(
         placement,
         TEXT_LITERAL_KIND,

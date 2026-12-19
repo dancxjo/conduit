@@ -94,6 +94,7 @@ impl StdHost {
                     | conduit_std_offers::BODY_WAKE_IMPLEMENTATION
                     | conduit_std_offers::SILENT_STARTUP_CHIME_IMPLEMENTATION
                     | conduit_std_offers::TEXT_LITERAL_IMPLEMENTATION
+                    | conduit_std_offers::TEXT_LITERAL_FLOW_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
@@ -397,6 +398,7 @@ impl StdHost {
             [
                 conduit_std_offers::seeded_body_chat_prompt_std_offer(),
                 conduit_std_offers::seeded_text_flow_offer(),
+                conduit_std_offers::text_literal_flow_offer(),
             ]
             .into_iter()
             .filter(|offer| {

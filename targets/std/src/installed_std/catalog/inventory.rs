@@ -118,6 +118,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &LENIA_STEP_FACTORY,
     &SCALAR_FIELD_FACE_FACTORY,
     &TEXT_LITERAL_FACTORY,
+    &super::super::text_backs::TEXT_LITERAL_FLOW_FACTORY,
     &TEXT_UPPER_FACTORY,
     &TEXT_JOIN_FACTORY,
     &TEXT_FACE_FACTORY,

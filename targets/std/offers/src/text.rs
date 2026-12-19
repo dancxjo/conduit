@@ -45,6 +45,19 @@ pub fn text_literal_offer() -> CapabilityOffer {
     )
 }
 
+pub const TEXT_LITERAL_FLOW_IMPLEMENTATION: &str = "std/kernel-text-literal-flow@1";
+
+pub fn text_literal_flow_offer() -> CapabilityOffer {
+    offer(
+        conduit_text::text_literal_flow_semantics(),
+        "text-literal-flow-v1",
+        TEXT_LITERAL_EXECUTION_PROFILE,
+        TEXT_LITERAL_FLOW_IMPLEMENTATION,
+        TEXT_LITERAL_ARTIFACT,
+        Vec::new(),
+    )
+}
+
 pub fn text_upper_offer() -> CapabilityOffer {
     offer(
         conduit_text::text_upper_semantics(),

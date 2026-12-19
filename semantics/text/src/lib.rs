@@ -66,6 +66,8 @@ pub const MAX_TEXT_BYTES: u32 = 256;
 
 pub const TEXT_LITERAL_KIND: &str = "text/literal";
 pub const TEXT_LITERAL_CONTRACT_REVISION: &str = "conduit.std/text-literal@1";
+pub const TEXT_LITERAL_FLOW_KIND: &str = "text/literal-flow";
+pub const TEXT_LITERAL_FLOW_CONTRACT_REVISION: &str = "conduit.text/literal-flow@1";
 pub const TEXT_UPPER_KIND: &str = "text/upper";
 pub const TEXT_UPPER_CONTRACT_REVISION: &str = "conduit.std/text-upper@1";
 pub const TEXT_JOIN_KIND: &str = "text/join";
@@ -95,7 +97,7 @@ pub struct TextKindContract {
 impl TextKindContract {
     pub fn into_semantic_contract(self) -> Kind {
         let terminal_behavior = match self.kind_id.as_str() {
-            TEXT_LITERAL_KIND => KindTerminalBehavior::EmitsOnce,
+            TEXT_LITERAL_KIND | TEXT_LITERAL_FLOW_KIND => KindTerminalBehavior::EmitsOnce,
             TEXT_UPPER_KIND | TEXT_JOIN_KIND | ADDRESS_DETECT_KIND => {
                 KindTerminalBehavior::MirrorsInputTerminal
             }
@@ -155,6 +157,14 @@ pub fn text_literal_semantics() -> TextKindContract {
         }],
         limits: text_limits(),
     }
+}
+
+pub fn text_literal_flow_semantics() -> TextKindContract {
+    let mut contract = text_literal_semantics();
+    contract.kind_id = kind_id(TEXT_LITERAL_FLOW_KIND);
+    contract.kind_contract_revision = KindIdentity::from(TEXT_LITERAL_FLOW_CONTRACT_REVISION);
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract
 }
 
 pub fn text_upper_semantics() -> TextKindContract {
@@ -228,6 +238,7 @@ pub fn install_text_catalogs(
 
     for (kind, parameter) in [
         (TEXT_LITERAL_KIND, Some(("value", "Text"))),
+        (TEXT_LITERAL_FLOW_KIND, Some(("value", "Text"))),
         (TEXT_UPPER_KIND, None),
         (TEXT_JOIN_KIND, Some(("prefix", "Text"))),
         (ADDRESS_DETECT_KIND, None),
@@ -246,6 +257,7 @@ pub fn install_text_catalogs(
     }
     for contract in [
         text_literal_semantics(),
+        text_literal_flow_semantics(),
         text_upper_semantics(),
         text_join_semantics(),
         address_detect_semantics(),

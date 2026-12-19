@@ -315,6 +315,7 @@ pub fn supported_nucleus_offers() -> Vec<CapabilityOffer> {
         tick_face_offer(),
         bool_face_offer(),
         text_literal_offer(),
+        text_literal_flow_offer(),
         text_upper_offer(),
         text_join_offer(),
         text_face_offer(),

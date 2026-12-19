@@ -81,23 +81,24 @@ mod tests {
     }
 
     #[test]
-    fn selected_seeded_text_flow_forwards_exact_replies_then_closes() {
+    fn selected_literal_seeds_text_flow_then_two_replies_drain_and_close() {
         let mut startup = conduit_plot::StartupCatalog::new();
         let mut profile = conduit_plot::ProfileCatalog::new();
         startup
             .insert_value_kind_alias("Text", kind_id(TEXT_INFO_ID))
             .unwrap();
+        conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
         conduit_semantic_catalog::install_seeded_text_flow_kind(&mut startup, &mut profile)
             .unwrap();
         let checked = conduit_plot::check_syntax_document(
             &conduit_plot::parse_syntax_document(
                 "plot feedback (
-                    >> first: Text...| <= 256B
                     >> reply: Text...| <= 256B
                     output: Text...| <= 256B >>
                 ) {
                     state: state/seeded/text-flow
-                    first >> state.seed
+                    initial: text/literal-flow(\"\")
+                    initial.text >> state.seed
                     reply >> state.next
                     state.current >> output
                 }
@@ -114,7 +115,6 @@ mod tests {
         let placements =
             conduit_planner::default_expanded_placements(&expanded.expanded, &hosts).unwrap();
         let boundaries = [
-            ("first", PortDirection::Input),
             ("reply", PortDirection::Input),
             ("output", PortDirection::Output),
         ]
@@ -151,14 +151,21 @@ mod tests {
         )
         .unwrap();
         let fragment = plan.fragments.pop().unwrap();
-        let [gear] = fragment.placements.as_slice() else {
-            panic!("one exact seeded Text Back");
-        };
+        assert!(fragment.placements.iter().any(|gear| {
+            gear.implementation_id.as_str() == conduit_std_offers::TEXT_LITERAL_FLOW_IMPLEMENTATION
+        }));
+        let gear = fragment
+            .placements
+            .iter()
+            .find(|gear| {
+                gear.implementation_id.as_str()
+                    == conduit_std_offers::SEEDED_TEXT_FLOW_IMPLEMENTATION
+            })
+            .unwrap();
         let mut foreign = gear.clone();
         foreign.capability_id = "foreign/feedback".into();
         assert!(budget(&foreign).is_err());
         let inputs = [
-            ("first", &b""[..]),
             ("reply", &b"First reply."[..]),
             ("reply", &b"Second reply."[..]),
         ]
