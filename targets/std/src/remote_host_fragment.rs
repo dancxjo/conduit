@@ -62,6 +62,15 @@ impl AdmittedRemoteFragment {
             .bind_direct_spoken_mask(&self.identity, prepared)
     }
 
+    pub fn bind_standing_spoken_mask(
+        &mut self,
+        planned: conduit_face::PlannedMaskPlot,
+        body_play: conduit_body::BodyPlayIdentity,
+    ) -> Result<(), String> {
+        self.runtime
+            .bind_standing_spoken_mask(&self.identity, planned, body_play)
+    }
+
     pub fn bind_generative_spoken_mask(
         &mut self,
         prepared: crate::spoken_mask_runtime::SpokenMaskPreparation,

@@ -8,12 +8,15 @@ use crate::{
 use conduit_core::ActivePlayIdentity;
 use conduit_kernel::scheduler::HostCallRequest;
 
+mod standing_show;
+
 #[derive(Default)]
 pub(super) enum Session {
     #[default]
     Unbound,
     Direct(Box<DirectSpokenMaskSession>),
     Generated(Box<SpokenMaskSemanticSession>),
+    Standing(Box<standing_show::ShowProducer>),
 }
 
 impl InstalledRemoteFragment {
@@ -42,6 +45,25 @@ impl InstalledRemoteFragment {
             conduit_std_offers::FACE_REQUEST_OPERATION,
         )?;
         self.spoken_mask = Session::Generated(Box::new(prepared.prepare_session(play.clone())?));
+        Ok(())
+    }
+
+    pub(crate) fn bind_standing_spoken_mask(
+        &mut self,
+        play: &ActivePlayIdentity,
+        planned: conduit_face::PlannedMaskPlot,
+        body_play: conduit_body::BodyPlayIdentity,
+    ) -> Result<(), String> {
+        self.require_mask_binding(
+            play,
+            &planned.plan,
+            conduit_std_offers::STANDING_SPOKEN_SHOW_OPERATION,
+        )?;
+        self.spoken_mask = Session::Standing(Box::new(standing_show::ShowProducer::prepare(
+            planned,
+            play.clone(),
+            body_play,
+        )?));
         Ok(())
     }
 
@@ -91,11 +113,22 @@ impl InstalledRemoteFragment {
             .find(|operation| operation.node == request.node && operation.call == request.call)
             .ok_or("spoken Mask request has no exact lowered operation")?;
         let contract = operation.contract_id.as_str();
+        if contract == conduit_std_offers::STANDING_SPOKEN_SHOW_OPERATION {
+            let Session::Standing(producer) = &mut self.spoken_mask else {
+                return Err("standing spoken Show has no exact prepared session".into());
+            };
+            producer.complete(
+                &mut self.scheduler,
+                request,
+                operation.binding.maximum_output_bytes,
+            )?;
+            return Ok(true);
+        }
         if !spoken_mask_calls::handles(contract) {
             return Ok(false);
         }
         let (direct, generated) = match &mut self.spoken_mask {
-            Session::Unbound => (None, None),
+            Session::Unbound | Session::Standing(_) => (None, None),
             Session::Direct(direct) => (Some(direct.as_mut()), None),
             Session::Generated(generated) => (None, Some(generated.as_mut())),
         };
