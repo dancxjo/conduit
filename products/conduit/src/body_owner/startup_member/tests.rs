@@ -146,7 +146,7 @@ fn expired_candidate_and_foreign_authority_refuse_before_planning() {
 
 #[test]
 fn fragment_member_planning_preserves_the_retained_workset_across_two_current_hosts() {
-    use super::fragment_planning::FragmentPlotSelection;
+    use super::fragment_planning::{propose_cohort_plan, FragmentPlotSelection};
     let (root, mut owner) = super::super::service_workset_tests::fixture();
     let first = selected(&mut owner, &root);
     let second = selected_named(&mut owner, &root, "second-startup-member");
@@ -227,10 +227,26 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         conduit_core::MonotonicDuration::new(1, conduit_core::TemporalScale::Milliseconds),
     )
     .unwrap();
+    let retained = owner.session.evidence().clone();
+    let mut staged = owner.session.clone();
+    let partitions = owner
+        .prepare_fragment_member_workset(&expected, &members, &plots, 1000)
+        .unwrap();
+    propose_cohort_plan(
+        &mut staged,
+        owner.host.advertisement(),
+        partitions,
+        Some(requirement.clone()),
+    )
+    .unwrap();
+    assert!(owner.session.realization().is_none());
+    assert_eq!(owner.session.evidence(), &retained);
+
     owner
         .plan_fragment_member_workset(&members, &plots, Some(requirement.clone()), 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
+    assert_eq!(proposed.plan, staged.realization().unwrap().plan);
     assert_eq!(proposed.plan.workset, expected);
     assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
     assert!(proposed.play.is_none());
