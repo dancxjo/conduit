@@ -186,12 +186,14 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
             | conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
             | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
             | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
             | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
             | conduit_std_offers::DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION

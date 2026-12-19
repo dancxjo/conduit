@@ -247,6 +247,11 @@ impl crate::StdHost {
                 .capabilities
                 .retain(|offer| offer.kind_id != commit.kind_id);
             advertisement.capabilities.push(commit);
+            let reply_commit = conduit_std_offers::generated_reply_speech_commit_offer();
+            advertisement
+                .capabilities
+                .retain(|offer| offer.kind_id != reply_commit.kind_id);
+            advertisement.capabilities.push(reply_commit);
             let streaming = adapter.streaming_offer();
             advertisement
                 .capabilities

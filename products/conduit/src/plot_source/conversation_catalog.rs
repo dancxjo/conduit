@@ -39,6 +39,18 @@ pub(super) fn install(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn public_catalog_checks_the_ordered_spoken_reply_form() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/spoken-reply-output/main.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let form = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(form.expanded.gears.len(), 4);
+        assert_eq!(form.expanded.connections.len(), 3);
+    }
+
+    #[test]
     fn public_catalog_admits_the_shipped_generative_spoken_mask_as_an_ordinary_form() {
         let source = super::super::parse(include_str!(
             "../../../../plots/spoken-generative-mask/main.conduit"

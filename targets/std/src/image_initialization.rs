@@ -103,6 +103,7 @@ impl StdHost {
                     | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_RESULTS_TO_EVENTS_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+                    | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
                     .iter()
@@ -356,6 +357,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::recognized_turn_commit_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::generated_reply_speech_commit_offer());
         }
         initial.project_native(
             &config,
