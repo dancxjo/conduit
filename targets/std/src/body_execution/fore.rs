@@ -1,6 +1,27 @@
 //! Typed finite and live Fore entrances share the ordinary Body runner.
 use super::*;
 
+pub(super) fn validate_funded_receiver(
+    plan: &BodyPlan,
+    local_host: &conduit_core::HostId,
+    adapter: &mut dyn BodyForeOutputAdapter,
+) -> Result<(), String> {
+    let selects_patchbay = plan
+        .plots
+        .iter()
+        .flat_map(|resident| &resident.plan.fragments)
+        .filter(|fragment| &fragment.host_id == local_host)
+        .flat_map(|fragment| &fragment.placements)
+        .flat_map(|placement| &placement.host_calls)
+        .any(|call| {
+            call.contract_id.as_str() == conduit_std_offers::PATCHBAY_INTERACTION_OPERATION
+        });
+    if selects_patchbay && adapter.patchbay_interaction_host().is_none() {
+        return Err("funded live Fore requires an admitted Patchbay owner receiver".into());
+    }
+    Ok(())
+}
+
 impl StdHost {
     /// Execute a sealed local Body with caller-supplied, typed Fore values and
     /// an acknowledging output adapter. The exact scoped, finite preloaded
