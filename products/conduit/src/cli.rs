@@ -308,6 +308,8 @@ pub(crate) struct InstalledTodoCheckpointOptions {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum BodyCommand {
+    /// Check Source and describe a candidate revision of the retained Body workset.
+    ProposeWorkset(crate::durable_host::workset_proposal::ProposeArgs),
     /// Replace the reviewed legacy Ambient workset on its stopped, Lulled owner.
     #[cfg(target_os = "linux")]
     MigrateAmbientWorkset {
