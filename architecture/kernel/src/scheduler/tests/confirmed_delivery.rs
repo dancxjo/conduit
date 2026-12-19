@@ -115,6 +115,23 @@ fn confirmed_ordered_ingress_reuses_capacity_after_consumption() {
             scheduler.admit_remote_input(endpoint, CordId(0), sequence, b"data"),
             Ok(RemoteIngressOutcome::Accepted { sequence })
         );
+        let admitted = scheduler
+            .signs()
+            .events()
+            .find(|event| event.kind == crate::KernelEventKind::RemoteInputAdmitted)
+            .unwrap();
+        assert_eq!(
+            scheduler.ordered_ingress_delivery_observed(endpoint, CordId(0), sequence),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            scheduler.ordered_ingress_delivery_observed(endpoint, CordId(0), sequence + 1),
+            Err(SchedulerError::RemoteDeliveryRejected)
+        );
+        assert_eq!(
+            scheduler.ordered_ingress_delivery_observed(RemoteEndpointId(1), CordId(0), sequence),
+            Err(SchedulerError::InvalidRemoteCordAccess)
+        );
         assert_eq!(
             scheduler.retire_confirmed_ingress_signs(endpoint, CordId(0), sequence),
             Err(SchedulerError::RemoteDeliveryRejected)
@@ -131,5 +148,22 @@ fn confirmed_ordered_ingress_reuses_capacity_after_consumption() {
             Ok(1)
         );
         assert_eq!(scheduler.signs().remote_len, 0);
+        for _ in 0..8 {
+            crate::SignSink::record(
+                &mut scheduler.signs,
+                NodeId(0),
+                Some(PortId(0)),
+                None,
+                crate::KernelEventKind::StepYielded,
+            )
+            .unwrap();
+        }
+        assert!(scheduler
+            .signs()
+            .consumption_evidence_lost_after(admitted.sequence));
+        assert_eq!(
+            scheduler.ordered_ingress_delivery_observed(endpoint, CordId(0), sequence),
+            Ok(Some(true))
+        );
     }
 }
