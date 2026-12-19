@@ -153,6 +153,15 @@ impl Selection {
                     .into(),
             );
         }
+        if self.host_image.is_none()
+            && checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND)
+        {
+            return Err("selected Ryan speech requires its exact canonical --image".into());
+        }
         if checked.configuration_id() != self.configuration_id {
             return Err("retained Host configuration identity changed".into());
         }
@@ -304,6 +313,10 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_DRIVER,
                 ) => {
                     // The checked IMAGE initializer validates exact named pools.
+                }
+                Some(conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION) => {
+                    // The exact IMAGE verifies the provider closure and its
+                    // resource pool before publishing the Ryan reply Back.
                 }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
