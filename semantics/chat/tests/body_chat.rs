@@ -259,7 +259,7 @@ fn resident_chat_keeps_the_seed_and_assistant_response_on_distinct_routes() {
     let mut profile = ProfileCatalog::new();
     conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile).unwrap();
-    conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_body_startup_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_seeded_text_flow_kind(&mut startup, &mut profile).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
@@ -299,7 +299,18 @@ fn resident_chat_keeps_the_seed_and_assistant_response_on_distinct_routes() {
     let feedback = find(conduit_semantic_catalog::SEEDED_TEXT_FLOW_KIND);
     let prompt = find(conduit_chat::SEEDED_BODY_CHAT_PROMPT_KIND);
     let response = find("llm/result-flow-to-text");
-    assert!(cord(find("text/literal"), "text", feedback, "seed"));
+    let seed = expanded
+        .connections
+        .iter()
+        .find(|connection| {
+            &connection.sink_gear_id == feedback && connection.sink_port_id.as_str() == "seed"
+        })
+        .unwrap();
+    assert!(expanded.connections.iter().any(|connection| {
+        &connection.source_gear_id == find("body/wake")
+            && connection.source_port_id.as_str() == "pulse"
+            && connection.sink_gear_id == seed.source_gear_id
+    }));
     assert!(cord(response, "text", feedback, "next"));
     assert!(cord(feedback, "current", prompt, "response"));
     assert!(!cord(response, "text", prompt, "response"));
