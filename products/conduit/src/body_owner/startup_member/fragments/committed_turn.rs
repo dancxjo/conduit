@@ -114,6 +114,20 @@ impl CommittedTurn {
             .is_some_and(|output| output.is_available(receipt, active))
     }
 
+    pub(super) fn acknowledge_stopped_output(&mut self) -> Result<(), String> {
+        if let Some(output) = self.output.as_mut() {
+            if let Some(reader) = self.reading.as_mut() {
+                output.acknowledge_stopped(SelectedReading::Face(reader))?;
+            } else if let Some(reader) = self.reply.as_mut().and_then(|reply| reply.reader.as_mut())
+            {
+                output.acknowledge_stopped(SelectedReading::Reply(reader))?;
+            }
+        }
+        self.reading = None;
+        self.reply = None;
+        Ok(())
+    }
+
     pub(super) fn reading_receipt(&self) -> Option<serde_json::Value> {
         self.output.as_ref()?.receipt()
     }

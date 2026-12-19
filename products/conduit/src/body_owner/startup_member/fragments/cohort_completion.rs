@@ -130,12 +130,21 @@ impl Owner {
             };
         }
         if let Some(local) = cohort.local.as_mut() {
-            if let Err(error) = local.stop(&mut self.host) {
-                failure.get_or_insert(error);
+            match local.stop(&mut self.host) {
+                Ok(()) => {
+                    if let Some(turn) = cohort.spoken_turn.as_mut() {
+                        if let Err(error) = turn.acknowledge_stopped_output() {
+                            receipt["spoken_stop_receipt_failure"] = serde_json::json!(error);
+                        }
+                    }
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
         receipt["owner_fragment"] = owner_fragment_receipt(cohort);
-        receipt["mask"] = serde_json::json!(cohort.mask.as_ref().and_then(|mask| mask.receipt()));
+        receipt["mask"] = serde_json::json!(cohort.mask_receipt());
         receipt["mask_observation_failure"] = serde_json::json!(playback.err());
         receipt["members"] = serde_json::json!(cohort
             .prepared

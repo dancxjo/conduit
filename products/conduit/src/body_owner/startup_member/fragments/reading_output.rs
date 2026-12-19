@@ -231,6 +231,21 @@ impl ReadingOutput {
             .map(|packet| packet.reply_ordinal)
     }
 
+    /// The cohort calls this only after the selected playback has been stopped.
+    pub(super) fn acknowledge_stopped(
+        &mut self,
+        mut reader: SelectedReading<'_>,
+    ) -> Result<(), String> {
+        if self.pending.is_some() {
+            let terminal = reader
+                .acknowledge(SpokenDelivery::Cancelled)?
+                .ok_or("stopped spoken packet did not produce a cancellation receipt")?;
+            self.last_reading = Some(terminal);
+            self.pending = None;
+        }
+        Ok(())
+    }
+
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {
         let reading = self.last_reading.as_ref()?;
         Some(serde_json::json!({
