@@ -119,7 +119,7 @@ impl StdHost {
                     && initial
                         .playback
                         .as_ref()
-                        .is_some_and(|speaker| speaker.uses_direct_playback()))
+                        .is_some_and(|(speaker, _lease)| speaker.uses_direct_playback()))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()

@@ -112,17 +112,20 @@ impl InstalledRemoteFragment {
         &mut self,
         request: HostCallRequest,
     ) -> Result<bool, String> {
-        let contract = self.host_request_view(request)?.contract_id;
-        if !audio_play_back::supports_call(contract.as_str()) {
-            return Ok(false);
-        }
+        let operation = match self.host_request_view(request)?.contract_id.as_str() {
+            audio_play_back::HOST_CALL => audio_play_back::HOST_CALL,
+            conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION => {
+                conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION
+            }
+            _ => return Ok(false),
+        };
         let playback = self
             .playback
             .as_mut()
             .ok_or("member playback session is absent")?;
         if playback.pending.is_some()
             || playback.node != request.node
-            || playback.operation != contract.as_str()
+            || playback.operation != operation
         {
             return Err(
                 "member playback request differs from its original pending operation".into(),
