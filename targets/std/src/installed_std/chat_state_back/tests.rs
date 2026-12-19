@@ -304,3 +304,66 @@ fn body_dispatches_chat_host_calls_to_the_exact_selected_workspace() {
         .iter()
         .any(|item| item.text == "I am talking with you."));
 }
+
+#[test]
+fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
+    use conduit_kernel::ValueRef;
+
+    let mut back = ChatStateBack::new(256);
+    back.authored = true;
+    let bytes = StepInputBytes::test_frame([None; 3], None);
+    let mut human_closed = StepIo::test_frame([None; 3], [true, false, false], [None; 3], None, 8);
+    assert_eq!(back.step(&mut human_closed, &bytes), StepOutcome::Progress);
+    assert!(human_closed.test_consumed_closed(MESSAGE));
+
+    let body = ValueRef {
+        slot: 1,
+        generation: 1,
+        byte_len: 16,
+    };
+    let mut body_input =
+        StepIo::test_frame([None, None, Some(body)], [false; 3], [None; 3], None, 8);
+    assert_eq!(back.step(&mut body_input, &bytes), StepOutcome::Progress);
+    let (request, call, _) = body_input.test_host_request().unwrap();
+    assert_eq!(call, BODY_CALL);
+
+    let face = ValueRef {
+        slot: 2,
+        generation: 1,
+        byte_len: 512,
+    };
+    let completion = Some((
+        request,
+        HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: Some(BoundedValueRef::new(face, 512).unwrap()),
+            failure: None,
+        },
+    ));
+    let mut pressured = StepIo::test_frame(
+        [None; 3],
+        [false; 3],
+        [Some(511), None, None],
+        completion,
+        8,
+    );
+    assert_eq!(back.step(&mut pressured, &bytes), StepOutcome::Await);
+    assert!(!pressured.test_host_completion_consumed());
+    assert!(pressured.test_output(FACE).is_none());
+    assert!(pressured.test_host_request().is_none());
+
+    let mut ready = StepIo::test_frame(
+        [None; 3],
+        [false; 3],
+        [Some(512), None, None],
+        completion,
+        8,
+    );
+    assert_eq!(back.step(&mut ready, &bytes), StepOutcome::Progress);
+    assert!(ready.test_host_completion_consumed());
+    assert_eq!(ready.test_output(FACE), Some(face));
+
+    let mut body_closed = StepIo::test_frame([None; 3], [false, false, true], [None; 3], None, 8);
+    assert_eq!(back.step(&mut body_closed, &bytes), StepOutcome::Complete);
+    assert!(body_closed.test_consumed_closed(BODY_MESSAGE));
+}
