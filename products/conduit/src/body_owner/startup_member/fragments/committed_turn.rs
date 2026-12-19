@@ -461,6 +461,7 @@ impl super::FragmentMemberCohort {
             output.bind_speaker(&self.play, receipts)?;
         }
         owner.commit_prepared_fragment_members(root, &mut self.prepared, &mut self.local)?;
+        self.publish_committed_conversation_context(owner)?;
         if let Some(chat) = self.chat_face.as_ref().and_then(|chat| chat.receipts()) {
             chat.mark_cohort_started();
         }

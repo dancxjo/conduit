@@ -99,6 +99,36 @@ impl BodyConversationContext {
         line_availability: &[LineAvailabilitySign],
         revision: u64,
     ) -> Result<Self, BodyConversationContextRefusal> {
+        Self::project(
+            display_name,
+            body,
+            wake,
+            Some(presence),
+            plan,
+            line_availability,
+            revision,
+        )
+    }
+
+    /// Project the retained Wake before any Host presence or Play is established.
+    pub fn from_wake_truth(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
+        Self::project(display_name, body, wake, None, None, &[], revision)
+    }
+
+    fn project(
+        display_name: &str,
+        body: &Body,
+        wake: &Wake,
+        presence: Option<&HostPresenceTable>,
+        plan: Option<&Plan>,
+        line_availability: &[LineAvailabilitySign],
+        revision: u64,
+    ) -> Result<Self, BodyConversationContextRefusal> {
         if display_name.is_empty() || display_name.len() > MAXIMUM_BODY_DISPLAY_NAME_BYTES {
             return Err(BodyConversationContextRefusal::InvalidDisplayName);
         }
@@ -112,10 +142,10 @@ impl BodyConversationContext {
         if wake.body_id != body.body_id || wake.workload_revision != body.workload_revision {
             return Err(BodyConversationContextRefusal::WrongWake);
         }
-        if presence.body_id != body.body_id {
+        if presence.is_some_and(|presence| presence.body_id != body.body_id) {
             return Err(BodyConversationContextRefusal::WrongPresenceBody);
         }
-        if presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS {
+        if presence.is_some_and(|presence| presence.leases.len() > MAXIMUM_CONVERSATION_HOSTS) {
             return Err(BodyConversationContextRefusal::HostCapacityExceeded);
         }
         if wake.workset.len() > MAXIMUM_CONVERSATION_PLOTS {
@@ -185,8 +215,8 @@ impl BodyConversationContext {
                 revision,
             },
             hosts: presence
-                .leases
-                .iter()
+                .into_iter()
+                .flat_map(|presence| &presence.leases)
                 .map(|lease| BodyConversationHost {
                     host_id: lease.host_id.clone(),
                     present: lease.state == HostPresenceState::Available,

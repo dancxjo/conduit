@@ -16,6 +16,8 @@ mod cohort_cords;
 mod cohort_run;
 #[path = "fragments/committed_turn.rs"]
 mod committed_turn;
+#[path = "fragments/conversation_context.rs"]
+mod conversation_context;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
 #[path = "fragments/mask_boundary.rs"]
@@ -84,6 +86,7 @@ pub(super) struct FragmentMemberCohort {
     local: Option<LocalParticipant>,
     chat_face: Option<chat_face::CohortChatFace>,
     spoken_turn: Option<committed_turn::CommittedTurn>,
+    conversation_context: Option<conduit_body::BodyConversationContext>,
     mask: Option<mask_boundary::MaskBoundary>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
@@ -146,6 +149,7 @@ impl Owner {
         control: &conduit_std_host::RunControl,
         admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     ) -> Result<FragmentMemberCohort, String> {
+        let conversation_context = conversation_context::prepare(self)?;
         let proposal = self
             .session
             .realization()
@@ -257,6 +261,7 @@ impl Owner {
             local,
             chat_face,
             spoken_turn,
+            conversation_context,
             mask,
         };
         for (selection, carrier) in carriers {
