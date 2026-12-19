@@ -94,6 +94,22 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let ambient_selected = super::ambient::selected(&checked);
+        let model_selected = checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == conduit_std_offers::LOCAL_MODEL_IMAGE_BASE);
+        if model_selected {
+            if !ambient_selected {
+                return super::model_worker::initialize(self, config, image, &checked);
+            }
+            if self.requires_scanout()? {
+                return Err(
+                    "selected owner model equipment requires the headless Ambient IMAGE".into(),
+                );
+            }
+        }
         if checked.configuration().bases.iter().any(|base| {
             base.kind == "audio/microphone"
                 || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
@@ -120,7 +136,6 @@ impl Selection {
                 speaker.as_ref(),
             );
         }
-        let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
             .map(|(state_dir, installation)| {
@@ -170,6 +185,7 @@ impl Selection {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_HISTORY_BASE
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_BASE
                         | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_BASE
+                        | conduit_std_offers::LOCAL_MODEL_IMAGE_BASE
                         | conduit_workspace_make::CPU_BASE_KIND
                         | "language/source-compiler"
                         | conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND

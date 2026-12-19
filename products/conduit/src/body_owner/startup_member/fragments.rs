@@ -218,7 +218,7 @@ impl Owner {
             )?;
         }
         for (selection, carrier) in &mut carriers {
-            carrier.finish_authentication(self, selection, maximum_millis)?;
+            carrier.finish_authentication(self, selection, &play, maximum_millis)?;
         }
         let chat_face = chat_face::CohortChatFace::prepare(
             &proposal.plan,

@@ -20,13 +20,6 @@ pub(super) struct PoolUsage {
 }
 
 impl PoolUsage {
-    pub(super) fn tick_clone_backing_bytes(&self) -> Option<usize> {
-        if self.compute.is_some() || !self.groups.is_empty() {
-            return None;
-        }
-        self.pool_id.0.len().checked_add(self.class_id.0.len())
-    }
-
     /// Heap backing cloned with this ledger entry during atomic reservation.
     pub(super) fn clone_backing_bytes(&self) -> Option<usize> {
         use core::mem::size_of;

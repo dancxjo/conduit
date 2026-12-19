@@ -188,7 +188,7 @@ impl crate::StdHost {
         F: FnOnce() -> Result<crate::ambient_wallpaper::observation::WallpaperPreparation, String>,
     {
         use crate::{
-            image_initialization::{prepare_playback_on, InitialBases},
+            image_initialization::{prepare_playback_on, InitialBases, InitialLocalModel},
             kernel_preparation::StagedImageMemory,
         };
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
@@ -207,6 +207,13 @@ impl crate::StdHost {
                 prepare_playback_on(&config, image, catalog, checked, selected, &memory)
             })
             .transpose()?;
+        let local_model = image
+            .manifest
+            .base_selections
+            .iter()
+            .any(|base| base.kind == conduit_std_offers::LOCAL_MODEL_IMAGE_BASE)
+            .then(|| InitialLocalModel::prepare(&config, image, checked, &memory))
+            .transpose()?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
@@ -217,6 +224,7 @@ impl crate::StdHost {
                 cpu,
                 creche,
                 playback,
+                local_model,
                 memory: Some(memory),
                 ..InitialBases::default()
             },

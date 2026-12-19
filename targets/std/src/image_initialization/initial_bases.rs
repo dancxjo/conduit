@@ -14,6 +14,7 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) compiler:
         Option<crate::selected_native_source::image_immediate::PreparedImageImmediate>,
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
+    pub(crate) local_model: Option<super::local_model::InitialLocalModel>,
     pub(crate) recognition: Option<super::InitialWhisper>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) ryan: Option<ryan::InitialRyan>,
@@ -35,6 +36,7 @@ impl InitialBases<'_> {
     fn initial_entries(&self) -> impl Iterator<Item = &BaseProviderEntry> {
         [
             self.cpu.as_ref(),
+            self.local_model.as_ref().map(|model| &model.entry),
             self.microphone.as_ref().map(|microphone| &microphone.entry),
             self.ryan.as_ref().map(|voice| &voice.entry),
             self.creche.as_ref().map(|selected| &selected.entry),
@@ -313,6 +315,9 @@ impl InitialBases<'_> {
         }
         if let Some(voice) = self.ryan.take() {
             _host.speech_synthesis = Some(voice.adapter);
+        }
+        if let Some(model) = self.local_model.take() {
+            _host.local_model = Some(Box::new(model.adapter));
         }
         if let Some(recognition) = self.recognition.take() {
             _host.speech_recognition = Some(recognition.adapter);

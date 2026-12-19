@@ -54,6 +54,21 @@ impl BodyLifecycleSession {
             })
             .count()
             .saturating_add(2);
+        let wake_records = if let BodyState::Awake { wake_id } = &evidence.body.state {
+            let wake = evidence
+                .wakes
+                .iter()
+                .find(|wake| &wake.wake_id == wake_id)
+                .ok_or(BodyLifecycleSessionError::UnreconciledWake)?;
+            // Retain the Lull, plus a failure event if the interrupted Wake is
+            // still live. Both are appended on the same reopening transaction.
+            1 + usize::from(!matches!(
+                wake.lifecycle,
+                WakeLifecycle::Failed | WakeLifecycle::Lulled
+            ))
+        } else {
+            0
+        };
         let mut pending_archives = Vec::new();
         if evidence
             .membership
@@ -61,7 +76,11 @@ impl BodyLifecycleSession {
             .len()
             .saturating_add(membership_changes)
             > crate::MAX_MEMBERSHIP_EVENTS
-            || evidence.records.len().saturating_add(membership_changes)
+            || evidence
+                .records
+                .len()
+                .saturating_add(membership_changes)
+                .saturating_add(wake_records)
                 > crate::MAX_BODY_BIOGRAPHY_RECORDS
         {
             let segment = evidence

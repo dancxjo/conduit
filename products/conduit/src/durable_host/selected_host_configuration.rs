@@ -22,6 +22,8 @@ mod environment_recording_history;
 mod image;
 #[path = "selected_host_configuration/microphone.rs"]
 mod microphone;
+#[path = "selected_host_configuration/model_worker.rs"]
+mod model_worker;
 #[path = "selected_host_configuration/playback.rs"]
 mod playback;
 #[path = "selected_host_configuration/regional.rs"]
@@ -150,6 +152,15 @@ impl Selection {
             return Err(
                 "selected CPU, Crèche or compiler requires its exact canonical --image".into(),
             );
+        }
+        if self.host_image.is_none()
+            && checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == conduit_std_offers::LOCAL_MODEL_IMAGE_BASE)
+        {
+            return Err("selected model worker requires its exact canonical --image".into());
         }
         if checked.configuration_id() != self.configuration_id {
             return Err("retained Host configuration identity changed".into());
@@ -302,6 +313,10 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                     | conduit_std_offers::REPORTED_GENERATION_PAIR_FACE_DRIVER,
                 ) => {
                     // The checked IMAGE initializer validates exact named pools.
+                }
+                Some(conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER) => {
+                    // Source checking validates the declaration. The exact
+                    // IMAGE stages the finite local model at Boot.
                 }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;

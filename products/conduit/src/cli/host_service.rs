@@ -21,6 +21,18 @@ pub(crate) struct DisplayInstallOptions {
 // for Clap's flattened arguments; the enum is not retained in a running Play.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum HostServiceCommand {
+    /// Retain the same selected compiler Source across a stopped owner upgrade.
+    #[cfg(target_os = "linux")]
+    RebindSourcePolicy {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        expected_policy_sha256: String,
+        #[arg(long)]
+        previous_release: String,
+        #[arg(long)]
+        previous_configuration: String,
+    },
     /// Retain checked Host initialization for the next Boot; requires a stopped service.
     Configure {
         #[arg(required_unless_present = "clear", conflicts_with = "clear")]

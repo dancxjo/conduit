@@ -17,6 +17,7 @@ mod directory_initialization;
 mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
+mod local_model_initialization;
 mod microphone_initialization;
 mod package_catalog;
 mod playback_initialization;
@@ -170,6 +171,7 @@ impl HostMakePackage for HostedMakePackage {
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
                 ryan_initialization::offer(),
+                local_model_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
