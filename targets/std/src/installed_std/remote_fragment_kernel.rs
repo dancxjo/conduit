@@ -822,10 +822,9 @@ fn validate_profile(lowered: &LoweredPlanFragment) -> Result<(), String> {
 }
 
 fn remote_sign_capacity(lowered: &LoweredPlanFragment) -> Result<u16, String> {
-    let local_fore = super::external_fore_feeder::remote_sign_items_with_output_capacity(
+    let local_fore = super::external_fore_feeder::remote_sign_items_with_current_capacity(
         &lowered.fore_ports,
         0,
-        None,
         None,
     )?;
     lowered
