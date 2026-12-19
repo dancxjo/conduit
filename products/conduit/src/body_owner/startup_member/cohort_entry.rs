@@ -4,11 +4,11 @@ use super::{
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
-use conduit_core::{CapabilityId, CheckedPlotId, GearId, HostId, LineId, LineOffer, PortId};
-use conduit_planner::{
-    ConnectionEndpoints, ConnectionQueueLimits, PlacementChoice, PlacementChoices, PlanningOptions,
-};
+use conduit_planner::PlanningOptions;
+#[path = "cohort_entry/plot_selection.rs"]
+mod plot_selection;
 use conduit_std_host::{RunControl, RunControlRequestId};
+use plot_selection::PlotSelection;
 use std::collections::{BTreeSet, VecDeque};
 
 // A selected member can advertise a full std catalog. Keep the complete
@@ -32,45 +32,6 @@ pub(crate) struct CohortSelection {
     body_time: Option<conduit_core::BodyTimeRequirement>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     renewal_rendezvous: VecDeque<Vec<conduit_body::RunningHostRendezvousDescriptor>>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlotSelection {
-    checked_plot_id: CheckedPlotId,
-    placements: Vec<SelectedPlacement>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    cords: Vec<SelectedCord>,
-    lines: Vec<SelectedLine>,
-    queue_items: u16,
-    queue_bytes: u32,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectedPlacement {
-    gear: GearId,
-    host: HostId,
-    capability: CapabilityId,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectedCord {
-    source_gear: GearId,
-    source_port: PortId,
-    sink_gear: GearId,
-    sink_port: PortId,
-    queue_items: u16,
-    queue_bytes: u32,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SelectedLine {
-    source: GearId,
-    sink: GearId,
-    offer: LineOffer,
 }
 
 impl StartupSelection {
@@ -201,76 +162,6 @@ impl CohortSelection {
     }
 }
 
-struct PlotChoices {
-    placements: PlacementChoices,
-    line_candidates: BTreeMap<(GearId, GearId), Vec<LineId>>,
-    line_offers: Vec<LineOffer>,
-    cord_limits: BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
-}
-
-impl PlotSelection {
-    fn prepare(&self) -> Result<PlotChoices, String> {
-        let mut placements = BTreeMap::new();
-        for item in &self.placements {
-            let choice = PlacementChoice {
-                host_id: item.host.clone(),
-                capability_id: item.capability.clone(),
-            };
-            if placements.insert(item.gear.clone(), choice).is_some() {
-                return Err("startup member Plot repeats a Gear placement".into());
-            }
-        }
-        let mut line_candidates = BTreeMap::<_, Vec<_>>::new();
-        let mut line_offers = BTreeMap::new();
-        for item in &self.lines {
-            let id = item.offer.line_id.clone();
-            if item.offer.binding.base.as_str()
-                != conduit_std_host::remote_cord_sessions::MEMBER_PROTECTED_TCP_BASE
-                || line_offers
-                    .get(&id)
-                    .is_some_and(|previous| previous != &item.offer)
-            {
-                return Err("startup member Plot requires exact protected TCP offers".into());
-            }
-            let candidates = line_candidates
-                .entry((item.source.clone(), item.sink.clone()))
-                .or_default();
-            if candidates.contains(&id) {
-                return Err("startup member Plot repeats a Line selection".into());
-            }
-            candidates.push(id.clone());
-            line_offers.insert(id, item.offer.clone());
-        }
-        if self.queue_items == 0 || self.queue_bytes == 0 {
-            return Err("startup member Plot requires finite nonzero queue bounds".into());
-        }
-        let mut cord_limits = BTreeMap::new();
-        for cord in &self.cords {
-            let endpoints = (
-                cord.source_gear.clone(),
-                cord.source_port.clone(),
-                cord.sink_gear.clone(),
-                cord.sink_port.clone(),
-            );
-            let limits = ConnectionQueueLimits {
-                item_capacity: cord.queue_items,
-                byte_capacity: cord.queue_bytes,
-            };
-            if cord_limits.insert(endpoints, limits).is_some() {
-                return Err("startup member Plot repeats a Cord queue selection".into());
-            }
-        }
-        Ok(PlotChoices {
-            placements: PlacementChoices {
-                by_gear: placements,
-            },
-            line_candidates,
-            line_offers: line_offers.into_values().collect(),
-            cord_limits,
-        })
-    }
-}
-
 pub(crate) struct CohortWorker {
     cohort: FragmentMemberCohort,
     control: RunControl,
@@ -365,7 +256,6 @@ impl Owner {
             .flat_map(|item| item.protected_resource_grants.iter().cloned())
             .collect();
         let connection_bases = BTreeMap::new();
-        let fore_limits = BTreeMap::new();
         let choices = selection
             .plots
             .iter()
@@ -380,7 +270,7 @@ impl Owner {
                     checked: &retained.plot,
                     placements: &plan.placements,
                     bases: &base,
-                    fore_limits: &fore_limits,
+                    fore_limits: &plan.fore_limits,
                     cord_limits: &plan.cord_limits,
                     options: PlanningOptions {
                         connection_bases: &connection_bases,
@@ -476,7 +366,3 @@ impl CohortWorker {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "cohort_entry/tests.rs"]
-mod tests;

@@ -59,3 +59,39 @@ fn cohort_selection_preserves_exact_gear_host_and_back_choices() {
     });
     assert!(plot.prepare().is_err());
 }
+
+#[test]
+fn cohort_selection_preserves_distinct_payload_and_close_fore_bounds() {
+    let mut plot: PlotSelection = serde_json::from_value(serde_json::json!({
+            "checked_plot_id": "plot/checked",
+            "placements": [],
+            "lines": [],
+            "queue_items": 1,
+            "queue_bytes": 8,
+            "fore": [
+                {"direction": "Output", "port": "turn", "track": "payload", "queue_items": 2, "queue_bytes": 4096},
+                {"direction": "Output", "port": "turn", "track": "normal-close", "queue_items": 1, "queue_bytes": 1}
+            ]
+        }))
+        .unwrap();
+    let key = |track| ForeBoundaryKey {
+        direction: PortDirection::Output,
+        front_port_id: "turn".into(),
+        track,
+    };
+    let prepared = plot.prepare().unwrap();
+    assert_eq!(
+        prepared.fore_limits[&key(ConnectionTrack::Payload)].byte_capacity,
+        4096
+    );
+    assert_eq!(
+        prepared.fore_limits[&key(ConnectionTrack::NormalClose)].byte_capacity,
+        1
+    );
+
+    plot.fore[1].track = ConnectionTrack::Payload;
+    assert!(plot.prepare().is_err());
+    plot.fore[1].track = ConnectionTrack::NormalClose;
+    plot.fore[1].queue_bytes = 0;
+    assert!(plot.prepare().is_err());
+}
