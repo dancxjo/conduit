@@ -5,13 +5,13 @@ use conduit_plot::ExpandedAuthoringPlot;
 use conduit_std_host::StdHost;
 use std::collections::BTreeMap;
 
-pub(super) struct ReadingOutputEvidence {
-    pub(super) grants: [conduit_core::AuthorityGrant; 2],
-    pub(super) realization: conduit_core::RealizationAdvertisement,
-    pub(super) resource: conduit_core::ResourceObservation,
+pub(crate) struct ReadingOutputEvidence {
+    pub(crate) grants: [conduit_core::AuthorityGrant; 2],
+    pub(crate) realization: conduit_core::RealizationAdvertisement,
+    pub(crate) resource: conduit_core::ResourceObservation,
 }
 
-pub(super) fn admit(
+pub(crate) fn admit(
     plot: &ExpandedAuthoringPlot,
     host: &StdHost,
     cords: &mut BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,

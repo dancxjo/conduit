@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 #[path = "planning/chat.rs"]
 mod chat;
 #[path = "planning/reading_output.rs"]
-mod reading_output;
+pub(super) mod reading_output;
 
 impl Owner {
     pub(in super::super) fn set_foreground_plot_name(

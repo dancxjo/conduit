@@ -147,16 +147,58 @@ impl Owner {
             if checked != *selected.checked {
                 return Err("multi-host Source differs from the retained checked Plot".into());
             }
+            let local_only = selected
+                .placements
+                .by_gear
+                .values()
+                .all(|placement| placement.host_id == owner.host_id);
+            let mut cord_limits = selected.cord_limits.clone();
+            let mut fore_limits = selected.fore_limits.clone();
+            let reading = if local_only && !selected.mask {
+                super::super::planning::reading_output::admit(
+                    &checked,
+                    &self.host,
+                    &mut cord_limits,
+                    &mut fore_limits,
+                )?
+            } else {
+                None
+            };
+            let mut grants = selected.options.authority_grants.to_vec();
+            if let Some(reading) = &reading {
+                for grant in &reading.grants {
+                    if !grants.contains(grant) {
+                        grants.push(grant.clone());
+                    }
+                }
+            }
             let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
                 &checked,
                 &hosts,
                 selected.placements,
                 selected.bases,
-                selected.options,
-                selected.cord_limits,
-                selected.fore_limits,
+                PlanningOptions {
+                    authority_grants: &grants,
+                    ..selected.options
+                },
+                &cord_limits,
+                &fore_limits,
             )
             .map_err(debug)?;
+            let plan = if let Some(reading) = reading {
+                if !plan.realization_backs.is_empty() {
+                    return Err("cohort spoken output may not discard Plot Back provenance".into());
+                }
+                conduit_planner::seal_exact_plan_with_selected_realizations(
+                    plan,
+                    &hosts,
+                    &[reading.realization],
+                    &[reading.resource],
+                )
+                .map_err(debug)?
+            } else {
+                plan
+            };
             for fragment in &plan.fragments {
                 planned_hosts.insert(fragment.host_id.clone());
                 for cord in &fragment.connections {
