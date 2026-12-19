@@ -14,7 +14,9 @@ pub(super) mod submit;
 pub const MESSAGE: PortId = PortId(0);
 pub const LIVE: PortId = PortId(1);
 const BODY_MESSAGE: PortId = PortId(2);
-const HUMAN_STATE_CALL: HostCallId = HostCallId(3);
+const HUMAN_STATE_CALL: HostCallId = HostCallId(4);
+const REPLY: PortId = PortId(3);
+const REPLY_CALL: HostCallId = HostCallId(3);
 const BODY_CALL: HostCallId = HostCallId(2);
 pub const FACE: PortId = PortId(0);
 pub const CONNECTION_CALL: HostCallId = HostCallId(0);
@@ -74,8 +76,13 @@ impl<const PORTS: usize> StepBack<PORTS> for ChatStateBack {
             (MESSAGE, MESSAGE_CALL, self.message_bytes),
             (LIVE, CONNECTION_CALL, 1),
             (BODY_MESSAGE, BODY_CALL, self.message_bytes),
+            (
+                REPLY,
+                REPLY_CALL,
+                conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES,
+            ),
         ];
-        let source_count = if self.authored { 3 } else { 2 };
+        let source_count = if self.authored { 4 } else { 2 };
         for offset in 0..source_count {
             let index = (self.input_turn + offset) % source_count;
             let (port, call, maximum) = sources[index];
@@ -99,8 +106,8 @@ impl<const PORTS: usize> StepBack<PORTS> for ChatStateBack {
             self.pending = Some(request);
             return StepOutcome::Progress;
         }
-        let message_ports = [MESSAGE, BODY_MESSAGE];
-        let message_count = if self.authored { 2 } else { 1 };
+        let message_ports = [MESSAGE, BODY_MESSAGE, REPLY];
+        let message_count = if self.authored { 3 } else { 1 };
         for (index, &port) in message_ports[..message_count].iter().enumerate() {
             let bit = 1 << index;
             if self.closed_messages & bit == 0 && io.input_closed(port) {
@@ -233,6 +240,7 @@ impl ChatStateHost {
             BODY_CALL => self
                 .state
                 .receive_authored_text(input, BodyChatRole::Body)?,
+            REPLY_CALL => self.state.receive_reply_envelope(input)?,
             _ => return Err(ChatHostRefusal::InvalidOperation),
         }
         let face = self.projection.project(&self.state)?;
@@ -251,7 +259,11 @@ pub(super) use conduit_std_offers::{
 };
 
 fn configuration(placement: &conduit_core::PlannedGear) -> Result<ChatFaceConfiguration, String> {
-    let expected = offer();
+    let expected = if placement.implementation_id.as_str() == AUTHORED_IMPLEMENTATION {
+        conduit_std_offers::native_chat_authored_state_offer()
+    } else {
+        offer()
+    };
     if placement.semantic_contract != expected.semantic_contract
         || placement.kind_id != expected.kind_id
         || placement.kind_contract_revision != expected.kind_contract_revision
@@ -278,7 +290,7 @@ fn budget(placement: &conduit_core::PlannedGear) -> Result<BackBudget, String> {
         as u32;
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: output + configuration.maximum_message_bytes,
+        value_bytes: output + input_extent(placement, configuration.maximum_message_bytes),
         host_requests: 2,
         sign_items: 32,
         maximum_value_bytes: output,
@@ -308,6 +320,14 @@ pub(super) static AUTHORED_FACTORY: BackFactory = BackFactory {
     budget,
     prepare,
 };
+
+fn input_extent(placement: &conduit_core::PlannedGear, message_bytes: u32) -> u32 {
+    if placement.implementation_id.as_str() == AUTHORED_IMPLEMENTATION {
+        message_bytes.max(conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES)
+    } else {
+        message_bytes
+    }
+}
 
 pub(super) fn selected(placement: &conduit_core::PlannedGear) -> bool {
     matches!(
@@ -343,6 +363,7 @@ pub(super) fn accepts_contract(contract: &str) -> bool {
             | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
             | conduit_chat::CHAT_STATE_HUMAN_HOST_CALL
             | conduit_chat::CHAT_STATE_BODY_HOST_CALL
+            | conduit_chat::CHAT_STATE_REPLY_HOST_CALL
     )
 }
 
@@ -357,6 +378,7 @@ impl ChatStateHost {
             conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL => MESSAGE_CALL,
             conduit_chat::CHAT_STATE_HUMAN_HOST_CALL => HUMAN_STATE_CALL,
             conduit_chat::CHAT_STATE_BODY_HOST_CALL => BODY_CALL,
+            conduit_chat::CHAT_STATE_REPLY_HOST_CALL => REPLY_CALL,
             _ => return Err(ChatHostRefusal::InvalidOperation),
         };
         self.execute(operation, input)

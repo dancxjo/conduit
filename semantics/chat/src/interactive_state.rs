@@ -53,7 +53,8 @@ struct RetainedMessage {
     sequence: u64,
     author: Option<BodyChatRole>,
     len: usize,
-    bytes: [u8; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
+    bytes: [u8; MAXIMUM_CHAT_REPLY_SEGMENT_BYTES],
+    reply: Option<ReplyPosition>,
 }
 
 impl RetainedMessage {
@@ -61,12 +62,20 @@ impl RetainedMessage {
         sequence: 0,
         author: None,
         len: 0,
-        bytes: [0; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
+        bytes: [0; MAXIMUM_CHAT_REPLY_SEGMENT_BYTES],
+        reply: None,
     };
 
-    fn replace(&mut self, sequence: u64, text: &str, author: Option<BodyChatRole>) {
+    fn replace(
+        &mut self,
+        sequence: u64,
+        text: &str,
+        author: Option<BodyChatRole>,
+        reply: Option<ReplyPosition>,
+    ) {
         self.sequence = sequence;
         self.author = author;
+        self.reply = reply;
         let len = text.len();
         if len < self.len {
             self.bytes[len..self.len].fill(0);
@@ -81,6 +90,15 @@ impl RetainedMessage {
 }
 
 const CHAT_MESSAGE_ID_CAPACITY: usize = "chat/message/".len() + 20;
+
+#[cfg(feature = "plot-catalog")]
+mod reply_wire;
+#[cfg(feature = "plot-catalog")]
+pub use reply_wire::*;
+
+mod reply_segment;
+use reply_segment::ReplyPosition;
+pub use reply_segment::*;
 
 mod prepared_face;
 pub use prepared_face::PreparedChatFace;
@@ -226,6 +244,15 @@ impl ChatFaceState {
         }
         let message =
             core::str::from_utf8(bytes).map_err(|_| ChatStateRefusal::MalformedMessage)?;
+        self.record_message(message, author, None)
+    }
+
+    fn record_message(
+        &mut self,
+        message: &str,
+        author: Option<BodyChatRole>,
+        reply: Option<ReplyPosition>,
+    ) -> Result<(), ChatStateRefusal> {
         let next_message = self
             .next_message
             .checked_add(1)
@@ -236,7 +263,7 @@ impl ChatFaceState {
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
         let capacity = self.messages.len();
         let slot = (self.oldest_message + self.message_count) % capacity;
-        self.messages[slot].replace(self.next_message, message, author);
+        self.messages[slot].replace(self.next_message, message, author, reply);
         if self.message_count == capacity {
             self.oldest_message = (self.oldest_message + 1) % capacity;
         } else {
@@ -300,6 +327,18 @@ impl ChatFaceState {
                     subject: identity.clone(),
                     name: CHAT_MESSAGE_AUTHOR_ROLE.into(),
                     value: author_value(author),
+                });
+            }
+            if let Some(reply) = &message.reply {
+                properties.push(FaceProperty {
+                    subject: identity.clone(),
+                    name: CHAT_REPLY_STREAM.into(),
+                    value: FacePropertyValue::Text(reply.stream().into()),
+                });
+                properties.push(FaceProperty {
+                    subject: identity.clone(),
+                    name: CHAT_REPLY_SEQUENCE.into(),
+                    value: FacePropertyValue::Count(reply.sequence.into()),
                 });
             }
             text.push(FaceText {

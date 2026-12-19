@@ -65,6 +65,8 @@ impl PreparedChatFace {
             vector_heap(&f.disclosures)?,
             vector_heap(&self.spare)?,
             vector_heap(&self.spare_authors)?,
+            vector_heap(&self.spare_reply_streams)?,
+            vector_heap(&self.spare_reply_sequences)?,
             availability_heap(&self.unavailable_action)?,
         ])?;
         for subject in f
@@ -91,11 +93,26 @@ impl PreparedChatFace {
                 relation.target.capacity(),
             ])?;
         }
-        for property in f.properties.iter().chain(&self.spare_authors) {
-            if !matches!(property.value, FacePropertyValue::Count(_)) {
-                return None;
-            }
-            total = sum([total, property.subject.capacity(), property.name.capacity()])?;
+        for property in f
+            .properties
+            .iter()
+            .chain(&self.spare_authors)
+            .chain(&self.spare_reply_streams)
+            .chain(&self.spare_reply_sequences)
+        {
+            let value_bytes = match &property.value {
+                FacePropertyValue::Count(_) => 0,
+                FacePropertyValue::Text(text) if property.name == CHAT_REPLY_STREAM => {
+                    text.capacity()
+                }
+                _ => return None,
+            };
+            total = sum([
+                total,
+                property.subject.capacity(),
+                property.name.capacity(),
+                value_bytes,
+            ])?;
         }
         for text in f
             .text
@@ -163,8 +180,9 @@ pub fn chat_preparation_layout(
     let wire_bound = sum([
         4096,
         label_total.checked_add(input)?.checked_mul(6)?,
-        maximum_history_items
-            .checked_mul(560usize.checked_add(maximum_message_bytes.checked_mul(6)?)?)?,
+        maximum_history_items.checked_mul(840usize.checked_add(
+            (MAXIMUM_CHAT_REPLY_SEGMENT_BYTES + MAXIMUM_CHAT_REPLY_STREAM_BYTES).checked_mul(6)?,
+        )?)?,
     ])?
     .min(conduit_face::MAX_FACE_TOTAL_BYTES);
     // Three copies of each name (history configuration, workspace
@@ -178,12 +196,15 @@ pub fn chat_preparation_layout(
         size_of::<FaceSubject>(),
         size_of::<FaceRelationship>(),
         size_of::<FaceText>(),
-        2 * size_of::<FaceProperty>(),
-        4 * CHAT_MESSAGE_ID_CAPACITY,
+        6 * size_of::<FaceProperty>(),
+        6 * CHAT_MESSAGE_ID_CAPACITY,
         CHAT_MESSAGE_AUTHOR_ROLE.len(),
+        CHAT_REPLY_STREAM.len(),
+        CHAT_REPLY_SEQUENCE.len(),
+        MAXIMUM_CHAT_REPLY_STREAM_BYTES,
         "chat/history".len(),
         "Chat message".len(),
-        maximum_message_bytes,
+        MAXIMUM_CHAT_REPLY_SEGMENT_BYTES,
     ])?;
     let retained_heap_bound = sum([
         wire_bound,

@@ -89,3 +89,58 @@ fn committed_authorship_survives_projection_without_guessing_from_text() {
     assert_eq!(authors.next().unwrap().subject, "chat/message/1");
     assert!(authors.next().is_none());
 }
+
+#[cfg(feature = "plot-catalog")]
+#[test]
+fn committed_reply_segments_are_visible_in_order_while_the_reply_continues() {
+    use conduit_chat::{CHAT_REPLY_SEQUENCE, CHAT_REPLY_STREAM};
+    use conduit_face::FacePropertyValue;
+
+    let config = ChatFaceConfiguration {
+        title: "Chat".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Body".into(),
+        maximum_message_bytes: 256,
+        maximum_history_items: 3,
+    };
+    let mut state = ChatFaceState::new(config.clone()).unwrap();
+    let mut prepared = PreparedChatFace::new(config).unwrap();
+    let first = br#"{"stream_identity":"reply/7","sequence":0,"text":"First. \u001b","reason":"tongues-boundary"}"#;
+    let third =
+        br#"{"stream_identity":"reply/7","sequence":2,"text":"Third.","reason":"final-flush"}"#;
+    state.receive_reply_envelope(first).unwrap();
+    let initial = prepared.project(&state).unwrap().clone();
+    assert!(initial.text.iter().any(|row| row.text == "First. \u{1b}"));
+    assert!(state.receive_reply_envelope(first).is_err());
+    assert!(state.receive_reply_envelope(third).is_err());
+    assert_eq!(prepared.project(&state).unwrap(), &initial);
+
+    let body = "L".repeat(1024);
+    let second = format!(
+        r#"{{"stream_identity":"reply/7","sequence":1,"text":"{body}","reason":"tongues-boundary"}}"#
+    );
+    state.receive_reply_envelope(second.as_bytes()).unwrap();
+    state.receive_reply_envelope(third).unwrap();
+    let face = prepared.project(&state).unwrap();
+    assert_eq!(face, &state.face().unwrap());
+    let segments: Vec<_> = face
+        .properties
+        .iter()
+        .filter(|fact| fact.name == CHAT_REPLY_SEQUENCE)
+        .map(|fact| fact.value.clone())
+        .collect();
+    assert_eq!(segments, [0, 1, 2].map(FacePropertyValue::Count));
+    assert_eq!(
+        face.properties
+            .iter()
+            .filter(|fact| {
+                fact.name == CHAT_REPLY_STREAM
+                    && fact.value == FacePropertyValue::Text("reply/7".into())
+            })
+            .count(),
+        3
+    );
+    assert!(face.text.iter().any(|row| row.text == body));
+}

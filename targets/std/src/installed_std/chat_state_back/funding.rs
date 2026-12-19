@@ -16,7 +16,7 @@ pub(in crate::installed_std) fn budget(
         .map_err(|error| format!("Chat workspace preflight: {error:?}"))?;
     let output = u32::try_from(layout.wire_bound).map_err(|_| "Chat wire bound overflow")?;
     let value_bytes = output
-        .checked_add(input)
+        .checked_add(super::input_extent(placement, input))
         .ok_or("Chat value bound overflow")?;
     Ok((
         BackBudget {

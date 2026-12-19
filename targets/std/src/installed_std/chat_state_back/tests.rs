@@ -45,12 +45,12 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
         source
             .replace(
                 ">> line: Text...| <= 256B",
-                ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B",
+                ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B\n        >> segment: SpeakableSegment...|",
             )
             .replace("chat: chat/state", "chat: chat/authored-state")
             .replace(
                 "line >> chat.message",
-                "line >> chat.human-message\n        reply >> chat.body-message",
+                "line >> chat.human-message\n        reply >> chat.body-message\n        segment >> chat.body-reply",
             )
     } else {
         source.to_string()
@@ -77,6 +77,11 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
     ]
     .into_iter()
     .chain(authored_roles.then_some(("reply", PortDirection::Input, 256)))
+    .chain(authored_roles.then_some((
+        "segment",
+        PortDirection::Input,
+        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES,
+    )))
     .map(|(name, direction, byte_capacity)| {
         (
             ForeBoundaryKey {
@@ -87,7 +92,11 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
             ConnectionQueueLimits {
                 // The Body report retains each acknowledged Face delivery.
                 item_capacity: if direction == PortDirection::Output {
-                    3
+                    if authored_roles {
+                        4
+                    } else {
+                        3
+                    }
                 } else {
                     1
                 },
@@ -175,10 +184,33 @@ fn selected_chat_state_publishes_canonical_faces_through_ordinary_fores() {
 #[test]
 fn authored_chat_records_roles_from_exact_input_ports() {
     let (mut host, plan) = make_checked_plan(true);
-    let inputs = ["line", "reply"].map(|name| ExternalForeInput {
+    assert_eq!(
+        conduit_chat::CHAT_REPLY_SEGMENT_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND
+    );
+    assert_eq!(
+        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES as usize,
+        conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES
+    );
+    let segment = conduit_tongues::SpeakableSegment::new(
+        "pete/reply/1".into(),
+        0,
+        "Ready.".into(),
+        conduit_tongues::SpeechCommitReason::TonguesBoundary,
+    )
+    .unwrap();
+    let inputs = [
+        ("line", b"Same words.".to_vec()),
+        ("reply", b"Same words.".to_vec()),
+        (
+            "segment",
+            conduit_tongues::encode_speakable_segment(&segment).unwrap(),
+        ),
+    ]
+    .map(|(name, bytes)| ExternalForeInput {
         front_port_id: port_id(name),
         track: ConnectionTrack::Payload,
-        bytes: b"Same words.".to_vec(),
+        bytes,
     });
     let mut faces = Collector::default();
     host.run_external_plot_sequence_to(
@@ -191,6 +223,16 @@ fn authored_chat_records_roles_from_exact_input_ports() {
     .unwrap();
 
     let final_face = faces.0.last().unwrap();
+    let reply = final_face
+        .text
+        .iter()
+        .find(|entry| entry.text == "Ready.")
+        .unwrap();
+    assert!(final_face.properties.iter().any(|property| {
+        property.subject == reply.subject
+            && property.name == conduit_chat::CHAT_REPLY_STREAM
+            && property.value == conduit_face::FacePropertyValue::Text("pete/reply/1".into())
+    }));
     let roles: Vec<_> = final_face
         .text
         .iter()
@@ -311,8 +353,9 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
 
     let mut back = ChatStateBack::new(256);
     back.authored = true;
-    let bytes = StepInputBytes::test_frame([None; 3], None);
-    let mut human_closed = StepIo::test_frame([None; 3], [true, false, false], [None; 3], None, 8);
+    let bytes = StepInputBytes::test_frame([None; 4], None);
+    let mut human_closed =
+        StepIo::test_frame([None; 4], [true, false, false, false], [None; 4], None, 8);
     assert_eq!(back.step(&mut human_closed, &bytes), StepOutcome::Progress);
     assert!(human_closed.test_consumed_closed(MESSAGE));
 
@@ -321,8 +364,13 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
         generation: 1,
         byte_len: 16,
     };
-    let mut body_input =
-        StepIo::test_frame([None, None, Some(body)], [false; 3], [None; 3], None, 8);
+    let mut body_input = StepIo::test_frame(
+        [None, None, Some(body), None],
+        [false; 4],
+        [None; 4],
+        None,
+        8,
+    );
     assert_eq!(back.step(&mut body_input, &bytes), StepOutcome::Progress);
     let (request, call, _) = body_input.test_host_request().unwrap();
     assert_eq!(call, BODY_CALL);
@@ -341,9 +389,9 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
         },
     ));
     let mut pressured = StepIo::test_frame(
-        [None; 3],
-        [false; 3],
-        [Some(511), None, None],
+        [None; 4],
+        [false; 4],
+        [Some(511), None, None, None],
         completion,
         8,
     );
@@ -353,9 +401,9 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
     assert!(pressured.test_host_request().is_none());
 
     let mut ready = StepIo::test_frame(
-        [None; 3],
-        [false; 3],
-        [Some(512), None, None],
+        [None; 4],
+        [false; 4],
+        [Some(512), None, None, None],
         completion,
         8,
     );
@@ -363,7 +411,12 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
     assert!(ready.test_host_completion_consumed());
     assert_eq!(ready.test_output(FACE), Some(face));
 
-    let mut body_closed = StepIo::test_frame([None; 3], [false, false, true], [None; 3], None, 8);
-    assert_eq!(back.step(&mut body_closed, &bytes), StepOutcome::Complete);
+    let mut body_closed =
+        StepIo::test_frame([None; 4], [false, false, true, true], [None; 4], None, 8);
+    assert_eq!(back.step(&mut body_closed, &bytes), StepOutcome::Progress);
     assert!(body_closed.test_consumed_closed(BODY_MESSAGE));
+    let mut reply_closed =
+        StepIo::test_frame([None; 4], [false, false, false, true], [None; 4], None, 8);
+    assert_eq!(back.step(&mut reply_closed, &bytes), StepOutcome::Complete);
+    assert!(reply_closed.test_consumed_closed(REPLY));
 }
