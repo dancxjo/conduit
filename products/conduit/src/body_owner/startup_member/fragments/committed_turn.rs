@@ -3,7 +3,7 @@ use super::Owner;
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
-    spoken_face_mask::{CommittedSpokenTurn, SpokenFaceSession},
+    spoken_face_mask::{CommittedSpokenTurn, SpokenFaceRefusal, SpokenFaceSession},
     BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
@@ -204,14 +204,27 @@ impl CommittedTurn {
         let ordinal = sequence
             .checked_add(1)
             .ok_or("spoken turn sequence exhausted")?;
-        match mask
-            .route_committed_turn(&face, &show, encoded, Some(&self.addresses), ordinal)
-            .map_err(|error| format!("selected spoken turn refused: {error:?}"))?
-        {
+        let chat_is_available = owner.has_current_chat_action(&face);
+        let turn = match mask.route_committed_turn(
+            &face,
+            &show,
+            encoded,
+            Some(&self.addresses),
+            ordinal,
+        ) {
+            Ok(CommittedSpokenTurn::Chat(_)) | Err(SpokenFaceRefusal::UnknownAction)
+                if !chat_is_available =>
+            {
+                // A retained microphone turn cannot wait for a Chat action
+                // that this Face does not expose. Keep listening for readings.
+                self.clear(length);
+                return Ok(true);
+            }
+            Ok(turn) => turn,
+            Err(error) => return Err(format!("selected spoken turn refused: {error:?}")),
+        };
+        match turn {
             CommittedSpokenTurn::Chat(interaction) => {
-                if !owner.has_current_chat_action(&face) {
-                    return Ok(false);
-                }
                 match owner.submit_resident_chat(&face, &show, &interaction)? {
                     BodyLiveForeAdmission::Accepted { .. } => {}
                     BodyLiveForeAdmission::Full => return Ok(false),
