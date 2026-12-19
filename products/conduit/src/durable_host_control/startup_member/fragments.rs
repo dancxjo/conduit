@@ -34,7 +34,7 @@ impl MemberRun {
             return Err("fragment preparation differs from authenticated Body Play".into());
         }
         let actual = host.advertisement();
-        let mut verified_image = None;
+        let mut verified_image = self.checked_drive_image;
         let (credential, owner) =
             crate::durable_host::current_joined_drive_custody(root, &mut verified_image)?;
         authentication::validate_custody(
