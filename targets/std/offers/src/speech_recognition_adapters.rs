@@ -59,6 +59,7 @@ pub fn speech_result_to_event_stream_std_offer() -> CapabilityOffer {
 
 pub const SPEECH_ENDPOINT_STD_IMPLEMENTATION: &str = "std/speech-endpoint@1";
 pub const SPEECH_ENDPOINT_OPERATION: &str = "conduit.host/speech-endpoint@1";
+pub const SPEECH_ENDPOINT_MAXIMUM_CLIP_BYTES: u32 = conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32;
 
 pub fn speech_endpoint_std_offer() -> CapabilityOffer {
     offer(
@@ -73,7 +74,7 @@ pub fn speech_endpoint_std_offer() -> CapabilityOffer {
             maximum_in_flight: 1,
             maximum_input_bytes: conduit_audio::MAXIMUM_PCM_FRAME_BYTES
                 + conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32,
-            maximum_output_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            maximum_output_bytes: SPEECH_ENDPOINT_MAXIMUM_CLIP_BYTES,
         }],
     )
 }

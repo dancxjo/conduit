@@ -52,7 +52,7 @@ pub(super) fn admit(
             "clips",
             recognize,
             "clips",
-            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            conduit_std_offers::SPEECH_ENDPOINT_MAXIMUM_CLIP_BYTES,
         ),
         (
             recognize,
@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(bytes("pcm", "frames"), 1309);
         assert_eq!(
             bytes("clips", "clips"),
-            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32
+            conduit_std_offers::SPEECH_ENDPOINT_MAXIMUM_CLIP_BYTES
         );
         assert_eq!(
             bytes("results", "result"),
