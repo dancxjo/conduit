@@ -90,6 +90,10 @@ impl Carrier {
             {
                 Ok(*receipt)
             }
+            Reply::Refused { code } => Err(format!(
+                "member {} refused startup fragment preparation: {code}",
+                actual.host_id.as_str()
+            )),
             _ => Err("startup fragment preparation differs from the current member or Play".into()),
         }
     }
