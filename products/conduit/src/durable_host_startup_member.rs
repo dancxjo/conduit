@@ -64,3 +64,11 @@ pub(crate) fn current_joined_credential(
     let installation = read_installation(&state_dir.join("installation.json"))?;
     membership::load_joined_credential(state_dir, &installation)
 }
+
+/// Read one checked installation and its independently selected owner contact.
+pub(crate) fn current_joined_startup_custody(
+    state: &Path,
+) -> Result<(conduit_body::MembershipCredential, conduit_body::FederationPeer), String> {
+    let (credential, contact) = membership::selected_member_custody(state)?;
+    Ok((credential, contact.owner))
+}

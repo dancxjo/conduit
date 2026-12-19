@@ -70,6 +70,13 @@ pub(in crate::durable_host) fn selected_owner(state: &Path) -> Result<Federation
 }
 
 pub(in crate::durable_host) fn selected_contact(state: &Path) -> Result<MemberContact, String> {
+    let (_, contact) = selected_custody(state)?;
+    Ok(contact)
+}
+
+pub(in crate::durable_host) fn selected_custody(
+    state: &Path,
+) -> Result<(MembershipCredential, MemberContact), String> {
     let path = state.join(CONTACT_PATH);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_file() => (),
@@ -82,7 +89,7 @@ pub(in crate::durable_host) fn selected_contact(state: &Path) -> Result<MemberCo
     let installation = read_installation(&state.join("installation.json"))?;
     let credential = super::load_joined_credential(state, &installation)?;
     contact.validate(&credential)?;
-    Ok(contact)
+    Ok((credential, contact))
 }
 pub(in crate::durable_host) fn install_member_contact(
     state: &Path,

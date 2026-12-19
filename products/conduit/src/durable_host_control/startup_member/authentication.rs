@@ -130,14 +130,12 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let pinned = crate::durable_host::current_joined_owner_pin(root)?;
         validate_current(
             &current.session,
             &challenge,
             self.host.advertisement(),
             root,
         )?;
-        challenge.validate(&pinned, crate::durable_host::current_time_millis()?)?;
         let signature = owner_signature.0;
         conduit_body::FederatedReceivingSession::establish(
             challenge.federation.clone(),
@@ -160,8 +158,7 @@ pub(super) fn validate_current(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<(), String> {
-    let credential = crate::durable_host::current_joined_credential(root)?;
-    let pinned = crate::durable_host::current_joined_owner_pin(root)?;
+    let (credential, pinned) = crate::durable_host::current_joined_startup_custody(root)?;
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
