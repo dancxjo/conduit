@@ -1,3 +1,4 @@
+use super::prepared_face::MessageFaceFields;
 use super::*;
 
 fn configuration_heap(value: &ChatFaceConfiguration) -> Option<usize> {
