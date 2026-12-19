@@ -7,10 +7,14 @@ use conduit_face::{
     FaceText,
 };
 
-use crate::{ChatConnectionState, ChatStateRefusal};
+use crate::{
+    BodyChatHistoryItem, BodyChatRole, BodyChatRoleForm, ChatConnectionState, ChatStateRefusal,
+};
 
 pub const CHAT_SEND_ACTION: &str = "chat/send";
 pub const CHAT_MESSAGE_INPUT: &str = "chat/message-input";
+/// Owner-supplied authorship, using the canonical BodyChatRole form's byte.
+pub const CHAT_MESSAGE_AUTHOR_ROLE: &str = "chat/author-role";
 pub const CHAT_MESSAGE_TARGET: &str = "chat/message-entry";
 pub const MAXIMUM_CHAT_MESSAGE_BYTES: u32 = 256;
 pub const MAXIMUM_CHAT_HISTORY_ITEMS: usize = 16;
@@ -47,6 +51,7 @@ pub struct ChatFaceState {
 #[derive(Debug, Clone)]
 struct RetainedMessage {
     sequence: u64,
+    author: Option<BodyChatRole>,
     len: usize,
     bytes: [u8; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
 }
@@ -54,12 +59,14 @@ struct RetainedMessage {
 impl RetainedMessage {
     const EMPTY: Self = Self {
         sequence: 0,
+        author: None,
         len: 0,
         bytes: [0; MAXIMUM_CHAT_MESSAGE_BYTES as usize],
     };
 
-    fn replace(&mut self, sequence: u64, text: &str) {
+    fn replace(&mut self, sequence: u64, text: &str, author: Option<BodyChatRole>) {
         self.sequence = sequence;
+        self.author = author;
         let len = text.len();
         if len < self.len {
             self.bytes[len..self.len].fill(0);
@@ -77,6 +84,10 @@ const CHAT_MESSAGE_ID_CAPACITY: usize = "chat/message/".len() + 20;
 
 mod prepared_face;
 pub use prepared_face::PreparedChatFace;
+
+fn author_value(author: BodyChatRole) -> FacePropertyValue {
+    FacePropertyValue::Count(u64::from(BodyChatRoleForm::encode(author)[0]))
+}
 
 fn connection_text(connection: ChatConnectionState) -> &'static str {
     match connection {
@@ -182,6 +193,22 @@ impl ChatFaceState {
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ChatStateRefusal> {
+        self.receive_with_author(bytes, None)
+    }
+
+    /// Record an already committed entry with the Body's typed authorship.
+    pub fn receive_authored(
+        &mut self,
+        entry: &BodyChatHistoryItem,
+    ) -> Result<(), ChatStateRefusal> {
+        self.receive_with_author(entry.text().get().as_bytes(), Some(*entry.role()))
+    }
+
+    fn receive_with_author(
+        &mut self,
+        bytes: &[u8],
+        author: Option<BodyChatRole>,
+    ) -> Result<(), ChatStateRefusal> {
         if bytes.is_empty() {
             return Err(ChatStateRefusal::EmptyMessage);
         }
@@ -200,7 +227,7 @@ impl ChatFaceState {
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
         let capacity = self.messages.len();
         let slot = (self.oldest_message + self.message_count) % capacity;
-        self.messages[slot].replace(self.next_message, message);
+        self.messages[slot].replace(self.next_message, message, author);
         if self.message_count == capacity {
             self.oldest_message = (self.oldest_message + 1) % capacity;
         } else {
@@ -243,10 +270,29 @@ impl ChatFaceState {
             subject: "chat/status".into(),
             text: connection_text(self.connection).into(),
         }];
+        let mut properties = vec![
+            FaceProperty {
+                subject: "chat/history".into(),
+                name: "maximum-items".into(),
+                value: FacePropertyValue::Count(self.configuration.maximum_history_items as u64),
+            },
+            FaceProperty {
+                subject: CHAT_MESSAGE_TARGET.into(),
+                name: "maximum-bytes".into(),
+                value: FacePropertyValue::Count(self.configuration.maximum_message_bytes.into()),
+            },
+        ];
         for message in self.ordered_messages() {
             let identity = format!("chat/message/{}", message.sequence);
             subjects.push(subject(&identity, FaceRole::Item, "Chat message"));
             relationships.push(contains("chat/history", &identity));
+            if let Some(author) = message.author {
+                properties.push(FaceProperty {
+                    subject: identity.clone(),
+                    name: CHAT_MESSAGE_AUTHOR_ROLE.into(),
+                    value: author_value(author),
+                });
+            }
             text.push(FaceText {
                 subject: identity,
                 text: message.text().into(),
@@ -257,22 +303,7 @@ impl ChatFaceState {
             empty_basis(),
             subjects,
             relationships,
-            vec![
-                FaceProperty {
-                    subject: "chat/history".into(),
-                    name: "maximum-items".into(),
-                    value: FacePropertyValue::Count(
-                        self.configuration.maximum_history_items as u64,
-                    ),
-                },
-                FaceProperty {
-                    subject: CHAT_MESSAGE_TARGET.into(),
-                    name: "maximum-bytes".into(),
-                    value: FacePropertyValue::Count(
-                        self.configuration.maximum_message_bytes.into(),
-                    ),
-                },
-            ],
+            properties,
             text,
             vec![FaceAction {
                 identity: CHAT_SEND_ACTION.into(),

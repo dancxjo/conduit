@@ -14,6 +14,8 @@ pub struct PreparedChatFace {
     pub(super) base_subjects: usize,
     pub(super) base_relationships: usize,
     pub(super) base_text: usize,
+    pub(super) base_properties: usize,
+    pub(super) spare_authors: Vec<FaceProperty>,
     pub(super) unavailable_action: FaceActionAvailability,
 }
 
@@ -25,14 +27,22 @@ impl PreparedChatFace {
         let base_subjects = face.subjects.len();
         let base_relationships = face.relationships.len();
         let base_text = face.text.len();
+        let base_properties = face.properties.len();
         face.subjects.reserve_exact(maximum);
         face.relationships.reserve_exact(maximum);
         face.text.reserve_exact(maximum);
+        face.properties.reserve_exact(maximum);
         face.text[0]
             .text
             .reserve_exact("Disconnected".len() - "Connecting".len());
         let mut spare = Vec::with_capacity(maximum);
+        let mut spare_authors = Vec::with_capacity(maximum);
         for _ in 0..maximum {
+            spare_authors.push(FaceProperty {
+                subject: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
+                name: CHAT_MESSAGE_AUTHOR_ROLE.into(),
+                value: FacePropertyValue::Count(0),
+            });
             spare.push(MessageFaceFields {
                 subject: FaceSubject {
                     identity: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
@@ -63,6 +73,8 @@ impl PreparedChatFace {
             base_subjects,
             base_relationships,
             base_text,
+            base_properties,
+            spare_authors,
             unavailable_action: FaceActionAvailability::Available,
         })
     }
@@ -93,6 +105,14 @@ impl PreparedChatFace {
             state.connection,
             &mut self.unavailable_action,
         );
+        while self.face.properties.len() > self.base_properties {
+            self.spare_authors.push(
+                self.face
+                    .properties
+                    .pop()
+                    .expect("prepared author property"),
+            );
+        }
         for (index, message) in state.ordered_messages().enumerate() {
             let identity = &mut self.face.subjects[self.base_subjects + index].identity;
             identity.clear();
@@ -105,6 +125,13 @@ impl PreparedChatFace {
             text.subject.push_str(identity);
             text.text.clear();
             text.text.push_str(message.text());
+            if let Some(author) = message.author {
+                let mut property = self.spare_authors.pop().expect("prepared author slot");
+                property.subject.clear();
+                property.subject.push_str(identity);
+                property.value = author_value(author);
+                self.face.properties.push(property);
+            }
         }
         self.face.revision = state.revision;
         self.face

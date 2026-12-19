@@ -64,6 +64,7 @@ impl PreparedChatFace {
             vector_heap(&f.actions)?,
             vector_heap(&f.disclosures)?,
             vector_heap(&self.spare)?,
+            vector_heap(&self.spare_authors)?,
             availability_heap(&self.unavailable_action)?,
         ])?;
         for subject in f
@@ -90,7 +91,7 @@ impl PreparedChatFace {
                 relation.target.capacity(),
             ])?;
         }
-        for property in &f.properties {
+        for property in f.properties.iter().chain(&self.spare_authors) {
             if !matches!(property.value, FacePropertyValue::Count(_)) {
                 return None;
             }
@@ -158,12 +159,12 @@ pub fn chat_preparation_layout(
     // All JSON escaping consumes at most six bytes per source byte. The
     // input label appears in both the subject name and action argument.
     // The static envelope covers the canonical Face schema and fixed fields;
-    // per item covers three maximum-width message IDs and fixed JSON syntax.
+    // per item covers four maximum-width message IDs, author metadata and fixed JSON syntax.
     let wire_bound = sum([
         4096,
         label_total.checked_add(input)?.checked_mul(6)?,
         maximum_history_items
-            .checked_mul(400usize.checked_add(maximum_message_bytes.checked_mul(6)?)?)?,
+            .checked_mul(560usize.checked_add(maximum_message_bytes.checked_mul(6)?)?)?,
     ])?
     .min(conduit_face::MAX_FACE_TOTAL_BYTES);
     // Three copies of each name (history configuration, workspace
@@ -177,7 +178,9 @@ pub fn chat_preparation_layout(
         size_of::<FaceSubject>(),
         size_of::<FaceRelationship>(),
         size_of::<FaceText>(),
-        3 * CHAT_MESSAGE_ID_CAPACITY,
+        2 * size_of::<FaceProperty>(),
+        4 * CHAT_MESSAGE_ID_CAPACITY,
+        CHAT_MESSAGE_AUTHOR_ROLE.len(),
         "chat/history".len(),
         "Chat message".len(),
         maximum_message_bytes,
