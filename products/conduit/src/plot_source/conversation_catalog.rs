@@ -159,6 +159,51 @@ plot microphone-capture-rehearsal (
     }
 
     #[test]
+    fn public_catalog_checks_standing_microphone_through_committed_turns() {
+        let source = super::super::parse(include_str!(
+            "../../../../plots/live-transcript/utterances.conduit"
+        ))
+        .unwrap();
+        source.check().unwrap();
+        let authored = source
+            .expand_named_for_authoring("standing-microphone-committed-speech-input")
+            .unwrap();
+        let gears = authored
+            .expanded
+            .gears
+            .iter()
+            .map(|gear| gear.kind_id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            gears,
+            std::collections::BTreeSet::from([
+                "media/capture-pcm-until-stop",
+                "speech/endpoint-to-clips",
+                "speech/recognize-clips",
+                "speech/results-to-events",
+                "speech/commit-recognized-turn",
+            ])
+        );
+        let [stop] = authored.front.inputs() else {
+            panic!("standing perception must expose one normal stop");
+        };
+        assert_eq!(stop.port_id.as_str(), "stop");
+        assert_eq!(stop.value_kind.as_str(), conduit_core::EMPTY_INFO_ID);
+        let [turn] = authored.front.outputs() else {
+            panic!("standing perception must expose one committed turn Flow");
+        };
+        assert_eq!(turn.port_id.as_str(), "turn");
+        assert_eq!(
+            turn.value_kind.as_str(),
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND
+        );
+        assert_eq!(
+            turn.temporal,
+            conduit_core::PortTemporal::Flow { closes: true }
+        );
+    }
+
+    #[test]
     fn public_catalog_checks_and_expands_the_committed_transcript() {
         let source = super::super::parse(include_str!(
             "../../../../plots/live-transcript/main.conduit"
