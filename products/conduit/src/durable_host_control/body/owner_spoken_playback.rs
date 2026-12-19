@@ -93,6 +93,9 @@ fn direct_opening_receipt(
             "provider_sha256":played["provider_sha256"],
             "speaker_blocks_committed":played["speaker_blocks_committed"],
             "speaker_frames_committed":played["speaker_frames_committed"],
+            "speaker_first_commit_micros":played["speaker_first_commit_micros"],
+            "speaker_underruns":played["speaker_underruns"],
+            "speaker_timing_class":played["speaker_timing_class"],
             "wav_artifact_id":artifact_id,
             "wav_sha256":played["wav_sha256"],
             "wav_bytes":played["wav_bytes"],
@@ -169,6 +172,9 @@ pub(super) fn play_accepted_wording(
         "provider_sha256":played.provider_sha256,
         "speaker_blocks_committed":played.playback.metrics.blocks_committed,
         "speaker_frames_committed":played.playback.metrics.frames_committed,
+        "speaker_first_commit_micros":played.playback.metrics.first_commit_micros,
+        "speaker_underruns":played.playback.metrics.underruns,
+        "speaker_timing_class":played.playback.timing_class,
         "wav_artifact_locator":capture.wav_path,
         "wav_sha256":capture.wav_sha256,
         "wav_bytes":capture.wav_bytes,
@@ -198,6 +204,8 @@ mod tests {
             "plan_id":"plan/speech", "play_id":"play/speech",
             "provider_sha256":"provider-digest",
             "speaker_blocks_committed":2, "speaker_frames_committed":16,
+            "speaker_first_commit_micros":123, "speaker_underruns":0,
+            "speaker_timing_class":"fixture-local",
             "wav_artifact_locator":format!("/artifacts/play-{}.wav", "a".repeat(64)),
             "wav_sha256":"wav-digest", "wav_bytes":108,
             "pcm_sha256":"pcm-digest", "pcm_bytes":64, "pcm_blocks":2,
@@ -207,6 +215,18 @@ mod tests {
         assert_eq!(receipt["outcome"], "completed");
         assert_eq!(receipt["batches"].as_array().unwrap().len(), 1);
         assert_eq!(receipt["batches"][0]["play_id"], "play/speech");
+        assert_eq!(
+            receipt["batches"][0]["speaker_first_commit_micros"],
+            played["speaker_first_commit_micros"]
+        );
+        assert_eq!(
+            receipt["batches"][0]["speaker_underruns"],
+            played["speaker_underruns"]
+        );
+        assert_eq!(
+            receipt["batches"][0]["speaker_timing_class"],
+            played["speaker_timing_class"]
+        );
         assert_eq!(
             receipt["batches"][0]["spoken_segments"],
             played["spoken_segments"]
