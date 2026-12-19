@@ -226,6 +226,7 @@ pub(super) enum InstalledBack {
     SpokenArtifactShow(crate::spoken_mask_runtime::ArtifactAcknowledgedShowBack),
     SpokenNoInteraction(crate::spoken_mask_runtime::ClosingNoInteractionBack),
     FaceTee(FaceTeeBack),
+    StandingSpokenShow(super::standing_spoken_show_back::StandingSpokenShowBack),
     AudioRenderDemand(AudioRenderDemandBack),
     AudioPlay(AudioPlayBack),
     AudioTone(AudioToneBack),

@@ -353,6 +353,7 @@ installed_step_dispatch!(
     SpokenArtifactShow,
     SpokenNoInteraction,
     FaceTee,
+    StandingSpokenShow,
     AudioRenderDemand,
     AudioPlay,
     AudioTone,

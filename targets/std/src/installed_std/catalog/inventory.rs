@@ -234,6 +234,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &super::super::spoken_mask_backs::DIRECT_FACE_WORDING_FACTORY,
     &super::super::spoken_mask_backs::DIRECT_ARTIFACT_SHOW_FACTORY,
     &SPOKEN_NO_INTERACTION_FACTORY,
+    &super::super::standing_spoken_show_back::FACTORY,
     &super::super::spoken_mask_backs::FACE_TEE_FACTORY,
     &DETERMINISTIC_SPEECH_FACTORY,
     &super::super::speech_synthesis_back::ESPEAK_FACTORY,

@@ -202,6 +202,7 @@ mod speech_recognition_adapter_back;
 mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
+mod standing_spoken_show_back;
 mod spoken_mask_calls;
 mod state_select_back;
 mod structured_face_host;

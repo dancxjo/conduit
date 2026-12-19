@@ -220,6 +220,25 @@ pub fn generated_stream_speech_offer() -> CapabilityOffer {
     )
 }
 
+pub const STANDING_SPOKEN_SHOW_IMPLEMENTATION: &str = "std/standing-spoken-show@1";
+pub const STANDING_SPOKEN_SHOW_OPERATION: &str = "conduit.host/standing-spoken-show@1";
+
+pub fn standing_spoken_show_offer() -> CapabilityOffer {
+    semantic_offer(
+        conduit_face::STANDING_SPOKEN_SHOW_KIND,
+        "spoken-mask-standing-show",
+        STANDING_SPOKEN_SHOW_IMPLEMENTATION,
+        vec![targeted_call(
+            STANDING_SPOKEN_SHOW_OPERATION,
+            conduit_face::MAX_RENDERER_VALUE_BYTES,
+            conduit_face::MAX_RENDERER_VALUE_BYTES,
+            conduit_face::FACE_VALUE_KIND,
+        )],
+        vec![],
+        vec![],
+    )
+}
+
 fn semantic_offer(
     kind_identity: &str,
     capability: &str,
