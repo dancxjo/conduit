@@ -260,6 +260,7 @@ installed_step_dispatch!(
     #[cfg(any(test, feature = "local-model-proof"))]
     RecordedSpeech,
     WhisperSpeech,
+    WhisperClipFlow,
     MicrophoneClip,
     MicrophonePcm,
     FiniteMicrophone,

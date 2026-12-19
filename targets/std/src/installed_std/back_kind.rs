@@ -111,6 +111,7 @@ pub(super) enum InstalledBack {
     #[cfg(any(test, feature = "local-model-proof"))]
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
+    WhisperClipFlow(conduit_kernel::scheduler::HostCallBack),
     MicrophoneClip(MicrophoneClipBack),
     MicrophonePcm(super::microphone_pcm_back::MicrophonePcmBack),
     FiniteMicrophone(FiniteMicrophoneBack),

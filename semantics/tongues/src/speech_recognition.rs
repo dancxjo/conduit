@@ -26,6 +26,9 @@ pub const SPEECH_RECOGNIZE_KIND: &str = "speech/recognize";
 pub const SPEECH_RECOGNIZE_REVISION: &str = "conduit.speech/recognize@2";
 pub const SPEECH_RECOGNIZE_CLIP_KIND: &str = "speech/recognize-clip";
 pub const SPEECH_RECOGNIZE_CLIP_REVISION: &str = "conduit.speech/recognize-clip@2";
+pub const SPEECH_RECOGNIZE_CLIPS_KIND: &str = "speech/recognize-clips";
+pub const SPEECH_RECOGNIZE_CLIPS_REVISION: &str = "conduit.speech/recognize-clips@1";
+pub const MAXIMUM_CLIPS_PER_RECOGNITION_PLAY: u32 = 64;
 pub const SPEECH_RECOGNITION_RESULT_KIND: &str = "speech/recognition-result@2";
 pub const MAXIMUM_RECOGNITION_PROVIDER_IDENTITY_BYTES: usize = 128;
 pub const SPEECH_RECOGNITION_TO_TEXT_KIND: &str = "speech/recognition-to-text";
@@ -112,7 +115,10 @@ impl SpeechRecognitionContract {
 fn recognition_requires_language(kind: &KindId) -> bool {
     matches!(
         kind.as_str(),
-        SPEECH_RECOGNIZE_KIND | SPEECH_RECOGNIZE_CLIP_KIND | crate::STREAMING_SPEECH_RECOGNIZE_KIND
+        SPEECH_RECOGNIZE_KIND
+            | SPEECH_RECOGNIZE_CLIP_KIND
+            | SPEECH_RECOGNIZE_CLIPS_KIND
+            | crate::STREAMING_SPEECH_RECOGNIZE_KIND
     )
 }
 
@@ -230,6 +236,17 @@ pub fn speech_clip_recognition_contract() -> SpeechRecognitionContract {
     }
 }
 
+pub fn speech_clips_recognition_contract() -> SpeechRecognitionContract {
+    let mut contract = speech_clip_recognition_contract();
+    contract.kind_id = kind_id(SPEECH_RECOGNIZE_CLIPS_KIND);
+    contract.kind_contract_revision = KindIdentity::from(SPEECH_RECOGNIZE_CLIPS_REVISION);
+    contract.inputs[0].port_id = port_id("clips");
+    contract.inputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract.outputs[0].port_id = port_id("results");
+    contract.outputs[0].temporal = PortTemporal::Flow { closes: true };
+    contract
+}
+
 pub fn speech_recognition_to_text_contract() -> SpeechRecognitionContract {
     SpeechRecognitionContract {
         kind_id: kind_id(SPEECH_RECOGNITION_TO_TEXT_KIND),
@@ -262,6 +279,7 @@ pub fn install_speech_recognition_catalog(
     for contract in [
         speech_recognition_contract(),
         speech_clip_recognition_contract(),
+        speech_clips_recognition_contract(),
         speech_recognition_to_text_contract(),
         streaming_speech_recognition_contract(),
         committed_recognition_turn_contract(),

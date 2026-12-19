@@ -19,6 +19,36 @@ pub(super) static CLIP_FACTORY: BackFactory = BackFactory {
     prepare: prepare_clip,
 };
 
+pub(super) static CLIPS_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION,
+    budget: clips_budget,
+    prepare: prepare_clips,
+};
+
+fn clips_budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    validate_offer(placement, &conduit_std_offers::whisper_clips_offer())?;
+    Ok(BackBudget {
+        value_items: 1,
+        value_bytes: conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES as u32,
+        host_requests: 1,
+        sign_items: 16 * conduit_tongues::MAXIMUM_CLIPS_PER_RECOGNITION_PLAY as u16,
+        maximum_value_bytes: conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+    })
+}
+
+fn prepare_clips(
+    placement: &PlannedGear,
+    _values: &mut conduit_kernel::HostedValueStore,
+) -> Result<InstalledBack, String> {
+    validate_offer(placement, &conduit_std_offers::whisper_clips_offer())?;
+    Ok(InstalledBack::WhisperClipFlow(
+        conduit_kernel::scheduler::HostCallBack::bounded(
+            conduit_audio::MAXIMUM_PCM_CLIP_BYTES as u32,
+            conduit_tongues::MAXIMUM_CLIPS_PER_RECOGNITION_PLAY,
+        ),
+    ))
+}
+
 pub(super) struct WhisperSpeechBack {
     pending: bool,
     emitted: bool,
