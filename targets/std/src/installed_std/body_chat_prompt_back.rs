@@ -12,6 +12,9 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+// Lowering numbers Host Calls in contract order, independently of Fore ports.
+const INPUT_HOST_CALLS: [HostCallId; 3] = [HostCallId(1), HostCallId(2), HostCallId(0)];
+
 pub(super) struct BodyChatPromptBack {
     pending: Option<RequestId>,
     next_request: u32,
@@ -88,7 +91,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            io.request_host_call(request, INPUT_HOST_CALLS[usize::from(port)], input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -247,6 +250,21 @@ fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_inputs_dispatch_their_declared_operations() {
+        let offer = conduit_std_offers::body_chat_prompt_std_offer();
+        let operations =
+            INPUT_HOST_CALLS.map(|call| offer.host_calls[usize::from(call.0)].contract_id.as_str());
+        assert_eq!(
+            operations,
+            [
+                conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION,
+                conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION,
+                conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION,
+            ]
+        );
+    }
     use conduit_body::{
         Body, BodyConversationContext, BodyConversationContextBasis, BodyConversationHost,
     };
