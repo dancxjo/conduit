@@ -76,7 +76,18 @@ impl ReadingOutput {
     pub(super) fn prepare(plan: &BodyPlan, host: &StdHost) -> Result<Option<Self>, String> {
         let current = host.advertisement();
         let mut selected = None;
-        for fragment in plan.plots.iter().flat_map(|plot| &plot.plan.fragments) {
+        let resident = plan
+            .plots
+            .iter()
+            .flat_map(|plot| &plot.plan.fragments)
+            .map(|fragment| (fragment, false));
+        let masks = plan
+            .mask_topologies
+            .iter()
+            .flat_map(|topology| &topology.chains)
+            .flat_map(|chain| &chain.plan.fragments)
+            .map(|fragment| (fragment, true));
+        for (fragment, in_mask) in resident.chain(masks) {
             if fragment.host_id != current.host_id
                 || fragment.boot_id != current.boot_id
                 || fragment.offer_generation != current.offer_generation
@@ -110,11 +121,12 @@ impl ReadingOutput {
                             && cord.source_port_id.as_str() == port
                             && cord.sink_placement_id == to.placement_id
                             && cord.sink_port_id.as_str() == "audio"
+                            && cord.track == ConnectionTrack::Payload
+                            && cord.value_kind.as_str() == conduit_audio::PCM_REPLY_EVENT_VALUE_KIND
                             && cord.selected_line.is_none()
                     })
                 };
-            if fragment.placements.len() != 3
-                || fragment.connections.len() != 2
+            if (!in_mask && (fragment.placements.len() != 3 || fragment.connections.len() != 2))
                 || !connects(voice, "audio", converter)
                 || !connects(converter, "converted", speaker)
             {
