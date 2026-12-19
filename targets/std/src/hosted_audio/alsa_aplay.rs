@@ -180,7 +180,7 @@ impl AlsaAplaySession {
             timing_class: "measured-hosted-best-effort",
             clock_correlation: "first-commit-monotonic-observed-no-hardware-timestamp-guarantee",
             controlled_staging_bytes: 0,
-            external_buffer_class: "configured-alsa-hw-1024-frames",
+            external_buffer_class: "configured-alsa-hw-4096-frames",
         }
     }
 
@@ -330,6 +330,7 @@ impl AlsaAplaySession {
             return Err(failure);
         }
         let target = self.selection.alsa_target();
+        let buffer_size = format!("--buffer-size={BUFFER_FRAMES}");
         let mut child = Command::new("/usr/bin/aplay")
             .args([
                 "--quiet",
@@ -338,7 +339,7 @@ impl AlsaAplaySession {
                 "--rate=48000",
                 "--channels=2",
                 "--period-size=256",
-                "--buffer-size=1024",
+                buffer_size.as_str(),
                 "--disable-resample",
                 "--disable-channels",
                 "--disable-format",

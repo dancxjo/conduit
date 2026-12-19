@@ -78,7 +78,7 @@ pub const AUDIO_CONVERT_PCM_PROFILE_REVISION: &str = "conduit.std/audio-convert-
 pub const AUDIO_CONVERT_OUTPUT_RATE_KEY: &str = "output-sample-rate-hz";
 pub const AUDIO_CONVERT_OUTPUT_LAYOUT_KEY: &str = "output-channel-layout";
 pub const AUDIO_PLAY_ALSA_PERIOD_FRAMES: u16 = 256;
-pub const AUDIO_PLAY_ALSA_BUFFER_FRAMES: u16 = 1_024;
+pub const AUDIO_PLAY_ALSA_BUFFER_FRAMES: u16 = 4_096;
 /// Total Play admission for small streaming PCM blocks, including up to
 /// 16.384 seconds of 25-frame source speech blocks. In-flight hosted speech
 /// queue storage has a separate, smaller bound.
