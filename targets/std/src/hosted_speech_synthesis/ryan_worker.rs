@@ -95,19 +95,24 @@ impl RyanWorker {
         Ok(())
     }
 
-    /// None means pending, zero means this request ended, and positive reads
-    /// are raw bytes from the current packet. Partial sample pairs are retained
-    /// by the existing PCM block assembler.
-    pub(super) fn poll_read(
+    pub(super) fn poll_ready(
         &mut self,
-        destination: &mut [u8],
         cancelled: impl Fn() -> bool,
-    ) -> Result<Option<usize>, EspeakFailure> {
+    ) -> Result<bool, EspeakFailure> {
+        self.check_progress(cancelled)?;
+        if !self.ready {
+            match self.read_header()? {
+                None => return Ok(false),
+                Some(0) => self.ready = true,
+                Some(_) => return Err(EspeakFailure::InvalidWav),
+            }
+        }
+        Ok(true)
+    }
+
+    fn check_progress(&mut self, cancelled: impl Fn() -> bool) -> Result<(), EspeakFailure> {
         if cancelled() {
             return Err(EspeakFailure::Cancelled);
-        }
-        if !self.active() || destination.is_empty() {
-            return Err(EspeakFailure::InvalidText);
         }
         if self.started.elapsed() >= self.timeout {
             return Err(EspeakFailure::Timeout);
@@ -116,6 +121,37 @@ impl RyanWorker {
         self.diagnostic_bytes += pending(self.diagnostic.read(&mut diagnostic))?.unwrap_or(0);
         if self.diagnostic_bytes > MAX_DIAGNOSTICS {
             return Err(EspeakFailure::ProviderLost);
+        }
+        Ok(())
+    }
+
+    fn read_header(&mut self) -> Result<Option<usize>, EspeakFailure> {
+        let Some(count) = pending(self.output.read(&mut self.header[self.header_bytes..]))? else {
+            return Ok(None);
+        };
+        if count == 0 {
+            return Err(EspeakFailure::ProviderLost);
+        }
+        self.header_bytes += count;
+        if self.header_bytes != FRAME_BYTES {
+            return Ok(None);
+        }
+        self.header_bytes = 0;
+        Ok(Some(u32::from_le_bytes(self.header) as usize))
+    }
+
+    /// None means pending, zero means this request ended, and positive reads
+    /// are raw bytes from the current packet.
+    pub(super) fn poll_read(
+        &mut self,
+        destination: &mut [u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, EspeakFailure> {
+        if !self.active() || destination.is_empty() {
+            return Err(EspeakFailure::InvalidText);
+        }
+        if !self.poll_ready(cancelled)? {
+            return Ok(None);
         }
         if self.sent < self.request_len {
             match pending(self.input.write(&self.request[self.sent..self.request_len]))? {
@@ -129,26 +165,9 @@ impl RyanWorker {
         }
 
         if self.packet_remaining == 0 {
-            let Some(count) = pending(self.output.read(&mut self.header[self.header_bytes..]))?
-            else {
+            let Some(length) = self.read_header()? else {
                 return Ok(None);
             };
-            if count == 0 {
-                return Err(EspeakFailure::ProviderLost);
-            }
-            self.header_bytes += count;
-            if self.header_bytes < FRAME_BYTES {
-                return Ok(None);
-            }
-            self.header_bytes = 0;
-            let length = u32::from_le_bytes(self.header) as usize;
-            if !self.ready {
-                if length != 0 {
-                    return Err(EspeakFailure::InvalidWav);
-                }
-                self.ready = true;
-                return Ok(None);
-            }
             if length == 0 {
                 self.request[..self.request_len].fill(0);
                 self.request_len = 0;

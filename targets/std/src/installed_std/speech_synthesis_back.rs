@@ -51,6 +51,7 @@ pub(super) struct SpeechSynthesisBack {
     streaming: bool,
     input_closed: bool,
     started: bool,
+    warm_start: bool,
     finished: bool,
 }
 
@@ -114,6 +115,20 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                 }
                 _ => step_fail(FailureCode::InvalidLifecycle, 7),
             }
+        } else if self.warm_start {
+            let input =
+                BoundedValueRef::new(self.continuation, 1).expect("prepared speech warmup marker");
+            let request = RequestId(self.next_request);
+            let Some(next) = self.next_request.checked_add(1) else {
+                return step_fail(FailureCode::IdentityCapacityExhausted, 6);
+            };
+            io.request_host_call(request, HostCallId(0), input)
+                .expect("selected voice warmup Host Call");
+            self.warm_start = false;
+            self.started = true;
+            self.next_request = next;
+            self.pending = Some(request);
+            StepOutcome::Progress
         } else if let Some(value) = io.input(PortId(0)) {
             if self.started || self.pending.is_some() || self.input_closed {
                 return step_fail(FailureCode::InvalidLifecycle, 8);
@@ -359,6 +374,8 @@ fn prepare(
         streaming,
         input_closed: false,
         started: false,
+        warm_start: placement.implementation_id.as_str()
+            == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION,
         finished: false,
     }))
 }

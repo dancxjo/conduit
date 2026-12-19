@@ -67,6 +67,7 @@ pub(crate) struct StreamingSpeech {
     limits: StreamLimits,
     process: Option<ProcessStream>,
     ryan: Option<RyanWorker>,
+    warming_ryan: bool,
     identity: Option<String>,
     next_sequence: u32,
     frames: u64,
@@ -147,6 +148,7 @@ impl StreamingSpeech {
             limits: StreamLimits::from_placement(placement)?,
             process: None,
             ryan: None,
+            warming_ryan: false,
             identity: None,
             next_sequence: 0,
             frames: 0,
@@ -171,6 +173,7 @@ impl StreamingSpeech {
     pub(crate) fn retire(&mut self) {
         self.process.take();
         self.ryan.take();
+        self.warming_ryan = false;
     }
 
     pub fn next(
@@ -208,6 +211,20 @@ impl StreamingSpeech {
             } else {
                 Err(EspeakFailure::InvalidText)
             };
+        }
+        if input == [0]
+            && self.limits.maximum_replies != 0
+            && self.segments == 0
+            && self.reply == 0
+            && self.ryan.is_none()
+        {
+            adapter.discovery.verify()?;
+            if cancelled() {
+                return Err(EspeakFailure::Cancelled);
+            }
+            self.ryan = Some(RyanWorker::start(adapter)?);
+            self.warming_ryan = true;
+            return Ok(());
         }
         let segment = if self.limits.maximum_replies == 0 {
             conduit_tongues::decode_speakable_segment(input)
@@ -318,6 +335,18 @@ impl StreamingSpeech {
         if cancelled() {
             self.retire();
             return Err(EspeakFailure::Cancelled);
+        }
+        if self.warming_ryan {
+            if !self
+                .ryan
+                .as_mut()
+                .expect("warming Ryan worker")
+                .poll_ready(cancelled)?
+            {
+                return Ok(Poll::Pending);
+            }
+            self.warming_ryan = false;
+            return Ok(Poll::Ready(None));
         }
         let event = match self.reply_boundary {
             ReplyBoundary::Emit(reply) => {
