@@ -4,7 +4,9 @@ use super::state;
 mod invited;
 #[path = "startup_member.rs"]
 mod startup_member;
-pub(crate) use startup_member::{CohortSelection, CohortWorker, StartupSelection};
+pub(crate) use startup_member::{
+    CohortSelection, CohortWorker, StartupSelection, MAXIMUM_STARTUP_SELECTION_BYTES,
+};
 #[path = "participants/mod.rs"]
 mod participants;
 use conduit_body::{

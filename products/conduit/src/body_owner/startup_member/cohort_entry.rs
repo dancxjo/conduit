@@ -11,7 +11,9 @@ use conduit_planner::{
 use conduit_std_host::{RunControl, RunControlRequestId};
 use std::collections::{BTreeSet, VecDeque};
 
-const MAXIMUM_SELECTION_BYTES: u64 = 512 * 1024;
+// A selected member can advertise a full std catalog. Keep the complete
+// advertisement for current-member checks within the local control envelope.
+pub(crate) const MAXIMUM_STARTUP_SELECTION_BYTES: u64 = 1536 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -120,10 +122,10 @@ fn read_selection(path: &Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     let file =
         std::fs::File::open(path).map_err(|_| "startup member selection could not be opened")?;
-    file.take(MAXIMUM_SELECTION_BYTES + 1)
+    file.take(MAXIMUM_STARTUP_SELECTION_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "startup member selection could not be read")?;
-    if bytes.is_empty() || bytes.len() as u64 > MAXIMUM_SELECTION_BYTES {
+    if bytes.is_empty() || bytes.len() as u64 > MAXIMUM_STARTUP_SELECTION_BYTES {
         return Err("startup member selection exceeds its finite input bound".into());
     }
     Ok(bytes)

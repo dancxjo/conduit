@@ -91,7 +91,7 @@ impl WorksetAdoptionRequest {
         let cohort = self
             .cohort
             .map(|(selection, approved)| {
-                if selection.len() > 512 * 1024
+                if selection.len() as u64 > owner::MAXIMUM_STARTUP_SELECTION_BYTES
                     || approved != format!("{:x}", Sha256::digest(selection.as_bytes()))
                 {
                     return Err(
@@ -137,7 +137,7 @@ pub(crate) fn run(args: Args) -> Result<(), String> {
     let cohort = match (args.cohort, args.approve_cohort_sha256) {
         (None, None) => None,
         (Some(path), Some(digest)) => Some((
-            String::from_utf8(bounded_read(&path, 512 * 1024)?)
+            String::from_utf8(bounded_read(&path, owner::MAXIMUM_STARTUP_SELECTION_BYTES)?)
                 .map_err(|_| "workset cohort must be UTF-8")?,
             digest,
         )),
