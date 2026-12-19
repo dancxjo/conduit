@@ -379,11 +379,13 @@ impl CohortWorker {
                 return Ok(false);
             }
             if owner.session.realization().is_none()
-                && owner.last_execution.as_ref().is_some_and(|receipt| {
-                    receipt["disposition"] == "cancelled"
-                        && receipt["global_play"] == serde_json::json!(self.cohort.play())
-                })
+                && owner
+                    .last_execution
+                    .as_ref()
+                    .is_some_and(|receipt| self.cohort.matches_retained_stop(receipt))
             {
+                self.cohort.mark_chat_terminal();
+                owner.retire_cohort_chat_face(self.cohort.play())?;
                 return Ok(true);
             }
             if self.control.stop_requested() {
@@ -401,11 +403,10 @@ impl CohortWorker {
             Err(error) => {
                 self.stopped = true;
                 if owner.last_execution.as_ref().is_some_and(|record| {
-                    record["schema"] == "conduit.body/member-cohort-execution@1"
-                        && (record["disposition"] == "terminal"
-                            || record["disposition"] == "cancelled"
-                            || record.get("member_stop_failure").is_some())
-                        && record["global_play"] == serde_json::json!(self.cohort.play())
+                    self.cohort.matches_retained_stop(record)
+                        || (record["schema"] == "conduit.body/member-cohort-execution@1"
+                            && record.get("member_stop_failure").is_some()
+                            && record["global_play"] == serde_json::json!(self.cohort.play()))
                 }) {
                     return Ok(false);
                 }

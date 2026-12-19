@@ -105,6 +105,24 @@ impl FragmentMemberCohort {
         self.mask.as_ref().and_then(|mask| mask.receipt())
     }
 
+    pub(super) fn matches_retained_stop(&self, receipt: &serde_json::Value) -> bool {
+        if receipt["schema"] != "conduit.body/member-cohort-execution@1" {
+            return false;
+        }
+        let play = serde_json::json!(self.play);
+        match receipt["disposition"].as_str() {
+            Some("aborted-before-start") => self.abort_started && receipt["proposed_play"] == play,
+            Some("terminal" | "cancelled") => receipt["global_play"] == play,
+            _ => false,
+        }
+    }
+
+    pub(super) fn mark_chat_terminal(&self) {
+        if let Some(chat) = self.chat_face.as_ref().and_then(|chat| chat.receipts()) {
+            chat.mark_cohort_terminal();
+        }
+    }
+
     pub(super) fn preparation_refusal(&self) -> Option<&str> {
         self.unacknowledged
             .as_ref()
