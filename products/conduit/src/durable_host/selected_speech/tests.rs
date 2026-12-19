@@ -58,6 +58,7 @@ fn reviewed_selection_pins_bare_provider_digest_and_speaker_identity() {
         card_id: "card".into(),
         device: 0,
         speaker_base_identity: String::new(),
+        speaker_executable_sha256: None,
         executable: "/bin/espeak-ng".into(),
         data_root: "/data/espeak-ng-data".into(),
         voice: "en-us".into(),

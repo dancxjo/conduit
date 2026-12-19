@@ -33,6 +33,8 @@ pub(super) struct Selection {
     card_id: String,
     device: u16,
     speaker_base_identity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    speaker_executable_sha256: Option<String>,
     executable: PathBuf,
     data_root: PathBuf,
     voice: String,
@@ -106,6 +108,12 @@ impl Selection {
         self.validate_inputs()?;
         if (!self.artifact_only && self.speaker_base_identity.is_empty())
             || self.speaker_base_identity.len() > 256
+            || (self.ryan
+                && !self.artifact_only
+                && !self
+                    .speaker_executable_sha256
+                    .as_deref()
+                    .is_some_and(is_sha256))
             || self.provider_sha256.len() != 64
             || !self
                 .provider_sha256
@@ -220,6 +228,10 @@ impl Selection {
                 ),
         )?;
         self.validate()?;
+        let speaker_executable = self.speaker_executable_sha256.as_deref();
+        if let Some(expected) = speaker_executable {
+            verify_speaker_executable(expected)?;
+        }
         let observation = if self.artifact_only {
             None
         } else {
@@ -231,6 +243,9 @@ impl Selection {
             }
             Some(observation)
         };
+        if let Some(expected) = speaker_executable {
+            verify_speaker_executable(expected)?;
+        }
         let offered = host.advertisement().clone();
         let discovery = self.discover()?;
         let provider_sha256 = discovery.provider_sha256.clone();
@@ -264,8 +279,8 @@ impl Selection {
             offered.boot_id.clone(),
             offered.offer_generation,
         );
-        let playback = if self.ryan {
-            playback
+        let playback = if let Some(expected) = speaker_executable {
+            playback.with_executable_sha256(expected.to_owned())?
         } else {
             playback.with_bounded_speech_queue()
         };
@@ -333,6 +348,11 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
                 .ok_or("selected speech needs a speaker device")?
         },
         speaker_base_identity: String::new(),
+        speaker_executable_sha256: if options.selected_ryan_speech {
+            Some(speaker_executable_sha256()?)
+        } else {
+            None
+        },
         executable: options
             .speech_executable
             .ok_or("selected speech needs an executable")?,
@@ -357,6 +377,9 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     } else {
         observe_speaker(&selection.card_id, selection.device)?.base_identity
     };
+    if let Some(expected) = selection.speaker_executable_sha256.as_deref() {
+        verify_speaker_executable(expected)?;
+    }
     let discovery = selection
         .discover()?
         .declare_language_coverage(coverage)
@@ -365,6 +388,28 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
         speaker_identity,
         discovery.provider_sha256,
     )?)))
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn speaker_executable_sha256() -> Result<String, String> {
+    let bytes = super::bounded_read(Path::new("/usr/bin/aplay"), 8 * 1024 * 1024)?;
+    super::digest(&bytes)
+        .strip_prefix("sha256:")
+        .map(str::to_owned)
+        .ok_or_else(|| "selected speaker executable has no SHA-256 identity".into())
+}
+
+fn verify_speaker_executable(expected: &str) -> Result<(), String> {
+    if speaker_executable_sha256()? != expected {
+        return Err("configured speaker executable changed; reselect equipment".into());
+    }
+    Ok(())
 }
 
 fn observe_speaker(card_id: &str, device: u16) -> Result<AlsaPlaybackObservation, String> {
@@ -391,6 +436,7 @@ pub(super) fn fixture_retained_selection() -> Selection {
         card_id: "missing-card".into(),
         device: 0,
         speaker_base_identity: "missing-card-identity".into(),
+        speaker_executable_sha256: None,
         executable: "/missing/espeak-ng".into(),
         data_root: "/missing/espeak-ng-data".into(),
         voice: "en-us".into(),
