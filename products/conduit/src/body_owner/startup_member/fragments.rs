@@ -193,9 +193,16 @@ impl Owner {
         cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
+        for member in &mut cohort.prepared {
+            member
+                .carrier
+                .send_advance_fragment_cords(&member.receipt)?;
+        }
         let mut ready = true;
         for member in &mut cohort.prepared {
-            ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
+            ready &= member
+                .carrier
+                .receive_advance_fragment_cords(&member.receipt)?;
         }
         Ok(ready)
     }

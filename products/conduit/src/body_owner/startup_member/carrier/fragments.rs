@@ -171,14 +171,20 @@ impl Carrier {
         }
     }
 
-    pub(in super::super) fn advance_fragment_cords(
+    pub(in super::super) fn send_advance_fragment_cords(
         &mut self,
         receipt: &MemberFragmentPreparationReceipt,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         self.send_command(&FragmentCommand::AdvanceCords {
             session_id: self.session_id,
             receipt,
-        })?;
+        })
+    }
+
+    pub(in super::super) fn receive_advance_fragment_cords(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+    ) -> Result<bool, String> {
         match self.receive()? {
             Reply::FragmentCordProgress {
                 receipt: actual,
