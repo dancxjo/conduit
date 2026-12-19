@@ -41,13 +41,17 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("ready Body Chat human-message output");
                         self.queued_human = None;
                     } else {
-                        if !io.output_ready(PortId(2)) {
+                        let output_port = PortId(2);
+                        let publish = io.output_connected(output_port);
+                        if publish && !io.output_ready_for(output_port, output.value.byte_len) {
                             return StepOutcome::Await;
                         }
                         io.consume_host_completion()
                             .expect("observed Body Chat response completion");
-                        io.send(PortId(2), output.value)
-                            .expect("ready Body Chat response output");
+                        if publish {
+                            io.send(output_port, output.value)
+                                .expect("ready Body Chat response output");
+                        }
                     }
                     self.pending = None;
                     return StepOutcome::Progress;
@@ -284,6 +288,48 @@ mod tests {
             recent_sign_ids: vec![],
         })
         .unwrap()
+    }
+
+    #[test]
+    fn recorded_response_can_finish_without_a_presentation_route() {
+        let request = RequestId(1);
+        let value = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 5,
+        };
+        let completion = conduit_kernel::HostCallOutcome {
+            disposition: HostCallDisposition::Completed,
+            output: Some(BoundedValueRef::new(value, 5).unwrap()),
+            failure: None,
+        };
+        let mut back = BodyChatPromptBack {
+            pending: Some(request),
+            next_request: 2,
+            queued_human: None,
+            emit_human: false,
+            closed: [false; 3],
+        };
+        let bytes = StepInputBytes::test_frame([None; 3], None);
+        let mut blocked = StepIo::test_frame(
+            [None; 3],
+            [false; 3],
+            [None; 3],
+            Some((request, completion)),
+            8,
+        );
+        assert_eq!(back.step(&mut blocked, &bytes), StepOutcome::Await);
+        assert!(!blocked.test_host_completion_consumed());
+        let mut unconnected = StepIo::test_frame(
+            [None; 3],
+            [false; 3],
+            [None; 3],
+            Some((request, completion)),
+            8,
+        )
+        .test_without_output(PortId(2));
+        assert_eq!(back.step(&mut unconnected, &bytes), StepOutcome::Progress);
+        assert!(unconnected.test_host_completion_consumed());
     }
 
     #[test]

@@ -4,7 +4,7 @@ plot body-chat (
     >> spoken-turn: ChatMessage...|
     face: Face...| >>
 ) {
-    ui: chat/state(title = "Body Chat", history-label = "Conversation", input-label = "Message", submit-label = "Send", status-label = "Body", maximum-history-items = 16, maximum-message-bytes = 256)
+    ui: chat/authored-state(title = "Body Chat", history-label = "Conversation", input-label = "Message", submit-label = "Send", status-label = "Body", maximum-history-items = 16, maximum-message-bytes = 256)
     submit: chat/submit(action = "chat/send", maximum-message-bytes = 256)
     available: boolean/literal(value = true)
     availability: chat/current-connection
@@ -14,6 +14,8 @@ plot body-chat (
     prompt: body/chat-prompt
     model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 256, maximum-work-units = 4096, maximum-history-items = 0)
     text: llm/completed-reply-to-text
+    commit: speech/commit-streaming-replies
+    segment: speech/reply-segment
 
     available.value >> availability.source
     availability.value >> ui.live
@@ -24,9 +26,23 @@ plot body-chat (
     spoken-text.text >> messages.right
     messages.merged >> prompt.message
     context.context >> prompt.context
-    prompt.human-message >> ui.message
+    prompt.human-message >> ui.human-message
     prompt.request >> model.request
     model.result >> text.reply
     text.text >> prompt.response
-    prompt.body-message >> ui.message
+    model.result >> commit.generated
+    commit.segments >> segment.replies
+    segment.segment >> ui.body-reply
+}
+
+plot resident-body-chat (
+    >> chat-interaction: FaceInteraction...|
+    >> chat-spoken-turn: ChatMessage...|
+    chat-face: Face...| >>
+) {
+    conversation: body-chat
+
+    chat-interaction >> conversation.interaction
+    chat-spoken-turn >> conversation.spoken-turn
+    conversation.face >> chat-face
 }

@@ -12,10 +12,14 @@ pub(super) fn admit(
     cords: &mut BTreeMap<ConnectionEndpoints, ConnectionQueueLimits>,
     boundaries: &mut BTreeMap<ForeBoundaryKey, ConnectionQueueLimits>,
 ) -> Result<(), String> {
-    let ([input], [output]) = (
-        plot.input_bindings.as_slice(),
-        plot.output_bindings.as_slice(),
-    ) else {
+    let [output] = plot.output_bindings.as_slice() else {
+        return Ok(());
+    };
+    let mut inputs = plot
+        .input_bindings
+        .iter()
+        .filter(|input| input.gear_port_id.as_str() == "interaction");
+    let (Some(input), None) = (inputs.next(), inputs.next()) else {
         return Ok(());
     };
     if input.track != ConnectionTrack::Payload
@@ -77,7 +81,7 @@ pub(super) fn admit(
                 byte_capacity,
             });
     }
-    for (direction, port, bytes) in [
+    let mut boundary_specs = vec![
         (
             PortDirection::Input,
             &input.front_port_id,
@@ -88,7 +92,26 @@ pub(super) fn admit(
             &output.front_port_id,
             conduit_face::MAX_FACE_TOTAL_BYTES,
         ),
-    ] {
+    ];
+    for spoken in plot
+        .input_bindings
+        .iter()
+        .filter(|binding| binding.front_port_id != input.front_port_id)
+    {
+        if spoken.track != ConnectionTrack::Payload
+            || spoken.gear_port_id.as_str() != "message"
+            || offer(&spoken.gear_id)?.kind_id.as_str()
+                != conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND
+        {
+            return Err("resident Chat has an unrecognized additional input Fore".into());
+        }
+        boundary_specs.push((
+            PortDirection::Input,
+            &spoken.front_port_id,
+            conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES,
+        ));
+    }
+    for (direction, port, bytes) in boundary_specs {
         boundaries.insert(
             ForeBoundaryKey {
                 direction,

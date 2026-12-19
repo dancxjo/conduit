@@ -13,6 +13,8 @@ impl<const PORTS: usize> StepIo<PORTS> {
         Self {
             inputs,
             input_closed,
+            connected_inputs: [true; PORTS],
+            connected_outputs: [true; PORTS],
             input_abnormal: [None; PORTS],
             output_maximum_bytes,
             consumed: [false; PORTS],
@@ -35,6 +37,14 @@ impl<const PORTS: usize> StepIo<PORTS> {
             fuel_consumed: 0,
             fault: None,
         }
+    }
+
+    /// Model an unconnected output independently of its available credit.
+    pub fn test_without_output(mut self, port: PortId) -> Self {
+        let index = usize::from(port.0);
+        self.connected_outputs[index] = false;
+        self.output_maximum_bytes[index] = None;
+        self
     }
 
     /// Add an abnormal observation to an isolated conformance test frame.

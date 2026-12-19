@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn resident_chat_replacement_preserves_body_and_clock_in_the_proposal() {
-        let source = include_str!("../../../../plots/body-chat/main.conduit");
+        let source = include_str!("../../../../plots/body-chat/committed-speech.conduit");
         let entry = "resident-body-chat";
         let report = check_selected_source("host/proposal-proof", 1, source, entry).unwrap();
         let checked = report

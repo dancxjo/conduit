@@ -477,6 +477,8 @@ impl StepInputBytes<'static, 1> {
 pub struct StepIo<const PORTS: usize> {
     inputs: [Option<ValueRef>; PORTS],
     input_closed: [bool; PORTS],
+    connected_inputs: [bool; PORTS],
+    connected_outputs: [bool; PORTS],
     input_abnormal: [Option<CanonicalValue>; PORTS],
     output_maximum_bytes: [Option<u32>; PORTS],
     consumed: [bool; PORTS],
@@ -515,6 +517,22 @@ struct StagedStep<const PORTS: usize> {
 impl<const PORTS: usize> StepIo<PORTS> {
     pub fn input(&self, port: PortId) -> Option<ValueRef> {
         self.inputs.get(usize::from(port.0)).copied().flatten()
+    }
+
+    /// Whether the exact Plan connects this input to a Cord.
+    pub fn input_connected(&self, port: PortId) -> bool {
+        self.connected_inputs
+            .get(usize::from(port.0))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether the exact Plan has a payload route on this output, regardless of credit.
+    pub fn output_connected(&self, port: PortId) -> bool {
+        self.connected_outputs
+            .get(usize::from(port.0))
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn input_closed(&self, port: PortId) -> bool {
@@ -828,6 +846,8 @@ impl StepIo<1> {
         Self {
             inputs: [None],
             input_closed: [false],
+            connected_inputs: [false],
+            connected_outputs: [true],
             input_abnormal: [None],
             output_maximum_bytes: [Some(maximum_output_bytes)],
             consumed: [false],
@@ -2018,6 +2038,7 @@ where
         let mut input_closed = [false; PORTS];
         let mut input_abnormal = [None; PORTS];
         let mut output_maximum_bytes = [None; PORTS];
+        let mut connected_outputs = [false; PORTS];
         let node_id = NodeId(as_u16(node)?);
         let pending = self.indexed_host_call(node);
         #[cfg(test)]
@@ -2117,6 +2138,7 @@ where
                     }
                 }
             }
+            connected_outputs[port] = any;
             if any && maximum > 0 {
                 *output_maximum = Some(maximum);
             }
@@ -2131,6 +2153,8 @@ where
         Ok(StepIo {
             inputs,
             input_closed,
+            connected_inputs: self.node_specs[node].input_cords.map(|cord| cord.is_some()),
+            connected_outputs,
             input_abnormal,
             output_maximum_bytes,
             consumed: [false; PORTS],

@@ -108,7 +108,13 @@ mod tests {
         .unwrap();
         source.check().unwrap();
         let authored = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(authored.expanded.name, "resident-body-chat");
         assert_eq!(authored.input_bindings.len(), 2);
+        assert!(authored
+            .expanded
+            .gears
+            .iter()
+            .any(|gear| { gear.kind_id.as_str() == conduit_chat::CHAT_AUTHORED_STATE_KIND }));
         assert!(authored
             .expanded
             .gears
