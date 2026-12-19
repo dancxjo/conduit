@@ -3,11 +3,11 @@ use conduit_body::BodyPlan;
 use conduit_core::{ActivePlayIdentity, ConnectionTrack, PortDirection, PortId, PortTemporal};
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_std_host::{
-    CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
     spoken_face_mask::{
         ObservedReadingPacket, SpokenChatReply, SpokenDelivery, SpokenFaceSession, SpokenSegment,
         SpokenTurnOutcome, SpokenTurnReceipt,
     },
+    CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 
 use std::collections::VecDeque;
@@ -67,11 +67,9 @@ struct InFlightReading {
     text: String,
 }
 
-struct DrainedPacket {
-    at: Instant,
-    reply_ordinal: u64,
-    text: String,
-}
+#[path = "reading_output/drain_evidence.rs"]
+mod drain_evidence;
+use drain_evidence::{same_spoken_words, DrainedPacket};
 
 #[path = "reading_output/endpoint.rs"]
 mod endpoint;
@@ -308,6 +306,7 @@ impl ReadingOutput {
             "provider_sha256": reading.provider_sha256,
             "correlation_sha256": reading.correlation_sha256,
             "outcome": format!("{:?}", reading.outcome),
+            "recent_drains": self.recent_speaker_text.iter().map(DrainedPacket::evidence).collect::<Vec<_>>(),
         }))
     }
 
@@ -413,7 +412,10 @@ impl ReadingOutput {
             if !delivered {
                 return Ok((false, false));
             }
-            let played = matches!(&delivery, SpokenDelivery::Completed(_));
+            let audio = match &delivery {
+                SpokenDelivery::Completed(audio) => Some(audio.clone()),
+                _ => None,
+            };
             let completed = reader
                 .acknowledge(delivery)
                 .map_err(|error| format!("acknowledge selected speech output: {error:?}"))?;
@@ -421,7 +423,7 @@ impl ReadingOutput {
             if let Some(completed) = completed {
                 self.last_reading = Some(completed);
             }
-            if played {
+            if let Some(audio) = audio {
                 if self.recent_speaker_text.len() == RECENT_SPEAKER_PACKETS {
                     self.recent_speaker_text.pop_front();
                 }
@@ -429,6 +431,7 @@ impl ReadingOutput {
                     at: Instant::now(),
                     reply_ordinal: self.next_reply,
                     text: std::mem::take(&mut pending.text),
+                    audio,
                 });
             }
             self.pending = None;
@@ -439,45 +442,6 @@ impl ReadingOutput {
             return Ok((delivered, ended));
         }
         Ok((delivered, false))
-    }
-}
-
-fn same_spoken_words(spoken: &str, recognized: &str) -> bool {
-    fn words(text: &str) -> impl Iterator<Item = &str> {
-        text.split(|character: char| !character.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-    }
-    let mut expected = words(spoken);
-    let mut actual = words(recognized);
-    let (Some(left), Some(right)) = (expected.next(), actual.next()) else {
-        return false;
-    };
-    if !left.eq_ignore_ascii_case(right) {
-        return false;
-    }
-    loop {
-        match (expected.next(), actual.next()) {
-            (None, None) => return true,
-            (Some(left), Some(right)) if left.eq_ignore_ascii_case(right) => {}
-            _ => return false,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::same_spoken_words;
-
-    #[test]
-    fn playback_text_matching_is_whole_utterance_and_ignores_punctuation() {
-        assert!(same_spoken_words("It is 12:00 PM.", "it is 12 00 pm"));
-        assert!(!same_spoken_words("It is 12:00 PM.", "It is 12"));
-        assert!(!same_spoken_words(
-            "It is 12:00 PM.",
-            "It is 12:00 PM and sunny"
-        ));
-        assert!(!same_spoken_words("An aim", "A naim"));
-        assert!(!same_spoken_words(".", "!"));
     }
 }
 
