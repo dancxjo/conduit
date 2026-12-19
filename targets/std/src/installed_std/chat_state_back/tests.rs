@@ -19,7 +19,7 @@ fn chat_input_refusal_is_distinct_from_admitted_storage_failure() {
     assert_eq!(storage.failure.unwrap().code, FailureCode::StorageExhausted);
 }
 
-fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
+pub(in crate::installed_std) fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
     make_checked_plan(false)
 }
 

@@ -158,7 +158,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
     }
     let mut bytes = MAX_NODES * core::mem::size_of::<InstalledBack>();
     for placement in &fragment.placements {
-        let budget = back_budget(placement)?;
+        let budget = funded_remote_back_budget(placement)?;
         let slots = match placement.implementation_id.as_str() {
             conduit_std_offers::TICK_IMPLEMENTATION => budget
                 .host_requests
@@ -177,7 +177,11 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::CONVERTED_FINITE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
             | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
-            | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION => 0,
+            | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
+            | conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
@@ -321,4 +325,13 @@ pub(crate) fn validate_retained_inputs(
         crate::state_value::TypedStateBack::validate_continuation(fragment, state, play, source)?;
     }
     Ok(())
+}
+
+pub(super) fn funded_remote_back_budget(
+    placement: &conduit_core::PlannedGear,
+) -> Result<super::factory::BackBudget, String> {
+    if super::chat_state_back::selected(placement) {
+        return super::chat_state_back::funding::budget(placement).map(|(budget, _)| budget);
+    }
+    back_budget(placement)
 }

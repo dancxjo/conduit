@@ -20,6 +20,7 @@ use conduit_plan_lowering::lowering::{
 use conduit_wire::SessionMessage;
 
 mod body_time_step;
+mod chat_state;
 mod cord_bridge;
 mod evidence;
 mod local_fore;
@@ -75,6 +76,7 @@ pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
 pub struct InstalledRemoteFragment {
     worker_text_basis: Option<crate::worker_text_result::WorkerTextBasis>,
+    chat_state: chat_state::RemoteChatState,
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
@@ -206,6 +208,7 @@ impl InstalledRemoteFragment {
             worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
         Ok(Self {
             scheduler,
+            chat_state: chat_state::RemoteChatState::prepare(fragment)?,
             body_time_required: false,
             lowered,
             placements,
@@ -248,6 +251,15 @@ impl InstalledRemoteFragment {
             .ok_or_else(|| "remote host request has no lowered contract identity".to_string())?;
         let contract = operation.contract_id.as_str();
         let maximum_output_bytes = operation.binding.maximum_output_bytes;
+        if super::chat_state_back::accepts_contract(contract) {
+            self.chat_state.complete(
+                &mut self.scheduler,
+                request,
+                contract,
+                maximum_output_bytes,
+            )?;
+            return Ok(true);
+        }
         let input = self
             .scheduler
             .host_value(request.input.value)
@@ -747,7 +759,12 @@ fn validate_profile(lowered: &LoweredPlanFragment) -> Result<(), String> {
 }
 
 fn remote_sign_capacity(lowered: &LoweredPlanFragment) -> Result<u16, String> {
-    let local_fore = super::external_fore_feeder::remote_sign_items_with_output_capacity(&lowered.fore_ports, 0, None, None)?;
+    let local_fore = super::external_fore_feeder::remote_sign_items_with_output_capacity(
+        &lowered.fore_ports,
+        0,
+        None,
+        None,
+    )?;
     lowered
         .remote_endpoints
         .iter()

@@ -21,7 +21,7 @@ impl RemoteSchedulerStorage {
         let mut maximum_value_bytes = super::super::TICK_ENCODED_LEN;
         let mut sign_items = 32_u16;
         for placement in &fragment.placements {
-            let budget = preparation::back_budget(placement)?;
+            let budget = preparation::funded_remote_back_budget(placement)?;
             value_items = value_items
                 .checked_add(budget.value_items)
                 .ok_or("remote fragment value item budget overflow")?;

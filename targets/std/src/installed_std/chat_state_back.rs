@@ -395,4 +395,4 @@ impl ChatStateHost {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
