@@ -61,7 +61,9 @@ mod tests {
         ))
         .unwrap();
         source.check().unwrap();
-        let form = source.expand_entry_for_authoring().unwrap();
+        let form = source
+            .expand_named_for_authoring("spoken-reply-output")
+            .unwrap();
         assert_eq!(form.expanded.gears.len(), 4);
         assert_eq!(form.expanded.connections.len(), 3);
         let speaker = source
