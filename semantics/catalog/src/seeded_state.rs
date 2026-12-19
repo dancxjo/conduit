@@ -247,8 +247,6 @@ pub fn seeded_text_flow_semantic_contract() -> Kind {
     let schema = StructuredInfoType::leaf(text).expect("primitive Text schema");
     let mut kind = seeded_state_flow_semantic_contract(&value, &schema)
         .expect("exact finite seeded Text contract");
-    // The literal seed is a single value. Replacements and observations are Flows.
-    kind.inputs[0].temporal = PortTemporal::Value;
     kind.kind_id = kind_id(SEEDED_TEXT_FLOW_KIND);
     kind.kind_contract_revision = KindIdentity::from("conduit.state/seeded-text-flow@1");
     kind
