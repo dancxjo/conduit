@@ -84,7 +84,8 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
-        || !placement.configuration.is_empty()
+        || placement.configuration.len() != 1
+        || conduit_core::face_data_label(&placement.configuration).is_err()
         || !placement.resources.is_empty()
         || !placement.authority.is_empty()
     {
