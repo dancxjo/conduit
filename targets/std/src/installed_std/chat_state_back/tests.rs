@@ -200,11 +200,12 @@ fn body_dispatches_chat_host_calls_to_the_exact_selected_workspace() {
         }],
     )
     .unwrap();
-    let input = ExternalForeInput {
+    let messages = ["What are you doing?", "I am talking with you."];
+    let inputs = messages.map(|message| ExternalForeInput {
         front_port_id: port_id("line"),
         track: ConnectionTrack::Payload,
-        bytes: b"I am talking with you.".to_vec(),
-    };
+        bytes: message.as_bytes().to_vec(),
+    });
     let mut faces = Collector::default();
     let report = host
         .run_body_plan_with_fore_to(
@@ -214,7 +215,7 @@ fn body_dispatches_chat_host_calls_to_the_exact_selected_workspace() {
                 control: &crate::RunControl::default(),
                 keyboard: None,
             },
-            &[input],
+            &inputs,
             false,
             &mut faces,
             &mut Vec::new(),
@@ -228,11 +229,16 @@ fn body_dispatches_chat_host_calls_to_the_exact_selected_workspace() {
         report.failure
     );
     assert_eq!(report.play.wake_id, wake.wake_id);
-    assert_eq!(faces.0.len(), 2);
-    let face = faces.0.last().unwrap();
-    assert!(face.text.iter().any(|item| item.text == "Connected"));
-    assert!(face
-        .text
-        .iter()
-        .any(|item| item.text == "I am talking with you."));
+    let [initial, first, second] = faces.0.as_slice() else {
+        panic!("expected connection Face and exactly two subsequent message Faces");
+    };
+    assert!(initial.revision < first.revision);
+    assert!(first.revision < second.revision);
+    let contains =
+        |face: &conduit_face::Face, text: &str| face.text.iter().any(|item| item.text == text);
+    assert!(contains(first, messages[0]));
+    assert!(!contains(first, messages[1]));
+    assert!(contains(second, messages[0]));
+    assert!(contains(second, messages[1]));
+    assert!(contains(second, "Connected"));
 }
