@@ -34,6 +34,12 @@ fn selected_output<'a>(
 }
 
 impl InstalledRemoteFragment {
+    pub fn has_member_observed_speaker(&self) -> bool {
+        self.playback.as_ref().is_some_and(|playback| {
+            playback.operation == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION
+        })
+    }
+
     pub fn member_observed_speaker_is_available(
         &self,
         placement: &conduit_core::PlacementId,
