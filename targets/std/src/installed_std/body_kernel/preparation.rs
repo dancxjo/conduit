@@ -1,4 +1,5 @@
 //! Materialization of the same generic lowered Body kernel.
+use super::super::chat_state_back::funding::prepare_body_chat;
 use super::*;
 impl<'a> BodyKernel<'a> {
     #[allow(clippy::too_many_arguments)]
@@ -360,11 +361,8 @@ impl<'a> BodyKernel<'a> {
                 );
             }
         }
-        let chat_state_hosts = super::super::chat_state_back::funding::prepare_body_hosts(
-            &fragments,
-            usize::from(lowered.nodes),
-            funding.is_some(),
-        )?;
+        let (chat_state_hosts, chat_submit_limits) =
+            prepare_body_chat(&fragments, &lowered, funding.is_some())?;
         let mut text_state_hosts = Vec::with_capacity(usize::from(lowered.nodes));
         for host in fragments.iter().flat_map(|fragment| {
             fragment
@@ -484,6 +482,7 @@ impl<'a> BodyKernel<'a> {
             image_text_record_hosts,
             text_state_hosts,
             chat_state_hosts,
+            chat_submit_limits,
             data_text_hosts,
             input_keymaps,
             requests: Vec::with_capacity(request_capacity),

@@ -10,7 +10,9 @@ pub(in crate::installed_std) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
-fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+pub(in crate::installed_std) fn maximum_message_bytes(
+    placement: &PlannedGear,
+) -> Result<u16, String> {
     let expected = conduit_std_offers::native_chat_submit_offer();
     if placement.semantic_contract != expected.semantic_contract
         || placement.kind_id != expected.kind_id
@@ -44,15 +46,21 @@ fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
         }
     }
     let maximum = maximum.ok_or("native Chat submit is missing maximum-message-bytes")?;
-    if !has_action || maximum != u64::from(conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES) {
+    if !has_action || !(1..=u64::from(conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES)).contains(&maximum)
+    {
         return Err("native Chat submit action or message bound is unsupported".into());
     }
 
+    Ok(maximum as u16)
+}
+
+fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
+    let maximum = maximum_message_bytes(placement)?;
     // Host input is borrowed from the admitted Fore. Hold one result until
     // the shared Back can publish it with full downstream byte credit.
     Ok(BackBudget {
         value_items: 1,
-        value_bytes: maximum as u32,
+        value_bytes: u32::from(maximum),
         host_requests: 1,
         sign_items: 0,
         maximum_value_bytes: conduit_face::MAX_FACE_INTERACTION_BYTES as u32,

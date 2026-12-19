@@ -15,7 +15,13 @@ impl BodyKernel<'_> {
             .scheduler
             .host_value(request.input.value)
             .map_err(|error| format!("Chat interaction Host Call input: {error:?}"))?;
-        let max = conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES;
+        let max = self
+            .chat_submit_limits
+            .get(usize::from(request.node.0))
+            .copied()
+            .filter(|limit| *limit != 0)
+            .map(u32::from)
+            .ok_or("Chat submission has no selected message bound")?;
         let output = match owner.admitted_message(bytes) {
             Ok(text) if !text.is_empty() && text.len() <= max as usize => {
                 let value = self

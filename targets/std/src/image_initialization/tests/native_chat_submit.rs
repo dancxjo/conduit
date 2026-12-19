@@ -60,7 +60,7 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
             ) {
                 available: boolean/literal(value = true)
                 connection: chat/current-connection
-                submit: chat/submit(action = "chat/send", maximum-message-bytes = 256)
+                submit: chat/submit(action = "chat/send", maximum-message-bytes = 64)
                 chat: chat/state
                 available.value >> connection.source
                 connection.value >> chat.live
@@ -275,7 +275,7 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
             submit_label: "Send".into(),
             status_label: "Body".into(),
             maximum_history_items: 16,
-            maximum_message_bytes: 256,
+            maximum_message_bytes: 64,
         })
         .unwrap(),
         faces: Vec::with_capacity(3),

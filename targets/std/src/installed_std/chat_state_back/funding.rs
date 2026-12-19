@@ -68,3 +68,29 @@ pub(in crate::installed_std) fn prepare_body_hosts(
     }
     Ok(hosts)
 }
+
+pub(in crate::installed_std) fn prepare_body_chat<const N: usize>(
+    fragments: &[&conduit_core::PlanFragment],
+    lowered: &conduit_plan_lowering::fragment_set::LoweredFragmentSet,
+    funded: bool,
+) -> Result<(Vec<Option<ChatStateHost>>, [u16; N]), String> {
+    let mut submit_limits = [0; N];
+    for (fragment, partition) in fragments.iter().zip(&lowered.partitions) {
+        for placement in &fragment.placements {
+            if placement.implementation_id.as_str()
+                == conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
+            {
+                let node = partition
+                    .identity
+                    .node_for_placement(&placement.placement_id)
+                    .ok_or("native Chat submit has no selected kernel node")?;
+                let limit = submit_limits
+                    .get_mut(usize::from(node.0))
+                    .ok_or("native Chat submit exceeds the admitted node table")?;
+                *limit = super::submit::maximum_message_bytes(placement)?;
+            }
+        }
+    }
+    let hosts = prepare_body_hosts(fragments, usize::from(lowered.nodes), funded)?;
+    Ok((hosts, submit_limits))
+}
