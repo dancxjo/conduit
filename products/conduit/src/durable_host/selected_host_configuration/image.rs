@@ -94,6 +94,38 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        if let Some(recognizer) = checked
+            .configuration()
+            .bases
+            .iter()
+            .find(|base| base.kind == "speech/recognizer")
+        {
+            if self.requires_scanout()?
+                || checked.configuration().bases.iter().any(|base| {
+                    base.initialization.is_some()
+                        && !matches!(
+                            base.kind.as_str(),
+                            "speech/recognizer" | conduit_std_offers::OLLAMA_BASE_KIND
+                        )
+                })
+            {
+                return Err(
+                    "selected recognition IMAGE requires its headless equipment scope".into(),
+                );
+            }
+            let initialization = recognizer
+                .initialization
+                .as_ref()
+                .ok_or("selected recognition IMAGE lacks a checked initialization")?;
+            let adapter = super::recognition::initialize(initialization)?;
+            return StdHost::from_selected_timer_and_recognizer_image(
+                config,
+                image,
+                &conduit_workspace_make::catalog(),
+                &checked,
+                adapter,
+            );
+        }
         if checked.configuration().bases.iter().any(|base| {
             base.kind == "audio/microphone"
                 || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND

@@ -21,12 +21,18 @@ impl StdHost {
             &config, image, checked, catalog,
         )?;
         let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
+        #[cfg(target_os = "linux")]
+        let ollama = super::ollama::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
             catalog,
             InitialBases {
                 recognition: Some(recognition),
+                #[cfg(target_os = "linux")]
+                ollama,
                 memory: Some(memory),
                 ..InitialBases::default()
             },
