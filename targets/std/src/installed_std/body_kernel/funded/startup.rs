@@ -46,7 +46,8 @@ pub(super) fn backing_bytes(
             Ok(conduit_std_offers::FLOW_MERGE_TEXT_MAXIMUM_BYTES as usize)
         }
         // The sink state is inline in the funded scheduler.
-        conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION => Ok(0),
+        conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
+        | conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION => Ok(0),
         _ => Err("selected IMAGE receipt has no owned accounting for this Back".into()),
     }
 }

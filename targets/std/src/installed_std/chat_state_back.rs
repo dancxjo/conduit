@@ -18,6 +18,10 @@ const HUMAN_STATE_CALL: HostCallId = HostCallId(4);
 const REPLY: PortId = PortId(3);
 const REPLY_CALL: HostCallId = HostCallId(3);
 const BODY_CALL: HostCallId = HostCallId(2);
+// Authored Host Call IDs follow the canonical contract ordering.
+const AUTHORED_BODY_CALL: HostCallId = HostCallId(0);
+const AUTHORED_CONNECTION_CALL: HostCallId = HostCallId(1);
+const AUTHORED_HUMAN_CALL: HostCallId = HostCallId(2);
 pub const FACE: PortId = PortId(0);
 pub const CONNECTION_CALL: HostCallId = HostCallId(0);
 pub const MESSAGE_CALL: HostCallId = HostCallId(1);
@@ -72,10 +76,15 @@ impl<const PORTS: usize> StepBack<PORTS> for ChatStateBack {
             self.pending = None;
             return StepOutcome::Progress;
         }
+        let (message, connection) = if self.authored {
+            (AUTHORED_HUMAN_CALL, AUTHORED_CONNECTION_CALL)
+        } else {
+            (MESSAGE_CALL, CONNECTION_CALL)
+        };
         let sources = [
-            (MESSAGE, MESSAGE_CALL, self.message_bytes),
-            (LIVE, CONNECTION_CALL, 1),
-            (BODY_MESSAGE, BODY_CALL, self.message_bytes),
+            (MESSAGE, message, self.message_bytes),
+            (LIVE, connection, 1),
+            (BODY_MESSAGE, AUTHORED_BODY_CALL, self.message_bytes),
             (
                 REPLY,
                 REPLY_CALL,

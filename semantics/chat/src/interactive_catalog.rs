@@ -170,13 +170,14 @@ fn chat_state_realization(
     contract: Kind,
     message_calls: Vec<HostCallRequirement>,
 ) -> CapabilityOffer {
-    let host_calls = core::iter::once(host_call(
+    let mut host_calls: Vec<_> = core::iter::once(host_call(
         CHAT_STATE_CONNECTION_HOST_CALL,
         1,
         MAX_FACE_TOTAL_BYTES as u32,
     ))
     .chain(message_calls)
     .collect();
+    host_calls.sort_unstable_by(|a, b| a.contract_id.cmp(&b.contract_id));
     BackOfferBuilder::new(
         contract,
         Back {

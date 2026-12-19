@@ -373,7 +373,7 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
     );
     assert_eq!(back.step(&mut body_input, &bytes), StepOutcome::Progress);
     let (request, call, _) = body_input.test_host_request().unwrap();
-    assert_eq!(call, BODY_CALL);
+    assert_eq!(call, AUTHORED_BODY_CALL);
 
     let face = ValueRef {
         slot: 2,
