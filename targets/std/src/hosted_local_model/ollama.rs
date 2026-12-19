@@ -497,3 +497,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         self.active_stream = None;
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "ollama/pool_health_tests.rs"]
+mod pool_health_tests;
