@@ -67,6 +67,7 @@ impl PreparedChatFace {
             vector_heap(&self.spare_authors)?,
             vector_heap(&self.spare_reply_streams)?,
             vector_heap(&self.spare_reply_sequences)?,
+            vector_heap(&self.spare_reply_completions)?,
             availability_heap(&self.unavailable_action)?,
         ])?;
         for subject in f
@@ -99,6 +100,7 @@ impl PreparedChatFace {
             .chain(&self.spare_authors)
             .chain(&self.spare_reply_streams)
             .chain(&self.spare_reply_sequences)
+            .chain(&self.spare_reply_completions)
         {
             let value_bytes = match &property.value {
                 FacePropertyValue::Count(_) => 0,
@@ -180,7 +182,7 @@ pub fn chat_preparation_layout(
     let wire_bound = sum([
         4096,
         label_total.checked_add(input)?.checked_mul(6)?,
-        maximum_history_items.checked_mul(840usize.checked_add(
+        maximum_history_items.checked_mul(960usize.checked_add(
             (MAXIMUM_CHAT_REPLY_SEGMENT_BYTES + MAXIMUM_CHAT_REPLY_STREAM_BYTES).checked_mul(6)?,
         )?)?,
     ])?
@@ -196,11 +198,12 @@ pub fn chat_preparation_layout(
         size_of::<FaceSubject>(),
         size_of::<FaceRelationship>(),
         size_of::<FaceText>(),
-        6 * size_of::<FaceProperty>(),
-        6 * CHAT_MESSAGE_ID_CAPACITY,
+        8 * size_of::<FaceProperty>(),
+        7 * CHAT_MESSAGE_ID_CAPACITY,
         CHAT_MESSAGE_AUTHOR_ROLE.len(),
         CHAT_REPLY_STREAM.len(),
         CHAT_REPLY_SEQUENCE.len(),
+        CHAT_REPLY_COMPLETE.len(),
         MAXIMUM_CHAT_REPLY_STREAM_BYTES,
         "chat/history".len(),
         "Chat message".len(),

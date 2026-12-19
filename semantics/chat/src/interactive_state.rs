@@ -310,6 +310,13 @@ impl ChatFaceState {
                     name: CHAT_REPLY_SEQUENCE.into(),
                     value: FacePropertyValue::Count(reply.sequence.into()),
                 });
+                if reply.complete {
+                    properties.push(FaceProperty {
+                        subject: identity.clone(),
+                        name: CHAT_REPLY_COMPLETE.into(),
+                        value: FacePropertyValue::Count(1),
+                    });
+                }
             }
             text.push(FaceText {
                 subject: identity,

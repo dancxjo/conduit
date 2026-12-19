@@ -17,6 +17,7 @@ pub struct PreparedChatFace {
     pub(super) base_properties: usize,
     pub(super) spare_authors: Vec<FaceProperty>,
     pub(super) spare_reply_streams: Vec<FaceProperty>,
+    pub(super) spare_reply_completions: Vec<FaceProperty>,
     pub(super) spare_reply_sequences: Vec<FaceProperty>,
     pub(super) unavailable_action: FaceActionAvailability,
 }
@@ -33,13 +34,14 @@ impl PreparedChatFace {
         face.subjects.reserve_exact(maximum);
         face.relationships.reserve_exact(maximum);
         face.text.reserve_exact(maximum);
-        face.properties.reserve_exact(3 * maximum);
+        face.properties.reserve_exact(4 * maximum);
         face.text[0]
             .text
             .reserve_exact("Disconnected".len() - "Connecting".len());
         let mut spare = Vec::with_capacity(maximum);
         let mut spare_authors = Vec::with_capacity(maximum);
         let mut spare_reply_streams = Vec::with_capacity(maximum);
+        let mut spare_reply_completions = Vec::with_capacity(maximum);
         let mut spare_reply_sequences = Vec::with_capacity(maximum);
         for _ in 0..maximum {
             spare_reply_streams.push(FaceProperty {
@@ -48,6 +50,11 @@ impl PreparedChatFace {
                 value: FacePropertyValue::Text(String::with_capacity(
                     MAXIMUM_CHAT_REPLY_STREAM_BYTES,
                 )),
+            });
+            spare_reply_completions.push(FaceProperty {
+                subject: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
+                name: CHAT_REPLY_COMPLETE.into(),
+                value: FacePropertyValue::Count(1),
             });
             spare_reply_sequences.push(FaceProperty {
                 subject: String::with_capacity(CHAT_MESSAGE_ID_CAPACITY),
@@ -93,6 +100,7 @@ impl PreparedChatFace {
             spare_authors,
             spare_reply_streams,
             spare_reply_sequences,
+            spare_reply_completions,
             unavailable_action: FaceActionAvailability::Available,
         })
     }
@@ -132,6 +140,7 @@ impl PreparedChatFace {
             match property.name.as_str() {
                 CHAT_MESSAGE_AUTHOR_ROLE => self.spare_authors.push(property),
                 CHAT_REPLY_STREAM => self.spare_reply_streams.push(property),
+                CHAT_REPLY_COMPLETE => self.spare_reply_completions.push(property),
                 CHAT_REPLY_SEQUENCE => self.spare_reply_sequences.push(property),
                 _ => unreachable!("prepared Chat property"),
             }
@@ -177,6 +186,15 @@ impl PreparedChatFace {
                 sequence.subject.push_str(identity);
                 sequence.value = FacePropertyValue::Count(reply.sequence.into());
                 self.face.properties.push(sequence);
+                if reply.complete {
+                    let mut completion = self
+                        .spare_reply_completions
+                        .pop()
+                        .expect("prepared completion slot");
+                    completion.subject.clear();
+                    completion.subject.push_str(identity);
+                    self.face.properties.push(completion);
+                }
             }
         }
         self.face.revision = state.revision;
