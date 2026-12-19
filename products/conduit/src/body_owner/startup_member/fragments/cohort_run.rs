@@ -146,9 +146,17 @@ impl Owner {
             Phase::Released | Phase::Uncertain => unreachable!("phase handled before dispatch"),
         };
         cohort.run.phase = next;
-        cohort.run.next_round = Instant::now()
-            .checked_add(MEMBER_ROUND_INTERVAL)
-            .ok_or("member cohort round deadline overflow")?;
+        let now = Instant::now();
+        // The service polls control between rounds. Let ready execution
+        // continue on its next poll and pace rounds that found no work.
+        cohort.run.next_round = match &turn {
+            Turn::Running(progress) if progress.progressed && matches!(next, Phase::Execution) => {
+                now
+            }
+            _ => now
+                .checked_add(MEMBER_ROUND_INTERVAL)
+                .ok_or("member cohort round deadline overflow")?,
+        };
         Ok(turn)
     }
 }
