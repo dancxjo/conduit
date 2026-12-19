@@ -146,22 +146,44 @@ fn expired_candidate_and_foreign_authority_refuse_before_planning() {
 
 #[test]
 fn fragment_member_planning_preserves_the_retained_workset_across_two_current_hosts() {
+    check_fragment_member_plan(false);
+}
+
+#[test]
+fn shared_workset_preflight_binds_the_exact_coordinating_host() {
+    check_fragment_member_plan(true);
+}
+
+fn check_fragment_member_plan(include_owner: bool) {
     use super::fragment_planning::{propose_cohort_plan, FragmentPlotSelection};
     let (root, mut owner) = super::super::service_workset_tests::fixture();
     let first = selected(&mut owner, &root);
     let second = selected_named(&mut owner, &root, "second-startup-member");
-    let members = [&first, &second];
+    let remotes = [&first, &second];
+    let members = if include_owner {
+        &remotes[..1]
+    } else {
+        &remotes[..]
+    };
+    let destinations = [
+        &first.member.host_advertisement,
+        if include_owner {
+            owner.host.advertisement()
+        } else {
+            &second.member.host_advertisement
+        },
+    ];
     let expected = owner.session.evidence().body.workset.clone();
     let sources = super::super::super::retained_source::workset(&root)
         .unwrap()
         .unwrap();
     let choices: Vec<_> = sources
         .iter()
-        .zip(members)
-        .map(|(source, member)| {
+        .zip(destinations)
+        .map(|(source, advertisement)| {
             conduit_planner::default_expanded_placements(
                 &source.plot.expanded,
-                std::slice::from_ref(&member.member.host_advertisement),
+                std::slice::from_ref(advertisement),
             )
             .unwrap()
         })
@@ -216,7 +238,7 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
         )
         .collect();
     assert!(owner
-        .plan_fragment_member_workset(&members, &plots[..1], None, 1000)
+        .plan_fragment_member_workset(members, &plots[..1], None, 1000)
         .is_err());
     assert!(owner
         .plan_fragment_member_workset(&[&first, &first], &plots, None, 1000)
@@ -231,20 +253,39 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     let retained = owner.session.evidence().clone();
     let mut staged = owner.session.clone();
     let partitions = owner
-        .prepare_fragment_member_workset(&expected, &members, &plots, 1000)
+        .prepare_fragment_member_workset(&expected, members, &plots, 1000)
         .unwrap();
     propose_cohort_plan(
         &mut staged,
         owner.host.advertisement(),
         partitions,
-        Some(requirement.clone()),
+        (!include_owner).then_some(requirement.clone()),
     )
     .unwrap();
     assert!(owner.session.realization().is_none());
     assert_eq!(owner.session.evidence(), &retained);
+    if include_owner {
+        let coordinator = owner.host.advertisement();
+        let selected: Vec<_> = staged
+            .realization()
+            .unwrap()
+            .plan
+            .plots
+            .iter()
+            .flat_map(|part| &part.plan.fragments)
+            .filter(|fragment| fragment.host_id == coordinator.host_id)
+            .collect();
+        let [fragment] = selected.as_slice() else {
+            panic!("preflight must include the one selected coordinator placement");
+        };
+        assert_eq!(fragment.boot_id, coordinator.boot_id);
+        assert_eq!(fragment.offer_generation, coordinator.offer_generation);
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
 
     owner
-        .plan_fragment_member_workset(&members, &plots, Some(requirement.clone()), 1000)
+        .plan_fragment_member_workset(members, &plots, Some(requirement.clone()), 1000)
         .unwrap();
     let proposed = owner.session.realization().unwrap();
     assert_eq!(proposed.plan, staged.realization().unwrap().plan);
@@ -272,7 +313,7 @@ fn fragment_member_planning_preserves_the_retained_workset_across_two_current_ho
     );
     assert_eq!(
         owner
-            .prepare_fragment_member_cohort(&members, 0)
+            .prepare_fragment_member_cohort(members, 0)
             .err()
             .as_deref(),
         Some("fragment cohort requires a finite service deadline")
