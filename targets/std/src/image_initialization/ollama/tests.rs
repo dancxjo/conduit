@@ -54,11 +54,17 @@ fn selected_ollama_image_initializes_the_exact_reply_event_back() {
             .into(),
         pinned_implementation: Some(conduit_std_offers::TICK_IMPLEMENTATION.into()),
     });
-    let commit = conduit_std_offers::generated_reply_speech_commit_offer();
-    source.capabilities.push(CapabilityIntent {
-        kind: commit.kind_id.as_str().into(),
-        pinned_implementation: Some(commit.implementation.implementation_id.as_str().into()),
-    });
+    for offer in [
+        conduit_std_offers::generated_reply_speech_commit_offer(),
+        conduit_std_offers::native_chat_literal_offer(),
+        conduit_std_offers::native_chat_connection_offer(),
+        conduit_std_offers::native_chat_authored_state_offer(),
+    ] {
+        source.capabilities.push(CapabilityIntent {
+            kind: offer.kind_id.as_str().into(),
+            pinned_implementation: Some(offer.implementation.implementation_id.as_str().into()),
+        });
+    }
     source.resources.push(ResourceBudget {
         id: "timer/main".into(),
         class: TIMER_RESOURCE_CLASS.into(),

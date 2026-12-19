@@ -117,29 +117,29 @@ impl<const PORTS: usize> StepBack<PORTS> for ChatStateBack {
         }
         let message_ports = [MESSAGE, BODY_MESSAGE, REPLY];
         let message_count = if self.authored { 3 } else { 1 };
-        let mut closed = self.closed_messages;
+        let mut disconnected = 0;
+        let mut consumed = 0;
         for (index, &port) in message_ports[..message_count].iter().enumerate() {
             let bit = 1 << index;
-            if closed & bit != 0 {
+            if self.closed_messages & bit != 0 {
                 continue;
             }
             if !io.input_connected(port) {
-                closed |= bit;
+                disconnected |= bit;
             } else if io.input_closed(port) {
                 io.consume_closed(port)
                     .expect("observed Chat message Flow close");
-                closed |= bit;
+                consumed |= bit;
             }
         }
-        if closed != self.closed_messages {
-            self.closed_messages = closed;
-            return if closed == (1 << message_count) - 1 {
-                StepOutcome::Complete
-            } else {
-                StepOutcome::Progress
-            };
+        self.closed_messages |= consumed;
+        if (self.closed_messages | disconnected) == (1 << message_count) - 1 {
+            StepOutcome::Complete
+        } else if consumed != 0 {
+            StepOutcome::Progress
+        } else {
+            StepOutcome::Await
         }
-        StepOutcome::Await
     }
 
     fn cancel(&mut self) {

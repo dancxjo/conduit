@@ -4,6 +4,10 @@ use conduit_ai::{GeneratedReplyEvent, MAXIMUM_GENERATED_REPLY_EVENT_BYTES};
 use conduit_body::{
     Body, BodyPlan, BodyPlayIdentity, BodyPlotPlan, PreparedBodyFragment, ResidentPlot,
 };
+use conduit_chat::{
+    CHAT_MESSAGE_AUTHOR_ROLE, CHAT_REPLY_COMPLETE, CHAT_REPLY_SEQUENCE, CHAT_REPLY_STREAM,
+};
+use conduit_face::{Face, FacePropertyValue, MAX_FACE_TOTAL_BYTES};
 use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
 use conduit_plot::{ProfileCatalog, StartupCatalog};
@@ -23,6 +27,8 @@ pub(super) fn verify(host: &mut StdHost) {
     let mut profile = ProfileCatalog::new();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile).unwrap();
     for (name, kind) in [
         ("Request", conduit_ai::GENERATION_REQUEST_VALUE_KIND),
         ("Generated", conduit_ai::GENERATED_REPLY_EVENT_VALUE_KIND),
@@ -40,13 +46,21 @@ pub(super) fn verify(host: &mut StdHost) {
             >> request: Request...|
             generated: Generated...| >>
             committed: Committed...| <= 2065B >>
+            face: Face...| >>
         ) {
             model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 256, maximum-work-units = 4096, maximum-history-items = 0)
             speech: speech/commit-streaming-replies
+            available: boolean/literal(value = true)
+            connection: chat/current-connection
+            chat: chat/authored-state(maximum-history-items = 16, maximum-message-bytes = 256)
+            available.value >> connection.source
+            connection.value >> chat.live
             request >> model.request
             model.result >> generated
             model.result >> speech.generated
             speech.segments >> committed
+            speech.segments >> chat.body-reply
+            chat.face >> face
         }"#,
     );
     let checked = conduit_plot::check_syntax_document(&document, &startup).unwrap();
@@ -70,6 +84,7 @@ pub(super) fn verify(host: &mut StdHost) {
             PortDirection::Output,
             MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
         ),
+        ("face", PortDirection::Output, MAX_FACE_TOTAL_BYTES as u32),
     ]
     .into_iter()
     .map(|(name, direction, byte_capacity)| {
@@ -86,7 +101,32 @@ pub(super) fn verify(host: &mut StdHost) {
         )
     })
     .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let cord_limits = authored
+        .expanded
+        .connections
+        .iter()
+        .map(|cord| {
+            let byte_capacity = match cord.source_port_id.as_str() {
+                "value" => BOOL_ENCODED_LEN as u32,
+                "segments" => MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+                "result" => MAXIMUM_GENERATED_REPLY_EVENT_BYTES as u32,
+                other => panic!("unexpected fixture Cord: {other}"),
+            };
+            (
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authored,
         &hosts,
         &choices,
@@ -100,6 +140,7 @@ pub(super) fn verify(host: &mut StdHost) {
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &cord_limits,
         &boundaries,
     )
     .unwrap();
@@ -156,7 +197,7 @@ pub(super) fn verify(host: &mut StdHost) {
                 .unwrap(),
             RemoteIngressOutcome::Accepted { sequence: reply },
         );
-        while receiver.committed.0 == reply {
+        while receiver.committed.0 == reply || receiver.face_completed <= reply {
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "Ollama reply proof timed out"
@@ -179,6 +220,12 @@ pub(super) fn verify(host: &mut StdHost) {
         receiver.overlap,
         "speech must commit a segment before a model reply completes"
     );
+    assert!(
+        receiver.face_overlap,
+        "a committed reply row must reach the Face before the model finishes"
+    );
+    assert_eq!(receiver.face_completed, 2);
+    receiver.verify_face();
     host.release_remote_fragment(fragment).unwrap();
     assert_eq!(memory.load(Ordering::Acquire), baseline);
 }
@@ -200,7 +247,7 @@ fn turn(
                     .unwrap()
         );
     }
-    for name in ["generated", "committed"] {
+    for name in ["generated", "committed", "face"] {
         runtime
             .deliver_local_fore(&port_id(name), ConnectionTrack::Payload, |_, _, bytes| {
                 receiver.deliver(name, bytes);
@@ -221,9 +268,81 @@ struct Replies {
     committed: (u64, String),
     completed_text: Option<String>,
     overlap: bool,
+    face_overlap: bool,
+    face_completed: u64,
+    last_face: Option<Face>,
+    replies: Vec<String>,
 }
 
 impl Replies {
+    fn accept_face(&mut self, bytes: &[u8]) {
+        let face: Face = serde_json::from_slice(bytes).unwrap();
+        face.validate().unwrap();
+        if let Some(previous) = &self.last_face {
+            assert_eq!(face.revision, previous.revision + 1);
+        }
+        self.face_completed = face
+            .properties
+            .iter()
+            .filter(|property| {
+                property.name == CHAT_REPLY_COMPLETE
+                    && property.value == FacePropertyValue::Count(1)
+            })
+            .count() as u64;
+        if self.generated.0 == 0
+            && face
+                .properties
+                .iter()
+                .any(|property| property.name == CHAT_REPLY_STREAM)
+        {
+            self.face_overlap = true;
+        }
+        self.last_face = Some(face);
+    }
+
+    fn verify_face(&self) {
+        let face = self.last_face.as_ref().unwrap();
+        let mut replies: Vec<(&str, String, u64, bool)> = Vec::new();
+        for row in &face.text {
+            let property = |key| {
+                face.properties
+                    .iter()
+                    .find(|p| p.subject == row.subject && p.name == key)
+                    .map(|p| &p.value)
+            };
+            let Some(FacePropertyValue::Text(stream)) = property(CHAT_REPLY_STREAM) else {
+                continue;
+            };
+            assert_eq!(
+                property(CHAT_MESSAGE_AUTHOR_ROLE),
+                Some(&FacePropertyValue::Count(u64::from(
+                    conduit_chat::BodyChatRoleForm::encode(conduit_chat::BodyChatRole::Body)[0]
+                )))
+            );
+            let Some(FacePropertyValue::Count(sequence)) = property(CHAT_REPLY_SEQUENCE) else {
+                panic!("reply row has no sequence");
+            };
+            let complete = property(CHAT_REPLY_COMPLETE) == Some(&FacePropertyValue::Count(1));
+            if *sequence == 0 {
+                assert!(replies.iter().all(|(prior, ..)| *prior != stream));
+                replies.push((stream, String::new(), 0, false));
+            }
+            let (current, text, next, closed) = replies.last_mut().unwrap();
+            assert_eq!(
+                (*current, *next, *closed),
+                (stream.as_str(), *sequence, false)
+            );
+            text.push_str(&row.text);
+            *next += 1;
+            *closed = complete;
+        }
+        assert_eq!(replies.len(), 2);
+        for ((_, text, _, closed), expected) in replies.iter().zip(&self.replies) {
+            assert!(*closed);
+            assert_eq!(text, expected);
+        }
+    }
+
     fn deliver(&mut self, port: &str, bytes: &[u8]) {
         match port {
             "generated" => match GeneratedReplyEvent::decode(bytes).unwrap() {
@@ -252,10 +371,11 @@ impl Replies {
                         .expect("completion follows model output");
                     assert!(!generated.is_empty());
                     assert_eq!(self.committed.1, generated);
-                    self.committed.1.clear();
+                    self.replies.push(std::mem::take(&mut self.committed.1));
                     self.committed.0 += 1;
                 }
             },
+            "face" => self.accept_face(bytes),
             other => panic!("unexpected reply Fore: {other}"),
         }
     }
