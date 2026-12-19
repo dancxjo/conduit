@@ -136,7 +136,8 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
             connection_bases: &Default::default(),
             line_candidates: &Default::default(),
             connection_item_capacity: 1,
-            connection_byte_capacity: 1,
+            // Keep one value in flight and fund the full committed Text.
+            connection_byte_capacity: conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
