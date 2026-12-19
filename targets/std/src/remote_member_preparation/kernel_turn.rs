@@ -19,6 +19,18 @@ impl CommittedMemberFragments {
         timer: &mut impl TimerAdapter,
         control: &RunControl,
     ) -> Result<MemberKernelTurn, String> {
+        self.advance_member_kernel_with_chat(host, play, timer, control, None)
+    }
+
+    /// Advance one selected fragment with its explicitly retained Chat receipt owner.
+    pub fn advance_member_kernel_with_chat(
+        &mut self,
+        host: &mut StdHost,
+        play: &ActivePlayIdentity,
+        timer: &mut impl TimerAdapter,
+        control: &RunControl,
+        chat: Option<&mut dyn crate::body_execution::ChatInteractionHost>,
+    ) -> Result<MemberKernelTurn, String> {
         if let Some(memory) = &self.memory {
             host.kernel_resources.require_input_memory_owner(memory)?;
         }
@@ -68,6 +80,15 @@ impl CommittedMemberFragments {
             return Ok(MemberKernelTurn::HostWork);
         }
         if let Some(request) = part.runtime_mut().next_host_request() {
+            if let Some(chat) = chat {
+                if part
+                    .runtime_mut()
+                    .complete_admitted_chat_submission(request, chat)?
+                {
+                    return Ok(MemberKernelTurn::HostWork);
+                }
+            }
+
             if part.runtime_mut().arm_member_deadline(request, timer)?
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || host.complete_remote_microphone_host_call(part, request, || {

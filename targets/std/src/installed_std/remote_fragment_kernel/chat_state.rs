@@ -2,7 +2,10 @@
 use super::super::chat_state_back::{funding, selected, ChatStateHost};
 use super::*;
 
-pub(super) struct RemoteChatState(Vec<Option<ChatStateHost>>);
+pub(super) struct RemoteChatState {
+    hosts: Vec<Option<ChatStateHost>>,
+    submit_limits: [u16; MAX_NODES],
+}
 
 impl RemoteChatState {
     pub(super) fn preparation_bytes(fragment: &PlanFragment) -> Result<usize, String> {
@@ -27,12 +30,28 @@ impl RemoteChatState {
         })
     }
 
-    pub(super) fn prepare(fragment: &PlanFragment) -> Result<Self, String> {
-        Ok(Self(funding::prepare_body_hosts(
-            &[fragment],
-            fragment.placements.len(),
-            true,
-        )?))
+    pub(super) fn prepare(
+        fragment: &PlanFragment,
+        identity: &conduit_plan_lowering::lowering::KernelIdentityMap,
+    ) -> Result<Self, String> {
+        let mut submit_limits = [0; MAX_NODES];
+        for placement in &fragment.placements {
+            if placement.implementation_id.as_str()
+                == conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
+            {
+                let node = identity
+                    .node_for_placement(&placement.placement_id)
+                    .ok_or("Chat submission has no exact selected kernel node")?;
+                let limit = submit_limits
+                    .get_mut(usize::from(node.0))
+                    .ok_or("Chat submission exceeds the prepared node table")?;
+                *limit = super::super::chat_state_back::submit::maximum_message_bytes(placement)?;
+            }
+        }
+        Ok(Self {
+            hosts: funding::prepare_body_hosts(&[fragment], fragment.placements.len(), true)?,
+            submit_limits,
+        })
     }
 
     pub(super) fn complete(
@@ -43,7 +62,7 @@ impl RemoteChatState {
         maximum_output_bytes: u32,
     ) -> Result<(), String> {
         let host = self
-            .0
+            .hosts
             .get_mut(usize::from(request.node.0))
             .and_then(Option::as_mut)
             .ok_or("remote Chat Host Call has no exact prepared workspace")?;
@@ -71,6 +90,33 @@ impl RemoteChatState {
     }
 }
 
+impl InstalledRemoteFragment {
+    pub(crate) fn complete_admitted_chat_submission(
+        &mut self,
+        request: HostCallRequest,
+        owner: &mut dyn crate::body_execution::ChatInteractionHost,
+    ) -> Result<bool, String> {
+        let work = self.host_request_view(request)?;
+        if work.contract_id.as_str() != conduit_chat::CHAT_SUBMIT_HOST_CALL {
+            return Ok(false);
+        }
+        let maximum = self
+            .chat_state
+            .submit_limits
+            .get(usize::from(request.node.0))
+            .copied()
+            .filter(|maximum| *maximum != 0)
+            .ok_or("Chat submission has no exact prepared message bound")?;
+        super::super::chat_state_back::submit::complete(
+            &mut self.scheduler,
+            request,
+            owner,
+            u32::from(maximum),
+        )?;
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,12 +128,13 @@ mod tests {
         let probe = crate::allocation_probe::begin();
         let bound = RemoteChatState::preparation_bytes(fragment).unwrap();
         assert_eq!(probe.finish_bytes(), 0);
-        let state = RemoteChatState::prepare(fragment).unwrap();
-        let mut hosts = state.0.iter().flatten();
+        let lowered = lower_plan_fragment(fragment).unwrap();
+        let state = RemoteChatState::prepare(fragment, &lowered.identity).unwrap();
+        let mut hosts = state.hosts.iter().flatten();
         let workspace = hosts.next().expect("selected Chat state workspace");
         assert!(hosts.next().is_none());
         let retained = workspace.retained_heap_bytes().unwrap()
-            + state.0.capacity() * core::mem::size_of::<Option<ChatStateHost>>();
+            + state.hosts.capacity() * core::mem::size_of::<Option<ChatStateHost>>();
         assert!(
             retained <= bound,
             "{retained} retained bytes exceed {bound}"

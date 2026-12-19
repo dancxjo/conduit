@@ -208,7 +208,7 @@ impl InstalledRemoteFragment {
             worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
         Ok(Self {
             scheduler,
-            chat_state: chat_state::RemoteChatState::prepare(fragment)?,
+            chat_state: chat_state::RemoteChatState::prepare(fragment, &lowered.identity)?,
             body_time_required: false,
             lowered,
             placements,
