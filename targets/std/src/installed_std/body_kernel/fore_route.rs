@@ -286,16 +286,23 @@ impl<'a> BodyForeRoute<'a> {
         output: &mut Option<&mut dyn BodyForeOutputAdapter>,
         mut input: Option<&mut super::super::keyboard_input_host::KeyboardInputHost<'_>>,
         mut map: Option<&mut super::parsec_acknowledged_map::ParsecAcknowledgedMap>,
-    ) -> Result<(), BodyForeDrainError> {
+    ) -> Result<bool, BodyForeDrainError> {
         if self.pending_output.is_some() {
             return Err("Body Fore stopped output cannot be retried".into());
         }
+        let mut pressured = false;
         for slots in &mut self.output_slots {
             let planned = &slots.port;
             while let Some(offer) = scheduler
                 .remote_egress_offer(planned.endpoint, planned.cord)
                 .map_err(|error| format!("Body Fore offer: {error:?}"))?
             {
+                if output.as_deref().is_some_and(|adapter| {
+                    !adapter.output_has_credit(&planned.front_port_id, planned.track)
+                }) {
+                    pressured = true;
+                    break;
+                }
                 if self.deliveries.len() == self.deliveries.capacity() {
                     return Err(BodyForeDrainError::StorageExhausted);
                 }
@@ -376,7 +383,7 @@ impl<'a> BodyForeRoute<'a> {
                 }
             }
         }
-        Ok(())
+        Ok(pressured)
     }
 
     /// Called only after the complete Fore drain, including state acknowledgements.

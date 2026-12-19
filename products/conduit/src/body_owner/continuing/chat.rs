@@ -9,7 +9,11 @@ use conduit_std_host::{
     },
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl, StdHost,
 };
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    mpsc::{self, Receiver, SyncSender, TryRecvError},
+    Arc,
+};
 
 pub(in super::super) struct RetainedChat {
     play: BodyPlayIdentity,
@@ -22,6 +26,7 @@ pub(super) struct ChatOwner {
     play: BodyPlayIdentity,
     basis: FaceContributionBasis,
     incoming: Receiver<ExternalForeDelivery>,
+    output_credit: Arc<AtomicUsize>,
     receipts: PreparedChatReceipts,
 }
 
@@ -29,6 +34,7 @@ pub(super) struct ChatWorker {
     pub(super) queue: BodyLiveForeQueue,
     port: PortId,
     outgoing: SyncSender<ExternalForeDelivery>,
+    output_credit: Arc<AtomicUsize>,
     receipts: PreparedChatReceipts,
     next: u64,
     pub(super) patchbay: Option<patchbay_receiver::PatchbayReceiver>,
@@ -98,7 +104,9 @@ pub(super) fn prepare(
         queue.clone(),
         &format!("{}/chat", play.active_play_id.as_str()),
     )?;
-    let (outgoing, incoming) = mpsc::sync_channel(usize::from(port.item_capacity));
+    let capacity = usize::from(port.item_capacity);
+    let (outgoing, incoming) = mpsc::sync_channel(capacity);
+    let output_credit = Arc::new(AtomicUsize::new(capacity));
     let basis = FaceContributionBasis {
         checked_plot_id: part.plot.checked_plot_id.clone(),
         plan_id: play.plan_id.clone(),
@@ -110,12 +118,14 @@ pub(super) fn prepare(
             play,
             basis,
             incoming,
+            output_credit: output_credit.clone(),
             receipts: receipts.clone(),
         },
         ChatWorker {
             queue,
             port: port.front_port_id.clone(),
             outgoing,
+            output_credit,
             receipts,
             next: 0,
             patchbay: None,
@@ -125,6 +135,12 @@ pub(super) fn prepare(
 }
 
 impl BodyForeOutputAdapter for ChatWorker {
+    fn output_has_credit(&self, port: &PortId, track: ConnectionTrack) -> bool {
+        port != &self.port
+            || track != ConnectionTrack::Payload
+            || self.output_credit.load(Ordering::Acquire) > 0
+    }
+
     fn accepts_patchbay_fore_output(&self) -> bool {
         true
     }
@@ -165,6 +181,8 @@ impl BodyForeOutputAdapter for ChatWorker {
         if output.front_port_id != self.port || output.track != ConnectionTrack::Payload {
             return Ok(());
         }
+        // The sole worker reserves credit before the receiver can return it.
+        self.output_credit.fetch_sub(1, Ordering::AcqRel);
         self.outgoing
             .try_send(output.clone())
             .map_err(|error| match error {
@@ -186,7 +204,10 @@ impl BodyForeOutputAdapter for ChatWorker {
 impl ChatOwner {
     pub(super) fn progress(&self, owner: &mut Owner) -> Result<(), String> {
         let delivery = match self.incoming.try_recv() {
-            Ok(delivery) => delivery,
+            Ok(delivery) => {
+                self.output_credit.fetch_add(1, Ordering::Release);
+                delivery
+            }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
         };
         if !owner.chat_play_is_current(&self.play) {

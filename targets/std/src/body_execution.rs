@@ -106,6 +106,15 @@ pub struct BodyRunRequest<'a> {
 pub trait BodyForeOutputAdapter {
     fn deliver(&mut self, output: &ExternalForeDelivery) -> Result<(), String>;
 
+    /// False leaves this exact delivery on its Cord until the consumer has room.
+    fn output_has_credit(
+        &self,
+        _port: &conduit_core::PortId,
+        _track: conduit_core::ConnectionTrack,
+    ) -> bool {
+        true
+    }
+
     /// Observe a delivery after the kernel records its terminal acknowledgement.
     /// A failed observation leaves the confirmed delivery in the Body report.
     fn observe_delivered(&mut self, _output: &ExternalForeDelivery) -> Result<(), String> {
