@@ -72,6 +72,7 @@ mod playback;
 mod runtime_storage;
 mod scheduler_storage;
 mod speech_stream;
+mod spoken_mask;
 mod streaming_model;
 mod timer;
 mod worker_text;
@@ -105,6 +106,7 @@ pub struct InstalledRemoteFragment {
     pending_body_context: Option<HostCallRequest>,
     playback: Option<playback::RemotePlayback>,
     speech_streams: speech_stream::Streams,
+    spoken_mask: spoken_mask::Session,
     pcm_conversion: Option<pcm_conversion::PreparedConversion>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
@@ -236,6 +238,7 @@ impl InstalledRemoteFragment {
             pending_body_context: None,
             playback: None,
             speech_streams: Vec::new(),
+            spoken_mask: spoken_mask::Session::default(),
             pcm_conversion: None,
             delivered_body_context: None,
             data_text_hosts,

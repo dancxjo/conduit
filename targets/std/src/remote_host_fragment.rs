@@ -54,6 +54,22 @@ impl AdmittedRemoteFragment {
         &self.identity
     }
 
+    pub fn bind_direct_spoken_mask(
+        &mut self,
+        prepared: crate::direct_spoken_mask_runtime::DirectSpokenMaskPreparation,
+    ) -> Result<(), String> {
+        self.runtime
+            .bind_direct_spoken_mask(&self.identity, prepared)
+    }
+
+    pub fn bind_generative_spoken_mask(
+        &mut self,
+        prepared: crate::spoken_mask_runtime::SpokenMaskPreparation,
+    ) -> Result<(), String> {
+        self.runtime
+            .bind_generative_spoken_mask(&self.identity, prepared)
+    }
+
     pub fn clock_quality(&self) -> Option<&BodyTimeQuality> {
         self.clock_quality.as_ref()
     }

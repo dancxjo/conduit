@@ -105,6 +105,7 @@ impl CommittedMemberFragments {
                     || control.stop_requested(),
                 )?
                 || part.runtime_mut().complete_portable_host_call(request)?
+                || part.runtime_mut().complete_spoken_mask_call(request)?
                 || part
                     .runtime_mut()
                     .complete_pcm_conversion_host_call(request)?

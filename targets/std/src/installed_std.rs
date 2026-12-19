@@ -198,6 +198,7 @@ mod speech_recognition_adapter_back;
 mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
+mod spoken_mask_calls;
 mod state_select_back;
 mod structured_face_host;
 mod structured_selector_back;
@@ -2297,121 +2298,16 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                     .complete_host_call(request.node, request.request, outcome)
                     .map_err(|error| format!("complete WAV artifact host-call: {error:?}"))?;
                 continue;
-            } else if matches!(
-                contract.as_str(),
-                conduit_std_offers::FACE_REQUEST_OPERATION
-                    | conduit_std_offers::REGISTER_VALIDATION_REQUEST_OPERATION
-                    | conduit_std_offers::BUILD_VALIDATION_ENVELOPE_OPERATION
-                    | conduit_std_offers::ASSESS_GENERATED_ENVELOPE_OPERATION
-                    | conduit_std_offers::REGISTER_GENERATED_CANDIDATE_OPERATION
-                    | conduit_std_offers::RETAIN_GENERATED_ASSESSMENT_OPERATION
-                    | conduit_std_offers::GENERATED_SPEECH_OPERATION
-                    | conduit_std_offers::REGISTER_MANIFESTATION_OPERATION
-                    | conduit_std_offers::ARTIFACT_SHOW_OPERATION
-                    | conduit_std_offers::DIRECT_FACE_WORDING_OPERATION
-                    | conduit_std_offers::REGISTER_DIRECT_FACE_OPERATION
-                    | conduit_std_offers::DIRECT_ARTIFACT_SHOW_OPERATION
-            ) {
-                let result = if matches!(
+            } else if spoken_mask_calls::handles(contract.as_str()) {
+                spoken_mask_calls::complete(
+                    &mut scheduler,
+                    request,
                     contract.as_str(),
-                    conduit_std_offers::DIRECT_FACE_WORDING_OPERATION
-                        | conduit_std_offers::REGISTER_DIRECT_FACE_OPERATION
-                        | conduit_std_offers::DIRECT_ARTIFACT_SHOW_OPERATION
-                ) {
-                    let session = direct_spoken_mask_session.as_mut().ok_or_else(|| {
-                        "direct spoken Mask Host Call has no exact prepared session".to_string()
-                    })?;
-                    match contract.as_str() {
-                        conduit_std_offers::DIRECT_FACE_WORDING_OPERATION => {
-                            session.next_wording(input)
-                        }
-                        conduit_std_offers::REGISTER_DIRECT_FACE_OPERATION => {
-                            session.register_face(input).map(|()| None)
-                        }
-                        conduit_std_offers::DIRECT_ARTIFACT_SHOW_OPERATION => {
-                            session.acknowledge_artifact_and_build_show(input).map(Some)
-                        }
-                        _ => unreachable!(),
-                    }
-                } else {
-                    let session = spoken_mask_session.as_mut().ok_or_else(|| {
-                        "spoken Mask semantic Host Call has no exact prepared session".to_string()
-                    })?;
-                    match contract.as_str() {
-                        conduit_std_offers::FACE_REQUEST_OPERATION => {
-                            session.adapt_face(input).map(Some)
-                        }
-                        conduit_std_offers::REGISTER_VALIDATION_REQUEST_OPERATION => {
-                            session.register_validation_request(input).map(|()| None)
-                        }
-                        conduit_std_offers::BUILD_VALIDATION_ENVELOPE_OPERATION => {
-                            session.finish_validation_envelope(input).map(Some)
-                        }
-                        conduit_std_offers::ASSESS_GENERATED_ENVELOPE_OPERATION => {
-                            session.assess_generated_envelope(input).map(Some)
-                        }
-                        conduit_std_offers::REGISTER_GENERATED_CANDIDATE_OPERATION => {
-                            session.register_generated_candidate(input).map(|()| None)
-                        }
-                        conduit_std_offers::RETAIN_GENERATED_ASSESSMENT_OPERATION => {
-                            session.retain_generated_assessment(input).map(Some)
-                        }
-                        conduit_std_offers::GENERATED_SPEECH_OPERATION => session
-                            .validate_and_extract_speech_bounded(
-                                input,
-                                lowered_operation.binding.maximum_output_bytes,
-                            )
-                            .map(Some),
-                        conduit_std_offers::REGISTER_MANIFESTATION_OPERATION => session
-                            .register_generated_manifestation(input)
-                            .map(|()| None),
-                        conduit_std_offers::ARTIFACT_SHOW_OPERATION => {
-                            session.acknowledge_artifact_and_build_show(input).map(Some)
-                        }
-                        _ => unreachable!(),
-                    }
-                };
-                let (output_value, failure) = match result {
-                    Ok(Some(bytes)) => {
-                        let value = scheduler.store_host_value(&bytes).map_err(|error| {
-                            format!("store spoken Mask semantic output: {error:?}")
-                        })?;
-                        (
-                            Some(
-                                BoundedValueRef::new(
-                                    value,
-                                    lowered_operation.binding.maximum_output_bytes,
-                                )
-                                .map_err(|error| format!("bound spoken Mask output: {error:?}"))?,
-                            ),
-                            None,
-                        )
-                    }
-                    Ok(None) => (None, None),
-                    Err(_) => (
-                        None,
-                        Some(conduit_kernel::Failure {
-                            code: conduit_kernel::FailureCode::InvalidInput,
-                            detail: 4115,
-                        }),
-                    ),
-                };
+                    lowered_operation.binding.maximum_output_bytes,
+                    direct_spoken_mask_session.as_mut(),
+                    spoken_mask_session.as_mut(),
+                )?;
                 host_calls.record(request)?;
-                scheduler
-                    .complete_host_call(
-                        request.node,
-                        request.request,
-                        HostCallOutcome {
-                            disposition: if failure.is_some() {
-                                HostCallDisposition::Failed
-                            } else {
-                                HostCallDisposition::Completed
-                            },
-                            output: output_value,
-                            failure,
-                        },
-                    )
-                    .map_err(|error| format!("complete spoken Mask semantic call: {error:?}"))?;
                 continue;
             } else if contract.as_str() == conduit_std_offers::SPOKEN_ARTIFACT_OPERATION {
                 let host = spoken_artifact_hosts
