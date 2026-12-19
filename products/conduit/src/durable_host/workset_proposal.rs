@@ -165,4 +165,53 @@ mod tests {
         assert_eq!(candidate.entry, entry);
         assert_eq!(candidate.plot, chat);
     }
+    #[test]
+    fn ordinary_spoken_output_can_join_the_original_clock_and_chat_workset() {
+        let entry = "spoken-observed-output";
+        let source = include_str!("../../../../plots/spoken-reply-output/main.conduit");
+        let report = check_selected_source("host/proposal-proof", 1, source, entry).unwrap();
+        let checked = report
+            .candidate
+            .checked_plot_id
+            .as_deref()
+            .unwrap_or_else(|| panic!("ordinary spoken output refused: {:?}", report.diagnostics));
+        let output = ResidentPlot::new(
+            report.snapshot.source_document_id.as_str().into(),
+            checked.into(),
+        );
+        let clock = ResidentPlot::new("source/clock".into(), "checked/clock".into());
+        let chat = ResidentPlot::new("source/chat".into(), "checked/chat".into());
+        let body = Body::born(
+            clock.source_document_id.clone(),
+            clock.checked_plot_id.clone(),
+            1,
+            "sign/born".into(),
+        )
+        .unwrap()
+        .admit_plot(chat.clone(), "sign/admit-chat".into())
+        .unwrap();
+
+        let proposal = propose_checked_workset(
+            &body,
+            &body.body_id,
+            body.workload_revision,
+            vec![clock.clone(), chat.clone(), output.clone()],
+            Some(CheckedWorksetCandidate {
+                snapshot: &report.snapshot,
+                context: &report.context,
+                report: &report,
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(proposal.expected_body_id, body.body_id);
+        assert_eq!(proposal.expected_workload_revision, body.workload_revision);
+        for retained in [&clock, &chat, &output] {
+            assert!(proposal.proposed_workset.contains(retained));
+        }
+        assert!(!body.workset.contains(&output));
+        let candidate = proposal.candidate_source.unwrap();
+        assert_eq!(candidate.entry, entry);
+        assert_eq!(candidate.plot, output);
+    }
 }
