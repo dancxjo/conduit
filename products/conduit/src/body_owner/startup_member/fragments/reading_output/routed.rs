@@ -56,16 +56,21 @@ pub(super) fn resolve<'a>(
             .iter()
             .flat_map(|fragment| fragment.placements.iter().map(move |gear| (fragment, gear)))
             .filter(|(_, gear)| gear.implementation_id.as_str() == implementation);
-        let first = placements.next()?;
-        placements.next().is_none().then_some(first)
+        let first = placements.next();
+        if placements.next().is_some() {
+            return Err(format!(
+                "spoken route repeats selected implementation {implementation}"
+            ));
+        }
+        Ok(first)
     };
-    let Some((boundary, send)) = exact(conduit_std_offers::SPOKEN_SEGMENT_FORWARD_IMPLEMENTATION)
-    else {
-        return Ok(None);
+    let send = exact(conduit_std_offers::SPOKEN_SEGMENT_FORWARD_IMPLEMENTATION)?;
+    let receive = exact(conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION)?;
+    let ((boundary, send), (return_boundary, receive)) = match (send, receive) {
+        (None, None) => return Ok(None),
+        (Some(send), Some(receive)) => (send, receive),
+        _ => return Err("spoken route needs both exact forwarding placements".into()),
     };
-    let (return_boundary, receive) =
-        exact(conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION)
-            .ok_or("spoken route has no exact completion relay")?;
     if boundary != return_boundary
         || boundary.host_id != owner.host_id
         || boundary.boot_id != owner.boot_id
@@ -73,7 +78,7 @@ pub(super) fn resolve<'a>(
     {
         return Err("spoken route has no exact coordinator Fore fragment".into());
     }
-    let (_, voice) = exact(conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION)
+    let (_, voice) = exact(conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION)?
         .ok_or("spoken route has no exact synthesis placement")?;
     let mut converters = plan
         .fragments
@@ -87,7 +92,7 @@ pub(super) fn resolve<'a>(
         .filter(|_| converters.next().is_none())
         .ok_or("spoken route has no exact converter placement")?;
     let (speaker_fragment, speaker) =
-        exact(conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION)
+        exact(conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION)?
             .ok_or("spoken route has no exact speaker placement")?;
     let speech_kind = conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND;
     let receipt_kind = conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_VALUE_KIND;
@@ -186,13 +191,15 @@ fn connects(
         return false;
     };
     if source_fragment.fragment_id == sink_fragment.fragment_id {
-        return cord.selected_line.is_none();
+        return cord.selected_line.is_none() && cord.admitted_lines.is_empty();
     }
     exact_cord(sink_fragment, source, source_port, sink, sink_port, kind)
         .is_some_and(|sink_cord| sink_cord == cord)
         && cord.selected_line.as_ref().is_some_and(|line| {
             cord.permits_line(line)
-                && line.contract.security == LineSecurity::AuthenticatedEncrypted
+                && cord.admitted_lines.iter().all(|admitted| {
+                    admitted.contract.security == LineSecurity::AuthenticatedEncrypted
+                })
                 && line.binding.source.host_id == source.host_id
                 && line.binding.source.boot_id == source.boot_id
                 && line.binding.sink.host_id == sink.host_id
@@ -215,6 +222,7 @@ fn exact_cord<'a>(
             && cord.sink_port_id.as_str() == sink_port
             && cord.value_kind.as_str() == kind
             && cord.track == ConnectionTrack::Payload
+            && cord.pressure_policy == conduit_core::DeliveryPressurePolicy::PreserveOrder
             && cord.temporal == (PortTemporal::Flow { closes: true })
     });
     let first = cords.next()?;
