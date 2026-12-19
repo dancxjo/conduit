@@ -1,0 +1,200 @@
+//! Keep interaction ingress live while an independently admitted reply advances.
+use super::*;
+use conduit_chat::{CHAT_REPLY_SEQUENCE, CHAT_REPLY_STREAM};
+use conduit_face::FacePropertyValue;
+use conduit_tongues::{encode_speakable_segment, SpeakableSegment, SpeechCommitReason};
+
+const STREAM: &str = "fixture/committed-reply";
+const SEGMENTS: [&str; 3] = ["First sentence. ", "Here is the second. ", "And the third."];
+
+struct StreamingOwner<'a> {
+    interactions: Owner<'a>,
+    replies: &'a BodyLiveForeQueue,
+    outputs: usize,
+}
+
+impl StreamingOwner<'_> {
+    fn offer_one_segment(&self, ordinal: usize) -> Result<(), String> {
+        let segment = SpeakableSegment::new(
+            STREAM.into(),
+            ordinal as u32,
+            SEGMENTS[ordinal].into(),
+            if ordinal == SEGMENTS.len() - 1 {
+                SpeechCommitReason::FinalFlush
+            } else {
+                SpeechCommitReason::TonguesBoundary
+            },
+        )
+        .unwrap();
+        let bytes = encode_speakable_segment(&segment).unwrap();
+        assert_eq!(
+            self.replies.submit(&bytes)?,
+            BodyLiveForeAdmission::Accepted {
+                sequence: ordinal as u64
+            }
+        );
+        Ok(())
+    }
+}
+
+impl BodyForeOutputAdapter for StreamingOwner<'_> {
+    fn accepts_patchbay_fore_output(&self) -> bool {
+        true
+    }
+
+    fn chat_interaction_host(&mut self) -> Option<&mut dyn ChatInteractionHost> {
+        Some(&mut self.interactions)
+    }
+
+    fn deliver(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
+        if delivery.track != ConnectionTrack::Payload {
+            return Ok(());
+        }
+        let face: Face = serde_json::from_slice(&delivery.bytes).unwrap();
+        face.validate().unwrap();
+        let index = self.outputs;
+        self.outputs += 1;
+        if index == 0 || index == 5 {
+            return self.interactions.deliver(delivery);
+        }
+        if index == 1 {
+            assert!(face.text.iter().any(|row| row.text == TYPED));
+            return self.offer_one_segment(0);
+        }
+
+        let ordinal = index
+            .checked_sub(2)
+            .filter(|index| *index < SEGMENTS.len())
+            .ok_or("unexpected Chat Face after reply completion")?;
+        let row = face
+            .text
+            .iter()
+            .find(|item| item.text == SEGMENTS[ordinal])
+            .unwrap();
+        assert!(face.properties.iter().any(|property| {
+            property.subject == row.subject
+                && property.name == CHAT_REPLY_STREAM
+                && property.value == FacePropertyValue::Text(STREAM.into())
+        }));
+        assert!(face.properties.iter().any(|property| {
+            property.subject == row.subject
+                && property.name == CHAT_REPLY_SEQUENCE
+                && property.value == FacePropertyValue::Count(ordinal as u64)
+        }));
+        assert!(!self.interactions.queue.status().close_requested);
+        if ordinal + 1 < SEGMENTS.len() {
+            self.offer_one_segment(ordinal + 1)
+        } else {
+            self.replies.close()?;
+            // The ordinary committed spoken interaction is offered only after
+            // all three reply rows appeared, using the same running Wake.
+            self.interactions.deliver(delivery)
+        }
+    }
+}
+
+#[test]
+fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
+    let (mut host, checked) = selected_chat(true);
+    let resident = ResidentPlot::new(
+        checked.source_document_id.clone(),
+        checked.checked_plot_id.clone(),
+    );
+    let body = Body::born(
+        resident.source_document_id.clone(),
+        resident.checked_plot_id.clone(),
+        1,
+        "sign/streaming-chat-born".into(),
+    )
+    .unwrap();
+    let (_, wake) = body.wake(1, "sign/streaming-chat-woke".into()).unwrap();
+    let control = RunControl::default();
+    let fore = |name: &str| {
+        checked.fragments[0]
+            .fore_ports
+            .iter()
+            .find(|port| port.front_port_id.as_str() == name)
+            .unwrap()
+    };
+    let interaction = fore("chat-interaction");
+    let actions = BodyLiveForeQueue::for_resident_face_interaction_plan(
+        &checked,
+        &interaction.placement_id,
+        interaction,
+        control.clone(),
+        2,
+    )
+    .unwrap();
+    let replies =
+        BodyLiveForeQueue::for_resident_flow_plan(&checked, fore("reply"), control.clone(), 3)
+            .unwrap();
+    let whole_message = BodyLiveForeQueue::for_resident_flow_plan(
+        &checked,
+        fore("whole-message"),
+        control.clone(),
+        1,
+    )
+    .unwrap();
+    whole_message.close().unwrap();
+    let plan = BodyPlan::seal(
+        &wake,
+        vec![BodyPlotPlan {
+            plot: resident,
+            plan: checked,
+        }],
+    )
+    .unwrap();
+    let mut owner = StreamingOwner {
+        interactions: fixture_owner(&actions, TYPED),
+        replies: &replies,
+        outputs: 0,
+    };
+
+    let report = std::thread::scope(|scope| {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let run = &control;
+        scope.spawn(move || {
+            if wait
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_err()
+            {
+                let _ = run.request_stop(
+                    crate::RunControlRequestId::new("proof/authored-chat-stalled").unwrap(),
+                );
+            }
+        });
+        let result = host.run_selected_image_body_plan_with_resident_interactions_to(
+            BodyRunRequest {
+                wake: &wake,
+                plan: &plan,
+                control: &control,
+                keyboard: None,
+            },
+            &[&actions, &replies, &whole_message],
+            &mut owner,
+            &mut Vec::new(),
+            &mut ThreadTimer,
+            &mut NoOtherContributions,
+            |_, _| Ok(BodyStartedAcknowledgment::LifecycleOnly),
+        );
+        let _ = done.send(());
+        result.unwrap()
+    });
+    assert_eq!(report.report().play.wake_id, wake.wake_id);
+    assert_eq!(
+        report.report().terminal,
+        conduit_core::TerminalDisposition::Completed
+    );
+    assert_eq!(owner.outputs, 6);
+    assert_eq!(owner.interactions.ledger.evidence().len(), 2);
+    assert!(owner
+        .interactions
+        .faces
+        .last()
+        .unwrap()
+        .text
+        .iter()
+        .any(|row| row.text == SPOKEN));
+    assert_eq!(replies.status().kernel_admitted, 3);
+    assert!(actions.status().play_terminal);
+}

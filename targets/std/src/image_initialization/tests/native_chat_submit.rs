@@ -26,12 +26,15 @@ use conduit_tongues::{
 const TYPED: &str = "Keep the cabinet label.";
 const SPOKEN: &str = "What did I just say?";
 
-fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
+mod streaming;
+
+fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
     use std::fmt::Write as _;
     let mut pins = String::new();
     for offer in conduit_std_offers::native_chat_face_offers()
         .into_iter()
         .chain([conduit_std_offers::native_chat_submit_offer()])
+        .chain(authored_roles.then(conduit_std_offers::native_chat_authored_state_offer))
     {
         writeln!(
             pins,
@@ -52,9 +55,7 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
     conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile).unwrap();
-    let checked = conduit_plot::check_syntax_document(
-        &conduit_plot::parse_syntax_document(
-            r#"plot resident-chat (
+    let source = r#"plot resident-chat (
                 >> chat-interaction: FaceInteraction...|
                 chat-face: Face...| >>
             ) {
@@ -67,8 +68,23 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
                 chat-interaction >> submit.interaction
                 submit.message >> chat.message
                 chat.face >> chat-face
-            }."#,
-        ),
+            }."#;
+    let source = if authored_roles {
+        source
+            .replace(
+                ">> chat-interaction: FaceInteraction...|",
+                ">> chat-interaction: FaceInteraction...|\n                >> reply: SpeakableSegment...|\n                >> whole-message: Text...|",
+            )
+            .replace("chat: chat/state", "chat: chat/authored-state")
+            .replace(
+                "submit.message >> chat.message",
+                "submit.message >> chat.human-message\n                reply >> chat.body-reply\n                whole-message >> chat.body-message",
+            )
+    } else {
+        source.to_owned()
+    };
+    let checked = conduit_plot::check_syntax_document(
+        &conduit_plot::parse_syntax_document(&source),
         &startup,
     )
     .unwrap();
@@ -85,9 +101,21 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
             1,
             MAX_FACE_INTERACTION_BYTES,
         ),
-        ("chat-face", PortDirection::Output, 3, MAX_FACE_TOTAL_BYTES),
+        (
+            "chat-face",
+            PortDirection::Output,
+            if authored_roles { 6 } else { 3 },
+            MAX_FACE_TOTAL_BYTES,
+        ),
     ]
     .into_iter()
+    .chain(authored_roles.then_some((
+        "reply",
+        PortDirection::Input,
+        1,
+        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES as usize,
+    )))
+    .chain(authored_roles.then_some(("whole-message", PortDirection::Input, 1, 256)))
     .map(|(name, direction, item_capacity, bytes)| {
         (
             ForeBoundaryKey {
@@ -232,8 +260,28 @@ impl BodyFaceContributionObserver for NoOtherContributions {
     }
 }
 
+fn fixture_owner(queue: &BodyLiveForeQueue, first: &'static str) -> Owner<'_> {
+    Owner {
+        queue,
+        first,
+        ledger: FaceInteractionLedger::new_with_prepared_evidence(2, 2, 1).unwrap(),
+        request_names: [Some("fixture/chat/0".into()), Some("fixture/chat/1".into())],
+        chat: ChatFaceState::new(ChatFaceConfiguration {
+            title: "Chat".into(),
+            history_label: "Conversation".into(),
+            input_label: "Message".into(),
+            submit_label: "Send".into(),
+            status_label: "Body".into(),
+            maximum_history_items: 16,
+            maximum_message_bytes: 256,
+        })
+        .unwrap(),
+        faces: Vec::with_capacity(3),
+    }
+}
+
 fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInteractionLedger) {
-    let (mut host, checked) = selected_chat();
+    let (mut host, checked) = selected_chat(false);
     let resident = ResidentPlot::new(
         checked.source_document_id.clone(),
         checked.checked_plot_id.clone(),
@@ -267,23 +315,7 @@ fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInter
         }],
     )
     .unwrap();
-    let mut owner = Owner {
-        queue: &queue,
-        first,
-        ledger: FaceInteractionLedger::new_with_prepared_evidence(2, 2, 1).unwrap(),
-        request_names: [Some("fixture/chat/0".into()), Some("fixture/chat/1".into())],
-        chat: ChatFaceState::new(ChatFaceConfiguration {
-            title: "Chat".into(),
-            history_label: "Conversation".into(),
-            input_label: "Message".into(),
-            submit_label: "Send".into(),
-            status_label: "Body".into(),
-            maximum_history_items: 16,
-            maximum_message_bytes: 256,
-        })
-        .unwrap(),
-        faces: Vec::with_capacity(3),
-    };
+    let mut owner = fixture_owner(&queue, first);
     let report = host
         .run_selected_image_body_plan_with_resident_interactions_to(
             BodyRunRequest {

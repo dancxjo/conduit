@@ -56,7 +56,7 @@ pub(super) fn backing(
             add(
                 bytes,
                 queue
-                    .face_interaction_backing_bytes()
+                    .resident_flow_backing_bytes()
                     .ok_or("Tick interaction backing overflow")?,
             )?;
             continue;
@@ -139,24 +139,56 @@ pub(super) fn validate_interactions(
         .iter()
         .enumerate()
         .try_fold(0_u16, |total, (index, queue)| {
-            let matching_plans = request
+            let mut matching = request
                 .plan
                 .plots
                 .iter()
-                .filter(|part| queue.matches_plan(&part.plan, request.control))
-                .count();
-            if matching_plans != 1
-                || queue.face_interaction_backing_bytes().is_none()
+                .filter(|part| queue.matches_plan(&part.plan, request.control));
+            let Some(part) = matching.next() else {
+                return Err("funded live Fore queue has no exact selected Plan".into());
+            };
+            if matching.next().is_some()
+                || !supports_live_input(&part.plan.fragments[0], queue.port())
+                || queue.resident_flow_backing_bytes().is_none()
                 || queues[..index]
                     .iter()
                     .any(|prior| prior.port() == queue.port())
             {
                 return Err(
-                    "funded interaction requires distinct exact local FaceInteraction Fores".into(),
+                    "funded live inputs require distinct exact local Fores with a funded contract"
+                        .into(),
                 );
             }
             total
                 .checked_add(queue.maximum_items())
                 .ok_or_else(|| "funded interaction lifetime overflow".into())
+        })
+}
+
+fn supports_live_input(
+    fragment: &conduit_core::PlanFragment,
+    port: &conduit_core::PlannedForePort,
+) -> bool {
+    if port.value_kind.as_str() == conduit_face::FACE_INTERACTION_VALUE_KIND {
+        return port.gear_port_id.as_str() == "interaction"
+            && port.item_capacity == 1
+            && port.byte_capacity as usize == conduit_face::MAX_FACE_INTERACTION_BYTES;
+    }
+    let supported = match port.gear_port_id.as_str() {
+        "body-reply" => {
+            port.value_kind.as_str() == conduit_chat::CHAT_REPLY_SEGMENT_VALUE_KIND
+                && port.byte_capacity <= conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES
+        }
+        "body-message" => {
+            port.value_kind.as_str() == conduit_text::TEXT_VALUE_KIND
+                && port.byte_capacity <= conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES
+        }
+        _ => false,
+    };
+    supported
+        && fragment.placements.iter().any(|placement| {
+            placement.placement_id == port.placement_id
+                && placement.implementation_id.as_str()
+                    == conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
         })
 }

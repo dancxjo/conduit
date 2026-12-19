@@ -17,6 +17,7 @@ mod face_interaction;
 mod fragment;
 mod numerical;
 mod parsec;
+mod resident;
 mod submission;
 mod waiting;
 

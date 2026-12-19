@@ -62,7 +62,7 @@ pub(super) fn funded_backing_bytes(feeders: &[LiveForeFeeder], capacity: usize) 
                         .capacity()
                         .checked_mul(size_of::<(RemoteEndpointId, CordId)>())?,
                 )?
-                .checked_add(feeder.queue.face_interaction_backing_bytes()?)
+                .checked_add(feeder.queue.resident_flow_backing_bytes()?)
         },
     )
 }
