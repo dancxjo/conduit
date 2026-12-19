@@ -74,6 +74,20 @@ impl PreparedMemberFragments {
         &self.receipt
     }
 
+    pub fn bind_prepared_standing_spoken_mask(
+        &mut self,
+        id: &FragmentId,
+        plan: std::sync::Arc<conduit_face::PlannedMaskPlot>,
+    ) -> Result<(), String> {
+        let index = self
+            .receipt
+            .fragments
+            .iter()
+            .position(|receipt| &receipt.fragment_id == id)
+            .ok_or("standing Mask requires its prepared fragment receipt")?;
+        self.fragments[index].bind_standing_spoken_mask(plan, self.receipt.global_play.clone())
+    }
+
     /// A channel may inspect this prepared fragment before global start.
     pub fn fragment(&self, id: &FragmentId) -> Option<&AdmittedRemoteFragment> {
         let index = self

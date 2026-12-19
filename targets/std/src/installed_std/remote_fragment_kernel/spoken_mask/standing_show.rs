@@ -10,7 +10,7 @@ use conduit_kernel::{
 use std::io::Cursor;
 
 pub(super) struct ShowProducer {
-    plan: PlannedMaskPlot,
+    plan: std::sync::Arc<PlannedMaskPlot>,
     play: ActivePlayIdentity,
     body_play: BodyPlayIdentity,
     latest_revision: Option<u64>,
@@ -19,7 +19,7 @@ pub(super) struct ShowProducer {
 
 impl ShowProducer {
     pub(super) fn prepare(
-        plan: PlannedMaskPlot,
+        plan: std::sync::Arc<PlannedMaskPlot>,
         play: ActivePlayIdentity,
         body_play: BodyPlayIdentity,
     ) -> Result<Self, String> {

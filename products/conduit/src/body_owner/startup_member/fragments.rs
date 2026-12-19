@@ -231,7 +231,7 @@ impl Owner {
             &self.host,
             &self.session.evidence().friendly_name,
         )?;
-        let mask = mask_boundary::MaskBoundary::prepare(
+        let mut mask = mask_boundary::MaskBoundary::prepare(
             &proposal.plan,
             self.host.advertisement(),
             admitted_masks,
@@ -239,11 +239,17 @@ impl Owner {
         let local = if owner_fragments == 0 {
             None
         } else {
-            let prepared = self.host.prepare_owner_fragments(
+            let mut prepared = self.host.prepare_owner_fragments(
                 &proposal.wake,
                 &proposal.plan,
                 &mut conduit_std_host::ThreadTimer,
             )?;
+            if let Some(mask) = mask.as_mut() {
+                if let Err(error) = mask.bind_prepared_standing(&mut prepared) {
+                    self.host.release_member_fragment_preparation(&mut prepared)?;
+                    return Err(error);
+                }
+            }
             Some(LocalParticipant::from_prepared(prepared, expires))
         };
         let mut cohort = FragmentMemberCohort {

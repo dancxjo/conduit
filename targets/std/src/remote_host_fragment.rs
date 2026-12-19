@@ -64,7 +64,7 @@ impl AdmittedRemoteFragment {
 
     pub fn bind_standing_spoken_mask(
         &mut self,
-        planned: conduit_face::PlannedMaskPlot,
+        planned: std::sync::Arc<conduit_face::PlannedMaskPlot>,
         body_play: conduit_body::BodyPlayIdentity,
     ) -> Result<(), String> {
         self.runtime

@@ -21,7 +21,7 @@ struct PendingFace {
 }
 
 pub(super) struct MaskBoundary {
-    planned: PlannedMaskPlot,
+    planned: std::sync::Arc<PlannedMaskPlot>,
     standing: Option<standing::StandingShow>,
     fragment: FragmentId,
     input: PortId,
@@ -134,7 +134,7 @@ impl MaskBoundary {
         let input = input.front_port_id.clone();
         let output = output.front_port_id.clone();
         Ok(Some(Self {
-            planned,
+            planned: std::sync::Arc::new(planned),
             standing: standing.then(standing::StandingShow::default),
             fragment,
             input,
@@ -147,6 +147,16 @@ impl MaskBoundary {
             playback: None,
             confirmed_playback: false,
         }))
+    }
+
+    pub(super) fn bind_prepared_standing(
+        &mut self,
+        prepared: &mut conduit_std_host::PreparedMemberFragments,
+    ) -> Result<(), String> {
+        if self.standing.is_some() {
+            prepared.bind_prepared_standing_spoken_mask(&self.fragment, self.planned.clone())?;
+        }
+        Ok(())
     }
 
     pub(super) fn advance(
@@ -173,14 +183,6 @@ impl MaskBoundary {
             .ok_or("cohort Mask fragment Play differs from its receipt")?;
         if let Some(standing) = self.standing.as_mut() {
             standing.available = speaker_is_available;
-            if !standing.bound {
-                if !speaker_is_available || face.is_none() {
-                    return Ok(false);
-                }
-                fragment
-                    .bind_standing_spoken_mask(self.planned.clone(), receipt.global_play.clone())?;
-                standing.bound = true;
-            }
             let face = if speaker_is_available { face } else { None };
             return standing.advance(
                 fragment.runtime_mut(),
@@ -206,7 +208,7 @@ impl MaskBoundary {
             let identity = play.active_play_id.as_str();
             let preparation = DirectSpokenMaskPreparation::new(
                 face.clone(),
-                self.planned.clone(),
+                self.planned.as_ref().clone(),
                 subject,
                 "artifact/cohort-direct-spoken".into(),
                 format!("sign/{identity}/prepared").into(),
@@ -254,7 +256,7 @@ impl MaskBoundary {
                     shown.validate(&pending.face).map_err(|error| {
                         format!("validate selected Mask artifact Show: {error:?}")
                     })?;
-                    if shown.show.planned_mask != self.planned
+                    if shown.show.planned_mask != *self.planned
                         || shown.show.show.active_play_id != play.active_play_id
                         || shown.show.show.plan_id != play.plan_id
                         || shown.show.show.host_id != play.host_id

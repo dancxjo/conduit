@@ -25,6 +25,7 @@ impl InstalledRemoteFragment {
             Ok::<_, &str>(())
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
+        add(super::spoken_mask::standing_preparation_bytes(fragment))?;
         add(chat_state::RemoteChatState::preparation_bytes(fragment)?)?;
         add(Self::pcm_conversion_preparation_bytes(fragment, lowered)?)?;
         add(super::super::generated_speech_commit_back::owned_backing_bytes(fragment)?)?;

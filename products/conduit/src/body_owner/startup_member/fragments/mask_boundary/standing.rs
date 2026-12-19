@@ -8,7 +8,6 @@ use std::io::Cursor;
 #[derive(Default)]
 pub(super) struct StandingShow {
     pending: Option<PendingFace>,
-    pub(super) bound: bool,
     pub(super) available: bool,
     latest: Option<MaskShow>,
     sequence: u64,

@@ -10,6 +10,17 @@ use conduit_kernel::scheduler::HostCallRequest;
 
 mod standing_show;
 
+pub(super) fn standing_preparation_bytes(fragment: &conduit_core::PlanFragment) -> usize {
+    if fragment.placements.iter().any(|gear| {
+        gear.implementation_id.as_str() == conduit_std_offers::STANDING_SPOKEN_SHOW_IMPLEMENTATION
+    }) {
+        core::mem::size_of::<standing_show::ShowProducer>()
+            + conduit_face::MAX_RENDERER_VALUE_BYTES as usize
+    } else {
+        0
+    }
+}
+
 #[derive(Default)]
 pub(super) enum Session {
     #[default]
@@ -51,7 +62,7 @@ impl InstalledRemoteFragment {
     pub(crate) fn bind_standing_spoken_mask(
         &mut self,
         play: &ActivePlayIdentity,
-        planned: conduit_face::PlannedMaskPlot,
+        planned: std::sync::Arc<conduit_face::PlannedMaskPlot>,
         body_play: conduit_body::BodyPlayIdentity,
     ) -> Result<(), String> {
         self.require_mask_binding(
