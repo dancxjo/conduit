@@ -36,7 +36,7 @@ pub(super) use owner_pin::prepare_member_contact;
 pub(super) use owner_pin::selected_contact as selected_member_contact;
 pub(super) use owner_pin::{
     export_member_contact, install_member_contact, selected_owner as selected_owner_pin,
-    selected_custody as selected_member_custody, MemberContact,
+    selected_custody as selected_member_custody, selected_custody_for_installation, MemberContact,
 };
 #[path = "durable_host_membership/returned.rs"]
 mod returned;

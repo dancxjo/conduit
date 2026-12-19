@@ -91,3 +91,20 @@ pub(crate) fn current_joined_startup_custody(state: &Path) -> Result<JoinedStart
         owner: contact.owner,
     })
 }
+
+/// Reuse only the deterministic IMAGE verification for identical installed bytes.
+pub(crate) fn current_joined_drive_custody(
+    state: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<JoinedStartupCustody, String> {
+    let installation = installation_read::read_installation_for_member_drive(
+        &state.join("installation.json"),
+        checked_image,
+    )?;
+    let (credential, contact) =
+        membership::selected_custody_for_installation(state, &installation)?;
+    Ok(JoinedStartupCustody {
+        credential,
+        owner: contact.owner,
+    })
+}

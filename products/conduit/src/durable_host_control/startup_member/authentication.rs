@@ -89,6 +89,7 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
+            checked_drive_image: None,
             #[cfg(unix)]
             selected_tcp_cords: Default::default(),
             authentication: Authentication::Pending {
@@ -158,6 +159,15 @@ pub(super) fn validate_current(
     root: &Path,
 ) -> Result<(), String> {
     let custody = crate::durable_host::current_joined_startup_custody(root)?;
+    validate_custody(session, challenge, actual, &custody)
+}
+
+pub(super) fn validate_custody(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    custody: &crate::durable_host::JoinedStartupCustody,
+) -> Result<(), String> {
     let credential = custody.credential();
     let pinned = custody.owner();
     let digest: [u8; 32] = sha2::Sha256::digest(

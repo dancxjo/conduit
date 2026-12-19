@@ -3,6 +3,7 @@ use super::{
     bounded_read, digest, membership, selected_speech, selected_todo, valid_digest, Installation,
     INSTALL_SCHEMA,
 };
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(super) fn read_installation(path: &Path) -> Result<Installation, String> {
@@ -12,13 +13,24 @@ pub(super) fn read_installation(path: &Path) -> Result<Installation, String> {
 /// The running owner's control response supplies live biography truth.
 /// Offline status still verifies the exact retained biography before use.
 pub(super) fn read_installation_for_body_status(path: &Path) -> Result<Installation, String> {
-    read(path, false, false, false)
+    read(path, false, false, false, None)
 }
 
 /// A checked Workset proposal uses retained Body evidence and has no Host
 /// equipment admission. The caller verifies the bound biography before use.
 pub(super) fn read_installation_for_workset_proposal(path: &Path) -> Result<Installation, String> {
-    read(path, false, false, true)
+    read(path, false, false, true, None)
+}
+
+pub(super) fn read_installation_for_member_drive(
+    path: &Path,
+    checked_image: &mut Option<[u8; 32]>,
+) -> Result<Installation, String> {
+    let value = read(path, false, false, false, Some(checked_image))?;
+    if let Some(binding) = &value.body_state {
+        read_checked_biography(binding)?;
+    }
+    Ok(value)
 }
 
 pub(super) fn read_installation_for_equipment_change(
@@ -55,6 +67,7 @@ fn read_with_biography(
         explicit_reselection,
         explicit_todo_reselection,
         explicit_configuration_reselection,
+        None,
     )?;
     if let Some(binding) = &value.body_state {
         read_checked_biography(binding)?;
@@ -75,6 +88,7 @@ fn read(
     explicit_reselection: bool,
     explicit_todo_reselection: bool,
     explicit_configuration_reselection: bool,
+    checked_image: Option<&mut Option<[u8; 32]>>,
 ) -> Result<Installation, String> {
     let bytes = bounded_read(path, 64 * 1024)?;
     let value: Installation =
@@ -102,7 +116,15 @@ fn read(
             selection.validate()?;
         }
     }
-    if !explicit_configuration_reselection {
+    // Only deterministic checks of an identical, non-residence IMAGE may be reused.
+    let image_digest: Option<[u8; 32]> = checked_image.as_ref().and_then(|_| {
+        value.selected_host_configuration.as_ref()
+            .filter(|selection| selection.host_image().is_some() && !selection.has_residence_source())
+            .map(|_| Sha256::digest(&bytes).into())
+    });
+    let image_already_checked =
+        image_digest.is_some() && checked_image.as_deref() == Some(&image_digest);
+    if !explicit_configuration_reselection && !image_already_checked {
         if let Some(selection) = &value.selected_host_configuration {
             selection.validate()?;
             if !explicit_reselection {
@@ -123,6 +145,9 @@ fn read(
             return Err("retained body membership credential is invalid or stale".into());
         }
         membership::validate(binding, &value)?;
+    }
+    if let Some(checked_image) = checked_image {
+        *checked_image = image_digest;
     }
     Ok(value)
 }
