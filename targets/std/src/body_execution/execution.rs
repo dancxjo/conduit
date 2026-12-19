@@ -127,11 +127,11 @@ impl StdHost {
                 return Err("funded IMAGE supports direct Tick with bounded output only".into());
             }
             if let Some((_, adapter)) = live.as_mut() {
-                if adapter.patchbay_interaction_host().is_none() {
-                    return Err(
-                        "funded live Fore requires an admitted Patchbay owner receiver".into(),
-                    );
-                }
+                super::fore::validate_funded_receiver(
+                    request.plan,
+                    &self.advertisement.host_id,
+                    *adapter,
+                )?;
             }
             let layout = crate::installed_std::body_kernel::funded::TickPreparationLayout::prepare_with_residence(
                 &request,
