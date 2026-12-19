@@ -38,6 +38,16 @@ or use `--without-selected-speech` to remove it. Omit all speech selection flags
 preserve the installed choice. Use an isolated state directory when trying
 this development entrance; a running service is not reconfigured in place.
 
+To select Ryan for direct playback, add
+`--selected-ryan-speech --speaker-card CARD --speaker-device DEVICE
+--speech-executable PYTHON --speech-data PIPER_RUNTIME` to the install command.
+Use the exact ALSA card and device from `conduit body speech-options --json`.
+The runtime directory contains the installed Piper package and the Ryan model
+and configuration. The selection defaults to the provider's reviewed English
+language coverage. A fresh Boot checks the retained voice and speaker before
+offering them to Plans. Playing audio also requires an admitted spoken output
+Plot and its selected speaker realization.
+
 For synthesis into retained WAV artifacts, choose `--selected-artifact-speech`
 with the same explicit executable, data, engine and Language coverage arguments.
 This mode requires no speaker card or device and is mutually exclusive with
