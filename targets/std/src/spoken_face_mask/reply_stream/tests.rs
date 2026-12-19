@@ -137,3 +137,69 @@ fn a_selected_playback_failure_keeps_the_tail_silent() {
         Err(SpokenChatReplyRefusal::Terminal)
     ));
 }
+
+#[test]
+fn exact_speaker_receipt_releases_the_reader_for_the_next_face_row() {
+    use crate::spoken_face_mask::ObservedReadingPacket;
+    use conduit_audio::{ObservedPcmDrain, ReplyPlaybackCompletion};
+    use conduit_core::bind_active_play;
+
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "The first sentence.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    let play = bind_active_play(
+        &"speaker-plan".into(),
+        &"speaker-host".into(),
+        &"speaker-boot".into(),
+        1,
+    );
+    let foreign = bind_active_play(&play.plan_id, &play.host_id, &play.boot_id, 2);
+    let exact = ObservedReadingPacket::prepare(packet, 7, play.clone(), "ab".repeat(32)).unwrap();
+    let encoded = exact.segment_bytes().unwrap();
+    let conduit_tongues::CommittedReplySpeech::Segment { reply, segment } =
+        conduit_tongues::CommittedReplySpeech::decode(&encoded).unwrap()
+    else {
+        panic!("expected selected speaker input");
+    };
+    assert_eq!(reply, 7);
+    assert_eq!(segment.sequence, 0);
+    assert_eq!(segment.text, "The first sentence.");
+    assert_eq!(
+        conduit_tongues::CommittedReplySpeech::decode(&exact.completion_bytes().unwrap()).unwrap(),
+        conduit_tongues::CommittedReplySpeech::Completed { reply: 7 }
+    );
+    let observed = ObservedPcmDrain {
+        frames: 512,
+        blocks: 2,
+        pcm_sha256: [0x12; 32],
+    };
+    let completed = ReplyPlaybackCompletion::Drained { reply: 7, observed }.encode();
+    let wrong_reply = ReplyPlaybackCompletion::Drained { reply: 8, observed }.encode();
+    assert_eq!(
+        exact.observed_delivery(&foreign, &completed),
+        Err(SpokenFaceRefusal::SpeechReceipt)
+    );
+    assert_eq!(
+        exact.observed_delivery(&play, &wrong_reply),
+        Err(SpokenFaceRefusal::SpeechReceipt)
+    );
+    let next = commit(&mut chat, 1, "The next sentence.");
+    assert_eq!(
+        mask.refresh(next.clone(), available_mask_show(&next)),
+        Err(SpokenFaceRefusal::SpeechPressure.into())
+    );
+    let receipt = mask
+        .acknowledge(exact.observed_delivery(&play, &completed).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
+    assert_eq!(receipt.produced_pcm_bytes, 2048);
+    mask.refresh(next.clone(), available_mask_show(&next))
+        .unwrap();
+    assert_eq!(
+        mask.next_segment_up_to(1024).unwrap().unwrap().segment.text,
+        "The next sentence."
+    );
+}

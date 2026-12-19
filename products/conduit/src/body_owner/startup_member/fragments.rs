@@ -20,6 +20,7 @@ mod committed_turn;
 mod local_participant;
 #[path = "fragments/mask_boundary.rs"]
 mod mask_boundary;
+mod reading_output;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 use local_participant::LocalParticipant;
 use std::{collections::BTreeSet, path::Path};
@@ -102,7 +103,15 @@ impl FragmentMemberCohort {
     }
 
     pub(super) fn mask_receipt(&self) -> Option<serde_json::Value> {
-        self.mask.as_ref().and_then(|mask| mask.receipt())
+        let mut receipt = self.mask.as_ref().and_then(|mask| mask.receipt());
+        if let Some(reading) = self
+            .spoken_turn
+            .as_ref()
+            .and_then(|turn| turn.reading_receipt())
+        {
+            receipt.get_or_insert_with(|| serde_json::json!({}))["reading"] = reading;
+        }
+        receipt
     }
 
     pub(super) fn matches_retained_stop(&self, receipt: &serde_json::Value) -> bool {
@@ -222,7 +231,7 @@ impl Owner {
         )?;
         let spoken_turn = committed_turn::CommittedTurn::prepare(
             &proposal.plan,
-            self.host.advertisement(),
+            &self.host,
             &self.session.evidence().friendly_name,
         )?;
         let mask = mask_boundary::MaskBoundary::prepare(

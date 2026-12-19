@@ -1,12 +1,10 @@
 //! Admit committed recognition through the current spoken Mask in the same Wake.
 use super::Owner;
 use conduit_body::{BodyPlan, BodyPlayIdentity};
-use conduit_core::{
-    ConnectionTrack, FragmentId, HostAdvertisement, PlanId, PortDirection, PortId, PortTemporal,
-};
+use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
     spoken_face_mask::{CommittedSpokenTurn, SpokenFaceSession},
-    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt,
+    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
 use std::time::{Duration, Instant};
@@ -23,19 +21,21 @@ pub(super) struct CommittedTurn {
     pending: Option<(u64, usize)>,
     bytes: [u8; TURN_BYTES],
     reading: Option<SpokenFaceSession>,
+    output: Option<super::reading_output::ReadingOutput>,
 }
 
 impl CommittedTurn {
     pub(super) fn prepare(
         plan: &BodyPlan,
-        host: &HostAdvertisement,
+        host: &StdHost,
         body_name: &str,
     ) -> Result<Option<Self>, String> {
+        let current = host.advertisement();
         let mut selected = None;
         for fragment in plan.plots.iter().flat_map(|part| &part.plan.fragments) {
-            if fragment.host_id != host.host_id
-                || fragment.boot_id != host.boot_id
-                || fragment.offer_generation != host.offer_generation
+            if fragment.host_id != current.host_id
+                || fragment.boot_id != current.boot_id
+                || fragment.offer_generation != current.offer_generation
             {
                 continue;
             }
@@ -77,10 +77,15 @@ impl CommittedTurn {
                     pending: None,
                     bytes: [0; TURN_BYTES],
                     reading: None,
+                    output: super::reading_output::ReadingOutput::prepare(plan, host)?,
                 });
             }
         }
         Ok(selected)
+    }
+
+    pub(super) fn reading_receipt(&self) -> Option<serde_json::Value> {
+        self.output.as_ref()?.receipt()
     }
 
     pub(super) fn has_pending_turn(&self) -> bool {
@@ -94,8 +99,21 @@ impl CommittedTurn {
         active: &mut CommittedMemberFragments,
         mask: Option<&super::mask_boundary::MaskBoundary>,
     ) -> Result<bool, String> {
-        if self.reading.is_some() {
-            return Ok(false);
+        if let Some(reader) = &mut self.reading {
+            let output = self
+                .output
+                .as_mut()
+                .ok_or("active reading lost its selected output")?;
+            let (progressed, ended) = output.advance(reader, receipt, active)?;
+            if ended {
+                self.reading = None;
+                self.active_until = Some(
+                    Instant::now()
+                        .checked_add(FOLLOWUP_WINDOW)
+                        .ok_or("spoken follow-up deadline overflow")?,
+                );
+            }
+            return Ok(progressed);
         }
         let newly_delivered = if self.pending.is_none() {
             let index = receipt
@@ -165,21 +183,20 @@ impl CommittedTurn {
         {
             return Err("committed recognition differs from the current Body Face".into());
         }
-        let show = match mask {
-            Some(mask) => mask.current_show(&face).cloned(),
-            None => owner.selected_owner_show().ok(),
-        };
+        let show = mask
+            .and_then(|mask| mask.current_show(&face).cloned())
+            .or_else(|| owner.selected_owner_show().ok());
         let Some(show) = show else {
             return Ok(false);
         };
-        if !show
+        let uses_spoken_artifact = show
             .planned_mask
             .plan
             .fragments
             .iter()
             .flat_map(|fragment| &fragment.placements)
-            .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
-            || !owner.has_current_chat_action(&face)
+            .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND);
+        if (self.output.is_none() && !uses_spoken_artifact) || !owner.has_current_chat_action(&face)
         {
             return Ok(false);
         }
@@ -198,7 +215,12 @@ impl CommittedTurn {
                     BodyLiveForeAdmission::Full => return Ok(false),
                 }
             }
-            CommittedSpokenTurn::Reading(_) => self.reading = Some(mask),
+            CommittedSpokenTurn::Reading(_) => {
+                if self.output.is_none() {
+                    return Ok(false);
+                }
+                self.reading = Some(mask);
+            }
         }
         self.active_until = Some(deadline);
         self.clear(length);

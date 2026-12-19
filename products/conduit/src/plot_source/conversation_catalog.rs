@@ -48,6 +48,16 @@ mod tests {
         let form = source.expand_entry_for_authoring().unwrap();
         assert_eq!(form.expanded.gears.len(), 4);
         assert_eq!(form.expanded.connections.len(), 3);
+        let speaker = source
+            .expand_named_for_authoring("spoken-observed-output")
+            .unwrap();
+        assert_eq!(speaker.expanded.gears.len(), 3);
+        assert_eq!(speaker.expanded.connections.len(), 2);
+        assert_eq!(speaker.input_bindings[0].front_port_id.as_str(), "segments");
+        assert_eq!(
+            speaker.output_bindings[0].front_port_id.as_str(),
+            "completion"
+        );
     }
 
     #[test]

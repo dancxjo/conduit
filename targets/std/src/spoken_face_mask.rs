@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 
 mod selection;
 pub use selection::{select_spoken_outline, SpokenItemCursor, SpokenItemPage, SpokenOutline};
+mod observed_playback;
+pub use observed_playback::ObservedReadingPacket;
 mod speech;
 pub use speech::*;
 mod batch;
@@ -29,8 +31,8 @@ mod command_validation;
 mod commands;
 mod committed_chat;
 mod reply_stream;
-pub use reply_stream::{SpokenChatReply, SpokenChatReplyRefusal};
 pub use committed_chat::CommittedSpokenTurn;
+pub use reply_stream::{SpokenChatReply, SpokenChatReplyRefusal};
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
 pub use reader_contract::{

@@ -30,6 +30,36 @@ impl crate::StdHost {
         Ok(())
     }
 
+    /// Retained provider identity for a selected reply-stream placement.
+    pub fn selected_spoken_reply_digest(
+        &self,
+        placement: &conduit_core::PlannedGear,
+    ) -> Result<String, String> {
+        let adapter = self
+            .speech_synthesis
+            .as_ref()
+            .ok_or("selected speech provider is absent")?;
+        adapter
+            .validate_host(
+                &self.advertisement.host_id,
+                &self.advertisement.boot_id,
+                self.advertisement.offer_generation,
+            )
+            .map_err(|error| format!("selected reply voice: {error:?}"))?;
+        let offer = adapter
+            .reply_streaming_offer()
+            .ok_or("selected provider has no reply stream")?;
+        if placement.capability_id != offer.capability_id
+            || placement.implementation_id != offer.implementation.implementation_id
+            || placement.realization_properties != offer.realization_properties
+            || placement.host_calls != offer.host_calls
+            || !adapter.provider_is_current()
+        {
+            return Err("selected reply voice differs from the current provider".into());
+        }
+        Ok(adapter.provider_sha256().to_owned())
+    }
+
     /// Current selected provider possession, independent of retained
     /// artifact capacity for a later Play.
     pub fn spoken_mask_provider_is_current(&self) -> bool {

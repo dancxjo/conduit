@@ -1,0 +1,238 @@
+//! Advance a Mask reading through a selected ordinary speaker fragment.
+use conduit_body::BodyPlan;
+use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
+use conduit_kernel::scheduler::RemoteIngressOutcome;
+use conduit_std_host::{
+    spoken_face_mask::{ObservedReadingPacket, SpokenFaceSession, SpokenTurnReceipt},
+    CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
+};
+
+struct InFlightReading {
+    packet: ObservedReadingPacket,
+    inputs: [Vec<u8>; 2],
+    submitted: usize,
+}
+
+pub(super) struct ReadingOutput {
+    fragment: FragmentId,
+    plan: PlanId,
+    input: PortId,
+    output: PortId,
+    provider_sha256: String,
+    next_input: u64,
+    next_reply: u64,
+    pending: Option<InFlightReading>,
+    last_reading: Option<SpokenTurnReceipt>,
+}
+
+impl ReadingOutput {
+    pub(super) fn prepare(plan: &BodyPlan, host: &StdHost) -> Result<Option<Self>, String> {
+        let current = host.advertisement();
+        let mut selected = None;
+        for fragment in plan.plots.iter().flat_map(|plot| &plot.plan.fragments) {
+            if fragment.host_id != current.host_id
+                || fragment.boot_id != current.boot_id
+                || fragment.offer_generation != current.offer_generation
+            {
+                continue;
+            }
+            let speaker = fragment.placements.iter().find(|placement| {
+                placement.implementation_id.as_str()
+                    == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+            });
+            let Some(speaker) = speaker else {
+                continue;
+            };
+            let voice = fragment.placements.iter().find(|placement| {
+                placement.implementation_id.as_str()
+                    == conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+            });
+            let Some(voice) = voice else {
+                continue;
+            };
+            let converter = fragment.placements.iter().find(|placement| {
+                placement.kind_id.as_str() == conduit_semantic_catalog::AUDIO_CONVERT_PCM_REPLY_KIND
+            });
+            let Some(converter) = converter else {
+                continue;
+            };
+            let connects =
+                |from: &conduit_core::PlannedGear, port: &str, to: &conduit_core::PlannedGear| {
+                    fragment.connections.iter().any(|cord| {
+                        cord.source_placement_id == from.placement_id
+                            && cord.source_port_id.as_str() == port
+                            && cord.sink_placement_id == to.placement_id
+                            && cord.sink_port_id.as_str() == "audio"
+                            && cord.selected_line.is_none()
+                    })
+                };
+            if fragment.placements.len() != 3
+                || fragment.connections.len() != 2
+                || !connects(voice, "audio", converter)
+                || !connects(converter, "converted", speaker)
+            {
+                continue;
+            }
+            let compatible = |port: &conduit_core::PlannedForePort| {
+                port.track == ConnectionTrack::Payload
+                    && port.temporal == (PortTemporal::Flow { closes: true })
+                    && port.selected_line.is_none()
+            };
+            let inputs = fragment.fore_ports.iter().filter(|port| {
+                compatible(port)
+                    && port.direction == PortDirection::Input
+                    && port.placement_id == voice.placement_id
+                    && port.gear_port_id.as_str() == "text"
+                    && port.value_kind.as_str()
+                        == conduit_tongues::COMMITTED_REPLY_SPEECH_VALUE_KIND
+                    && port.byte_capacity as usize
+                        >= conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES
+            });
+            let outputs = fragment.fore_ports.iter().filter(|port| {
+                compatible(port)
+                    && port.direction == PortDirection::Output
+                    && port.placement_id == speaker.placement_id
+                    && port.gear_port_id.as_str() == "completion"
+                    && port.value_kind.as_str()
+                        == conduit_audio::REPLY_PLAYBACK_COMPLETION_VALUE_KIND
+                    && port.byte_capacity as usize >= conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES
+            });
+            let (Some(input), Some(output)) = (inputs.clone().next(), outputs.clone().next())
+            else {
+                continue;
+            };
+            if selected.is_some() || inputs.count() != 1 || outputs.count() != 1 {
+                return Err("spoken readings require one exact selected speaker Flow".into());
+            }
+            selected = Some(Self {
+                fragment: fragment.fragment_id.clone(),
+                plan: fragment.plan_id.clone(),
+                input: input.front_port_id.clone(),
+                output: output.front_port_id.clone(),
+                provider_sha256: host.selected_spoken_reply_digest(voice)?,
+                next_input: 0,
+                next_reply: 0,
+                pending: None,
+                last_reading: None,
+            });
+        }
+        Ok(selected)
+    }
+
+    pub(super) fn receipt(&self) -> Option<serde_json::Value> {
+        let reading = self.last_reading.as_ref()?;
+        Some(serde_json::json!({
+            "face": reading.face_id,
+            "face_revision": reading.face_revision,
+            "source_show": reading.show_id,
+            "completed_segments": reading.completed_segments,
+            "produced_pcm_bytes": reading.produced_pcm_bytes,
+            "provider_sha256": reading.provider_sha256,
+            "correlation_sha256": reading.correlation_sha256,
+            "outcome": format!("{:?}", reading.outcome),
+        }))
+    }
+
+    /// Returns whether a kernel boundary progressed and whether this reading
+    /// reached its terminal receipt. A full Cord keeps the original packet.
+    pub(super) fn advance(
+        &mut self,
+        reader: &mut SpokenFaceSession,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &mut CommittedMemberFragments,
+    ) -> Result<(bool, bool), String> {
+        let index = receipt
+            .fragments
+            .iter()
+            .position(|entry| entry.fragment_id == self.fragment && entry.play.plan_id == self.plan)
+            .ok_or("spoken reading has no exact prepared output fragment")?;
+        let play = &receipt.fragments[index].play;
+        let member = active
+            .get_mut(index)
+            .filter(|member| member.identity() == play)
+            .ok_or("spoken output differs from its original protected Play")?;
+        if self.pending.is_none() {
+            let Some(segment) = reader
+                .next_segment()
+                .map_err(|error| format!("{error:?}"))?
+            else {
+                return Ok((true, true));
+            };
+            let packet = ObservedReadingPacket::prepare(
+                segment,
+                self.next_reply,
+                play.clone(),
+                self.provider_sha256.clone(),
+            )
+            .map_err(|error| format!("prepare spoke reading packet: {error:?}"))?;
+            let segment = packet
+                .segment_bytes()
+                .map_err(|error| format!("{error:?}"))?;
+            let completion = packet
+                .completion_bytes()
+                .map_err(|error| format!("{error:?}"))?;
+            self.pending = Some(InFlightReading {
+                packet,
+                inputs: [segment, completion],
+                submitted: 0,
+            });
+        }
+        let pending = self.pending.as_mut().expect("staged reading packet");
+        if let Some(input) = pending.inputs.get(pending.submitted) {
+            let expected = self.next_input;
+            return match member.runtime_mut().admit_local_fore_input(
+                &self.input,
+                expected,
+                input,
+            )? {
+                RemoteIngressOutcome::Accepted { sequence } if sequence == expected => {
+                    self.next_input = expected
+                        .checked_add(1)
+                        .ok_or("spoken input identity exhausted")?;
+                    pending.submitted += 1;
+                    Ok((true, false))
+                }
+                RemoteIngressOutcome::Full { sequence } if sequence == expected => {
+                    Ok((false, false))
+                }
+                _ => Err("spoken output admission differs from the retained packet".into()),
+            };
+        }
+        let mut terminal = None;
+        let delivered = member.runtime_mut().deliver_local_fore(
+            &self.output,
+            ConnectionTrack::Payload,
+            |_, sequence, bytes| {
+                terminal = Some(if sequence == self.next_reply {
+                    pending
+                        .packet
+                        .observed_delivery(play, bytes)
+                        .map_err(|error| format!("selected speaker reading receipt: {error:?}"))
+                } else {
+                    Err("selected speaker receipt arrived out of order".into())
+                });
+                terminal.as_ref().is_some_and(Result::is_ok)
+            },
+        )?;
+        if let Some(terminal) = terminal {
+            let delivery = terminal?;
+            if !delivered {
+                return Ok((false, false));
+            }
+            let completed = reader
+                .acknowledge(delivery)
+                .map_err(|error| format!("acknowledge selected speech output: {error:?}"))?;
+            let ended = completed.is_some();
+            if let Some(completed) = completed {
+                self.last_reading = Some(completed);
+            }
+            self.pending = None;
+            self.next_reply = self
+                .next_reply
+                .checked_add(1)
+                .ok_or("spoken reply identity exhausted")?;
+            return Ok((delivered, ended));
+        }
+        Ok((delivered, false))
+    }
+}
