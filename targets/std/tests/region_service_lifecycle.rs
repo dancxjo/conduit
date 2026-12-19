@@ -3,6 +3,9 @@
 //! This does not exercise the full StdHost adapter or prove product overlap.
 extern crate alloc;
 extern crate self as conduit_planner;
+#[allow(dead_code)]
+#[path = "../src/allocation_probe.rs"]
+mod allocation_probe;
 use conduit_core::*;
 use conduit_std_host::kernel_multivalue;
 #[path = "../../../architecture/planner/src/execution_regions.rs"]
