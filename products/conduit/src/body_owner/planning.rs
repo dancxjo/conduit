@@ -7,6 +7,8 @@ use conduit_core::{
 };
 use std::collections::BTreeMap;
 
+mod chat;
+
 impl Owner {
     pub(in super::super) fn set_foreground_plot_name(
         &mut self,
@@ -219,6 +221,13 @@ impl Owner {
             }
         }
         let mut boundaries = BTreeMap::new();
+        chat::admit(
+            plot,
+            &placements,
+            &hosts[0],
+            &mut connection_queues,
+            &mut boundaries,
+        )?;
         let has_patchbay_owner = match plot.input_bindings.as_slice() {
             [binding]
                 if binding.front_port_id.as_str() == "interaction"
