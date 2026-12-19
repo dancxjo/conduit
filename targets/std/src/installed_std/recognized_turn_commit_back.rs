@@ -26,7 +26,7 @@ impl<const PORTS: usize> StepBack<PORTS> for RecognizedTurnCommitBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -88,13 +88,14 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 impl RecognizedTurnCommitBack {}
 
 pub(super) struct RecognizedTurnCommitHost {
-    output: Vec<u8>,
+    output: Box<[u8]>,
 }
 
 impl RecognizedTurnCommitHost {
     fn new() -> Self {
         Self {
-            output: Vec::with_capacity(conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES),
+            output: vec![0; conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES]
+                .into_boxed_slice(),
         }
     }
 
@@ -103,31 +104,53 @@ impl RecognizedTurnCommitHost {
             .map_err(|error| format!("decode Tongues recognition event: {error:?}"))?;
         let message = conduit_tongues::committed_user_message(&event)
             .map_err(|error| format!("project Tongues recognition commit: {error:?}"))?;
-        self.output.clear();
         if let Some(message) = message {
-            self.output = conduit_tongues::encode_committed_user_message(&message)
-                .map_err(|error| format!("encode committed Body turn: {error:?}"))?;
-            Ok(Some(&self.output))
+            let length =
+                conduit_tongues::encode_committed_user_message_into(&message, &mut self.output)
+                    .map_err(|error| format!("encode committed Body turn: {error:?}"))?;
+            Ok(Some(&self.output[..length]))
         } else {
             Ok(None)
         }
     }
 }
 
+fn selects_commit(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
+}
+
+pub(super) fn owned_backing_bytes(fragment: &conduit_core::PlanFragment) -> Result<usize, String> {
+    let count = fragment
+        .placements
+        .iter()
+        .filter(|placement| selects_commit(placement))
+        .count();
+    if count == 0 {
+        return Ok(0);
+    }
+    fragment
+        .placements
+        .len()
+        .checked_mul(core::mem::size_of::<Option<RecognizedTurnCommitHost>>())
+        .and_then(|table| {
+            count
+                .checked_mul(conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES)
+                .and_then(|payload| table.checked_add(payload))
+        })
+        .ok_or_else(|| "committed speech host backing overflow".into())
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<RecognizedTurnCommitHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_commit) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(RecognizedTurnCommitHost::new))
+        .map(|placement| selects_commit(placement).then(RecognizedTurnCommitHost::new))
         .collect()
 }
 
