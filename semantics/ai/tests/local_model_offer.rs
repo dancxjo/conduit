@@ -50,9 +50,9 @@ fn offer() -> LocalModelOffer {
 }
 
 #[test]
-fn initialized_offer_exposes_eight_exact_finite_l0_capabilities() {
+fn initialized_offer_exposes_nine_exact_finite_l0_capabilities() {
     let offers = offer().capability_offers().unwrap();
-    assert_eq!(offers.len(), 8);
+    assert_eq!(offers.len(), 9);
     assert_eq!(offers[0].kind_id.as_str(), "llm/generate");
     assert_eq!(offers[1].kind_id.as_str(), "llm/generate-flow");
     assert_eq!(offers[2].kind_id.as_str(), "llm/generate-stream");
@@ -61,6 +61,10 @@ fn initialized_offer_exposes_eight_exact_finite_l0_capabilities() {
     assert_eq!(offers[5].kind_id.as_str(), "llm/embed");
     assert_eq!(offers[6].kind_id.as_str(), "llm/interpret");
     assert_eq!(offers[7].kind_id.as_str(), "llm/present");
+    assert_eq!(
+        offers[8].kind_id.as_str(),
+        conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND
+    );
     for capability in offers {
         assert_eq!(capability.host_calls.len(), 1);
         assert_eq!(
@@ -83,7 +87,7 @@ fn initialized_offer_exposes_eight_exact_finite_l0_capabilities() {
         assert_eq!(capability.limits.max_active_instances, 1);
         assert_eq!(
             capability.limits.max_queue_items,
-            if capability.kind_id.as_str() == "llm/generate-stream" {
+            if conduit_ai::is_generation_stream_kind(capability.kind_id.as_str()) {
                 4
             } else {
                 1
@@ -93,7 +97,11 @@ fn initialized_offer_exposes_eight_exact_finite_l0_capabilities() {
         assert!(capability.authority_requirements.is_empty());
         assert_eq!(
             capability.implementation.implementation_id.as_str(),
-            "std/local-open-weight-model@1"
+            if capability.kind_id.as_str() == conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND {
+                conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION
+            } else {
+                conduit_ai::LOCAL_MODEL_IMPLEMENTATION
+            }
         );
         assert!(capability
             .implementation

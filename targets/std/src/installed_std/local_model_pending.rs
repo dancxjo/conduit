@@ -53,7 +53,7 @@ impl<'a> InstalledLocalModelHost<'a> {
         if self.pending.is_some() {
             return Ok(Some(ModelHostCompletion::Refused));
         }
-        let stream = placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND;
+        let stream = conduit_ai::is_generation_stream_kind(placement.kind_id.as_str());
         if self
             .stream_node
             .is_some_and(|node| !stream || node != request.node)

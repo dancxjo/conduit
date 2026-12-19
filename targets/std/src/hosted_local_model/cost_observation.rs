@@ -39,8 +39,11 @@ impl ModelCostSampler {
             .iter()
             .find(|o| &o.capability_id == capability)
             .ok_or("sampling capability is absent")?;
-        if offer.implementation.implementation_id.as_str() != conduit_ai::LOCAL_MODEL_IMPLEMENTATION
-        {
+        if !matches!(
+            offer.implementation.implementation_id.as_str(),
+            conduit_ai::LOCAL_MODEL_IMPLEMENTATION
+                | conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION
+        ) {
             return Err("sampling capability is not a local-model realization".into());
         }
         Ok(Self {
