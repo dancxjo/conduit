@@ -216,7 +216,7 @@ fn body_dispatches_chat_host_calls_to_the_exact_selected_workspace() {
                 keyboard: None,
             },
             &inputs,
-            false,
+            true,
             &mut faces,
             &mut Vec::new(),
             &mut crate::ThreadTimer,
