@@ -26,7 +26,7 @@ impl RemoteChatState {
             let (_, peak) = funding::budget(placement)?;
             total
                 .checked_add(peak)
-                .ok_or("remote Chat preparation backing overflow".into())
+                .ok_or_else(|| "remote Chat preparation backing overflow".into())
         })
     }
 
