@@ -33,6 +33,22 @@ fn selected_output<'a>(
 }
 
 impl InstalledRemoteFragment {
+    /// Observe the selected sink before its physical process is retired.
+    pub fn member_playback_report(
+        &self,
+        placement: &conduit_core::PlacementId,
+        drained_only: bool,
+    ) -> Option<crate::hosted_audio::PlaybackReport> {
+        let playback = self.playback.as_ref()?;
+        if self.lowered.identity.placement_for_node(playback.node) != Some(placement)
+            || (drained_only
+                && playback.session.lifecycle() != crate::hosted_audio::PlaybackLifecycle::Drained)
+        {
+            return None;
+        }
+        Some(playback.session.report())
+    }
+
     pub(crate) fn playback_backing_bytes(
         fragment: &PlanFragment,
         speaker: Option<&HostedPlaybackSelection>,

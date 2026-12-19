@@ -83,6 +83,7 @@ impl Owner {
 
         // An unknown Cancel outcome must not authorize a second attempt.
         cohort.drive_refused = false;
+        let playback = cohort.observe_mask_playback();
         let mut failure = None;
         let deadline = cohort.run.deadline();
         for member in &mut cohort.prepared {
@@ -105,6 +106,8 @@ impl Owner {
             }
         }
         receipt["owner_fragment"] = owner_fragment_receipt(cohort);
+        receipt["mask"] = serde_json::json!(cohort.mask.as_ref().and_then(|mask| mask.receipt()));
+        receipt["mask_observation_failure"] = serde_json::json!(playback.err());
         receipt["members"] = serde_json::json!(cohort
             .prepared
             .iter()
@@ -139,6 +142,7 @@ impl Owner {
             .ok_or("member cohort has no authenticated terminal round")?;
         self.ensure_execution_retained(root)?;
         super::super::super::state::require_execution_capacity_for(root, 2)?;
+        cohort.observe_mask_playback()?;
         self.retain_execution(
             root,
             self.session.clone(),

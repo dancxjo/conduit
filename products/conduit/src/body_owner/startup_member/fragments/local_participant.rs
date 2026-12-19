@@ -154,6 +154,16 @@ impl LocalParticipant {
         chat.deliver(owner, self.prepared.receipt(), active)
     }
 
+    pub(super) fn observe_mask_playback(
+        &self,
+        mask: &mut super::mask_boundary::MaskBoundary,
+    ) -> Result<(), String> {
+        if let Some(active) = self.active.as_ref() {
+            mask.observe_playback(active, false)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn advance_mask(
         &mut self,
         mask: &mut super::mask_boundary::MaskBoundary,

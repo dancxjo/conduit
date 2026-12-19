@@ -409,9 +409,12 @@ impl CohortWorker {
                 }) {
                     return Ok(false);
                 }
+                let playback = self.cohort.observe_mask_playback();
                 let receipt = serde_json::json!({
                     "schema":"conduit.body/member-cohort-execution@1",
                     "disposition":"interrupted",
+                    "mask": self.cohort.mask_receipt(),
+                    "mask_observation_failure": playback.err(),
                     "global_play":self.cohort.play(),
                     "diagnostic":error,
                 });

@@ -91,6 +91,20 @@ impl FragmentMemberCohort {
         &self.play
     }
 
+    pub(super) fn observe_mask_playback(&mut self) -> Result<Option<serde_json::Value>, String> {
+        let Some(mask) = self.mask.as_mut() else {
+            return Ok(None);
+        };
+        if let Some(local) = self.local.as_ref() {
+            local.observe_mask_playback(mask)?;
+        }
+        Ok(mask.receipt())
+    }
+
+    pub(super) fn mask_receipt(&self) -> Option<serde_json::Value> {
+        self.mask.as_ref().and_then(|mask| mask.receipt())
+    }
+
     pub(super) fn preparation_refusal(&self) -> Option<&str> {
         self.unacknowledged
             .as_ref()

@@ -26,6 +26,9 @@ pub(super) struct MaskBoundary {
     extent: usize,
     pending: Option<PendingFace>,
     shown: Option<DirectArtifactAcknowledgedSpokenShow>,
+    speaker: Option<conduit_core::PlacementId>,
+    playback: Option<serde_json::Value>,
+    confirmed_playback: bool,
 }
 
 impl MaskBoundary {
@@ -94,6 +97,19 @@ impl MaskBoundary {
         {
             return Err("cohort Mask requires ordinary direct wording and artifact custody".into());
         }
+        let mut speakers = planned
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|part| &part.placements)
+            .filter(|gear| {
+                gear.implementation_id.as_str()
+                    == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+            });
+        let speaker = speakers.next().map(|gear| gear.placement_id.clone());
+        if speakers.next().is_some() {
+            return Err("cohort Mask requires at most one exact speaker".into());
+        }
         let fragment = fragment.fragment_id.clone();
         let bytes = vec![0; input.byte_capacity as usize];
         let input = input.front_port_id.clone();
@@ -107,6 +123,9 @@ impl MaskBoundary {
             extent: 0,
             pending: None,
             shown: None,
+            speaker,
+            playback: None,
+            confirmed_playback: false,
         }))
     }
 
@@ -117,7 +136,7 @@ impl MaskBoundary {
         face: Option<Face>,
     ) -> Result<bool, String> {
         if self.shown.is_some() {
-            return Ok(false);
+            return self.observe_playback(active, true);
         }
         let index = receipt
             .fragments
@@ -211,10 +230,65 @@ impl MaskBoundary {
         if let Some(decoded) = decoded {
             self.shown = Some(decoded?);
         }
-        Ok(delivered)
+        Ok(self.observe_playback(active, true)? || delivered)
+    }
+
+    pub(super) fn observe_playback(
+        &mut self,
+        active: &CommittedMemberFragments,
+        drained_only: bool,
+    ) -> Result<bool, String> {
+        if self.confirmed_playback {
+            return Ok(false);
+        }
+        let Some(speaker) = self.speaker.as_ref() else {
+            return Ok(false);
+        };
+        if drained_only && self.shown.is_none() {
+            return Ok(false);
+        }
+        let Some((play, report)) = active.iter().find_map(|part| {
+            let play = part.identity();
+            if play.plan_id != self.planned.plan.plan_id {
+                return None;
+            }
+            part.runtime()
+                .member_playback_report(speaker, drained_only)
+                .map(|report| (play, report))
+        }) else {
+            return Ok(false);
+        };
+        let drained =
+            report.lifecycle == conduit_std_host::hosted_audio::PlaybackLifecycle::Drained;
+        let correlated = drained
+            && self.shown.as_ref().is_some_and(|shown| {
+                report.metrics.frames_committed == u64::from(shown.artifact.frames)
+                    && report.committed_pcm_sha256 == shown.artifact.content_sha256
+            });
+        self.playback = Some(serde_json::json!({
+            "play": play,
+            "placement": speaker,
+            "resource_pool": report.resource_pool_id,
+            "backend": report.backend,
+            "lifecycle": format!("{:?}", report.lifecycle),
+            "frames_committed": report.metrics.frames_committed,
+            "underruns": report.metrics.underruns,
+            "first_commit_micros": report.metrics.first_commit_micros,
+            "timing_class": report.timing_class,
+            "committed_pcm_sha256": report.committed_pcm_sha256,
+            "matches_artifact": correlated,
+        }));
+        if drained && self.shown.is_some() && !correlated {
+            return Err("selected speaker PCM differs from the retained Mask artifact".into());
+        }
+        self.confirmed_playback = correlated;
+        Ok(correlated)
     }
 
     pub(super) fn current_show(&self, face: &Face) -> Option<&MaskShow> {
+        if self.speaker.is_some() && !self.confirmed_playback {
+            return None;
+        }
         self.pending
             .as_ref()
             .filter(|pending| &pending.face == face)?;
@@ -230,12 +304,16 @@ impl MaskBoundary {
     }
 
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {
-        let shown = self.shown.as_ref()?;
+        if self.shown.is_none() && self.playback.is_none() {
+            return None;
+        }
+        let shown = self.shown.as_ref();
         Some(serde_json::json!({
-            "face": shown.show.face_id,
-            "face_revision": shown.show.face_revision,
-            "show": shown.show.show_id,
-            "artifact": shown.artifact,
+            "face": shown.map(|shown| &shown.show.face_id),
+            "face_revision": shown.map(|shown| shown.show.face_revision),
+            "show": shown.map(|shown| &shown.show.show_id),
+            "artifact": shown.map(|shown| &shown.artifact),
+            "speaker": self.playback,
         }))
     }
 }
