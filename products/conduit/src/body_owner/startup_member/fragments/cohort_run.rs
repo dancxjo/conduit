@@ -109,7 +109,7 @@ impl Owner {
         cohort.run.phase = Phase::Uncertain;
         let (next, turn) = match phase {
             Phase::Prepared => {
-                if self.prepare_next_fragment_cohort_cord(cohort, cohort.run.next_cord)? {
+                if self.prepare_next_fragment_cohort_cord(root, cohort, cohort.run.next_cord)? {
                     cohort.run.next_cord += 1;
                     (Phase::Prepared, Turn::PreparedCord)
                 } else {
@@ -129,7 +129,7 @@ impl Owner {
                 )
             }
             Phase::Execution => {
-                let progress = self.drive_fragment_cohort(cohort)?;
+                let progress = self.drive_fragment_cohort(cohort, control)?;
                 let next = if cohort.terminal_round.is_some() {
                     Phase::Terminal
                 } else {

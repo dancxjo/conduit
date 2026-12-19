@@ -1,4 +1,4 @@
-//! Prepare the exact planned Cord endpoints for the member cohort.
+//! Resolve and attach the exact selected Cord endpoints.
 use super::*;
 use conduit_plan_lowering::lowering::RemoteCordDirection;
 
@@ -7,12 +7,18 @@ impl Owner {
     /// submitting both handshakes, then wait for the two exact acknowledgments.
     pub(in crate::durable_host::owner::controller::startup_member) fn prepare_next_fragment_cohort_cord(
         &self,
+        root: &Path,
         cohort: &mut FragmentMemberCohort,
         index: usize,
     ) -> Result<bool, String> {
         use crate::durable_host_control::startup_member::FragmentCordRequest;
-        if cohort.abort_started || cohort.unacknowledged.is_some() {
-            return Err("fragment Cord requires definitively prepared member custody".into());
+        if cohort.abort_started {
+            return Err("fragment Cord cannot prepare after cohort Abort begins".into());
+        }
+        if let Some((_, refusal)) = &cohort.unacknowledged {
+            return Err(format!(
+                "member fragment preparation was not acknowledged: {refusal}"
+            ));
         }
         let proposal = self
             .session
@@ -47,13 +53,21 @@ impl Owner {
         };
         let local = |direction| {
             let mut exact = None;
-            for (member_index, member) in cohort.prepared.iter().enumerate() {
+            let relatives = cohort.prepared.iter().map(|member| -> Result<_, String> {
                 self.require_current_native_member(&member.selection.member)?;
+                Ok((&member.selection.member.host_advertisement, &member.receipt))
+            });
+            let owner = cohort
+                .local
+                .iter()
+                .map(|local| Ok((self.host.advertisement(), local.receipt())));
+            for (member_index, participant) in relatives.chain(owner).enumerate() {
+                let (advertisement, receipt) = participant?;
                 let scope = PreparedBodyFragment::prepare_for_host(
                     &proposal.wake,
                     &proposal.plan,
                     &cohort.play,
-                    &member.selection.member.host_advertisement,
+                    advertisement,
                 )
                 .map_err(|_| "fragment Cord host no longer matches the proposal")?;
                 for slot in scope.local_fragments().flatten() {
@@ -75,8 +89,7 @@ impl Owner {
                     if !selected {
                         continue;
                     }
-                    let receipt = member
-                        .receipt
+                    let receipt = receipt
                         .fragments
                         .iter()
                         .find(|receipt| {
@@ -101,21 +114,54 @@ impl Owner {
             source,
             sink,
         };
-        cohort.prepared[sink_index]
-            .carrier
-            .arm_fragment_cord(&cord)?;
-        cohort.prepared[sink_index]
-            .carrier
-            .send_prepare_fragment_cord(&cord)?;
-        cohort.prepared[source_index]
-            .carrier
-            .send_prepare_fragment_cord(&cord)?;
-        cohort.prepared[sink_index]
-            .carrier
-            .receive_prepared_fragment_cord(&cord)?;
-        cohort.prepared[source_index]
-            .carrier
-            .receive_prepared_fragment_cord(&cord)?;
+        let remote_count = cohort.prepared.len();
+        if source_index == remote_count || sink_index == remote_count {
+            let remote_index = source_index.min(sink_index);
+            let owner_is_sink = sink_index == remote_count;
+            let local = cohort
+                .local
+                .as_mut()
+                .ok_or("missing original owner Cord endpoint")?;
+            let remote = &mut cohort.prepared[remote_index].carrier;
+            if owner_is_sink {
+                local.prepare_cord(
+                    &self.host,
+                    root,
+                    &proposal.wake,
+                    &proposal.plan,
+                    &cord,
+                    true,
+                )?;
+            } else {
+                remote.arm_fragment_cord(&cord)?;
+            }
+            remote.send_prepare_fragment_cord(&cord)?;
+            local.prepare_cord(
+                &self.host,
+                root,
+                &proposal.wake,
+                &proposal.plan,
+                &cord,
+                false,
+            )?;
+            remote.receive_prepared_fragment_cord(&cord)?;
+        } else {
+            cohort.prepared[sink_index]
+                .carrier
+                .arm_fragment_cord(&cord)?;
+            cohort.prepared[sink_index]
+                .carrier
+                .send_prepare_fragment_cord(&cord)?;
+            cohort.prepared[source_index]
+                .carrier
+                .send_prepare_fragment_cord(&cord)?;
+            cohort.prepared[sink_index]
+                .carrier
+                .receive_prepared_fragment_cord(&cord)?;
+            cohort.prepared[source_index]
+                .carrier
+                .receive_prepared_fragment_cord(&cord)?;
+        }
         Ok(true)
     }
 }

@@ -205,9 +205,6 @@ impl Owner {
             &sources,
             &selection,
         )?;
-        if partitions.includes_coordinator {
-            return Err("selected coordinator fragments require local cohort execution".into());
-        }
         if !selection.masks.is_empty() {
             return Err(
                 "selected cohort Mask execution requires the coordinator Face and Show route"
@@ -359,6 +356,8 @@ impl CohortWorker {
                     && receipt["stop_reason"] == "service-deadline"
                     && receipt["global_play"] == serde_json::json!(self.cohort.play())
                     && self.cohort.matches_member_releases(&receipt["members"])
+                    && (receipt["owner_fragment"].is_null()
+                        || receipt["owner_fragment"]["release"] == "released")
                     && (receipt["resident"].is_null()
                         || receipt["resident"]["release"] == "released")
             })

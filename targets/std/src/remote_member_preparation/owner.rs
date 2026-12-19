@@ -6,8 +6,8 @@ use conduit_core::{bind_sign, FragmentId, HostAdvertisement, HostId};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl StdHost {
-    /// Prepare the coordinating Host's untimed fragment assignment before
-    /// authenticating remote participants. Fragment admission spends one
+    /// Prepare the coordinating Host's untimed fragment assignment.
+    /// Fragment admission spends one
     /// local Play sequence per fragment. The returned receipt names the
     /// Body Play at the next sequence, which remains available for the
     /// ordinary exact-coverage acknowledgment.
@@ -20,6 +20,22 @@ impl StdHost {
         plan: &BodyPlan,
         timer: &mut impl TimerAdapter,
     ) -> Result<PreparedMemberFragments, String> {
+        let play = self.prospective_owner_fragment_play(wake, plan)?;
+        let mut ticket = self.prepare_member_fragments(wake, plan, &play, None, timer)?;
+        if self.next_kernel_play_sequence != play.play_sequence {
+            self.release_member_fragment_preparation(&mut ticket)?;
+            return Err("coordinating Host preparation spent unexpected Play sequences".into());
+        }
+        Ok(ticket)
+    }
+
+    /// Exact prospective Body Play after preparing the selected local children.
+    /// The caller must retain exclusive Host custody before admitting them.
+    pub fn prospective_owner_fragment_play(
+        &self,
+        wake: &Wake,
+        plan: &BodyPlan,
+    ) -> Result<BodyPlayIdentity, String> {
         let provisional = self.prospective_body_play(wake, plan)?;
         let scope =
             PreparedBodyFragment::prepare_for_host(wake, plan, &provisional, self.advertisement())
@@ -31,13 +47,7 @@ impl StdHost {
             .checked_add(count)
             .filter(|sequence| sequence.checked_add(1).is_some())
             .ok_or("coordinating Host Play sequence exhausted")?;
-        let play = BodyPlayIdentity::bind(plan, sequence);
-        let mut ticket = self.prepare_member_fragments(wake, plan, &play, None, timer)?;
-        if self.next_kernel_play_sequence != sequence {
-            self.release_member_fragment_preparation(&mut ticket)?;
-            return Err("coordinating Host preparation spent unexpected Play sequences".into());
-        }
-        Ok(ticket)
+        Ok(BodyPlayIdentity::bind(plan, sequence))
     }
 
     /// The caller verifies current membership and that each receipt came from

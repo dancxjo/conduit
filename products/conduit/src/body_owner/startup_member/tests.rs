@@ -287,7 +287,7 @@ fn check_fragment_member_plan(include_owner: bool) {
     owner
         .plan_fragment_member_workset(members, &plots, Some(requirement.clone()), 1000)
         .unwrap();
-    let proposed = owner.session.realization().unwrap();
+    let proposed = owner.session.realization().unwrap().clone();
     assert_eq!(proposed.plan, staged.realization().unwrap().plan);
     assert_eq!(proposed.plan.workset, expected);
     assert_eq!(proposed.plan.body_time_requirement, Some(requirement));
