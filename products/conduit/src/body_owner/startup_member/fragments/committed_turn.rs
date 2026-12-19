@@ -185,15 +185,24 @@ impl CommittedTurn {
                 .get_mut(index)
                 .filter(|fragment| fragment.identity() == &receipt.fragments[index].play)
                 .ok_or("spoken input fragment differs from its preparation receipt")?;
-            fragment.runtime_mut().deliver_local_fore(
+            let mut outside_bound = false;
+            let delivered = fragment.runtime_mut().deliver_local_fore(
                 &self.port,
                 ConnectionTrack::Payload,
                 |_, sequence, bytes| {
-                    self.bytes[..bytes.len()].copy_from_slice(bytes);
+                    let Some(buffer) = self.bytes.get_mut(..bytes.len()) else {
+                        outside_bound = true;
+                        return false;
+                    };
+                    buffer.copy_from_slice(bytes);
                     self.pending = Some((sequence, bytes.len()));
                     true
                 },
-            )?
+            )?;
+            if outside_bound {
+                return Err("committed recognition exceeds its checked turn bound".into());
+            }
+            delivered
         } else {
             false
         };
