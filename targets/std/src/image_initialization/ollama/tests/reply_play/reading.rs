@@ -18,6 +18,10 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn first_packet_pending(&self) -> bool {
+        self.next_packet == 0 && self.pending.is_some()
+    }
+
     pub(super) fn observe(&mut self, face: &Face) {
         if self.session.is_none() {
             let Some(stream) = face.properties.iter().find_map(|property| {

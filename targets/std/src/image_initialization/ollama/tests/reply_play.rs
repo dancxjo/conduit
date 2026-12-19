@@ -229,6 +229,10 @@ pub(super) fn verify(host: &mut StdHost) {
         receiver.face_overlap,
         "a committed reply row must reach the Face before the model finishes"
     );
+    assert!(
+        receiver.first_mask_packet_before_completion,
+        "the spoken Mask must pull an actual packet before the first model reply completes"
+    );
     assert_eq!(receiver.face_completed, 2);
     receiver.verify_face();
     assert_eq!(receiver.reading.completed, receiver.replies);
@@ -280,6 +284,7 @@ struct Replies {
     completed_text: Option<String>,
     overlap: bool,
     face_overlap: bool,
+    first_mask_packet_before_completion: bool,
     face_completed: u64,
     last_face: Option<Face>,
     replies: Vec<String>,
@@ -310,6 +315,8 @@ impl Replies {
             self.face_overlap = true;
         }
         self.reading.observe(&face);
+        self.first_mask_packet_before_completion |=
+            self.generated.0 == 0 && self.reading.first_packet_pending();
         self.last_face = Some(face);
     }
 
