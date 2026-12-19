@@ -377,7 +377,7 @@ impl Owner {
             } else {
                 None
             };
-            result.progressed |= local.advance_mask(mask, face)?;
+            result.progressed |= local.advance_mask(mask, face, cohort.spoken_turn.as_ref())?;
             result.pressured |= mask.is_pending();
         }
         if let (Some(local), Some(turn)) = (&mut cohort.local, &mut cohort.spoken_turn) {

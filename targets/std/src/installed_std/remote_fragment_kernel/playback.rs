@@ -34,6 +34,27 @@ fn selected_output<'a>(
 }
 
 impl InstalledRemoteFragment {
+    pub fn member_observed_speaker_is_available(
+        &self,
+        placement: &conduit_core::PlacementId,
+    ) -> bool {
+        use crate::hosted_audio::PlaybackLifecycle;
+        self.playback.as_ref().is_some_and(|playback| {
+            playback.operation == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION
+                && self.lowered.identity.placement_for_node(playback.node) == Some(placement)
+                && matches!(
+                    playback.session.lifecycle(),
+                    PlaybackLifecycle::ResolvedAvailable
+                        | PlaybackLifecycle::OpenedPrepared
+                        | PlaybackLifecycle::Started
+                        | PlaybackLifecycle::FirstFrameCommitted
+                        | PlaybackLifecycle::Active
+                        | PlaybackLifecycle::DrainRequested
+                        | PlaybackLifecycle::Drained
+                )
+        })
+    }
+
     /// Observe the selected sink before its physical process is retired.
     pub fn member_playback_report(
         &self,

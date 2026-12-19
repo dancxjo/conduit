@@ -153,6 +153,7 @@ impl MaskBoundary {
         receipt: &MemberFragmentPreparationReceipt,
         active: &mut CommittedMemberFragments,
         face: Option<Face>,
+        speaker_is_available: bool,
     ) -> Result<bool, String> {
         if self.shown.is_some() {
             return self.observe_playback(active, true);
@@ -170,6 +171,15 @@ impl MaskBoundary {
             .filter(|fragment| fragment.identity() == play)
             .ok_or("cohort Mask fragment Play differs from its receipt")?;
         if let Some(standing) = self.standing.as_mut() {
+            if !standing.bound {
+                if !speaker_is_available || face.is_none() {
+                    return Ok(false);
+                }
+                fragment
+                    .bind_standing_spoken_mask(self.planned.clone(), receipt.global_play.clone())?;
+                standing.bound = true;
+            }
+            let face = if speaker_is_available { face } else { None };
             return standing.advance(
                 fragment.runtime_mut(),
                 play,

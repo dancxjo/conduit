@@ -351,6 +351,17 @@ impl crate::StdHost {
         advertisement
             .capabilities
             .extend(crate::flow_activation::required_todo_spoken_template_offers()?);
+        if adapter.as_ref().is_some_and(|adapter| adapter.is_ryan()) {
+            let standing = conduit_std_offers::standing_spoken_show_offer();
+            advertisement
+                .capabilities
+                .retain(|offer| offer.kind_id != standing.kind_id);
+            advertisement.capabilities.push(standing);
+        } else {
+            advertisement
+                .capabilities
+                .retain(|offer| offer.kind_id.as_str() != conduit_face::STANDING_SPOKEN_SHOW_KIND);
+        }
         if adapter.is_some() {
             let projection = conduit_std_offers::generated_stream_speech_offer();
             advertisement

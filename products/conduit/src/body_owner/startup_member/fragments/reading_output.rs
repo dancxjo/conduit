@@ -66,6 +66,7 @@ pub(super) struct ReadingOutput {
     input: PortId,
     output: PortId,
     provider_sha256: String,
+    speaker: conduit_core::PlacementId,
     next_input: u64,
     next_reply: u64,
     pending: Option<InFlightReading>,
@@ -169,6 +170,7 @@ impl ReadingOutput {
                 input: input.front_port_id.clone(),
                 output: output.front_port_id.clone(),
                 provider_sha256: host.selected_spoken_reply_digest(voice)?,
+                speaker: speaker.placement_id.clone(),
                 next_input: 0,
                 next_reply: 0,
                 pending: None,
@@ -176,6 +178,23 @@ impl ReadingOutput {
             });
         }
         Ok(selected)
+    }
+
+    pub(super) fn is_available(
+        &self,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &CommittedMemberFragments,
+    ) -> bool {
+        receipt
+            .fragments
+            .iter()
+            .find(|part| part.fragment_id == self.fragment && part.play.plan_id == self.plan)
+            .and_then(|part| active.iter().find(|member| member.identity() == &part.play))
+            .is_some_and(|member| {
+                member
+                    .runtime()
+                    .member_observed_speaker_is_available(&self.speaker)
+            })
     }
 
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {

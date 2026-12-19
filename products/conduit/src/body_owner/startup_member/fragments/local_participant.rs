@@ -181,12 +181,16 @@ impl LocalParticipant {
         &mut self,
         mask: &mut super::mask_boundary::MaskBoundary,
         face: Option<conduit_face::Face>,
+        turn: Option<&super::committed_turn::CommittedTurn>,
     ) -> Result<bool, String> {
         let active = self
             .active
             .as_mut()
             .ok_or("selected Mask fragments are not committed")?;
-        mask.advance(self.prepared.receipt(), active, face)
+        let receipt = self.prepared.receipt();
+        let speaker_is_available =
+            turn.is_some_and(|turn| turn.speaker_is_available(receipt, active));
+        mask.advance(receipt, active, face, speaker_is_available)
     }
 
     pub(super) fn advance_spoken_turn(

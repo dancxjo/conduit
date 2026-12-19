@@ -95,6 +95,16 @@ impl CommittedTurn {
         Ok(selected)
     }
 
+    pub(super) fn speaker_is_available(
+        &self,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &CommittedMemberFragments,
+    ) -> bool {
+        self.output
+            .as_ref()
+            .is_some_and(|output| output.is_available(receipt, active))
+    }
+
     pub(super) fn reading_receipt(&self) -> Option<serde_json::Value> {
         self.output.as_ref()?.receipt()
     }
