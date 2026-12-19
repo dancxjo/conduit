@@ -200,6 +200,47 @@ fn streaming_operation_synthesizes_ordered_segments_until_input_closes() {
 }
 
 #[test]
+fn reply_warm_start_keeps_the_first_segment_queued_until_ready() {
+    let mut operation = SpeechSynthesisBack {
+        continuation: value(9, 1),
+        pending: None,
+        next_request: 0,
+        emitted_blocks: 0,
+        maximum_blocks: 4,
+        maximum_input: conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
+        maximum_output: conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES,
+        streaming: true,
+        input_closed: false,
+        warm_start: true,
+        started: false,
+        finished: false,
+    };
+    let segment = value(1, 128);
+
+    let (outcome, warmup) = input_step(&mut operation, segment);
+    assert_eq!(outcome, StepOutcome::Progress);
+    assert_eq!(
+        warmup.test_host_request().map(|request| request.0),
+        Some(RequestId(0))
+    );
+    assert_eq!(warmup.test_output(PortId(0)), None);
+    assert!(!warmup.test_consumed(PortId(0)));
+
+    let (outcome, ready) = completion_step(&mut operation, 0, None);
+    assert_eq!(outcome, StepOutcome::Progress);
+    assert_eq!(ready.test_output(PortId(0)), None);
+    assert!(ready.test_host_request().is_none());
+
+    let (outcome, synthesis) = input_step(&mut operation, segment);
+    assert_eq!(outcome, StepOutcome::Progress);
+    assert_eq!(
+        synthesis.test_host_request().map(|request| request.0),
+        Some(RequestId(1))
+    );
+    assert!(synthesis.test_consumed(PortId(0)));
+}
+
+#[test]
 fn fake_provider_emits_three_canonical_contiguous_profile_blocks() {
     let blocks: [Vec<u8>; 3] = core::array::from_fn(|index| {
         let header = conduit_audio::PcmFrameHeader::new(
