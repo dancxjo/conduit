@@ -1599,6 +1599,17 @@ impl StdHost {
         &self,
         grant_id: &str,
     ) -> Result<conduit_core::AuthorityGrant, String> {
+        self.selected_playback_grant(
+            grant_id,
+            conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION,
+        )
+    }
+
+    fn selected_playback_grant(
+        &self,
+        grant_id: &str,
+        implementation: &str,
+    ) -> Result<conduit_core::AuthorityGrant, String> {
         let playback = self
             .playback
             .as_ref()
@@ -1612,10 +1623,7 @@ impl StdHost {
             .advertisement
             .capabilities
             .iter()
-            .find(|offer| {
-                offer.implementation.implementation_id.as_str()
-                    == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-            })
+            .find(|offer| offer.implementation.implementation_id.as_str() == implementation)
             .ok_or_else(|| "selected playback capability is not advertised".to_string())?;
         let requirement = capability
             .authority_requirements

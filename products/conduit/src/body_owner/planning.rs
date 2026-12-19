@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 #[path = "planning/chat.rs"]
 mod chat;
+#[path = "planning/reading_output.rs"]
+mod reading_output;
 
 impl Owner {
     pub(in super::super) fn set_foreground_plot_name(
@@ -229,6 +231,11 @@ impl Owner {
             &mut connection_queues,
             &mut boundaries,
         )?;
+        let reading =
+            reading_output::admit(plot, &self.host, &mut connection_queues, &mut boundaries)?;
+        if let Some(reading) = &reading {
+            grants.extend(reading.grants.iter().cloned());
+        }
         let has_patchbay_owner = match plot.input_bindings.as_slice() {
             [binding]
                 if binding.front_port_id.as_str() == "interaction"
@@ -295,6 +302,20 @@ impl Owner {
             &boundaries,
         )
         .map_err(debug)?;
+        let plan = if let Some(reading) = reading {
+            if !plan.realization_backs.is_empty() {
+                return Err("selected spoken output may not discard Plot Back provenance".into());
+            }
+            conduit_planner::seal_exact_plan_with_selected_realizations(
+                plan,
+                &hosts,
+                &[reading.realization],
+                &[reading.resource],
+            )
+            .map_err(debug)?
+        } else {
+            plan
+        };
         Ok(BodyPlotPlan {
             plot: resident.clone(),
             plan,

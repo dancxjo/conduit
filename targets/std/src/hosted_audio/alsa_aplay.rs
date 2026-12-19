@@ -75,7 +75,7 @@ pub struct PlaybackReport {
 }
 
 impl PlaybackMetrics {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             blocks_committed: 0,
             frames_committed: 0,
@@ -590,7 +590,7 @@ mod tests {
         let mut encoded = frame(0, false);
         encoded[1..5].copy_from_slice(&44_100_u32.to_le_bytes());
         let header = PcmFrameHeader::decode_frame(&encoded).unwrap().0;
-        let mut session = AlsaAplaySession::resolved(selection());
+        let session = AlsaAplaySession::resolved(selection());
         assert_eq!(
             session.validate_header(header),
             Err(PlaybackFailure::InvalidPcm)

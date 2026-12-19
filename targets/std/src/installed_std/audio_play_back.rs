@@ -440,6 +440,8 @@ mod tests {
     #[test]
     fn input_is_serialized_and_close_requests_exact_drain() {
         let mut operation = AudioPlayBack {
+            observed: false,
+            maximum_input: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
             work: super::super::audio_stream_budget::AudioStreamBudget::playback_for_test(),
             pending: None,
             next_request: 0,

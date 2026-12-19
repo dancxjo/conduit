@@ -30,6 +30,41 @@ impl crate::StdHost {
         Ok(())
     }
 
+    /// Planning evidence for the explicitly attached direct speaker.
+    pub fn selected_observed_speaker_for_reading(
+        &self,
+    ) -> Result<
+        (
+            conduit_core::AuthorityGrant,
+            conduit_core::RealizationAdvertisement,
+            conduit_core::ResourceObservation,
+        ),
+        String,
+    > {
+        let grant = self.selected_playback_grant(
+            "grant/selected-spoken-reading",
+            conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION,
+        )?;
+        let selected = self
+            .playback
+            .as_ref()
+            .ok_or("spoken reading has no selected speaker")?;
+        let host = self.advertisement.host_id.clone();
+        let realization = selected
+            .observed_reply_realization(host.clone())
+            .ok_or("spoken reading requires a direct speaker")?;
+        if selected.checked_base_entry().is_none()
+            || realization.capability_id != grant.capability_id
+        {
+            return Err("spoken reading speaker lacks the checked selected Base".into());
+        }
+        let observed = selected.resource_observation(
+            host,
+            conduit_core::SignId::from("sign/selected-spoken-reading-speaker"),
+        );
+        Ok((grant, realization, observed))
+    }
+
     /// Retained provider identity for a selected reply-stream placement.
     pub fn selected_spoken_reply_digest(
         &self,
