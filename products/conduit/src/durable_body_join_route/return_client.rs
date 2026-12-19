@@ -139,6 +139,17 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
+    // Pinned peers can disagree slightly about wall time. Wait for the
+    // issued instant without admitting a future or expired challenge.
+    const MAXIMUM_ISSUANCE_WAIT: Duration = Duration::from_millis(100);
+    let until_issued = Duration::from_millis(
+        challenge
+            .issued_at_millis
+            .saturating_sub(current_time_millis()?),
+    );
+    if !until_issued.is_zero() && until_issued <= MAXIMUM_ISSUANCE_WAIT.min(timeout) {
+        std::thread::sleep(until_issued);
+    }
     let proof = super::super::membership::sign_return_challenge(
         state,
         prior,
