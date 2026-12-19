@@ -64,7 +64,7 @@ impl StandingShow {
                 _ => Err("standing Mask Face admission disagrees with its occurrence".into()),
             };
         }
-        let mut observed = None;
+        let mut observed: Option<Result<MaskShow, String>> = None;
         let delivered = runtime.deliver_local_fore(
             output,
             ConnectionTrack::Payload,

@@ -228,15 +228,17 @@ impl CommittedTurn {
                         .refresh(face, show)
                         .map_err(|error| format!("refresh spoken reply: {error:?}"))?;
                 } else {
-                    let mut fresh = reply_streams(&face)
-                        .filter(|stream| !pending.prior_streams.contains(*stream));
-                    let Some(stream) = fresh.next() else {
-                        return Ok(false);
+                    let stream = {
+                        let mut fresh = reply_streams(&face)
+                            .filter(|stream| !pending.prior_streams.contains(*stream));
+                        let Some(stream) = fresh.next() else {
+                            return Ok(false);
+                        };
+                        if fresh.any(|other| other != stream) {
+                            return Err("spoken turn has more than one new Chat reply".into());
+                        }
+                        stream.to_owned()
                     };
-                    if fresh.any(|other| other != stream) {
-                        return Err("spoken turn has more than one new Chat reply".into());
-                    }
-                    let stream = stream.to_owned();
                     pending.reader = Some(
                         SpokenChatReply::new(face, show, &stream)
                             .map_err(|error| format!("prepare spoken reply: {error:?}"))?,

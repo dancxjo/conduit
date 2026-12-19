@@ -240,7 +240,7 @@ impl MaskBoundary {
                 _ => return Err("cohort Mask Face admission disagrees with its occurrence".into()),
             }
         }
-        let mut decoded = None;
+        let mut decoded: Option<Result<DirectArtifactAcknowledgedSpokenShow, String>> = None;
         let delivered = fragment.runtime_mut().deliver_local_fore(
             &self.output,
             ConnectionTrack::Payload,
