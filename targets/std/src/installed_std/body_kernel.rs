@@ -185,7 +185,7 @@ impl<'a> BodyKernel<'a> {
             fore_inputs,
             sequential_fore,
             has_fore_output,
-            None,
+            &[],
             None,
             #[cfg(target_os = "linux")]
             None,
@@ -216,7 +216,7 @@ impl<'a> BodyKernel<'a> {
             fore_inputs,
             sequential_fore,
             has_fore_output,
-            None,
+            &[],
             sources.as_ref(),
             #[cfg(target_os = "linux")]
             selected_file,
@@ -251,7 +251,7 @@ impl<'a> BodyKernel<'a> {
             &[],
             true,
             true,
-            Some(queue),
+            &[queue],
             sources.as_ref(),
             #[cfg(target_os = "linux")]
             selected_file,
