@@ -214,6 +214,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
             | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
             | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+            | conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION
+            | conduit_std_offers::SEEDED_TEXT_FLOW_IMPLEMENTATION
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
             | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION

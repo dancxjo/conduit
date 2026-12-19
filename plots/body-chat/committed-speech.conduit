@@ -1,4 +1,8 @@
 # A human conversation with one body. Provider and Presenter choices remain Plan truth.
+plot chat-feedback-seed (
+    wake: Boolean...| >> seed: Text...|
+) = ("")
+
 plot body-chat (
     >> interaction: FaceInteraction...|
     >> spoken-turn: ChatMessage...|
@@ -11,7 +15,9 @@ plot body-chat (
     spoken-text: speech/committed-turn-to-text
     messages: flow/merge/finite
     context: body/conversation-context
-    prompt: body/chat-prompt
+    prompt: body/seeded-chat-prompt
+    wake: body/wake
+    feedback: state/seeded/text-flow
     model: llm/generate-reply-events(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 256, maximum-work-units = 4096, maximum-history-items = 0)
     text: llm/completed-reply-to-text
     commit: speech/commit-streaming-replies
@@ -28,7 +34,9 @@ plot body-chat (
     prompt.human-message >> ui.human-message
     prompt.request >> model.request
     model.result >> text.reply
-    text.text >> prompt.response
+    wake.pulse >> chat-feedback-seed() >> feedback.seed
+    text.text >> feedback.next
+    feedback.current >> prompt.response
     model.result >> commit.generated
     commit.segments >> ui.body-reply
 }

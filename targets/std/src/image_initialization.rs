@@ -114,6 +114,8 @@ impl StdHost {
                     | conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION
                     | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                    | conduit_std_offers::SEEDED_BODY_CHAT_PROMPT_IMPLEMENTATION
+                    | conduit_std_offers::SEEDED_TEXT_FLOW_IMPLEMENTATION
                     | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
@@ -391,6 +393,19 @@ impl StdHost {
         {
             candidate_capabilities.push(conduit_std_offers::reply_segment_std_offer());
         }
+        candidate_capabilities.extend(
+            [
+                conduit_std_offers::seeded_body_chat_prompt_std_offer(),
+                conduit_std_offers::seeded_text_flow_offer(),
+            ]
+            .into_iter()
+            .filter(|offer| {
+                manifest
+                    .implementations
+                    .iter()
+                    .any(|id| id == offer.implementation.implementation_id.as_str())
+            }),
+        );
         presentation::project_selected(&manifest.implementations, &mut candidate_capabilities);
         initial.project_native(
             &config,

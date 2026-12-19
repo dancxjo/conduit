@@ -136,6 +136,62 @@ mod tests {
         let authored = source.expand_entry_for_authoring().unwrap();
         assert_eq!(authored.expanded.name, "resident-body-chat");
         assert_eq!(authored.input_bindings.len(), 2);
+        let expanded = &authored.expanded;
+        let gear = |kind| {
+            &expanded
+                .gears
+                .iter()
+                .find(|gear| gear.kind_id.as_str() == kind)
+                .unwrap()
+                .gear_id
+        };
+        let wired = |src, output, dest, input| {
+            expanded.connections.iter().any(|cord| {
+                &cord.source_gear_id == src
+                    && cord.source_port_id.as_str() == output
+                    && &cord.sink_gear_id == dest
+                    && cord.sink_port_id.as_str() == input
+            })
+        };
+        let model = gear(conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND);
+        let feedback = gear(conduit_semantic_catalog::SEEDED_TEXT_FLOW_KIND);
+        let prompt = gear(conduit_chat::SEEDED_BODY_CHAT_PROMPT_KIND);
+        let completed = gear("llm/completed-reply-to-text");
+        let commits = gear("speech/commit-streaming-replies");
+        let face = gear(conduit_chat::CHAT_AUTHORED_STATE_KIND);
+        let startup = expanded
+            .connections
+            .iter()
+            .find(|cord| &cord.sink_gear_id == feedback && cord.sink_port_id.as_str() == "seed")
+            .unwrap();
+        let seed = expanded
+            .gears
+            .iter()
+            .find(|gear| gear.gear_id == startup.source_gear_id)
+            .unwrap();
+        let [program] = seed.configuration.as_slice() else {
+            panic!("one checked seed expression program");
+        };
+        let conduit_core::ConfigurationValue::Text(program) = &program.value else {
+            panic!("the seed expression has a portable program");
+        };
+        let program = conduit_plot::PortableExpressionProgram::from_canonical_hex(program).unwrap();
+        let offer =
+            conduit_std_offers::pure_expression_std_offer(&program, seed.inputs[0].temporal)
+                .unwrap();
+        assert!(seed.accepts_realization(&offer));
+        assert!(wired(
+            gear("body/wake"),
+            "pulse",
+            &seed.gear_id,
+            seed.inputs[0].port_id.as_str()
+        ));
+        assert!(wired(model, "result", completed, "reply"));
+        assert!(wired(completed, "text", feedback, "next"));
+        assert!(wired(feedback, "current", prompt, "response"));
+        assert!(wired(model, "result", commits, "generated"));
+        assert!(wired(commits, "segments", face, "body-reply"));
+
         assert!(authored
             .expanded
             .gears
