@@ -126,6 +126,7 @@ struct Owner<'a> {
     queue: &'a BodyLiveForeQueue,
     first: &'static str,
     ledger: FaceInteractionLedger,
+    request_names: [Option<String>; 2],
     chat: ChatFaceState,
     faces: Vec<Face>,
 }
@@ -138,10 +139,11 @@ impl ChatInteractionHost for Owner<'_> {
     fn complete_submission(&mut self, request: HostCallRequest) -> Result<(), String> {
         self.ledger
             .finish_front(FaceInteractionDisposition::Accepted {
-                operation_request_id: format!(
-                    "fixture/chat/{}/{}",
-                    request.node.0, request.request.0
-                ),
+                operation_request_id: self
+                    .request_names
+                    .get_mut(request.request.0 as usize)
+                    .and_then(Option::take)
+                    .ok_or("missing prepared Chat request name")?,
             })
             .map(|_| ())
             .map_err(|error| format!("{error:?}"))
@@ -268,7 +270,8 @@ fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInter
     let mut owner = Owner {
         queue: &queue,
         first,
-        ledger: FaceInteractionLedger::new(2, 2).unwrap(),
+        ledger: FaceInteractionLedger::new_with_prepared_evidence(2, 2, 1).unwrap(),
+        request_names: [Some("fixture/chat/0".into()), Some("fixture/chat/1".into())],
         chat: ChatFaceState::new(ChatFaceConfiguration {
             title: "Chat".into(),
             history_label: "Conversation".into(),
@@ -319,6 +322,17 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
     assert!(second.text.iter().any(|item| item.text == SPOKEN));
     assert_eq!(ledger.queued_len(), 0);
     assert_eq!(ledger.evidence().len(), 2);
+    for (evidence, expected) in ledger
+        .evidence()
+        .iter()
+        .zip(["fixture/chat/0", "fixture/chat/1"])
+    {
+        assert!(matches!(
+            &evidence.disposition,
+            FaceInteractionDisposition::Accepted {operation_request_id}
+                if operation_request_id == expected
+        ));
+    }
 }
 
 #[test]
