@@ -144,7 +144,7 @@ fn selected_chat_and_clock_share_one_body_play() {
         chat_current.face.basis.wake_id,
         clock_current.face.basis.wake_id
     );
-    assert_eq!(chat_return.face.basis.wake_id, Some(wake.wake_id));
+    assert_eq!(chat_return.face.basis.wake_id.as_ref(), Some(&wake.wake_id));
     assert!(chat_return
         .face
         .text
@@ -156,6 +156,52 @@ fn selected_chat_and_clock_share_one_body_play() {
         .iter()
         .any(|entry| entry.identity == subject));
     use conduit_std_host::spoken_face_mask::{ReaderCommand, SpokenFaceSession};
+    // Supply a fixture-composed contribution to exercise the same Face and
+    // Show for an explicit clock request while Chat remains selected.
+    let mut conversation = chat_fragment.clone();
+    conversation
+        .subjects
+        .extend(clock_fragment.subjects.clone());
+    conversation
+        .properties
+        .extend(clock_fragment.properties.clone());
+    conversation
+        .disclosures
+        .extend(clock_fragment.disclosures.clone());
+    let conversation = project(&conversation, 7);
+    let conversation_show = fixture::available_mask_show(&conversation.face);
+    let mut conversation_reader =
+        SpokenFaceSession::new(conversation.face.clone(), conversation_show.clone()).unwrap();
+    conversation_reader
+        .command(
+            &conversation.face,
+            &conversation_show,
+            ReaderCommand::Summary,
+            1,
+        )
+        .unwrap();
+    let opening = conversation_reader.take_text_readout().unwrap().unwrap();
+    assert!(opening.clauses.iter().all(|text| !text.contains("4:00 PM")));
+    conversation_reader
+        .command(
+            &conversation.face,
+            &conversation_show,
+            ReaderCommand::ReadCurrentTime,
+            2,
+        )
+        .unwrap();
+    let requested = conversation_reader.take_text_readout().unwrap().unwrap();
+    assert_eq!(requested.clauses, ["It is 4:00 PM."]);
+    assert_eq!(
+        conversation.face.basis.wake_id,
+        chat_current.face.basis.wake_id
+    );
+    assert!(conversation
+        .face
+        .actions
+        .iter()
+        .any(|action| action.identity == conduit_chat::CHAT_SEND_ACTION));
+
     let clock_show = fixture::available_mask_show(&clock_current.face);
     let mut reader =
         SpokenFaceSession::new(clock_current.face.clone(), clock_show.clone()).unwrap();
