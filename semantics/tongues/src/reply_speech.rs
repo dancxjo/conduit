@@ -124,8 +124,7 @@ impl CommittedReplySpeech {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ReplySpeechRefusal> {
-        let segment = committed_reply_segment_bytes(bytes)?;
-        let reply = u64::from_le_bytes(bytes[8..16].try_into().expect("checked reply header"));
+        let (reply, segment) = committed_reply_parts(bytes)?;
         match segment {
             Some(segment) => Ok(Self::Segment {
                 reply,
@@ -139,15 +138,21 @@ impl CommittedReplySpeech {
 /// Check the reply framing and return the unchanged nested segment envelope.
 /// The receiving segment Gear still validates its own envelope.
 pub fn committed_reply_segment_bytes(bytes: &[u8]) -> Result<Option<&[u8]>, ReplySpeechRefusal> {
+    committed_reply_parts(bytes).map(|(_, segment)| segment)
+}
+
+/// Borrow the nested segment and the exact enclosing reply ordinal.
+pub fn committed_reply_parts(bytes: &[u8]) -> Result<(u64, Option<&[u8]>), ReplySpeechRefusal> {
     if !(HEADER_BYTES..=MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES).contains(&bytes.len())
         || bytes.get(..8) != Some(MAGIC)
     {
         return Err(ReplySpeechRefusal::Encoding);
     }
     let payload = &bytes[HEADER_BYTES..];
+    let reply = u64::from_le_bytes(bytes[8..16].try_into().expect("checked reply header"));
     match bytes[16] {
-        0 if !payload.is_empty() => Ok(Some(payload)),
-        1 if payload.is_empty() => Ok(None),
+        0 if !payload.is_empty() => Ok((reply, Some(payload))),
+        1 if payload.is_empty() => Ok((reply, None)),
         _ => Err(ReplySpeechRefusal::Encoding),
     }
 }

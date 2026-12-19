@@ -15,16 +15,18 @@ pub(super) static FACTORY: BackFactory = BackFactory {
 pub(super) struct ReplySegmentBack {
     output: Box<[u8]>,
     length: usize,
+    reply: u64,
+    reply_open: bool,
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for ReplySegmentBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         let port = PortId(0);
         if io.input(port).is_some() {
-            let segment = bytes
+            let event = bytes
                 .input(port)
-                .and_then(|input| conduit_tongues::committed_reply_segment_bytes(input).ok());
-            let Some(segment) = segment else {
+                .and_then(|input| conduit_tongues::committed_reply_parts(input).ok());
+            let Some((reply, segment)) = event.filter(|(reply, _)| *reply == self.reply) else {
                 return StepOutcome::Fail(Failure {
                     code: FailureCode::InvalidInput,
                     detail: 0,
@@ -38,11 +40,27 @@ impl<const PORTS: usize> StepBack<PORTS> for ReplySegmentBack {
                 self.length = segment.len();
                 io.send_prepared(port, self.length as u32)
                     .expect("ready reply segment output");
+                self.reply_open = true;
+            } else {
+                let Some(next) = self.reply.checked_add(1) else {
+                    return StepOutcome::Fail(Failure {
+                        code: FailureCode::InvalidInput,
+                        detail: 1,
+                    });
+                };
+                self.reply = next;
+                self.reply_open = false;
             }
             io.consume(port).expect("present committed reply event");
             return StepOutcome::Progress;
         }
         if io.input_closed(port) {
+            if self.reply_open {
+                return StepOutcome::Fail(Failure {
+                    code: FailureCode::InvalidInput,
+                    detail: 2,
+                });
+            }
             io.consume_closed(port)
                 .expect("committed reply Flow closed");
             return StepOutcome::Complete;
@@ -97,5 +115,7 @@ fn prepare(placement: &PlannedGear, _: &mut HostedValueStore) -> Result<Installe
         output: vec![0; conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES]
             .into_boxed_slice(),
         length: 0,
+        reply: 0,
+        reply_open: false,
     }))
 }
