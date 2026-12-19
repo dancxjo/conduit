@@ -99,4 +99,5 @@ pub(super) fn admit(
 }
 
 #[cfg(test)]
+#[path = "chat/tests.rs"]
 mod tests;

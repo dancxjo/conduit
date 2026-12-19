@@ -7,6 +7,7 @@ use conduit_core::{
 };
 use std::collections::BTreeMap;
 
+#[path = "planning/chat.rs"]
 mod chat;
 
 impl Owner {
