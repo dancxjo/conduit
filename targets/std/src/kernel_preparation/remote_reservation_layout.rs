@@ -195,6 +195,60 @@ mod tests {
     }
 
     #[test]
+    fn remote_reservation_funds_owned_content_identity() {
+        use conduit_core::{
+            ResourceAccessMode, ResourceContentOffer, ResourceContentRequirement,
+            ResourceRetention, ResourceSemanticIdentity, ResourceSharing, ResourceVersionIdentity,
+        };
+        let fixture = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        let ad = fixture.source_advertisement;
+        let mut fragment = fixture
+            .plan
+            .fragments
+            .into_iter()
+            .find(|fragment| fragment.host_id == ad.host_id)
+            .unwrap();
+        let ledger = KernelResourceLedger::new(&ad).unwrap();
+        let initial = ledger.remote_reservation_backing_bytes(&fragment).unwrap();
+        let binding = ResourceBinding {
+            pool_id: "speech/provider".into(),
+            class_id: "speech/provider-slot".into(),
+            units: 1,
+            protected: None,
+            compute: None,
+            content: Some(ResourceContentOffer {
+                contract: ResourceContentRequirement {
+                    identity: ResourceSemanticIdentity::from_digest([1; 32]),
+                    version: ResourceVersionIdentity::from_digest([2; 32]),
+                    content_profile: "speech/provider-content".into(),
+                    maximum_bytes: 4096,
+                    maximum_items: 1,
+                    retention: ResourceRetention::Boot,
+                    sharing: ResourceSharing::ImmutableReadMany,
+                    access: ResourceAccessMode::ReadPublished,
+                    generation_slots: 1,
+                    reader_leases: 1,
+                    publication_slots: 0,
+                    sensitive: false,
+                },
+                owner_host: ad.host_id.clone(),
+                owner_boot: ad.boot_id.clone(),
+                base_id: "speech/provider-base".into(),
+                residence_profile: "speech/provider-residence".into(),
+            }),
+        };
+        let measured = crate::allocation_probe::begin();
+        let cloned = binding.clone();
+        let backing = measured.finish_bytes();
+        assert_eq!(cloned, binding);
+        fragment.placements[0].resources.push(binding);
+        assert_eq!(
+            ledger.remote_reservation_backing_bytes(&fragment).unwrap(),
+            initial + size_of::<ResourceBinding>() + backing
+        );
+    }
+
+    #[test]
     fn selected_remote_reservation_requires_the_original_counter_and_exact_bytes() {
         let exact = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
         let advertisement = &exact.source_advertisement;
