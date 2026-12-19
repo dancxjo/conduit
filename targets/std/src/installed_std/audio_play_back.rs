@@ -97,8 +97,11 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             };
         }
 
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed || self.next_request >= self.work.blocks {
+            if self.closed || self.next_request >= self.work.blocks {
                 return step_fail(60);
             }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input) else {
@@ -142,7 +145,7 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             return StepOutcome::Progress;
         }
 
-        if io.input_closed(PortId(0)) && self.pending.is_none() && !self.closed {
+        if io.input_closed(PortId(0)) && !self.closed {
             let request = RequestId(self.next_request);
             let Ok(input) = BoundedValueRef::new(self.drain_marker, self.maximum_input) else {
                 return step_fail(62);
@@ -430,86 +433,5 @@ pub(super) fn failure_outcome(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use conduit_kernel::{
-        scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
-        HostCallOutcome,
-    };
-
-    #[test]
-    fn input_is_serialized_and_close_requests_exact_drain() {
-        let mut operation = AudioPlayBack {
-            observed: false,
-            maximum_input: conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
-            work: super::super::audio_stream_budget::AudioStreamBudget::playback_for_test(),
-            pending: None,
-            next_request: 0,
-            drain_marker: ValueRef {
-                slot: 9,
-                generation: 1,
-                byte_len: 1,
-            },
-            draining: false,
-            closed: false,
-        };
-        let header = conduit_audio::PcmFrameHeader::new(
-            conduit_audio::PcmSampleRepresentation::Signed16LittleEndian,
-            48000,
-            conduit_audio::PcmChannelLayout::StereoLeftRight,
-            1,
-            1,
-            0,
-            false,
-        )
-        .unwrap();
-        let mut encoded = header.encode().to_vec();
-        encoded.extend_from_slice(&[0; 4]);
-        let value = ValueRef {
-            slot: 2,
-            generation: 1,
-            byte_len: encoded.len() as u32,
-        };
-        let mut io = StepIo::test_frame([Some(value)], [false], [None], None, 8);
-        assert_eq!(
-            operation.step(&mut io, &StepInputBytes::test_frame([Some(&encoded)], None)),
-            StepOutcome::Progress
-        );
-        assert_eq!(
-            io.test_host_request()
-                .map(|request| (request.0, request.2.value)),
-            Some((RequestId(0), value))
-        );
-        assert!(io.test_consumed(PortId(0)));
-        let mut io = StepIo::test_frame(
-            [None],
-            [false],
-            [None],
-            Some((
-                RequestId(0),
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output: None,
-                    failure: None,
-                },
-            )),
-            8,
-        );
-        assert_eq!(
-            operation.step(&mut io, &StepInputBytes::test_frame([None], None)),
-            StepOutcome::Progress
-        );
-        assert!(io.test_host_completion_consumed());
-        let mut io = StepIo::test_frame([None], [true], [None], None, 8);
-        assert_eq!(
-            operation.step(&mut io, &StepInputBytes::test_frame([None], None)),
-            StepOutcome::Progress
-        );
-        assert_eq!(
-            io.test_host_request()
-                .map(|request| (request.0, request.2.value)),
-            Some((RequestId(1), operation.drain_marker))
-        );
-        assert!(io.test_consumed_closed(PortId(0)));
-    }
-}
+#[path = "audio_play_back/tests.rs"]
+mod tests;
