@@ -127,7 +127,31 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         )
     })
     .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let cord_limits = authored
+        .expanded
+        .connections
+        .iter()
+        .map(|cord| {
+            let bytes = match cord.source_port_id.as_str() {
+                "message" => conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+                "value" => u32::from(conduit_core::BOOL_ENCODED_LEN),
+                other => panic!("unexpected internal Chat fixture output {other}"),
+            };
+            (
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: bytes,
+                },
+            )
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authored,
         hosts,
         &placements,
@@ -136,12 +160,12 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
             connection_bases: &Default::default(),
             line_candidates: &Default::default(),
             connection_item_capacity: 1,
-            // Keep one value in flight and fund the full committed Text.
-            connection_byte_capacity: conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+            connection_byte_capacity: 1,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &cord_limits,
         &bounds,
     )
     .unwrap();
