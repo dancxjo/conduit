@@ -353,7 +353,7 @@ fn available<T>(_: &T) -> io::Result<bool> {
     Ok(true)
 }
 #[cfg(windows)]
-fn available(pipe: &impl std::os::windows::io::AsRawHandle) -> io::Result<bool> {
+pub(crate) fn available(pipe: &impl std::os::windows::io::AsRawHandle) -> io::Result<bool> {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
