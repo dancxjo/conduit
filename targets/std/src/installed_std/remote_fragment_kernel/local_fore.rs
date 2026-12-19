@@ -38,6 +38,9 @@ impl InstalledRemoteFragment {
         self.scheduler
             .remote_egress_delivered(planned.endpoint, planned.cord, offer.sequence)
             .map_err(|error| format!("local fragment Fore delivery: {error:?}"))?;
+        self.scheduler
+            .retire_confirmed_egress_signs(planned.endpoint, planned.cord, offer.sequence)
+            .map_err(|error| format!("retire local fragment Fore delivery Signs: {error:?}"))?;
         Ok(true)
     }
 
@@ -68,6 +71,9 @@ impl InstalledRemoteFragment {
         planned
             .validate_value(bytes)
             .map_err(|error| format!("local fragment Fore contract: {error:?}"))?;
+        self.scheduler
+            .retire_consumed_fore_ingress_signs(planned.endpoint, planned.cord)
+            .map_err(|error| format!("retire consumed local Fore admission Signs: {error:?}"))?;
         self.scheduler
             .admit_remote_input(planned.endpoint, planned.cord, sequence, bytes)
             .map_err(|error| format!("local fragment Fore admission: {error:?}"))
