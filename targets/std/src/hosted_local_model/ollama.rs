@@ -50,15 +50,16 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
     }
 
     fn current_pool_health(&self) -> conduit_core::PoolRealizationHealth {
-        let current = curl_json(&self.endpoint, "/api/tags", None)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
-            .is_some_and(|inventory| {
-                inventory.models.iter().any(|candidate| {
-                    model_names_match(&candidate.name, &self.model_name)
-                        && candidate.digest == self.offer.identity.model_content_identity
-                })
-            });
+        let current =
+            runtime_state::read_only(&self.endpoint, "/api/tags", MAXIMUM_INVENTORY_BYTES)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<TagsResponse>(&bytes).ok())
+                .is_some_and(|inventory| {
+                    inventory.models.iter().any(|candidate| {
+                        model_names_match(&candidate.name, &self.model_name)
+                            && candidate.digest == self.offer.identity.model_content_identity
+                    })
+                });
         if current {
             conduit_core::PoolRealizationHealth::Ready
         } else {
