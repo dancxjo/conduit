@@ -49,8 +49,16 @@ impl ReplyPlayback {
                 #[cfg(target_os = "linux")]
                 if let PlaybackSession::Alsa(speaker) = &mut self.speaker {
                     if cooperative {
-                        if speaker.poll_write_frame(encoded)?.is_pending() {
-                            return Ok(Poll::Pending);
+                        match speaker.poll_write_frame(encoded) {
+                            Ok(Poll::Pending) => return Ok(Poll::Pending),
+                            Ok(Poll::Ready(())) => {}
+                            Err(failure) => {
+                                eprintln!(
+                                    "rehearsal speaker frame failed for reply {reply} after {} committed frames: {failure:?}",
+                                    speaker.metrics().frames_committed
+                                );
+                                return Err(failure);
+                            }
                         }
                         self.has_frames = true;
                         return Ok(Poll::Ready(None));
@@ -67,8 +75,19 @@ impl ReplyPlayback {
                 let completion = if self.has_frames {
                     match &mut self.speaker {
                         PlaybackSession::Alsa(speaker) if cooperative => {
-                            if speaker.poll_drain()?.is_pending() {
-                                return Ok(Poll::Pending);
+                            if speaker.lifecycle() != super::PlaybackLifecycle::DrainRequested {
+                                eprintln!(
+                                    "rehearsal speaker completion entered for reply {reply} after {} committed frames",
+                                    speaker.metrics().frames_committed
+                                );
+                            }
+                            match speaker.poll_drain() {
+                                Ok(Poll::Pending) => return Ok(Poll::Pending),
+                                Ok(Poll::Ready(())) => {}
+                                Err(failure) => {
+                                    eprintln!("rehearsal speaker drain failed for reply {reply}: {failure:?}");
+                                    return Err(failure);
+                                }
                             }
                         }
                         speaker => speaker.drain()?,

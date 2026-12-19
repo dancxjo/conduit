@@ -247,6 +247,7 @@ impl StreamingSpeech {
             match CommittedReplySpeech::decode(input).map_err(|_| EspeakFailure::InvalidText)? {
                 CommittedReplySpeech::Segment { reply, segment } if reply == self.reply => segment,
                 CommittedReplySpeech::Completed { reply } if reply == self.reply => {
+                    eprintln!("rehearsal Ryan received completion for reply {reply}");
                     self.reply_boundary = ReplyBoundary::Emit(reply);
                     self.reply += 1;
                     self.reply_first_frame = self.frames;
