@@ -724,6 +724,11 @@ enum Response {
         target_id: String,
         image_content_digest: String,
         advertisement: HostAdvertisement,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected_direct_speaker: Option<Box<(
+            conduit_core::RealizationAdvertisement,
+            conduit_core::ResourceObservation,
+        )>>,
     },
     BodyTruth {
         protocol: u16,
@@ -1026,6 +1031,7 @@ pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
             target_id,
             image_content_digest,
             advertisement,
+            ..
         } => Ok(DurableHostTruth {
             target_id,
             image_content_digest,
@@ -1050,6 +1056,7 @@ pub(crate) fn current(state_dir: &Path) -> Result<DurableHostTruth, String> {
             target_id,
             image_content_digest,
             advertisement,
+            ..
         } => Ok(DurableHostTruth {
             target_id,
             image_content_digest,
@@ -1496,6 +1503,11 @@ fn handle(mut request: Request, token: &[u8; 32], runtime: &mut DurableHostRunti
             target_id: truth.target_id.clone(),
             image_content_digest: truth.image_content_digest.clone(),
             advertisement: truth.advertisement.clone(),
+            selected_direct_speaker: runtime
+                .host
+                .selected_observed_speaker_for_reading()
+                .ok()
+                .map(|(_, realization, resource)| Box::new((realization, resource))),
         },
         Request::BodyInspect { protocol, .. } if protocol == PROTOCOL => runtime
             .owned_body_truth()
