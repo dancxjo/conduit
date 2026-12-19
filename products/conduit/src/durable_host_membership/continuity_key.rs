@@ -129,6 +129,18 @@ pub(crate) fn sign_member_carrier_challenge(
     if super::load_joined_credential(state, &installation)? != *credential {
         return Err("carrier credential differs from installed membership".into());
     }
+    sign_member_carrier_with_checked_scope(state, credential, actual, context, challenge, now)
+}
+
+/// Only a freshly verified installation and member credential may enter this path.
+pub(in crate::durable_host) fn sign_member_carrier_with_checked_scope(
+    state: &Path,
+    credential: &MembershipCredential,
+    actual: &HostAdvertisement,
+    context: &MemberCarrierSigningContext<'_>,
+    challenge: &conduit_body::FederationChallenge,
+    now: u64,
+) -> Result<[u8; 64], String> {
     validate_member_scope(state, credential)?;
     let record = read(&state.join("body").join(PATH))?;
     let key = SpawnInvitationSecret::from_csprng_bytes(record.secret)

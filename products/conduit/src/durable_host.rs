@@ -597,7 +597,7 @@ fn status(state_dir: &Path, json: bool) -> Result<(), String> {
 mod startup_member;
 pub(crate) use startup_member::{
     current_joined_credential, current_joined_drive_custody, current_joined_owner_pin,
-    export_member_contact, install_member_contact, sign_startup_member_challenge,
+    current_joined_startup_custody, export_member_contact, install_member_contact,
 };
 
 fn current_body_id(installation: &Installation) -> Option<&str> {
