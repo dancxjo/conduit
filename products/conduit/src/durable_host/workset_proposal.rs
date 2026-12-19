@@ -55,11 +55,18 @@ pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
             &source,
             args.entry.as_deref().ok_or("missing Source entry")?,
         )?;
-        let checked = report
-            .candidate
-            .checked_plot_id
-            .as_deref()
-            .ok_or("selected Source did not check")?;
+        let checked = report.candidate.checked_plot_id.as_deref().ok_or_else(|| {
+            match report.diagnostics.first() {
+                Some(diagnostic) => format!(
+                    "selected Source did not check for entry {:?} ({}): {}",
+                    report.requested_entry, diagnostic.code, diagnostic.summary,
+                ),
+                None => format!(
+                    "selected Source has no checked Plot for entry {:?}: {:?}",
+                    report.requested_entry, report.check,
+                ),
+            }
+        })?;
         proposed.push(conduit_body::ResidentPlot::new(
             report.snapshot.source_document_id.as_str().into(),
             checked.into(),
