@@ -59,7 +59,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("ready Body Chat prompt output");
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
+                        self.emit_human = true;
                         self.awaiting_response = io.input_connected(PortId(1));
                         if self.feedback.is_some() {
                             self.feedback = Some(Feedback::Response);
@@ -166,6 +166,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
 
     fn retains_host_call_input(&self, _request: RequestId, value: ValueRef) -> bool {
         self.queued_human == Some(value)
+    }
+
+    fn step_committed(&mut self) {
+        if self.emit_human {
+            self.queued_human = None;
+            self.emit_human = false;
+        }
     }
 
     fn cancel(&mut self) {

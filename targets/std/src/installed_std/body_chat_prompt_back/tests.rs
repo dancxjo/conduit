@@ -256,6 +256,18 @@ fn seeded_prompt_discards_only_the_seed_and_serializes_replies() {
         8,
     );
     assert_eq!(step(&mut back, &mut first_ready), StepOutcome::Progress);
+    assert_eq!(first_ready.test_output(PortId(1)), Some(human));
+    assert!(StepBack::<3>::retains_host_call_input(
+        &back,
+        RequestId(1),
+        human
+    ));
+    StepBack::<3>::step_committed(&mut back);
+    assert!(!StepBack::<3>::retains_host_call_input(
+        &back,
+        RequestId(1),
+        human
+    ));
 
     let mut early_next =
         StepIo::test_frame([Some(human), None, None], [false; 3], outputs, None, 8);
