@@ -3,6 +3,7 @@ use super::*;
 use conduit_chat::{CHAT_REPLY_SEQUENCE, CHAT_REPLY_STREAM};
 use conduit_face::FacePropertyValue;
 use conduit_tongues::{encode_speakable_segment, SpeakableSegment, SpeechCommitReason};
+use std::cell::Cell;
 
 const STREAM: &str = "fixture/committed-reply";
 const FOLLOW_UP_STREAM: &str = "fixture/committed-follow-up";
@@ -13,6 +14,7 @@ struct StreamingOwner<'a> {
     interactions: Owner<'a>,
     replies: &'a BodyLiveForeQueue,
     outputs: usize,
+    reply_credit_withheld: Cell<bool>,
 }
 
 impl StreamingOwner<'_> {
@@ -51,6 +53,13 @@ impl StreamingOwner<'_> {
 }
 
 impl BodyForeOutputAdapter for StreamingOwner<'_> {
+    fn output_has_credit(&self, port: &conduit_core::PortId, track: ConnectionTrack) -> bool {
+        port.as_str() != "chat-face"
+            || track != ConnectionTrack::Payload
+            || self.outputs != 2
+            || self.reply_credit_withheld.replace(true)
+    }
+
     fn accepts_patchbay_fore_output(&self) -> bool {
         true
     }
@@ -72,6 +81,10 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
         if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }
+        if self.outputs == 2 {
+            assert!(self.reply_credit_withheld.get());
+        }
+        assert_eq!(delivery.sequence, self.outputs as u64);
         let face: Face = serde_json::from_slice(&delivery.bytes).unwrap();
         face.validate().unwrap();
         let index = self.outputs;
@@ -186,6 +199,7 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
         interactions: fixture_owner(&actions, TYPED),
         replies: &replies,
         outputs: 0,
+        reply_credit_withheld: Cell::new(false),
     };
 
     let report = std::thread::scope(|scope| {
