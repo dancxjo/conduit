@@ -31,6 +31,8 @@ pub use experience_evidence::*;
 mod episode_loop;
 pub use episode_loop::*;
 
+mod flow_merge_text;
+pub use flow_merge_text::*;
 mod flow_state;
 pub use flow_state::*;
 mod json_snapshot;
@@ -321,6 +323,7 @@ pub fn supported_nucleus_offers() -> Vec<CapabilityOffer> {
         state_latest_scalar_offer(),
         flow_tee_scalar_offer(),
         flow_first_scalar_offer(),
+        flow_merge_text_offer(),
         flow_gate_scalar_offer(),
         state_select_scalar_offer(),
         logic_compare_scalar_offer(),
