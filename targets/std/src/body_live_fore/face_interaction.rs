@@ -24,7 +24,6 @@ impl BodyLiveForeQueue {
             return Err("FaceInteraction ingress requires one exact input Fore".into());
         };
         if port.track != ConnectionTrack::Payload
-            || port.front_port_id.as_str() != "interaction"
             || port.gear_port_id.as_str() != "interaction"
             || &port.placement_id != owner
             || port.temporal != (PortTemporal::Flow { closes: true })
