@@ -367,6 +367,7 @@ installed_step_dispatch!(
     BodyChatPrompt,
     ChatState,
     CompletedReplyText,
+    ReplySegment,
     ChatSubmit,
     ChatBoolLiteral,
     ChatCurrentConnection,

@@ -105,6 +105,7 @@ impl StdHost {
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
                     | conduit_std_offers::GENERATED_REPLY_SPEECH_COMMIT_IMPLEMENTATION
                     | conduit_std_offers::COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION
+                    | conduit_std_offers::REPLY_SEGMENT_STD_IMPLEMENTATION
             ) || projection_face.as_ref().is_some_and(|base| {
                 base.capabilities
                     .iter()
@@ -372,6 +373,13 @@ impl StdHost {
             .any(|id| id == conduit_std_offers::COMPLETED_REPLY_TO_TEXT_STD_IMPLEMENTATION)
         {
             candidate_capabilities.push(conduit_std_offers::completed_reply_to_text_std_offer());
+        }
+        if manifest
+            .implementations
+            .iter()
+            .any(|id| id == conduit_std_offers::REPLY_SEGMENT_STD_IMPLEMENTATION)
+        {
+            candidate_capabilities.push(conduit_std_offers::reply_segment_std_offer());
         }
         initial.project_native(
             &config,

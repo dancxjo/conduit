@@ -115,7 +115,7 @@ pub(in crate::installed_std) struct ReplyCommitHost {
 
 impl ReplyCommitHost {
     fn execute(&mut self, operation: &str, input: &[u8]) -> Result<Option<&[u8]>, String> {
-        use conduit_ai::GeneratedReplyEvent;
+        use conduit_ai::{view_generated_reply_event, GeneratedReplyEventView};
         if self.cancelled {
             return Err("reply speech commitment was cancelled".into());
         }
@@ -126,15 +126,15 @@ impl ReplyCommitHost {
                 {
                     return Err("reply speech stream exhausted or still draining".into());
                 }
-                let event = GeneratedReplyEvent::decode(input)
+                let event = view_generated_reply_event(input)
                     .map_err(|error| format!("decode generated reply: {error:?}"))?;
-                let is_delta = matches!(event, GeneratedReplyEvent::Delta { .. });
+                let is_delta = matches!(event, GeneratedReplyEventView::Delta { .. });
                 if is_delta && self.deltas >= conduit_ai::MAXIMUM_GENERATED_TEXT_CHUNKS {
                     return Err("reply speech stream exhausted its delta budget".into());
                 }
                 self.queued.extend(
                     self.committer
-                        .accept(event)
+                        .accept_view(event)
                         .map_err(|error| format!("commit generated reply: {error:?}"))?,
                 );
                 self.deltas += u64::from(is_delta);

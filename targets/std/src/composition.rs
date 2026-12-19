@@ -252,6 +252,7 @@ pub(super) fn build_advertisement(
             conduit_std_offers::text_literal_offer(),
             conduit_std_offers::flow_merge_text_offer(),
             conduit_std_offers::completed_reply_to_text_std_offer(),
+            conduit_std_offers::reply_segment_std_offer(),
             conduit_std_offers::text_upper_offer(),
             conduit_std_offers::text_join_offer(),
             conduit_std_offers::text_edit_document_std_offer(),

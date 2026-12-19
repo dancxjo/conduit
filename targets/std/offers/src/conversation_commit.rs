@@ -117,6 +117,24 @@ pub fn generated_reply_speech_commit_offer() -> CapabilityOffer {
     offer
 }
 
+pub const REPLY_SEGMENT_STD_IMPLEMENTATION: &str = "std/reply-segment@1";
+
+pub fn reply_segment_std_offer() -> CapabilityOffer {
+    BackOfferBuilder::new(
+        conduit_tongues::reply_segment_contract(),
+        Back {
+            capability_id: REPLY_SEGMENT_STD_IMPLEMENTATION.into(),
+            implementation_id: REPLY_SEGMENT_STD_IMPLEMENTATION.into(),
+            execution_profile_id: "std/reply-segment-kernel@1".into(),
+            artifact_id: "conduit-std-host/reply-segment@1".into(),
+            host_calls: vec![],
+            resource_requirements: vec![],
+            authority_requirements: vec![],
+        },
+    )
+    .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

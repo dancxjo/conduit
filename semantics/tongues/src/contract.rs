@@ -254,6 +254,14 @@ pub fn install_speech_commit_catalog(
     })?;
     profile
         .insert_kind(reply)
+        .map_err(|error| error.to_string())?;
+    let segment = crate::reply_segment_contract();
+    startup.insert(KindSignature {
+        kind: segment.kind_id.as_str().into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(segment)
         .map_err(|error| error.to_string())
 }
 

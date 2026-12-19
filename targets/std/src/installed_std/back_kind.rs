@@ -244,6 +244,7 @@ pub(super) enum InstalledBack {
     ChatBoolLiteral(super::chat_availability::BoolLiteral),
     ChatCurrentConnection(super::chat_availability::CurrentConnection),
     CompletedReplyText(super::completed_reply_text_back::CompletedReplyTextBack),
+    ReplySegment(super::reply_segment_back::ReplySegmentBack),
     BodyConversationContext(BodyConversationContextBack),
     LocalModel(LocalModelBack),
     LocalVision(LocalVisionBack),

@@ -135,6 +135,7 @@ mod pattern_comparison_back;
 mod pcm_profile_conversion_back;
 mod preparation;
 mod prepared_host_calls;
+mod reply_segment_back;
 #[cfg(all(test, unix))]
 mod streaming_speech_tests;
 pub(super) use preparation::{

@@ -227,7 +227,12 @@ pub(super) fn owned_backing_bytes(fragment: &conduit_core::PlanFragment) -> Resu
             .checked_add(host)
             .and_then(|bytes| {
                 bytes.checked_add(
-                    4 * (MAXIMUM_COMMITTED_SEGMENTS + 1) * placement.gear_id.as_str().len(),
+                    4 * (MAXIMUM_COMMITTED_SEGMENTS + 1)
+                        * placement.gear_id.as_str().len().max(if replies(placement) {
+                            conduit_tongues::REPLY_SPEECH_STREAM_IDENTITY_BYTES
+                        } else {
+                            0
+                        }),
                 )
             })
             .ok_or("generated speech commit backing overflow")?;
