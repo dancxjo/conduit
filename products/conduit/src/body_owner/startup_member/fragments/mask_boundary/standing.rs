@@ -109,6 +109,14 @@ impl StandingShow {
             .filter(|show| show.face_id == face.identity && show.face_revision == face.revision)
     }
 
+    pub(super) fn needs_face(&self, revision: u64) -> bool {
+        self.pending.is_none()
+            && self
+                .latest
+                .as_ref()
+                .is_none_or(|show| show.face_revision != revision)
+    }
+
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }

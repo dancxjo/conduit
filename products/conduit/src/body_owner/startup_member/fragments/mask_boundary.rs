@@ -339,10 +339,11 @@ impl MaskBoundary {
         self.shown.as_ref().map(|shown| &shown.show)
     }
 
-    pub(super) fn needs_face(&self) -> bool {
-        self.standing
-            .as_ref()
-            .map_or_else(|| self.pending.is_none(), |standing| !standing.is_pending())
+    pub(super) fn needs_face(&self, revision: u64) -> bool {
+        self.standing.as_ref().map_or_else(
+            || self.pending.is_none(),
+            |standing| standing.needs_face(revision),
+        )
     }
 
     pub(super) fn is_pending(&self) -> bool {

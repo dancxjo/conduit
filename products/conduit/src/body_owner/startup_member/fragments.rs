@@ -369,7 +369,7 @@ impl Owner {
             result.progressed |= local.deliver_chat_face(self, chat)?;
         }
         if let (Some(local), Some(mask)) = (&mut cohort.local, &mut cohort.mask) {
-            let face = if mask.needs_face()
+            let face = if mask.needs_face(self.projected_face_revision()?)
                 && (self.current_chat_fragment().is_some()
                     || (cohort.chat_face.is_none() && self.current_home_fragment().is_some()))
             {

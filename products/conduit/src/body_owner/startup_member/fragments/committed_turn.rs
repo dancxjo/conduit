@@ -17,6 +17,7 @@ const FOLLOWUP_WINDOW: Duration = Duration::from_secs(45);
 
 struct AwaitingReply {
     prior_streams: BTreeSet<String>,
+    last_examined_revision: u64,
     reader: Option<SpokenChatReply>,
     deadline: Instant,
 }
@@ -184,15 +185,12 @@ impl CommittedTurn {
                 self.reply = None;
                 return Ok(true);
             }
-            let face = owner.local_face_snapshot()?;
-            if pending
-                .reader
-                .as_ref()
-                .is_none_or(|reader| face.revision > reader.source().0.revision)
-            {
+            if owner.projected_face_revision()? > pending.last_examined_revision {
+                let face = owner.local_face_snapshot()?;
                 let Some(show) = current_spoken_show(owner, &face, mask) else {
                     return Ok(false);
                 };
+                pending.last_examined_revision = face.revision;
                 if let Some(reader) = pending.reader.as_mut() {
                     reader
                         .refresh(face, show)
@@ -305,6 +303,7 @@ impl CommittedTurn {
                         if self.output.is_some() {
                             self.reply = Some(AwaitingReply {
                                 prior_streams: reply_streams(&face).map(str::to_owned).collect(),
+                                last_examined_revision: face.revision,
                                 reader: None,
                                 deadline,
                             });
