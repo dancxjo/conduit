@@ -1,5 +1,5 @@
 //! Check Source and describe a candidate workset from retained owner evidence.
-use super::{bounded_read, installation_read, read_installation};
+use super::{bounded_read, installation_read};
 use clap::Args as ClapArgs;
 use std::path::PathBuf;
 
@@ -21,7 +21,9 @@ pub(crate) struct ProposeArgs {
 }
 
 pub(crate) fn propose(args: ProposeArgs) -> Result<(), String> {
-    let installation = read_installation(&args.state_dir.join("installation.json"))?;
+    let installation = installation_read::read_installation_for_workset_proposal(
+        &args.state_dir.join("installation.json"),
+    )?;
     let binding = installation
         .body_state
         .as_ref()

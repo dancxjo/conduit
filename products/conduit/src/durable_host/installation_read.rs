@@ -15,6 +15,12 @@ pub(super) fn read_installation_for_body_status(path: &Path) -> Result<Installat
     read(path, false, false, false)
 }
 
+/// A checked Workset proposal uses retained Body evidence and has no Host
+/// equipment admission. The caller verifies the bound biography before use.
+pub(super) fn read_installation_for_workset_proposal(path: &Path) -> Result<Installation, String> {
+    read(path, false, false, true)
+}
+
 pub(super) fn read_installation_for_equipment_change(
     path: &Path,
     change: &selected_speech::Change,
