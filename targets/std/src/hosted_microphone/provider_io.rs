@@ -72,6 +72,28 @@ impl CapturePipes {
         self.started = Instant::now();
     }
 
+    pub(super) fn retire(&mut self) -> Result<(), MicrophoneFailure> {
+        if self.status.is_none() {
+            if let Some(status) = self
+                .child
+                .try_wait()
+                .map_err(|_| MicrophoneFailure::ProviderLost)?
+            {
+                self.status = Some(status);
+                return Ok(());
+            }
+            self.child
+                .kill()
+                .map_err(|_| MicrophoneFailure::ProviderLost)?;
+            self.status = Some(
+                self.child
+                    .wait()
+                    .map_err(|_| MicrophoneFailure::ProviderLost)?,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn progress_expired(&self) -> bool {
         self.started.elapsed() >= self.timeout
     }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::installed_std::finite_microphone_host::{FiniteMicrophoneHost, Pull, PullError};
 use conduit_core::PlannedGear;
-use conduit_kernel::{HostCallDisposition, HostCallOutcome, scheduler::HostCallCancellation};
+use conduit_kernel::{scheduler::HostCallCancellation, HostCallDisposition, HostCallOutcome};
 use conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION;
 use sha2::{Digest, Sha256};
 
@@ -167,7 +167,7 @@ impl StdHost {
                 return Err("finite microphone pull identity differs".into());
             }
             Err(PullError::Provider(error)) => {
-                capture.host.cancel();
+                capture.host.cancel().map_err(|error| error.to_string())?;
                 fragment.runtime.complete_host_call(
                     request,
                     crate::installed_std::microphone_host::failure_outcome(error),
@@ -208,7 +208,7 @@ impl AdmittedRemoteFragment {
         {
             return Ok(false);
         }
-        capture.host.cancel();
+        capture.host.cancel().map_err(|error| error.to_string())?;
         self.runtime.complete_host_call(
             request,
             HostCallOutcome {
@@ -221,10 +221,11 @@ impl AdmittedRemoteFragment {
         Ok(true)
     }
 
-    pub(crate) fn retire_finite_microphone(&mut self) {
+    pub(crate) fn retire_finite_microphone(&mut self) -> Result<(), String> {
         if let Some(capture) = &mut self.finite_microphone {
-            capture.host.cancel();
+            capture.host.cancel().map_err(|error| error.to_string())?;
             capture.pending = None;
         }
+        Ok(())
     }
 }

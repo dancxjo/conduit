@@ -135,6 +135,10 @@ impl StandingMicrophonePcm {
         Ok(MicrophonePcmPoll::Ready(header))
     }
 
+    pub(crate) fn retire(&mut self) -> Result<(), MicrophoneFailure> {
+        self.pipes.retire()
+    }
+
     pub(crate) fn pending(&self) -> Option<(PcmFrameHeader, &[u8])> {
         Some((self.staged?, &self.pipes.audio()[..BLOCK_BYTES]))
     }

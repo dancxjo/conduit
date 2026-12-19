@@ -3,7 +3,7 @@ use crate::hosted_microphone::{
     AlsaMicrophoneAdapter, FiniteMicrophonePcm, MicrophoneFailure, MicrophonePcmPoll,
     PreparedMicrophonePcm, PreparedStandingPcm, StandingMicrophonePcm,
 };
-use conduit_audio::{PCM_FRAME_HEADER_ENCODED_LEN, PcmFrameHeader};
+use conduit_audio::{PcmFrameHeader, PCM_FRAME_HEADER_ENCODED_LEN};
 use conduit_kernel::RequestId;
 use conduit_std_offers::{FINITE_MICROPHONE_PCM_BLOCK_BYTES, FINITE_MICROPHONE_PCM_BLOCK_FRAMES};
 
@@ -96,14 +96,14 @@ impl FiniteMicrophoneHost {
             return Err(PullError::Identity);
         }
         if cancelled() {
-            self.cancel();
+            self.cancel().map_err(PullError::Provider)?;
             return Err(PullError::Provider(MicrophoneFailure::Cancelled));
         }
         if self.closing {
             return Ok(Pull::Complete);
         }
         if finish {
-            self.cancel();
+            self.cancel().map_err(PullError::Provider)?;
             self.closing = true;
             return Ok(Pull::Complete);
         }
@@ -165,7 +165,9 @@ impl FiniteMicrophoneHost {
             return false;
         };
         if self.closing {
-            self.cancel();
+            if self.cancel().is_err() {
+                return false;
+            }
         } else {
             let Some(header) = self.staged else {
                 return false;
@@ -184,10 +186,14 @@ impl FiniteMicrophoneHost {
         true
     }
 
-    pub(crate) fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) -> Result<(), MicrophoneFailure> {
+        if let Capture::StandingRunning(stream) = &mut self.capture {
+            stream.retire()?;
+        }
         self.capture = Capture::Retired;
         self.staged = None;
         self.closing = false;
+        Ok(())
     }
 }
 

@@ -380,7 +380,7 @@ impl StdHost {
         &mut self,
         fragment: &mut AdmittedRemoteFragment,
     ) -> Result<(), String> {
-        fragment.retire_finite_microphone();
+        fragment.retire_finite_microphone()?;
         fragment.runtime.retire_member_playback()?;
         fragment.runtime.retire_speech_streams();
         fragment.runtime.retire_speech_commit();
