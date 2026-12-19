@@ -18,11 +18,17 @@ pub(in crate::installed_std) fn budget(
     let value_bytes = output
         .checked_add(super::input_extent(placement, input))
         .ok_or("Chat value bound overflow")?;
+    // Reserve the initial connection and one request for each message Fore.
+    let host_requests = if placement.implementation_id.as_str() == AUTHORED_IMPLEMENTATION {
+        4
+    } else {
+        2
+    };
     Ok((
         BackBudget {
             value_items: 2,
             value_bytes,
-            host_requests: 2,
+            host_requests,
             sign_items: 32,
             maximum_value_bytes: output,
         },
