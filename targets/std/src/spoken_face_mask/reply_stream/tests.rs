@@ -203,3 +203,28 @@ fn exact_speaker_receipt_releases_the_reader_for_the_next_face_row() {
         "The next sentence."
     );
 }
+
+#[test]
+fn reply_finishes_only_after_the_face_marker_and_the_last_speaker_receipt() {
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "First sentence.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .unwrap();
+    assert!(!mask.is_complete().unwrap());
+
+    commit(&mut chat, 1, "Last sentence.");
+    chat.complete_reply(STREAM, 1).unwrap();
+    let ended = chat.face().unwrap();
+    mask.refresh(ended.clone(), available_mask_show(&ended))
+        .unwrap();
+    assert!(!mask.is_complete().unwrap());
+    let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert!(!mask.is_complete().unwrap());
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .unwrap();
+    assert!(mask.is_complete().unwrap());
+    assert!(mask.next_segment_up_to(1024).unwrap().is_none());
+}

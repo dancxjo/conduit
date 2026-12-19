@@ -1,8 +1,8 @@
 //! Read an already committed reply through the ordinary Face reader.
 use super::*;
 use conduit_chat::{
-    BodyChatRole, BodyChatRoleForm, CHAT_MESSAGE_AUTHOR_ROLE, CHAT_REPLY_SEQUENCE,
-    CHAT_REPLY_STREAM, MAXIMUM_CHAT_REPLY_STREAM_BYTES,
+    BodyChatRole, BodyChatRoleForm, CHAT_MESSAGE_AUTHOR_ROLE, CHAT_REPLY_COMPLETE,
+    CHAT_REPLY_SEQUENCE, CHAT_REPLY_STREAM, MAXIMUM_CHAT_REPLY_STREAM_BYTES,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,16 @@ impl SpokenChatReply {
             .map_err(Into::into)
     }
 
+    /// The producer explicitly completed this reply, and every row through
+    /// that boundary has received its terminal speaker acknowledgement.
+    pub fn is_complete(&self) -> Result<bool, SpokenChatReplyRefusal> {
+        if self.terminal || self.reading_segment {
+            return Ok(false);
+        }
+        let (_, complete) = next_reply_row(self.reader.face(), &self.stream, self.next)?;
+        Ok(complete)
+    }
+
     /// The exact source required by the existing selected speaker executor.
     pub fn source(&self) -> (&Face, &MaskShow) {
         (self.reader.face(), self.reader.show())
@@ -107,7 +117,7 @@ impl SpokenChatReply {
         if self.reading_segment {
             return Ok(true);
         }
-        let Some(text) = next_reply_text(self.reader.face(), &self.stream, self.next)? else {
+        let (Some(text), _) = next_reply_row(self.reader.face(), &self.stream, self.next)? else {
             return Ok(false);
         };
         self.reader.begin_message(text.into());
@@ -176,13 +186,15 @@ impl SpokenChatReply {
     }
 }
 
-fn next_reply_text<'a>(
+fn next_reply_row<'a>(
     face: &'a Face,
     stream: &str,
     next: u32,
-) -> Result<Option<&'a str>, SpokenChatReplyRefusal> {
+) -> Result<(Option<&'a str>, bool), SpokenChatReplyRefusal> {
     let mut selected = None;
     let mut later = false;
+    let mut maximum = None::<u32>;
+    let mut completed = None;
     let body = FacePropertyValue::Count(u64::from(BodyChatRoleForm::encode(BodyChatRole::Body)[0]));
     for row in face.properties.iter().filter(|property| {
         property.name == CHAT_REPLY_STREAM
@@ -202,6 +214,12 @@ fn next_reply_text<'a>(
         };
         let sequence =
             u32::try_from(*sequence).map_err(|_| SpokenChatReplyRefusal::InvalidSegment)?;
+        maximum = Some(maximum.map_or(sequence, |previous| previous.max(sequence)));
+        if let Some(marker) = find(CHAT_REPLY_COMPLETE) {
+            if marker != &FacePropertyValue::Count(1) || completed.replace(sequence).is_some() {
+                return Err(SpokenChatReplyRefusal::InvalidSegment);
+            }
+        }
         if sequence == next {
             let mut rows = face.text.iter().filter(|text| text.subject == row.subject);
             let text = rows.next().ok_or(SpokenChatReplyRefusal::InvalidSegment)?;
@@ -212,10 +230,16 @@ fn next_reply_text<'a>(
         }
         later |= sequence > next;
     }
+    if completed.is_some() && completed != maximum {
+        return Err(SpokenChatReplyRefusal::InvalidSegment);
+    }
     if selected.is_none() && later {
         Err(SpokenChatReplyRefusal::SegmentGap)
     } else {
-        Ok(selected)
+        Ok((
+            selected,
+            completed.is_some_and(|last| last.checked_add(1) == Some(next)),
+        ))
     }
 }
 
