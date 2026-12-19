@@ -154,7 +154,7 @@ impl Selection {
                 .voice
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            || (self.ryan && (!self.artifact_only || !self.engine_dependencies.is_empty()))
+            || (self.ryan && !self.engine_dependencies.is_empty())
             || (!self.ryan && self.engine_dependencies.is_empty())
             || self.engine_dependencies.len() > 16
             || self.executable.as_os_str().is_empty()
@@ -235,7 +235,7 @@ impl Selection {
         let discovery = self.discover()?;
         let provider_sha256 = discovery.provider_sha256.clone();
         if provider_sha256 != self.provider_sha256 {
-            return Err("configured eSpeak provider content changed; reselect equipment".into());
+            return Err("configured speech provider content changed; reselect equipment".into());
         }
         let discovery = discovery
             .declare_language_coverage(self.coverage()?)
@@ -263,8 +263,12 @@ impl Selection {
             observation,
             offered.boot_id.clone(),
             offered.offer_generation,
-        )
-        .with_bounded_speech_queue();
+        );
+        let playback = if self.ryan {
+            playback
+        } else {
+            playback.with_bounded_speech_queue()
+        };
         host.attach_selected_playback(playback.clone())?;
         host.attach_espeak_speech_and_wav_artifact(adapter, artifact)?;
         Ok(Some(AttachedEquipment {
@@ -284,22 +288,24 @@ impl Selection {
 pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> {
     let artifact_retention = RetentionSelection::from_options(&options)?;
     let artifact_only = options.selected_artifact_speech || options.selected_ryan_artifact_speech;
+    let ryan = options.selected_ryan_artifact_speech || options.selected_ryan_speech;
     let modes = [
         options.selected_speech,
         options.selected_artifact_speech,
         options.selected_ryan_artifact_speech,
+        options.selected_ryan_speech,
         options.without_selected_speech,
     ];
     if modes.into_iter().filter(|mode| *mode).count() > 1
         || (artifact_only && (options.speaker_card.is_some() || options.speaker_device.is_some()))
-        || (options.selected_ryan_artifact_speech && options.speech_voice.is_some())
+        || (ryan && options.speech_voice.is_some())
     {
         return Err("select one explicit speech output mode".into());
     }
     if options.without_selected_speech {
         return Ok(Change::Remove);
     }
-    if !options.selected_speech && !artifact_only {
+    if !options.selected_speech && !options.selected_ryan_speech && !artifact_only {
         return Ok(Change::Preserve);
     }
     let coverage = conduit_std_host::hosted_speech_synthesis::read_language_coverage(
@@ -309,7 +315,7 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
     )
     .map_err(|error| error.to_string())?;
     let selection = Selection {
-        ryan: options.selected_ryan_artifact_speech,
+        ryan,
         artifact_only,
         artifact_retention,
         card_id: if artifact_only {
@@ -333,14 +339,9 @@ pub(super) fn change(options: InstalledSpeechOptions) -> Result<Change, String> 
         data_root: options
             .speech_data
             .ok_or("selected speech needs voice data")?,
-        voice: options.speech_voice.unwrap_or_else(|| {
-            if options.selected_ryan_artifact_speech {
-                "en-US-ryan-medium"
-            } else {
-                "en-us"
-            }
-            .into()
-        }),
+        voice: options
+            .speech_voice
+            .unwrap_or_else(|| if ryan { "en-US-ryan-medium" } else { "en-us" }.into()),
         engine_dependencies: options.speech_engine,
         provider_sha256: String::new(),
         language_coverage: Some(

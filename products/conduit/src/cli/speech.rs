@@ -14,12 +14,15 @@ pub(crate) struct InstalledSpeechOptions {
     /// Select Ryan through an exact Piper runtime and retain WAV artifacts.
     #[arg(long, group = "selected_speech_mode", requires_all = ["speech_executable", "speech_data", "speech_language_coverage"], conflicts_with_all = ["speech_voice", "speech_engine"])]
     pub(crate) selected_ryan_artifact_speech: bool,
+    /// Select Ryan through an exact Piper runtime and an observed direct speaker.
+    #[arg(long, group = "selected_speech_mode", requires_all = ["speaker_card", "speaker_device", "speech_executable", "speech_data", "speech_language_coverage"], conflicts_with_all = ["speech_voice", "speech_engine"])]
+    pub(crate) selected_ryan_speech: bool,
     /// Remove a previously retained speech selection on reinstall.
-    #[arg(long, conflicts_with_all = ["selected_speech", "selected_artifact_speech", "selected_ryan_artifact_speech"])]
+    #[arg(long, conflicts_with_all = ["selected_speech", "selected_artifact_speech", "selected_ryan_artifact_speech", "selected_ryan_speech"])]
     pub(crate) without_selected_speech: bool,
-    #[arg(long, requires = "selected_speech")]
+    #[arg(long, requires = "selected_speech_mode", conflicts_with_all = ["selected_artifact_speech", "selected_ryan_artifact_speech"])]
     pub(crate) speaker_card: Option<String>,
-    #[arg(long, requires = "selected_speech")]
+    #[arg(long, requires = "selected_speech_mode", conflicts_with_all = ["selected_artifact_speech", "selected_ryan_artifact_speech"])]
     pub(crate) speaker_device: Option<u16>,
     #[arg(long, requires = "selected_speech_mode")]
     pub(crate) speech_executable: Option<PathBuf>,
@@ -113,6 +116,30 @@ mod tests {
                 .chain(["--speech-engine", "/espeak/engine"]),
         )
         .is_err());
+    }
+
+    #[test]
+    fn installed_ryan_direct_requires_the_exact_speaker() {
+        let args = [
+            "conduit",
+            "--selected-ryan-speech",
+            "--speech-executable",
+            "/runtime/python",
+            "--speech-data",
+            "/runtime/piper",
+            "--speech-language-coverage",
+            "/runtime/coverage.native",
+        ];
+        assert!(SelectionCommand::try_parse_from(args).is_err());
+        let with_speaker =
+            args.into_iter()
+                .chain(["--speaker-card", "Device", "--speaker-device", "0"]);
+        assert!(
+            SelectionCommand::try_parse_from(with_speaker)
+                .unwrap()
+                .speech
+                .selected_ryan_speech
+        );
     }
 
     #[test]
