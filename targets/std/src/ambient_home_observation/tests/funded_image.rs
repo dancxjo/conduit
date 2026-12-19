@@ -227,6 +227,18 @@ fn ambient_plan(
     host: &crate::StdHost,
     projection: conduit_std_offers::AmbientFaceProjection,
 ) -> (conduit_body::Wake, conduit_body::BodyPlan) {
+    let ((_, _), wake, plan) = ambient_plan_with_body(host, projection);
+    (wake, plan)
+}
+
+fn ambient_plan_with_body(
+    host: &crate::StdHost,
+    projection: conduit_std_offers::AmbientFaceProjection,
+) -> (
+    (conduit_body::Body, conduit_body::Body),
+    conduit_body::Wake,
+    conduit_body::BodyPlan,
+) {
     use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
     use conduit_plot::{
         check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
@@ -293,7 +305,7 @@ fn ambient_plan(
         "sign/home-born".into(),
     )
     .unwrap();
-    let wake = body.wake(1, "sign/home-woke".into()).unwrap().1;
+    let (awake, wake) = body.wake(1, "sign/home-woke".into()).unwrap();
     let plan = BodyPlan::seal(
         &wake,
         vec![BodyPlotPlan {
@@ -302,8 +314,11 @@ fn ambient_plan(
         }],
     )
     .unwrap();
-    (wake, plan)
+    ((body, awake), wake, plan)
 }
+
+#[path = "protected_clock.rs"]
+mod protected_clock;
 
 struct Capture {
     control: crate::RunControl,
