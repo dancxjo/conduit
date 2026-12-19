@@ -70,7 +70,7 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         source
             .replace(
                 ">> chat-interaction: FaceInteraction...|",
-                ">> chat-interaction: FaceInteraction...|\n                >> reply: SpeakableSegment...|\n                >> whole-message: Text...|",
+                ">> chat-interaction: FaceInteraction...|\n                >> reply: CommittedReplySpeech...|\n                >> whole-message: Text...|",
             )
             .replace("chat: chat/state", "chat: chat/authored-state")
             .replace(
@@ -101,7 +101,7 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         (
             "chat-face",
             PortDirection::Output,
-            if authored_roles { 7 } else { 3 },
+            if authored_roles { 9 } else { 3 },
             MAX_FACE_TOTAL_BYTES,
         ),
     ]
@@ -110,7 +110,7 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         "reply",
         PortDirection::Input,
         1,
-        conduit_chat::MAXIMUM_CHAT_REPLY_ENVELOPE_BYTES as usize,
+        conduit_chat::MAXIMUM_CHAT_REPLY_EVENT_BYTES as usize,
     )))
     .chain(authored_roles.then_some(("whole-message", PortDirection::Input, 1, 256)))
     .map(|(name, direction, item_capacity, bytes)| {

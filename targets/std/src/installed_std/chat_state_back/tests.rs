@@ -425,7 +425,7 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
     assert_eq!(ready.test_output(FACE), Some(face));
 
     let mut body_closed =
-        StepIo::test_frame([None; 4], [false, false, true, true], [None; 4], None, 8);
+        StepIo::test_frame([None; 4], [false, false, true, false], [None; 4], None, 8);
     assert_eq!(back.step(&mut body_closed, &bytes), StepOutcome::Progress);
     assert!(body_closed.test_consumed_closed(BODY_MESSAGE));
     let mut reply_closed =
