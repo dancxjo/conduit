@@ -237,7 +237,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             _ => {
                 return Err(format!(
                     "ordinary driver has no selected remote backing layout: {}",
-                    placement.implementation_id
+                    placement.implementation_id.as_str()
                 ));
             }
         };
