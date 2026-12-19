@@ -94,7 +94,7 @@ pub(crate) fn admit_queues(
             conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES,
         ),
     ];
-    let (first, first_port, last, last_port, gear_count) = match (
+    let (first, first_port, last, last_port, gear_count, input_items) = match (
         find(conduit_std_offers::SPOKEN_SEGMENT_FORWARD_KIND),
         find(conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_KIND),
     ) {
@@ -110,9 +110,9 @@ pub(crate) fn admit_queues(
                     receipt_bytes,
                 ),
             ]);
-            (send, "input", receive, "output", 5)
+            (send, "input", receive, "output", 5, 2)
         }
-        (None, None) => (voice, "text", speaker, "completion", 3),
+        (None, None) => (voice, "text", speaker, "completion", 3, 1),
         _ => return Err("reading output needs both typed forwarding Gears".into()),
     };
     if plot.expanded.gears.len() != gear_count
@@ -153,17 +153,9 @@ pub(crate) fn admit_queues(
             },
         );
     }
-    for (direction, binding, byte_capacity) in [
-        (
-            PortDirection::Input,
-            input,
-            conduit_tongues::MAXIMUM_COMMITTED_REPLY_SPEECH_BYTES as u32,
-        ),
-        (
-            PortDirection::Output,
-            output,
-            conduit_std_host::spoken_face_mask::REPLY_PLAYBACK_COMPLETION_BYTES as u32,
-        ),
+    for (direction, binding, item_capacity, maximum_value_bytes) in [
+        (PortDirection::Input, input, input_items, speech_bytes),
+        (PortDirection::Output, output, 1, receipt_bytes),
     ] {
         boundaries.insert(
             ForeBoundaryKey {
@@ -172,8 +164,8 @@ pub(crate) fn admit_queues(
                 track: ConnectionTrack::Payload,
             },
             ConnectionQueueLimits {
-                item_capacity: 1,
-                byte_capacity,
+                item_capacity,
+                byte_capacity: maximum_value_bytes * u32::from(item_capacity),
             },
         );
     }

@@ -369,25 +369,28 @@ impl ReadingOutput {
             return Ok((true, true));
         }
         let pending = self.pending.as_mut().expect("staged reading packet");
-        if let Some(input) = pending.inputs.get(pending.submitted) {
+        let previous_submitted = pending.submitted;
+        while let Some(input) = pending.inputs.get(pending.submitted) {
             let expected = self.next_input;
-            return match member.runtime_mut().admit_local_fore_input(
-                &self.input,
-                expected,
-                input,
-            )? {
+            let next = expected
+                .checked_add(1)
+                .ok_or("spoken input identity exhausted")?;
+            match member
+                .runtime_mut()
+                .admit_local_fore_input(&self.input, expected, input)?
+            {
                 RemoteIngressOutcome::Accepted { sequence } if sequence == expected => {
-                    self.next_input = expected
-                        .checked_add(1)
-                        .ok_or("spoken input identity exhausted")?;
+                    self.next_input = next;
                     pending.submitted += 1;
-                    Ok((true, false))
                 }
                 RemoteIngressOutcome::Full { sequence } if sequence == expected => {
-                    Ok((false, false))
+                    return Ok((pending.submitted != previous_submitted, false));
                 }
-                _ => Err("spoken output admission differs from the retained packet".into()),
-            };
+                _ => return Err("spoken output admission differs from the retained packet".into()),
+            }
+        }
+        if pending.submitted != previous_submitted {
+            return Ok((true, false));
         }
         let mut terminal = None;
         let delivered = member.runtime_mut().deliver_local_fore(
