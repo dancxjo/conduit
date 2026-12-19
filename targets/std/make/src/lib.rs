@@ -22,6 +22,8 @@ mod package_catalog;
 mod playback_initialization;
 mod quantity_initialization;
 mod recognition_initialization;
+mod ryan_initialization;
+use package_catalog::package_catalog;
 mod regional_initialization;
 mod reported_generation_initialization;
 pub use builder::*;
@@ -30,7 +32,6 @@ pub use linux_builder::*;
 pub use microphone_initialization::{
     alsa_microphone_initialization_contract, ALSA_MICROPHONE_BASE_KIND,
 };
-use package_catalog::package_catalog;
 
 pub struct HostedMakePackage;
 
@@ -168,6 +169,7 @@ impl HostMakePackage for HostedMakePackage {
                 regional_initialization::offer(),
                 playback_initialization::offer(),
                 recognition_initialization::offer(),
+                ryan_initialization::offer(),
                 microphone_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),

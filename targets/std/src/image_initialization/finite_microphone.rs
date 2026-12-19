@@ -30,20 +30,56 @@ impl StdHost {
         checked: &CheckedHostConfiguration,
         speaker: Option<&crate::hosted_audio::HostedPlaybackSelection>,
     ) -> Result<Self, String> {
+        if !checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == BASE_KIND)
+        {
+            return Err("selected IMAGE requires a microphone Base".into());
+        }
+        Self::from_selected_timer_and_audio_image(config, image, catalog, checked, speaker)
+    }
+
+    /// Stage each checked audio provider without opening or starting audio.
+    pub fn from_selected_timer_and_audio_image(
+        config: StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        speaker: Option<&crate::hosted_audio::HostedPlaybackSelection>,
+    ) -> Result<Self, String> {
         bounded_image_preflight(&config, image)?;
         let memory = StagedImageMemory::verified(&config, image, checked, catalog)?;
-        let microphone = InitialMicrophone::prepare(&config, image, catalog, checked, &memory)?;
+        let has_base = |kind: &str| {
+            checked
+                .configuration()
+                .bases
+                .iter()
+                .any(|base| base.kind == kind)
+        };
+        let microphone = has_base(BASE_KIND)
+            .then(|| InitialMicrophone::prepare(&config, image, catalog, checked, &memory))
+            .transpose()?;
         let playback = speaker
             .map(|selection| {
                 prepare_playback_on(&config, image, catalog, checked, selection, &memory)
             })
             .transpose()?;
+        let ryan = if has_base(conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND) {
+            Some(super::initial_bases::ryan::InitialRyan::prepare(
+                &config, image, catalog, checked, &memory,
+            )?)
+        } else {
+            None
+        };
         Self::from_selected_initial_bases(
             config.clone(),
             image,
             catalog,
             InitialBases {
-                microphone: Some(microphone),
+                microphone,
+                ryan,
                 playback,
                 memory: Some(memory),
                 ..InitialBases::default()

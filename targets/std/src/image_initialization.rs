@@ -447,7 +447,7 @@ impl StdHost {
                         || initial.worker.is_some()
                         || initial.compiler.is_some()
                         || initial.has_body_residence()
-                        || initial.microphone.is_some(),
+                        || initial.has_audio_provider(),
                 },
             },
         )

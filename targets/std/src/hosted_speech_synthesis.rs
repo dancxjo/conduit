@@ -85,6 +85,8 @@ pub struct EspeakSpeechAdapter {
     boot: BootId,
     generation: OfferGeneration,
     grant: AuthorityGrantId,
+    source_base: Option<HostBaseId>,
+    _image_backing: Option<crate::kernel_preparation::ImageMemoryLease>,
     timeout: Duration,
     arguments: Vec<OsString>,
     environment: Vec<(OsString, OsString)>,
@@ -165,6 +167,8 @@ impl EspeakDiscovery {
             boot,
             generation,
             grant,
+            source_base: None,
+            _image_backing: None,
             timeout,
             arguments,
             environment,
@@ -172,6 +176,15 @@ impl EspeakDiscovery {
     }
 }
 impl EspeakSpeechAdapter {
+    pub(crate) fn bind_image_base(
+        &mut self,
+        base_id: &str,
+        backing: crate::kernel_preparation::ImageMemoryLease,
+    ) {
+        self.source_base = Some(base_id.into());
+        self._image_backing = Some(backing);
+    }
+
     /// Recheck the selected provider's complete content before offering a
     /// current route witness. A Boot-time grant alone cannot prove presence.
     pub fn is_ryan(&self) -> bool {
@@ -233,10 +246,12 @@ impl EspeakSpeechAdapter {
             contract: self.discovery.content_requirement(),
             owner_host: self.host.clone(),
             owner_boot: self.boot.clone(),
-            base_id: HostBaseId::from(if self.is_ryan() {
-                "base/ryan-onnx-provider"
-            } else {
-                "base/espeak-provider"
+            base_id: self.source_base.clone().unwrap_or_else(|| {
+                HostBaseId::from(if self.is_ryan() {
+                    "base/ryan-onnx-provider"
+                } else {
+                    "base/espeak-provider"
+                })
             }),
             residence_profile: kind_id(if self.is_ryan() {
                 "std/ryan-onnx-local-files@1"

@@ -41,6 +41,7 @@ pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityO
     offer.authority_requirements[0].host_call_contract_id = RYAN_STREAM_OPERATION.into();
     offer
 }
+pub const RYAN_SYNTHESIZER_BASE_KIND: &str = "speech/synthesizer";
 pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-reply-stream@1";
 pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-stream-next@1";
 pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 =

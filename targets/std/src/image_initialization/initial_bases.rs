@@ -1,6 +1,9 @@
 //! Affine initial owners composed before the one final IMAGE ledger.
 use super::*;
 use crate::kernel_preparation::{ImageMemoryLease, StagedImageMemory};
+#[path = "ryan.rs"]
+pub(super) mod ryan;
+
 #[derive(Default)]
 pub(crate) struct InitialBases<'a> {
     #[cfg(target_os = "linux")]
@@ -13,6 +16,7 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) worker: Option<crate::selected_native_source::image_worker::PreparedImageWorker<'a>>,
     pub(crate) recognition: Option<super::InitialWhisper>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
+    pub(crate) ryan: Option<ryan::InitialRyan>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -24,10 +28,15 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) native_mask: Option<crate::selected_native_mask::InitialNativeMask>,
 }
 impl InitialBases<'_> {
+    pub(super) fn has_audio_provider(&self) -> bool {
+        self.microphone.is_some() || self.ryan.is_some()
+    }
+
     fn initial_entries(&self) -> impl Iterator<Item = &BaseProviderEntry> {
         [
             self.cpu.as_ref(),
             self.microphone.as_ref().map(|microphone| &microphone.entry),
+            self.ryan.as_ref().map(|voice| &voice.entry),
             self.creche.as_ref().map(|selected| &selected.entry),
             self.worker.as_ref().map(|worker| &worker.definition().base),
             self.compiler
@@ -301,6 +310,9 @@ impl InitialBases<'_> {
         }
         if let Some(microphone) = self.microphone.take() {
             _host.microphone = Some(microphone.adapter);
+        }
+        if let Some(voice) = self.ryan.take() {
+            _host.speech_synthesis = Some(voice.adapter);
         }
         if let Some(recognition) = self.recognition.take() {
             _host.speech_recognition = Some(recognition.adapter);

@@ -94,24 +94,25 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
-        if checked
-            .configuration()
-            .bases
-            .iter()
-            .any(|base| base.kind == "audio/microphone")
-        {
+        if checked.configuration().bases.iter().any(|base| {
+            base.kind == "audio/microphone"
+                || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+        }) {
             if self.requires_scanout()?
                 || checked.configuration().bases.iter().any(|base| {
                     base.initialization.is_some()
-                        && !matches!(base.kind.as_str(), "audio/microphone" | "audio/speaker")
+                        && !matches!(
+                            base.kind.as_str(),
+                            "audio/microphone"
+                                | "audio/speaker"
+                                | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                        )
                 })
             {
-                return Err(
-                    "selected microphone IMAGE requires its independent equipment scope".into(),
-                );
+                return Err("selected audio IMAGE requires its independent equipment scope".into());
             }
             let speaker = self.prepare_playback(&config.boot_id, config.offer_generation)?;
-            return StdHost::from_selected_timer_and_finite_microphone_image(
+            return StdHost::from_selected_timer_and_audio_image(
                 config,
                 image,
                 &conduit_workspace_make::catalog(),

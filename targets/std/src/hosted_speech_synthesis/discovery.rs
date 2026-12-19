@@ -327,17 +327,6 @@ impl EspeakDiscovery {
     /// Asset bytes are hashed incrementally. Directory entries and the Ryan
     /// configuration reader have independent finite input limits.
     pub(super) fn verification_backing_bytes(&self) -> Option<usize> {
-        let path_bytes = self
-            .data_root
-            .as_os_str()
-            .len()
-            .checked_add(MAXIMUM_RELATIVE_PATH_BYTES + 1)?;
-        let entries = MAXIMUM_FILES.checked_add(self.dependencies.len() + 1)?;
-        let copied_entries = entries
-            .checked_mul(path_bytes.checked_add(MAXIMUM_RELATIVE_PATH_BYTES + "data/".len())?)?;
-        let table_bytes = entries
-            .checked_next_power_of_two()?
-            .checked_mul(2 * core::mem::size_of::<(String, PathBuf)>())?;
         let mut fixed_paths = self
             .executable
             .as_os_str()
@@ -347,10 +336,43 @@ impl EspeakDiscovery {
         for dependency in &self.dependencies {
             fixed_paths = fixed_paths.checked_add(dependency.as_os_str().len())?;
         }
+        Self::verification_backing(
+            self.data_root.as_os_str().len(),
+            self.dependencies.len(),
+            fixed_paths,
+            self.ryan,
+        )
+    }
+
+    pub(crate) fn ryan_verification_backing(python: &Path, runtime: &Path) -> Option<usize> {
+        // Discovery requires canonical paths. Ryan retains the runtime root
+        // and its model path, in addition to the exact Python executable.
+        let runtime_bytes = runtime.as_os_str().len();
+        let fixed_paths = python
+            .as_os_str()
+            .len()
+            .checked_add(runtime_bytes.checked_mul(2)?)?
+            .checked_add("/en_US-ryan-medium.onnx".len())?;
+        Self::verification_backing(runtime_bytes, 0, fixed_paths, true)
+    }
+
+    fn verification_backing(
+        runtime_bytes: usize,
+        dependencies: usize,
+        fixed_paths: usize,
+        ryan: bool,
+    ) -> Option<usize> {
+        let path_bytes = runtime_bytes.checked_add(MAXIMUM_RELATIVE_PATH_BYTES + 1)?;
+        let entries = MAXIMUM_FILES.checked_add(dependencies.checked_add(1)?)?;
+        let copied_entries = entries
+            .checked_mul(path_bytes.checked_add(MAXIMUM_RELATIVE_PATH_BYTES + "data/".len())?)?;
+        let table_bytes = entries
+            .checked_next_power_of_two()?
+            .checked_mul(2 * core::mem::size_of::<(String, PathBuf)>())?;
         // At most 17 directory levels are active, each with one entry and
         // its copied path. Linux readdir buffers are included in this scratch.
         let directory_scratch = path_bytes.checked_add(32 * 1024)?.checked_mul(17)?;
-        let config_scratch = if self.ryan {
+        let config_scratch = if ryan {
             2 * MAXIMUM_RYAN_CONFIG_BYTES
         } else {
             0
