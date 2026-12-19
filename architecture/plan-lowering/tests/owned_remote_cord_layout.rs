@@ -120,3 +120,54 @@ fn exact_body_witness_lowers_remote_fragments_with_prepaid_bounds() {
         assert_eq!(lowered, lower_plan_fragment(fragment).unwrap());
     }
 }
+
+#[test]
+fn remote_layout_funds_the_sealed_normal_close_contract() {
+    let baseline = sealed(1);
+    let mut fragments = baseline.fragments.clone();
+    let mut input = fragments[1].placements[0].inputs[0].clone();
+    input.temporal = PortTemporal::Flow { closes: true };
+    let placement = &mut fragments[0].placements[0];
+    let mut output = placement.outputs[0].clone();
+    output.port_id = "closed-flow".into();
+    output.temporal = PortTemporal::Flow { closes: true };
+    let profile = TerminalTransductionProfile {
+        input_port_id: input.port_id.clone(),
+        output_port_id: output.port_id.clone(),
+        normal_close: NormalCloseTransduction::PropagateWhenAllClose,
+        abnormal: AbnormalTerminalTransduction::NotAccepted,
+        cancellation: CancellationTransduction::NotCancellable,
+    };
+    placement.inputs.push(input);
+    placement.outputs.push(output);
+    placement.terminal_transductions.push(profile.clone());
+    placement
+        .semantic_contract
+        .laws
+        .push(KindSemanticLaw::TerminalTransduction(profile.clone()));
+    let plan = seal_plan(
+        PlotIdentity {
+            source_document_id: baseline.source_document_id,
+            checked_plot_id: baseline.checked_plot_id,
+            expanded_plot_id: baseline.expanded_plot_id,
+        },
+        fragments,
+    );
+    let fragment = &plan.fragments[0];
+    let (layout, probe) = allocation_probe::observe(|| remote_fragment_lowering_layout(fragment));
+    assert_eq!((probe.allocations, probe.reallocations), (0, 0));
+    let (lowered, probe) = allocation_probe::observe(|| lower_plan_fragment(fragment));
+    let lowered = lowered.unwrap();
+    assert_eq!(lowered.nodes[0].terminal_transductions[0].profile, profile);
+    assert_eq!(layout.unwrap().retained_owned_bytes, probe.retained_bytes());
+
+    let mut unsupported = fragment.clone();
+    unsupported.placements[0].terminal_transductions[0].abnormal =
+        AbnormalTerminalTransduction::DomainSpecific {
+            law: "law/example".into(),
+        };
+    assert_eq!(
+        remote_fragment_lowering_layout(&unsupported),
+        Err(LoweringError::UnsupportedOwnedLayout)
+    );
+}
