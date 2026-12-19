@@ -59,8 +59,8 @@ impl KernelResourceLedger {
             .ok_or("remote reservation pools overflow")?)?;
         for pool in &self.pools {
             add(pool
-                .tick_clone_backing_bytes()
-                .ok_or("remote reservation compute pools unsupported")?)?;
+                .clone_backing_bytes()
+                .ok_or("remote reservation pool clone backing overflow")?)?;
         }
         let instances = self
             .instances
@@ -85,23 +85,103 @@ impl KernelResourceLedger {
             .iter()
             .flat_map(|placement| &placement.resources)
         {
-            if binding.compute.is_some() || binding.protected.is_some() || binding.content.is_some()
-            {
+            if binding.protected.is_some() || binding.content.is_some() {
                 return Err(
                     "remote reservation needs owned backing for selected resource payload".into(),
                 );
             }
             add(size_of::<ResourceBinding>())?;
-            add(binding.pool_id.as_str().len())?;
-            add(binding.class_id.as_str().len())?;
+            add(remote_binding_clone_bytes(binding)
+                .ok_or("remote binding clone backing overflow")?)?;
         }
         Ok(bytes)
     }
 }
 
+fn remote_binding_clone_bytes(binding: &ResourceBinding) -> Option<usize> {
+    let mut bytes = binding
+        .pool_id
+        .as_str()
+        .len()
+        .checked_add(binding.class_id.as_str().len())?;
+    if let Some(compute) = &binding.compute {
+        bytes = bytes.checked_add(compute.architecture_base_id.as_str().len())?;
+        if let Some(group) = &compute.topology_group_id {
+            bytes = bytes.checked_add(group.as_str().len())?;
+        }
+        if let Some(class) = &compute.performance_class {
+            bytes = bytes.checked_add(class.as_str().len())?;
+        }
+    }
+    Some(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_initialized_gpu_does_not_prevent_funded_clock_or_signal_work() {
+        use conduit_core::{ArchitectureBaseKind, ComputePoolContract, ComputeServiceGuarantee};
+        let fixture = conduit_signal_conformance::exact_distributed_signal_plan().unwrap();
+        let mut advertisement = fixture.source_advertisement;
+        advertisement.resources.push(conduit_core::ResourceOffer {
+            pool_id: "gpu/rehearsal".into(),
+            class_id: conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE.into(),
+            capacity_units: 1,
+            compute: Some(ComputePoolContract {
+                architecture_base_id: "gpu/device".into(),
+                architecture_base_kind: ArchitectureBaseKind::HostedOs,
+                service_guarantee: ComputeServiceGuarantee::Shared,
+                topology_groups: vec![],
+                protected_preemption: None,
+            }),
+            content: None,
+        });
+        let fragment = fixture
+            .plan
+            .fragments
+            .iter()
+            .find(|fragment| fragment.host_id == advertisement.host_id)
+            .unwrap();
+        let lowered = conduit_plan_lowering::lowering::lower_plan_fragment(fragment).unwrap();
+        let ledger = KernelResourceLedger::new(&advertisement).unwrap();
+        let footprint = ledger.remote_reservation_backing_bytes(fragment).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let mut staged = ledger.clone();
+        let reservation = staged
+            .reserve_funded_placement_resources(&advertisement, fragment, &lowered)
+            .unwrap();
+        assert_eq!(probe.finish_bytes(), footprint);
+        staged.release(reservation).unwrap();
+        assert!(staged.is_idle());
+    }
+
+    #[test]
+    fn selected_compute_binding_charges_all_cloned_identities() {
+        use conduit_core::{ArchitectureBaseKind, ComputeReservation, ComputeServiceGuarantee};
+        let binding = ResourceBinding {
+            pool_id: "gpu/rehearsal".into(),
+            class_id: conduit_ai::LOCAL_MODEL_COMPUTE_RESOURCE.into(),
+            units: 1,
+            protected: None,
+            content: None,
+            compute: Some(ComputeReservation {
+                selected_lanes: 1,
+                service_guarantee: ComputeServiceGuarantee::Shared,
+                architecture_base_id: "gpu/device".into(),
+                architecture_base_kind: ArchitectureBaseKind::HostedOs,
+                topology_group_id: Some("gpu/topology".into()),
+                performance_class: Some("class/gpu".into()),
+                nominal_clock_hz: Some(1_000_000_000),
+            }),
+        };
+        let expected = remote_binding_clone_bytes(&binding).unwrap();
+        let probe = crate::allocation_probe::begin();
+        let clone = binding.clone();
+        assert_eq!(probe.finish_bytes(), expected);
+        assert_eq!(clone, binding);
+    }
 
     #[test]
     fn selected_remote_reservation_requires_the_original_counter_and_exact_bytes() {

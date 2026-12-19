@@ -27,6 +27,43 @@ impl PoolUsage {
         self.pool_id.0.len().checked_add(self.class_id.0.len())
     }
 
+    /// Heap backing cloned with this ledger entry during atomic reservation.
+    pub(super) fn clone_backing_bytes(&self) -> Option<usize> {
+        use core::mem::size_of;
+
+        let mut bytes = self.pool_id.0.len().checked_add(self.class_id.0.len())?;
+        bytes = bytes.checked_add(self.groups.len().checked_mul(size_of::<GroupUsage>())?)?;
+        for group in &self.groups {
+            bytes = bytes.checked_add(group.group_id.as_str().len())?;
+        }
+        if let Some(compute) = &self.compute {
+            bytes = bytes.checked_add(compute.architecture_base_id.as_str().len())?;
+            bytes = bytes.checked_add(
+                compute
+                    .topology_groups
+                    .len()
+                    .checked_mul(size_of::<conduit_core::ComputeTopologyGroup>())?,
+            )?;
+            for group in &compute.topology_groups {
+                for id in [
+                    Some(group.group_id.as_str()),
+                    group.numa_domain.as_ref().map(|id| id.as_str()),
+                    group.cache_domain.as_ref().map(|id| id.as_str()),
+                    group.performance_class.as_ref().map(|id| id.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    bytes = bytes.checked_add(id.len())?;
+                }
+            }
+            if let Some(protected) = &compute.protected_preemption {
+                bytes = bytes.checked_add(protected.execution_profile_id.as_str().len())?;
+            }
+        }
+        Some(bytes)
+    }
+
     pub(super) fn new(offer: &ResourceOffer) -> Result<Self, String> {
         if offer.pool_id.as_str().is_empty()
             || offer.class_id.as_str().is_empty()

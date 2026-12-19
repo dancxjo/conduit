@@ -78,3 +78,18 @@ fn late_pool_failure_and_unknown_group_change_no_counters() {
     assert!(PoolUsage::reserve_all(&mut pools, &[binding("absent", 1)]).is_err());
     assert_eq!(pools, occupied);
 }
+
+#[test]
+fn compute_pool_clone_accounts_for_topology_and_owned_identities() {
+    let mut ledger = pool("gpu");
+    let topology = &mut ledger.compute.as_mut().unwrap().topology_groups[0];
+    topology.numa_domain = Some("numa/local".into());
+    topology.cache_domain = Some("cache/shared".into());
+    topology.performance_class = Some("class/gpu".into());
+
+    let expected = ledger.clone_backing_bytes().unwrap();
+    let probe = crate::allocation_probe::begin();
+    let clone = ledger.clone();
+    assert_eq!(probe.finish_bytes(), expected);
+    assert_eq!(clone, ledger);
+}
