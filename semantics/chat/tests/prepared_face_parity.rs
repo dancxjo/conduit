@@ -107,9 +107,9 @@ fn committed_reply_segments_are_visible_in_order_while_the_reply_continues() {
     };
     let mut state = ChatFaceState::new(config.clone()).unwrap();
     let mut prepared = PreparedChatFace::new(config).unwrap();
-    let first = br#"{"stream_identity":"reply/7","sequence":0,"text":"First. \u001b","reason":"tongues-boundary"}"#;
+    let first = br#"{"reason":"tongues-boundary","sequence":0,"stream_identity":"reply/7","text":"First. \u001b"}"#;
     let third =
-        br#"{"stream_identity":"reply/7","sequence":2,"text":"Third.","reason":"final-flush"}"#;
+        br#"{"reason":"final-flush","sequence":2,"stream_identity":"reply/7","text":"Third."}"#;
     state.receive_reply_envelope(first).unwrap();
     let initial = prepared.project(&state).unwrap().clone();
     assert!(initial.text.iter().any(|row| row.text == "First. \u{1b}"));
@@ -119,7 +119,7 @@ fn committed_reply_segments_are_visible_in_order_while_the_reply_continues() {
 
     let body = "L".repeat(1024);
     let second = format!(
-        r#"{{"stream_identity":"reply/7","sequence":1,"text":"{body}","reason":"tongues-boundary"}}"#
+        r#"{{"reason":"tongues-boundary","sequence":1,"stream_identity":"reply/7","text":"{body}"}}"#
     );
     state.receive_reply_envelope(second.as_bytes()).unwrap();
     state.receive_reply_envelope(third).unwrap();

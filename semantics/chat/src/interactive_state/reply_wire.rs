@@ -24,10 +24,10 @@ struct Segment {
 
 #[derive(Serialize)]
 struct CanonicalSegment<'a> {
-    stream_identity: &'a str,
-    sequence: u32,
-    text: &'a str,
     reason: CommitReason,
+    sequence: u32,
+    stream_identity: &'a str,
+    text: &'a str,
 }
 
 impl ChatFaceState {
