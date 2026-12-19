@@ -121,34 +121,6 @@ fn face_interaction_plan_binds_chat_input_alongside_face_output() {
 }
 
 #[test]
-fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
-    let source = SOURCE
-        .replace(
-            ">> interaction: FaceInteraction",
-            ">> chat-interaction: FaceInteraction",
-        )
-        .replace(
-            "interaction >> submit.interaction",
-            "chat-interaction >> submit.interaction",
-        );
-    let plan = chat_plan(&source);
-    let input = plan.fragments[0]
-        .fore_ports
-        .iter()
-        .find(|port| port.direction == PortDirection::Input)
-        .unwrap();
-    assert_eq!(input.front_port_id.as_str(), "chat-interaction");
-    let queue = BodyLiveForeQueue::for_face_interaction_plan(
-        &plan,
-        &input.placement_id,
-        RunControl::default(),
-        3,
-    )
-    .unwrap();
-    assert_eq!(queue.port(), input);
-}
-
-#[test]
 fn face_interaction_plan_refuses_an_additional_input() {
     let source = SOURCE
         .replace(
@@ -247,4 +219,32 @@ fn committed_spoken_chat_interaction(face: &conduit_face::Face) -> Vec<u8> {
         .submit_committed_chat(face, &show, &bytes, 1)
         .unwrap()
         .encode()
+}
+
+#[test]
+fn face_interaction_plan_uses_the_sealed_resident_fore_name() {
+    let source = SOURCE
+        .replace(
+            ">> interaction: FaceInteraction",
+            ">> chat-interaction: FaceInteraction",
+        )
+        .replace(
+            "interaction >> submit.interaction",
+            "chat-interaction >> submit.interaction",
+        );
+    let plan = chat_plan(&source);
+    let input = plan.fragments[0]
+        .fore_ports
+        .iter()
+        .find(|port| port.direction == PortDirection::Input)
+        .unwrap();
+    assert_eq!(input.front_port_id.as_str(), "chat-interaction");
+    let queue = BodyLiveForeQueue::for_face_interaction_plan(
+        &plan,
+        &input.placement_id,
+        RunControl::default(),
+        3,
+    )
+    .unwrap();
+    assert_eq!(queue.port(), input);
 }
