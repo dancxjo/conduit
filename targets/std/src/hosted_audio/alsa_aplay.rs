@@ -180,7 +180,7 @@ impl AlsaAplaySession {
             timing_class: "measured-hosted-best-effort",
             clock_correlation: "first-commit-monotonic-observed-no-hardware-timestamp-guarantee",
             controlled_staging_bytes: 0,
-            external_buffer_class: "configured-alsa-hw-4096-frames",
+            external_buffer_class: "configured-alsa-hw-8192-frames",
         }
     }
 
