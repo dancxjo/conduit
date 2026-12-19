@@ -60,6 +60,7 @@ fn reply_completion_waits_until_the_entire_pcm_block_fits() {
         maximum_output: block_bytes,
         streaming: true,
         input_closed: false,
+        warm_start: false,
         started: true,
         finished: false,
     };
@@ -102,6 +103,7 @@ fn operation_pulls_one_block_only_after_each_emit_commits() {
         maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
+        warm_start: false,
         started: false,
         finished: false,
     };
@@ -137,6 +139,7 @@ fn operation_refuses_a_provider_block_beyond_the_admitted_count() {
         maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: false,
         input_closed: false,
+        warm_start: false,
         started: true,
         finished: false,
     };
@@ -163,6 +166,7 @@ fn streaming_operation_synthesizes_ordered_segments_until_input_closes() {
         maximum_output: conduit_std_offers::SPEECH_PCM_BLOCK_BYTES,
         streaming: true,
         input_closed: false,
+        warm_start: false,
         started: false,
         finished: false,
     };
