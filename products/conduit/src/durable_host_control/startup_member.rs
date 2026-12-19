@@ -43,7 +43,7 @@ pub(super) struct MemberRun {
     cancellation_play: [u8; 64],
     remaining_frames: u32,
     #[cfg(unix)]
-    armed_tcp: Option<selected_tcp::ArmedListener>,
+    selected_tcp_cords: selected_tcp::SelectedTcpCords,
 }
 
 impl MemberRun {
