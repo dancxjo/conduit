@@ -102,7 +102,7 @@ impl StdHost {
             );
         }
         let selected_image = self.kernel_resources.has_image_bounds();
-        self.prepare_member_assignment(scope, |host, fragment_scope| {
+        self.prepare_member_assignment(wake, scope, |host, fragment_scope| {
             let fragment = fragment_scope.fragment();
             match body_time {
                 Some(admission) if selected_image => {
@@ -139,13 +139,14 @@ impl StdHost {
             &self.advertisement,
         )
         .map_err(|_| "Body Plan has no exact assignment to this current member")?;
-        self.prepare_member_assignment(scope, |host, fragment_scope| {
+        self.prepare_member_assignment(wake, scope, |host, fragment_scope| {
             host.prepare_funded_remote_clock(fragment_scope, clock, timer)
         })
     }
 
     fn prepare_member_assignment<'a>(
         &mut self,
+        wake: &Wake,
         scope: PreparedBodyFragment<'a>,
         mut prepare_fragment: impl FnMut(
             &mut Self,
@@ -181,7 +182,23 @@ impl StdHost {
         };
         for scope in scope.local_fragments().flatten() {
             let fragment = scope.fragment();
-            match prepare_fragment(self, scope) {
+            let prepared = prepare_fragment(self, scope).and_then(|mut admitted| {
+                if let Err(error) = admitted.runtime_mut().bind_member_clock_face(
+                    wake,
+                    scope,
+                    &self.advertisement,
+                    ticket.memory.as_ref(),
+                ) {
+                    return match self.release_remote_fragment(admitted) {
+                        Ok(()) => Err(error),
+                        Err(release) => Err(format!(
+                            "{error}. Clock preparation rollback failed: {release}"
+                        )),
+                    };
+                }
+                Ok(admitted)
+            });
+            match prepared {
                 Ok(admitted) => {
                     ticket.receipt.fragments.push(FragmentPreparationReceipt {
                         fragment_id: fragment.fragment_id.clone(),

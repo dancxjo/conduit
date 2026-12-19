@@ -93,3 +93,9 @@ impl FaceCommitGate {
         self.state.revoked.store(true, Ordering::Release);
     }
 }
+
+impl Drop for FaceCommitGate {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}

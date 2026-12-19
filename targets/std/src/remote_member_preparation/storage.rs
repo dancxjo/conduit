@@ -32,6 +32,7 @@ pub(super) fn member_preparation_bytes(
     }
     for scope in scope.local_fragments().flatten() {
         let fragment = scope.fragment();
+        add(crate::InstalledRemoteFragment::member_clock_face_backing_bytes(scope)?)?;
         add(64)?;
         for field in [
             fragment.fragment_id.as_str(),

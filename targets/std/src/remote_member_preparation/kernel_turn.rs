@@ -78,6 +78,7 @@ impl CommittedMemberFragments {
             return Ok(MemberKernelTurn::HostWork);
         }
         if part.runtime_mut().poll_member_deadline(timer)?
+            || part.runtime_mut().poll_member_clock_face()?
             || part.runtime_mut().poll_member_playback()?
             || part
                 .runtime_mut()
@@ -108,6 +109,7 @@ impl CommittedMemberFragments {
             }
 
             if part.runtime_mut().arm_member_deadline(request, timer)?
+                || part.runtime_mut().dispatch_member_clock_face(request)?
                 || part.runtime_mut().begin_member_playback(request)?
                 || part.runtime_mut().begin_speech_pull(
                     request,

@@ -142,6 +142,19 @@ impl LocalParticipant {
         }
     }
 
+    pub(super) fn deliver_clock_face(&mut self, owner: &mut super::Owner) -> Result<bool, String> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or("cohort clock fragments are not committed")?;
+        for fragment in active.iter_mut() {
+            if let Some(frame) = fragment.runtime_mut().take_member_clock_face() {
+                return owner.retain_cohort_clock_face(frame);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn deliver_chat_face(
         &mut self,
         owner: &mut super::Owner,

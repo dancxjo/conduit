@@ -353,6 +353,9 @@ impl Owner {
             cohort.drive_refused = true;
             return Err(format!("member refused to drive fragments: {code}"));
         }
+        if let Some(local) = cohort.local.as_mut() {
+            result.progressed |= local.deliver_clock_face(self)?;
+        }
         if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
             result.progressed |= local.deliver_chat_face(self, chat)?;
         }

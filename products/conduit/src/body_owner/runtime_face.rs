@@ -110,6 +110,46 @@ impl RuntimeFaceReceiver {
 }
 
 impl Owner {
+    /// Adopt the clock committed by the protected local member kernel.
+    pub(crate) fn retain_cohort_clock_face(
+        &mut self,
+        frame: CommittedFaceContribution,
+    ) -> Result<bool, String> {
+        if frame.scope().is_retired() {
+            return Ok(false);
+        }
+        let selected = self.runtime_face_current_placement(&frame);
+        if selected.is_none_or(|gear| {
+            gear.implementation_id.as_str() != conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
+        }) {
+            return Err("cohort civil clock differs from the selected resident placement".into());
+        }
+        if let Some(previous) = self
+            .runtime_clock_face
+            .as_ref()
+            .filter(|previous| !previous.scope().is_retired())
+        {
+            if previous.scope().placement() != frame.scope().placement()
+                || previous.request() >= frame.request()
+            {
+                return Err("cohort civil clock did not advance on the selected route".into());
+            }
+            if previous.fragment() == frame.fragment()
+                || ambient_cadence::same_presented_minute(previous.fragment(), frame.fragment())
+            {
+                return Ok(false);
+            }
+        }
+        let visible = self
+            .current_resident_face(self.runtime_face.as_ref())
+            .is_none_or(|primary| offers_separate_clock(primary, frame.fragment()));
+        if visible && (!self.patchbay_inspection || self.current_home_fragment().is_none()) {
+            self.advance_runtime_face_revision()?;
+        }
+        self.runtime_clock_face = Some(frame);
+        Ok(true)
+    }
+
     pub(crate) fn has_current_home_navigation(&self, face: &conduit_face::Face) -> bool {
         (self.current_home_fragment().is_some() || self.runtime_patchbay.is_some())
             && face.actions.iter().any(|action| {

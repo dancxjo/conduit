@@ -21,6 +21,7 @@ use conduit_wire::SessionMessage;
 
 mod body_time_step;
 mod chat_state;
+mod clock_face;
 mod cord_bridge;
 mod evidence;
 mod local_fore;
@@ -83,6 +84,7 @@ pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 pub struct InstalledRemoteFragment {
     worker_text_basis: Option<crate::worker_text_result::WorkerTextBasis>,
     chat_state: chat_state::RemoteChatState,
+    clock_face: Option<Box<clock_face::MemberClockFace>>,
     scheduler: Box<InstalledScheduler>,
     body_time_required: bool,
     lowered: LoweredPlanFragment,
@@ -230,6 +232,7 @@ impl InstalledRemoteFragment {
         let mut runtime = Self {
             scheduler,
             chat_state: chat_state::RemoteChatState::prepare(fragment, &lowered.identity)?,
+            clock_face: None,
             body_time_required: false,
             lowered,
             placements,
