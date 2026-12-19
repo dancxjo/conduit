@@ -183,8 +183,46 @@ impl StdHost {
     where
         F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
     {
+        self.run_selected_image_body_plan_with_resident_interactions_to(
+            request,
+            &[live.queue],
+            live.output,
+            output,
+            timer,
+            observer,
+            started,
+        )
+    }
+
+    /// Execute a funded Body with one queue per selected resident Fore.
+    /// The exact owner adapter still supplies the Patchbay operation and
+    /// acknowledges independent output contributions.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_selected_image_body_plan_with_resident_interactions_to<
+        W: Write,
+        T: TimerAdapter,
+        F,
+    >(
+        &mut self,
+        request: BodyRunRequest<'_>,
+        queues: &[&BodyLiveForeQueue],
+        fore_output: &mut dyn BodyForeOutputAdapter,
+        output: &mut W,
+        timer: &mut T,
+        observer: &mut dyn BodyFaceContributionObserver,
+        started: F,
+    ) -> Result<ImageBodyRunReport, String>
+    where
+        F: FnMut(&BodyPlayIdentity, &Wake) -> Result<BodyStartedAcknowledgment, String>,
+    {
+        if queues.is_empty() {
+            return Err("selected resident interactions require at least one queue".into());
+        }
         if !self.kernel_resources.has_image_bounds() {
-            return Err("selected Patchbay execution requires IMAGE-bound Host".into());
+            let _live_guard = LiveForeTerminalGuard(queues);
+            return Err(
+                "selected resident interaction execution requires an IMAGE-bound Host".into(),
+            );
         }
         let mut custody = None;
         let report = self.run_body_plan_to_with_start_and_clock_and_creche(
@@ -194,7 +232,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((live.queue, live.output)),
+            Some((queues, fore_output)),
             None,
             None,
             None,
