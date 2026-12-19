@@ -95,6 +95,25 @@ fn exact_startup_scope_authenticates_through_the_existing_federation_verifier() 
 }
 
 #[test]
+fn issuance_leaves_clock_skew_headroom_without_extending_acceptance() {
+    let (identity, mut challenge, _) = fixture();
+    let member_now = 10_000;
+    let owner_now = member_now - 55;
+    challenge.federation.expires_at_millis = member_now + MAX_AUTH_TTL_MILLIS;
+    let full_window = challenge.clone().bind_session().unwrap();
+    assert!(full_window.validate(identity.peer(), owner_now).is_err());
+
+    let expires = StartupOwnerChallenge::expires_for_issuance(member_now).unwrap();
+    challenge.federation.expires_at_millis = expires;
+    let issued = challenge.bind_session().unwrap();
+    assert!(issued.validate(identity.peer(), owner_now).is_ok());
+    assert!(issued.validate(identity.peer(), expires).is_err());
+    assert!(issued
+        .validate(identity.peer(), expires - MAX_AUTH_TTL_MILLIS - 1)
+        .is_err());
+}
+
+#[test]
 fn changed_scope_receiver_transport_and_replay_basis_cannot_reuse_a_bound_challenge() {
     let (identity, challenge, _) = fixture();
     for case in 0..12 {
