@@ -185,9 +185,22 @@ fn selected_chat_and_clock_share_one_body_play() {
     let encoded = conduit_tongues::encode_committed_user_message(&message).unwrap();
     let show = fixture::available_mask_show(&chat_return.face);
     let reader = SpokenFaceSession::new(chat_return.face.clone(), show.clone()).unwrap();
-    let projection = reader.submit_committed_chat(&chat_return.face, &show, &encoded, 1);
-    assert!(projection.is_ok(), "{projection:?}");
     let old = fixture::available_mask_show(&chat_current.face);
     assert!(old.validate(&clock_current.face).is_err());
     assert!(old.validate(&chat_return.face).is_err());
+    assert!(reader
+        .submit_committed_chat(&chat_return.face, &old, &encoded, 1)
+        .is_err());
+    let old_session = SpokenFaceSession::new(chat_current.face.clone(), old).unwrap();
+    assert!(old_session
+        .submit_committed_chat(&chat_return.face, &show, &encoded, 1)
+        .is_err());
+    let action = reader
+        .submit_committed_chat(&chat_return.face, &show, &encoded, 1)
+        .unwrap();
+    action.validate_against(&chat_return.face, &show).unwrap();
+    assert_eq!(
+        action.arguments[0].value.as_slice(),
+        b"What did I just say?"
+    );
 }
