@@ -167,47 +167,17 @@ impl ChatFaceState {
         Ok(())
     }
 
-    /// Project text after the Mask validates the interaction against its Show.
-    /// The admitted queue supplies the original argument bytes and bounds the lifetime.
+    /// Return the original validated text from the admitted receipt.
     pub fn submitted_message<'a>(
         &self,
         delivered: &[u8],
         admitted: &'a conduit_face::FaceInteractionLedger,
     ) -> Result<&'a str, ChatSubmissionRefusal> {
-        use conduit_face::FaceInteractionRefusal as R;
-        use ChatSubmissionRefusal::Interaction;
-        let original = admitted
-            .front()
-            .ok_or(ChatSubmissionRefusal::NoAdmittedInteraction)?;
-        if !original.matches_encoding(delivered) {
-            return Err(ChatSubmissionRefusal::DifferentAdmittedInteraction);
-        }
-        if original.action_id != CHAT_SEND_ACTION {
-            return Err(Interaction(R::UnknownAction));
-        }
-        if original.target != CHAT_MESSAGE_TARGET {
-            return Err(Interaction(R::WrongTarget));
-        }
-        let [argument] = original.arguments.as_slice() else {
-            return Err(Interaction(if original.arguments.is_empty() {
-                R::MissingArgument
-            } else {
-                R::UnknownArgument
-            }));
-        };
-        if argument.name != CHAT_MESSAGE_INPUT {
-            return Err(Interaction(R::UnknownArgument));
-        }
-        if argument.value_kind != conduit_face::UTF8_TEXT_VALUE_KIND {
-            return Err(Interaction(R::WrongValueKind));
-        }
-        if argument.value.len() > self.configuration.maximum_message_bytes as usize {
-            return Err(Interaction(R::OversizeValue));
-        }
-        if argument.value.is_empty() {
-            return Err(Interaction(R::ViolatedConstraint));
-        }
-        core::str::from_utf8(&argument.value).map_err(|_| Interaction(R::ViolatedConstraint))
+        admitted_chat_message(
+            delivered,
+            admitted,
+            self.configuration.maximum_message_bytes as usize,
+        )
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ChatStateRefusal> {
@@ -399,6 +369,59 @@ impl ChatFaceState {
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
         Ok(())
     }
+}
+
+fn admitted_chat_message<'a>(
+    delivered: &[u8],
+    admitted: &'a conduit_face::FaceInteractionLedger,
+    maximum_bytes: usize,
+) -> Result<&'a str, ChatSubmissionRefusal> {
+    use conduit_face::FaceInteractionRefusal as R;
+    use ChatSubmissionRefusal::Interaction;
+    let original = admitted
+        .front()
+        .ok_or(ChatSubmissionRefusal::NoAdmittedInteraction)?;
+    if !original.matches_encoding(delivered) {
+        return Err(ChatSubmissionRefusal::DifferentAdmittedInteraction);
+    }
+    if original.action_id != CHAT_SEND_ACTION {
+        return Err(Interaction(R::UnknownAction));
+    }
+    if original.target != CHAT_MESSAGE_TARGET {
+        return Err(Interaction(R::WrongTarget));
+    }
+    let [argument] = original.arguments.as_slice() else {
+        return Err(Interaction(if original.arguments.is_empty() {
+            R::MissingArgument
+        } else {
+            R::UnknownArgument
+        }));
+    };
+    if argument.name != CHAT_MESSAGE_INPUT {
+        return Err(Interaction(R::UnknownArgument));
+    }
+    if argument.value_kind != conduit_face::UTF8_TEXT_VALUE_KIND {
+        return Err(Interaction(R::WrongValueKind));
+    }
+    if argument.value.len() > maximum_bytes {
+        return Err(Interaction(R::OversizeValue));
+    }
+    if argument.value.is_empty() {
+        return Err(Interaction(R::ViolatedConstraint));
+    }
+    core::str::from_utf8(&argument.value).map_err(|_| Interaction(R::ViolatedConstraint))
+}
+
+/// Copy the exact admitted message into bounded worker storage.
+pub fn copy_admitted_chat_message(
+    delivered: &[u8],
+    admitted: &conduit_face::FaceInteractionLedger,
+    output: &mut [u8],
+) -> Result<usize, ChatSubmissionRefusal> {
+    let maximum = output.len().min(MAXIMUM_CHAT_MESSAGE_BYTES as usize);
+    let bytes = admitted_chat_message(delivered, admitted, maximum)?.as_bytes();
+    output[..bytes.len()].copy_from_slice(bytes);
+    Ok(bytes.len())
 }
 
 fn subject(identity: &str, role: FaceRole, name: &str) -> FaceSubject {

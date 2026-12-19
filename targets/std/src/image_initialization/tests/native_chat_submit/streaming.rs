@@ -43,7 +43,7 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
     }
 
     fn chat_interaction_host(&mut self) -> Option<&mut dyn ChatInteractionHost> {
-        Some(&mut self.interactions)
+        Some(&mut self.interactions.receipts)
     }
 
     fn deliver(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
@@ -186,7 +186,7 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
         conduit_core::TerminalDisposition::Completed
     );
     assert_eq!(owner.outputs, 6);
-    assert_eq!(owner.interactions.ledger.evidence().len(), 2);
+
     assert!(owner
         .interactions
         .faces
@@ -197,4 +197,8 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
         .any(|row| row.text == SPOKEN));
     assert_eq!(replies.status().kernel_admitted, 3);
     assert!(actions.status().play_terminal);
+    assert_eq!(
+        owner.interactions.receipts.into_ledger().evidence().len(),
+        2
+    );
 }

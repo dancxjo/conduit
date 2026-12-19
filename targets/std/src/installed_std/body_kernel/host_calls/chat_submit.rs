@@ -22,19 +22,24 @@ impl BodyKernel<'_> {
             .filter(|limit| *limit != 0)
             .map(u32::from)
             .ok_or("Chat submission has no selected message bound")?;
-        let output = match owner.admitted_message(bytes) {
-            Ok(text) if !text.is_empty() && text.len() <= max as usize => {
+        let mut scratch = [0; conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES as usize];
+        let bounded = scratch
+            .get_mut(..max as usize)
+            .ok_or("Chat submission exceeds its bounded worker scratch")?;
+        let written = owner.copy_admitted_message(bytes, bounded).ok();
+        let text = written
+            .and_then(|written| bounded.get(..written))
+            .filter(|bytes| !bytes.is_empty() && core::str::from_utf8(bytes).is_ok());
+        let output = text
+            .map(|text| {
                 let value = self
                     .scheduler
-                    .store_host_value(text.as_bytes())
+                    .store_host_value(text)
                     .map_err(|error| format!("store admitted Chat message: {error:?}"))?;
-                Some(
-                    BoundedValueRef::new(value, max)
-                        .map_err(|error| format!("bound admitted Chat message: {error:?}"))?,
-                )
-            }
-            _ => None,
-        };
+                BoundedValueRef::new(value, max)
+                    .map_err(|error| format!("bound admitted Chat message: {error:?}"))
+            })
+            .transpose()?;
         self.scheduler
             .complete_host_call(
                 request.node,

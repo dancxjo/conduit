@@ -76,6 +76,8 @@ pub use startup_control_workspace::{
 };
 mod fore;
 pub use fore::ChatInteractionHost;
+mod chat_receipts;
+pub use chat_receipts::PreparedChatReceipts;
 mod fore_custody;
 pub use fore_custody::{
     BodyForeDeliveryStage, BodyForePendingOutput, BodyForePendingOutputMetadata,

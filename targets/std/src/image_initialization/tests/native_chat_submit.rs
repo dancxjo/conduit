@@ -1,23 +1,20 @@
 use super::*;
 use crate::body_execution::{
     BodyFaceContributionObserver, BodyForeOutputAdapter, BodyRunRequest, BodyStartedAcknowledgment,
-    ChatInteractionHost, CommittedFaceContribution, ImageBodyRunReport, ReturnedFaceContribution,
+    ChatInteractionHost, CommittedFaceContribution, ImageBodyRunReport, PreparedChatReceipts,
+    ReturnedFaceContribution,
 };
 use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
 use crate::{
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, RunControl, ThreadTimer,
 };
 use conduit_body::{Body, BodyPlan, BodyPlotPlan, ResidentPlot};
-use conduit_chat::{
-    ChatFaceConfiguration, ChatFaceState, ChatSubmissionRefusal, CHAT_MESSAGE_INPUT,
-    CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION,
-};
+use conduit_chat::{CHAT_MESSAGE_INPUT, CHAT_MESSAGE_TARGET, CHAT_SEND_ACTION};
 use conduit_core::{BaseImplementationId, ConnectionTrack, PortDirection};
 use conduit_face::{
     Face, FaceInteraction, FaceInteractionArgument, FaceInteractionDisposition,
     FaceInteractionLedger, MAX_FACE_INTERACTION_BYTES, MAX_FACE_TOTAL_BYTES, UTF8_TEXT_VALUE_KIND,
 };
-use conduit_kernel::scheduler::HostCallRequest;
 use conduit_planner::{ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions};
 use conduit_tongues::{
     committed_user_message, encode_committed_user_message, RecognitionEvent, SegmentId, TextRole,
@@ -153,29 +150,8 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
 struct Owner<'a> {
     queue: &'a BodyLiveForeQueue,
     first: &'static str,
-    ledger: FaceInteractionLedger,
-    request_names: [Option<String>; 2],
-    chat: ChatFaceState,
+    receipts: PreparedChatReceipts,
     faces: Vec<Face>,
-}
-
-impl ChatInteractionHost for Owner<'_> {
-    fn admitted_message(&self, delivered: &[u8]) -> Result<&str, ChatSubmissionRefusal> {
-        self.chat.submitted_message(delivered, &self.ledger)
-    }
-
-    fn complete_submission(&mut self, request: HostCallRequest) -> Result<(), String> {
-        self.ledger
-            .finish_front(FaceInteractionDisposition::Accepted {
-                operation_request_id: self
-                    .request_names
-                    .get_mut(request.request.0 as usize)
-                    .and_then(Option::take)
-                    .ok_or("missing prepared Chat request name")?,
-            })
-            .map(|_| ())
-            .map_err(|error| format!("{error:?}"))
-    }
 }
 
 impl BodyForeOutputAdapter for Owner<'_> {
@@ -184,7 +160,7 @@ impl BodyForeOutputAdapter for Owner<'_> {
     }
 
     fn chat_interaction_host(&mut self) -> Option<&mut dyn ChatInteractionHost> {
-        Some(self)
+        Some(&mut self.receipts)
     }
 
     fn deliver(&mut self, delivery: &ExternalForeDelivery) -> Result<(), String> {
@@ -243,8 +219,7 @@ impl BodyForeOutputAdapter for Owner<'_> {
         };
         if let Some(turn) = turn {
             assert!(matches!(
-                self.queue
-                    .submit_face_interaction(&mut self.ledger, &face, &show, turn)?,
+                self.receipts.submit(&face, &show, turn)?,
                 BodyLiveForeAdmission::Accepted { .. }
             ));
         }
@@ -264,18 +239,7 @@ fn fixture_owner<'a>(queue: &'a BodyLiveForeQueue, first: &'static str) -> Owner
     Owner {
         queue,
         first,
-        ledger: FaceInteractionLedger::new_with_prepared_evidence(2, 2, 1).unwrap(),
-        request_names: [Some("fixture/chat/0".into()), Some("fixture/chat/1".into())],
-        chat: ChatFaceState::new(ChatFaceConfiguration {
-            title: "Chat".into(),
-            history_label: "Conversation".into(),
-            input_label: "Message".into(),
-            submit_label: "Send".into(),
-            status_label: "Body".into(),
-            maximum_history_items: 16,
-            maximum_message_bytes: 256,
-        })
-        .unwrap(),
+        receipts: PreparedChatReceipts::prepare(queue.clone(), "fixture/chat").unwrap(),
         faces: Vec::with_capacity(3),
     }
 }
@@ -334,7 +298,7 @@ fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInter
         .unwrap();
     assert_eq!(report.report().play.wake_id, wake.wake_id);
     assert!(queue.status().play_terminal);
-    (report, owner.faces, owner.ledger)
+    (report, owner.faces, owner.receipts.into_ledger())
 }
 
 #[test]

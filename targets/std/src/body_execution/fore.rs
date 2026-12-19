@@ -4,10 +4,13 @@ use super::*;
 /// Owner of the exact selected Chat Fore receipt. Accepted completion
 /// retires the original action after the kernel takes output custody.
 pub trait ChatInteractionHost {
-    fn admitted_message(
+    /// Copy the original admitted UTF-8 into the kernel's bounded scratch.
+    /// Shared owner custody may release its lock as soon as this returns.
+    fn copy_admitted_message(
         &self,
         delivered: &[u8],
-    ) -> Result<&str, conduit_chat::ChatSubmissionRefusal>;
+        output: &mut [u8],
+    ) -> Result<usize, conduit_chat::ChatSubmissionRefusal>;
 
     fn complete_submission(&mut self, request: HostCallRequest) -> Result<(), String>;
 }
