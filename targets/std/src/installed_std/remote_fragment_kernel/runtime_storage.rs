@@ -35,9 +35,15 @@ impl InstalledRemoteFragment {
         )?)?;
         add(super::super::speech_recognition_adapter_back::result_hosts_backing_bytes(fragment)?)?;
         add(super::super::recognized_turn_commit_back::owned_backing_bytes(fragment)?)?;
+        add(super::super::body_chat_prompt_back::retained_backing_bytes(
+            fragment,
+        )?)?;
+        let (text_scratch, model_scratch) = output_storage::output_buffer_sizes(lowered);
+        add(text_scratch)?;
+        add(model_scratch)?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
-        // The measured profiles do not prepare provider placement copies,
-        // optional output adapters, or a durable Text-generation store.
+        // Protected provider placement metadata and its authority are separate
+        // from these retained output buffers.
         add("value/text".len())?;
         // bind_active_play returns the digest and three owned identity strings.
         add(64)?;

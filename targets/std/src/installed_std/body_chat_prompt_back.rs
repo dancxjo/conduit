@@ -125,20 +125,22 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
     StepOutcome::Fail(Failure { code, detail })
 }
 
-impl BodyChatPromptBack {}
-
 pub(super) struct BodyChatPromptHost {
-    state: Option<conduit_chat::BodyChatPromptState>,
-    output: Vec<u8>,
+    state: conduit_chat::PreparedBodyChatPrompt,
+    output: Box<[u8; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]>,
 }
 
 impl BodyChatPromptHost {
     fn new() -> Self {
         Self {
-            state: None,
-            output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
+            state: conduit_chat::PreparedBodyChatPrompt::prepare(
+                conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+            )
+            .expect("installed Body Chat history capacity"),
+            output: Box::new([0; conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES]),
         }
     }
+
     pub(super) fn execute(
         &mut self,
         contract: &str,
@@ -146,65 +148,69 @@ impl BodyChatPromptHost {
     ) -> Result<Option<&[u8]>, String> {
         match contract {
             conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION => {
-                if let Some(state) = &mut self.state {
-                    state.replace_context(input)
-                } else {
-                    self.state = Some(
-                        conduit_chat::BodyChatPromptState::new(
-                            input,
-                            conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
-                        )
-                        .map_err(|error| format!("Body Chat context: {error:?}"))?,
-                    );
-                    Ok(())
-                }
-                .map_err(|error| format!("Body Chat context: {error:?}"))?;
+                self.state
+                    .replace_context(input)
+                    .map_err(|error| format!("Body Chat context: {error:?}"))?;
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
-                let request = self
+                let length = self
                     .state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat message arrived before current body context".to_string()
-                    })?
-                    .request(input)
+                    .request_into(input, &mut self.output)
                     .map_err(|error| format!("Body Chat message: {error:?}"))?;
-                self.output.clear();
-                self.output.extend_from_slice(&request.encoded_request);
-                Ok(Some(&self.output))
+                Ok(Some(&self.output[..length]))
             }
             conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION => {
                 self.state
-                    .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat response arrived before current body context".to_string()
-                    })?
                     .record_response(input)
                     .map_err(|error| format!("Body Chat response: {error:?}"))?;
-                self.output.clear();
-                self.output.extend_from_slice(input);
-                Ok(Some(&self.output))
+                self.output[..input.len()].copy_from_slice(input);
+                Ok(Some(&self.output[..input.len()]))
             }
             _ => Err("unknown Body Chat prompt operation".into()),
         }
     }
 }
 
+fn selects_prompt(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str() == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+}
+
+pub(super) fn retained_backing_bytes(
+    fragment: &conduit_core::PlanFragment,
+) -> Result<usize, String> {
+    let prompts = fragment
+        .placements
+        .iter()
+        .filter(|placement| selects_prompt(placement))
+        .count();
+    if prompts == 0 {
+        return Ok(0);
+    }
+    let provider = conduit_chat::PreparedBodyChatPrompt::history_backing_bytes()
+        + conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES;
+    prompts
+        .checked_mul(provider)
+        .and_then(|bytes| {
+            fragment
+                .placements
+                .len()
+                .checked_mul(core::mem::size_of::<Option<BodyChatPromptHost>>())
+                .and_then(|table| bytes.checked_add(table))
+        })
+        .ok_or_else(|| "Body Chat prompt backing exceeds the installed extent".into())
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_prompt) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
+        .map(|placement| selects_prompt(placement).then(BodyChatPromptHost::new))
         .collect()
 }
 
@@ -330,6 +336,39 @@ mod tests {
         .test_without_output(PortId(2));
         assert_eq!(back.step(&mut unconnected, &bytes), StepOutcome::Progress);
         assert!(unconnected.test_host_completion_consumed());
+    }
+
+    #[test]
+    fn installed_prompt_has_the_same_wire_and_history_without_heap_growth() {
+        let mut observed = conduit_chat::decode_body_conversation_context(&context()).unwrap();
+        observed.display_name = "Pete \"é\"\u{b}".into();
+        let encoded = conduit_chat::encode_body_conversation_context(&observed).unwrap();
+        let mut host = BodyChatPromptHost::new();
+        let mut reference = conduit_chat::BodyChatPromptState::new(
+            &encoded,
+            conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS,
+        )
+        .unwrap();
+        let probe = crate::allocation_probe::begin();
+        host.execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &encoded)
+            .unwrap();
+        assert_eq!(probe.finish(), 0);
+
+        for _ in 0..=conduit_chat::MAXIMUM_BODY_CHAT_HISTORY_ITEMS {
+            let query = b"Which Body is this?";
+            let reply = "I am Pete Oakesworth.".as_bytes();
+            let expected = reference.request(query).unwrap();
+            let probe = crate::allocation_probe::begin();
+            let actual = host
+                .execute(conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION, query)
+                .unwrap()
+                .unwrap();
+            assert_eq!(actual, expected.encoded_request);
+            host.execute(conduit_std_offers::BODY_CHAT_RESPONSE_OPERATION, reply)
+                .unwrap();
+            assert_eq!(probe.finish(), 0);
+            reference.record_response(reply).unwrap();
+        }
     }
 
     #[test]

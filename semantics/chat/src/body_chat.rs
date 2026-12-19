@@ -20,6 +20,12 @@ use crate::{
     BodyConversationalSummary,
 };
 
+mod context_projection;
+mod prepared_prompt;
+mod prompt_encoding;
+
+pub use prepared_prompt::PreparedBodyChatPrompt;
+
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
