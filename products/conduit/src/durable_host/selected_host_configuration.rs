@@ -314,6 +314,10 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 ) => {
                     // The checked IMAGE initializer validates exact named pools.
                 }
+                Some(conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER) => {
+                    // Source checking validates the declaration. The exact
+                    // IMAGE stages the finite local model at Boot.
+                }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
                 }
