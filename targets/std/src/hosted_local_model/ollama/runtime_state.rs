@@ -39,7 +39,7 @@ pub fn sample_ollama_runtime(
     state.runtime_version = Some(decode_version(&read_only(endpoint, "/api/version", 512)?)?);
     Ok(state)
 }
-fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, String> {
+pub(super) fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl");
     command.args([
         "--silent",
