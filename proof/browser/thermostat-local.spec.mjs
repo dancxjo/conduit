@@ -1,3 +1,4 @@
+import { observeApplicationSnapshot as truth } from './application-snapshot.mjs';
 import { inspectHandbookPlot, assertHandbookInspection } from './handbook-patchbay-route.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,6 @@ import AxeBuilder from '@axe-core/playwright';
 import { openStaticProfile, stageStaticApplications } from './static-body-application-support.mjs';
 
 test.describe.configure({ mode: 'serial', retries: 0 });
-const truth = page => page.evaluate(() => globalThis.__conduitApplication.snapshot());
 const face = page => page.evaluate(() => globalThis.__conduitApplication.thermostat.face());
 async function ready(page) {
   await expect(page.locator('.handbook-controls').getByRole('button', { name: 'Lull', exact: true }))
