@@ -205,17 +205,18 @@ impl Owner {
             &sources,
             &selection,
         )?;
-        if !selection.masks.is_empty() {
-            return Err(
-                "selected cohort Mask execution requires the coordinator Face and Show route"
-                    .into(),
-            );
-        }
+        let mut partitions = partitions;
+        let admitted_masks = std::mem::take(&mut partitions.admitted_masks);
         self.propose_fragment_member_plans(partitions, selection.body_time)?;
         self.persist(root)?;
         let members: Vec<_> = selection.members.iter().collect();
         let control = RunControl::default();
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis, &control)?;
+        let cohort = self.prepare_fragment_member_cohort(
+            &members,
+            maximum_millis,
+            &control,
+            admitted_masks,
+        )?;
         Ok(CohortWorker {
             cohort,
             control,

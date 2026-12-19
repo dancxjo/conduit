@@ -25,6 +25,7 @@ pub(super) struct FragmentPlotSelection<'a> {
 pub(super) struct PreparedCohortWorkset {
     partitions: Vec<BodyPlotPlan>,
     masks: Vec<BodyMaskTopology>,
+    pub(super) admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     pub(super) includes_coordinator: bool,
 }
 
@@ -114,6 +115,7 @@ impl Owner {
         let mut planned_hosts = BTreeSet::new();
         let mut partitions = Vec::with_capacity(plots.len());
         let mut chains = Vec::new();
+        let mut admitted_masks = Vec::new();
         for selected in plots {
             if selected.options.authority_grants.iter().any(|grant| {
                 !(members
@@ -193,6 +195,7 @@ impl Owner {
                     .flat_map(|fragment| &fragment.placements)
                     .find(|placement| placement.gear_id == mask.face_input.gear_id)
                     .ok_or("selected cohort Mask has no Face placement")?;
+                admitted_masks.push(admitted.clone());
                 chains.push(BodyMaskChainPlan {
                     stage_placement_ids: vec![placement.placement_id.clone()],
                     plan,
@@ -221,6 +224,7 @@ impl Owner {
         Ok(PreparedCohortWorkset {
             partitions,
             masks,
+            admitted_masks,
             includes_coordinator,
         })
     }
@@ -235,6 +239,7 @@ pub(super) fn propose_cohort_plan(
     let PreparedCohortWorkset {
         partitions,
         masks,
+        admitted_masks: _,
         includes_coordinator,
     } = prepared;
     if body_time.is_some() && includes_coordinator {

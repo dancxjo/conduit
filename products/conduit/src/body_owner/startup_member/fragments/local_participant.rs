@@ -154,16 +154,29 @@ impl LocalParticipant {
         chat.deliver(owner, self.prepared.receipt(), active)
     }
 
+    pub(super) fn advance_mask(
+        &mut self,
+        mask: &mut super::mask_boundary::MaskBoundary,
+        face: Option<conduit_face::Face>,
+    ) -> Result<bool, String> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or("selected Mask fragments are not committed")?;
+        mask.advance(self.prepared.receipt(), active, face)
+    }
+
     pub(super) fn advance_spoken_turn(
         &mut self,
         owner: &mut super::Owner,
         turn: &mut super::committed_turn::CommittedTurn,
+        mask: Option<&super::mask_boundary::MaskBoundary>,
     ) -> Result<bool, String> {
         let active = self
             .active
             .as_mut()
             .ok_or("spoken input fragments are not committed")?;
-        turn.advance(owner, self.prepared.receipt(), active)
+        turn.advance(owner, self.prepared.receipt(), active, mask)
     }
 
     pub(super) fn release_prepared(&mut self, host: &mut StdHost) -> Result<(), String> {

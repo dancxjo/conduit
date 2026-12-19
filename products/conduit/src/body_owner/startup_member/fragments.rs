@@ -18,6 +18,8 @@ mod cohort_run;
 mod committed_turn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
+#[path = "fragments/mask_boundary.rs"]
+mod mask_boundary;
 pub(super) use cohort_run::FragmentCohortRunTurn;
 use local_participant::LocalParticipant;
 use std::{collections::BTreeSet, path::Path};
@@ -80,6 +82,7 @@ pub(super) struct FragmentMemberCohort {
     local: Option<LocalParticipant>,
     chat_face: Option<chat_face::CohortChatFace>,
     spoken_turn: Option<committed_turn::CommittedTurn>,
+    mask: Option<mask_boundary::MaskBoundary>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
@@ -103,6 +106,7 @@ impl Owner {
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
         control: &conduit_std_host::RunControl,
+        admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
@@ -189,6 +193,11 @@ impl Owner {
             self.host.advertisement(),
             &self.session.evidence().friendly_name,
         )?;
+        let mask = mask_boundary::MaskBoundary::prepare(
+            &proposal.plan,
+            self.host.advertisement(),
+            admitted_masks,
+        )?;
         let local = if owner_fragments == 0 {
             None
         } else {
@@ -210,6 +219,7 @@ impl Owner {
             local,
             chat_face,
             spoken_turn,
+            mask,
         };
         for (selection, carrier) in carriers {
             let mut carrier = Some(carrier);
@@ -314,8 +324,17 @@ impl Owner {
         if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
             result.progressed |= local.deliver_chat_face(self, chat)?;
         }
+        if let (Some(local), Some(mask)) = (&mut cohort.local, &mut cohort.mask) {
+            let face = if mask.needs_face() && self.current_chat_fragment().is_some() {
+                Some(self.local_face_snapshot()?)
+            } else {
+                None
+            };
+            result.progressed |= local.advance_mask(mask, face)?;
+            result.pressured |= mask.is_pending();
+        }
         if let (Some(local), Some(turn)) = (&mut cohort.local, &mut cohort.spoken_turn) {
-            result.progressed |= local.advance_spoken_turn(self, turn)?;
+            result.progressed |= local.advance_spoken_turn(self, turn, cohort.mask.as_ref())?;
             result.pressured |= turn.has_pending_turn();
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {

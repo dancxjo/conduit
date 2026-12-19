@@ -214,6 +214,7 @@ fn terminal_receipt(
         "progress": terminal,
         "members": members,
         "owner_fragment": owner_fragment_receipt(cohort),
+        "mask": cohort.mask.as_ref().and_then(|mask| mask.receipt()),
     })
 }
 

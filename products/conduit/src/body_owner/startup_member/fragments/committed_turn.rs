@@ -92,6 +92,7 @@ impl CommittedTurn {
         owner: &mut Owner,
         receipt: &MemberFragmentPreparationReceipt,
         active: &mut CommittedMemberFragments,
+        mask: Option<&super::mask_boundary::MaskBoundary>,
     ) -> Result<bool, String> {
         if self.reading.is_some() {
             return Ok(false);
@@ -120,10 +121,15 @@ impl CommittedTurn {
         } else {
             false
         };
-        Ok(self.dispatch(owner, &receipt.global_play)? || newly_delivered)
+        Ok(self.dispatch(owner, &receipt.global_play, mask)? || newly_delivered)
     }
 
-    fn dispatch(&mut self, owner: &mut Owner, play: &BodyPlayIdentity) -> Result<bool, String> {
+    fn dispatch(
+        &mut self,
+        owner: &mut Owner,
+        play: &BodyPlayIdentity,
+        mask: Option<&super::mask_boundary::MaskBoundary>,
+    ) -> Result<bool, String> {
         let Some((sequence, length)) = self.pending else {
             return Ok(false);
         };
@@ -159,7 +165,11 @@ impl CommittedTurn {
         {
             return Err("committed recognition differs from the current Body Face".into());
         }
-        let Ok(show) = owner.selected_owner_show() else {
+        let show = match mask {
+            Some(mask) => mask.current_show(&face).cloned(),
+            None => owner.selected_owner_show().ok(),
+        };
+        let Some(show) = show else {
             return Ok(false);
         };
         if !show
