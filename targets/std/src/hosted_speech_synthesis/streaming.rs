@@ -1,7 +1,11 @@
 //! One ordered utterance, fixed PCM storage, demand-driven real synthesis.
 use super::*;
 use crate::hosted_process::stream::{ProcessStream, StreamFailure};
-use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+use conduit_audio::{
+    PcmChannelLayout, PcmFrameHeader, PcmReplyEvent, PcmSampleRepresentation,
+    PCM_REPLY_EVENT_PREFIX_BYTES,
+};
+use conduit_tongues::CommittedReplySpeech;
 use std::task::Poll;
 
 #[derive(Clone, Copy)]
@@ -9,10 +13,13 @@ pub(crate) struct StreamLimits {
     pub maximum_bytes: u32,
     pub maximum_millis: u32,
     pub maximum_segments: u32,
+    pub maximum_replies: u32,
 }
 impl StreamLimits {
     pub fn from_placement(placement: &PlannedGear) -> Result<Self, EspeakFailure> {
-        if placement.configuration.len() != 4 {
+        let replies =
+            placement.kind_id.as_str() == conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND;
+        if placement.configuration.len() != 4 + usize::from(replies) {
             return Err(EspeakFailure::InvalidLimits);
         }
         let value = |key: &str, maximum: u32| {
@@ -40,6 +47,14 @@ impl StreamLimits {
                 "maximum-audio-millis",
                 conduit_tongues::MAXIMUM_STREAM_AUDIO_MILLIS,
             )?,
+            maximum_replies: if replies {
+                value(
+                    "maximum-replies",
+                    conduit_tongues::MAXIMUM_SPEECH_REPLIES_PER_PLAY,
+                )?
+            } else {
+                0
+            },
             maximum_segments: value(
                 "maximum-segments",
                 conduit_tongues::MAXIMUM_COMMITTED_SEGMENTS as u32,
@@ -53,6 +68,12 @@ pub(crate) struct StreamingSpeech {
     identity: Option<String>,
     next_sequence: u32,
     frames: u64,
+    segments: u32,
+    reply: u64,
+    reply_first_frame: u64,
+    reply_boundary: ReplyBoundary,
+    reply_block:
+        [u8; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize + PCM_REPLY_EVENT_PREFIX_BYTES],
     clock: u64,
     segment_bytes: usize,
     header: [u8; 44],
@@ -63,6 +84,14 @@ pub(crate) struct StreamingSpeech {
     text_hash: Sha256,
     pcm_hash: Sha256,
 }
+#[derive(Clone, Copy)]
+enum ReplyBoundary {
+    None,
+    Emit(u64),
+    Acknowledge,
+    Acknowledged,
+}
+
 impl StreamingSpeech {
     pub(crate) fn admitted_backing_bytes(adapter: &EspeakSpeechAdapter) -> Result<usize, String> {
         let command = crate::hosted_process::layout::process_layout(
@@ -90,7 +119,9 @@ impl StreamingSpeech {
                 bytes.checked_add(2 * conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES)
             })
             .and_then(|bytes| {
-                bytes.checked_add(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize)
+                bytes
+                    .checked_add(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize)
+                    .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Self>()))
             })
             .ok_or_else(|| "speech stream preparation backing overflow".into())
     }
@@ -106,6 +137,12 @@ impl StreamingSpeech {
             identity: None,
             next_sequence: 0,
             frames: 0,
+            segments: 0,
+            reply: 0,
+            reply_first_frame: 0,
+            reply_boundary: ReplyBoundary::None,
+            reply_block: [0; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize
+                + PCM_REPLY_EVENT_PREFIX_BYTES],
             clock: 0,
             segment_bytes: 0,
             header: [0; 44],
@@ -129,9 +166,8 @@ impl StreamingSpeech {
     ) -> Result<Option<&[u8]>, EspeakFailure> {
         self.begin_pull(adapter, input, &cancelled)?;
         loop {
-            match self.poll_ready(adapter, &cancelled)? {
-                Poll::Ready(true) => return Ok(Some(&self.block)),
-                Poll::Ready(false) => return Ok(None),
+            match self.poll_block(adapter, &cancelled)? {
+                Poll::Ready(length) => return Ok(length.map(|len| self.output(len))),
                 Poll::Pending => std::thread::sleep(crate::hosted_process::POLL),
             }
         }
@@ -148,55 +184,83 @@ impl StreamingSpeech {
             self.retire();
             return Err(EspeakFailure::Cancelled);
         }
-        if self.process.is_none() {
-            let segment = conduit_tongues::decode_speakable_segment(input)
-                .map_err(|_| EspeakFailure::InvalidText)?;
-            if segment.sequence != self.next_sequence
-                || self.next_sequence >= self.limits.maximum_segments
-                || self
-                    .identity
-                    .as_ref()
-                    .is_some_and(|id| id != &segment.stream_identity)
-                || segment.text.contains('\0')
+        if self.process.is_some() {
+            return if input == [0] {
+                Ok(())
+            } else {
+                Err(EspeakFailure::InvalidText)
+            };
+        }
+        let segment = if self.limits.maximum_replies == 0 {
+            conduit_tongues::decode_speakable_segment(input)
+                .map_err(|_| EspeakFailure::InvalidText)?
+        } else {
+            if matches!(self.reply_boundary, ReplyBoundary::Acknowledge) && input == [0] {
+                self.reply_boundary = ReplyBoundary::Acknowledged;
+                return Ok(());
+            }
+            if !matches!(self.reply_boundary, ReplyBoundary::None)
+                || self.reply >= u64::from(self.limits.maximum_replies)
             {
                 return Err(EspeakFailure::InvalidText);
             }
-            adapter.discovery.verify()?;
-            if cancelled() {
-                return Err(EspeakFailure::Cancelled);
+            match CommittedReplySpeech::decode(input).map_err(|_| EspeakFailure::InvalidText)? {
+                CommittedReplySpeech::Segment { reply, segment } if reply == self.reply => segment,
+                CommittedReplySpeech::Completed { reply } if reply == self.reply => {
+                    self.reply_boundary = ReplyBoundary::Emit(reply);
+                    self.reply += 1;
+                    self.reply_first_frame = self.frames;
+                    self.next_sequence = 0;
+                    self.identity = None;
+                    return Ok(());
+                }
+                _ => return Err(EspeakFailure::InvalidText),
             }
-            let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
-            let process = ProcessStream::start(&ProcessRequest {
-                program: &adapter.discovery.executable,
-                arguments: &adapter.arguments,
-                environment: &adapter.environment,
-                stdin: segment.text.as_bytes(),
-                maximum_stdout_bytes: remaining + 44,
-                maximum_stderr_bytes: 4096,
-                timeout: adapter.timeout,
-                require_process_group: true,
-            })
-            .map_err(|_| EspeakFailure::SpawnFailed)?;
-            self.header_read = if adapter.is_ryan() {
-                self.header.len()
-            } else {
-                0
-            };
-            self.payload_read = 0;
-            if self.identity.is_none() {
-                let digest = Sha256::digest(segment.stream_identity.as_bytes());
-                self.clock = u64::from_le_bytes(digest[..8].try_into().expect("clock digest"));
-            }
-            self.identity.get_or_insert(segment.stream_identity);
-            self.next_sequence += 1;
-            self.text_hash
-                .update((segment.text.len() as u32).to_le_bytes());
-            self.text_hash.update(segment.text.as_bytes());
-            self.segment_bytes = 0;
-            self.process = Some(process);
-        } else if input != [0] {
+        };
+        if segment.sequence != self.next_sequence
+            || self.segments >= self.limits.maximum_segments
+            || self
+                .identity
+                .as_ref()
+                .is_some_and(|id| id != &segment.stream_identity)
+            || segment.text.contains('\0')
+        {
             return Err(EspeakFailure::InvalidText);
         }
+        adapter.discovery.verify()?;
+        if cancelled() {
+            return Err(EspeakFailure::Cancelled);
+        }
+        let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
+        let process = ProcessStream::start(&ProcessRequest {
+            program: &adapter.discovery.executable,
+            arguments: &adapter.arguments,
+            environment: &adapter.environment,
+            stdin: segment.text.as_bytes(),
+            maximum_stdout_bytes: remaining + 44,
+            maximum_stderr_bytes: 4096,
+            timeout: adapter.timeout,
+            require_process_group: true,
+        })
+        .map_err(|_| EspeakFailure::SpawnFailed)?;
+        self.header_read = if adapter.is_ryan() {
+            self.header.len()
+        } else {
+            0
+        };
+        self.payload_read = 0;
+        if self.identity.is_none() {
+            let digest = Sha256::digest(segment.stream_identity.as_bytes());
+            self.clock = u64::from_le_bytes(digest[..8].try_into().expect("clock digest"));
+        }
+        self.identity.get_or_insert(segment.stream_identity);
+        self.next_sequence += 1;
+        self.segments += 1;
+        self.text_hash
+            .update((segment.text.len() as u32).to_le_bytes());
+        self.text_hash.update(segment.text.as_bytes());
+        self.segment_bytes = 0;
+        self.process = Some(process);
         Ok(())
     }
 
@@ -205,9 +269,53 @@ impl StreamingSpeech {
         adapter: &EspeakSpeechAdapter,
         cancelled: impl Fn() -> bool,
     ) -> Result<Poll<Option<&[u8]>>, EspeakFailure> {
-        Ok(self
-            .poll_ready(adapter, cancelled)?
-            .map(|has_pcm| has_pcm.then_some(self.block.as_slice())))
+        let next = self.poll_block(adapter, &cancelled)?;
+        Ok(next.map(|length| length.map(|len| self.output(len))))
+    }
+
+    fn output(&self, len: usize) -> &[u8] {
+        if self.limits.maximum_replies == 0 {
+            &self.block[..len]
+        } else {
+            &self.reply_block[..len]
+        }
+    }
+
+    fn poll_block(
+        &mut self,
+        adapter: &EspeakSpeechAdapter,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Poll<Option<usize>>, EspeakFailure> {
+        if cancelled() {
+            self.retire();
+            return Err(EspeakFailure::Cancelled);
+        }
+        let event = match self.reply_boundary {
+            ReplyBoundary::Emit(reply) => {
+                self.reply_boundary = ReplyBoundary::Acknowledge;
+                PcmReplyEvent::Completed { reply }
+            }
+            ReplyBoundary::Acknowledged => {
+                self.reply_boundary = ReplyBoundary::None;
+                return Ok(Poll::Ready(None));
+            }
+            ReplyBoundary::Acknowledge => return Err(EspeakFailure::InvalidText),
+            ReplyBoundary::None => match self.poll_ready(adapter, cancelled)? {
+                Poll::Pending => return Ok(Poll::Pending),
+                Poll::Ready(false) => return Ok(Poll::Ready(None)),
+                Poll::Ready(true) if self.limits.maximum_replies == 0 => {
+                    return Ok(Poll::Ready(Some(self.block.len())));
+                }
+                Poll::Ready(true) => PcmReplyEvent::Frame {
+                    reply: self.reply,
+                    encoded: &self.block,
+                },
+            },
+        };
+        let len = event
+            .encode_into(&mut self.reply_block)
+            .map_err(|_| EspeakFailure::InvalidWav)?;
+        Ok(Poll::Ready(Some(len)))
     }
 
     fn poll_ready(
@@ -290,7 +398,7 @@ impl StreamingSpeech {
             PcmChannelLayout::Mono,
             (count / 2) as u16,
             self.clock,
-            self.frames,
+            self.frames - self.reply_first_frame,
             false,
         )
         .map_err(|_| EspeakFailure::InvalidWav)?;
