@@ -1,12 +1,18 @@
 //! Selected direct speaker custody for ordered reply events.
 use super::{HostedPlaybackSelection, PlaybackFailure, PlaybackReport, PlaybackSession};
-use conduit_audio::{PcmReplyEvent, ReplyPlaybackCompletion};
+use conduit_audio::{ObservedPcmDrain, PcmFrameHeader, PcmReplyEvent, ReplyPlaybackCompletion};
+use sha2::{Digest, Sha256};
 use std::task::Poll;
 
 pub(crate) struct ReplyPlayback {
     speaker: PlaybackSession,
     next_reply: u64,
+    next_segment: u64,
     has_frames: bool,
+    drained_frames: u64,
+    drained_blocks: u32,
+    committed_pcm: Sha256,
+    last_completed: Option<ObservedPcmDrain>,
     retired: bool,
     rearm: bool,
 }
@@ -16,7 +22,12 @@ impl ReplyPlayback {
         Self {
             speaker: PlaybackSession::resolved_direct(selection),
             next_reply: 0,
+            next_segment: 0,
             has_frames: false,
+            drained_frames: 0,
+            drained_blocks: 0,
+            committed_pcm: Sha256::new(),
+            last_completed: None,
             retired: false,
             rearm: false,
         }
@@ -46,51 +57,96 @@ impl ReplyPlayback {
                     self.speaker.reset_drained_reply()?;
                     self.rearm = false;
                 }
-                #[cfg(target_os = "linux")]
-                if let PlaybackSession::Alsa(speaker) = &mut self.speaker {
-                    if cooperative {
-                        if speaker.poll_write_frame(encoded)?.is_pending() {
-                            return Ok(Poll::Pending);
-                        }
-                        self.has_frames = true;
-                        return Ok(Poll::Ready(None));
-                    }
+                self.last_completed = None;
+                let (_, payload) = PcmFrameHeader::decode_frame(encoded)
+                    .map_err(|_| PlaybackFailure::InvalidPcm)?;
+                if self.write_frame(encoded, cooperative)?.is_pending() {
+                    return Ok(Poll::Pending);
                 }
-                self.speaker.write_frame(encoded)?;
+                self.committed_pcm.update(payload);
                 self.has_frames = true;
+                Ok(Poll::Ready(None))
+            }
+            PcmReplyEvent::SegmentCompleted { reply, segment }
+                if reply == self.next_reply && segment == self.next_segment && self.has_frames =>
+            {
+                let next = segment
+                    .checked_add(1)
+                    .ok_or(PlaybackFailure::InvalidLifecycle)?;
+                if self.drain_segment(cooperative)?.is_pending() {
+                    return Ok(Poll::Pending);
+                }
+                self.next_segment = next;
                 Ok(Poll::Ready(None))
             }
             PcmReplyEvent::Completed { reply } if reply == self.next_reply => {
                 let next = reply
                     .checked_add(1)
                     .ok_or(PlaybackFailure::InvalidLifecycle)?;
-                let completion = if self.has_frames {
-                    match &mut self.speaker {
-                        PlaybackSession::Alsa(speaker) if cooperative => {
-                            if speaker.poll_drain()?.is_pending() {
-                                return Ok(Poll::Pending);
-                            }
-                        }
-                        speaker => speaker.drain()?,
-                    }
-                    self.rearm = true;
-                    ReplyPlaybackCompletion::Drained {
-                        reply,
-                        observed: self.speaker.drained_pcm()?,
-                    }
+                if self.has_frames && self.drain_segment(cooperative)?.is_pending() {
+                    return Ok(Poll::Pending);
+                }
+                let completion = if self.drained_blocks != 0 {
+                    let observed = ObservedPcmDrain {
+                        frames: self.drained_frames,
+                        blocks: self.drained_blocks,
+                        pcm_sha256: core::mem::take(&mut self.committed_pcm).finalize().into(),
+                    };
+                    self.last_completed = Some(observed);
+                    ReplyPlaybackCompletion::Drained { reply, observed }
                 } else {
+                    self.last_completed = None;
                     ReplyPlaybackCompletion::Empty { reply }
                 };
                 self.next_reply = next;
-                self.has_frames = false;
+                self.next_segment = 0;
+                self.drained_frames = 0;
+                self.drained_blocks = 0;
                 Ok(Poll::Ready(Some(completion)))
             }
             _ => Err(PlaybackFailure::DiscontinuousInput),
         }
     }
 
+    fn write_frame(
+        &mut self,
+        encoded: &[u8],
+        cooperative: bool,
+    ) -> Result<Poll<()>, PlaybackFailure> {
+        #[cfg(target_os = "linux")]
+        if let PlaybackSession::Alsa(speaker) = &mut self.speaker {
+            if cooperative {
+                return speaker.poll_write_frame(encoded);
+            }
+        }
+        self.speaker.write_frame(encoded).map(Poll::Ready)
+    }
+
+    fn drain_segment(&mut self, cooperative: bool) -> Result<Poll<()>, PlaybackFailure> {
+        match &mut self.speaker {
+            PlaybackSession::Alsa(speaker) if cooperative => {
+                if speaker.poll_drain()?.is_pending() {
+                    return Ok(Poll::Pending);
+                }
+            }
+            speaker => speaker.drain()?,
+        }
+        let observed = self.speaker.drained_pcm()?;
+        self.drained_frames = self
+            .drained_frames
+            .checked_add(observed.frames)
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        self.drained_blocks = self
+            .drained_blocks
+            .checked_add(observed.blocks)
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        self.rearm = true;
+        self.has_frames = false;
+        Ok(Poll::Ready(()))
+    }
+
     pub(super) fn finish(&mut self) -> Result<(), PlaybackFailure> {
-        if self.has_frames || self.retired {
+        if self.has_frames || self.drained_blocks != 0 || self.retired {
             return Err(PlaybackFailure::InvalidLifecycle);
         }
         self.stop()
@@ -102,11 +158,25 @@ impl ReplyPlayback {
     }
 
     pub(super) fn lifecycle(&self) -> super::PlaybackLifecycle {
-        self.speaker.lifecycle()
+        let lifecycle = self.speaker.lifecycle();
+        if self.drained_blocks != 0 && lifecycle == super::PlaybackLifecycle::Drained {
+            return super::PlaybackLifecycle::Active;
+        }
+        lifecycle
     }
 
     pub(super) fn report(&self) -> PlaybackReport {
-        self.speaker.report()
+        let mut report = self.speaker.report();
+        report.lifecycle = self.lifecycle();
+        if let Some(observed) = &self.last_completed {
+            report.metrics.frames_committed = observed.frames;
+            report.metrics.blocks_committed = observed.blocks;
+            report.committed_pcm_sha256 = format!(
+                "{:x}",
+                sha2::digest::Output::<Sha256>::from(observed.pcm_sha256)
+            );
+        }
+        report
     }
 }
 
@@ -146,14 +216,25 @@ mod tests {
         .unwrap();
         let mut wire = [0; conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_INPUT_BYTES as usize];
         for reply in 0..2 {
-            let n = PcmReplyEvent::Frame {
-                reply,
-                encoded: &frame,
+            for segment in 0..2 {
+                let n = PcmReplyEvent::Frame {
+                    reply,
+                    encoded: &frame,
+                }
+                .encode_into(&mut wire)
+                .unwrap();
+                assert_eq!(sink.event(&wire[..n]), Ok(None));
+                let n = PcmReplyEvent::SegmentCompleted { reply, segment }
+                    .encode_into(&mut wire)
+                    .unwrap();
+                assert_eq!(sink.event(&wire[..n]), Ok(None));
+                assert_eq!(sink.lifecycle(), PlaybackLifecycle::Active);
+                assert_eq!(sink.finish(), Err(PlaybackFailure::InvalidLifecycle));
+                assert_eq!(
+                    sink.event(&wire[..n]),
+                    Err(PlaybackFailure::DiscontinuousInput)
+                );
             }
-            .encode_into(&mut wire)
-            .unwrap();
-            assert_eq!(sink.event(&wire[..n]), Ok(None));
-            assert_eq!(sink.finish(), Err(PlaybackFailure::InvalidLifecycle));
             let n = PcmReplyEvent::Completed { reply }
                 .encode_into(&mut wire)
                 .unwrap();
@@ -162,12 +243,9 @@ mod tests {
                 Ok(Some(ReplyPlaybackCompletion::Drained {
                     reply,
                     observed: conduit_audio::ObservedPcmDrain {
-                        frames: 1,
-                        blocks: 1,
-                        pcm_sha256: {
-                            use sha2::{Digest, Sha256};
-                            Sha256::digest([1, 2, 3, 4]).into()
-                        },
+                        frames: 2,
+                        blocks: 2,
+                        pcm_sha256: { Sha256::digest([1, 2, 3, 4, 1, 2, 3, 4]).into() },
                     },
                 }))
             );

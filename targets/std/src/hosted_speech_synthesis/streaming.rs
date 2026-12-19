@@ -75,6 +75,7 @@ pub(crate) struct StreamingSpeech {
     reply: u64,
     reply_first_frame: u64,
     reply_boundary: ReplyBoundary,
+    segment_boundary_sent: bool,
     reply_block:
         [u8; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize + PCM_REPLY_EVENT_PREFIX_BYTES],
     clock: u64,
@@ -156,6 +157,7 @@ impl StreamingSpeech {
             reply: 0,
             reply_first_frame: 0,
             reply_boundary: ReplyBoundary::None,
+            segment_boundary_sent: false,
             reply_block: [0; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize
                 + PCM_REPLY_EVENT_PREFIX_BYTES],
             clock: 0,
@@ -353,6 +355,10 @@ impl StreamingSpeech {
             self.warming_ryan = false;
             return Ok(Poll::Ready(None));
         }
+        if self.segment_boundary_sent {
+            self.segment_boundary_sent = false;
+            return Ok(Poll::Ready(None));
+        }
         let event = match self.reply_boundary {
             ReplyBoundary::Emit(reply) => {
                 self.reply_boundary = ReplyBoundary::Acknowledge;
@@ -365,7 +371,20 @@ impl StreamingSpeech {
             ReplyBoundary::Acknowledge => return Err(EspeakFailure::InvalidText),
             ReplyBoundary::None => match self.poll_ready(adapter, cancelled)? {
                 Poll::Pending => return Ok(Poll::Pending),
-                Poll::Ready(false) => return Ok(Poll::Ready(None)),
+                Poll::Ready(false) if self.limits.maximum_replies == 0 => {
+                    return Ok(Poll::Ready(None));
+                }
+                Poll::Ready(false) => {
+                    let segment = self
+                        .next_sequence
+                        .checked_sub(1)
+                        .ok_or(EspeakFailure::InvalidText)?;
+                    self.segment_boundary_sent = true;
+                    PcmReplyEvent::SegmentCompleted {
+                        reply: self.reply,
+                        segment: u64::from(segment),
+                    }
+                }
                 Poll::Ready(true) if self.limits.maximum_replies == 0 => {
                     return Ok(Poll::Ready(Some(self.block.len())));
                 }

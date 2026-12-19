@@ -2,13 +2,14 @@
 
 use crate::PcmFrameHeader;
 
-pub const PCM_REPLY_EVENT_VALUE_KIND: &str = "audio/pcm-reply-event@1";
+pub const PCM_REPLY_EVENT_VALUE_KIND: &str = "audio/pcm-reply-event@2";
 pub const PCM_REPLY_EVENT_PREFIX_BYTES: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PcmReplyEvent<'a> {
     Frame { reply: u64, encoded: &'a [u8] },
     Completed { reply: u64 },
+    SegmentCompleted { reply: u64, segment: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,11 +35,16 @@ impl<'a> PcmReplyEvent<'a> {
                 })
             }
             1 if payload.is_empty() => Ok(Self::Completed { reply }),
+            2 if payload.len() == 8 => Ok(Self::SegmentCompleted {
+                reply,
+                segment: u64::from_le_bytes(payload.try_into().expect("fixed segment extent")),
+            }),
             _ => Err(PcmReplyEventError::InvalidEncoding),
         }
     }
 
     pub fn encode_into(self, output: &mut [u8]) -> Result<usize, PcmReplyEventError> {
+        let segment_bytes;
         let (tag, reply, payload) = match self {
             Self::Frame { reply, encoded } => {
                 PcmFrameHeader::decode_frame(encoded)
@@ -46,6 +52,10 @@ impl<'a> PcmReplyEvent<'a> {
                 (0, reply, encoded)
             }
             Self::Completed { reply } => (1, reply, &[][..]),
+            Self::SegmentCompleted { reply, segment } => {
+                segment_bytes = segment.to_le_bytes();
+                (2, reply, &segment_bytes[..])
+            }
         };
         let (prefix, storage) = output
             .split_at_mut_checked(PCM_REPLY_EVENT_PREFIX_BYTES)

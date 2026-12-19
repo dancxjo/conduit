@@ -104,7 +104,9 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             let frame = if self.replies {
                 match PcmReplyEvent::decode(encoded) {
                     Ok(PcmReplyEvent::Frame { encoded, .. }) => Some(encoded),
-                    Ok(PcmReplyEvent::Completed { .. }) => None,
+                    Ok(
+                        PcmReplyEvent::Completed { .. } | PcmReplyEvent::SegmentCompleted { .. },
+                    ) => None,
                     Err(_) => return step_failure(FailureCode::InvalidInput, 15),
                 }
             } else {
@@ -211,6 +213,11 @@ impl PcmProfileConversionHost {
         match PcmReplyEvent::decode(input).map_err(|_| invalid)? {
             PcmReplyEvent::Frame { reply, encoded } if reply == next => {
                 self.convert_frame(encoded, &input[..PCM_REPLY_EVENT_PREFIX_BYTES], output)
+            }
+            PcmReplyEvent::SegmentCompleted { reply, .. } if reply == next => {
+                output.clear();
+                output.extend_from_slice(input);
+                Ok(())
             }
             PcmReplyEvent::Completed { reply } if reply == next => {
                 let next = next.checked_add(1).ok_or(Failure {

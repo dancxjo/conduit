@@ -116,7 +116,10 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             let frame = if self.observed {
                 match conduit_audio::PcmReplyEvent::decode(encoded) {
                     Ok(conduit_audio::PcmReplyEvent::Frame { encoded, .. }) => Some(encoded),
-                    Ok(conduit_audio::PcmReplyEvent::Completed { .. }) => None,
+                    Ok(
+                        conduit_audio::PcmReplyEvent::Completed { .. }
+                        | conduit_audio::PcmReplyEvent::SegmentCompleted { .. },
+                    ) => None,
                     Err(_) => {
                         return StepOutcome::Fail(Failure {
                             code: FailureCode::InvalidInput,
