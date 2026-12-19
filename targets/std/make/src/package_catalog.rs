@@ -155,8 +155,8 @@ pub(super) fn package_catalog() -> PackageCatalogContribution {
             )
         })
         .collect();
+    implementations.extend(local_model_initialization::metadata());
     implementations.extend([
-        local_model_initialization::metadata(),
         (
             conduit_body_make::deployment_runtime_catalog::CRECHE_IMPLEMENTATION.into(),
             creche_initialization::metadata(),
@@ -169,10 +169,10 @@ pub(super) fn package_catalog() -> PackageCatalogContribution {
     ryan_initialization::with_ryan(microphone_initialization::with_finite_pcm(
         PackageCatalogContribution {
             initialization_contracts: BTreeMap::from([
-            (
-                conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER.into(),
-                local_model_initialization::contract(),
-            ),
+                (
+                    conduit_std_offers::LOCAL_MODEL_IMAGE_DRIVER.into(),
+                    local_model_initialization::contract(),
+                ),
                 (
                     CPU_IMPLEMENTATION.into(),
                     cpu_initialization::cpu_initialization_contract(),
@@ -248,7 +248,7 @@ pub(super) fn package_catalog() -> PackageCatalogContribution {
             ]),
             implementations,
             dependencies: BTreeMap::from([
-            local_model_initialization::base_dependency(),
+                local_model_initialization::base_dependency(),
                 creche_initialization::resource_dependency(),
                 source_check_initialization::resource_dependency(),
                 (

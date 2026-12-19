@@ -4,9 +4,10 @@ use conduit_host_make::{
     KindConfigurationField, KindConfigurationRule, PrerequisiteNode,
 };
 use conduit_std_offers::{
-    local_model_stream_contract, LLM_STREAM_GENERATE_KIND, LOCAL_MODEL_COMPUTE_RESOURCE,
-    LOCAL_MODEL_IMPLEMENTATION, LOCAL_MODEL_INFERENCE_SLOT_RESOURCE, LOCAL_MODEL_MEMORY_RESOURCE,
-    LOCAL_MODEL_OPERATION, LOCAL_MODEL_QUEUE_ITEM_RESOURCE, LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    llm_contract, LLM_GENERATE_REPLY_EVENTS_KIND, LLM_STREAM_GENERATE_KIND,
+    LOCAL_MODEL_COMPUTE_RESOURCE, LOCAL_MODEL_IMPLEMENTATION, LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
+    LOCAL_MODEL_MEMORY_RESOURCE, LOCAL_MODEL_OPERATION, LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
+    LOCAL_MODEL_QUEUE_KIB_RESOURCE, LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION,
 };
 
 use conduit_std_offers::{LOCAL_MODEL_IMAGE_BASE as BASE, LOCAL_MODEL_IMAGE_DRIVER as DRIVER};
@@ -52,24 +53,31 @@ pub(super) fn offer() -> ImplementationOffer {
     }
 }
 
-pub(super) fn metadata() -> (String, ImplementationMetadata) {
+pub(super) fn metadata() -> [(String, ImplementationMetadata); 2] {
     let mut prerequisites = vec![
         PrerequisiteNode::Base(BASE.into()),
         PrerequisiteNode::HostCall(LOCAL_MODEL_OPERATION.into()),
     ];
     prerequisites.extend(RESOURCES.map(|class| PrerequisiteNode::Resource(class.into())));
-    (
-        LOCAL_MODEL_IMPLEMENTATION.into(),
-        ImplementationMetadata {
-            kind: LLM_STREAM_GENERATE_KIND.into(),
-            contract_revision: local_model_stream_contract()
-                .kind_contract_revision
-                .as_str()
-                .into(),
-            targets: vec![super::HOSTED_TARGET_ID.into()],
-            prerequisites,
-        },
-    )
+    [
+        (LLM_STREAM_GENERATE_KIND, LOCAL_MODEL_IMPLEMENTATION),
+        (
+            LLM_GENERATE_REPLY_EVENTS_KIND,
+            LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION,
+        ),
+    ]
+    .map(|(kind, implementation)| {
+        let contract = llm_contract(kind).expect("local model back uses a registered LLM kind");
+        (
+            implementation.into(),
+            ImplementationMetadata {
+                kind: kind.into(),
+                contract_revision: contract.kind_contract_revision.as_str().into(),
+                targets: vec![super::HOSTED_TARGET_ID.into()],
+                prerequisites: prerequisites.clone(),
+            },
+        )
+    })
 }
 
 pub(super) fn base_dependency() -> (PrerequisiteNode, Vec<PrerequisiteNode>) {
