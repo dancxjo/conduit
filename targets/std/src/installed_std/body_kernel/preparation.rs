@@ -164,8 +164,7 @@ impl<'a> BodyKernel<'a> {
                     source.budget()
                 } else {
                     ordinary = if funding.is_some()
-                        && placement.implementation_id.as_str()
-                            == super::super::chat_state_back::IMPLEMENTATION
+                        && super::super::chat_state_back::selected(placement)
                     {
                         super::super::chat_state_back::funding::budget(placement)?.0
                     } else if residence.is_some()

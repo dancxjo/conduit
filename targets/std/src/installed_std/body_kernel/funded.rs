@@ -173,6 +173,8 @@ impl TickPreparationLayout {
                         | conduit_std_offers::ENVIRONMENT_RECORDING_PAIR_HISTORY_IMPLEMENTATION
                         | conduit_std_offers::SOURCE_CHECK_IMPLEMENTATION
                         | super::super::chat_state_back::IMPLEMENTATION
+                        | conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
+                        | conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
                         | super::super::chat_availability::LITERAL
                         | super::super::chat_availability::ADAPTER
                 ) && !(residence.is_some() && residence::supports_back(gear))
@@ -206,9 +208,7 @@ impl TickPreparationLayout {
                 } else {
                     None
                 };
-                let (budget, chat_backing) = if gear.implementation_id.as_str()
-                    == super::super::chat_state_back::IMPLEMENTATION
-                {
+                let (budget, chat_backing) = if super::super::chat_state_back::selected(gear) {
                     let (budget, backing) = super::super::chat_state_back::funding::budget(gear)?;
                     (budget, Some(backing))
                 } else {

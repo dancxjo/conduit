@@ -83,6 +83,7 @@ fn package_catalog() -> PackageCatalogContribution {
         .into_iter()
         .chain(recognition_initialization::capabilities())
         .chain(conduit_std_offers::native_chat_face_offers())
+        .chain([conduit_std_offers::native_chat_authored_state_offer()])
         .chain([conduit_std_offers::native_chat_submit_offer()])
         .chain([
             conduit_std_offers::environment_recording_history_offer()

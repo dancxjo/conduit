@@ -96,6 +96,8 @@ impl StdHost {
                     | conduit_std_offers::NATIVE_CHAT_LITERAL_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_CONNECTION_IMPLEMENTATION
                     | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
+                    | conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_WINDOW_TO_CLIP_STD_IMPLEMENTATION
                     | conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
                     | conduit_std_offers::RECOGNIZED_TURN_COMMIT_IMPLEMENTATION
@@ -240,6 +242,11 @@ impl StdHost {
             implementation == conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
         }) {
             candidate_capabilities.push(conduit_std_offers::native_chat_submit_offer());
+        }
+        if manifest.implementations.iter().any(|implementation| {
+            implementation == conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
+        }) {
+            candidate_capabilities.push(conduit_std_offers::native_chat_authored_state_offer());
         }
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);

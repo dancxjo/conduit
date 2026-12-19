@@ -20,6 +20,10 @@ fn chat_input_refusal_is_distinct_from_admitted_storage_failure() {
 }
 
 fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
+    make_checked_plan(false)
+}
+
+fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profile = conduit_plot::ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
@@ -37,10 +41,28 @@ fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
         line >> chat.message
         chat.face >> face
     }."#;
-    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let source = if authored_roles {
+        source
+            .replace(
+                ">> line: Text...| <= 256B",
+                ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B",
+            )
+            .replace("chat: chat/state", "chat: chat/authored-state")
+            .replace(
+                "line >> chat.message",
+                "line >> chat.human-message\n        reply >> chat.body-message",
+            )
+    } else {
+        source.to_string()
+    };
+    let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
     let authored = expand_canonical_plot_for_authoring(&checked, "steady-chat", &profile).unwrap();
     let mut host = crate::StdHost::new();
-    host.install_test_capability(offer());
+    host.install_test_capability(if authored_roles {
+        conduit_std_offers::native_chat_authored_state_offer()
+    } else {
+        offer()
+    });
     host.install_test_capability(crate::installed_std::chat_availability::literal_offer());
     host.install_test_capability(crate::installed_std::chat_availability::connection_offer());
     let hosts = [host.advertisement().clone()];
@@ -54,6 +76,7 @@ fn checked_plan() -> (crate::StdHost, conduit_core::Plan) {
         ),
     ]
     .into_iter()
+    .chain(authored_roles.then_some(("reply", PortDirection::Input, 256)))
     .map(|(name, direction, byte_capacity)| {
         (
             ForeBoundaryKey {
@@ -147,6 +170,51 @@ fn selected_chat_state_publishes_canonical_faces_through_ordinary_fores() {
             disposition: conduit_core::TerminalDisposition::Completed
         })
     ));
+}
+
+#[test]
+fn authored_chat_records_roles_from_exact_input_ports() {
+    let (mut host, plan) = make_checked_plan(true);
+    let inputs = ["line", "reply"].map(|name| ExternalForeInput {
+        front_port_id: port_id(name),
+        track: ConnectionTrack::Payload,
+        bytes: b"Same words.".to_vec(),
+    });
+    let mut faces = Collector::default();
+    host.run_external_plot_sequence_to(
+        plan.fragments[0].clone(),
+        &inputs,
+        &mut faces,
+        &mut Vec::new(),
+        &mut crate::ThreadTimer,
+    )
+    .unwrap();
+
+    let final_face = faces.0.last().unwrap();
+    let roles: Vec<_> = final_face
+        .text
+        .iter()
+        .filter(|item| item.text == "Same words.")
+        .map(|item| {
+            let role = final_face
+                .properties
+                .iter()
+                .find(|property| {
+                    property.subject == item.subject
+                        && property.name == conduit_chat::CHAT_MESSAGE_AUTHOR_ROLE
+                })
+                .unwrap();
+            role.value.clone()
+        })
+        .collect();
+    assert_eq!(
+        roles,
+        [BodyChatRole::Human, BodyChatRole::Body].map(|role| {
+            conduit_face::FacePropertyValue::Count(u64::from(
+                conduit_chat::BodyChatRoleForm::encode(role)[0],
+            ))
+        })
+    );
 }
 
 #[derive(Default)]

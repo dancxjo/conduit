@@ -36,12 +36,12 @@ pub(in crate::installed_std) fn prepare_body_hosts(
     funded: bool,
 ) -> Result<Vec<Option<ChatStateHost>>, String> {
     let placements = || fragments.iter().flat_map(|part| &part.placements);
-    if !placements().any(|gear| gear.implementation_id.as_str() == IMPLEMENTATION) {
+    if !placements().any(selected) {
         return Ok(Vec::new());
     }
     let mut hosts = Vec::with_capacity(nodes);
     for placement in placements() {
-        if placement.implementation_id.as_str() != IMPLEMENTATION {
+        if !selected(placement) {
             hosts.push(None);
             continue;
         }

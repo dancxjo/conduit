@@ -201,7 +201,16 @@ impl ChatFaceState {
         &mut self,
         entry: &BodyChatHistoryItem,
     ) -> Result<(), ChatStateRefusal> {
-        self.receive_with_author(entry.text().get().as_bytes(), Some(*entry.role()))
+        self.receive_authored_text(entry.text().get().as_bytes(), *entry.role())
+    }
+
+    /// Record committed text from an exact authored input without copying it first.
+    pub fn receive_authored_text(
+        &mut self,
+        bytes: &[u8],
+        author: BodyChatRole,
+    ) -> Result<(), ChatStateRefusal> {
+        self.receive_with_author(bytes, Some(author))
     }
 
     fn receive_with_author(

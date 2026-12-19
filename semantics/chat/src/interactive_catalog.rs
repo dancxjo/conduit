@@ -13,6 +13,10 @@ use conduit_face::{FACE_VALUE_KIND, MAX_FACE_INTERACTION_BYTES, MAX_FACE_TOTAL_B
 
 use crate::{CHAT_SEND_ACTION, MAXIMUM_CHAT_HISTORY_ITEMS, MAXIMUM_CHAT_MESSAGE_BYTES};
 
+pub const CHAT_AUTHORED_STATE_KIND: &str = "chat/authored-state";
+pub const CHAT_AUTHORED_STATE_REVISION: &str = "conduit.chat/authored-state@1";
+pub const CHAT_STATE_HUMAN_HOST_CALL: &str = "conduit.chat/state-human@1";
+pub const CHAT_STATE_BODY_HOST_CALL: &str = "conduit.chat/state-body@1";
 pub const CHAT_STATE_KIND: &str = "chat/state";
 pub const CHAT_SUBMIT_KIND: &str = "chat/submit";
 pub const CHAT_STATE_REVISION: &str = "conduit.chat/state@1";
@@ -140,8 +144,17 @@ fn chat_transport_adapter_contract(
 }
 
 pub fn chat_state_offer() -> CapabilityOffer {
-    BackOfferBuilder::new(
-        chat_state_contract(),
+    chat_state_realization(chat_state_contract(), false)
+}
+
+/// Contract for a realization with independently admitted Human and Body inputs.
+pub fn chat_authored_state_offer() -> CapabilityOffer {
+    chat_state_realization(chat_authored_state_contract(), true)
+}
+
+fn chat_state_realization(contract: Kind, authored: bool) -> CapabilityOffer {
+    let mut offer = BackOfferBuilder::new(
+        contract,
         Back {
             capability_id: CapabilityId::from("browser/chat-state"),
             execution_profile_id: ExecutionProfileId::from("conduit.chat/state-kernel@1"),
@@ -163,7 +176,30 @@ pub fn chat_state_offer() -> CapabilityOffer {
             authority_requirements: Vec::new(),
         },
     )
-    .build()
+    .build();
+    if authored {
+        offer.host_calls[1].contract_id = CHAT_STATE_HUMAN_HOST_CALL.into();
+        offer.host_calls.push(host_call(
+            CHAT_STATE_BODY_HOST_CALL,
+            MAXIMUM_CHAT_MESSAGE_BYTES,
+            MAX_FACE_TOTAL_BYTES as u32,
+        ));
+    }
+    offer
+}
+
+fn chat_authored_state_contract() -> Kind {
+    let mut contract = chat_state_contract();
+    contract.kind_id = kind_id(CHAT_AUTHORED_STATE_KIND);
+    contract.kind_contract_revision = CHAT_AUTHORED_STATE_REVISION.into();
+    contract.inputs[0].port_id = port_id("human-message");
+    contract.inputs.push(port(
+        "body-message",
+        conduit_text::TEXT_VALUE_KIND,
+        PortDirection::Input,
+        PortTemporal::Flow { closes: true },
+    ));
+    contract
 }
 
 fn chat_state_contract() -> Kind {
@@ -318,20 +354,23 @@ pub fn install_browser_chat_catalogs(
     use conduit_plot::{KindSignature, StartupParameterSignature};
 
     conduit_face::install_mask_plot_value_aliases(startup)?;
-    startup.insert(KindSignature {
-        kind: CHAT_STATE_KIND.into(),
-        startup_parameters: CHAT_CONFIGURATION_FIELDS
-            .iter()
-            .map(|(name, value_type)| StartupParameterSignature {
-                name: (*name).into(),
-                value_type: (*value_type).into(),
-                default: Some(default_source(name)),
-            })
-            .collect(),
-    })?;
-    profile
-        .insert_kind(chat_state_contract())
-        .map_err(|error| alloc::format!("install {CHAT_STATE_KIND}: {error}"))?;
+    for kind in [chat_state_contract(), chat_authored_state_contract()] {
+        let name = kind.kind_id.as_str().to_string();
+        startup.insert(KindSignature {
+            kind: name.clone(),
+            startup_parameters: CHAT_CONFIGURATION_FIELDS
+                .iter()
+                .map(|(name, value_type)| StartupParameterSignature {
+                    name: (*name).into(),
+                    value_type: (*value_type).into(),
+                    default: Some(default_source(name)),
+                })
+                .collect(),
+        })?;
+        profile
+            .insert_kind(kind)
+            .map_err(|error| alloc::format!("install {name}: {error}"))?;
+    }
 
     startup.insert(KindSignature {
         kind: CHAT_SUBMIT_KIND.into(),
