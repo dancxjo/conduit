@@ -42,20 +42,12 @@ impl Owner {
         partitions: Vec<BodyPlotPlan>,
         body_time: Option<conduit_core::BodyTimeRequirement>,
     ) -> Result<(), String> {
-        let owner = self.host.advertisement();
-        match body_time {
-            Some(requirement) => self.session.propose_with_body_time(
-                partitions,
-                requirement,
-                &owner.host_id,
-                &owner.boot_id,
-            ),
-            None => self
-                .session
-                .propose(partitions, &owner.host_id, &owner.boot_id),
-        }
-        .map_err(debug)?;
-        Ok(())
+        propose_cohort_plan(
+            &mut self.session,
+            self.host.advertisement(),
+            partitions,
+            body_time,
+        )
     }
 
     /// Seal only the specified Workset. The caller owns any lifecycle transition.
@@ -155,6 +147,22 @@ impl Owner {
         }
         Ok(partitions)
     }
+}
+
+pub(super) fn propose_cohort_plan(
+    session: &mut conduit_body::BodyLifecycleSession,
+    owner: &conduit_core::HostAdvertisement,
+    partitions: Vec<BodyPlotPlan>,
+    body_time: Option<conduit_core::BodyTimeRequirement>,
+) -> Result<(), String> {
+    match body_time {
+        Some(requirement) => {
+            session.propose_with_body_time(partitions, requirement, &owner.host_id, &owner.boot_id)
+        }
+        None => session.propose(partitions, &owner.host_id, &owner.boot_id),
+    }
+    .map_err(debug)?;
+    Ok(())
 }
 
 fn resident(plot: &conduit_plot::ExpandedAuthoringPlot) -> ResidentPlot {

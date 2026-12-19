@@ -1,6 +1,6 @@
 //! Explicit installed selections for an original Owner's retained workset.
 use super::{
-    fragment_planning::FragmentPlotSelection,
+    fragment_planning::{propose_cohort_plan, FragmentPlotSelection},
     fragments::{FragmentCohortRunTurn, FragmentMemberCohort},
     *,
 };
@@ -315,7 +315,25 @@ impl Owner {
 }
 
 impl Owner {
-    pub(super) fn prepare_cohort_selection(
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Used by authenticated workset adoption when connected.
+    pub(in crate::durable_host::owner) fn preflight_cohort_workset(
+        &self,
+        workset: &conduit_body::BodyWorkset,
+        sources: &[super::super::super::retained_source::RetainedPlotSource],
+        selection: &CohortSelection,
+        staged: &conduit_body::BodyLifecycleSession,
+    ) -> Result<(), String> {
+        let partitions = self.prepare_cohort_selection(workset, sources, selection)?;
+        propose_cohort_plan(
+            &mut staged.clone(),
+            self.host.advertisement(),
+            partitions,
+            selection.body_time.clone(),
+        )
+    }
+
+    fn prepare_cohort_selection(
         &self,
         workset: &conduit_body::BodyWorkset,
         sources: &[super::super::super::retained_source::RetainedPlotSource],
