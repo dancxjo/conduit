@@ -188,6 +188,8 @@ enum Ingress {
         plan: Box<conduit_core::Plan>,
         selection: conduit_core::PoolSelectionEvidence,
         consumer_placement_id: conduit_core::PlacementId,
+        #[serde(default)]
+        demand: Option<Box<conduit_std_host::LocalModelPoolDemand>>,
     },
     ReleaseRemote {
         protocol: u16,
@@ -553,6 +555,7 @@ fn run_session_with_join(
                 plan,
                 selection,
                 consumer_placement_id,
+                demand,
             }) if protocol == PROTOCOL && membership_retained && body_context_installed => {
                 if remote_prepared.is_some() {
                     return Err("joined Host Line already owns one remote play".into());
@@ -565,6 +568,7 @@ fn run_session_with_join(
                     *plan,
                     selection,
                     consumer_placement_id,
+                    demand,
                 )?;
                 pool_stream.prepared(streamed, &preparation.identity);
                 send(
