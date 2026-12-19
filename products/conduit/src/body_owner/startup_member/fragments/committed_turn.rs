@@ -1,0 +1,202 @@
+//! Admit committed recognition through the current spoken Mask in the same Wake.
+use super::Owner;
+use conduit_body::{BodyPlan, BodyPlayIdentity};
+use conduit_core::{
+    ConnectionTrack, FragmentId, HostAdvertisement, PlanId, PortDirection, PortId, PortTemporal,
+};
+use conduit_std_host::{
+    spoken_face_mask::{CommittedSpokenTurn, SpokenFaceSession},
+    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt,
+};
+use conduit_text::{AddressDetection, AddressSet};
+use std::time::{Duration, Instant};
+
+const TURN_BYTES: usize = conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES;
+const FOLLOWUP_WINDOW: Duration = Duration::from_secs(45);
+
+pub(super) struct CommittedTurn {
+    fragment: FragmentId,
+    plan: PlanId,
+    port: PortId,
+    addresses: AddressSet,
+    active_until: Option<Instant>,
+    pending: Option<(u64, usize)>,
+    bytes: [u8; TURN_BYTES],
+    reading: Option<SpokenFaceSession>,
+}
+
+impl CommittedTurn {
+    pub(super) fn prepare(
+        plan: &BodyPlan,
+        host: &HostAdvertisement,
+        body_name: &str,
+    ) -> Result<Option<Self>, String> {
+        let mut selected = None;
+        for fragment in plan.plots.iter().flat_map(|part| &part.plan.fragments) {
+            if fragment.host_id != host.host_id
+                || fragment.boot_id != host.boot_id
+                || fragment.offer_generation != host.offer_generation
+            {
+                continue;
+            }
+            for port in &fragment.fore_ports {
+                if port.direction != PortDirection::Output
+                    || port.front_port_id.as_str() != "turn"
+                    || port.value_kind.as_str() != conduit_tongues::CHAT_MESSAGE_VALUE_KIND
+                {
+                    continue;
+                }
+                if selected.is_some()
+                    || port.track != ConnectionTrack::Payload
+                    || port.temporal != (PortTemporal::Flow { closes: true })
+                    || port.byte_capacity as usize > TURN_BYTES
+                    || port.selected_line.is_some()
+                    || port.gear_port_id.as_str() != "message"
+                    || !fragment.placements.iter().any(|gear| {
+                        gear.placement_id == port.placement_id
+                            && gear.kind_id.as_str() == conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND
+                            && gear.kind_contract_revision.as_str()
+                                == conduit_tongues::COMMIT_RECOGNIZED_TURN_REVISION
+                    })
+                {
+                    return Err(
+                        "spoken input requires one exact local recognition commit Fore".into(),
+                    );
+                }
+                let first = body_name.split_whitespace().next().unwrap_or(body_name);
+                let names = [body_name, first];
+                let addresses =
+                    AddressSet::new(&names[..if first == body_name { 1 } else { 2 }])
+                        .map_err(|error| format!("current Body addresses refused: {error:?}"))?;
+                selected = Some(Self {
+                    fragment: fragment.fragment_id.clone(),
+                    plan: fragment.plan_id.clone(),
+                    port: port.front_port_id.clone(),
+                    addresses,
+                    active_until: None,
+                    pending: None,
+                    bytes: [0; TURN_BYTES],
+                    reading: None,
+                });
+            }
+        }
+        Ok(selected)
+    }
+
+    pub(super) fn has_pending_turn(&self) -> bool {
+        self.pending.is_some() || self.reading.is_some()
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        owner: &mut Owner,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &mut CommittedMemberFragments,
+    ) -> Result<bool, String> {
+        if self.reading.is_some() {
+            return Ok(false);
+        }
+        let newly_delivered = if self.pending.is_none() {
+            let index = receipt
+                .fragments
+                .iter()
+                .position(|part| {
+                    part.fragment_id == self.fragment && part.play.plan_id == self.plan
+                })
+                .ok_or("spoken input has no exact prepared fragment")?;
+            let fragment = active
+                .get_mut(index)
+                .filter(|fragment| fragment.identity() == &receipt.fragments[index].play)
+                .ok_or("spoken input fragment differs from its preparation receipt")?;
+            fragment.runtime_mut().deliver_local_fore(
+                &self.port,
+                ConnectionTrack::Payload,
+                |_, sequence, bytes| {
+                    self.bytes[..bytes.len()].copy_from_slice(bytes);
+                    self.pending = Some((sequence, bytes.len()));
+                    true
+                },
+            )?
+        } else {
+            false
+        };
+        Ok(self.dispatch(owner, &receipt.global_play)? || newly_delivered)
+    }
+
+    fn dispatch(&mut self, owner: &mut Owner, play: &BodyPlayIdentity) -> Result<bool, String> {
+        let Some((sequence, length)) = self.pending else {
+            return Ok(false);
+        };
+        let encoded = &self.bytes[..length];
+        let message = conduit_tongues::decode_committed_user_message(encoded)
+            .map_err(|error| format!("committed recognition refused: {error:?}"))?;
+        let now = Instant::now();
+        let address = self
+            .addresses
+            .detect(&message.text)
+            .map_err(|error| format!("committed recognition address refused: {error:?}"))?;
+        let deadline = now
+            .checked_add(FOLLOWUP_WINDOW)
+            .ok_or("spoken follow-up deadline overflow")?;
+        match address {
+            AddressDetection::Addressed(addressed) if addressed.utterance().trim().is_empty() => {
+                self.active_until = Some(deadline);
+                self.clear(length);
+                return Ok(true);
+            }
+            AddressDetection::NotAddressed
+                if self.active_until.is_none_or(|until| now >= until) =>
+            {
+                self.active_until = None;
+                self.clear(length);
+                return Ok(true);
+            }
+            _ => {}
+        }
+        let face = owner.local_face_snapshot()?;
+        if face.basis.body_id.as_ref() != Some(&play.body_id)
+            || face.basis.wake_id.as_ref() != Some(&play.wake_id)
+        {
+            return Err("committed recognition differs from the current Body Face".into());
+        }
+        let Ok(show) = owner.selected_owner_show() else {
+            return Ok(false);
+        };
+        if !show
+            .planned_mask
+            .plan
+            .fragments
+            .iter()
+            .flat_map(|fragment| &fragment.placements)
+            .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
+            || !owner.has_current_chat_action(&face)
+        {
+            return Ok(false);
+        }
+        let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
+            .map_err(|error| format!("selected spoken Mask refused: {error:?}"))?;
+        let ordinal = sequence
+            .checked_add(1)
+            .ok_or("spoken turn sequence exhausted")?;
+        match mask
+            .route_committed_turn(&face, &show, encoded, Some(&self.addresses), ordinal)
+            .map_err(|error| format!("selected spoken turn refused: {error:?}"))?
+        {
+            CommittedSpokenTurn::Chat(interaction) => {
+                match owner.submit_resident_chat(&face, &show, &interaction)? {
+                    BodyLiveForeAdmission::Accepted { .. } => {}
+                    BodyLiveForeAdmission::Full => return Ok(false),
+                }
+            }
+            CommittedSpokenTurn::Reading(_) => self.reading = Some(mask),
+        }
+        self.active_until = Some(deadline);
+        self.clear(length);
+        Ok(true)
+    }
+
+    fn clear(&mut self, length: usize) {
+        self.bytes[..length].fill(0);
+        self.pending = None;
+    }
+}

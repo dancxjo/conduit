@@ -154,6 +154,18 @@ impl LocalParticipant {
         chat.deliver(owner, self.prepared.receipt(), active)
     }
 
+    pub(super) fn advance_spoken_turn(
+        &mut self,
+        owner: &mut super::Owner,
+        turn: &mut super::committed_turn::CommittedTurn,
+    ) -> Result<bool, String> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or("spoken input fragments are not committed")?;
+        turn.advance(owner, self.prepared.receipt(), active)
+    }
+
     pub(super) fn release_prepared(&mut self, host: &mut StdHost) -> Result<(), String> {
         if self.active.is_some() {
             return Err("owner fragment Abort requires uncommitted custody".into());

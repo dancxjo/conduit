@@ -14,6 +14,8 @@ mod cohort_completion;
 mod cohort_cords;
 #[path = "fragments/cohort_run.rs"]
 mod cohort_run;
+#[path = "fragments/committed_turn.rs"]
+mod committed_turn;
 #[path = "fragments/local_participant.rs"]
 mod local_participant;
 pub(super) use cohort_run::FragmentCohortRunTurn;
@@ -77,6 +79,7 @@ pub(super) struct FragmentMemberCohort {
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
     chat_face: Option<chat_face::CohortChatFace>,
+    spoken_turn: Option<committed_turn::CommittedTurn>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
@@ -181,6 +184,11 @@ impl Owner {
             self.host.advertisement(),
             control,
         )?;
+        let spoken_turn = committed_turn::CommittedTurn::prepare(
+            &proposal.plan,
+            self.host.advertisement(),
+            &self.session.evidence().friendly_name,
+        )?;
         let local = if owner_fragments == 0 {
             None
         } else {
@@ -201,6 +209,7 @@ impl Owner {
             unacknowledged: None,
             local,
             chat_face,
+            spoken_turn,
         };
         for (selection, carrier) in carriers {
             let mut carrier = Some(carrier);
@@ -304,6 +313,10 @@ impl Owner {
         }
         if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
             result.progressed |= local.deliver_chat_face(self, chat)?;
+        }
+        if let (Some(local), Some(turn)) = (&mut cohort.local, &mut cohort.spoken_turn) {
+            result.progressed |= local.advance_spoken_turn(self, turn)?;
+            result.pressured |= turn.has_pending_turn();
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
