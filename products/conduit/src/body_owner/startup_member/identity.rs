@@ -1,6 +1,6 @@
 //! The original owner identity is prepared only by explicit local setup.
 use super::*;
-use conduit_body::FederationPeer;
+use conduit_body::{BodyPlayIdentity, FederationPeer};
 use conduit_std_host::body_execution::StartupOwnerChallenge;
 
 impl Owner {
@@ -77,6 +77,7 @@ impl Owner {
         &self,
         selection: &StartupMemberSelection,
         challenge: &StartupOwnerChallenge,
+        expected_play: &BodyPlayIdentity,
         now_millis: u64,
     ) -> Result<[u8; 64], String> {
         // No setup call here: a received challenge cannot create a signing key.
@@ -93,10 +94,7 @@ impl Owner {
             || challenge.body_id != self.session.evidence().body_id
             || challenge.wake_id != realization.wake.wake_id
             || challenge.plan_id != realization.plan.plan_id
-            || challenge.global_play
-                != self
-                    .host
-                    .prospective_body_play(&realization.wake, &realization.plan)?
+            || &challenge.global_play != expected_play
             || challenge.part_id != selection.member.credential.part_id
             || challenge.credential_id != selection.member.credential.credential_id
             || challenge.federation.initiator != self.startup_member_peer(selection)?

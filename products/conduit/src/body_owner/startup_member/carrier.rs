@@ -132,7 +132,7 @@ impl Carrier {
         maximum_millis: u64,
     ) -> Result<(), String> {
         self.begin_authentication(owner, selection, wake, plan, play, maximum_millis)?;
-        self.finish_authentication(owner, selection, maximum_millis)
+        self.finish_authentication(owner, selection, play, maximum_millis)
     }
 
     pub(super) fn begin_authentication(
@@ -183,6 +183,7 @@ impl Carrier {
         &mut self,
         owner: &Owner,
         selection: &StartupMemberSelection,
+        play: &BodyPlayIdentity,
         maximum_millis: u64,
     ) -> Result<(), String> {
         let Reply::Challenge {
@@ -205,6 +206,7 @@ impl Carrier {
         let owner_signature = owner.sign_startup_member_resume(
             selection,
             &challenge,
+            play,
             crate::durable_host::current_time_millis()?,
         )?;
         conduit_body::FederatedReceivingSession::establish(
