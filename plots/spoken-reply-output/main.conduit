@@ -30,8 +30,8 @@ plot standing-spoken-mask (
     interaction: FaceInteraction...| >>
     show: Show...| >>
 ) {
-    shown: face/standing-spoken-show
-    no-input: face/no-interaction
+    shown: face/standing-spoken-show("Current spoken Face")
+    no-input: face/no-interaction("Interaction completion")
 
     face >> shown.face
     shown.show >> show
