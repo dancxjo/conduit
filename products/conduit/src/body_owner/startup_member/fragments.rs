@@ -6,6 +6,8 @@ use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
 
+#[path = "fragments/chat_face.rs"]
+mod chat_face;
 #[path = "fragments/cohort_completion.rs"]
 mod cohort_completion;
 #[path = "fragments/cohort_cords.rs"]
@@ -74,6 +76,7 @@ pub(super) struct FragmentMemberCohort {
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
+    chat_face: Option<chat_face::CohortChatFace>,
     unacknowledged: Option<(Box<Carrier>, String)>,
 }
 
@@ -171,6 +174,8 @@ impl Owner {
         for (selection, carrier) in &mut carriers {
             carrier.finish_authentication(self, selection, maximum_millis)?;
         }
+        let chat_face =
+            chat_face::CohortChatFace::prepare(&proposal.plan, &play, self.host.advertisement())?;
         let local = if owner_fragments == 0 {
             None
         } else {
@@ -190,6 +195,7 @@ impl Owner {
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
             local,
+            chat_face,
         };
         for (selection, carrier) in carriers {
             let mut carrier = Some(carrier);
@@ -283,6 +289,9 @@ impl Owner {
         if let Some(code) = refusal {
             cohort.drive_refused = true;
             return Err(format!("member refused to drive fragments: {code}"));
+        }
+        if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
+            result.progressed |= local.deliver_chat_face(self, chat)?;
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);

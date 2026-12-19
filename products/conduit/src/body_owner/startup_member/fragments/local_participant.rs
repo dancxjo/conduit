@@ -140,6 +140,18 @@ impl LocalParticipant {
         }
     }
 
+    pub(super) fn deliver_chat_face(
+        &mut self,
+        owner: &mut super::Owner,
+        chat: &super::chat_face::CohortChatFace,
+    ) -> Result<bool, String> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or("cohort Chat fragments are not committed")?;
+        chat.deliver(owner, self.prepared.receipt(), active)
+    }
+
     pub(super) fn release_prepared(&mut self, host: &mut StdHost) -> Result<(), String> {
         if self.active.is_some() {
             return Err("owner fragment Abort requires uncommitted custody".into());

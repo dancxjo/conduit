@@ -121,6 +121,7 @@ impl Owner {
         receipt["disposition"] = serde_json::json!("cancelled");
         receipt["stop_reason"] = serde_json::json!(stop_reason);
         self.retain_execution(root, lulled, receipt)?;
+        self.retire_cohort_chat_face(&cohort.play)?;
         Ok(true)
     }
 
@@ -181,6 +182,7 @@ impl Owner {
         }
         self.session = next;
         self.last_execution = Some(receipt);
+        self.retire_cohort_chat_face(&cohort.play)?;
         Ok(true)
     }
 }

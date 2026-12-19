@@ -18,7 +18,7 @@ use std::sync::{
 pub(in super::super) struct RetainedChat {
     play: BodyPlayIdentity,
     pub(in super::super) fragment: FaceFragment,
-    receipts: PreparedChatReceipts,
+    receipts: Option<PreparedChatReceipts>,
     revision: u64,
 }
 
@@ -210,28 +210,12 @@ impl ChatOwner {
             }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => return Ok(()),
         };
-        if !owner.chat_play_is_current(&self.play) {
-            return Err("delivered Chat Face differs from the current Body Play".into());
-        }
-        let face: Face = serde_json::from_slice(&delivery.bytes)
-            .map_err(|error| format!("decode resident Chat Face: {error}"))?;
-        face.validate()
-            .map_err(|error| format!("validate resident Chat Face: {error:?}"))?;
-        if owner.runtime_chat.as_ref().is_some_and(|previous| {
-            previous.play != self.play || previous.revision >= face.revision
-        }) {
-            return Err("resident Chat Face revision did not advance".into());
-        }
-        let revision = face.revision;
-        let fragment = checked_chat_fragment(face, self.basis.clone())?;
-        owner.advance_runtime_face_revision()?;
-        owner.runtime_chat = Some(RetainedChat {
-            play: self.play.clone(),
-            fragment,
-            receipts: self.receipts.clone(),
-            revision,
-        });
-        Ok(())
+        owner.retain_current_chat_face(
+            &self.play,
+            &self.basis,
+            Some(self.receipts.clone()),
+            &delivery.bytes,
+        )
     }
 }
 
@@ -268,6 +252,60 @@ fn checked_chat_fragment(face: Face, basis: FaceContributionBasis) -> Result<Fac
 }
 
 impl Owner {
+    pub(in super::super) fn retain_current_chat_face(
+        &mut self,
+        play: &BodyPlayIdentity,
+        basis: &FaceContributionBasis,
+        receipts: Option<PreparedChatReceipts>,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if !self.chat_play_is_current(play) {
+            return Err("delivered Chat Face differs from the current Body Play".into());
+        }
+        let face: Face = serde_json::from_slice(bytes)
+            .map_err(|error| format!("decode resident Chat Face: {error}"))?;
+        face.validate()
+            .map_err(|error| format!("validate resident Chat Face: {error:?}"))?;
+        if self
+            .runtime_chat
+            .as_ref()
+            .is_some_and(|previous| &previous.play != play || previous.revision >= face.revision)
+        {
+            return Err("resident Chat Face revision did not advance".into());
+        }
+        let revision = face.revision;
+        let mut fragment = checked_chat_fragment(face, basis.clone())?;
+        if receipts.is_none() {
+            fragment.actions[0].availability = conduit_face::FaceActionAvailability::Unavailable {
+                reason_code: "chat-interaction-route-unavailable".into(),
+                explanation: "This Chat contribution has no current interaction route.".into(),
+            };
+        }
+        self.advance_runtime_face_revision()?;
+        self.runtime_chat = Some(RetainedChat {
+            play: play.clone(),
+            fragment,
+            receipts,
+            revision,
+        });
+        Ok(())
+    }
+
+    pub(in super::super) fn retire_cohort_chat_face(
+        &mut self,
+        play: &BodyPlayIdentity,
+    ) -> Result<(), String> {
+        if self
+            .runtime_chat
+            .as_ref()
+            .is_some_and(|chat| &chat.play == play)
+        {
+            self.advance_runtime_face_revision()?;
+            self.runtime_chat = None;
+        }
+        Ok(())
+    }
+
     fn chat_play_is_current(&self, play: &BodyPlayIdentity) -> bool {
         !self.workset_recovery_required
             && !self.execution_persistence_pending
@@ -308,7 +346,10 @@ impl Owner {
         {
             return Err("resident Chat interaction differs from the current owner Face".into());
         }
-        chat.receipts.submit(face, show, interaction.clone())
+        chat.receipts
+            .as_ref()
+            .ok_or("resident Chat interaction route is unavailable")?
+            .submit(face, show, interaction.clone())
     }
 }
 
