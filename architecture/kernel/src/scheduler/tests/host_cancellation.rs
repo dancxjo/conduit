@@ -230,12 +230,22 @@ fn execute<S: ValueStorage, E: SignSink + SignQuery>(values: S, signs: E) -> Nor
     scheduler.step().unwrap();
     assert_pending_count(&scheduler, 1);
     assert!(scheduler.next_host_cancellation().is_none());
+    assert_eq!(scheduler.context(0).unwrap().cancellable_host_call(), None);
     let first = scheduler.next_host_request().unwrap();
+    let caller = usize::from(first.node.0);
+    assert_eq!(
+        scheduler.context(caller).unwrap().cancellable_host_call(),
+        Some(first.request)
+    );
     scheduler.step().unwrap();
     assert_pending_count(&scheduler, 1);
     scheduler.step().unwrap();
     assert_pending_count(&scheduler, 1);
     let cancellation = scheduler.next_host_cancellation().unwrap();
+    assert_eq!(
+        scheduler.context(caller).unwrap().cancellable_host_call(),
+        None
+    );
     assert!(scheduler.next_host_cancellation().is_none());
     scheduler
         .complete_host_call(
