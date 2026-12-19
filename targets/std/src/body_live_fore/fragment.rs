@@ -1,4 +1,4 @@
-//! Bounded ingress for one local closing Flow and an optional admitted seed.
+//! Bounded ingress for a selected local closing Flow and an optional admitted seed.
 use super::*;
 use conduit_core::{verify_plan_fragment, PlanFragment};
 
@@ -18,6 +18,7 @@ impl BodyLiveForeQueue {
             control,
             queue_slots,
             maximum_items,
+            false,
         )
     }
 
@@ -29,7 +30,34 @@ impl BodyLiveForeQueue {
         queue_slots: usize,
         maximum_items: u16,
     ) -> Result<Self, String> {
-        Self::prepare_local_flow_fragment(fragment, flow, None, control, queue_slots, maximum_items)
+        Self::prepare_local_flow_fragment(
+            fragment,
+            flow,
+            None,
+            control,
+            queue_slots,
+            maximum_items,
+            false,
+        )
+    }
+
+    /// Bind only this local Fore. The cohort admits its other inputs separately.
+    pub(crate) fn for_cohort_local_flow(
+        fragment: &PlanFragment,
+        flow: &str,
+        control: RunControl,
+        queue_slots: usize,
+        maximum_items: u16,
+    ) -> Result<Self, String> {
+        Self::prepare_local_flow_fragment(
+            fragment,
+            flow,
+            None,
+            control,
+            queue_slots,
+            maximum_items,
+            true,
+        )
     }
 
     fn prepare_local_flow_fragment(
@@ -39,6 +67,7 @@ impl BodyLiveForeQueue {
         control: RunControl,
         queue_slots: usize,
         maximum_items: u16,
+        has_separate_ingress: bool,
     ) -> Result<Self, String> {
         if !verify_plan_fragment(fragment)
             || queue_slots == 0
@@ -57,15 +86,18 @@ impl BodyLiveForeQueue {
             .iter()
             .find(|port| port.front_port_id.as_str() == flow)
             .ok_or("live Flow input is missing")?;
-        if inputs.len() != 1 + usize::from(seed.is_some())
-            || port.temporal != (PortTemporal::Flow { closes: true })
-            || inputs.iter().any(|port| {
-                port.track != ConnectionTrack::Payload
-                    || port.selected_line.is_some()
-                    || port.abnormal_kind.is_some()
-                    || port.byte_capacity == 0
-                    || port.byte_capacity > 131_072
-            })
+        let is_bounded_local = |port: &PlannedForePort| {
+            port.track == ConnectionTrack::Payload
+                && port.selected_line.is_none()
+                && port.abnormal_kind.is_none()
+                && (1..=131_072).contains(&port.byte_capacity)
+        };
+        if port.temporal != (PortTemporal::Flow { closes: true }) || !is_bounded_local(port) {
+            return Err("live fragment requires a bounded local closing Flow".into());
+        }
+        if !has_separate_ingress
+            && (inputs.len() != 1 + usize::from(seed.is_some())
+                || inputs.iter().any(|port| !is_bounded_local(port)))
         {
             return Err(
                 "live fragment requires one local closing Flow and an optional seed input".into(),

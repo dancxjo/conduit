@@ -49,7 +49,7 @@ impl PreparedChatReceipts {
         control: crate::RunControl,
         receipt_scope: &str,
     ) -> Result<Self, String> {
-        let queue = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+        let queue = BodyLiveForeQueue::for_cohort_local_flow(
             fragment,
             front,
             control,
