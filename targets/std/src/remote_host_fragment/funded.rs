@@ -32,7 +32,19 @@ impl StdHost {
         )?;
         let lowered = lower_prepared_body_fragment(scope, lowering_bytes)
             .map_err(|e| format!("funded remote lowering: {e:?}"))?;
-        let retention = RemoteSignRetention::default();
+        // Rehearse the compound speaker fragment with a larger, fully funded
+        // observation window while keeping the delivery checks strict.
+        let retention = if fragment.placements.iter().any(|gear| {
+            gear.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+        }) {
+            RemoteSignRetention {
+                event_items: 2_048,
+                remote_items: 0,
+            }
+        } else {
+            RemoteSignRetention::default()
+        };
         let runtime_bytes =
             InstalledRemoteFragment::runtime_preparation_bytes(fragment, &lowered, retention)?;
         let (native_clock_bytes, native_clock) =

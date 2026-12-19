@@ -83,13 +83,19 @@ impl InstalledRemoteFragment {
                 event.kind == KernelEventKind::RemoteInputAdmitted
                     && signs.remote_identity(event.sequence) == Some(identity)
             })
-            .ok_or(MemberCordRefusal::DeliveryEvidence)?;
+            .ok_or_else(|| MemberCordRefusal::Kernel(format!(
+                "ingress admission Sign missing for endpoint {endpoint:?}, Cord {cord:?}, sequence {sequence}"
+            )))?;
         let (queued_through_offer, _) = self
             .scheduler
             .cord_usage(cord)
-            .map_err(|_| MemberCordRefusal::DeliveryEvidence)?;
+            .map_err(|error| MemberCordRefusal::Kernel(format!(
+                "ingress queue unavailable for endpoint {endpoint:?}, Cord {cord:?}, sequence {sequence}: {error:?}"
+            )))?;
         if queued_through_offer == 0 {
-            return Err(MemberCordRefusal::DeliveryEvidence);
+            return Err(MemberCordRefusal::Kernel(format!(
+                "ingress queue empty after admission for endpoint {endpoint:?}, Cord {cord:?}, sequence {sequence}"
+            )));
         }
         Ok(RemoteIngressDeliveryEvidence {
             sequence,
@@ -104,7 +110,10 @@ impl InstalledRemoteFragment {
     ) -> Result<bool, MemberCordRefusal> {
         let signs = self.kernel_signs();
         if signs.consumption_evidence_lost_after(evidence.admitted.sequence) {
-            return Err(MemberCordRefusal::DeliveryEvidence);
+            return Err(MemberCordRefusal::Kernel(format!(
+                "ingress consumption evidence evicted after Sign {} for sequence {}",
+                evidence.admitted.sequence, evidence.sequence
+            )));
         }
         let mut remaining = evidence.queued_through_offer;
         for event in signs
@@ -117,7 +126,10 @@ impl InstalledRemoteFragment {
             }
             match event.kind {
                 KernelEventKind::RemoteInputAdmitted => {
-                    return Err(MemberCordRefusal::DeliveryEvidence)
+                    return Err(MemberCordRefusal::Kernel(format!(
+                        "later ingress admission at the same port before delivery for sequence {}",
+                        evidence.sequence
+                    )))
                 }
                 KernelEventKind::ValueConsumed => {
                     remaining -= 1;
