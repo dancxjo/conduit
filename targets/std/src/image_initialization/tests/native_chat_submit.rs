@@ -1,7 +1,7 @@
 use super::*;
 use crate::body_execution::{
     BodyFaceContributionObserver, BodyForeOutputAdapter, BodyRunRequest, BodyStartedAcknowledgment,
-    ChatInteractionHost, CommittedFaceContribution, ReturnedFaceContribution,
+    ChatInteractionHost, CommittedFaceContribution, ImageBodyRunReport, ReturnedFaceContribution,
 };
 use crate::spoken_face_mask::{available_mask_show, SpokenFaceSession};
 use crate::{
@@ -61,7 +61,7 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
                 available: boolean/literal(value = true)
                 connection: chat/current-connection
                 submit: chat/submit(action = "chat/send", maximum-message-bytes = 64)
-                chat: chat/state
+                chat: chat/state(maximum-message-bytes = 256)
                 available.value >> connection.source
                 connection.value >> chat.live
                 chat-interaction >> submit.interaction
@@ -124,6 +124,7 @@ fn selected_chat() -> (crate::StdHost, conduit_core::Plan) {
 
 struct Owner<'a> {
     queue: &'a BodyLiveForeQueue,
+    first: &'static str,
     ledger: FaceInteractionLedger,
     chat: ChatFaceState,
     faces: Vec<Face>,
@@ -174,7 +175,7 @@ impl BodyForeOutputAdapter for Owner<'_> {
                     vec![FaceInteractionArgument {
                         name: CHAT_MESSAGE_INPUT.into(),
                         value_kind: UTF8_TEXT_VALUE_KIND.into(),
-                        value: TYPED.as_bytes().to_vec(),
+                        value: self.first.as_bytes().to_vec(),
                     }],
                     1,
                 )
@@ -229,8 +230,7 @@ impl BodyFaceContributionObserver for NoOtherContributions {
     }
 }
 
-#[test]
-fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
+fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInteractionLedger) {
     let (mut host, checked) = selected_chat();
     let resident = ResidentPlot::new(
         checked.source_document_id.clone(),
@@ -267,6 +267,7 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
     .unwrap();
     let mut owner = Owner {
         queue: &queue,
+        first,
         ledger: FaceInteractionLedger::new(2, 2).unwrap(),
         chat: ChatFaceState::new(ChatFaceConfiguration {
             title: "Chat".into(),
@@ -275,7 +276,7 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
             submit_label: "Send".into(),
             status_label: "Body".into(),
             maximum_history_items: 16,
-            maximum_message_bytes: 64,
+            maximum_message_bytes: 256,
         })
         .unwrap(),
         faces: Vec::with_capacity(3),
@@ -296,12 +297,19 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
             |_, _| Ok(BodyStartedAcknowledgment::LifecycleOnly),
         )
         .unwrap();
+    assert_eq!(report.report().play.wake_id, wake.wake_id);
+    assert!(queue.status().play_terminal);
+    (report, owner.faces, owner.ledger)
+}
+
+#[test]
+fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
+    let (report, faces, ledger) = submit_chat(TYPED);
     assert_eq!(
         report.report().terminal,
         conduit_core::TerminalDisposition::Completed
     );
-    assert_eq!(report.report().play.wake_id, wake.wake_id);
-    let [connected, first, second] = owner.faces.as_slice() else {
+    let [connected, first, second] = faces.as_slice() else {
         panic!("expected three distinct Chat Face revisions");
     };
     assert!(connected.revision < first.revision && first.revision < second.revision);
@@ -309,7 +317,24 @@ fn selected_image_retires_typed_and_spoken_chat_receipts_in_one_body_play() {
     assert!(!first.text.iter().any(|item| item.text == SPOKEN));
     assert!(second.text.iter().any(|item| item.text == TYPED));
     assert!(second.text.iter().any(|item| item.text == SPOKEN));
-    assert_eq!(owner.ledger.queued_len(), 0);
-    assert_eq!(owner.ledger.evidence().len(), 2);
-    assert!(queue.status().play_terminal);
+    assert_eq!(ledger.queued_len(), 0);
+    assert_eq!(ledger.evidence().len(), 2);
+}
+
+#[test]
+fn selected_chat_message_bound_refuses_before_retiring_owner_receipt() {
+    let text = "This deliberately longer message fits the owner limit but exceeds the selected Gear limit.";
+    assert!((65..=256).contains(&text.len()));
+    let (report, faces, ledger) = submit_chat(text);
+    assert!(matches!(
+        report.report().terminal,
+        conduit_core::TerminalDisposition::Failed { .. }
+    ));
+    assert_eq!(
+        report.report().kernel_failure.map(|failure| failure.code),
+        Some(conduit_kernel::FailureCode::HostCallDenied)
+    );
+    assert_eq!(faces.len(), 1);
+    assert_eq!(ledger.queued_len(), 1);
+    assert!(ledger.evidence().is_empty());
 }
