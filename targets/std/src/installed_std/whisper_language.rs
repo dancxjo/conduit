@@ -68,6 +68,21 @@ impl WhisperLanguages {
     }
 }
 
+impl PreparedWhisperLanguage {
+    pub(super) fn begin_clip(
+        &self,
+        adapter: &mut crate::hosted_speech_recognition::WhisperSpeechAdapter,
+        input: &[u8],
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<
+        crate::hosted_speech_recognition::RecognitionProgress,
+        crate::hosted_speech_recognition::WhisperFailure,
+    > {
+        adapter.validate_language_declaration(&self.coverage)?;
+        adapter.begin_clip(input, &self.request, cancelled)
+    }
+}
+
 pub(super) fn execute(
     adapter: Option<&mut crate::hosted_speech_recognition::WhisperSpeechAdapter>,
     language: &PreparedWhisperLanguage,

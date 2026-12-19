@@ -153,6 +153,31 @@ fn exact_digital_silence_carries_no_speech_without_spawning_whisper() {
 }
 
 #[test]
+fn pending_recognition_cannot_complete_on_another_adapter() {
+    let (root, executable, model) = fixture("#!/bin/sh\nexec sleep 60\n");
+    let discovery = discover(&executable, &model);
+    let limits = WhisperLimits::clip_recognition(1, Duration::from_secs(2));
+    let mut original = discovery.clone().initialize(limits).unwrap();
+    let mut other = discovery.initialize(limits).unwrap();
+    let block = pcm(&[1; 4]);
+    let clip = conduit_audio::encode_pcm_clip(&[&block]).unwrap();
+    let RecognitionProgress::Pending(pending) =
+        original.begin_clip(&clip, &english(), || false).unwrap()
+    else {
+        panic!("fixture never started recognition");
+    };
+    assert!(matches!(
+        pending.poll(&mut other, false),
+        Err(WhisperFailure::ProviderChanged)
+    ));
+    assert!(other.take_receipt().is_none());
+    assert!(original.take_receipt().is_none());
+    assert!(!original.workspace.join("turn").exists());
+    drop((original, other));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn timeout_kills_provider_and_missing_output_is_failure() {
     let (root, executable, model) = fixture("#!/bin/sh\nsleep 2\n");
     let mut adapter = discover(&executable, &model)
