@@ -244,11 +244,9 @@ impl BodyFace {
         body.validate().map_err(|_| FaceRefusal::InvalidBody)?;
         validate_wake(body, wake)?;
         validation::validate_names(body, names)?;
-        contributions.sort_by(|left, right| {
-            (left.role.token(), left.active_play_id.as_str())
-                .cmp(&(right.role.token(), right.active_play_id.as_str()))
-        });
-        validate_contributions(body, wake, &context, &focus, &contributions, committed)?;
+        validation::order_contributions(&mut contributions);
+        let admission = (committed, routes);
+        validate_contributions(body, wake, &context, &focus, &contributions, admission)?;
 
         let body_subject = format!("body/{}", body.body_id.as_str());
         let context_subject = format!("{body_subject}/context");
