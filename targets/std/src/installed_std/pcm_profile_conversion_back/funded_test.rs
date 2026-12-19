@@ -13,18 +13,15 @@ use conduit_plot::{
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 #[test]
-fn authored_pcm_conversion_runs_inside_funded_member() {
+fn authored_pcm_reply_conversion_runs_inside_funded_member() {
     let mut startup = StartupCatalog::new();
     let mut catalog = ProfileCatalog::new();
     conduit_semantic_catalog::install_sound_catalogs(&mut startup, &mut catalog).unwrap();
-    startup
-        .insert_value_kind_alias("PcmFrames", conduit_audio::AUDIO_PCM_INFO_ID.into())
-        .unwrap();
     let source = r#"plot conversion (
-        >> pcm: PcmFrames...|
-        converted: PcmFrames...| >>
+        >> pcm: PcmReplyEvent...|
+        converted: PcmReplyEvent...| >>
     ) {
-        convert: audio/convert-pcm-profile(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right", maximum-blocks = 32, maximum-audio-millis = 2000)
+        convert: audio/convert-pcm-replies(output-sample-rate-hz = 48000, output-channel-layout = "stereo-left-right", maximum-blocks = 32, maximum-audio-millis = 2000)
         pcm >> convert.audio
         convert.converted >> converted
     }"#;
@@ -33,7 +30,7 @@ fn authored_pcm_conversion_runs_inside_funded_member() {
     let mut host = crate::StdHost::new();
     host.advertisement
         .capabilities
-        .push(conduit_std_offers::audio_convert_pcm_profile_offer());
+        .push(conduit_std_offers::audio_convert_pcm_reply_offer());
     crate::normalize_capability_offers(&mut host.advertisement.capabilities).unwrap();
     host.kernel_resources = host
         .kernel_resources
@@ -46,12 +43,12 @@ fn authored_pcm_conversion_runs_inside_funded_member() {
             (
                 PortDirection::Input,
                 "pcm",
-                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_INPUT_BYTES,
+                conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES,
             ),
             (
                 PortDirection::Output,
                 "converted",
-                conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+                conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES,
             ),
         ]
         .map(|(direction, port, byte_capacity)| {
@@ -77,7 +74,7 @@ fn authored_pcm_conversion_runs_inside_funded_member() {
             connection_bases: &BTreeMap::new(),
             line_candidates: &BTreeMap::new(),
             connection_item_capacity: 1,
-            connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES,
+            connection_byte_capacity: conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES,
             authority_grants: &[],
             protected_resource_grants: &[],
             line_offers: &[],
@@ -121,54 +118,105 @@ fn authored_pcm_conversion_runs_inside_funded_member() {
 }
 
 fn exercise_pcm(runtime: &mut crate::InstalledRemoteFragment) {
-    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
-    use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+    use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmReplyEvent, PcmSampleRepresentation};
+    use conduit_kernel::scheduler::SchedulerStatus;
 
-    let mut position = 0;
-    for sequence in 0..16 {
-        let frame = PcmFrameHeader::new(
-            PcmSampleRepresentation::Signed16LittleEndian,
-            22_050,
-            PcmChannelLayout::Mono,
-            100,
-            7,
-            sequence * 100,
-            false,
-        )
-        .unwrap()
-        .encode_frame(&[0; 200])
-        .unwrap();
-        assert_eq!(
-            runtime
-                .admit_local_fore_input(&port_id("pcm"), sequence, &frame)
-                .unwrap(),
-            RemoteIngressOutcome::Accepted { sequence },
-        );
-        let mut outputs = 0;
-        assert!((0..8).any(|_| {
-            let status = runtime.step().unwrap();
-            if let Some(request) = runtime.next_host_request() {
-                assert!(runtime.complete_pcm_conversion_host_call(request).unwrap());
-                return false;
+    let mut sequence = 0;
+    let mut event = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize];
+    for reply in 0..2 {
+        let mut position = 0;
+        for block in 0..8 {
+            let frame = PcmFrameHeader::new(
+                PcmSampleRepresentation::Signed16LittleEndian,
+                22_050,
+                PcmChannelLayout::Mono,
+                100,
+                7,
+                block * 100,
+                false,
+            )
+            .unwrap()
+            .encode_frame(&[0; 200])
+            .unwrap();
+            let length = PcmReplyEvent::Frame {
+                reply,
+                encoded: &frame,
             }
-            runtime
-                .deliver_local_fore(
-                    &port_id("converted"),
-                    ConnectionTrack::Payload,
-                    |_, _, bytes| {
-                        let (header, _) = PcmFrameHeader::decode_frame(bytes).unwrap();
-                        assert_eq!(header.start_frame, position);
-                        position += u64::from(header.frame_count);
-                        outputs += 1;
-                        true
-                    },
-                )
-                .unwrap();
-            status == SchedulerStatus::Idle
-        }));
-        assert_eq!(outputs, 1);
+            .encode_into(&mut event)
+            .unwrap();
+            deliver_event(runtime, sequence, &event[..length], |converted| {
+                let PcmReplyEvent::Frame {
+                    reply: actual,
+                    encoded,
+                } = PcmReplyEvent::decode(converted).unwrap()
+                else {
+                    panic!("expected converted reply frame");
+                };
+                assert_eq!(actual, reply);
+                let (header, _) = PcmFrameHeader::decode_frame(encoded).unwrap();
+                assert_eq!(header.start_frame, position);
+                assert_eq!(header.sample_rate_hz, 48_000);
+                assert_eq!(header.layout, PcmChannelLayout::StereoLeftRight);
+                position += u64::from(header.frame_count);
+            });
+            sequence += 1;
+        }
+        assert_eq!(position, (800u64 * 48_000).div_ceil(22_050));
+        let length = PcmReplyEvent::Completed { reply }
+            .encode_into(&mut event)
+            .unwrap();
+        deliver_event(runtime, sequence, &event[..length], |converted| {
+            assert_eq!(
+                PcmReplyEvent::decode(converted),
+                Ok(PcmReplyEvent::Completed { reply })
+            );
+        });
+        sequence += 1;
     }
-    assert_eq!(position, (1_600u64 * 48_000).div_ceil(22_050));
     runtime.close_local_fore_input(&port_id("pcm")).unwrap();
     assert!((0..8).any(|_| runtime.step().unwrap() == SchedulerStatus::Drained));
+}
+
+fn deliver_event(
+    runtime: &mut crate::InstalledRemoteFragment,
+    sequence: u64,
+    input: &[u8],
+    mut check: impl FnMut(&[u8]),
+) {
+    use conduit_kernel::scheduler::{RemoteIngressOutcome, SchedulerStatus};
+
+    assert_eq!(
+        runtime
+            .admit_local_fore_input(&port_id("pcm"), sequence, input)
+            .unwrap(),
+        RemoteIngressOutcome::Accepted { sequence },
+    );
+    let mut withheld = None;
+    let mut outputs = 0;
+    assert!((0..8).any(|_| {
+        let status = runtime.step().unwrap();
+        if let Some(request) = runtime.next_host_request() {
+            assert!(runtime.complete_pcm_conversion_host_call(request).unwrap());
+            return false;
+        }
+        runtime
+            .deliver_local_fore(
+                &port_id("converted"),
+                ConnectionTrack::Payload,
+                |_, actual, bytes| {
+                    assert_eq!(actual, sequence);
+                    let Some(original) = &withheld else {
+                        withheld = Some(bytes.to_vec());
+                        return false;
+                    };
+                    assert_eq!(bytes, original.as_slice());
+                    check(bytes);
+                    outputs += 1;
+                    true
+                },
+            )
+            .unwrap();
+        status == SchedulerStatus::Idle && outputs == 1
+    }));
+    assert_eq!(outputs, 1);
 }
