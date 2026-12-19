@@ -116,11 +116,21 @@ fn read(
             selection.validate()?;
         }
     }
-    // Only deterministic checks of an identical, non-residence IMAGE may be reused.
+    // Headless recognition and generation configuration checks are structural.
+    // Other equipment can consult retained files and must be checked afresh.
     let image_digest: Option<[u8; 32]> = checked_image.as_ref().and_then(|_| {
-        value.selected_host_configuration.as_ref()
-            .filter(|selection| selection.host_image().is_some() && !selection.has_residence_source())
-            .map(|_| Sha256::digest(&bytes).into())
+        let selection = value.selected_host_configuration.as_ref()?;
+        let image = selection.host_image()?;
+        (!selection.has_residence_source()
+            && image.manifest.base_selections.iter().all(|base| {
+                matches!(
+                    base.kind.as_str(),
+                    "timer/monotonic"
+                        | "speech/recognizer"
+                        | conduit_std_offers::OLLAMA_BASE_KIND
+                )
+            }))
+        .then(|| Sha256::digest(&bytes).into())
     });
     let image_already_checked =
         image_digest.is_some() && checked_image.as_deref() == Some(&image_digest);
