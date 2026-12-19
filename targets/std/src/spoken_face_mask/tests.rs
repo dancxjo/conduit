@@ -1400,8 +1400,8 @@ fn committed_name_question_reads_the_current_body_face_property() {
     let show = available_mask_show(&face);
     let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     assert!(matches!(
-        reader.command_committed_reading(&face, &show, &committed, Some(&addresses), 1),
-        Ok(Some(reading)) if reading.reading
+        reader.route_committed_turn(&face, &show, &committed, Some(&addresses), 1),
+        Ok(CommittedSpokenTurn::Reading(reading)) if reading.reading
     ));
     let packet = reader.next_segment().unwrap().unwrap();
     let Some(FaceUtteranceProvenance::Property(source)) = packet.clause_provenance else {
@@ -1416,8 +1416,8 @@ fn committed_name_question_reads_the_current_body_face_property() {
     let show = available_mask_show(&face);
     let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
     assert!(matches!(
-        reader.command_committed_reading(&face, &show, &committed, Some(&addresses), 1),
-        Ok(Some(reading)) if reading.reading
+        reader.route_committed_turn(&face, &show, &committed, Some(&addresses), 1),
+        Ok(CommittedSpokenTurn::Reading(reading)) if reading.reading
     ));
     assert_eq!(
         reader.take_text_readout().unwrap().unwrap().clauses,

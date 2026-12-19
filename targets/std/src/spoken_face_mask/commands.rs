@@ -14,6 +14,25 @@ impl SpokenFaceSession {
     ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        self.read_committed_message(
+            current_face,
+            current_show,
+            &message,
+            encoded_message,
+            addresses,
+            sequence,
+        )
+    }
+
+    pub(super) fn read_committed_message(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        message: &conduit_tongues::CommittedUserMessage,
+        encoded_message: &[u8],
+        addresses: Option<&conduit_text::AddressSet>,
+        sequence: u64,
+    ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
         let mut command = ReaderCommand::requested_reading(&message.text);
         if let Some(addresses) = addresses.filter(|_| command.is_none()) {
             let addressed = addresses
