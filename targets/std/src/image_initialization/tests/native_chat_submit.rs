@@ -260,7 +260,7 @@ impl BodyFaceContributionObserver for NoOtherContributions {
     }
 }
 
-fn fixture_owner(queue: &BodyLiveForeQueue, first: &'static str) -> Owner<'_> {
+fn fixture_owner<'a>(queue: &'a BodyLiveForeQueue, first: &'static str) -> Owner<'a> {
     Owner {
         queue,
         first,
