@@ -236,6 +236,11 @@ impl StdHost {
         }) {
             candidate_capabilities.extend(conduit_std_offers::native_chat_face_offers());
         }
+        if manifest.implementations.iter().any(|implementation| {
+            implementation == conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
+        }) {
+            candidate_capabilities.push(conduit_std_offers::native_chat_submit_offer());
+        }
         let mut ready_resource_classes = BTreeSet::from([TIMER_RESOURCE_CLASS.into()]);
         let mut initialized_base_kinds = BTreeSet::from(["timer/monotonic".into()]);
         let mut initialized_driver_kinds = BTreeSet::from(["hosted/monotonic-clock@1".into()]);

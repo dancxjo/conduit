@@ -1,5 +1,6 @@
 //! Exact installed Host Call dispatch, preserving the existing selected handlers.
 use super::*;
+mod chat_submit;
 mod file_effects;
 impl BodyKernel<'_> {
     pub(super) fn perform_patchbay_request(
@@ -68,6 +69,9 @@ impl BodyKernel<'_> {
         }
         if operation.contract_id.as_str() == super::super::patchbay_interaction_factory::OPERATION {
             return self.perform_patchbay_request(request, fore_output);
+        }
+        if operation.contract_id.as_str() == conduit_chat::CHAT_SUBMIT_HOST_CALL {
+            return self.perform_chat_submission(request, fore_output);
         }
         if operation.contract_id.as_str()
             == conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL

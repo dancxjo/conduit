@@ -238,6 +238,7 @@ pub(super) enum InstalledBack {
     HousePrompt(HousePromptBack),
     BodyChatPrompt(BodyChatPromptBack),
     ChatState(super::chat_state_back::ChatStateBack),
+    ChatSubmit(conduit_kernel::scheduler::HostCallBack),
     ChatBoolLiteral(super::chat_availability::BoolLiteral),
     ChatCurrentConnection(super::chat_availability::CurrentConnection),
     BodyConversationContext(BodyConversationContextBack),

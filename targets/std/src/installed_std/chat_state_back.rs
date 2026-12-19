@@ -8,6 +8,8 @@ use conduit_kernel::{
 };
 use std::io::{self, Cursor, Write};
 
+pub(super) mod submit;
+
 pub const MESSAGE: PortId = PortId(0);
 pub const LIVE: PortId = PortId(1);
 pub const FACE: PortId = PortId(0);

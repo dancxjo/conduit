@@ -364,6 +364,7 @@ installed_step_dispatch!(
     HousePrompt,
     BodyChatPrompt,
     ChatState,
+    ChatSubmit,
     ChatBoolLiteral,
     ChatCurrentConnection,
     BodyConversationContext,

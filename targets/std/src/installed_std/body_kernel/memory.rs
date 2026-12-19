@@ -116,6 +116,7 @@ fn back_bytes(driver: &InstalledBack) -> Result<usize, String> {
         }
         InstalledBack::Inactive
         | InstalledBack::PatchbayInteraction(_)
+        | InstalledBack::ChatSubmit(_)
         | InstalledBack::SelectedNativeSource(_) => Ok(0),
         _ => Err("IMAGE memory receipt lacks a complete owned Back accounting".into()),
     }

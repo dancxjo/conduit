@@ -55,3 +55,13 @@ pub fn native_chat_state_offer() -> CapabilityOffer {
     offer.implementation.artifact_id = ARTIFACT.into();
     offer
 }
+
+pub const NATIVE_CHAT_SUBMIT_IMPLEMENTATION: &str = "std/chat-submit@1";
+
+pub fn native_chat_submit_offer() -> CapabilityOffer {
+    let mut offer = conduit_chat::chat_submit_offer();
+    offer.capability_id = "std/chat-submit".into();
+    offer.implementation.implementation_id = NATIVE_CHAT_SUBMIT_IMPLEMENTATION.into();
+    offer.implementation.artifact_id = "conduit-std-host/chat-submit@1".into();
+    offer
+}

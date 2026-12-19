@@ -75,6 +75,7 @@ pub use startup_control_workspace::{
     STARTUP_MEMBER_MAXIMUM_CHIME_RECEIPTS,
 };
 mod fore;
+pub use fore::ChatInteractionHost;
 mod fore_custody;
 pub use fore_custody::{
     BodyForeDeliveryStage, BodyForePendingOutput, BodyForePendingOutputMetadata,
@@ -110,6 +111,11 @@ pub trait BodyForeOutputAdapter {
 
     /// Return the admitted resident receiver for this live Fore, if selected.
     fn patchbay_interaction_host(&mut self) -> Option<&mut dyn PatchbayInteractionHost> {
+        None
+    }
+
+    /// The selected Chat receiver checks requests against its admitted ledger.
+    fn chat_interaction_host(&mut self) -> Option<&mut dyn ChatInteractionHost> {
         None
     }
 }

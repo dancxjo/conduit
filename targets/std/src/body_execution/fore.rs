@@ -1,23 +1,41 @@
 //! Typed finite and live Fore entrances share the ordinary Body runner.
 use super::*;
 
+/// Owner of the exact selected Chat Fore receipt. Accepted completion
+/// retires the original action after the kernel takes output custody.
+pub trait ChatInteractionHost {
+    fn admitted_message(
+        &self,
+        delivered: &[u8],
+    ) -> Result<&str, conduit_chat::ChatSubmissionRefusal>;
+
+    fn complete_submission(&mut self, request: HostCallRequest) -> Result<(), String>;
+}
+
 pub(super) fn validate_funded_receiver(
     plan: &BodyPlan,
     local_host: &conduit_core::HostId,
     adapter: &mut dyn BodyForeOutputAdapter,
 ) -> Result<(), String> {
-    let selects_patchbay = plan
+    let local_calls = plan
         .plots
         .iter()
         .flat_map(|resident| &resident.plan.fragments)
         .filter(|fragment| &fragment.host_id == local_host)
         .flat_map(|fragment| &fragment.placements)
-        .flat_map(|placement| &placement.host_calls)
-        .any(|call| {
-            call.contract_id.as_str() == conduit_std_offers::PATCHBAY_INTERACTION_OPERATION
-        });
-    if selects_patchbay && adapter.patchbay_interaction_host().is_none() {
+        .flat_map(|placement| &placement.host_calls);
+    let selects = |contract: &str| {
+        local_calls
+            .clone()
+            .any(|call| call.contract_id.as_str() == contract)
+    };
+    if selects(conduit_std_offers::PATCHBAY_INTERACTION_OPERATION)
+        && adapter.patchbay_interaction_host().is_none()
+    {
         return Err("funded live Fore requires an admitted Patchbay owner receiver".into());
+    }
+    if selects(conduit_chat::CHAT_SUBMIT_HOST_CALL) && adapter.chat_interaction_host().is_none() {
+        return Err("funded Chat Fore requires its admitted owner receiver".into());
     }
     Ok(())
 }
