@@ -43,6 +43,7 @@ fn selected_named(owner: &mut Owner, root: &Path, name: &str) -> StartupMemberSe
         .unwrap()
         .credential;
     StartupMemberSelection {
+        speaker: None,
         member: MemberPresentationBasis::new(credential, advertisement).unwrap(),
         rendezvous: RunningHostRendezvousDescriptor::new(
             vec![RendezvousCandidate {

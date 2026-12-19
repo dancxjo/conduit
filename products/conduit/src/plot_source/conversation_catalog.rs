@@ -15,6 +15,20 @@ pub(super) fn install(
     conduit_chat::install_browser_chat_catalogs(startup, profiles)?;
     conduit_semantic_catalog::install_value_primitive_catalogs(startup, profiles)?;
     conduit_chat::install_body_chat_catalog(startup, profiles)?;
+    for kind in [
+        conduit_std_offers::spoken_segment_forward_contract(),
+        conduit_std_offers::playback_receipt_forward_contract(),
+    ] {
+        let name = kind.kind_id.as_str();
+        startup.insert(conduit_plot::KindSignature {
+            kind: name.into(),
+            startup_parameters: Vec::new(),
+        })?;
+        startup.insert_fore(name, kind.checked_front())?;
+        profiles
+            .insert_kind(kind)
+            .map_err(|error| format!("{error:?}"))?;
+    }
     let text_kind = conduit_core::kind_id(conduit_text::TEXT_VALUE_KIND);
     let text_schema =
         conduit_core::StructuredInfoType::leaf(text_kind.clone()).map_err(|e| format!("{e:?}"))?;

@@ -23,6 +23,7 @@ pub(crate) use creche::PreparedImageCreche;
 mod finite_microphone;
 mod initial_bases;
 mod playback;
+mod presentation;
 mod quantity_face;
 mod recognition;
 mod reported_generation_face;
@@ -108,6 +109,9 @@ impl StdHost {
                     | conduit_std_offers::REPLY_SEGMENT_STD_IMPLEMENTATION
                     | conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION
                     | conduit_std_offers::STANDING_SPOKEN_SHOW_IMPLEMENTATION
+                    | conduit_std_offers::SPOKEN_SEGMENT_FORWARD_IMPLEMENTATION
+                    | conduit_std_offers::FLOW_MERGE_TEXT_IMPLEMENTATION
+                    | conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION
                     | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
                     | conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
                     | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
@@ -387,22 +391,7 @@ impl StdHost {
         {
             candidate_capabilities.push(conduit_std_offers::reply_segment_std_offer());
         }
-        for offer in [
-            conduit_std_offers::audio_convert_pcm_reply_offer(),
-            conduit_std_offers::standing_spoken_show_offer(),
-            conduit_std_offers::closing_no_interaction_offer(),
-            conduit_std_offers::body_chat_prompt_std_offer(),
-            conduit_std_offers::body_conversation_context_std_offer(),
-            conduit_std_offers::committed_turn_to_text_std_offer(),
-        ] {
-            if manifest
-                .implementations
-                .iter()
-                .any(|id| id == offer.implementation.implementation_id.as_str())
-            {
-                candidate_capabilities.push(offer);
-            }
-        }
+        presentation::project_selected(&manifest.implementations, &mut candidate_capabilities);
         initial.project_native(
             &config,
             &mut registry,

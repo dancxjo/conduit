@@ -12,8 +12,6 @@ use super::audio_time_analysis_back::FACTORY as AUDIO_TIME_ANALYSIS_FACTORY;
 use super::audio_tone_back::FACTORY as AUDIO_TONE_FACTORY;
 use super::back::BackFactory;
 use super::body_chat_prompt_back::FACTORY as BODY_CHAT_PROMPT_FACTORY;
-use super::chat_state_back::FACTORY as CHAT_STATE_FACTORY;
-use super::chat_availability::{BOOL_LITERAL_FACTORY, CURRENT_CONNECTION_FACTORY};
 use super::body_conversation_context_back::FACTORY as BODY_CONVERSATION_CONTEXT_FACTORY;
 use super::bool_face::BOOL_FACE_FACTORY;
 use super::calendar_proposal_back::FACTORY as CALENDAR_PROPOSAL_FACTORY;
@@ -21,6 +19,8 @@ use super::calendar_provider_back::{
     CALENDAR_CANCEL_FACTORY, CALENDAR_CREATE_FACTORY, CALENDAR_FREE_BUSY_FACTORY,
     CALENDAR_INVITE_FACTORY, CALENDAR_READ_FACTORY, CALENDAR_UPDATE_FACTORY,
 };
+use super::chat_availability::{BOOL_LITERAL_FACTORY, CURRENT_CONNECTION_FACTORY};
+use super::chat_state_back::FACTORY as CHAT_STATE_FACTORY;
 use super::combine_latest_back::FACTORY as COMBINE_LATEST_FACTORY;
 use super::count_backs::{COUNT_FACE_FACTORY, STATE_COUNT_FACTORY};
 use super::current_sample_back::FACTORY as CURRENT_SAMPLE_FACTORY;
@@ -45,7 +45,10 @@ use super::flow_collect_back::FACTORY as FLOW_COLLECT_FACTORY;
 use super::flow_first_back::FLOW_FIRST_FACTORY;
 use super::flow_gate_back::FLOW_GATE_SCALAR_FACTORY;
 use super::flow_join_by_key_back::FACTORY as FLOW_JOIN_BY_KEY_FACTORY;
-use super::flow_merge_text_back::FACTORY as FLOW_MERGE_TEXT_FACTORY;
+use super::flow_merge_text_back::{
+    flow_forward_back::{PLAYBACK_RECEIPT_FORWARD_FACTORY, SPOKEN_SEGMENT_FORWARD_FACTORY},
+    FACTORY as FLOW_MERGE_TEXT_FACTORY,
+};
 use super::flow_pressure_backs::{FLOW_BACKPRESSURE_FACTORY, FLOW_COALESCE_LATEST_FACTORY};
 use super::flow_state_backs::{FLOW_TEE_SCALAR_FACTORY, STATE_LATEST_SCALAR_FACTORY};
 use super::flow_zip_back::FACTORY as FLOW_ZIP_FACTORY;
@@ -82,10 +85,10 @@ use super::logic_backs::{
     LOGIC_COMPARE_SCALAR_FACTORY, LOGIC_NOT_FACTORY, LOGIC_SELECT_SCALAR_FACTORY,
 };
 use super::math_backs::{MATH_CLAMP_FACTORY, MATH_DEADBAND_FACTORY, MATH_SCALE_FACTORY};
-use super::microphone_pcm_back::STOPPABLE_FACTORY as STOPPABLE_MICROPHONE_FACTORY;
 use super::microphone_clip_back::{
     CONVERTED_FACTORY as CONVERTED_MICROPHONE_CLIP_FACTORY, FACTORY as MICROPHONE_CLIP_FACTORY,
 };
+use super::microphone_pcm_back::STOPPABLE_FACTORY as STOPPABLE_MICROPHONE_FACTORY;
 use super::midi_input_back::MIDI_INPUT_FACTORY;
 use super::midi_output_back::MIDI_OUTPUT_FACTORY;
 use super::model_text_back::FACTORY as MODEL_TEXT_FACTORY;

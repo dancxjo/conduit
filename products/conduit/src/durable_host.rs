@@ -72,6 +72,7 @@ mod linux_direct_display;
 #[path = "durable_host/runtime_marker.rs"]
 mod runtime_marker;
 pub(crate) use runtime_marker::refresh_offer_generation;
+use runtime_marker::RuntimeStatus;
 #[path = "durable_host/selected_host_configuration.rs"]
 pub(crate) mod selected_host_configuration;
 #[cfg(all(test, target_os = "linux"))]
@@ -137,17 +138,6 @@ struct BodyBinding {
     body_id: String,
     biography_sha256: String,
     biography_path: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RuntimeStatus {
-    schema: String,
-    host_id: String,
-    boot_id: String,
-    offer_generation: u64,
-    process_id: u32,
-    release_bundle_sha256: String,
-    body_id: Option<String>,
 }
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {

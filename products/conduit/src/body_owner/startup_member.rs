@@ -1,6 +1,6 @@
 //! Explicit selection for one complete Body workset on one admitted member.
 //! The descriptor is private carrier input, never authored Source or authority.
-use super::{debug, Owner};
+use super::{Owner, debug};
 use crate::durable_host::owner::MemberPresentationBasis;
 use conduit_body::{BodyPlotPlan, BodyState, RunningHostRendezvousDescriptor};
 use conduit_core::{
@@ -19,7 +19,7 @@ pub(super) use execution::MemberWorker;
 #[path = "startup_member/cohort_entry.rs"]
 mod cohort_entry;
 pub(crate) use cohort_entry::{
-    CohortSelection, CohortWorker, StartupSelection, MAXIMUM_STARTUP_SELECTION_BYTES,
+    CohortSelection, CohortWorker, MAXIMUM_STARTUP_SELECTION_BYTES, StartupSelection,
 };
 #[path = "startup_member/fragment_planning.rs"]
 mod fragment_planning;
@@ -36,6 +36,16 @@ pub(crate) struct StartupMemberSelection {
     pub(crate) candidate_id: String,
     pub(crate) authority_grants: Vec<AuthorityGrant>,
     pub(crate) protected_resource_grants: Vec<ProtectedResourceGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) speaker: Option<MemberSpeakerObservation>,
+}
+
+/// Descriptive evidence for the selected direct speaker on a member.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MemberSpeakerObservation {
+    realization: conduit_core::RealizationAdvertisement,
+    resource: conduit_core::ResourceObservation,
 }
 
 impl StartupMemberSelection {
@@ -47,6 +57,26 @@ impl StartupMemberSelection {
         self.member.validate()?;
         if &self.member.host_advertisement != actual {
             return Err("startup member current offer changed".into());
+        }
+        if let Some(speaker) = &self.speaker {
+            let realization = &speaker.realization;
+            let resource = &speaker.resource;
+            if realization.host_id != actual.host_id
+                || realization.boot_id != actual.boot_id
+                || realization.offer_generation != actual.offer_generation
+                || resource.host_id != actual.host_id
+                || resource.boot_id != actual.boot_id
+                || resource.offer_generation != actual.offer_generation
+                || !actual.capabilities.iter().any(|offer| {
+                    offer.capability_id == realization.capability_id
+                        && offer.implementation.implementation_id.as_str()
+                            == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+                })
+            {
+                return Err(
+                    "startup speaker observation differs from the current member offer".into(),
+                );
+            }
         }
         self.rendezvous
             .validate(now_millis)

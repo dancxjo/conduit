@@ -158,7 +158,11 @@ pub use speech_commit::*;
 #[cfg(feature = "speech")]
 mod espeak_speech;
 #[cfg(feature = "speech")]
+mod spoken_flow_routes;
+#[cfg(feature = "speech")]
 pub use espeak_speech::*;
+#[cfg(feature = "speech")]
+pub use spoken_flow_routes::*;
 #[cfg(feature = "speech")]
 mod speech_synthesis;
 #[cfg(feature = "speech")]

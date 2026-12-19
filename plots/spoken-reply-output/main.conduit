@@ -12,6 +12,20 @@ plot spoken-observed-output (
     speaker.completion >> completion
 }
 
+plot routed-spoken-output (
+    >> segments: CommittedReplySpeech...|
+    completion: ReplyPlaybackCompletion...| >>
+) {
+    send: speech/forward-committed-reply
+    present: spoken-observed-output
+    receive: audio/forward-reply-playback-completion
+
+    segments >> send.input
+    send.output >> present.segments
+    present.completion >> receive.input
+    receive.output >> completion
+}
+
 plot spoken-reply-output (
     >> replies: GeneratedReplyEvent...| <= 4133B
     completion: ReplyPlaybackCompletion...| >>

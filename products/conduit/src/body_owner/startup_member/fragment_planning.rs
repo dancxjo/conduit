@@ -1,7 +1,7 @@
 //! Seal the retained workset against explicit current members and Line offers.
 #![allow(dead_code)] // The installed multi-host selection entrance is being connected.
 
-use super::{debug, Owner, StartupMemberSelection};
+use super::{Owner, StartupMemberSelection, debug};
 use conduit_body::{
     BodyFaceSelector, BodyMaskChainPlan, BodyMaskTopology, BodyPlotPlan, BodyWorkset, ResidentPlot,
 };
@@ -10,6 +10,9 @@ use conduit_planner::{
     ConnectionEndpoints, ConnectionQueueLimits, ForeBoundaryKey, PlacementChoices, PlanningOptions,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "fragment_planning/recognition_queues.rs"]
+mod recognition_queues;
 
 pub(super) struct FragmentPlotSelection<'a> {
     pub(super) mask: bool,
@@ -155,6 +158,7 @@ impl Owner {
             let mut cord_limits = selected.cord_limits.clone();
             let mut fore_limits = selected.fore_limits.clone();
             if !selected.mask {
+                recognition_queues::admit(&checked, &mut cord_limits, &mut fore_limits)?;
                 super::super::planning::chat::admit(
                     &checked,
                     selected.placements,
@@ -163,24 +167,67 @@ impl Owner {
                     &mut fore_limits,
                 )?;
             }
-            let reading = if local_only && !selected.mask {
+            let mut grants = selected.options.authority_grants.to_vec();
+            let speaker = if selected.mask {
+                None
+            } else if local_only {
                 super::super::planning::reading_output::admit(
                     &checked,
                     &self.host,
                     &mut cord_limits,
                     &mut fore_limits,
                 )?
+                .map(|reading| {
+                    for grant in reading.grants {
+                        if !grants.contains(&grant) {
+                            grants.push(grant);
+                        }
+                    }
+                    (reading.realization, reading.resource)
+                })
+            } else if super::super::planning::reading_output::admit_queues(
+                &checked,
+                &mut cord_limits,
+                &mut fore_limits,
+            )? {
+                let placement_host = |kind: &str| {
+                    checked
+                        .expanded
+                        .gears
+                        .iter()
+                        .find(|gear| gear.kind_id.as_str() == kind)
+                        .and_then(|gear| selected.placements.by_gear.get(&gear.gear_id))
+                        .map(|placement| &placement.host_id)
+                        .ok_or_else(|| format!("spoken route does not select a Host for {kind}"))
+                };
+                if placement_host(conduit_tongues::SPEECH_SYNTHESIZE_REPLY_EVENTS_KIND)?
+                    == &owner.host_id
+                {
+                    let grant = self.host.reply_streaming_speech_authority_grant()?;
+                    if !grants.contains(&grant) {
+                        grants.push(grant);
+                    }
+                }
+                let speaker_host =
+                    placement_host(conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_KIND)?;
+                if speaker_host == &owner.host_id {
+                    let (grant, realization, resource) =
+                        self.host.selected_observed_speaker_for_reading()?;
+                    if !grants.contains(&grant) {
+                        grants.push(grant);
+                    }
+                    Some((realization, resource))
+                } else {
+                    let speaker = members
+                        .iter()
+                        .find(|member| &member.member.host_advertisement.host_id == speaker_host)
+                        .and_then(|member| member.speaker.as_ref())
+                        .ok_or("selected member has no current direct speaker observation")?;
+                    Some((speaker.realization.clone(), speaker.resource.clone()))
+                }
             } else {
                 None
             };
-            let mut grants = selected.options.authority_grants.to_vec();
-            if let Some(reading) = &reading {
-                for grant in &reading.grants {
-                    if !grants.contains(grant) {
-                        grants.push(grant.clone());
-                    }
-                }
-            }
             let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
                 &checked,
                 &hosts,
@@ -194,15 +241,15 @@ impl Owner {
                 &fore_limits,
             )
             .map_err(debug)?;
-            let plan = if let Some(reading) = reading {
+            let plan = if let Some((realization, resource)) = speaker {
                 if !plan.realization_backs.is_empty() {
                     return Err("cohort spoken output may not discard Plot Back provenance".into());
                 }
                 conduit_planner::seal_exact_plan_with_selected_realizations(
                     plan,
                     &hosts,
-                    &[reading.realization],
-                    &[reading.resource],
+                    &[realization],
+                    &[resource],
                 )
                 .map_err(debug)?
             } else {
@@ -298,7 +345,7 @@ pub(super) fn propose_cohort_plan(
     }
     match body_time {
         Some(_) if !masks.is_empty() => {
-            return Err("selected cohort Masks require an untimed Body Plan".into())
+            return Err("selected cohort Masks require an untimed Body Plan".into());
         }
         Some(requirement) => {
             session.propose_with_body_time(partitions, requirement, &owner.host_id, &owner.boot_id)

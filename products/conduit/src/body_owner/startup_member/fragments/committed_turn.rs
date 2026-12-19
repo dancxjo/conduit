@@ -1,12 +1,12 @@
 //! Admit committed recognition through the current spoken Mask in the same Wake.
-use super::{reading_output::SelectedReading, Owner};
+use super::{Owner, reading_output::SelectedReading};
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
+    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
     spoken_face_mask::{
         CommittedSpokenTurn, SpokenChatReply, SpokenFaceRefusal, SpokenFaceSession,
     },
-    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
 use std::collections::BTreeSet;
@@ -412,4 +412,30 @@ fn reply_streams(face: &conduit_face::Face) -> impl Iterator<Item = &str> {
             }
             _ => None,
         })
+}
+
+impl super::FragmentMemberCohort {
+    pub(super) fn commit_with_bound_speaker(
+        &mut self,
+        owner: &mut Owner,
+        root: &std::path::Path,
+    ) -> Result<(), String> {
+        if let Some(output) = self
+            .spoken_turn
+            .as_mut()
+            .and_then(|turn| turn.output.as_mut())
+        {
+            let receipts = self
+                .prepared
+                .iter()
+                .map(|member| &member.receipt)
+                .chain(self.local.iter().map(|local| local.receipt()));
+            output.bind_speaker(&self.play, receipts)?;
+        }
+        owner.commit_prepared_fragment_members(root, &mut self.prepared, &mut self.local)?;
+        if let Some(chat) = self.chat_face.as_ref().and_then(|chat| chat.receipts()) {
+            chat.mark_cohort_started();
+        }
+        Ok(())
+    }
 }

@@ -1,6 +1,9 @@
 //! Exact finite two-input merge, independent of any carrier or device protocol.
+#[path = "flow_forward.rs"]
+mod flow_forward;
 use alloc::{vec, vec::Vec};
 use conduit_core::*;
+pub use flow_forward::flow_forward_contract;
 pub const FLOW_MERGE_FINITE_KIND: &str = "flow/merge/finite";
 pub fn flow_merge_finite_semantic_contract(
     value: &CheckedValueContract,

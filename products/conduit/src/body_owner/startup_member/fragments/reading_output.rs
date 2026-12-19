@@ -1,13 +1,13 @@
 //! Advance a Mask reading through a selected ordinary speaker fragment.
 use conduit_body::BodyPlan;
-use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
+use conduit_core::{ActivePlayIdentity, ConnectionTrack, PortDirection, PortId, PortTemporal};
 use conduit_kernel::scheduler::RemoteIngressOutcome;
 use conduit_std_host::{
+    CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
     spoken_face_mask::{
         ObservedReadingPacket, SpokenChatReply, SpokenDelivery, SpokenFaceSession, SpokenSegment,
         SpokenTurnOutcome, SpokenTurnReceipt,
     },
-    CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 
 use std::collections::VecDeque;
@@ -73,14 +73,29 @@ struct DrainedPacket {
     text: String,
 }
 
+#[path = "reading_output/endpoint.rs"]
+mod endpoint;
+#[path = "reading_output/routed.rs"]
+mod routed;
+use endpoint::ReadingEndpoint;
+
+enum SpeakerSelection {
+    Local {
+        speaker: conduit_core::PlacementId,
+        voice: conduit_core::PlacementId,
+    },
+    Routed {
+        endpoint: Box<ReadingEndpoint>,
+        play: Option<ActivePlayIdentity>,
+    },
+}
+
 pub(super) struct ReadingOutput {
-    fragment: FragmentId,
-    plan: PlanId,
+    endpoint: ReadingEndpoint,
     input: PortId,
     output: PortId,
     provider_sha256: String,
-    speaker: conduit_core::PlacementId,
-    voice: conduit_core::PlacementId,
+    speaker: SpeakerSelection,
     next_input: u64,
     next_reply: u64,
     pending: Option<InFlightReading>,
@@ -91,7 +106,7 @@ pub(super) struct ReadingOutput {
 impl ReadingOutput {
     pub(super) fn prepare(plan: &BodyPlan, host: &StdHost) -> Result<Option<Self>, String> {
         let current = host.advertisement();
-        let mut selected = None;
+        let mut selected = routed::prepare(plan, current)?;
         let resident = plan
             .plots
             .iter()
@@ -182,13 +197,14 @@ impl ReadingOutput {
                 return Err("spoken readings require one exact selected speaker Flow".into());
             }
             selected = Some(Self {
-                fragment: fragment.fragment_id.clone(),
-                plan: fragment.plan_id.clone(),
+                endpoint: ReadingEndpoint::from_fragment(fragment),
                 input: input.front_port_id.clone(),
                 output: output.front_port_id.clone(),
                 provider_sha256: host.selected_spoken_reply_digest(voice)?,
-                speaker: speaker.placement_id.clone(),
-                voice: voice.placement_id.clone(),
+                speaker: SpeakerSelection::Local {
+                    speaker: speaker.placement_id.clone(),
+                    voice: voice.placement_id.clone(),
+                },
                 next_input: 0,
                 next_reply: 0,
                 pending: None,
@@ -199,20 +215,53 @@ impl ReadingOutput {
         Ok(selected)
     }
 
+    pub(super) fn bind_speaker<'a>(
+        &mut self,
+        global: &conduit_body::BodyPlayIdentity,
+        receipts: impl Iterator<Item = &'a MemberFragmentPreparationReceipt>,
+    ) -> Result<(), String> {
+        let SpeakerSelection::Routed { endpoint, play } = &mut self.speaker else {
+            return Ok(());
+        };
+        let mut matching = receipts.filter_map(|receipt| {
+            (receipt.global_play == *global && endpoint.is_member(receipt))
+                .then(|| endpoint.prepared(receipt).map(|(_, play)| play.clone()))
+        });
+        let selected = matching
+            .next()
+            .ok_or("selected speaker has no cohort preparation")??;
+        if matching.next().is_some() || play.as_ref().is_some_and(|previous| previous != &selected)
+        {
+            return Err("selected speaker preparation is ambiguous or changed".into());
+        }
+        *play = Some(selected);
+        Ok(())
+    }
+
     pub(super) fn is_available(
         &self,
         receipt: &MemberFragmentPreparationReceipt,
         active: &CommittedMemberFragments,
     ) -> bool {
-        receipt
-            .fragments
-            .iter()
-            .find(|part| part.fragment_id == self.fragment && part.play.plan_id == self.plan)
-            .and_then(|part| active.iter().find(|member| member.identity() == &part.play))
+        self.endpoint
+            .prepared(receipt)
+            .ok()
+            .and_then(|(index, play)| {
+                active
+                    .iter()
+                    .nth(index)
+                    .filter(|member| member.identity() == play)
+            })
             .is_some_and(|member| {
                 let runtime = member.runtime();
-                runtime.member_observed_speaker_is_available(&self.speaker)
-                    && runtime.member_ryan_voice_is_ready(&self.voice)
+                let selected = match &self.speaker {
+                    SpeakerSelection::Local { speaker, voice } => {
+                        runtime.member_observed_speaker_is_available(speaker)
+                            && runtime.member_ryan_voice_is_ready(voice)
+                    }
+                    SpeakerSelection::Routed { play, .. } => play.is_some(),
+                };
+                selected
                     && matches!(
                         runtime.local_fore_terminal(&self.output, ConnectionTrack::Payload),
                         Ok(None)
@@ -270,16 +319,17 @@ impl ReadingOutput {
         receipt: &MemberFragmentPreparationReceipt,
         active: &mut CommittedMemberFragments,
     ) -> Result<(bool, bool), String> {
-        let index = receipt
-            .fragments
-            .iter()
-            .position(|entry| entry.fragment_id == self.fragment && entry.play.plan_id == self.plan)
-            .ok_or("spoken reading has no exact prepared output fragment")?;
-        let play = &receipt.fragments[index].play;
+        let (index, boundary_play) = self.endpoint.prepared(receipt)?;
         let member = active
             .get_mut(index)
-            .filter(|member| member.identity() == play)
+            .filter(|member| member.identity() == boundary_play)
             .ok_or("spoken output differs from its original protected Play")?;
+        let play = match &self.speaker {
+            SpeakerSelection::Local { .. } => boundary_play,
+            SpeakerSelection::Routed { play, .. } => play
+                .as_ref()
+                .ok_or("selected speaker Play was not prepared")?,
+        };
         if self.pending.is_none() {
             let Some(segment) = reader.next()? else {
                 let finished = reader.finished(None)?;
@@ -427,3 +477,7 @@ mod tests {
         assert!(!same_spoken_words(".", "!"));
     }
 }
+
+#[cfg(test)]
+#[path = "reading_output/endpoint_tests.rs"]
+mod endpoint_tests;

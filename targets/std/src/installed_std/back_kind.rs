@@ -171,6 +171,7 @@ pub(super) enum InstalledBack {
     TodoCheckpointRead(crate::todo_checkpoint_read_call::TodoCheckpointReadBack),
     FlowZip(FlowZipBack),
     FlowMergeText(conduit_composite::FlowMergeFiniteBack),
+    FlowForward(super::flow_merge_text_back::flow_forward_back::FlowForwardBack),
     FlowCollect(Box<FlowCollectBack>),
     BodyScan(Box<BodyScanBack>),
     BodyEach(Box<conduit_composite::KernelEachBack>),

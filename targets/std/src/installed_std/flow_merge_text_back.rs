@@ -1,4 +1,6 @@
 //! Admit and prepare the shared finite merge without a platform substitute.
+#[path = "flow_forward_back.rs"]
+pub(super) mod flow_forward_back;
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_composite::FlowMergeFiniteBack;
 use conduit_core::{kind_id, PlannedGear, StructuredInfoType};

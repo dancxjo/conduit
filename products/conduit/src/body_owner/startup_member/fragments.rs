@@ -1,7 +1,7 @@
 //! Original owner custody of Prepared receipts and the durable Started cut.
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
-use super::{carrier::Carrier, Owner, StartupMemberSelection};
+use super::{Owner, StartupMemberSelection, carrier::Carrier};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
@@ -297,11 +297,7 @@ impl Owner {
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
-        self.commit_prepared_fragment_members(root, &mut cohort.prepared, &mut cohort.local)?;
-        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
-            chat.mark_cohort_started();
-        }
-        Ok(())
+        cohort.commit_with_bound_speaker(self, root)
     }
 
     /// Advance one turn after every original member acknowledged Commit.

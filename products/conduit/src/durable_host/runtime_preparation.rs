@@ -1,9 +1,10 @@
 //! Construct the actual installed Host and explicitly selected equipment before Boot publication.
+use super::runtime_marker::SpokenPlanning;
 use super::startup_trace::{Phase, Trace};
 use super::{
-    bounded_read, current_body_id, digest, fresh_identity, owner, read_installation,
-    restrict_directory, running_target_id, write_json_atomic, RuntimeStatus,
-    MAXIMUM_RELEASE_FILE_BYTES, RUNTIME_SCHEMA,
+    MAXIMUM_RELEASE_FILE_BYTES, RUNTIME_SCHEMA, RuntimeStatus, bounded_read, current_body_id,
+    digest, fresh_identity, owner, read_installation, restrict_directory, running_target_id,
+    write_json_atomic,
 };
 use conduit_core::{BootId, HostId, OfferGeneration};
 use conduit_std_host::{StdHost, StdHostComposition, StdHostConfig};
@@ -303,6 +304,7 @@ fn prepare_runtime_with_composition(
             process_id: std::process::id(),
             body_id: current_body_id(&installation).map(str::to_owned),
             release_bundle_sha256: installation.release_bundle_sha256.clone(),
+            spoken_planning: SpokenPlanning::observe(&host),
         })
     })?;
     let executable = Path::new(&installation.product_executable);
