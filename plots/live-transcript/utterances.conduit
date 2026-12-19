@@ -2,7 +2,7 @@
 # on the first completed utterance.
 plot recognize-utterances (
     >> audio: audio/pcm-frames@1...|
-    results: speech/recognition-result@2...| <= 4096B >>
+    results: speech/recognition-result@2...| >>
 ) {
     windows: speech/endpoint-to-clips
     recognize: speech/recognize-clips(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
@@ -13,7 +13,7 @@ plot recognize-utterances (
 
 # The caller supplies results selected as external speech by the active Mask.
 plot commit-utterance-results (
-    >> results: speech/recognition-result@2...| <= 4096B
+    >> results: speech/recognition-result@2...|
     turns: ChatMessage...| >>
 ) {
     events: speech/results-to-events

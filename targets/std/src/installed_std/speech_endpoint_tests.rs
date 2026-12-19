@@ -75,6 +75,7 @@ fn run_pcm_flow(
         crate::kernel_preparation::KernelResourceLedger::new(&host.advertisement).unwrap();
     let mut startup = conduit_plot::StartupCatalog::new();
     let mut profiles = conduit_plot::ProfileCatalog::new();
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profiles).unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profiles).unwrap();
     let checked =
         conduit_plot::check_syntax_document(&conduit_plot::parse_syntax_document(source), &startup)
@@ -102,7 +103,31 @@ fn run_pcm_flow(
         )
     })
     .collect();
-    let plan = conduit_planner::plan_expanded_authoring_with_options(
+    let cord_limits = authored
+        .expanded
+        .connections
+        .iter()
+        .filter_map(|cord| {
+            let byte_capacity = match cord.source_port_id.as_str() {
+                "results" => conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES,
+                "events" => conduit_tongues::MAXIMUM_RECOGNITION_EVENT_BYTES,
+                _ => return None,
+            };
+            Some((
+                (
+                    cord.source_gear_id.clone(),
+                    cord.source_port_id.clone(),
+                    cord.sink_gear_id.clone(),
+                    cord.sink_port_id.clone(),
+                ),
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: byte_capacity as u32,
+                },
+            ))
+        })
+        .collect();
+    let plan = conduit_planner::plan_expanded_authoring_with_connection_limits(
         &authored,
         &ads,
         &choices,
@@ -116,6 +141,7 @@ fn run_pcm_flow(
             protected_resource_grants: &[],
             line_offers: &[],
         },
+        &cord_limits,
         &boundaries,
     )
     .unwrap();
@@ -225,9 +251,12 @@ fi
         adapter,
     )
     .unwrap();
-    host.advertisement
-        .capabilities
-        .extend([conduit_std_offers::speech_endpoint_std_offer(), offer]);
+    host.advertisement.capabilities.extend([
+        conduit_std_offers::speech_endpoint_std_offer(),
+        offer,
+        conduit_std_offers::speech_results_to_events_std_offer(),
+        conduit_std_offers::recognized_turn_commit_offer(),
+    ]);
 
     #[derive(Default)]
     struct Results(Vec<(u64, String, [u8; 32])>);
@@ -261,5 +290,47 @@ fi
     assert_eq!((first.0, first.1.as_str()), (0, "What time is it?"));
     assert_eq!((second.0, second.1.as_str()), (1, "What is your name?"));
     assert_ne!(first.2, second.2);
+
+    #[derive(Default)]
+    struct Turns(Vec<(u64, String, String)>);
+    impl ExternalForeOutputAdapter for Turns {
+        fn deliver(&mut self, output: ExternalForeDelivery) -> Result<(), String> {
+            let turn = conduit_tongues::decode_committed_user_message(&output.bytes)
+                .map_err(|error| format!("committed user turn: {error:?}"))?;
+            self.0
+                .push((output.sequence, turn.turn_identity, turn.text));
+            Ok(())
+        }
+    }
+    let committed_source = concat!(
+        include_str!("../../../../plots/live-transcript/utterances.conduit"),
+        r#"
+plot recognize-and-commit (
+    >> audio: audio/pcm-frames@1...|
+    turns: ChatMessage...| >>
+) {
+    recognize: recognize-utterances
+    commit: commit-utterance-results
+    audio >> recognize.audio
+    recognize.results >> commit.results
+    commit.turns >> turns
+}
+"#,
+    );
+    let mut turns = Turns::default();
+    run_pcm_flow(
+        &mut host,
+        committed_source,
+        "recognize-and-commit",
+        "turns",
+        conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES as u32,
+        &mut turns,
+    );
+    let [first, second] = turns.0.as_slice() else {
+        panic!("one Play must deliver exactly two committed user turns");
+    };
+    assert_eq!((first.0, first.2.as_str()), (0, "What time is it?"));
+    assert_eq!((second.0, second.2.as_str()), (1, "What is your name?"));
+    assert_ne!(first.1, second.1);
     fs::remove_dir_all(root).unwrap();
 }

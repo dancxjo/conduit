@@ -203,8 +203,8 @@ mod speech_recognition_adapter_back;
 mod speech_synthesis_back;
 mod speech_synthesis_host;
 mod spoken_mask_backs;
-mod standing_spoken_show_back;
 mod spoken_mask_calls;
+mod standing_spoken_show_back;
 mod state_select_back;
 mod structured_face_host;
 mod structured_selector_back;
@@ -3599,15 +3599,22 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         let model_sha256 = discovery.model_sha256.clone();
         match adapter.take_receipt() {
             Some(receipt) => {
-                let placement = fragment
-                    .placements
+                let placement = requests
                     .iter()
-                    .find(|placement| {
-                        placement.implementation_id.as_str()
-                            == conduit_std_offers::WHISPER_SPEECH_IMPLEMENTATION
-                            || placement.implementation_id.as_str()
-                                == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                    .rev()
+                    .find(|request| {
+                        lowered.host_calls.iter().any(|call| {
+                            call.node == request.node
+                                && call.call == request.call
+                                && matches!(
+                                    call.contract_id.as_str(),
+                                    conduit_std_offers::WHISPER_SPEECH_OPERATION
+                                        | conduit_std_offers::WHISPER_CLIP_SPEECH_OPERATION
+                                )
+                        })
                     })
+                    .and_then(|request| lowered.identity.placement_for_node(request.node))
+                    .and_then(|id| fragment.placements.iter().find(|p| &p.placement_id == id))
                     .ok_or_else(|| "Whisper receipt has no exact planned placement".to_string())?;
                 vec![crate::SpeechRecognitionExecutionReceipt {
                     plan_id: fragment.plan_id.clone(),
