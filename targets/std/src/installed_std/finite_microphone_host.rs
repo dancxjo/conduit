@@ -1,9 +1,9 @@
 //! Selected ALSA state and exact pull custody for one microphone placement.
 use crate::hosted_microphone::{
     AlsaMicrophoneAdapter, FiniteMicrophonePcm, MicrophoneFailure, MicrophonePcmPoll,
-    PreparedMicrophonePcm,
+    PreparedMicrophonePcm, PreparedStandingPcm, StandingMicrophonePcm,
 };
-use conduit_audio::{PcmFrameHeader, PCM_FRAME_HEADER_ENCODED_LEN};
+use conduit_audio::{PCM_FRAME_HEADER_ENCODED_LEN, PcmFrameHeader};
 use conduit_kernel::RequestId;
 use conduit_std_offers::{FINITE_MICROPHONE_PCM_BLOCK_BYTES, FINITE_MICROPHONE_PCM_BLOCK_FRAMES};
 
@@ -26,6 +26,8 @@ pub(crate) enum PullError {
 enum Capture {
     Prepared(PreparedMicrophonePcm),
     Running(FiniteMicrophonePcm),
+    StandingPrepared(PreparedStandingPcm),
+    StandingRunning(StandingMicrophonePcm),
     Retired,
 }
 
@@ -53,6 +55,19 @@ impl FiniteMicrophoneHost {
         })
     }
 
+    pub(crate) fn prepare_standing(
+        adapter: &AlsaMicrophoneAdapter,
+        clock: u64,
+    ) -> Result<Self, MicrophoneFailure> {
+        Ok(Self {
+            capture: Capture::StandingPrepared(adapter.prepare_standing_pcm(clock)?),
+            next: 0,
+            staged: None,
+            closing: false,
+            encoded: [0; OUTPUT_BYTES],
+        })
+    }
+
     pub(crate) fn poll(
         &mut self,
         adapter: &mut AlsaMicrophoneAdapter,
@@ -60,7 +75,19 @@ impl FiniteMicrophoneHost {
         input: &[u8],
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Pull<'_>, PullError> {
-        let expected_input = if self.next == 0 {
+        use super::microphone_pcm_back::{FINISH, RESUME};
+        let standing = matches!(
+            self.capture,
+            Capture::StandingPrepared(_) | Capture::StandingRunning(_)
+        );
+        let finish = standing && self.next != 0 && input == [FINISH];
+        let expected_input = if standing && self.next == 0 {
+            &[][..]
+        } else if finish {
+            &[FINISH][..]
+        } else if standing {
+            &[RESUME][..]
+        } else if self.next == 0 {
             OPEN_CAPTURE
         } else {
             super::finite_microphone_back::CONTINUE_CAPTURE
@@ -73,6 +100,11 @@ impl FiniteMicrophoneHost {
             return Err(PullError::Provider(MicrophoneFailure::Cancelled));
         }
         if self.closing {
+            return Ok(Pull::Complete);
+        }
+        if finish {
+            self.cancel();
+            self.closing = true;
             return Ok(Pull::Complete);
         }
         if let Some(header) = self.staged {
@@ -90,17 +122,31 @@ impl FiniteMicrophoneHost {
                     .map_err(PullError::Provider)?,
             );
         }
-        let Capture::Running(stream) = &mut self.capture else {
-            return Err(PullError::Identity);
+        if matches!(self.capture, Capture::StandingPrepared(_)) {
+            let Capture::StandingPrepared(prepared) =
+                std::mem::replace(&mut self.capture, Capture::Retired)
+            else {
+                unreachable!("prepared standing capture");
+            };
+            self.capture = Capture::StandingRunning(
+                adapter
+                    .begin_standing_pcm(prepared, &mut cancelled)
+                    .map_err(PullError::Provider)?,
+            );
+        }
+        let (poll, pending) = match &mut self.capture {
+            Capture::Running(stream) => (stream.poll(cancelled), stream.pending()),
+            Capture::StandingRunning(stream) => (stream.poll(cancelled), stream.pending()),
+            _ => return Err(PullError::Identity),
         };
-        match stream.poll(cancelled).map_err(PullError::Provider)? {
+        match poll.map_err(PullError::Provider)? {
             MicrophonePcmPoll::Waiting => Ok(Pull::Pending),
             MicrophonePcmPoll::Complete => {
                 self.closing = true;
                 Ok(Pull::Complete)
             }
             MicrophonePcmPoll::Ready(header) => {
-                let (_, bytes) = stream.pending().ok_or(PullError::Identity)?;
+                let (_, bytes) = pending.ok_or(PullError::Identity)?;
                 let length = encoded_bytes(header);
                 self.encoded[..PCM_FRAME_HEADER_ENCODED_LEN].copy_from_slice(&header.encode());
                 self.encoded[PCM_FRAME_HEADER_ENCODED_LEN..length].copy_from_slice(bytes);
@@ -121,10 +167,15 @@ impl FiniteMicrophoneHost {
         if self.closing {
             self.cancel();
         } else {
-            let (Capture::Running(stream), Some(header)) = (&mut self.capture, self.staged) else {
+            let Some(header) = self.staged else {
                 return false;
             };
-            if !stream.acknowledge(header) {
+            let accepted = match &mut self.capture {
+                Capture::Running(stream) => stream.acknowledge(header),
+                Capture::StandingRunning(stream) => stream.acknowledge(header),
+                _ => false,
+            };
+            if !accepted {
                 return false;
             }
             self.staged = None;
