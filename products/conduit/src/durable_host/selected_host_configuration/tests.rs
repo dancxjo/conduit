@@ -13,6 +13,21 @@ fn retained_source_requires_exact_checked_identity_and_actual_target() {
     changed.source = "x".repeat(MAXIMUM_SOURCE_BYTES as usize + 1);
     assert!(changed.validate().is_err());
 }
+#[test]
+fn installed_ollama_selection_requires_its_checked_image() {
+    let source = SOURCE.replace(
+        "\n}",
+        r#"
+  base = {kind: "compute/ollama", implementation: "std/ollama-generation-provider@1", initialization: {endpoint: "http://127.0.0.1:11434", model: "local-test-model", model_memory_mib: 4096, offer_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+}"#,
+    );
+    let selection = Selection::from_source(&source, "std/x86_64/computer").unwrap();
+    assert_eq!(
+        selection.validate().unwrap_err(),
+        "selected CPU, Crèche, compiler or Ollama requires its exact canonical --image"
+    );
+}
+
 #[cfg(all(target_os = "linux", feature = "native-display"))]
 #[test]
 fn installed_picture_frame_uses_checked_native_display_initialization() {

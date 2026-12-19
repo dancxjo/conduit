@@ -144,11 +144,13 @@ impl Selection {
                     conduit_workspace_make::CPU_BASE_KIND
                         | conduit_workspace_make::CRECHE_ENCOUNTER_BASE_KIND
                         | conduit_std_offers::SOURCE_CHECK_BASE_KIND
+                        | conduit_std_offers::OLLAMA_BASE_KIND
                 )
             })
         {
             return Err(
-                "selected CPU, Crèche or compiler requires its exact canonical --image".into(),
+                "selected CPU, Crèche, compiler or Ollama requires its exact canonical --image"
+                    .into(),
             );
         }
         if checked.configuration_id() != self.configuration_id {
@@ -305,6 +307,9 @@ fn check(source: &str) -> Result<CheckedHostConfiguration, String> {
                 }
                 Some(conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION) => {
                     recognition::validate(initialization)?;
+                }
+                Some(conduit_std_offers::OLLAMA_PROVIDER_IMPLEMENTATION) => {
+                    // The checked IMAGE initializer verifies the live provider and its pools.
                 }
                 Some(conduit_workspace_make::CPU_IMPLEMENTATION) => {
                     conduit_workspace_make::CheckedCpuInitialization::from_configuration(&checked)?;
