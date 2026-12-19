@@ -124,11 +124,9 @@ impl MaskBoundary {
             return Err("cohort Mask requires at most one exact speaker".into());
         }
         if standing
-            && !fragment.placements.iter().any(|gear| {
-                gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_KIND
-            })
+            && planned.show_placement().kind_id.as_str() != conduit_face::STANDING_SPOKEN_SHOW_KIND
         {
-            return Err("standing spoken Mask requires selected observed speech output".into());
+            return Err("standing spoken Mask requires the checked spoken Show producer".into());
         }
         let fragment = fragment.fragment_id.clone();
         let bytes = vec![0; input.byte_capacity as usize];
