@@ -123,6 +123,69 @@ fn empty_workset_is_a_lulled_body_not_an_implicit_startup_plot() {
 }
 
 #[test]
+fn owner_restart_accounts_for_membership_and_interrupted_wake_together() {
+    let host = HostId::from("host");
+    let session = prepare(&birth(1, workset()), observation("host", "initial")).unwrap();
+    let mut history = session.evidence().clone();
+    let part = history.membership.parts[0].part_id.clone();
+    let mut prior_boot = BootId::from("initial");
+    for index in 1..=29 {
+        let mut membership = history.membership.clone();
+        let left = membership
+            .observe_offline(
+                &history.body_id,
+                membership.revision,
+                &part,
+                &prior_boot,
+                SignId::from(format!("left/{index}")),
+            )
+            .unwrap();
+        let mut next = observation("host", &format!("boot/{index}"));
+        next.sequence = index;
+        prior_boot = next.boot_id.clone();
+        let joined = membership
+            .observe_present(
+                &history.body_id,
+                membership.revision,
+                &part,
+                next,
+                SignId::from(format!("joined/{index}")),
+            )
+            .unwrap();
+        let sequence = history.last_sequence();
+        history
+            .append_membership_events(membership, &[(left, sequence + 1), (joined, sequence + 2)])
+            .unwrap();
+    }
+    let (awake, wake) = history
+        .body
+        .wake(1, SignId::from("wake/interrupted"))
+        .unwrap();
+    history
+        .append_wake(awake, wake, history.last_sequence() + 1)
+        .unwrap();
+    assert_eq!(
+        history.records.len(),
+        conduit_body::MAX_BODY_BIOGRAPHY_RECORDS - 2
+    );
+
+    let resumed =
+        BodyLifecycleSession::resume_here(history.clone(), &host, &BootId::from("fresh")).unwrap();
+    assert_eq!(resumed.evidence().body_id, history.body_id);
+    assert_eq!(resumed.evidence().body.state, BodyState::Lulled);
+    assert_eq!(
+        resumed.evidence().wakes.last().unwrap().lifecycle,
+        conduit_body::WakeLifecycle::Failed
+    );
+    assert!(resumed.realization().is_none());
+    let [archive] = resumed.pending_archives() else {
+        panic!("one membership archive is sufficient");
+    };
+    assert_eq!(archive.membership_events, history.membership.events);
+    archive.validate_as_head_of(resumed.evidence()).unwrap();
+}
+
+#[test]
 fn first_host_preparation_cannot_be_used_as_return_or_additional_member_admission() {
     let birth = birth(4, workset());
     let session = prepare(&birth, observation("host", "boot")).unwrap();

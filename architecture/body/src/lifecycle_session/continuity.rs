@@ -54,22 +54,50 @@ impl BodyLifecycleSession {
             })
             .count()
             .saturating_add(2);
+        let wake_records = match &evidence.body.state {
+            BodyState::Awake { wake_id } => {
+                let wake = evidence
+                    .wakes
+                    .iter()
+                    .find(|wake| &wake.wake_id == wake_id)
+                    .ok_or(BodyLifecycleSessionError::UnreconciledWake)?;
+                1 + usize::from(!matches!(
+                    wake.lifecycle,
+                    WakeLifecycle::Failed | WakeLifecycle::Lulled
+                ))
+            }
+            _ => 0,
+        };
         let mut pending_archives = Vec::new();
-        if evidence
+        while evidence
             .membership
             .events
             .len()
             .saturating_add(membership_changes)
             > crate::MAX_MEMBERSHIP_EVENTS
-            || evidence.records.len().saturating_add(membership_changes)
+            || evidence
+                .records
+                .len()
+                .saturating_add(membership_changes + wake_records)
                 > crate::MAX_BODY_BIOGRAPHY_RECORDS
         {
-            let segment = evidence
+            if pending_archives.len() >= crate::MAX_BODY_BIOGRAPHY_WAKES {
+                return Err(BodyLifecycleSessionError::ArchivePersistenceRequired);
+            }
+            let membership = evidence
                 .seal_membership_history()
-                .map_err(BodyLifecycleSessionError::Biography)?
-                .ok_or(BodyLifecycleSessionError::Biography(
+                .map_err(BodyLifecycleSessionError::Biography)?;
+            let segment = match membership {
+                Some(segment) => Some(segment),
+                None => evidence
+                    .seal_oldest_terminal_wake()
+                    .map_err(BodyLifecycleSessionError::Biography)?,
+            };
+            let Some(segment) = segment else {
+                return Err(BodyLifecycleSessionError::Biography(
                     crate::BodyBiographyError::CapacityExhausted,
-                ))?;
+                ));
+            };
             pending_archives.push(segment);
         }
         let mut sequence = evidence.last_sequence();
