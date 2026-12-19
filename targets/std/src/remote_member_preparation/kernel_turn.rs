@@ -105,6 +105,9 @@ impl CommittedMemberFragments {
                     || control.stop_requested(),
                 )?
                 || part.runtime_mut().complete_portable_host_call(request)?
+                || part
+                    .runtime_mut()
+                    .complete_pcm_conversion_host_call(request)?
                 || host.complete_remote_microphone_host_call(part, request, || {
                     control.stop_requested()
                 })?

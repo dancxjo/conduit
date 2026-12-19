@@ -248,13 +248,13 @@ fn prepare(
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::audio_convert_pcm_profile_offer();
+    let offer = conduit_std_offers::audio_convert_pcm_profile_offer_ref();
     let exact_configuration = placement.configuration.iter().any(|entry| {
         entry.key.as_str() == conduit_semantic_catalog::AUDIO_CONVERT_OUTPUT_RATE_KEY
             && entry.value == ConfigurationValue::U64(TARGET_RATE)
     }) && placement.configuration.iter().any(|entry| {
         entry.key.as_str() == conduit_semantic_catalog::AUDIO_CONVERT_OUTPUT_LAYOUT_KEY
-            && entry.value == ConfigurationValue::Text("stereo-left-right".into())
+            && matches!(&entry.value, ConfigurationValue::Text(layout) if layout == "stereo-left-right")
     });
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
@@ -374,3 +374,6 @@ mod tests {
         assert_eq!(host.source_frames, 4);
     }
 }
+
+#[cfg(test)]
+mod funded_test;

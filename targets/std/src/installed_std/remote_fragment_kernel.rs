@@ -67,6 +67,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+mod pcm_conversion;
 mod playback;
 mod runtime_storage;
 mod scheduler_storage;
@@ -104,6 +105,7 @@ pub struct InstalledRemoteFragment {
     pending_body_context: Option<HostCallRequest>,
     playback: Option<playback::RemotePlayback>,
     speech_streams: speech_stream::Streams,
+    pcm_conversion: Option<pcm_conversion::PreparedConversion>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
 }
@@ -210,7 +212,7 @@ impl InstalledRemoteFragment {
             output_storage::retain_provider_placements(fragment, &lowered, worker_text);
         let worker_text_basis =
             worker_text.then(|| crate::worker_text_result::WorkerTextBasis::new(fragment, play));
-        Ok(Self {
+        let mut runtime = Self {
             scheduler,
             chat_state: chat_state::RemoteChatState::prepare(fragment, &lowered.identity)?,
             body_time_required: false,
@@ -234,9 +236,12 @@ impl InstalledRemoteFragment {
             pending_body_context: None,
             playback: None,
             speech_streams: Vec::new(),
+            pcm_conversion: None,
             delivered_body_context: None,
             data_text_hosts,
-        })
+        };
+        runtime.prepare_pcm_conversion(fragment);
+        Ok(runtime)
     }
 
     pub fn sessions(&self) -> &RemoteCordSessions {

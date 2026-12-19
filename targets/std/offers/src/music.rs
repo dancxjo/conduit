@@ -217,6 +217,15 @@ pub fn audio_write_wav_artifact_offer() -> CapabilityOffer {
 }
 
 pub fn audio_convert_pcm_profile_offer() -> CapabilityOffer {
+    audio_convert_pcm_profile_offer_ref().clone()
+}
+
+pub fn audio_convert_pcm_profile_offer_ref() -> &'static CapabilityOffer {
+    static OFFER: std::sync::OnceLock<CapabilityOffer> = std::sync::OnceLock::new();
+    OFFER.get_or_init(build_audio_convert_pcm_profile_offer)
+}
+
+fn build_audio_convert_pcm_profile_offer() -> CapabilityOffer {
     let contract = conduit_semantic_catalog::audio_convert_pcm_profile_contract();
     conduit_semantic_catalog::realization_offer(
         contract,
