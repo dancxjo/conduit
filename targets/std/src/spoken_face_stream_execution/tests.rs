@@ -1,3 +1,4 @@
+mod committed_reply;
 use super::*;
 use crate::hosted_audio::{
     AlsaPlaybackObservation, ExplicitPlaybackAuthorization, FakePlaybackBehavior,
