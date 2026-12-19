@@ -85,7 +85,7 @@ impl KernelResourceLedger {
             .iter()
             .flat_map(|placement| &placement.resources)
         {
-            if binding.protected.is_some() || binding.content.is_some() {
+            if binding.protected.is_some() {
                 return Err(
                     "remote reservation needs owned backing for selected resource payload".into(),
                 );
@@ -104,6 +104,17 @@ fn remote_binding_clone_bytes(binding: &ResourceBinding) -> Option<usize> {
         .as_str()
         .len()
         .checked_add(binding.class_id.as_str().len())?;
+    if let Some(content) = &binding.content {
+        for text in [
+            content.contract.content_profile.as_str(),
+            content.owner_host.as_str(),
+            content.owner_boot.as_str(),
+            content.base_id.as_str(),
+            content.residence_profile.as_str(),
+        ] {
+            bytes = bytes.checked_add(text.len())?;
+        }
+    }
     if let Some(compute) = &binding.compute {
         bytes = bytes.checked_add(compute.architecture_base_id.as_str().len())?;
         if let Some(group) = &compute.topology_group_id {
