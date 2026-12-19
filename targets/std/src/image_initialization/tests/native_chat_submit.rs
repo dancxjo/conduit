@@ -134,7 +134,7 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         .map(|cord| {
             let bytes = match cord.source_port_id.as_str() {
                 "message" => conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
-                "value" => u32::from(conduit_core::BOOL_ENCODED_LEN),
+                "value" => conduit_core::BOOL_ENCODED_LEN as u32,
                 other => panic!("unexpected internal Chat fixture output {other}"),
             };
             (
