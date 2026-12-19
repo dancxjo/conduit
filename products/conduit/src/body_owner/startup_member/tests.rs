@@ -306,14 +306,18 @@ fn check_fragment_member_plan(include_owner: bool) {
     }
     assert_eq!(
         owner
-            .prepare_fragment_member_cohort(&[&first, &first], 1000)
+            .prepare_fragment_member_cohort(
+                &[&first, &first],
+                1000,
+                &conduit_std_host::RunControl::default()
+            )
             .err()
             .as_deref(),
         Some("fragment cohort repeats a selected Host")
     );
     assert_eq!(
         owner
-            .prepare_fragment_member_cohort(members, 0)
+            .prepare_fragment_member_cohort(members, 0, &conduit_std_host::RunControl::default())
             .err()
             .as_deref(),
         Some("fragment cohort requires a finite service deadline")

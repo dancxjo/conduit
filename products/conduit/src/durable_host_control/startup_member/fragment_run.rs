@@ -57,6 +57,7 @@ impl MemberRun {
                 &receipt,
                 &self.control,
                 authenticated.federation.expires_at_millis,
+                None,
             )?;
             Ok(Reply::FragmentRunProgress { receipt, progress })
         }
@@ -75,6 +76,10 @@ pub(crate) fn drive_member_turn(
     receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
     control: &conduit_std_host::RunControl,
     expiry: u64,
+    mut chat: Option<(
+        usize,
+        conduit_std_host::body_execution::PreparedChatReceipts,
+    )>,
 ) -> Result<FragmentRunProgress, String> {
     if active.len() != receipt.fragments.len()
         || active
@@ -97,7 +102,7 @@ pub(crate) fn drive_member_turn(
         Instant::now() + MAXIMUM_WINDOW.min(Duration::from_millis(remaining(expiry)?.into()));
     drive_sweeps(
         || Instant::now() < deadline,
-        || drive_member_sweep(active, host, receipt, control, expiry),
+        || drive_member_sweep(active, host, receipt, control, expiry, chat.as_mut()),
         || {
             std::thread::sleep(
                 IDLE_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
@@ -141,6 +146,10 @@ fn drive_member_sweep(
     receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
     control: &conduit_std_host::RunControl,
     expiry: u64,
+    mut chat: Option<&mut (
+        usize,
+        conduit_std_host::body_execution::PreparedChatReceipts,
+    )>,
 ) -> Result<FragmentRunProgress, String> {
     use conduit_kernel::scheduler::SchedulerStatus;
     use conduit_std_host::{
@@ -157,7 +166,22 @@ fn drive_member_sweep(
     let mut timer = ThreadTimer;
     for (index, fragment) in receipt.fragments.iter().enumerate() {
         remaining(expiry)?;
-        let kernel = active.advance_member_kernel(host, &fragment.play, &mut timer, control)?;
+        let kernel = match chat.as_deref_mut().filter(|route| route.0 == index) {
+            Some((_, chat)) => {
+                if !control.stop_requested() {
+                    progress.progressed |=
+                        chat.feed_cohort_fragment(active[index].runtime_mut())?;
+                }
+                active.advance_member_kernel_with_chat(
+                    host,
+                    &fragment.play,
+                    &mut timer,
+                    control,
+                    Some(chat),
+                )?
+            }
+            None => active.advance_member_kernel(host, &fragment.play, &mut timer, control)?,
+        };
         match kernel {
             MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled) => {
                 return Err("committed member kernel was cancelled".into())

@@ -99,6 +99,7 @@ impl Owner {
         &mut self,
         members: &[&StartupMemberSelection],
         maximum_millis: u64,
+        control: &conduit_std_host::RunControl,
     ) -> Result<FragmentMemberCohort, String> {
         let proposal = self
             .session
@@ -174,8 +175,12 @@ impl Owner {
         for (selection, carrier) in &mut carriers {
             carrier.finish_authentication(self, selection, maximum_millis)?;
         }
-        let chat_face =
-            chat_face::CohortChatFace::prepare(&proposal.plan, &play, self.host.advertisement())?;
+        let chat_face = chat_face::CohortChatFace::prepare(
+            &proposal.plan,
+            &play,
+            self.host.advertisement(),
+            control,
+        )?;
         let local = if owner_fragments == 0 {
             None
         } else {
@@ -224,7 +229,11 @@ impl Owner {
         if let Some(refusal) = cohort.preparation_refusal() {
             return Err(format!("member Prepare outcome is unknown: {refusal}"));
         }
-        self.commit_prepared_fragment_members(root, &mut cohort.prepared, &mut cohort.local)
+        self.commit_prepared_fragment_members(root, &mut cohort.prepared, &mut cohort.local)?;
+        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
+            chat.mark_cohort_started();
+        }
+        Ok(())
     }
 
     /// Advance one turn after every original member acknowledged Commit.
@@ -271,7 +280,10 @@ impl Owner {
             member.carrier.send_fragment_drive(&member.receipt)?;
         }
         if let Some(local) = cohort.local.as_mut() {
-            merge_progress(&mut result, local.drive(&mut self.host, control)?);
+            merge_progress(
+                &mut result,
+                local.drive(&mut self.host, control, cohort.chat_face.as_ref())?,
+            );
         }
         let mut refusal = None;
         for member in &mut cohort.prepared {

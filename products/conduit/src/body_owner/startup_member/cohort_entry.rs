@@ -214,10 +214,11 @@ impl Owner {
         self.propose_fragment_member_plans(partitions, selection.body_time)?;
         self.persist(root)?;
         let members: Vec<_> = selection.members.iter().collect();
-        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis)?;
+        let control = RunControl::default();
+        let cohort = self.prepare_fragment_member_cohort(&members, maximum_millis, &control)?;
         Ok(CohortWorker {
             cohort,
-            control: RunControl::default(),
+            control,
             stopped: false,
         })
     }

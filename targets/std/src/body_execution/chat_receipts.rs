@@ -43,6 +43,70 @@ impl PreparedChatReceipts {
         })
     }
 
+    pub fn prepare_cohort_fragment(
+        fragment: &conduit_core::PlanFragment,
+        front: &str,
+        control: crate::RunControl,
+        receipt_scope: &str,
+    ) -> Result<Self, String> {
+        let queue = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+            fragment,
+            front,
+            control,
+            1,
+            conduit_face::MAX_RETAINED_INTERACTION_EVIDENCE
+                .try_into()
+                .map_err(|_| "Chat receipt count exceeds the live Fore budget")?,
+        )?;
+        if queue.port().item_capacity != 1
+            || queue.port().byte_capacity as usize != conduit_face::MAX_FACE_INTERACTION_BYTES
+        {
+            return Err("cohort Chat interaction queue differs from its sealed bounds".into());
+        }
+        Self::prepare(queue, receipt_scope)
+    }
+
+    pub fn mark_cohort_started(&self) {
+        self.queue.mark_play_started();
+    }
+
+    pub fn mark_cohort_terminal(&self) {
+        self.queue.mark_play_terminal();
+    }
+
+    /// Transfer only the current staged interaction. The caller holds the exact
+    /// prepared fragment that owns the interaction Fore.
+    pub fn feed_cohort_fragment(
+        &self,
+        runtime: &mut crate::InstalledRemoteFragment,
+    ) -> Result<bool, String> {
+        use conduit_kernel::scheduler::RemoteIngressOutcome;
+        let result = self.queue.with_front(|front, _| {
+            front
+                .map(|(sequence, bytes)| {
+                    runtime
+                        .admit_local_fore_input(&self.queue.port().front_port_id, sequence, bytes)
+                        .map(|outcome| (sequence, outcome))
+                })
+                .transpose()
+        })?;
+        match result {
+            Some((sequence, RemoteIngressOutcome::Accepted { sequence: accepted }))
+                if sequence == accepted =>
+            {
+                self.queue.acknowledge(sequence)?;
+                Ok(true)
+            }
+            Some((sequence, RemoteIngressOutcome::Full { sequence: pending }))
+                if sequence == pending =>
+            {
+                Ok(false)
+            }
+            None => Ok(false),
+            Some(_) => Err("cohort Chat input outcome differs from its expected sequence".into()),
+        }
+    }
+
     /// The owner supplies the current Face and its acknowledged Show. Queue
     /// acceptance and ledger admission remain atomic when either is pressured.
     pub fn submit(
