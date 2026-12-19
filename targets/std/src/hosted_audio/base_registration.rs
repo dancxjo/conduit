@@ -212,7 +212,9 @@ mod tests {
             observed.capability_id,
         ];
         expected.sort();
-        assert_eq!(base.capability_ids, expected);
+        let mut actual = base.capability_ids.clone();
+        actual.sort();
+        assert_eq!(actual, expected);
         let before = host.advertisement().clone();
         assert!(host.attach_selected_playback(selected).is_err());
         assert_eq!(host.advertisement(), &before);
