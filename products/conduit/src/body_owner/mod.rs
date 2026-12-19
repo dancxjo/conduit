@@ -22,7 +22,7 @@ pub(crate) use controller::{
     DirectSpokenStart, LlmSpokenStart, NotebookWaitingWorker, Owner, RunWorker, ThermostatWorker,
     TodoWaitingWorker, CLOCK_RUN_MAXIMUM_MILLIS,
 };
-pub(crate) use controller::{CohortWorker, StartupSelection};
+pub(crate) use controller::{CohortSelection, CohortWorker, StartupSelection};
 use retained_source::checked as checked_retained_source;
 use serde::Deserialize;
 pub(crate) use state::require_execution_capacity_for;

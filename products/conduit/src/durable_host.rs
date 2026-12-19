@@ -34,6 +34,9 @@ mod selection_recovery_tests;
 mod body_status;
 #[path = "durable_host/installation_read.rs"]
 mod installation_read;
+#[cfg(target_os = "linux")]
+#[path = "durable_host/workset_adoption.rs"]
+pub(crate) mod workset_adoption;
 #[path = "durable_host/workset_proposal.rs"]
 pub(crate) mod workset_proposal;
 pub(crate) use body_status::run as body_status;

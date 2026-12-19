@@ -316,7 +316,6 @@ impl Owner {
 
 impl Owner {
     #[cfg(target_os = "linux")]
-    #[allow(dead_code)] // Used by authenticated workset adoption when connected.
     pub(in crate::durable_host::owner) fn preflight_cohort_workset(
         &self,
         workset: &conduit_body::BodyWorkset,

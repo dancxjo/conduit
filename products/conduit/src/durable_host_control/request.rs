@@ -341,6 +341,14 @@ pub(super) enum Request {
         protocol: u16,
         token: Vec<u8>,
     },
+    #[cfg(target_os = "linux")]
+    BodyAdoptWorkset {
+        protocol: u16,
+        token: Vec<u8>,
+        expected_boot_id: String,
+        expected_offer_generation: u64,
+        adoption: crate::durable_host::workset_adoption::WorksetAdoptionRequest,
+    },
     BodyMaintenanceLull {
         protocol: u16,
         token: Vec<u8>,
@@ -440,6 +448,9 @@ impl Request {
 
     pub(super) fn token_mut(&mut self) -> &mut Vec<u8> {
         match self {
+            #[cfg(target_os = "linux")]
+            Request::BodyAdoptWorkset { token, .. } => token,
+
             #[cfg(target_os = "linux")]
             Request::MemberRecordingBegin { token, .. }
             | Request::MemberRecordingPublish { token, .. }
