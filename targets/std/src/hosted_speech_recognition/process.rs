@@ -1,10 +1,19 @@
 //! Poll one exact Whisper child and its bounded diagnostic pipe.
 use super::WhisperFailure;
-use std::process::{Child, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
 mod diagnostics;
+
+pub(super) fn spawn(command: &mut Command) -> Result<Child, WhisperFailure> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command.spawn().map_err(|_| WhisperFailure::SpawnFailed)
+}
 
 pub(super) struct WhisperProcess {
     child: Child,
@@ -62,14 +71,13 @@ impl WhisperProcess {
 
 impl Drop for WhisperProcess {
     fn drop(&mut self) {
-        if self.status.is_none() {
-            stop(&mut self.child);
-        }
+        // Descendants can retain diagnostic writers after the leader exits.
+        stop(&mut self.child);
     }
 }
 
 fn stop(child: &mut Child) {
-    let _ = child.kill();
+    crate::hosted_process::terminate(child);
     let _ = child.wait();
 }
 

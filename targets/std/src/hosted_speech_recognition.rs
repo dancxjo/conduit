@@ -434,7 +434,8 @@ impl WhisperSpeechAdapter {
         output_base: &Path,
         private_language: &str,
     ) -> Result<Child, WhisperFailure> {
-        Command::new(&self.discovery.executable)
+        let mut command = Command::new(&self.discovery.executable);
+        command
             .args(["--language", private_language])
             .args(["--model"])
             .arg(&self.discovery.model)
@@ -448,9 +449,8 @@ impl WhisperSpeechAdapter {
             .args(["--processors", "1"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| WhisperFailure::SpawnFailed)
+            .stderr(Stdio::piped());
+        process::spawn(&mut command)
     }
 }
 
