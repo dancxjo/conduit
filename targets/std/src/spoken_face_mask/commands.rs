@@ -241,23 +241,7 @@ impl SpokenFaceSession {
                 }
             }
             ReaderCommand::Stop => {
-                self.reading = None;
-                self.cursor
-                    .command(&self.face, FaceReadingCommand::Stop)
-                    .map_err(reading_refusal)?;
-                cancel_stream_identity = self
-                    .pending
-                    .as_ref()
-                    .map(|packet| packet.segment.stream_identity.clone())
-                    .or_else(|| {
-                        self.pending_batch
-                            .as_ref()
-                            .map(|batch| batch.stream_identity.clone())
-                    });
-                self.cancel_requested = cancel_stream_identity.is_some();
-                if cancel_stream_identity.is_none() {
-                    interrupted = Some(self.finish_turn(SpokenTurnOutcome::Cancelled));
-                }
+                (cancel_stream_identity, interrupted) = self.stop_reading()?;
             }
             ReaderCommand::Edit { argument, value } => {
                 let (action_id, value_name) = self.validated_edit(&argument, &value)?;
@@ -285,5 +269,27 @@ impl SpokenFaceSession {
             cancel_stream_identity,
             interrupted,
         })
+    }
+    pub(super) fn stop_reading(
+        &mut self,
+    ) -> Result<(Option<String>, Option<SpokenTurnReceipt>), SpokenFaceRefusal> {
+        self.reading = None;
+        self.cursor
+            .command(&self.face, FaceReadingCommand::Stop)
+            .map_err(reading_refusal)?;
+        let stream = self
+            .pending
+            .as_ref()
+            .map(|packet| packet.segment.stream_identity.clone())
+            .or_else(|| {
+                self.pending_batch
+                    .as_ref()
+                    .map(|batch| batch.stream_identity.clone())
+            });
+        self.cancel_requested = stream.is_some();
+        let interrupted = stream
+            .is_none()
+            .then(|| self.finish_turn(SpokenTurnOutcome::Cancelled));
+        Ok((stream, interrupted))
     }
 }

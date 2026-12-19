@@ -1,0 +1,139 @@
+use super::*;
+use crate::spoken_face_mask::{available_mask_show, tests::receipt};
+use conduit_chat::{ChatFaceConfiguration, ChatFaceState, CommittedChatReplySegment};
+
+const STREAM: &str = "pete/reply/1";
+
+fn chat(history: usize) -> ChatFaceState {
+    ChatFaceState::new(ChatFaceConfiguration {
+        title: "Pete".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Connection".into(),
+        maximum_message_bytes: 256,
+        maximum_history_items: history,
+    })
+    .unwrap()
+}
+
+fn commit(chat: &mut ChatFaceState, sequence: u32, text: &str) -> Face {
+    chat.receive_reply_segment(CommittedChatReplySegment {
+        stream: STREAM,
+        sequence,
+        text,
+    })
+    .unwrap();
+    chat.face().unwrap()
+}
+
+#[test]
+fn reply_uses_exact_next_row_across_face_refresh_and_audio_credit() {
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "First sentence.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let packet = mask.next_segment_up_to(6).unwrap().unwrap();
+    assert_eq!(packet.segment.text, "First ");
+    let second = commit(&mut chat, 1, "Second sentence.");
+    assert_eq!(
+        mask.refresh(second.clone(), available_mask_show(&second)),
+        Err(SpokenFaceRefusal::SpeechPressure.into()),
+    );
+    let mut wrong_receipt = receipt(&packet);
+    wrong_receipt.source_show_id.push_str("/different");
+    assert!(matches!(
+        mask.acknowledge(SpokenDelivery::Completed(wrong_receipt)),
+        Err(SpokenChatReplyRefusal::Reader(
+            SpokenFaceRefusal::SpeechReceipt
+        ))
+    ));
+    assert!(mask
+        .acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .unwrap()
+        .is_none());
+    let rest = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(rest.segment.text, "sentence.");
+    assert_eq!(
+        mask.acknowledge(SpokenDelivery::Completed(receipt(&rest)))
+            .unwrap()
+            .unwrap()
+            .outcome,
+        SpokenTurnOutcome::Completed,
+    );
+    assert!(mask.next_segment_up_to(1024).unwrap().is_none());
+
+    mask.refresh(second.clone(), available_mask_show(&second))
+        .unwrap();
+    assert_eq!(
+        mask.refresh(first.clone(), available_mask_show(&first)),
+        Err(SpokenFaceRefusal::StaleFace.into()),
+    );
+    let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(packet.segment.text, "Second sentence.");
+    assert_eq!(packet.face_revision, second.revision);
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+        .unwrap()
+        .unwrap();
+
+    let third = commit(&mut chat, 2, "Third sentence.");
+    mask.refresh(third.clone(), available_mask_show(&third))
+        .unwrap();
+    let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(packet.segment.text, "Third sentence.");
+    assert_eq!(
+        mask.cancel().unwrap().cancel_stream_identity.as_deref(),
+        Some(packet.segment.stream_identity.as_str()),
+    );
+    assert_eq!(
+        mask.acknowledge(SpokenDelivery::Cancelled)
+            .unwrap()
+            .unwrap()
+            .outcome,
+        SpokenTurnOutcome::Cancelled,
+    );
+    assert!(matches!(
+        mask.next_segment_up_to(1024),
+        Err(SpokenChatReplyRefusal::Terminal)
+    ));
+}
+
+#[test]
+fn reply_refuses_to_skip_a_committed_row_that_fell_out_of_history() {
+    let mut chat = chat(1);
+    let first = commit(&mut chat, 0, "First.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let second = commit(&mut chat, 1, "Second.");
+    mask.refresh(second.clone(), available_mask_show(&second))
+        .unwrap();
+    assert!(matches!(
+        mask.next_segment_up_to(1024),
+        Err(SpokenChatReplyRefusal::SegmentGap)
+    ));
+}
+
+#[test]
+fn a_selected_playback_failure_keeps_the_tail_silent() {
+    let mut chat = chat(4);
+    commit(&mut chat, 0, "First.");
+    let face = commit(&mut chat, 1, "Second.");
+    let mut mask = SpokenChatReply::new(face.clone(), available_mask_show(&face), STREAM).unwrap();
+    let batch = mask.next_batch().unwrap().unwrap();
+    let (source, show) = mask.source();
+    batch.validate(source, show).unwrap();
+    assert_eq!(batch.segments[0].segment.text, "First.");
+    let receipt = mask
+        .acknowledge_batch(SpokenBatchDelivery::Failed("speaker failed".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.completed_segments, 0);
+    assert_eq!(
+        receipt.outcome,
+        SpokenTurnOutcome::Failed("speaker failed".into())
+    );
+    assert!(matches!(
+        mask.next_batch(),
+        Err(SpokenChatReplyRefusal::Terminal)
+    ));
+}

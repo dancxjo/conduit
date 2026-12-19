@@ -28,6 +28,8 @@ pub use voice::{mechanical_face_clauses, primary_face_clauses};
 mod command_validation;
 mod commands;
 mod committed_chat;
+mod reply_stream;
+pub use reply_stream::{SpokenChatReply, SpokenChatReplyRefusal};
 pub use committed_chat::CommittedSpokenTurn;
 mod reader_contract;
 use reader_contract::{check_show, reading_refusal, Reading};
