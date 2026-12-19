@@ -171,8 +171,21 @@ impl Owner {
                 }
             }
             if selected.mask {
-                let mask = conduit_face::MaskPlot::admit(&checked).map_err(debug)?;
-                let admitted = conduit_face::PlannedMaskPlot::admit(&mask, &plan).map_err(debug)?;
+                let standing = checked.front.inputs().iter().any(|port| {
+                    port.port_id.as_str() == "face"
+                        && port.temporal == (conduit_core::PortTemporal::Flow { closes: true })
+                });
+                let (mask, admitted) = if standing {
+                    let mask = conduit_face::MaskPlot::admit_flow(&checked).map_err(debug)?;
+                    let admitted =
+                        conduit_face::PlannedMaskPlot::admit_flow(&mask, &plan).map_err(debug)?;
+                    (mask, admitted)
+                } else {
+                    let mask = conduit_face::MaskPlot::admit(&checked).map_err(debug)?;
+                    let admitted =
+                        conduit_face::PlannedMaskPlot::admit(&mask, &plan).map_err(debug)?;
+                    (mask, admitted)
+                };
                 let placement = admitted
                     .plan
                     .fragments
