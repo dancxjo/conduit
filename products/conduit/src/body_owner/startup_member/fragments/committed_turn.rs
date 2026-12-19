@@ -196,8 +196,7 @@ impl CommittedTurn {
             .iter()
             .flat_map(|fragment| &fragment.placements)
             .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND);
-        if (self.output.is_none() && !uses_spoken_artifact) || !owner.has_current_chat_action(&face)
-        {
+        if self.output.is_none() && !uses_spoken_artifact {
             return Ok(false);
         }
         let mut mask = SpokenFaceSession::new(face.clone(), show.clone())
@@ -210,6 +209,9 @@ impl CommittedTurn {
             .map_err(|error| format!("selected spoken turn refused: {error:?}"))?
         {
             CommittedSpokenTurn::Chat(interaction) => {
+                if !owner.has_current_chat_action(&face) {
+                    return Ok(false);
+                }
                 match owner.submit_resident_chat(&face, &show, &interaction)? {
                     BodyLiveForeAdmission::Accepted { .. } => {}
                     BodyLiveForeAdmission::Full => return Ok(false),
