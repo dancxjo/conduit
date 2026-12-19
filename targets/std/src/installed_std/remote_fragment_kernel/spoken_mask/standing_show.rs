@@ -46,17 +46,24 @@ impl ShowProducer {
     fn show(&self, face: &Face) -> Result<MaskShow, String> {
         if face.basis.body_id.as_ref() != Some(&self.body_play.body_id)
             || face.basis.wake_id.as_ref() != Some(&self.body_play.wake_id)
-            || face.basis.active_play_id.as_ref() != Some(&self.body_play.active_play_id)
+            || face
+                .basis
+                .active_play_id
+                .as_ref()
+                .is_some_and(|play| play != &self.body_play.active_play_id)
             || self
                 .latest_revision
                 .is_some_and(|last| face.revision <= last)
         {
             return Err("standing spoken Show requires the next Face of this Body Play".into());
         }
+        // The aggregate Body Face has no one producing Plot. Its custody
+        // comes from the original protected cohort, bound during preparation.
+        let body_subject = format!("body/{}", self.body_play.body_id.as_str());
         let subject = face
             .subjects
             .iter()
-            .find(|subject| subject.role == FaceRole::Body)
+            .find(|subject| subject.role == FaceRole::Body && subject.identity == body_subject)
             .ok_or("standing spoken Show requires the Body Subject")?;
         let occurrence = format!("{}/{}", self.play.active_play_id.as_str(), face.revision);
         MaskShow::prepared_in_flow(
