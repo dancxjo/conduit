@@ -1,4 +1,4 @@
-use super::EspeakFailure;
+use super::{ryan_pronunciation, EspeakFailure};
 use conduit_core::{
     kind_id, ResourceAccessMode, ResourceContentRequirement, ResourceRetention,
     ResourceSemanticIdentity, ResourceSharing, ResourceVersionIdentity,
@@ -18,6 +18,7 @@ const MAXIMUM_BYTES: u64 = 128 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EspeakDiscovery {
     pub(super) ryan: bool,
+    pub(super) pronunciations: Option<ryan_pronunciation::Pronunciations>,
     pub(super) executable: PathBuf,
     pub(super) data_root: PathBuf,
     pub(super) engine: PathBuf,
@@ -184,6 +185,7 @@ impl EspeakDiscovery {
         let digest: [u8; 32] = hash.finalize().into();
         Ok(Self {
             ryan: false,
+            pronunciations: None,
             executable,
             data_root,
             engine,
@@ -217,6 +219,8 @@ impl EspeakDiscovery {
             b"conduit.ryan-onnx/provider-closure@1\0raw-22050-mono-noise-0.4-0.4-length-1.08\0",
         );
         let mut bytes = 0u64;
+        let mut pronunciations = None;
+        let pronunciations_file = data_root.join(ryan_pronunciation::FILE);
         for (name, path) in &files {
             let mut file = fs::File::open(path).map_err(|_| EspeakFailure::InvalidProvider)?;
             let size = file
@@ -229,8 +233,37 @@ impl EspeakDiscovery {
                 .ok_or(EspeakFailure::InvalidProvider)?;
             field(&mut hash, name.as_bytes());
             hash.update(size.to_le_bytes());
-            let read = std::io::copy(&mut (&mut file).take(size + 1), &mut hash)
-                .map_err(|_| EspeakFailure::ProviderChanged)?;
+            let read = if path == &pronunciations_file {
+                if size > ryan_pronunciation::MAXIMUM_FILE_BYTES {
+                    return Err(EspeakFailure::InvalidProvider);
+                }
+                let mut data = [0u8; ryan_pronunciation::MAXIMUM_FILE_BYTES as usize + 1];
+                let mut length = 0;
+                while length < data.len() {
+                    let count = file
+                        .read(&mut data[length..])
+                        .map_err(|_| EspeakFailure::ProviderChanged)?;
+                    if count == 0 {
+                        break;
+                    }
+                    length += count;
+                }
+                let data = &data[..length];
+                pronunciations = Some(
+                    ryan_pronunciation::Pronunciations::parse(data, |symbol| {
+                        let mut key = [0; 4];
+                        config["phoneme_id_map"]
+                            .get(symbol.encode_utf8(&mut key) as &str)
+                            .is_some()
+                    })
+                    .ok_or(EspeakFailure::InvalidProvider)?,
+                );
+                hash.update(data);
+                length as u64
+            } else {
+                std::io::copy(&mut (&mut file).take(size + 1), &mut hash)
+                    .map_err(|_| EspeakFailure::ProviderChanged)?
+            };
             if read != size {
                 return Err(EspeakFailure::ProviderChanged);
             }
@@ -238,6 +271,7 @@ impl EspeakDiscovery {
         let digest: [u8; 32] = hash.finalize().into();
         Ok(Self {
             ryan: true,
+            pronunciations,
             executable,
             data_root,
             engine: model,
