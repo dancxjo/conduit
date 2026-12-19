@@ -1,7 +1,7 @@
 //! Original owner custody of Prepared receipts and the durable Started cut.
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
-use super::{Owner, StartupMemberSelection, carrier::Carrier};
+use super::{carrier::Carrier, Owner, StartupMemberSelection};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
@@ -246,7 +246,8 @@ impl Owner {
             )?;
             if let Some(mask) = mask.as_mut() {
                 if let Err(error) = mask.bind_prepared_standing(&mut prepared) {
-                    self.host.release_member_fragment_preparation(&mut prepared)?;
+                    self.host
+                        .release_member_fragment_preparation(&mut prepared)?;
                     return Err(error);
                 }
             }
@@ -327,6 +328,21 @@ impl Owner {
         cohort: &mut FragmentMemberCohort,
         control: &conduit_std_host::RunControl,
     ) -> Result<FragmentRunProgress, String> {
+        let mut stage_started = std::time::Instant::now();
+        let mut mark = |stage: &str| {
+            let now = std::time::Instant::now();
+            let elapsed = now.saturating_duration_since(stage_started);
+            stage_started = now;
+            if elapsed >= std::time::Duration::from_millis(15) {
+                let unix_nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |value| value.as_nanos());
+                eprintln!(
+                    "rehearsal drive {unix_nanos} {stage} {} us",
+                    elapsed.as_micros()
+                );
+            }
+        };
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
         let mut result = FragmentRunProgress {
@@ -335,18 +351,27 @@ impl Owner {
             cords_terminal: true,
             pressured: false,
         };
+        mark("validate");
         for member in &mut cohort.prepared {
             member.carrier.send_fragment_drive(&member.receipt)?;
         }
+        mark("send");
         if let Some(local) = cohort.local.as_mut() {
             merge_progress(
                 &mut result,
                 local.drive(&mut self.host, control, cohort.chat_face.as_ref())?,
             );
         }
+        mark("owner worker");
         let mut refusal = None;
-        for member in &mut cohort.prepared {
-            let progress = match member.carrier.receive_fragment_drive(&member.receipt)? {
+        for (ordinal, member) in cohort.prepared.iter_mut().enumerate() {
+            let reply = member.carrier.receive_fragment_drive(&member.receipt)?;
+            mark(if ordinal == 0 {
+                "member 0 reply"
+            } else {
+                "member 1 reply"
+            });
+            let progress = match reply {
                 super::carrier::DriveReply::Progress(progress) => progress,
                 super::carrier::DriveReply::Refused(code) => {
                     refusal.get_or_insert(code);
@@ -367,6 +392,7 @@ impl Owner {
         if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
             result.progressed |= local.deliver_chat_face(self, chat)?;
         }
+        mark("face sources");
         if let (Some(local), Some(mask)) = (&mut cohort.local, &mut cohort.mask) {
             let face = if mask.needs_face(self.projected_face_revision()?)
                 && (self.current_chat_fragment().is_some()
@@ -379,10 +405,12 @@ impl Owner {
             result.progressed |= local.advance_mask(mask, face, cohort.spoken_turn.as_ref())?;
             result.pressured |= mask.is_pending();
         }
+        mark("mask");
         if let (Some(local), Some(turn)) = (&mut cohort.local, &mut cohort.spoken_turn) {
             result.progressed |= local.advance_spoken_turn(self, turn, cohort.mask.as_ref())?;
             result.pressured |= turn.has_pending_turn();
         }
+        mark("spoken turn");
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
         }
