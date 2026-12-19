@@ -51,12 +51,17 @@ impl StdHost {
             fragment,
             self.speech_synthesis.as_ref(),
         )?;
+        let artifact_bytes = InstalledRemoteFragment::spoken_artifact_backing_bytes(
+            fragment,
+            self.wav_artifact.as_ref(),
+        )?;
         let runtime_lease = self.kernel_resources.fund_tick_preparation(
             runtime_bytes
                 .checked_add(reservation_bytes)
                 .and_then(|bytes| bytes.checked_add(microphone_bytes))
                 .and_then(|bytes| bytes.checked_add(playback_bytes))
                 .and_then(|bytes| bytes.checked_add(speech_bytes))
+                .and_then(|bytes| bytes.checked_add(artifact_bytes))
                 .and_then(|bytes| bytes.checked_add(identity_bytes))
                 .and_then(|bytes| bytes.checked_add(ImageMemoryLease::owned_backing_bytes()))
                 .ok_or("funded remote runtime backing overflow")?,
@@ -77,6 +82,11 @@ impl StdHost {
             )?;
             runtime.attach_member_playback(fragment, self.playback.as_ref())?;
             runtime.prepare_speech_streams(fragment, self.speech_synthesis.as_ref())?;
+            runtime.prepare_spoken_artifacts(
+                fragment,
+                play.identity(),
+                self.wav_artifact.as_ref(),
+            )?;
             let finite_microphone =
                 self.prepare_remote_finite_microphone(fragment, play.identity())?;
             Ok((play.identity, runtime, finite_microphone))

@@ -388,6 +388,7 @@ impl StdHost {
         fragment.runtime.retire_member_playback()?;
         fragment.runtime.retire_speech_streams();
         fragment.runtime.retire_speech_commit();
+        fragment.runtime.retire_spoken_artifacts();
         let reservation = fragment
             .reservation
             .as_ref()

@@ -206,6 +206,19 @@ impl WavArtifactSelection {
                 .is_some_and(|required| required <= self.retention.max_bytes))
     }
 
+    pub(crate) fn per_play_path_backing_bytes(&self) -> Option<usize> {
+        // The destination, reserve, partial, and lock paths are derived from
+        // the installed root. At most one directory entry is inspected at a time.
+        let path = self
+            .destination
+            .as_os_str()
+            .len()
+            .checked_add("/play-".len() + 64 + ".wav.partial-".len() + 10 + 1 + 20)?;
+        path.checked_mul(8)?.checked_add(2 * 255)?.checked_add(
+            core::mem::size_of::<QuotaReservation>() + 2 * core::mem::size_of::<usize>(),
+        )
+    }
+
     pub fn for_play(
         &self,
         plan_id: &PlanId,

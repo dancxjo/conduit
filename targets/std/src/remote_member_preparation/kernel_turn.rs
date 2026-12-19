@@ -47,6 +47,7 @@ impl CommittedMemberFragments {
             part.runtime_mut().retire_member_playback()?;
             part.runtime_mut().retire_speech_streams();
             part.runtime_mut().retire_speech_commit();
+            part.runtime_mut().retire_spoken_artifacts();
             part.runtime_mut()
                 .cancel_member_model_stream(host.local_model.as_deref_mut());
             part.runtime_mut().cancel()?;
@@ -107,6 +108,7 @@ impl CommittedMemberFragments {
                 )?
                 || part.runtime_mut().complete_portable_host_call(request)?
                 || part.runtime_mut().complete_spoken_mask_call(request)?
+                || part.runtime_mut().complete_spoken_artifact_call(request)?
                 || part
                     .runtime_mut()
                     .complete_pcm_conversion_host_call(request)?

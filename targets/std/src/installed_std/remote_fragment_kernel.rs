@@ -72,6 +72,7 @@ mod playback;
 mod runtime_storage;
 mod scheduler_storage;
 mod speech_stream;
+mod spoken_artifact;
 mod spoken_mask;
 mod streaming_model;
 mod timer;
@@ -107,6 +108,7 @@ pub struct InstalledRemoteFragment {
     playback: Option<playback::RemotePlayback>,
     speech_streams: speech_stream::Streams,
     spoken_mask: spoken_mask::Session,
+    spoken_artifacts: spoken_artifact::Artifacts,
     speech_commit: Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
     pcm_conversion: Option<pcm_conversion::PreparedConversion>,
     delivered_body_context: Option<[u8; 32]>,
@@ -240,6 +242,7 @@ impl InstalledRemoteFragment {
             playback: None,
             speech_streams: Vec::new(),
             spoken_mask: spoken_mask::Session::default(),
+            spoken_artifacts: spoken_artifact::Artifacts::default(),
             speech_commit: super::generated_speech_commit_back::prepare_hosts(fragment)?,
             pcm_conversion: None,
             delivered_body_context: None,
