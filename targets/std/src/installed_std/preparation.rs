@@ -192,7 +192,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::FACE_TEE_IMPLEMENTATION
-            | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION => 0,
+            | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
+            | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),
@@ -251,6 +252,7 @@ pub(crate) fn lower_fragment_with_continuity(
     fragment: &PlanFragment,
     continuity: bool,
 ) -> Result<LoweredPlanFragment, String> {
+    super::microphone_pcm_back::validate_fragment(fragment)?;
     super::finite_microphone_back::validate_fragment(fragment)?;
     let mut profile = state_storage_profile();
     if continuity {

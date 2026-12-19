@@ -112,6 +112,7 @@ pub(super) enum InstalledBack {
     RecordedSpeech(super::recorded_speech_back::RecordedSpeechBack),
     WhisperSpeech(super::whisper_speech_back::WhisperSpeechBack),
     MicrophoneClip(MicrophoneClipBack),
+    MicrophonePcm(super::microphone_pcm_back::MicrophonePcmBack),
     FiniteMicrophone(FiniteMicrophoneBack),
     AddressDetect(super::address_detect_back::AddressDetectBack),
     RecognitionText(super::recognition_text_back::RecognitionTextBack),

@@ -261,6 +261,7 @@ installed_step_dispatch!(
     RecordedSpeech,
     WhisperSpeech,
     MicrophoneClip,
+    MicrophonePcm,
     FiniteMicrophone,
     AddressDetect,
     RecognitionText,

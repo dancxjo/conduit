@@ -120,6 +120,7 @@ mod finite_microphone_back;
 pub(crate) mod finite_microphone_host;
 mod math_host;
 mod microphone_clip_back;
+mod microphone_pcm_back;
 pub(crate) mod microphone_host;
 mod midi_input_back;
 mod midi_output_back;
