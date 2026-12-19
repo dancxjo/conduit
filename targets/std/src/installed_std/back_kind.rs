@@ -164,6 +164,7 @@ pub(super) enum InstalledBack {
     FlowTeeScalar(FlowTeeScalarBack),
     StateSelectScalar(StateSelectScalarBack),
     CurrentSample(CurrentSampleBack),
+    SeededTextFlow(conduit_composite::SeededStateBack),
     CombineLatest(CombineLatestBack),
     TodoCombine(Box<TodoCombineBack>),
     ThermostatCombine(Box<conduit_thermostat_plot::ThermostatBack>),

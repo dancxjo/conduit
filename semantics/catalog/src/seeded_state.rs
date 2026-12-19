@@ -235,3 +235,33 @@ mod tests {
         .is_err());
     }
 }
+
+pub const SEEDED_TEXT_FLOW_KIND: &str = "state/seeded/text-flow";
+pub const SEEDED_TEXT_FLOW_MAXIMUM_BYTES: u32 = 256;
+
+/// The hosted Text specialization of the existing finite seeded Flow.
+pub fn seeded_text_flow_semantic_contract() -> Kind {
+    let text = kind_id(conduit_core::TEXT_INFO_ID);
+    let value = CheckedValueContract::new(text.clone(), SEEDED_TEXT_FLOW_MAXIMUM_BYTES, vec![])
+        .expect("finite Text value contract");
+    let schema = StructuredInfoType::leaf(text).expect("primitive Text schema");
+    let mut kind = seeded_state_flow_semantic_contract(&value, &schema)
+        .expect("exact finite seeded Text contract");
+    kind.kind_id = kind_id(SEEDED_TEXT_FLOW_KIND);
+    kind.kind_contract_revision = KindIdentity::from("conduit.state/seeded-text-flow@1");
+    kind
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_seeded_text_flow_kind(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+) -> Result<(), alloc::string::String> {
+    let kind = seeded_text_flow_semantic_contract();
+    startup.insert(conduit_plot::KindSignature {
+        kind: SEEDED_TEXT_FLOW_KIND.into(),
+        startup_parameters: Vec::new(),
+    })?;
+    startup.insert_fore(SEEDED_TEXT_FLOW_KIND, kind.checked_front())?;
+    profile.insert_kind(kind).map_err(|error| error.to_string())
+}

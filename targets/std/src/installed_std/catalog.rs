@@ -126,6 +126,7 @@ use super::robotics_backs::{
     ROBOTICS_OBSERVE_BUMP_FACTORY, ROBOTICS_OBSERVE_IMU_FACTORY, ROBOTICS_OBSERVE_ODOMETRY_FACTORY,
     ROBOTICS_OBSERVE_RANGE_FACTORY, ROBOTICS_VELOCITY_INTENT_FACTORY,
 };
+use super::seeded_text_flow_back::FACTORY as SEEDED_TEXT_FLOW_FACTORY;
 use super::sequence_normalization_back::FACTORY as SEQUENCE_NORMALIZATION_FACTORY;
 use super::speech_endpoint_back::FACTORY as SPEECH_ENDPOINT_FACTORY;
 use super::speech_recognition_adapter_back::{

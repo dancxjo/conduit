@@ -310,6 +310,7 @@ pub(super) fn build_advertisement(
             conduit_std_offers::state_toggle_offer(),
             conduit_std_offers::count_face_offer(),
             conduit_std_offers::state_latest_scalar_offer(),
+            conduit_std_offers::seeded_text_flow_offer(),
             conduit_std_offers::flow_tee_scalar_offer(),
             conduit_std_offers::flow_first_scalar_offer(),
             conduit_std_offers::flow_gate_scalar_offer(),
