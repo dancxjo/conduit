@@ -62,7 +62,9 @@ fn owned_layout(
         || !fragment.execution_fusions.is_empty()
         || !fragment.execution_regions.is_empty()
         || fragment.placements.iter().any(|p| {
-            !p.terminal_transductions.is_empty()
+            p.terminal_transductions
+                .iter()
+                .any(|profile| !allow_remote || !compact_terminal_profile(profile))
                 || p.resources.iter().any(|r| r.protected.is_some())
         })
         || fragment.connections.iter().any(|c| {
@@ -162,6 +164,11 @@ fn owned_layout(
                         .ok_or(LoweringError::CapacityOverflow)?,
                 );
             }
+        }
+        bytes.table::<LoweredTerminalTransduction>(p.terminal_transductions.len())?;
+        for profile in &p.terminal_transductions {
+            bytes.add(profile.input_port_id.as_str().len())?;
+            bytes.add(profile.output_port_id.as_str().len())?;
         }
         bytes.table::<LoweredHostCall>(p.host_calls.len())?;
         bytes.table::<(NodeId, HostCallId, HostCallContractId)>(p.host_calls.len())?;
@@ -373,4 +380,22 @@ fn line_bytes(bytes: &mut Bytes, line: &AdmittedLine) -> Result<(), LoweringErro
         bytes.add(id.as_str().len())?;
     }
     Ok(())
+}
+
+// These ordinary terminal behaviors retain only the two exact Port IDs.
+// Domain-specific and cancellation disposition identities need separate accounting.
+fn compact_terminal_profile(profile: &conduit_core::TerminalTransductionProfile) -> bool {
+    use conduit_core::{
+        AbnormalTerminalTransduction, CancellationTransduction, NormalCloseTransduction,
+    };
+    !matches!(
+        profile.normal_close,
+        NormalCloseTransduction::DomainSpecific { .. }
+    ) && !matches!(
+        profile.abnormal,
+        AbnormalTerminalTransduction::DomainSpecific { .. }
+    ) && matches!(
+        profile.cancellation,
+        CancellationTransduction::NotCancellable
+    )
 }
