@@ -418,17 +418,18 @@ impl InstalledRemoteFragment {
             return Ok(true);
         }
         if contract == conduit_std_offers::SPEECH_RESULT_TO_EVENT_OPERATION {
-            let encoded = self
+            let event = self
                 .speech_result_stream_hosts
                 .get_mut(usize::from(request.node.0))
                 .and_then(Option::as_mut)
                 .ok_or_else(|| "remote speech-result adapter has no admitted host".to_string())?
                 .execute(input)?;
-            let value = self
-                .scheduler
-                .store_host_value(&encoded)
-                .map_err(|error| format!("store remote recognition event: {error:?}"))?;
-            let output = BoundedValueRef::new(value, maximum_output_bytes)
+            let output = event
+                .map(|encoded| self.scheduler.store_host_value(&encoded))
+                .transpose()
+                .map_err(|error| format!("store remote recognition event: {error:?}"))?
+                .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
+                .transpose()
                 .map_err(|error| format!("bound remote recognition event: {error:?}"))?;
             self.scheduler
                 .complete_host_call(
@@ -436,7 +437,7 @@ impl InstalledRemoteFragment {
                     request.request,
                     HostCallOutcome {
                         disposition: HostCallDisposition::Completed,
-                        output: Some(output),
+                        output,
                         failure: None,
                     },
                 )
