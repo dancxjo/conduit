@@ -370,6 +370,7 @@ impl StdHost {
     ) -> Result<(), String> {
         fragment.retire_finite_microphone();
         fragment.runtime.retire_member_playback()?;
+        fragment.runtime.retire_speech_streams();
         let reservation = fragment
             .reservation
             .as_ref()

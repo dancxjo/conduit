@@ -96,6 +96,21 @@ impl ProcessStream {
         output: &mut [u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<usize, StreamFailure> {
+        loop {
+            if let Some(size) = self.poll_read(output, &cancelled)? {
+                return Ok(size);
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// One readiness sample. Pending has no terminal meaning and preserves
+    /// the exact process, input cursor, and stdout limit for the next turn.
+    pub(crate) fn poll_read(
+        &mut self,
+        output: &mut [u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<usize>, StreamFailure> {
         if let Some(failure) = &self.failure {
             return Err(failure.clone());
         }
@@ -103,33 +118,20 @@ impl ProcessStream {
             return Err(ProcessTerminal::ProviderLost("empty read buffer".into()).into());
         }
         if self.finished {
-            return Ok(0);
+            return Ok(Some(0));
         }
-        loop {
-            let failure = if cancelled() {
-                Some(ProcessTerminal::Cancelled)
-            } else if self.started.elapsed() >= self.timeout {
-                Some(ProcessTerminal::TimedOut)
-            } else {
-                None
-            };
-            if let Some(failure) = failure {
-                let failure = StreamFailure::Terminal(failure);
-                self.failure = Some(failure.clone());
-                self.retire();
-                return Err(failure);
-            }
-            let result = self.poll(output);
-            match result {
-                Ok(Some(size)) => return Ok(size),
-                Ok(None) => thread::sleep(POLL),
-                Err(error) => {
-                    self.failure = Some(error.clone());
-                    self.retire();
-                    return Err(error);
-                }
-            }
+        let result = if cancelled() {
+            Err(ProcessTerminal::Cancelled.into())
+        } else if self.started.elapsed() >= self.timeout {
+            Err(ProcessTerminal::TimedOut.into())
+        } else {
+            self.poll(output)
+        };
+        if let Err(error) = &result {
+            self.failure = Some(error.clone());
+            self.retire();
         }
+        result
     }
     fn poll(&mut self, output: &mut [u8]) -> Result<Option<usize>, StreamFailure> {
         let failure =
@@ -232,6 +234,19 @@ impl Drop for ProcessStream {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn polling_keeps_an_unready_process_until_cancellation() {
+        let mut stream = start("exec sleep 30", 16, Duration::from_secs(30));
+        let mut bytes = [0; 16];
+        assert!(matches!(stream.poll_read(&mut bytes, || false), Ok(None)));
+        for _ in 0..2 {
+            assert!(matches!(
+                stream.poll_read(&mut bytes, || true),
+                Err(StreamFailure::Terminal(ProcessTerminal::Cancelled))
+            ));
+        }
+    }
+
     fn start(script: &str, maximum: usize, timeout: Duration) -> ProcessStream {
         let arguments = [OsString::from("-c"), OsString::from(script)];
         ProcessStream::start(&ProcessRequest {

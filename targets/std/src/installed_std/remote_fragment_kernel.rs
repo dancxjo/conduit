@@ -70,6 +70,7 @@ mod output_storage;
 mod playback;
 mod runtime_storage;
 mod scheduler_storage;
+mod speech_stream;
 mod streaming_model;
 mod timer;
 mod worker_text;
@@ -102,6 +103,7 @@ pub struct InstalledRemoteFragment {
     deadlines: timer::MemberDeadlines,
     pending_body_context: Option<HostCallRequest>,
     playback: Option<playback::RemotePlayback>,
+    speech_streams: speech_stream::Streams,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
 }
@@ -231,6 +233,7 @@ impl InstalledRemoteFragment {
             deadlines: timer::MemberDeadlines::new(),
             pending_body_context: None,
             playback: None,
+            speech_streams: Vec::new(),
             delivered_body_context: None,
             data_text_hosts,
         })

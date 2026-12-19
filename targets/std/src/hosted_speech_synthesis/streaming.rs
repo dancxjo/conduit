@@ -2,6 +2,7 @@
 use super::*;
 use crate::hosted_process::stream::{ProcessStream, StreamFailure};
 use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
+use std::task::Poll;
 
 #[derive(Clone, Copy)]
 pub(crate) struct StreamLimits {
@@ -46,8 +47,7 @@ impl StreamLimits {
         })
     }
 }
-pub(crate) struct StreamingSpeech<'a> {
-    adapter: &'a EspeakSpeechAdapter,
+pub(crate) struct StreamingSpeech {
     limits: StreamLimits,
     process: Option<ProcessStream>,
     identity: Option<String>,
@@ -56,18 +56,51 @@ pub(crate) struct StreamingSpeech<'a> {
     clock: u64,
     segment_bytes: usize,
     header: [u8; 44],
+    header_read: usize,
+    payload: [u8; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
+    payload_read: usize,
     block: Vec<u8>,
     text_hash: Sha256,
     pcm_hash: Sha256,
 }
-impl<'a> StreamingSpeech<'a> {
+impl StreamingSpeech {
+    pub(crate) fn admitted_backing_bytes(adapter: &EspeakSpeechAdapter) -> Result<usize, String> {
+        let command = crate::hosted_process::layout::process_layout(
+            adapter.discovery.executable.as_os_str().len(),
+            adapter.arguments.iter().map(|argument| argument.len()),
+            0,
+            4096,
+        )?;
+        let environment_bytes = adapter
+            .environment
+            .iter()
+            .try_fold(0_usize, |total, (name, value)| {
+                total.checked_add(
+                    3 * (name.len() + value.len() + 2) + 2 * core::mem::size_of::<usize>(),
+                )
+            })
+            .ok_or("speech environment backing overflow")?;
+        adapter
+            .discovery
+            .verification_backing_bytes()
+            .and_then(|bytes| bytes.checked_add(command.preparation_bytes))
+            .and_then(|bytes| bytes.checked_add(command.spawn_bytes))
+            .and_then(|bytes| bytes.checked_add(environment_bytes))
+            .and_then(|bytes| {
+                bytes.checked_add(2 * conduit_tongues::MAXIMUM_ENCODED_SPEAKABLE_SEGMENT_BYTES)
+            })
+            .and_then(|bytes| {
+                bytes.checked_add(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize)
+            })
+            .ok_or_else(|| "speech stream preparation backing overflow".into())
+    }
+
     pub fn prepare(
-        adapter: &'a EspeakSpeechAdapter,
+        adapter: &EspeakSpeechAdapter,
         placement: &PlannedGear,
     ) -> Result<Self, EspeakFailure> {
         adapter.validate_placement(placement)?;
         Ok(Self {
-            adapter,
             limits: StreamLimits::from_placement(placement)?,
             process: None,
             identity: None,
@@ -76,18 +109,43 @@ impl<'a> StreamingSpeech<'a> {
             clock: 0,
             segment_bytes: 0,
             header: [0; 44],
+            header_read: 0,
+            payload: [0; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
+            payload_read: 0,
             block: Vec::with_capacity(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize),
             text_hash: Sha256::new(),
             pcm_hash: Sha256::new(),
         })
     }
+    pub(crate) fn retire(&mut self) {
+        self.process.take();
+    }
+
     pub fn next(
         &mut self,
+        adapter: &EspeakSpeechAdapter,
         input: &[u8],
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<&[u8]>, EspeakFailure> {
+        self.begin_pull(adapter, input, &cancelled)?;
+        loop {
+            match self.poll_ready(adapter, &cancelled)? {
+                Poll::Ready(true) => return Ok(Some(&self.block)),
+                Poll::Ready(false) => return Ok(None),
+                Poll::Pending => std::thread::sleep(crate::hosted_process::POLL),
+            }
+        }
+    }
+
+    /// Bind a new Host Call once. Polling that call never resubmits its text.
+    pub(crate) fn begin_pull(
+        &mut self,
+        adapter: &EspeakSpeechAdapter,
+        input: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), EspeakFailure> {
         if cancelled() {
-            self.process.take();
+            self.retire();
             return Err(EspeakFailure::Cancelled);
         }
         if self.process.is_none() {
@@ -103,40 +161,28 @@ impl<'a> StreamingSpeech<'a> {
             {
                 return Err(EspeakFailure::InvalidText);
             }
-            self.adapter.discovery.verify()?;
+            adapter.discovery.verify()?;
             if cancelled() {
                 return Err(EspeakFailure::Cancelled);
             }
             let remaining = self.limits.maximum_bytes as usize - self.frames as usize * 2;
-            let mut process = ProcessStream::start(&ProcessRequest {
-                program: &self.adapter.discovery.executable,
-                arguments: &self.adapter.arguments,
-                environment: &self.adapter.environment,
+            let process = ProcessStream::start(&ProcessRequest {
+                program: &adapter.discovery.executable,
+                arguments: &adapter.arguments,
+                environment: &adapter.environment,
                 stdin: segment.text.as_bytes(),
                 maximum_stdout_bytes: remaining + 44,
                 maximum_stderr_bytes: 4096,
-                timeout: self.adapter.timeout,
+                timeout: adapter.timeout,
                 require_process_group: true,
             })
             .map_err(|_| EspeakFailure::SpawnFailed)?;
-            if !self.adapter.is_ryan() {
-                let mut read = 0;
-                while read < self.header.len() {
-                    let count = process
-                        .read(&mut self.header[read..], &cancelled)
-                        .map_err(terminal)?;
-                    if count == 0 {
-                        return Err(EspeakFailure::InvalidWav);
-                    }
-                    read += count;
-                }
-                // Validate the fixed PCM format independently of streaming extent.
-                let mut validation = [0; 46];
-                validation[..44].copy_from_slice(&self.header);
-                validation[4..8].copy_from_slice(&38_u32.to_le_bytes());
-                validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
-                wav::pcm(&validation, 2)?;
-            }
+            self.header_read = if adapter.is_ryan() {
+                self.header.len()
+            } else {
+                0
+            };
+            self.payload_read = 0;
             if self.identity.is_none() {
                 let digest = Sha256::digest(segment.stream_identity.as_bytes());
                 self.clock = u64::from_le_bytes(digest[..8].try_into().expect("clock digest"));
@@ -151,20 +197,60 @@ impl<'a> StreamingSpeech<'a> {
         } else if input != [0] {
             return Err(EspeakFailure::InvalidText);
         }
-        let mut payload = [0; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2];
-        let mut count = 0;
-        let process = self.process.as_mut().expect("started process");
-        let mut eof = false;
-        while count < payload.len() {
-            let size = process
-                .read(&mut payload[count..], &cancelled)
-                .map_err(terminal)?;
-            if size == 0 {
-                eof = true;
-                break;
+        Ok(())
+    }
+
+    pub(crate) fn poll_pcm(
+        &mut self,
+        adapter: &EspeakSpeechAdapter,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Poll<Option<&[u8]>>, EspeakFailure> {
+        Ok(self
+            .poll_ready(adapter, cancelled)?
+            .map(|has_pcm| has_pcm.then_some(self.block.as_slice())))
+    }
+
+    fn poll_ready(
+        &mut self,
+        adapter: &EspeakSpeechAdapter,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Poll<bool>, EspeakFailure> {
+        let process = self.process.as_mut().ok_or(EspeakFailure::InvalidText)?;
+        if self.header_read < self.header.len() {
+            match process
+                .poll_read(&mut self.header[self.header_read..], &cancelled)
+                .map_err(terminal)?
+            {
+                None => return Ok(Poll::Pending),
+                Some(0) => return Err(EspeakFailure::InvalidWav),
+                Some(count) => self.header_read += count,
             }
-            count += size;
+            if self.header_read < self.header.len() {
+                return Ok(Poll::Pending);
+            }
+            // Validate the fixed PCM format independently of streaming extent.
+            let mut validation = [0; 46];
+            validation[..44].copy_from_slice(&self.header);
+            validation[4..8].copy_from_slice(&38_u32.to_le_bytes());
+            validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
+            wav::pcm(&validation, 2)?;
         }
+        let read = process
+            .poll_read(&mut self.payload[self.payload_read..], &cancelled)
+            .map_err(terminal)?;
+        let eof = match read {
+            None => return Ok(Poll::Pending),
+            Some(0) => true,
+            Some(count) => {
+                self.payload_read += count;
+                if self.payload_read < self.payload.len() {
+                    return Ok(Poll::Pending);
+                }
+                false
+            }
+        };
+        let count = self.payload_read;
+        self.payload_read = 0;
         if !count.is_multiple_of(2) {
             return Err(EspeakFailure::InvalidWav);
         }
@@ -173,7 +259,7 @@ impl<'a> StreamingSpeech<'a> {
             let riff = u32::from_le_bytes(self.header[4..8].try_into().unwrap());
             let data = u32::from_le_bytes(self.header[40..44].try_into().unwrap());
             if self.segment_bytes == 0
-                || (!self.adapter.is_ryan()
+                || (!adapter.is_ryan()
                     && !((riff == 0x7ffff024 && data == 0x7ffff000)
                         || (data as usize == self.segment_bytes
                             && riff as usize == self.segment_bytes + 36)))
@@ -182,13 +268,13 @@ impl<'a> StreamingSpeech<'a> {
             }
             // Keep the completed handle until the caller pulls the segment terminal.
             if count == 0 {
-                self.adapter.discovery.verify()?;
+                adapter.discovery.verify()?;
                 if cancelled() {
                     self.process.take();
                     return Err(EspeakFailure::Cancelled);
                 }
                 self.process.take();
-                return Ok(None);
+                return Ok(Poll::Ready(false));
             }
         }
         let next = self.frames + (count / 2) as u64;
@@ -209,11 +295,11 @@ impl<'a> StreamingSpeech<'a> {
         )
         .map_err(|_| EspeakFailure::InvalidWav)?;
         self.frames = next;
-        self.pcm_hash.update(&payload[..count]);
+        self.pcm_hash.update(&self.payload[..count]);
         self.block.clear();
         self.block.extend_from_slice(&header.encode());
-        self.block.extend_from_slice(&payload[..count]);
-        Ok(Some(&self.block))
+        self.block.extend_from_slice(&self.payload[..count]);
+        Ok(Poll::Ready(true))
     }
 }
 fn terminal(value: StreamFailure) -> EspeakFailure {
