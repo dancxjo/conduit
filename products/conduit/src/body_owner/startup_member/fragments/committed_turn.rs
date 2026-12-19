@@ -221,9 +221,16 @@ impl CommittedTurn {
             .ok_or("spoken reply lost its selected output")?;
         let (progressed, ended) =
             output.advance(SelectedReading::Reply(reader), receipt, active)?;
-        if ended {
-            self.reply = None;
-            self.active_until = Instant::now().checked_add(FOLLOWUP_WINDOW);
+        if progressed {
+            let deadline = Instant::now()
+                .checked_add(FOLLOWUP_WINDOW)
+                .ok_or("spoken follow-up deadline overflow")?;
+            if ended {
+                self.reply = None;
+                self.active_until = Some(deadline);
+            } else {
+                pending.deadline = deadline;
+            }
         }
         Ok(progressed)
     }
