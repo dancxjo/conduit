@@ -5,7 +5,9 @@ use conduit_face::FacePropertyValue;
 use conduit_tongues::{encode_speakable_segment, SpeakableSegment, SpeechCommitReason};
 
 const STREAM: &str = "fixture/committed-reply";
+const FOLLOW_UP_STREAM: &str = "fixture/committed-follow-up";
 const SEGMENTS: [&str; 3] = ["First sentence. ", "Here is the second. ", "And the third."];
+const FOLLOW_UP: &str = "You asked about the cabinet label.";
 
 struct StreamingOwner<'a> {
     interactions: Owner<'a>,
@@ -15,17 +17,28 @@ struct StreamingOwner<'a> {
 
 impl StreamingOwner<'_> {
     fn offer_one_segment(&self, ordinal: usize) -> Result<(), String> {
-        let segment = SpeakableSegment::new(
-            STREAM.into(),
-            ordinal as u32,
-            SEGMENTS[ordinal].into(),
-            if ordinal == SEGMENTS.len() - 1 {
-                SpeechCommitReason::FinalFlush
-            } else {
-                SpeechCommitReason::TonguesBoundary
-            },
-        )
-        .unwrap();
+        let (stream, sequence, text, reason) = match SEGMENTS.get(ordinal) {
+            Some(text) if ordinal + 1 == SEGMENTS.len() => (
+                STREAM,
+                ordinal as u32,
+                *text,
+                SpeechCommitReason::FinalFlush,
+            ),
+            Some(text) => (
+                STREAM,
+                ordinal as u32,
+                *text,
+                SpeechCommitReason::TonguesBoundary,
+            ),
+            None if ordinal == SEGMENTS.len() => (
+                FOLLOW_UP_STREAM,
+                0,
+                FOLLOW_UP,
+                SpeechCommitReason::FinalFlush,
+            ),
+            None => return Err("unexpected committed reply fixture sequence".into()),
+        };
+        let segment = SpeakableSegment::new(stream.into(), sequence, text.into(), reason).unwrap();
         let bytes = encode_speakable_segment(&segment).unwrap();
         assert_eq!(
             self.replies.submit(&bytes)?,
@@ -63,8 +76,25 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
         face.validate().unwrap();
         let index = self.outputs;
         self.outputs += 1;
-        if index == 0 || index == 5 {
+        if index == 0 {
             return self.interactions.observe_delivered(delivery);
+        }
+        if index == 5 {
+            assert!(face.text.iter().any(|row| row.text == SPOKEN));
+            self.interactions.observe_delivered(delivery)?;
+            return self.offer_one_segment(SEGMENTS.len());
+        }
+        if index == 6 {
+            assert!(face.text.iter().any(|row| row.text == FOLLOW_UP));
+            assert!(face.properties.iter().any(|property| {
+                property.name == CHAT_REPLY_STREAM
+                    && property.value == FacePropertyValue::Text(FOLLOW_UP_STREAM.into())
+                    && face
+                        .text
+                        .iter()
+                        .any(|row| row.subject == property.subject && row.text == FOLLOW_UP)
+            }));
+            return self.replies.close();
         }
         if index == 1 {
             assert!(face.text.iter().any(|row| row.text == TYPED));
@@ -94,7 +124,6 @@ impl BodyForeOutputAdapter for StreamingOwner<'_> {
         if ordinal + 1 < SEGMENTS.len() {
             self.offer_one_segment(ordinal + 1)
         } else {
-            self.replies.close()?;
             // The ordinary committed spoken interaction is offered only after
             // all three reply rows appeared, using the same running Wake.
             self.interactions.observe_delivered(delivery)
@@ -135,7 +164,7 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
     )
     .unwrap();
     let replies =
-        BodyLiveForeQueue::for_resident_flow_plan(&checked, fore("reply"), control.clone(), 3)
+        BodyLiveForeQueue::for_resident_flow_plan(&checked, fore("reply"), control.clone(), 4)
             .unwrap();
     let whole_message = BodyLiveForeQueue::for_resident_flow_plan(
         &checked,
@@ -200,7 +229,7 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
         whole_message.status(),
         report.report().kernel_failure
     );
-    assert_eq!(owner.outputs, 6);
+    assert_eq!(owner.outputs, 7);
 
     assert!(owner
         .interactions
@@ -210,7 +239,7 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
         .text
         .iter()
         .any(|row| row.text == SPOKEN));
-    assert_eq!(replies.status().kernel_admitted, 3);
+    assert_eq!(replies.status().kernel_admitted, 4);
     assert!(actions.status().play_terminal);
     assert_eq!(
         owner.interactions.receipts.into_ledger().evidence().len(),

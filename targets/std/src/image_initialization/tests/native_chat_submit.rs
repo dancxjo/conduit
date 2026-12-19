@@ -101,7 +101,7 @@ fn selected_chat(authored_roles: bool) -> (crate::StdHost, conduit_core::Plan) {
         (
             "chat-face",
             PortDirection::Output,
-            if authored_roles { 6 } else { 3 },
+            if authored_roles { 7 } else { 3 },
             MAX_FACE_TOTAL_BYTES,
         ),
     ]
