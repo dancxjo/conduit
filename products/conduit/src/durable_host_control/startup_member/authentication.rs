@@ -32,7 +32,9 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let custody = crate::durable_host::current_joined_startup_custody(root)?;
+        let mut checked_image = None;
+        let custody =
+            crate::durable_host::current_joined_startup_custody(root, &mut checked_image)?;
         let retained = custody.credential();
         let pinned = custody.owner();
         let actual = self.host.advertisement();
@@ -89,7 +91,7 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
-            checked_drive_image: None,
+            checked_image,
             #[cfg(unix)]
             selected_tcp_cords: Default::default(),
             authentication: Authentication::Pending {
@@ -130,14 +132,13 @@ impl DurableHostRuntime {
             .birth_root
             .as_deref()
             .ok_or("member service has no installed state")?;
-        let pinned = crate::durable_host::current_joined_owner_pin(root)?;
         validate_current(
             &current.session,
             &challenge,
             self.host.advertisement(),
             root,
+            &mut current.checked_image,
         )?;
-        challenge.validate(&pinned, crate::durable_host::current_time_millis()?)?;
         let signature = owner_signature.0;
         conduit_body::FederatedReceivingSession::establish(
             challenge.federation.clone(),
@@ -159,8 +160,9 @@ pub(super) fn validate_current(
     challenge: &StartupOwnerChallenge,
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
+    checked_image: &mut Option<[u8; 32]>,
 ) -> Result<(), String> {
-    let custody = crate::durable_host::current_joined_startup_custody(root)?;
+    let custody = crate::durable_host::current_joined_startup_custody(root, checked_image)?;
     validate_custody(
         session,
         challenge,
@@ -170,7 +172,7 @@ pub(super) fn validate_current(
     )
 }
 
-pub(super) fn validate_custody(
+fn validate_custody(
     session: &Session,
     challenge: &StartupOwnerChallenge,
     actual: &conduit_core::HostAdvertisement,
