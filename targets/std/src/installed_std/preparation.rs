@@ -226,12 +226,20 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::SPOKEN_ARTIFACT_IMPLEMENTATION
             | conduit_std_offers::FACE_TEE_IMPLEMENTATION
             | conduit_std_offers::NO_INTERACTION_IMPLEMENTATION
+            | conduit_std_offers::SPOKEN_SEGMENT_FORWARD_IMPLEMENTATION
+            | conduit_std_offers::PLAYBACK_RECEIPT_FORWARD_IMPLEMENTATION
+            | conduit_std_offers::STANDING_SPOKEN_SHOW_IMPLEMENTATION
             | conduit_std_offers::STOPPABLE_MICROPHONE_PCM_IMPLEMENTATION
             | conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
             | conduit_std_offers::WHISPER_CLIPS_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
-            _ => return Err("ordinary driver has no selected remote backing layout".into()),
+            _ => {
+                return Err(format!(
+                    "ordinary driver has no selected remote backing layout: {}",
+                    placement.implementation_id
+                ));
+            }
         };
         bytes = slots
             .checked_mul(core::mem::size_of::<conduit_kernel::ValueRef>())
