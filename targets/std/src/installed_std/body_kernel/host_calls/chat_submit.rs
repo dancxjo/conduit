@@ -51,7 +51,10 @@ impl BodyKernel<'_> {
                         HostCallDisposition::Denied
                     },
                     output,
-                    failure: None,
+                    failure: output.is_none().then_some(conduit_kernel::Failure {
+                        code: conduit_kernel::FailureCode::HostCallDenied,
+                        detail: 0,
+                    }),
                 },
             )
             .map_err(|error| format!("complete Chat submission Host Call: {error:?}"))?;
