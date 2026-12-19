@@ -2958,10 +2958,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
                 host_calls.record(request)?;
                 body_conversation_context_host.accept(request, input)?;
                 continue;
-            } else if matches!(
-                contract.as_str(),
-                conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
-            ) {
+            } else if chat_state_back::accepts_contract(contract.as_str()) {
                 let host = chat_state_hosts.get_mut(usize::from(request.node.0))
                     .and_then(Option::as_mut)
                     .ok_or_else(|| "Chat state request has no prepared owner".to_string())?;

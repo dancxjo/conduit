@@ -128,8 +128,11 @@ impl<'a> BodyKernel<'a> {
                 && !(funding.is_some() && face_contributions::is_face_contribution_call(operation))
                 && !(funding.is_some()
                     && !live.is_empty()
-                    && operation.contract_id.as_str()
-                        == super::super::patchbay_interaction_factory::OPERATION)
+                    && matches!(
+                        operation.contract_id.as_str(),
+                        super::super::patchbay_interaction_factory::OPERATION
+                            | conduit_chat::CHAT_SUBMIT_HOST_CALL
+                    ))
                 && operation.contract_id.as_str()
                     != conduit_body_make::deployment_runtime_catalog::CRECHE_HOST_CALL
             {
