@@ -57,7 +57,6 @@ fn spoken_and_typed_values_can_share_one_checked_conversation() {
 
 #[test]
 fn ordinary_spoken_mask_accepts_the_chat_face_fore() {
-    use conduit_core::{kind_id, CheckedValueContract, StructuredInfoType};
     let source = concat!(
         include_str!("../../../plots/body-chat/committed-speech.conduit"),
         include_str!("../../../plots/spoken-mask/main.conduit"),
