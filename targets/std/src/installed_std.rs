@@ -189,6 +189,7 @@ mod rhythm_compare_back;
 pub(super) mod rhythm_compare_host;
 mod robotics_backs;
 mod robotics_effect;
+mod seeded_text_flow_back;
 mod sequence_normalization_back;
 mod simple_face_host;
 mod speech_recognition_adapter_back;

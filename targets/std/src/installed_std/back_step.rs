@@ -305,6 +305,7 @@ installed_step_dispatch!(
     FlowTeeScalar,
     StateSelectScalar,
     CurrentSample,
+    SeededTextFlow,
     CombineLatest,
     TodoCheckpoint,
     TodoCheckpointRead,

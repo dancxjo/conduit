@@ -136,6 +136,7 @@ pub(super) const FACTORIES: &[&BackFactory] = &[
     &FLOW_TEE_SCALAR_FACTORY,
     &STATE_SELECT_SCALAR_FACTORY,
     &CURRENT_SAMPLE_FACTORY,
+    &SEEDED_TEXT_FLOW_FACTORY,
     &super::super::current_sample_finite_back::FACTORY,
     &super::super::flow_coalesce_finite_back::FACTORY,
     &COMBINE_LATEST_FACTORY,
