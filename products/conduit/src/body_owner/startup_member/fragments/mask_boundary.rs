@@ -12,6 +12,8 @@ use conduit_std_host::{
     MemberFragmentPreparationReceipt,
 };
 
+mod standing;
+
 struct PendingFace {
     face: Face,
     submitted: bool,
@@ -19,6 +21,7 @@ struct PendingFace {
 
 pub(super) struct MaskBoundary {
     planned: PlannedMaskPlot,
+    standing: Option<standing::StandingShow>,
     fragment: FragmentId,
     input: PortId,
     output: PortId,
@@ -54,8 +57,16 @@ impl MaskBoundary {
         if planned.plan != chain.plan {
             return Err("cohort Mask differs from the sealed Body Plan".into());
         }
-        PlannedMaskPlot::admit(&planned.mask, &planned.plan)
-            .map_err(|_| "cohort playback currently requires an admitted single-Face Mask")?;
+        let standing = PlannedMaskPlot::admit_flow(&planned.mask, &planned.plan).is_ok();
+        if !standing {
+            PlannedMaskPlot::admit(&planned.mask, &planned.plan)
+                .map_err(|_| "cohort playback requires an admitted Mask")?;
+        }
+        let temporal = if standing {
+            PortTemporal::Flow { closes: true }
+        } else {
+            PortTemporal::Value
+        };
         let mut fragments = planned.plan.fragments.iter().filter(|fragment| {
             fragment.host_id == host.host_id
                 && fragment.boot_id == host.boot_id
@@ -69,7 +80,7 @@ impl MaskBoundary {
                 port.front_port_id == *name
                     && port.direction == direction
                     && port.track == ConnectionTrack::Payload
-                    && port.temporal == PortTemporal::Value
+                    && port.temporal == temporal
                     && port.value_kind.as_str() == kind
                     && port.selected_line.is_none()
             });
@@ -89,11 +100,13 @@ impl MaskBoundary {
             conduit_face::SHOW_VALUE_KIND,
         )?;
         let mut placements = fragment.placements.iter();
-        if !placements.any(|gear| gear.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND)
-            || !fragment
-                .placements
-                .iter()
-                .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND)
+        if !standing
+            && (!placements
+                .any(|gear| gear.kind_id.as_str() == conduit_face::DIRECT_FACE_WORDING_KIND)
+                || !fragment
+                    .placements
+                    .iter()
+                    .any(|gear| gear.kind_id.as_str() == conduit_face::SPOKEN_ARTIFACT_KIND))
         {
             return Err("cohort Mask requires ordinary direct wording and artifact custody".into());
         }
@@ -110,12 +123,20 @@ impl MaskBoundary {
         if speakers.next().is_some() {
             return Err("cohort Mask requires at most one exact speaker".into());
         }
+        if standing
+            && !fragment.placements.iter().any(|gear| {
+                gear.kind_id.as_str() == conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_PLAY_KIND
+            })
+        {
+            return Err("standing spoken Mask requires selected observed speech output".into());
+        }
         let fragment = fragment.fragment_id.clone();
         let bytes = vec![0; input.byte_capacity as usize];
         let input = input.front_port_id.clone();
         let output = output.front_port_id.clone();
         Ok(Some(Self {
             planned,
+            standing: standing.then(standing::StandingShow::default),
             fragment,
             input,
             output,
@@ -150,6 +171,17 @@ impl MaskBoundary {
             .get_mut(index)
             .filter(|fragment| fragment.identity() == play)
             .ok_or("cohort Mask fragment Play differs from its receipt")?;
+        if let Some(standing) = self.standing.as_mut() {
+            return standing.advance(
+                fragment.runtime_mut(),
+                play,
+                &self.planned,
+                &self.input,
+                &self.output,
+                &mut self.bytes,
+                face,
+            );
+        }
         if self.pending.is_none() {
             let Some(face) = face else {
                 return Ok(false);
@@ -286,6 +318,9 @@ impl MaskBoundary {
     }
 
     pub(super) fn current_show(&self, face: &Face) -> Option<&MaskShow> {
+        if let Some(standing) = &self.standing {
+            return standing.current_show(face);
+        }
         if self.speaker.is_some() && !self.confirmed_playback {
             return None;
         }
@@ -296,14 +331,22 @@ impl MaskBoundary {
     }
 
     pub(super) fn needs_face(&self) -> bool {
-        self.pending.is_none()
+        self.standing
+            .as_ref()
+            .map_or_else(|| self.pending.is_none(), |standing| !standing.is_pending())
     }
 
     pub(super) fn is_pending(&self) -> bool {
-        self.pending.is_some() && self.shown.is_none()
+        self.standing.as_ref().map_or_else(
+            || self.pending.is_some() && self.shown.is_none(),
+            standing::StandingShow::is_pending,
+        )
     }
 
     pub(super) fn receipt(&self) -> Option<serde_json::Value> {
+        if let Some(standing) = &self.standing {
+            return standing.receipt();
+        }
         if self.shown.is_none() && self.playback.is_none() {
             return None;
         }
