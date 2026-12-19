@@ -108,7 +108,18 @@ pub(crate) fn drive_member_turn(
     const IDLE_INTERVAL: Duration = Duration::from_millis(2);
     let deadline =
         Instant::now() + MAXIMUM_WINDOW.min(Duration::from_millis(remaining(expiry)?.into()));
+    const ORDINARY_SWEEPS: usize = 64;
+    const OBSERVED_SPEAKER_SWEEPS: usize = 384;
+    let maximum_sweeps = if active
+        .iter()
+        .any(|fragment| fragment.runtime().has_member_observed_speaker())
+    {
+        OBSERVED_SPEAKER_SWEEPS
+    } else {
+        ORDINARY_SWEEPS
+    };
     drive_sweeps(
+        maximum_sweeps,
         || Instant::now() < deadline,
         || drive_member_sweep(active, host, receipt, control, expiry, chat.as_mut()),
         || {
@@ -121,14 +132,14 @@ pub(crate) fn drive_member_turn(
 
 #[cfg(unix)]
 fn drive_sweeps(
+    maximum_sweeps: usize,
     within_budget: impl Fn() -> bool,
     mut sweep: impl FnMut() -> Result<FragmentRunProgress, String>,
     mut wait_for_work: impl FnMut(),
 ) -> Result<FragmentRunProgress, String> {
-    const MAXIMUM_SWEEPS: usize = 64;
     let mut progress = sweep()?;
     let mut made_progress = progress.progressed;
-    for _ in 1..MAXIMUM_SWEEPS {
+    for _ in 1..maximum_sweeps {
         // Extra sweeps service protected Cords. Preserve one owner-driven
         // turn when no live Cord can settle the evidence from another sweep.
         if progress.cords_terminal || !within_budget() {
@@ -262,6 +273,7 @@ mod tests {
         let mut sweeps = 0;
         let mut waits = 0;
         let observed = drive_sweeps(
+            64,
             || true,
             || {
                 sweeps += 1;
@@ -278,6 +290,7 @@ mod tests {
     fn drive_yields_to_owner_when_cords_are_terminal_and_kernel_is_live() {
         let mut sweeps = 0;
         let observed = drive_sweeps(
+            64,
             || true,
             || {
                 sweeps += 1;
@@ -298,6 +311,7 @@ mod tests {
         let within = Cell::new(true);
         let mut sweeps = 0;
         drive_sweeps(
+            64,
             || within.get(),
             || {
                 sweeps += 1;
@@ -313,6 +327,7 @@ mod tests {
     fn drive_stops_at_sweep_budget_when_always_ready() {
         let mut sweeps = 0;
         drive_sweeps(
+            64,
             || true,
             || {
                 sweeps += 1;
