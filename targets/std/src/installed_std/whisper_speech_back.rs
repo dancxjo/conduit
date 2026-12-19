@@ -79,28 +79,6 @@ const fn step_fail(code: FailureCode, detail: u16) -> StepOutcome {
 
 impl WhisperSpeechBack {}
 
-pub(super) fn execute(
-    adapter: Option<&mut crate::hosted_speech_recognition::WhisperSpeechAdapter>,
-    input: &[u8],
-    language: &conduit_language::LanguageRequest,
-    cancelled: impl FnMut() -> bool,
-) -> Result<Vec<u8>, crate::hosted_speech_recognition::WhisperFailure> {
-    adapter
-        .ok_or(crate::hosted_speech_recognition::WhisperFailure::MissingProvider)?
-        .recognize(input, language, cancelled)
-}
-
-pub(super) fn execute_clip(
-    adapter: Option<&mut crate::hosted_speech_recognition::WhisperSpeechAdapter>,
-    input: &[u8],
-    language: &conduit_language::LanguageRequest,
-    cancelled: impl FnMut() -> bool,
-) -> Result<Vec<u8>, crate::hosted_speech_recognition::WhisperFailure> {
-    adapter
-        .ok_or(crate::hosted_speech_recognition::WhisperFailure::MissingProvider)?
-        .recognize_clip(input, language, cancelled)
-}
-
 pub(super) fn failure_outcome(
     failure: crate::hosted_speech_recognition::WhisperFailure,
 ) -> HostCallOutcome {

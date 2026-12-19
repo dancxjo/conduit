@@ -79,6 +79,17 @@ impl StdHost {
                 lowered,
                 play.identity().play_sequence,
                 retention,
+                match self.speech_recognition.as_ref() {
+                    Some(recognizer) => Some(recognizer.discovery()),
+                    None if fragment.placements.iter().any(|placement| {
+                        placement.implementation_id.as_str()
+                            == conduit_std_offers::WHISPER_CLIP_SPEECH_IMPLEMENTATION
+                    }) =>
+                    {
+                        return Err("selected IMAGE recognition provider missing".into());
+                    }
+                    None => None,
+                },
             )?;
             runtime.attach_member_playback(fragment, self.playback.as_ref())?;
             runtime.prepare_speech_streams(fragment, self.speech_synthesis.as_ref())?;

@@ -76,6 +76,7 @@ mod spoken_artifact;
 mod spoken_mask;
 mod streaming_model;
 mod timer;
+mod whisper_clip;
 mod worker_text;
 pub use host_work::{RemoteHostWork, RemoteHostWorkRef};
 
@@ -110,8 +111,8 @@ pub struct InstalledRemoteFragment {
     speech_streams: speech_stream::Streams,
     spoken_mask: spoken_mask::Session,
     spoken_artifacts: spoken_artifact::Artifacts,
-    speech_commit: Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
     pcm_conversion: Option<pcm_conversion::PreparedConversion>,
+    pending_whisper_clip: Option<whisper_clip::PendingClip>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
 }
@@ -147,7 +148,7 @@ impl InstalledRemoteFragment {
         }
         let lowered = lower_plan_fragment(fragment)
             .map_err(|error| format!("lower remote std fragment: {error:?}"))?;
-        Self::prepare_lowered(fragment, lowered, play_sequence, retention)
+        Self::prepare_lowered(fragment, lowered, play_sequence, retention, None)
     }
 
     pub(crate) fn prepare_lowered(
@@ -155,12 +156,18 @@ impl InstalledRemoteFragment {
         lowered: LoweredPlanFragment,
         play_sequence: u64,
         retention: RemoteSignRetention,
+        recognizer: Option<&crate::hosted_speech_recognition::WhisperDiscovery>,
     ) -> Result<Self, String> {
         super::microphone_pcm_back::validate_fragment(fragment)?;
         super::finite_microphone_back::validate_fragment(fragment)?;
         validate_profile(&lowered)?;
-        let whisper_languages =
-            super::whisper_language::WhisperLanguages::prepare(fragment, &lowered.identity)?;
+        use super::whisper_language::WhisperLanguages;
+        let whisper_languages = match recognizer {
+            Some(discovery) => {
+                WhisperLanguages::prepare_selected(fragment, &lowered.identity, discovery)?
+            }
+            None => WhisperLanguages::prepare(fragment, &lowered.identity)?,
+        };
         let sessions = RemoteCordSessions::prepare(fragment, &lowered)?;
 
         let storage =
@@ -247,8 +254,8 @@ impl InstalledRemoteFragment {
             speech_streams: Vec::new(),
             spoken_mask: spoken_mask::Session::default(),
             spoken_artifacts: spoken_artifact::Artifacts::default(),
-            speech_commit: super::generated_speech_commit_back::prepare_hosts(fragment)?,
             pcm_conversion: None,
+            pending_whisper_clip: None,
             delivered_body_context: None,
             data_text_hosts,
         };
@@ -263,7 +270,7 @@ impl InstalledRemoteFragment {
         &mut self.sessions
     }
     pub(crate) fn retire_speech_commit(&mut self) {
-        for host in self.speech_commit.iter_mut().flatten() {
+        for host in self.generated_speech_commit_hosts.iter_mut().flatten() {
             host.cancel();
         }
     }
@@ -293,35 +300,6 @@ impl InstalledRemoteFragment {
             .scheduler
             .host_value(request.input.value)
             .map_err(|error| format!("read remote std text input: {error:?}"))?;
-        if matches!(
-            contract,
-            conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
-                | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
-                | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
-        ) {
-            let encoded = self
-                .speech_commit
-                .get_mut(usize::from(request.node.0))
-                .and_then(Option::as_mut)
-                .ok_or("member speech commit has no exact prepared host")?
-                .execute(contract, input)?;
-            let output = encoded
-                .map(|bytes| self.scheduler.store_host_value(bytes))
-                .transpose()
-                .map_err(|error| format!("store member committed speech segment: {error:?}"))?
-                .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
-                .transpose()
-                .map_err(|error| format!("bound member committed speech segment: {error:?}"))?;
-            self.complete_host_call(
-                request,
-                HostCallOutcome {
-                    disposition: HostCallDisposition::Completed,
-                    output,
-                    failure: None,
-                },
-            )?;
-            return Ok(true);
-        }
         if contract == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
             if !input.is_empty() {
                 return Err("remote body context request carries unexpected bytes".into());
@@ -740,15 +718,14 @@ impl InstalledRemoteFragment {
     }
     pub fn cancel(&mut self) -> Result<(), String> {
         self.pending_body_context = None;
+        self.pending_whisper_clip = None;
         for host in self.speech_window_hosts.iter_mut().flatten() {
             host.cancel();
         }
         for host in self.speech_result_stream_hosts.iter_mut().flatten() {
             host.cancel();
         }
-        for host in self.generated_speech_commit_hosts.iter_mut().flatten() {
-            host.cancel();
-        }
+        self.retire_speech_commit();
         self.model_output_buffer.clear();
         self.text_output_buffer.clear();
         self.scheduler
