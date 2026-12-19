@@ -167,9 +167,20 @@ pub(super) fn package_catalog() -> PackageCatalogContribution {
             source_check_initialization::metadata(),
         ),
     ]);
+    implementations.extend([
+        ollama_initialization::operation_metadata(
+            conduit_ai::LLM_GENERATE_FLOW_KIND,
+            conduit_ai::LOCAL_MODEL_IMPLEMENTATION,
+        ),
+        ollama_initialization::operation_metadata(
+            conduit_ai::LLM_GENERATE_REPLY_EVENTS_KIND,
+            conduit_ai::LOCAL_MODEL_REPLY_EVENTS_IMPLEMENTATION,
+        ),
+    ]);
     ryan_initialization::with_ryan(microphone_initialization::with_finite_pcm(
         PackageCatalogContribution {
             initialization_contracts: BTreeMap::from([
+                ollama_initialization::catalog_entry(),
                 (
                     CPU_IMPLEMENTATION.into(),
                     cpu_initialization::cpu_initialization_contract(),

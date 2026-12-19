@@ -73,6 +73,10 @@ impl StdHost {
         } else {
             None
         };
+        #[cfg(target_os = "linux")]
+        let ollama = super::ollama::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
@@ -80,6 +84,8 @@ impl StdHost {
             InitialBases {
                 microphone,
                 ryan,
+                #[cfg(target_os = "linux")]
+                ollama,
                 playback,
                 memory: Some(memory),
                 ..InitialBases::default()

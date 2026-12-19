@@ -22,6 +22,8 @@ pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod finite_microphone;
 mod initial_bases;
+#[cfg(target_os = "linux")]
+mod ollama;
 mod playback;
 mod presentation;
 mod quantity_face;

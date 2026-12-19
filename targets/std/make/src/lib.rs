@@ -18,6 +18,7 @@ mod environment_recording_history_initialization;
 #[cfg(target_os = "linux")]
 mod linux_builder;
 mod microphone_initialization;
+pub mod ollama_initialization;
 mod package_catalog;
 mod playback_initialization;
 mod quantity_initialization;
@@ -171,6 +172,7 @@ impl HostMakePackage for HostedMakePackage {
                 recognition_initialization::offer(),
                 ryan_initialization::offer(),
                 microphone_initialization::offer(),
+                ollama_initialization::offer(),
                 microphone_initialization::converted_offer(),
                 offer("clock/monotonic", "hosted/monotonic-clock@1", "base-clock"),
                 offer("serial/text", "hosted/serial@1", "base-serial"),

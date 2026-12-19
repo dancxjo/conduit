@@ -300,6 +300,9 @@ fn functional_offer(
     .build()
 }
 
+pub const OLLAMA_BASE_KIND: &str = "compute/ollama";
+pub const OLLAMA_PROVIDER_IMPLEMENTATION: &str = "std/ollama-generation-provider@1";
+
 /// Exact accepted std realization corresponding to every portable nucleus contract.
 pub fn supported_nucleus_offers() -> Vec<CapabilityOffer> {
     vec![

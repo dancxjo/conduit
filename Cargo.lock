@@ -2161,6 +2161,7 @@ dependencies = [
 name = "conduit-host-hosted"
 version = "0.1.0"
 dependencies = [
+ "conduit-ai",
  "conduit-body-make",
  "conduit-core",
  "conduit-host-make",

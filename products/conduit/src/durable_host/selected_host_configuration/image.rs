@@ -97,6 +97,7 @@ impl Selection {
         if checked.configuration().bases.iter().any(|base| {
             base.kind == "audio/microphone"
                 || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                || base.kind == conduit_std_offers::OLLAMA_BASE_KIND
         }) {
             if self.requires_scanout()?
                 || checked.configuration().bases.iter().any(|base| {
@@ -106,10 +107,14 @@ impl Selection {
                             "audio/microphone"
                                 | "audio/speaker"
                                 | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                                | conduit_std_offers::OLLAMA_BASE_KIND
                         )
                 })
             {
-                return Err("selected audio IMAGE requires its independent equipment scope".into());
+                return Err(
+                    "selected audio or Ollama IMAGE requires its independent equipment scope"
+                        .into(),
+                );
             }
             let speaker = self.prepare_playback(&config.boot_id, config.offer_generation)?;
             return StdHost::from_selected_timer_and_audio_image(

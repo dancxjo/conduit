@@ -17,6 +17,8 @@ pub(crate) struct InitialBases<'a> {
     pub(crate) recognition: Option<super::InitialWhisper>,
     pub(crate) microphone: Option<super::finite_microphone::InitialMicrophone>,
     pub(crate) ryan: Option<ryan::InitialRyan>,
+    #[cfg(target_os = "linux")]
+    pub(crate) ollama: Option<super::ollama::InitialOllama>,
     pub(crate) memory: Option<StagedImageMemory<'a>>,
     pub(crate) playback: Option<(
         crate::hosted_audio::HostedPlaybackSelection,
@@ -45,6 +47,18 @@ impl InitialBases<'_> {
         ]
         .into_iter()
         .flatten()
+        .chain(self.ollama_entry())
+    }
+
+    fn ollama_entry(&self) -> Option<&BaseProviderEntry> {
+        #[cfg(target_os = "linux")]
+        {
+            self.ollama.as_ref().map(|ollama| &ollama.entry)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     }
 
     pub(super) fn has_body_residence(&self) -> bool {
@@ -310,6 +324,10 @@ impl InitialBases<'_> {
         }
         if let Some(microphone) = self.microphone.take() {
             _host.microphone = Some(microphone.adapter);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(ollama) = self.ollama.take() {
+            _host.local_model = Some(Box::new(ollama.adapter));
         }
         if let Some(voice) = self.ryan.take() {
             _host.speech_synthesis = Some(voice.adapter);
