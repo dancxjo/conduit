@@ -13,6 +13,7 @@ mod executable_identity;
 mod fake;
 mod playback_identity;
 mod proof;
+mod reply_playback;
 mod selected_identity;
 mod staged;
 pub(crate) mod startup_chime;
@@ -151,7 +152,31 @@ impl HostedPlaybackSelection {
         self.delivery_mode == PlaybackDeliveryMode::Direct
     }
 
+    /// Describe the reply-aware drain path for this selected direct speaker.
+    pub fn observed_reply_realization(&self, host_id: HostId) -> Option<RealizationAdvertisement> {
+        self.uses_direct_playback().then(|| {
+            self.playback_realization(
+                host_id,
+                "audio-play-observed-pcm-replies",
+                "drain-at-reply-boundary-stop-on-cancel",
+            )
+        })
+    }
+
     pub fn realization_advertisement(&self, host_id: HostId) -> RealizationAdvertisement {
+        self.playback_realization(
+            host_id,
+            "audio-play-alsa-hw",
+            "drain-on-input-close-stop-on-cancel",
+        )
+    }
+
+    fn playback_realization(
+        &self,
+        host_id: HostId,
+        capability: &str,
+        drain_policy: &str,
+    ) -> RealizationAdvertisement {
         use conduit_semantic_catalog::*;
         let profile = compatibility_profile();
         let mut characteristics = sound_profile_characteristics(&profile);
@@ -187,10 +212,7 @@ impl HostedPlaybackSelection {
                     }
                 },
             ),
-            label(
-                AUDIO_DRAIN_POLICY_CHARACTERISTIC,
-                "drain-on-input-close-stop-on-cancel",
-            ),
+            label(AUDIO_DRAIN_POLICY_CHARACTERISTIC, drain_policy),
             label(
                 AUDIO_TIMING_CLASS_CHARACTERISTIC,
                 "hosted-best-effort-measured",
@@ -208,7 +230,7 @@ impl HostedPlaybackSelection {
             host_id,
             boot_id: self.boot_id.clone(),
             offer_generation: self.offer_generation,
-            capability_id: CapabilityId::from("audio-play-alsa-hw"),
+            capability_id: CapabilityId::from(capability),
             characteristics,
         }
     }
@@ -259,6 +281,7 @@ pub(crate) enum PlaybackSession {
     #[cfg(test)]
     Fake(fake::FakePlaybackSession),
     Staged(staged::StagedPlaybackSession),
+    Observed(Box<reply_playback::ReplyPlayback>),
 }
 
 impl PlaybackSession {
@@ -267,6 +290,70 @@ impl PlaybackSession {
             return staged::StagedPlaybackSession::prepare(selection).map(Self::Staged);
         }
         Ok(Self::resolved_direct(selection))
+    }
+
+    pub(crate) fn resolved_observed(selection: HostedPlaybackSelection) -> Result<Self, String> {
+        if !selection.uses_direct_playback() {
+            return Err("observed reply playback requires the selected direct speaker".into());
+        }
+        Ok(Self::Observed(Box::new(
+            reply_playback::ReplyPlayback::new(selection),
+        )))
+    }
+
+    pub(crate) fn reply_event(
+        &mut self,
+        input: &[u8],
+    ) -> Result<Option<conduit_audio::ReplyPlaybackCompletion>, PlaybackFailure> {
+        match self {
+            Self::Observed(session) => session.event(input),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn poll_reply_input(
+        &mut self,
+        input: &[u8],
+    ) -> Result<std::task::Poll<Option<conduit_audio::ReplyPlaybackCompletion>>, PlaybackFailure>
+    {
+        match self {
+            Self::Observed(session) => session.poll_event(input, true),
+            Self::Alsa(session) => session
+                .poll_write_frame(input)
+                .map(|poll| poll.map(|()| None)),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
+    pub(crate) fn poll_input_close(
+        &mut self,
+    ) -> Result<std::task::Poll<Option<conduit_audio::ReplyPlaybackCompletion>>, PlaybackFailure>
+    {
+        use std::task::Poll;
+        match self {
+            Self::Observed(session) => session.finish().map(|()| Poll::Ready(None)),
+            Self::Alsa(session) => session.poll_drain().map(|poll| poll.map(|()| None)),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
+    fn drained_pcm(&self) -> Result<conduit_audio::ObservedPcmDrain, PlaybackFailure> {
+        match self {
+            Self::Alsa(session) => session.drained_pcm(),
+            #[cfg(test)]
+            Self::Fake(session) => session.drained_pcm(),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
+    }
+
+    fn reset_drained_reply(&mut self) -> Result<(), PlaybackFailure> {
+        match self {
+            Self::Alsa(session) => session.reset_drained_reply(),
+            #[cfg(test)]
+            Self::Fake(session) => session.reset_drained_reply(),
+            _ => Err(PlaybackFailure::InvalidLifecycle),
+        }
     }
 
     fn resolved_direct(selection: HostedPlaybackSelection) -> Self {
@@ -283,6 +370,7 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.write_frame(encoded),
             Self::Staged(session) => session.write_frame(encoded),
+            Self::Observed(_) => Err(PlaybackFailure::InvalidLifecycle),
         }
     }
 
@@ -292,6 +380,7 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.drain(),
             Self::Staged(session) => session.drain(),
+            Self::Observed(session) => session.finish(),
         }
     }
 
@@ -301,6 +390,7 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.stop(),
             Self::Staged(session) => session.stop(),
+            Self::Observed(session) => session.stop(),
         }
     }
 
@@ -310,6 +400,7 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.lifecycle(),
             Self::Staged(session) => session.lifecycle(),
+            Self::Observed(session) => session.lifecycle(),
         }
     }
 
@@ -319,6 +410,7 @@ impl PlaybackSession {
             #[cfg(test)]
             Self::Fake(session) => session.report(),
             Self::Staged(session) => session.report(),
+            Self::Observed(session) => session.report(),
         }
     }
 }

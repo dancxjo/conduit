@@ -1,24 +1,25 @@
 //! Poll the selected playback process from the original member fragment.
 use super::*;
-use crate::hosted_audio::{AlsaAplaySession, HostedPlaybackSelection};
+use crate::hosted_audio::{HostedPlaybackSelection, PlaybackSession};
 use crate::installed_std::audio_play_back;
 use conduit_kernel::scheduler::HostCallCancellation;
 use std::task::Poll;
 
 pub(super) struct RemotePlayback {
     node: conduit_kernel::NodeId,
-    session: AlsaAplaySession,
+    session: PlaybackSession,
+    operation: &'static str,
     pending: Option<HostCallRequest>,
 }
 
 fn selected_output<'a>(
     fragment: &'a PlanFragment,
     speaker: Option<&'a HostedPlaybackSelection>,
-) -> Result<Option<(&'a conduit_core::PlacementId, &'a HostedPlaybackSelection)>, String> {
-    let mut placements = fragment.placements.iter().filter(|placement| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-    });
+) -> Result<Option<(&'a conduit_core::PlannedGear, &'a HostedPlaybackSelection)>, String> {
+    let mut placements = fragment
+        .placements
+        .iter()
+        .filter(|placement| audio_play_back::supports(placement));
     let Some(placement) = placements.next() else {
         return Ok(None);
     };
@@ -29,7 +30,7 @@ fn selected_output<'a>(
     if !selected.uses_direct_playback() {
         return Err("member playback needs the checked direct ALSA pipe".into());
     }
-    Ok(Some((&placement.placement_id, selected)))
+    Ok(Some((placement, selected)))
 }
 
 impl InstalledRemoteFragment {
@@ -53,10 +54,7 @@ impl InstalledRemoteFragment {
         fragment: &PlanFragment,
         speaker: Option<&HostedPlaybackSelection>,
     ) -> Result<usize, String> {
-        let has_playback = fragment.placements.iter().any(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-        });
+        let has_playback = fragment.placements.iter().any(audio_play_back::supports);
         if !has_playback {
             return Ok(0);
         }
@@ -75,24 +73,35 @@ impl InstalledRemoteFragment {
         speaker: Option<&HostedPlaybackSelection>,
     ) -> Result<(), String> {
         if let Some((placement, selected)) = selected_output(fragment, speaker)? {
+            let observed = placement.implementation_id.as_str()
+                == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION;
+            let operation = if observed {
+                conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_OPERATION
+            } else {
+                audio_play_back::HOST_CALL
+            };
             let mut nodes = self
                 .lowered
                 .nodes
                 .iter()
-                .filter(|node| &node.placement_id == placement);
+                .filter(|node| node.placement_id == placement.placement_id);
             let node = nodes
                 .next()
                 .filter(|_| nodes.next().is_none())
                 .ok_or("member speaker lacks one exact lowered placement")?
                 .node;
-            if !self.lowered.host_calls.iter().any(|call| {
-                call.node == node && call.contract_id.as_str() == audio_play_back::HOST_CALL
-            }) {
+            if !self
+                .lowered
+                .host_calls
+                .iter()
+                .any(|call| call.node == node && call.contract_id.as_str() == operation)
+            {
                 return Err("member speaker lacks the planned playback Host Call".into());
             }
             self.playback = Some(RemotePlayback {
                 node,
-                session: AlsaAplaySession::resolved(selected.clone()),
+                session: audio_play_back::prepare_session(placement, Some(selected))?,
+                operation,
                 pending: None,
             });
         }
@@ -103,14 +112,18 @@ impl InstalledRemoteFragment {
         &mut self,
         request: HostCallRequest,
     ) -> Result<bool, String> {
-        if self.host_request_view(request)?.contract_id.as_str() != audio_play_back::HOST_CALL {
+        let contract = self.host_request_view(request)?.contract_id;
+        if !audio_play_back::supports_call(contract.as_str()) {
             return Ok(false);
         }
         let playback = self
             .playback
             .as_mut()
             .ok_or("member playback session is absent")?;
-        if playback.pending.is_some() || playback.node != request.node {
+        if playback.pending.is_some()
+            || playback.node != request.node
+            || playback.operation != contract.as_str()
+        {
             return Err(
                 "member playback request differs from its original pending operation".into(),
             );
@@ -131,11 +144,11 @@ impl InstalledRemoteFragment {
             .host_value(request.input.value)
             .map_err(|error| format!("read retained playback input: {error:?}"))?;
         let result = if input == audio_play_back::DRAIN_MARKER {
-            playback.session.poll_drain()
+            playback.session.poll_input_close()
         } else {
             #[cfg(target_os = "linux")]
             {
-                playback.session.poll_write_frame(input)
+                playback.session.poll_reply_input(input)
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -144,11 +157,21 @@ impl InstalledRemoteFragment {
         };
         let outcome = match result {
             Ok(Poll::Pending) => return Ok(false),
-            Ok(Poll::Ready(())) => HostCallOutcome {
-                disposition: HostCallDisposition::Completed,
-                output: None,
-                failure: None,
-            },
+            Ok(Poll::Ready(completion)) => {
+                playback.pending = None;
+                let output = completion
+                    .map(|completion| self.store_host_value(&completion.encode()))
+                    .transpose()?;
+                self.complete_host_call(
+                    request,
+                    HostCallOutcome {
+                        disposition: HostCallDisposition::Completed,
+                        output,
+                        failure: None,
+                    },
+                )?;
+                return Ok(true);
+            }
             Err(error) => audio_play_back::failure_outcome(error),
         };
         playback.pending = None;

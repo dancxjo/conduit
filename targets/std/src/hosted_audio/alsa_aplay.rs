@@ -124,6 +124,43 @@ impl AlsaAplaySession {
         }
     }
 
+    pub(super) fn drained_pcm(&self) -> Result<conduit_audio::ObservedPcmDrain, PlaybackFailure> {
+        if !(matches!(
+            self.lifecycle,
+            PlaybackLifecycle::Drained | PlaybackLifecycle::StoppedClosed
+        )) || self.metrics.blocks_committed == 0
+        {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        Ok(conduit_audio::ObservedPcmDrain {
+            frames: self.metrics.frames_committed,
+            blocks: self.metrics.blocks_committed,
+            pcm_sha256: self.committed_pcm.clone().finalize().into(),
+        })
+    }
+
+    pub(super) fn reset_drained_reply(&mut self) -> Result<(), PlaybackFailure> {
+        if !matches!(
+            self.lifecycle,
+            PlaybackLifecycle::Drained | PlaybackLifecycle::StoppedClosed
+        ) || self.metrics.blocks_committed == 0
+            || self.child.is_some()
+            || self.stdin.is_some()
+        {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        self.lifecycle = PlaybackLifecycle::ResolvedAvailable;
+        #[cfg(target_os = "linux")]
+        {
+            self.poll_writes = false;
+        }
+        self.metrics = PlaybackMetrics::new();
+        self.committed_pcm = Sha256::new();
+        self.expected_start_frame = None;
+        self.play_started = None;
+        Ok(())
+    }
+
     pub const fn lifecycle(&self) -> PlaybackLifecycle {
         self.lifecycle
     }

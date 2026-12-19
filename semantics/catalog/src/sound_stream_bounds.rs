@@ -52,7 +52,7 @@ pub fn audio_continuous_play_contract() -> StandardKindContract {
 
 pub const AUDIO_OBSERVED_REPLY_PLAY_KIND: &str = "audio/play-observed-pcm-replies";
 pub const AUDIO_OBSERVED_REPLY_PLAY_REVISION: &str =
-    "conduit.std/audio-play-observed-pcm-replies@2";
+    "conduit.std/audio-play-observed-pcm-replies@3";
 pub const AUDIO_OBSERVED_REPLY_INPUT_BYTES: u32 =
     AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 pub(super) const AUDIO_OBSERVED_REPLY_QUEUE_ITEMS: u16 = 3;

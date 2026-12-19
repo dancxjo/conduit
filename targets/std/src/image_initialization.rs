@@ -109,6 +109,11 @@ impl StdHost {
                     .any(|offer| offer.implementation.implementation_id.as_str() == id)
             }) || initial.supports_native_implementation(id)
                 || (has_playback && matches!(id, conduit_std_offers::STARTUP_CHIME_IMPLEMENTATION))
+                || (id == conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
+                    && initial
+                        .playback
+                        .as_ref()
+                        .is_some_and(|speaker| speaker.uses_direct_playback()))
         };
         if !manifest.target.starts_with("std/")
             || manifest.implementations.is_empty()

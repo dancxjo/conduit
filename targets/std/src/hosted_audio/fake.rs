@@ -106,6 +106,31 @@ impl FakePlaybackSession {
         Ok(())
     }
 
+    pub(super) fn drained_pcm(&self) -> Result<conduit_audio::ObservedPcmDrain, PlaybackFailure> {
+        if !(self.lifecycle == PlaybackLifecycle::StoppedClosed)
+            || self.metrics.blocks_committed == 0
+        {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        Ok(conduit_audio::ObservedPcmDrain {
+            frames: self.metrics.frames_committed,
+            blocks: self.metrics.blocks_committed,
+            pcm_sha256: self.committed_pcm.clone().finalize().into(),
+        })
+    }
+
+    pub(super) fn reset_drained_reply(&mut self) -> Result<(), PlaybackFailure> {
+        if self.lifecycle != PlaybackLifecycle::StoppedClosed || self.metrics.blocks_committed == 0
+        {
+            return Err(PlaybackFailure::InvalidLifecycle);
+        }
+        self.lifecycle = PlaybackLifecycle::ResolvedAvailable;
+        self.metrics = PlaybackMetrics::new();
+        self.committed_pcm = Sha256::new();
+        self.expected_start_frame = None;
+        Ok(())
+    }
+
     pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {
         self.lifecycle = PlaybackLifecycle::DrainRequested;
         if self.behavior == FakePlaybackBehavior::ProviderLossOnDrain {
