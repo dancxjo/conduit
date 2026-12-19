@@ -363,20 +363,34 @@ pub(super) fn prepare_window_hosts(
         .collect()
 }
 
+fn selects_result(placement: &conduit_core::PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
+}
+
+pub(super) fn result_hosts_backing_bytes(
+    fragment: &conduit_core::PlanFragment,
+) -> Result<usize, String> {
+    if !fragment.placements.iter().any(selects_result) {
+        return Ok(0);
+    }
+    fragment
+        .placements
+        .len()
+        .checked_mul(core::mem::size_of::<Option<SpeechResultToEventStreamHost>>())
+        .ok_or_else(|| "speech result host table backing overflow".into())
+}
+
 pub(super) fn prepare_result_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<SpeechResultToEventStreamHost>> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::SPEECH_RESULT_TO_EVENT_STREAM_STD_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_result) {
         return Vec::new();
     }
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(SpeechResultToEventStreamHost::new))
+        .map(|placement| selects_result(placement).then(SpeechResultToEventStreamHost::new))
         .collect()
 }
 
