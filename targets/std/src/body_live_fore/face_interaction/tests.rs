@@ -177,7 +177,7 @@ fn face_interaction_queue_admits_its_ledger_before_exposing_the_value() {
 }
 
 #[test]
-fn face_interaction_plan_refuses_an_additional_input() {
+fn cohort_interaction_binds_only_its_local_input_alongside_other_ingress() {
     let source = SOURCE
         .replace(
             ">> interaction: FaceInteraction...|",
@@ -207,6 +207,21 @@ fn face_interaction_plan_refuses_an_additional_input() {
         3
     )
     .is_err());
+    let fragment = &plan.fragments[0];
+    assert!(BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+        fragment,
+        "interaction",
+        RunControl::default(),
+        1,
+        3,
+    )
+    .is_err());
+    let control = RunControl::default();
+    let cohort =
+        BodyLiveForeQueue::for_cohort_local_flow(fragment, "interaction", control.clone(), 1, 3)
+            .unwrap();
+    assert_eq!(cohort.port(), interaction);
+    assert!(cohort.matches_local_flow_fragment(fragment, &control));
 }
 
 fn connected_chat_face() -> conduit_face::Face {
