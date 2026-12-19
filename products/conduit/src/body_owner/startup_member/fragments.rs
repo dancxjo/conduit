@@ -215,17 +215,27 @@ impl Owner {
             pressured: false,
         };
         for member in &mut cohort.prepared {
-            let progress = match member.carrier.drive_fragments(&member.receipt)? {
+            member.carrier.send_fragment_drive(&member.receipt)?;
+        }
+        let mut refusal = None;
+        for member in &mut cohort.prepared {
+            let progress = match member.carrier.receive_fragment_drive(&member.receipt)? {
                 super::carrier::DriveReply::Progress(progress) => progress,
                 super::carrier::DriveReply::Refused(code) => {
-                    cohort.drive_refused = true;
-                    return Err(format!("member refused to drive fragments: {code}"));
+                    refusal.get_or_insert(code);
+                    continue;
                 }
             };
             result.progressed |= progress.progressed;
             result.kernels_drained &= progress.kernels_drained;
             result.cords_terminal &= progress.cords_terminal;
             result.pressured |= progress.pressured;
+        }
+        // Cancellation after a refusal requires the responses from the whole
+        // round. A missing response leaves the original cohort uncertain.
+        if let Some(code) = refusal {
+            cohort.drive_refused = true;
+            return Err(format!("member refused to drive fragments: {code}"));
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
