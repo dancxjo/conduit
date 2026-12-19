@@ -17,6 +17,8 @@ pub(super) struct BodyChatPromptBack {
     next_request: u32,
     queued_human: Option<ValueRef>,
     emit_human: bool,
+    context_ready: bool,
+    awaiting_response: bool,
     closed: [bool; 3],
 }
 
@@ -40,6 +42,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
                         self.queued_human = None;
+                        self.awaiting_response = io.input_connected(PortId(1));
                     } else {
                         let output_port = PortId(2);
                         let publish = io.output_connected(output_port);
@@ -48,6 +51,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                         }
                         io.consume_host_completion()
                             .expect("observed Body Chat response completion");
+                        self.awaiting_response = false;
                         if publish {
                             io.send(output_port, output.value)
                                 .expect("ready Body Chat response output");
@@ -59,6 +63,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 (HostCallDisposition::Completed, None, None) => {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
+                    self.context_ready = true;
                     self.pending = None;
                     return StepOutcome::Progress;
                 }
@@ -69,7 +74,10 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        for port in [2_u16, 1, 0] {
+            if port == 0 && (!self.context_ready || self.awaiting_response) {
+                continue;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
@@ -101,6 +109,9 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         for port in 0..3_u16 {
             let id = PortId(port);
             if io.input_closed(id) && !self.closed[usize::from(port)] {
+                if (port == 2 && !self.context_ready) || (port == 1 && self.awaiting_response) {
+                    return step_fail(FailureCode::InvalidLifecycle, 7);
+                }
                 io.consume_closed(id)
                     .expect("observed Body Chat input closure");
                 self.closed[usize::from(port)] = true;
@@ -250,6 +261,8 @@ fn prepare(
         next_request: 0,
         queued_human: None,
         emit_human: false,
+        context_ready: false,
+        awaiting_response: false,
         closed: [false; 3],
     }))
 }
@@ -297,6 +310,60 @@ mod tests {
     }
 
     #[test]
+    fn prompt_waits_for_context_and_prior_response_before_requesting_the_next_turn() {
+        let text = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 1,
+        };
+        let mut back = BodyChatPromptBack {
+            pending: None,
+            next_request: 0,
+            queued_human: None,
+            emit_human: false,
+            context_ready: false,
+            awaiting_response: false,
+            closed: [false; 3],
+        };
+        let bytes = StepInputBytes::test_frame([Some(b"x"), None, Some(b"c")], None);
+        let mut early =
+            StepIo::test_frame([Some(text), None, None], [false; 3], [None; 3], None, 8);
+        assert_eq!(back.step(&mut early, &bytes), StepOutcome::Await);
+        assert!(early.test_host_request().is_none());
+
+        let mut both = StepIo::test_frame(
+            [Some(text), None, Some(text)],
+            [false; 3],
+            [None; 3],
+            None,
+            8,
+        );
+        assert_eq!(back.step(&mut both, &bytes), StepOutcome::Progress);
+        assert_eq!(
+            both.test_host_request().map(|(_, call, _)| call),
+            Some(HostCallId(2))
+        );
+
+        back.pending = None;
+        back.context_ready = true;
+        back.awaiting_response = true;
+        let mut next = StepIo::test_frame([Some(text), None, None], [false; 3], [None; 3], None, 8);
+        assert_eq!(back.step(&mut next, &bytes), StepOutcome::Await);
+        let mut prior = StepIo::test_frame(
+            [Some(text), Some(text), None],
+            [false; 3],
+            [None; 3],
+            None,
+            8,
+        );
+        assert_eq!(back.step(&mut prior, &bytes), StepOutcome::Progress);
+        assert_eq!(
+            prior.test_host_request().map(|(_, call, _)| call),
+            Some(HostCallId(1))
+        );
+    }
+
+    #[test]
     fn recorded_response_can_finish_without_a_presentation_route() {
         let request = RequestId(1);
         let value = ValueRef {
@@ -314,6 +381,8 @@ mod tests {
             next_request: 2,
             queued_human: None,
             emit_human: false,
+            context_ready: true,
+            awaiting_response: true,
             closed: [false; 3],
         };
         let bytes = StepInputBytes::test_frame([None; 3], None);
