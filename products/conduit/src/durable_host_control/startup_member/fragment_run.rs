@@ -35,7 +35,15 @@ impl MemberRun {
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
-        authentication::validate_current(&self.session, authenticated, host.advertisement(), root)?;
+        let (credential, owner) =
+            crate::durable_host::current_joined_drive_custody(root, &mut self.checked_drive_image)?;
+        authentication::validate_custody(
+            &self.session,
+            authenticated,
+            host.advertisement(),
+            &credential,
+            &owner,
+        )?;
         if self
             .fragments
             .as_ref()
