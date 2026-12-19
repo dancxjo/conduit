@@ -215,3 +215,59 @@ fn exact_structured_seed_waits_under_pressure_without_allocation_or_schema_subst
     );
     assert_eq!(io.test_output(PortId(0)), None);
 }
+
+#[test]
+fn text_flow_keeps_two_replies_in_order_under_output_pressure() {
+    let text = kind_id(conduit_core::TEXT_INFO_ID);
+    let contract = CheckedValueContract::new(text.clone(), 256, vec![]).unwrap();
+    let schema = StructuredInfoType::leaf(text).unwrap();
+    let mut back = SeededStateBack::prepare_flow(&contract, &schema).unwrap();
+    let seed = reference(1, b"");
+    let first = reference(2, b"First reply.");
+    let second = reference(3, b"Second reply.");
+
+    let mut io = StepIo::test_frame(
+        [Some(seed), Some(first)],
+        [false; 2],
+        [Some(256), None],
+        None,
+        16,
+    );
+    assert_eq!(
+        back.step(
+            &mut io,
+            &StepInputBytes::test_frame([Some(b""), Some(b"First reply.")], None)
+        ),
+        StepOutcome::Progress
+    );
+    assert_eq!(io.test_output(PortId(0)), Some(seed));
+    assert!(!io.test_consumed(PortId(1)));
+    <SeededStateBack as StepBack<2>>::step_committed(&mut back);
+
+    let mut previous = seed;
+    for (reply, bytes) in [
+        (first, &b"First reply."[..]),
+        (second, &b"Second reply."[..]),
+    ] {
+        let mut blocked = StepIo::test_frame([None, Some(reply)], [false; 2], [None; 2], None, 16);
+        let input = StepInputBytes::test_frame([None, Some(bytes)], None);
+        assert_eq!(back.step(&mut blocked, &input), StepOutcome::Await);
+        assert!(!blocked.test_consumed(PortId(1)));
+        assert_eq!(back.held, Some(previous));
+
+        let mut ready =
+            StepIo::test_frame([None, Some(reply)], [false; 2], [Some(256), None], None, 16);
+        assert_eq!(back.step(&mut ready, &input), StepOutcome::Progress);
+        assert_eq!(ready.test_output(PortId(0)), Some(reply));
+        assert!(ready.test_discards().contains(&Some(previous)));
+        <SeededStateBack as StepBack<2>>::step_committed(&mut back);
+        previous = reply;
+    }
+
+    let mut io = StepIo::test_frame([None, None], [false, true], [None; 2], None, 16);
+    assert_eq!(
+        back.step(&mut io, &StepInputBytes::test_frame([None; 2], None)),
+        StepOutcome::Complete
+    );
+    assert!(io.test_discards().contains(&Some(second)));
+}

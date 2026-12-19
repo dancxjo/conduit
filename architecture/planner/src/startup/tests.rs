@@ -168,3 +168,52 @@ fn initialized_heterogeneous_state_cuts_only_its_declared_update() {
     state.semantic_contract.laws.pop();
     assert_eq!(startup_order(&placements, &connections).unwrap(), None);
 }
+
+#[test]
+fn text_feedback_keeps_the_source_seed_as_a_startup_dependency() {
+    let (mut placements, mut connections) = fixture();
+    let value = CheckedValueContract::new(kind_id(TEXT_INFO_ID), 256, vec![]).unwrap();
+    let schema = StructuredInfoType::leaf(kind_id(TEXT_INFO_ID)).unwrap();
+    let kind =
+        conduit_semantic_catalog::seeded_state_flow_semantic_contract(&value, &schema).unwrap();
+    let state_id = connections[0].source_placement_id.clone();
+    let state = placements
+        .iter_mut()
+        .find(|placement| placement.placement_id == state_id)
+        .unwrap();
+    state.kind_id = kind.kind_id.clone();
+    state.kind_contract_revision = kind.kind_contract_revision.clone();
+    state.inputs = kind.inputs.clone();
+    state.outputs = kind.outputs.clone();
+    state.semantic_contract = kind.semantic_contract();
+    state.limits = kind.limits;
+    for connection in &mut connections {
+        connection.value_kind = kind_id(TEXT_INFO_ID);
+        connection.temporal = PortTemporal::Flow { closes: true };
+    }
+    connections[0].source_port_id = port_id("current");
+
+    let seed_id = PlacementId::from("fixture/text-feedback-seed");
+    let mut seed = placements
+        .iter()
+        .find(|placement| placement.placement_id != state_id)
+        .unwrap()
+        .clone();
+    seed.placement_id = seed_id.clone();
+    seed.host_calls.clear();
+    placements.push(seed);
+    let mut seed_cord = connections[1].clone();
+    seed_cord.source_placement_id = seed_id.clone();
+    seed_cord.sink_port_id = port_id("seed");
+    connections.push(seed_cord);
+
+    assert!(startup_order(&placements, &connections).unwrap().is_some());
+    let dependencies = startup_dependencies(&placements, &connections).unwrap();
+    assert_eq!(dependencies.len(), 2);
+    assert!(dependencies.contains(&StartupDependency {
+        prerequisite_placement_id: state_id,
+        dependent_placement_id: seed_id,
+    }));
+    connections[1].sink_port_id = port_id("seed");
+    assert_eq!(startup_order(&placements, &connections).unwrap(), None);
+}
