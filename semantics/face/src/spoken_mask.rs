@@ -22,6 +22,7 @@ pub const SPOKEN_ARTIFACT_KIND: &str = "face/spoken-artifact";
 pub const GENERATED_MANIFESTATION_TO_SPEECH_STREAM_KIND: &str =
     "face/generated-manifestation-speech-stream";
 pub const ARTIFACT_ACKNOWLEDGED_SHOW_KIND: &str = "face/artifact-acknowledged-show";
+pub const STANDING_SPOKEN_SHOW_KIND: &str = "face/standing-spoken-show";
 pub const CLOSING_NO_INTERACTION_KIND: &str = "face/no-interaction";
 pub const DIRECT_FACE_WORDING_KIND: &str = "face/direct-face-wording";
 pub const DIRECT_ARTIFACT_SHOW_KIND: &str = "face/direct-artifact-show";
@@ -409,6 +410,21 @@ pub fn spoken_mask_kinds() -> alloc::vec::Vec<conduit_core::Kind> {
                 crate::SHOW_VALUE_KIND,
                 PortDirection::Output,
                 PortTemporal::Value,
+            )],
+        ),
+        kind(
+            STANDING_SPOKEN_SHOW_KIND,
+            alloc::vec![port(
+                "face",
+                crate::FACE_VALUE_KIND,
+                PortDirection::Input,
+                PortTemporal::Flow { closes: true },
+            )],
+            alloc::vec![port(
+                "show",
+                crate::SHOW_VALUE_KIND,
+                PortDirection::Output,
+                PortTemporal::Flow { closes: true },
             )],
         ),
         kind(

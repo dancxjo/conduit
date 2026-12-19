@@ -23,3 +23,22 @@ plot spoken-reply-output (
     commit.segments >> present.segments
     present.completion >> completion
 }
+
+# Each Show identifies the current readable Face. Playback has its own receipt.
+plot standing-spoken-mask (
+    >> face: Face...|
+    >> segments: CommittedReplySpeech...|
+    interaction: FaceInteraction...| >>
+    show: Show...| >>
+    completion: ReplyPlaybackCompletion...| >>
+) {
+    present: spoken-observed-output
+    shown: face/standing-spoken-show
+    no-input: face/no-interaction
+
+    face >> shown.face
+    shown.show >> show
+    segments >> present.segments
+    present.completion >> completion
+    no-input.interaction >> interaction
+}
