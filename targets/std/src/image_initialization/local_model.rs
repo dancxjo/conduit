@@ -110,10 +110,18 @@ impl InitialLocalModel {
             },
         )?;
         adapter._image_backing = Some(lease);
-        let capabilities = adapter
+        let mut capabilities = adapter
             .offer()
             .capability_offers()
             .map_err(|error| format!("initialized model offer: {error:?}"))?;
+        capabilities.retain(|offer| {
+            image.manifest.implementations.iter().any(|selected| {
+                selected.as_str() == offer.implementation.implementation_id.as_str()
+            })
+        });
+        if capabilities.is_empty() {
+            return Err("checked IMAGE selects no initialized model back".into());
+        }
         Ok(Self {
             entry: BaseProviderEntry {
                 base_id: base.id.as_str().into(),
