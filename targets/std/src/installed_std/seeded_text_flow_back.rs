@@ -92,7 +92,7 @@ mod tests {
         let checked = conduit_plot::check_syntax_document(
             &conduit_plot::parse_syntax_document(
                 "plot feedback (
-                    >> first: Text...| <= 256B
+                    >> first: Text <= 256B
                     >> reply: Text...| <= 256B
                     output: Text...| <= 256B >>
                 ) {

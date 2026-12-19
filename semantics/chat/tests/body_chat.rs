@@ -251,3 +251,56 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
         assert!(!source.to_ascii_lowercase().contains(forbidden));
     }
 }
+
+#[test]
+fn resident_chat_keeps_the_seed_and_assistant_response_on_distinct_routes() {
+    let source = include_str!("../../../plots/body-chat/resident-seeded.conduit");
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_chat::install_browser_chat_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_value_primitive_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_seeded_text_flow_kind(&mut startup, &mut profile).unwrap();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
+    conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
+    install_body_chat_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_seeded_body_chat_prompt_kind(&mut startup, &mut profile).unwrap();
+
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "resident-body-chat", &profile).unwrap();
+    assert_eq!(authored.input_bindings.len(), 1);
+    assert_eq!(
+        authored.input_bindings[0].front_port_id.as_str(),
+        "chat-interaction"
+    );
+    assert_eq!(authored.output_bindings.len(), 1);
+    assert_eq!(
+        authored.output_bindings[0].front_port_id.as_str(),
+        "chat-face"
+    );
+    let expanded = &authored.expanded;
+    let find = |kind| {
+        &expanded
+            .gears
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == kind)
+            .unwrap()
+            .gear_id
+    };
+    let cord = |from, output, to, input| {
+        expanded.connections.iter().any(|connection| {
+            &connection.source_gear_id == from
+                && connection.source_port_id.as_str() == output
+                && &connection.sink_gear_id == to
+                && connection.sink_port_id.as_str() == input
+        })
+    };
+    let feedback = find(conduit_semantic_catalog::SEEDED_TEXT_FLOW_KIND);
+    let prompt = find(conduit_chat::SEEDED_BODY_CHAT_PROMPT_KIND);
+    let response = find("llm/result-flow-to-text");
+    assert!(cord(find("text/literal"), "text", feedback, "seed"));
+    assert!(cord(response, "text", feedback, "next"));
+    assert!(cord(feedback, "current", prompt, "response"));
+    assert!(!cord(response, "text", prompt, "response"));
+}
