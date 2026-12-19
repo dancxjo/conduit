@@ -46,7 +46,9 @@ The runtime directory contains the installed Piper package and the Ryan model
 and configuration. The selection defaults to the provider's reviewed English
 language coverage. A fresh Boot checks the retained voice and speaker before
 offering them to Plans. Playing audio also requires an admitted spoken output
-Plot and its selected speaker realization.
+Plot and its selected speaker realization. This retained selection uses the
+reference Host boot path. A Host with a selected IMAGE needs the voice and
+speaker included in checked IMAGE initialization before it advertises them.
 
 For synthesis into retained WAV artifacts, choose `--selected-artifact-speech`
 with the same explicit executable, data, engine and Language coverage arguments.
