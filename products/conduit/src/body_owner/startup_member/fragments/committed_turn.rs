@@ -12,6 +12,10 @@ use conduit_text::{AddressDetection, AddressSet};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+#[path = "committed_turn/timing.rs"]
+mod timing;
+use timing::ReplyTiming;
+
 const TURN_BYTES: usize = conduit_tongues::MAXIMUM_COMMITTED_USER_MESSAGE_BYTES;
 const FOLLOWUP_WINDOW: Duration = Duration::from_secs(45);
 
@@ -35,10 +39,11 @@ pub(super) struct CommittedTurn {
     addresses: AddressSet,
     active_until: Option<Instant>,
     returned_text: ReturnedTextObservation,
-    pending: Option<(u64, usize)>,
+    pending: Option<(u64, usize, Instant)>,
     bytes: [u8; TURN_BYTES],
     reading: Option<SpokenFaceSession>,
     reply: Option<AwaitingReply>,
+    reply_timing: Option<ReplyTiming>,
     output: Option<super::reading_output::ReadingOutput>,
 }
 
@@ -97,6 +102,7 @@ impl CommittedTurn {
                     bytes: [0; TURN_BYTES],
                     reading: None,
                     reply: None,
+                    reply_timing: None,
                     output: super::reading_output::ReadingOutput::prepare(plan, host)?,
                 });
             }
@@ -195,7 +201,7 @@ impl CommittedTurn {
                         return false;
                     };
                     buffer.copy_from_slice(bytes);
-                    self.pending = Some((sequence, bytes.len()));
+                    self.pending = Some((sequence, bytes.len(), Instant::now()));
                     true
                 },
             )?;
@@ -252,6 +258,9 @@ impl CommittedTurn {
                         SpokenChatReply::new(face, show, &stream)
                             .map_err(|error| format!("prepare spoken reply: {error:?}"))?,
                     );
+                    if let Some(timing) = &mut self.reply_timing {
+                        timing.readable = Some(Instant::now());
+                    }
                 }
             }
         }
@@ -269,6 +278,9 @@ impl CommittedTurn {
                 .checked_add(FOLLOWUP_WINDOW)
                 .ok_or("spoken follow-up deadline overflow")?;
             if ended {
+                if let Some(timing) = &mut self.reply_timing {
+                    timing.terminal = Some(Instant::now());
+                }
                 self.reply = None;
                 self.active_until = Some(deadline);
             } else {
@@ -284,7 +296,7 @@ impl CommittedTurn {
         play: &BodyPlayIdentity,
         mask: Option<&super::mask_boundary::MaskBoundary>,
     ) -> Result<bool, String> {
-        let Some((sequence, length)) = self.pending else {
+        let Some((sequence, length, recognized)) = self.pending else {
             return Ok(false);
         };
         let encoded = &self.bytes[..length];
@@ -363,6 +375,13 @@ impl CommittedTurn {
                 match owner.submit_resident_chat(&face, &show, &interaction)? {
                     BodyLiveForeAdmission::Accepted { .. } => {
                         if self.output.is_some() {
+                            self.reply_timing = Some(ReplyTiming {
+                                sequence,
+                                recognized,
+                                admitted: Instant::now(),
+                                readable: None,
+                                terminal: None,
+                            });
                             self.reply = Some(AwaitingReply {
                                 prior_streams: reply_streams(&face).map(str::to_owned).collect(),
                                 last_examined_revision: face.revision,
