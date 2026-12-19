@@ -56,6 +56,15 @@ pub(super) fn admit(
     for cord in &plot.expanded.connections {
         let source = offer(&cord.source_gear_id)?;
         let sink = offer(&cord.sink_gear_id)?;
+        let mut byte_capacity = source
+            .limits
+            .max_queue_bytes
+            .min(sink.limits.max_queue_bytes);
+        if cord.track == ConnectionTrack::Payload
+            && cord.value_kind.as_str() == conduit_core::BOOL_INFO_ID
+        {
+            byte_capacity = byte_capacity.min(conduit_core::BOOL_ENCODED_LEN as u32);
+        }
         cords
             .entry((
                 cord.source_gear_id.clone(),
@@ -65,10 +74,7 @@ pub(super) fn admit(
             ))
             .or_insert(ConnectionQueueLimits {
                 item_capacity: 1,
-                byte_capacity: source
-                    .limits
-                    .max_queue_bytes
-                    .min(sink.limits.max_queue_bytes),
+                byte_capacity,
             });
     }
     for (direction, port, bytes) in [
