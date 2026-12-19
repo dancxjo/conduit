@@ -71,6 +71,39 @@ impl DurableHostRuntime {
         show: &MaskShow,
         interaction: &FaceInteraction,
     ) -> Result<serde_json::Value, String> {
+        if interaction.action_id == conduit_chat::CHAT_SEND_ACTION {
+            let HostSource::Body { owner, .. } = &self.host else {
+                return Err("installed Host does not own a live Body session".into());
+            };
+            let face = if let Some(request) = browser {
+                let face = owner.face_snapshot(request)?;
+                if show.show.host_id != request.host_id
+                    || show.show.boot_id != request.boot_id
+                    || show.show.body_id.as_ref() != Some(&request.body_id)
+                    || show.face_id != face.identity
+                    || show.face_revision != face.revision
+                {
+                    return Err("browser-show-basis-mismatch".into());
+                }
+                face
+            } else {
+                owner.local_face_snapshot()?
+            };
+            let admission = owner.submit_resident_chat(&face, show, interaction)?;
+            return match admission {
+                conduit_std_host::BodyLiveForeAdmission::Accepted { sequence } => {
+                    Ok(serde_json::json!({
+                        "schema": "conduit.body/chat-interaction-staged@1",
+                        "interaction_id": interaction.identity.as_str(),
+                        "queue_sequence": sequence,
+                        "outcome": "staged",
+                    }))
+                }
+                conduit_std_host::BodyLiveForeAdmission::Full => {
+                    Err("resident-chat-pressure".into())
+                }
+            };
+        }
         if interaction.action_id.starts_with("patchbay.") {
             let HostSource::Body { owner, .. } = &mut self.host else {
                 return Err("installed Host does not own a live Body session".into());

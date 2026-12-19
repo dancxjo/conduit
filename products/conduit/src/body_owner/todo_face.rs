@@ -245,6 +245,7 @@ impl Owner {
             FaceContext::Overview
         };
         let mut focus = FaceFocus::Body;
+        let chat = self.current_chat_fragment().filter(|_| todo.is_none());
         let home = self.current_home_fragment();
         let patchbay = self
             .runtime_patchbay
@@ -285,6 +286,7 @@ impl Owner {
             .into_iter()
             .chain(patchbay.as_ref())
             .chain(clock)
+            .chain(chat)
             .map(|fragment| &fragment.basis)
             .collect::<Vec<_>>();
         let inspection = if self.patchbay_inspection {
@@ -309,6 +311,12 @@ impl Owner {
             contributions.push(FaceContribution::from_face(
                 FaceContributionRole::Transient,
                 clock.clone(),
+            ));
+        }
+        if let Some(chat) = chat {
+            contributions.push(FaceContribution::from_face(
+                FaceContributionRole::Foreground,
+                chat.clone(),
             ));
         }
         if self.runtime_face_library {

@@ -6,10 +6,17 @@ use conduit_body::{BodyPlayIdentity, Wake};
 use conduit_std_host::body_execution::{
     BodyForeOutputAdapter, BodyRunReport, BodyRunRequest, CommittedBodyStartup, ImageBodyRunReport,
 };
+#[path = "continuing/chat.rs"]
+pub(super) mod chat;
+#[path = "continuing/deadline.rs"]
+mod deadline;
+use deadline::{service_deadline_timer, SERVICE_DEADLINE_REQUEST};
 #[path = "continuing/alarm_output.rs"]
 pub(super) mod alarm_output;
 #[path = "continuing/patchbay_receiver.rs"]
 pub(super) mod patchbay_receiver;
+#[path = "continuing/progress.rs"]
+mod progress;
 #[path = "continuing/startup.rs"]
 pub(super) mod startup;
 use conduit_std_host::{RunControl, RunControlRequestId, StdHost};
@@ -23,16 +30,7 @@ use std::{
 pub(crate) const MAXIMUM_SERVICE_RUN_MILLIS: u64 = 900_000;
 // The installed kernel's finite inline scratch exceeds the platform default
 // worker stack. This is one service worker per owned Body Play, never a pool.
-const SERVICE_DEADLINE_REQUEST: &str = "owner/service-deadline";
 const BODY_PLAY_STACK_BYTES: usize = 4 * 1024 * 1024;
-
-fn service_deadline_timer(until: Instant, control: RunControl) -> DeadlineTimer {
-    DeadlineTimer {
-        until,
-        stop_request: SERVICE_DEADLINE_REQUEST,
-        control,
-    }
-}
 
 enum RunReport {
     Reference(BodyRunReport),
@@ -59,6 +57,7 @@ struct LocalWorker {
     control: RunControl,
     started: Receiver<(BodyPlayIdentity, Wake)>,
     faces: runtime_face::RuntimeFaceReceiver,
+    chat: Option<chat::ChatOwner>,
     alarms: Option<alarm_output::AlarmInbox>,
     patchbay: Option<patchbay_receiver::PreparedPatchbay>,
     acknowledge: Option<SyncSender<Result<Option<CommittedBodyStartup>, String>>>,
@@ -131,13 +130,17 @@ impl Owner {
         let needs_startup = startup::needs_startup(&proposed.plan);
         let host = self.host.take_for_play()?;
         let control = RunControl::default();
-        let patchbay = match patchbay_receiver::prepare(
+        let (patchbay, chat) = match patchbay_receiver::prepare(
             &host,
             &proposed.wake,
             &proposed.plan,
             &sources,
             control.clone(),
-        ) {
+        )
+        .and_then(|patchbay| {
+            chat::prepare(&host, &proposed.wake, &proposed.plan, control.clone())
+                .map(|chat| (patchbay, chat))
+        }) {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.host.restore_after_play(host)?;
@@ -171,6 +174,8 @@ impl Owner {
         };
         drop(sources);
         let worker_patchbay = patchbay.clone();
+        let (chat, worker_chat) =
+            chat.map_or((None, None), |(owner, worker)| (Some(owner), Some(worker)));
         let worker_control = control.clone();
         let (started_tx, started_rx) = mpsc::sync_channel(1);
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
@@ -221,7 +226,18 @@ impl Owner {
                             .recv()
                             .map_err(|_| "Body owner start acknowledgement lost".to_string())?
                     };
-                    let result = if let Some(patchbay) = worker_patchbay {
+                    let result = if let Some(chat) = worker_chat {
+                        chat.run(
+                            &mut host,
+                            request,
+                            worker_patchbay,
+                            alarm.take(),
+                            &mut output,
+                            &mut timer,
+                            &mut face_sender,
+                            started,
+                        )
+                    } else if let Some(patchbay) = worker_patchbay {
                         use conduit_std_host::body_execution::{
                             BodyStartedAcknowledgment, WaitingPatchbayFore,
                         };
@@ -305,6 +321,7 @@ impl Owner {
                 control,
                 started: started_rx,
                 faces,
+                chat,
                 alarms,
                 patchbay,
                 acknowledge: Some(ack_tx),
@@ -389,66 +406,6 @@ impl Owner {
         };
         self.retain_execution(root, next, receipt)?;
         Ok(())
-    }
-}
-
-impl LocalWorker {
-    pub(crate) fn progress(&mut self, owner: &mut Owner, root: &Path) -> Result<bool, String> {
-        match self.started.try_recv() {
-            Ok((play, wake)) => {
-                let result = startup::retain_acknowledgment(owner, root, play, wake);
-                if let Some(acknowledge) = self.acknowledge.take() {
-                    let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
-                    let _ = acknowledge.send(result);
-                    status?;
-                    owner.runtime_patchbay = self.patchbay.clone();
-                } else {
-                    return Err("Body owner received duplicate Started acknowledgment".into());
-                }
-            }
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => {}
-        }
-        if !self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
-            self.faces.progress(owner)?;
-            return Ok(false);
-        }
-        owner.runtime_patchbay = None;
-        owner.patchbay_inspection = false;
-        owner.runtime_face_inspection = false;
-        owner.runtime_face_library = false;
-        let retired_face = owner.runtime_face.take().is_some();
-        let retired_clock = owner.runtime_clock_face.take().is_some();
-        if retired_face || retired_clock {
-            owner.advance_runtime_face_revision()?;
-        }
-        let (host, result, output) = self
-            .thread
-            .take()
-            .expect("finished worker has a join handle")
-            .join()
-            .map_err(|_| "Body Play worker panicked; owner service must restart".to_string())?;
-        owner.host.restore_after_play(host)?;
-        let accepted_stop = self.control.accepted_stop_request();
-        let clean_deadline = accepted_stop.as_ref().map(RunControlRequestId::as_str)
-            == Some(SERVICE_DEADLINE_REQUEST)
-            && result.as_ref().is_ok_and(|report| {
-                let report = report.report();
-                matches!(
-                    report.terminal,
-                    conduit_core::TerminalDisposition::Cancelled { .. }
-                ) && report.failure.is_none()
-                    && report.kernel_failure.is_none()
-                    && report.cleanup_failure.is_none()
-            });
-        owner.retain_finished(root, result, output, accepted_stop.as_ref())?;
-        self.retained_deadline = clean_deadline;
-        Ok(true)
-    }
-
-    pub(crate) fn request_lull(&self) -> Result<(), String> {
-        self.control
-            .request_stop(RunControlRequestId::new("owner/service-lull")?)
-            .map_err(|_| "Body Play already has a stop request".into())
     }
 }
 

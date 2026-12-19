@@ -24,7 +24,8 @@ impl DurableHostRuntime {
         } else {
             OwnerFaceSnapshotResponse::Snapshot {
                 schema: OWNER_FACE_RESPONSE_SCHEMA.into(),
-                interactions_admitted: owner.has_current_home_navigation(&face),
+                interactions_admitted: owner.has_current_home_navigation(&face)
+                    || owner.has_current_chat_action(&face),
                 face: Box::new(face),
                 route: None,
             }
