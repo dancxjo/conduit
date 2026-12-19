@@ -136,6 +136,21 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         session_id: id,
         receipt,
     };
+    let pin = f
+        .runtime
+        .birth_root
+        .as_ref()
+        .unwrap()
+        .join("body/member-contact.json");
+    let retained = std::fs::read(&pin).unwrap();
+    std::fs::remove_file(&pin).unwrap();
+    let refused = f.runtime.startup_member_command(confirm(receipt.clone()));
+    std::fs::write(&pin, retained).unwrap();
+    let Err(error) = refused else {
+        panic!("Cord readiness accepted a removed owner pin");
+    };
+    assert!(error.contains("owner pin is unavailable"), "{error}");
+
     let mut foreign_readiness = receipt.clone();
     foreign_readiness.fragments[0].play.play_sequence += 1;
     assert!(f
@@ -234,6 +249,19 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
             Reply::FragmentRunProgress { receipt: actual, progress }
                 if actual == receipt && progress.progressed && !progress.kernels_drained && !progress.pressured
         ));
+        let pin = f
+            .runtime
+            .birth_root
+            .as_ref()
+            .unwrap()
+            .join("body/member-contact.json");
+        let retained = std::fs::read(&pin).unwrap();
+        std::fs::remove_file(&pin).unwrap();
+        match f.runtime.startup_member_command(drive(receipt.clone())) {
+            Err(error) => assert!(error.contains("owner pin is unavailable"), "{error}"),
+            Ok(_) => panic!("Drive accepted a removed owner pin"),
+        }
+        std::fs::write(&pin, retained).unwrap();
     }
     assert!(f
         .runtime
