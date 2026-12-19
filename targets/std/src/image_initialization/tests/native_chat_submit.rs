@@ -289,8 +289,20 @@ fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInter
     )
     .unwrap();
     let mut owner = fixture_owner(&queue, first);
-    let report = host
-        .run_selected_image_body_plan_with_resident_interactions_to(
+    let report = std::thread::scope(|scope| {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let run = &control;
+        scope.spawn(move || {
+            if wait
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_err()
+            {
+                let _ = run.request_stop(
+                    crate::RunControlRequestId::new("proof/native-chat-stalled").unwrap(),
+                );
+            }
+        });
+        let result = host.run_selected_image_body_plan_with_resident_interactions_to(
             BodyRunRequest {
                 wake: &wake,
                 plan: &plan,
@@ -303,8 +315,16 @@ fn submit_chat(first: &'static str) -> (ImageBodyRunReport, Vec<Face>, FaceInter
             &mut ThreadTimer,
             &mut NoOtherContributions,
             |_, _| Ok(BodyStartedAcknowledgment::LifecycleOnly),
-        )
-        .unwrap();
+        );
+        let _ = done.send(());
+        result.unwrap()
+    });
+    assert!(
+        !control.stop_requested(),
+        "Chat fixture timed out after {} Face deliveries with queue {:?}",
+        owner.faces.len(),
+        queue.status()
+    );
     assert_eq!(report.report().play.wake_id, wake.wake_id);
     assert!(queue.status().play_terminal);
     (report, owner.faces, owner.receipts.into_ledger())

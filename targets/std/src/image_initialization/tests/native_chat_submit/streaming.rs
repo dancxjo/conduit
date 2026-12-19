@@ -192,7 +192,13 @@ fn authored_reply_and_spoken_follow_up_share_one_selected_body_play() {
     assert_eq!(report.report().play.wake_id, wake.wake_id);
     assert_eq!(
         report.report().terminal,
-        conduit_core::TerminalDisposition::Completed
+        conduit_core::TerminalDisposition::Completed,
+        "after {} Face deliveries with interaction {:?}, reply {:?}, whole message {:?}, kernel failure {:?}",
+        owner.outputs,
+        actions.status(),
+        replies.status(),
+        whole_message.status(),
+        report.report().kernel_failure
     );
     assert_eq!(owner.outputs, 6);
 
