@@ -253,7 +253,7 @@ impl SpokenFaceSession {
                     || !sha256_hex(&receipt.provider_sha256)
                     || !sha256_hex(&receipt.wav_sha256)
                     || receipt.pcm_bytes == 0
-                    || receipt.pcm_bytes > 5_760_000
+                    || receipt.pcm_bytes > super::MAXIMUM_SPEAKER_PCM_BYTES
                     || receipt.pcm_blocks == 0
                     || receipt.wav_bytes != u64::from(receipt.pcm_bytes) + 44
                     || self
@@ -298,7 +298,8 @@ impl SpokenFaceSession {
                     || receipt.playback.metrics.blocks_committed == 0
                     || receipt.playback.metrics.frames_committed == 0
                     || receipt.playback.metrics.underruns != 0
-                    || pcm_bytes.is_none_or(|bytes| bytes > 5_760_000)
+                    || pcm_bytes
+                        .is_none_or(|bytes| bytes > u64::from(super::MAXIMUM_SPEAKER_PCM_BYTES))
                     || self
                         .provider_sha256
                         .as_ref()

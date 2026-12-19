@@ -78,7 +78,7 @@ impl ObservedReadingPacket {
         let pcm_bytes = u32::try_from(observed.frames)
             .ok()
             .and_then(|frames| frames.checked_mul(STEREO_S16_FRAME_BYTES))
-            .filter(|bytes| *bytes <= conduit_tongues::MAXIMUM_STREAM_PCM_BYTES)
+            .filter(|bytes| *bytes <= super::MAXIMUM_SPEAKER_PCM_BYTES)
             .ok_or(SpokenFaceRefusal::SpeechReceipt)?;
         use std::fmt::Write;
         let mut pcm_sha256 = String::with_capacity(64);

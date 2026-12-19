@@ -15,6 +15,9 @@ use conduit_face::{
 use conduit_tongues::{SpeakableSegment, SpeechCommitReason, MAXIMUM_SPEAKABLE_SEGMENT_BYTES};
 use sha2::{Digest, Sha256};
 
+// The spoken output admits at most 30 seconds of 48 kHz stereo S16 PCM.
+const MAXIMUM_SPEAKER_PCM_BYTES: u32 = 30 * 48_000 * 4;
+
 mod selection;
 pub use selection::{select_spoken_outline, SpokenItemCursor, SpokenItemPage, SpokenOutline};
 mod observed_playback;

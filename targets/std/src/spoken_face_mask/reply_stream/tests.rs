@@ -171,8 +171,8 @@ fn exact_speaker_receipt_releases_the_reader_for_the_next_face_row() {
         conduit_tongues::CommittedReplySpeech::Completed { reply: 7 }
     );
     let observed = ObservedPcmDrain {
-        frames: 512,
-        blocks: 2,
+        frames: 384_000,
+        blocks: 1_500,
         pcm_sha256: [0x12; 32],
     };
     let completed = ReplyPlaybackCompletion::Drained { reply: 7, observed }.encode();
@@ -195,7 +195,7 @@ fn exact_speaker_receipt_releases_the_reader_for_the_next_face_row() {
         .unwrap()
         .unwrap();
     assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
-    assert_eq!(receipt.produced_pcm_bytes, 2048);
+    assert_eq!(receipt.produced_pcm_bytes, 1_536_000);
     mask.refresh(next.clone(), available_mask_show(&next))
         .unwrap();
     assert_eq!(
