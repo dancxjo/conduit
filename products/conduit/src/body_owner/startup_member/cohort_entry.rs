@@ -154,7 +154,7 @@ impl CohortSelection {
 
     fn validate(&self) -> Result<(), String> {
         if self.schema != "conduit.body/startup-member-cohort@1"
-            || !(2..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
+            || !(1..=conduit_body::MAX_BODY_PARTS).contains(&self.members.len())
             || !(1..=conduit_body::MAX_BODY_PLOTS).contains(&self.plots.len())
             || self.masks.len() > conduit_body::MAX_BODY_MASK_CHAINS
         {

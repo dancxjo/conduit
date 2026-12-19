@@ -155,7 +155,7 @@ impl Owner {
             .ok_or("member Body proposal is absent")?;
         if self.host.is_playing() || proposal.play.is_some() || members.is_empty() {
             return Err(
-                "fragment cohort requires an idle Owner and multiple current members".into(),
+                "fragment cohort requires an idle Owner and at least one current member".into(),
             );
         }
         let play = self
