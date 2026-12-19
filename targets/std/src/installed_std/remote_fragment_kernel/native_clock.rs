@@ -148,8 +148,12 @@ impl InstalledRemoteFragment {
             Some(_) => {
                 return Err("member clock completion differs from its pending request".into())
             }
-            None if clock.cancellation && !clock.source.is_pending() => None,
-            None => return Ok(false),
+            None => {
+                if !clock.cancellation || clock.source.is_pending() {
+                    return Ok(false);
+                }
+                None
+            }
         };
         let disposition = if output.is_some() {
             HostCallDisposition::Completed
