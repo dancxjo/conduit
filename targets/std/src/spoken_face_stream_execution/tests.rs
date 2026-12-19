@@ -1,3 +1,4 @@
+#[path = "tests/committed_reply.rs"]
 mod committed_reply;
 use super::*;
 use crate::hosted_audio::{
