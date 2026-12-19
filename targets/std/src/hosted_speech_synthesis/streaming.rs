@@ -436,6 +436,12 @@ impl StreamingSpeech {
         }
         self.segment_bytes += count;
         if eof {
+            if self.ryan.is_some() {
+                eprintln!(
+                    "rehearsal Ryan provider EOF reply {} total mono bytes {} tail bytes {count}",
+                    self.reply, self.segment_bytes
+                );
+            }
             self.ryan_ended = self.ryan.is_some();
             let riff = u32::from_le_bytes(self.header[4..8].try_into().unwrap());
             let data = u32::from_le_bytes(self.header[40..44].try_into().unwrap());

@@ -301,6 +301,10 @@ impl TcpMemberCord {
     ) -> Result<(), MemberCordRefusal> {
         let reply = match event {
             MemberCordEvent::Ingress(RemoteIngressOutcome::Accepted { sequence }) => {
+                eprintln!(
+                    "rehearsal Cord {:?} admitted sequence {sequence}",
+                    self.cord.endpoint()
+                );
                 self.delivery = Some(
                     local
                         .runtime()
@@ -332,6 +336,10 @@ impl TcpMemberCord {
             return Ok(false);
         }
         let sequence = evidence.sequence;
+        eprintln!(
+            "rehearsal Cord {:?} consumed sequence {sequence}",
+            self.cord.endpoint()
+        );
         self.send(local, SessionMessage::Delivered { sequence })?;
         self.delivery = None;
         local
