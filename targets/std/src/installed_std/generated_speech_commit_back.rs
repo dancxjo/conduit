@@ -221,21 +221,63 @@ impl GeneratedSpeechCommitHost {
     }
 }
 
+fn selects_commit(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
+}
+
+pub(super) fn owned_backing_bytes(fragment: &conduit_core::PlanFragment) -> Result<usize, String> {
+    use conduit_tongues::{
+        SpeakableSegment, MAXIMUM_COMMITTED_SEGMENTS, MAXIMUM_PENDING_SPEECH_BYTES,
+        SPEECH_COMMIT_QUEUE_BYTES,
+    };
+    use core::mem::size_of;
+
+    let mut bytes = 0_usize;
+    for placement in fragment
+        .placements
+        .iter()
+        .filter(|placement| selects_commit(placement))
+    {
+        // Queue and encoder remain resident. One call can also hold the
+        // segmenter output and wrapped segments while moving them into the queue.
+        let temporary = 8 * MAXIMUM_PENDING_SPEECH_BYTES
+            + MAXIMUM_COMMITTED_SEGMENTS
+                * (3 * size_of::<SpeakableSegment>() + 4 * size_of::<String>());
+        let host = 2 * SPEECH_COMMIT_QUEUE_BYTES as usize
+            + MAXIMUM_COMMITTED_SEGMENTS * size_of::<SpeakableSegment>()
+            + temporary;
+        bytes = bytes
+            .checked_add(host)
+            .and_then(|bytes| {
+                bytes.checked_add(
+                    4 * (MAXIMUM_COMMITTED_SEGMENTS + 1) * placement.gear_id.as_str().len(),
+                )
+            })
+            .ok_or("generated speech commit backing overflow")?;
+    }
+    if bytes != 0 {
+        bytes = fragment
+            .placements
+            .len()
+            .checked_mul(size_of::<Option<GeneratedSpeechCommitHost>>())
+            .and_then(|table| bytes.checked_add(table))
+            .ok_or("generated speech commit host table overflow")?;
+    }
+    Ok(bytes)
+}
+
 pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Result<Vec<Option<GeneratedSpeechCommitHost>>, String> {
-    let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION
-    };
-    if !fragment.placements.iter().any(selected) {
+    if !fragment.placements.iter().any(selects_commit) {
         return Ok(Vec::new());
     }
     fragment
         .placements
         .iter()
         .map(|placement| {
-            if selected(placement) {
+            if selects_commit(placement) {
                 GeneratedSpeechCommitHost::new(placement.gear_id.as_str()).map(Some)
             } else {
                 Ok(None)

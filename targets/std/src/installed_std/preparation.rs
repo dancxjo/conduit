@@ -186,7 +186,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION
             | conduit_std_offers::RYAN_STREAM_IMPLEMENTATION
-            | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION => 0,
+            | conduit_std_offers::AUDIO_CONVERT_PCM_IMPLEMENTATION
+            | conduit_std_offers::GENERATED_SPEECH_COMMIT_IMPLEMENTATION => 0,
             #[cfg(test)]
             super::tick_backs::TEST_OBSERVER_IMPLEMENTATION => 0,
             _ => return Err("ordinary driver has no selected remote backing layout".into()),

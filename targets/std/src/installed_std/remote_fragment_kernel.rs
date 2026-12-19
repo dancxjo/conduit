@@ -107,6 +107,7 @@ pub struct InstalledRemoteFragment {
     playback: Option<playback::RemotePlayback>,
     speech_streams: speech_stream::Streams,
     spoken_mask: spoken_mask::Session,
+    speech_commit: Vec<Option<super::generated_speech_commit_back::GeneratedSpeechCommitHost>>,
     pcm_conversion: Option<pcm_conversion::PreparedConversion>,
     delivered_body_context: Option<[u8; 32]>,
     data_text_hosts: super::data_text_host::DataTextGenerationHosts<'static>,
@@ -239,6 +240,7 @@ impl InstalledRemoteFragment {
             playback: None,
             speech_streams: Vec::new(),
             spoken_mask: spoken_mask::Session::default(),
+            speech_commit: super::generated_speech_commit_back::prepare_hosts(fragment)?,
             pcm_conversion: None,
             delivered_body_context: None,
             data_text_hosts,
@@ -253,6 +255,12 @@ impl InstalledRemoteFragment {
     pub fn sessions_mut(&mut self) -> &mut RemoteCordSessions {
         &mut self.sessions
     }
+    pub(crate) fn retire_speech_commit(&mut self) {
+        for host in self.speech_commit.iter_mut().flatten() {
+            host.cancel();
+        }
+    }
+
     pub fn complete_portable_host_call(
         &mut self,
         request: HostCallRequest,
@@ -278,6 +286,35 @@ impl InstalledRemoteFragment {
             .scheduler
             .host_value(request.input.value)
             .map_err(|error| format!("read remote std text input: {error:?}"))?;
+        if matches!(
+            contract,
+            conduit_std_offers::GENERATED_SPEECH_PUSH_OPERATION
+                | conduit_std_offers::GENERATED_SPEECH_DRAIN_OPERATION
+                | conduit_std_offers::GENERATED_SPEECH_CLOSE_OPERATION
+        ) {
+            let encoded = self
+                .speech_commit
+                .get_mut(usize::from(request.node.0))
+                .and_then(Option::as_mut)
+                .ok_or("member speech commit has no exact prepared host")?
+                .execute(contract, input)?;
+            let output = encoded
+                .map(|bytes| self.scheduler.store_host_value(bytes))
+                .transpose()
+                .map_err(|error| format!("store member committed speech segment: {error:?}"))?
+                .map(|value| BoundedValueRef::new(value, maximum_output_bytes))
+                .transpose()
+                .map_err(|error| format!("bound member committed speech segment: {error:?}"))?;
+            self.complete_host_call(
+                request,
+                HostCallOutcome {
+                    disposition: HostCallDisposition::Completed,
+                    output,
+                    failure: None,
+                },
+            )?;
+            return Ok(true);
+        }
         if contract == conduit_std_offers::BODY_CONVERSATION_CONTEXT_OPERATION {
             if !input.is_empty() {
                 return Err("remote body context request carries unexpected bytes".into());

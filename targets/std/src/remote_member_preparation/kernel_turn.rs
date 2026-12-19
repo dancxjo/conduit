@@ -46,6 +46,7 @@ impl CommittedMemberFragments {
             part.retire_finite_microphone();
             part.runtime_mut().retire_member_playback()?;
             part.runtime_mut().retire_speech_streams();
+            part.runtime_mut().retire_speech_commit();
             part.runtime_mut()
                 .cancel_member_model_stream(host.local_model.as_deref_mut());
             part.runtime_mut().cancel()?;

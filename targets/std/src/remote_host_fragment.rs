@@ -387,6 +387,7 @@ impl StdHost {
         fragment.retire_finite_microphone();
         fragment.runtime.retire_member_playback()?;
         fragment.runtime.retire_speech_streams();
+        fragment.runtime.retire_speech_commit();
         let reservation = fragment
             .reservation
             .as_ref()
