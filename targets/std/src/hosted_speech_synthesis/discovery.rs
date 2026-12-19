@@ -50,6 +50,10 @@ impl EspeakDiscovery {
         )
     }
 
+    pub fn declared_language_coverage(&self) -> Option<&conduit_language::LanguageCoverage> {
+        self.coverage.as_ref()
+    }
+
     /// Reviewed declaration for this exact voice and installed provider closure.
     /// The voice spelling itself never establishes a portable Language identity.
     pub fn declare_language_coverage(

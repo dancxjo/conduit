@@ -15,7 +15,7 @@ pub(crate) struct InstalledSpeechOptions {
     #[arg(long, group = "selected_speech_mode", requires_all = ["speech_executable", "speech_data", "speech_language_coverage"], conflicts_with_all = ["speech_voice", "speech_engine"])]
     pub(crate) selected_ryan_artifact_speech: bool,
     /// Select Ryan through an exact Piper runtime and an observed direct speaker.
-    #[arg(long, group = "selected_speech_mode", requires_all = ["speaker_card", "speaker_device", "speech_executable", "speech_data", "speech_language_coverage"], conflicts_with_all = ["speech_voice", "speech_engine"])]
+    #[arg(long, group = "selected_speech_mode", requires_all = ["speaker_card", "speaker_device", "speech_executable", "speech_data"], conflicts_with_all = ["speech_voice", "speech_engine"])]
     pub(crate) selected_ryan_speech: bool,
     /// Remove a previously retained speech selection on reinstall.
     #[arg(long, conflicts_with_all = ["selected_speech", "selected_artifact_speech", "selected_ryan_artifact_speech", "selected_ryan_speech"])]
@@ -32,7 +32,7 @@ pub(crate) struct InstalledSpeechOptions {
     pub(crate) speech_engine: Vec<PathBuf>,
     #[arg(long, requires = "selected_speech_mode")]
     pub(crate) speech_voice: Option<String>,
-    /// Native LanguageCoverage bound to the exact selected provider source.
+    /// Native LanguageCoverage for the exact provider. Direct Ryan defaults to its reviewed English mapping.
     #[arg(long, requires = "selected_speech_mode")]
     pub(crate) speech_language_coverage: Option<PathBuf>,
     /// Maximum retained speech artifacts for the explicitly selected equipment.
@@ -73,7 +73,7 @@ pub(crate) struct BirthSpeechOptions {
     /// Voice within the selected installed data tree (default: en-us).
     #[arg(long, requires = "speak")]
     pub(crate) speech_voice: Option<String>,
-    /// Native LanguageCoverage bound to the exact selected provider source.
+    /// Native LanguageCoverage for the exact provider. Direct Ryan defaults to its reviewed English mapping.
     #[arg(long, requires = "speak")]
     pub(crate) speech_language_coverage: Option<PathBuf>,
 }
