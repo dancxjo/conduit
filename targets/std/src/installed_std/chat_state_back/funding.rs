@@ -1,0 +1,70 @@
+use super::*;
+
+impl ChatStateHost {
+    pub(in crate::installed_std) fn retained_heap_bytes(&self) -> Option<usize> {
+        self.state
+            .retained_heap_bytes()?
+            .checked_add(self.projection.retained_heap_bytes()?)?
+            .checked_add(self.bytes.len())
+    }
+}
+
+pub(in crate::installed_std) fn budget(
+    placement: &conduit_core::PlannedGear,
+) -> Result<(BackBudget, usize), String> {
+    let (layout, input) = ChatFaceConfiguration::planned_preparation(&placement.configuration)
+        .map_err(|error| format!("Chat workspace preflight: {error:?}"))?;
+    let output = u32::try_from(layout.wire_bound).map_err(|_| "Chat wire bound overflow")?;
+    let value_bytes = output
+        .checked_add(input)
+        .ok_or("Chat value bound overflow")?;
+    Ok((
+        BackBudget {
+            value_items: 2,
+            value_bytes,
+            host_requests: 2,
+            sign_items: 32,
+            maximum_value_bytes: output,
+        },
+        layout.preparation_peak_bound,
+    ))
+}
+
+pub(in crate::installed_std) fn prepare_body_hosts(
+    fragments: &[&conduit_core::PlanFragment],
+    nodes: usize,
+    funded: bool,
+) -> Result<Vec<Option<ChatStateHost>>, String> {
+    let placements = || fragments.iter().flat_map(|part| &part.placements);
+    if !placements().any(|gear| gear.implementation_id.as_str() == IMPLEMENTATION) {
+        return Ok(Vec::new());
+    }
+    let mut hosts = Vec::with_capacity(nodes);
+    for placement in placements() {
+        if placement.implementation_id.as_str() != IMPLEMENTATION {
+            hosts.push(None);
+            continue;
+        }
+        let layout = if funded {
+            Some(
+                ChatFaceConfiguration::planned_preparation(&placement.configuration)
+                    .map_err(|error| format!("Chat workspace preflight: {error:?}"))?
+                    .0,
+            )
+        } else {
+            None
+        };
+        let host = ChatStateHost::new(configuration(placement)?)
+            .map_err(|error| format!("prepare Body Chat state: {error:?}"))?;
+        if layout.is_some_and(|layout| {
+            host.bytes.len() > layout.wire_bound
+                || host
+                    .retained_heap_bytes()
+                    .is_none_or(|bytes| bytes > layout.retained_heap_bound)
+        }) {
+            return Err("prepared Chat workspace exceeds its funded bound".into());
+        }
+        hosts.push(Some(host));
+    }
+    Ok(hosts)
+}

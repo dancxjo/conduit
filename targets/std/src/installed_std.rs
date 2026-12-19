@@ -15,6 +15,8 @@ mod back_capacity;
 mod back_kind;
 mod back_step;
 mod body_chat_prompt_back;
+mod chat_availability;
+mod chat_state_back;
 mod body_conversation_context_back;
 pub(crate) mod body_kernel;
 mod body_scan_back;
@@ -756,6 +758,7 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
         speech_synthesis_host::prepare_hosts(fragment, speech_synthesis)?;
     let mut house_prompt_hosts = house_prompt_back::prepare_hosts(fragment);
     let mut body_chat_prompt_hosts = body_chat_prompt_back::prepare_hosts(fragment);
+    let mut chat_state_hosts = chat_state_back::prepare_hosts(fragment)?;
     let mut recognized_turn_commit_hosts = recognized_turn_commit_back::prepare_hosts(fragment);
     let mut speech_window_hosts = speech_recognition_adapter_back::prepare_window_hosts(fragment);
     let mut speech_result_stream_hosts =
@@ -2954,6 +2957,31 @@ pub(super) fn run_fragment_retaining<W: Write, T: TimerAdapter>(
             ) {
                 host_calls.record(request)?;
                 body_conversation_context_host.accept(request, input)?;
+                continue;
+            } else if matches!(
+                contract.as_str(),
+                conduit_chat::CHAT_STATE_CONNECTION_HOST_CALL | conduit_chat::CHAT_STATE_MESSAGE_HOST_CALL
+            ) {
+                let host = chat_state_hosts.get_mut(usize::from(request.node.0))
+                    .and_then(Option::as_mut)
+                    .ok_or_else(|| "Chat state request has no prepared owner".to_string())?;
+                let outcome = match host.execute_contract(contract.as_str(), input) {
+                    Ok(encoded) => {
+                        let value = scheduler.store_host_value(encoded)
+                            .map_err(|error| format!("store Chat state Face: {error:?}"))?;
+                        let bounded = BoundedValueRef::new(value, lowered_operation.binding.maximum_output_bytes)
+                            .map_err(|error| format!("bound Chat state Face: {error:?}"))?;
+                        HostCallOutcome {
+                            disposition: HostCallDisposition::Completed,
+                            output: Some(bounded),
+                            failure: None,
+                        }
+                    }
+                    Err(refusal) => refusal.outcome(),
+                };
+                host_calls.record(request)?;
+                scheduler.complete_host_call(request.node, request.request, outcome)
+                    .map_err(|error| format!("complete Chat state operation: {error:?}"))?;
                 continue;
             } else if matches!(
                 contract.as_str(),

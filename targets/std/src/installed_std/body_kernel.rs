@@ -80,6 +80,7 @@ pub(crate) struct BodyKernel<'a> {
     image_text_hosts: Vec<Option<super::image_text_back::ImageTextHost>>,
     image_text_record_hosts: Vec<Option<super::image_text_record_back::ImageTextRecordHost>>,
     text_state_hosts: Vec<Option<super::text_state_back::TextStateHost>>,
+    chat_state_hosts: Vec<Option<super::chat_state_back::ChatStateHost>>,
     data_text_hosts: Vec<super::data_text_host::DataTextGenerationHosts<'a>>,
     input_keymaps: [Option<conduit_human::PreparedKeymapChoices>; MAX_NODES],
     requests: Vec<HostCallRequest>,

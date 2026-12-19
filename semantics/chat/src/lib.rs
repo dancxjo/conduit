@@ -87,6 +87,7 @@ pub use live_conversation_flow::*;
 
 mod shared_pool;
 pub use shared_pool::*;
+mod interactive_configuration;
 mod interactive_state;
 pub use interactive_state::*;
 mod interactive_catalog;
