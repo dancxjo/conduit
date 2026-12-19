@@ -174,7 +174,15 @@ mod tests {
     }
     #[test]
     fn ordinary_spoken_output_can_join_the_original_clock_and_chat_workset() {
-        let entry = "spoken-observed-output";
+        check_spoken_output_workset("spoken-observed-output");
+    }
+
+    #[test]
+    fn routed_spoken_output_can_join_the_original_clock_and_chat_workset() {
+        check_spoken_output_workset("routed-spoken-output");
+    }
+
+    fn check_spoken_output_workset(entry: &str) {
         let source = include_str!("../../../../plots/spoken-reply-output/main.conduit");
         let report = check_selected_source("host/proposal-proof", 1, source, entry).unwrap();
         let checked = report
@@ -188,6 +196,7 @@ mod tests {
         );
         let clock = ResidentPlot::new("source/clock".into(), "checked/clock".into());
         let chat = ResidentPlot::new("source/chat".into(), "checked/chat".into());
+        let patchbay = ResidentPlot::new("source/patchbay".into(), "checked/patchbay".into());
         let body = Body::born(
             clock.source_document_id.clone(),
             clock.checked_plot_id.clone(),
@@ -196,13 +205,15 @@ mod tests {
         )
         .unwrap()
         .admit_plot(chat.clone(), "sign/admit-chat".into())
+        .unwrap()
+        .admit_plot(patchbay.clone(), "sign/admit-patchbay".into())
         .unwrap();
 
         let proposal = propose_checked_workset(
             &body,
             &body.body_id,
             body.workload_revision,
-            vec![clock.clone(), chat.clone(), output.clone()],
+            vec![clock.clone(), chat.clone(), patchbay.clone(), output.clone()],
             Some(CheckedWorksetCandidate {
                 snapshot: &report.snapshot,
                 context: &report.context,
@@ -213,7 +224,7 @@ mod tests {
 
         assert_eq!(proposal.expected_body_id, body.body_id);
         assert_eq!(proposal.expected_workload_revision, body.workload_revision);
-        for retained in [&clock, &chat, &output] {
+        for retained in [&clock, &chat, &patchbay, &output] {
             assert!(proposal.proposed_workset.contains(retained));
         }
         assert!(!body.workset.contains(&output));
