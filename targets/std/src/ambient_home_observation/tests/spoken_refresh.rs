@@ -1,5 +1,7 @@
 use super::*;
-use crate::spoken_face_mask::{available_mask_show, ReaderCommand, SpokenFaceSession};
+use crate::spoken_face_mask::{
+    available_mask_show, CommittedSpokenTurn, ReaderCommand, SpokenFaceSession,
+};
 use conduit_face::{
     Face, FaceBasis, FaceContributionBasis, FacePropertyValue, FaceUtteranceProvenance,
 };
@@ -158,13 +160,14 @@ fn ambient_clock_and_wallpaper_refresh_silently() {
             ),
             Err(crate::spoken_face_mask::SpokenFaceRefusal::StaleFace)
         ));
-        assert!(
-            reader
-                .command_committed_reading(face, show, &encoded, Some(&addresses), sequence + 1)
-                .unwrap()
-                .unwrap()
-                .reading
-        );
+        assert!(!face
+            .actions
+            .iter()
+            .any(|action| action.identity == conduit_chat::CHAT_SEND_ACTION));
+        assert!(matches!(
+            reader.route_committed_turn(face, show, &encoded, Some(&addresses), sequence + 1),
+            Ok(CommittedSpokenTurn::Reading(reading)) if reading.reading
+        ));
         let packet = reader.next_segment().unwrap().unwrap();
         let Some(FaceUtteranceProvenance::Property(source)) = &packet.clause_provenance else {
             panic!("time must retain its exact property provenance");
