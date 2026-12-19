@@ -30,11 +30,12 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if self.queued_human.is_some() {
-                        if !io.output_ready(PortId(0)) || !io.output_ready(PortId(1)) {
+                    if let Some(human) = self.queued_human {
+                        if !io.output_ready_for(PortId(0), output.value.byte_len)
+                            || !io.output_ready_for(PortId(1), human.byte_len)
+                        {
                             return StepOutcome::Await;
                         }
-                        let human = self.queued_human.expect("queued human message");
                         io.consume_host_completion()
                             .expect("observed Body Chat prompt completion");
                         io.send(PortId(0), output.value)
