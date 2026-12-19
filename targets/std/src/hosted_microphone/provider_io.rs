@@ -67,6 +67,15 @@ impl CapturePipes {
         &self.audio.value.bytes
     }
 
+    pub(super) fn acknowledge_audio(&mut self, bytes: usize) {
+        self.audio.value.bytes.drain(..bytes);
+        self.started = Instant::now();
+    }
+
+    pub(super) fn progress_expired(&self) -> bool {
+        self.started.elapsed() >= self.timeout
+    }
+
     pub(super) fn diagnostics(&self) -> &[u8] {
         &self.diagnostic.value.bytes
     }

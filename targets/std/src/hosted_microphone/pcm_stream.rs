@@ -78,7 +78,7 @@ impl AlsaMicrophoneAdapter {
             return Err(MicrophoneFailure::SelectionDrift);
         }
         let expected_bytes = raw_bytes_for_duration(prepared.limits.capture_milliseconds);
-        let pipes = self.begin_capture_pipes(prepared.buffers, cancelled)?;
+        let pipes = self.begin_capture_pipes(prepared.buffers, false, cancelled)?;
         Ok(FiniteMicrophonePcm {
             pipes: Some(pipes),
             failure: None,
