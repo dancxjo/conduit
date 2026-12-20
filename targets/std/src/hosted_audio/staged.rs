@@ -9,6 +9,7 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 const MAXIMUM_TOTAL_BLOCKS: usize =
     conduit_semantic_catalog::AUDIO_PLAY_ALSA_MAXIMUM_BLOCKS as usize;
@@ -189,6 +190,7 @@ impl StagedPlaybackSession {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub(super) fn drain(&mut self) -> Result<(), PlaybackFailure> {
         self.begin_drain()?;
         self.join()
@@ -312,7 +314,7 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                     }
                     if queue.input_closed {
                         drop(queue);
-                        let outcome = device.drain();
+                        let outcome = drain_device(&shared, &mut device);
                         return (device, outcome);
                     }
                 }
@@ -332,6 +334,28 @@ fn clock_device(shared: Shared, mut device: Box<PlaybackSession>) -> WorkerResul
                 return (device, Err(failure));
             }
         }
+    }
+}
+
+fn drain_device(shared: &Shared, device: &mut PlaybackSession) -> Result<(), PlaybackFailure> {
+    let (lock, ready) = &**shared;
+    loop {
+        let queue = lock.lock().map_err(|_| PlaybackFailure::ProviderLost)?;
+        if queue.stop_requested {
+            drop(queue);
+            return device.stop();
+        }
+        drop(queue);
+        if device.poll_drain()? {
+            return Ok(());
+        }
+        let queue = lock.lock().map_err(|_| PlaybackFailure::ProviderLost)?;
+        let (queue, _) = ready
+            .wait_timeout_while(queue, Duration::from_millis(1), |queue| {
+                !queue.stop_requested
+            })
+            .map_err(|_| PlaybackFailure::ProviderLost)?;
+        drop(queue);
     }
 }
 

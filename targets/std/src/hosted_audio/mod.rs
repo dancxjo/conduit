@@ -304,15 +304,6 @@ impl PlaybackSession {
         }
     }
 
-    pub(crate) fn drain(&mut self) -> Result<(), PlaybackFailure> {
-        match self {
-            Self::Alsa(session) => session.drain(),
-            #[cfg(test)]
-            Self::Fake(session) => session.drain(),
-            Self::Staged(session) => session.drain(),
-        }
-    }
-
     pub(crate) fn poll_write_frame(&mut self, encoded: &[u8]) -> Result<bool, PlaybackFailure> {
         match self {
             Self::Staged(session) => session.poll_write_frame(encoded),
@@ -322,8 +313,10 @@ impl PlaybackSession {
 
     pub(crate) fn poll_drain(&mut self) -> Result<bool, PlaybackFailure> {
         match self {
+            Self::Alsa(session) => session.poll_drain(),
+            #[cfg(test)]
+            Self::Fake(session) => session.drain().map(|()| true),
             Self::Staged(session) => session.poll_drain(),
-            _ => self.drain().map(|()| true),
         }
     }
 
