@@ -41,7 +41,10 @@ fn serve_inner(
             poll(&mut runtime)?;
             let elapsed = started.elapsed();
             if elapsed.as_millis() >= 150 {
-                eprintln!("rehearsal slow member foreground elapsed_ms={}", elapsed.as_millis());
+                eprintln!(
+                    "rehearsal slow member foreground elapsed_ms={}",
+                    elapsed.as_millis()
+                );
             }
         }
         #[cfg(unix)]
@@ -84,7 +87,10 @@ fn serve_inner(
             client_frame::serve_client(state_dir, &mut stream, &mut runtime, &token)?;
             let elapsed = started.elapsed();
             if elapsed.as_millis() >= 150 {
-                eprintln!("rehearsal slow member control elapsed_ms={}", elapsed.as_millis());
+                eprintln!(
+                    "rehearsal slow member control elapsed_ms={}",
+                    elapsed.as_millis()
+                );
             }
         }
         #[cfg(windows)]
