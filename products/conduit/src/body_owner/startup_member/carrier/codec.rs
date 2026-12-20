@@ -105,15 +105,24 @@ impl Carrier {
     }
     pub(super) fn receive_reply(&mut self) -> Result<Reply, ReceiveError> {
         let workspace = Arc::get_mut(&mut self.workspace)
-            .ok_or(ReceiveError::Unknown)?
+            .ok_or_else(|| {
+                eprintln!("rehearsal startup reply workspace remains borrowed");
+                ReceiveError::Unknown
+            })?
             .get_mut()
-            .map_err(|_| ReceiveError::Unknown)?;
+            .map_err(|_| {
+                eprintln!("rehearsal startup reply workspace is unavailable");
+                ReceiveError::Unknown
+            })?;
         let count = match self.line.receive_binary(workspace.read_buffer()) {
             Ok(count) => count,
             Err(conduit_std_host::secure_websocket::SecureWebSocketError::Transport(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut,
             )) => return Err(ReceiveError::Waiting),
-            Err(_) => return Err(ReceiveError::Unknown),
+            Err(error) => {
+                eprintln!("rehearsal startup reply WebSocket error: {error:?}");
+                return Err(ReceiveError::Unknown);
+            }
         };
         let bytes = &workspace.read_buffer()[..count];
         crate::durable_host_control::startup_member::preflight::reply(bytes)
