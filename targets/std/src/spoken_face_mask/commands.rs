@@ -1,6 +1,52 @@
 //! Commands over one exact acknowledged Face and its bounded reading cursors.
 use super::*;
+use crate::hosted_microphone::PlaybackEchoTurn;
+use conduit_tongues::CommittedUserMessage;
+
+/// Disposition of an admitted spoken turn at this exact Face.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpokenRecognitionRoute {
+    PerceptionOnly,
+    Reading(ReaderResult),
+    Conversation(CommittedUserMessage),
+}
+
 impl SpokenFaceSession {
+    /// Route one echo-qualified turn from the selected speech input. The
+    /// caller has already established this encounter's addressing authority.
+    /// An ordinary clock or name request is read from the current Face.
+    pub fn route_recognized_turn(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        turn: &PlaybackEchoTurn<'_>,
+        addresses: Option<&conduit_text::AddressSet>,
+        sequence: u64,
+    ) -> Result<SpokenRecognitionRoute, SpokenFaceRefusal> {
+        let Some(event) = turn.user_event() else {
+            return Ok(SpokenRecognitionRoute::PerceptionOnly);
+        };
+        self.check_current(current_face, current_show)?;
+        let event = conduit_tongues::decode_recognition_event(event)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        let message = conduit_tongues::committed_user_message(&event)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?
+            .ok_or(SpokenFaceRefusal::InvalidValue)?;
+        let encoded = conduit_tongues::encode_committed_user_message(&message)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        match self.command_reading_message(
+            current_face,
+            current_show,
+            &message,
+            &encoded,
+            addresses,
+            sequence,
+        )? {
+            Some(result) => Ok(SpokenRecognitionRoute::Reading(result)),
+            None => Ok(SpokenRecognitionRoute::Conversation(message)),
+        }
+    }
+
     /// Resolve an explicit reading from a committed turn delivered by the
     /// admitted speech input. Use the selected addresses to recognize an
     /// optional vocative. Other messages belong to the conversation action.
@@ -14,6 +60,25 @@ impl SpokenFaceSession {
     ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
         let message = conduit_tongues::decode_committed_user_message(encoded_message)
             .map_err(|_| SpokenFaceRefusal::InvalidValue)?;
+        self.command_reading_message(
+            current_face,
+            current_show,
+            &message,
+            encoded_message,
+            addresses,
+            sequence,
+        )
+    }
+
+    fn command_reading_message(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+        message: &CommittedUserMessage,
+        encoded_message: &[u8],
+        addresses: Option<&conduit_text::AddressSet>,
+        sequence: u64,
+    ) -> Result<Option<ReaderResult>, SpokenFaceRefusal> {
         let mut command = ReaderCommand::requested_reading(&message.text);
         if let Some(addresses) = addresses.filter(|_| command.is_none()) {
             let addressed = addresses

@@ -1,12 +1,12 @@
 //! Stream bounded A/B capture blocks while the native devices are running.
 
-use super::playback_projection::{PlaybackEchoEvidence, PlaybackEchoSummary};
 use super::{
     acoustic_fit, ObservedPlaybackWindow, PlaybackProjectionOutcome, PlaybackRenderReference,
     PositionPair, PreparedPlaybackProjection, RecognitionProjectionOutcome, BLOCK, INPUT_STREAM,
     OUTPUT_STREAM,
 };
 use conduit_audio::{align_pcm_render_frame, PcmRenderAlignmentBounds};
+use conduit_std_host::hosted_microphone::{PlaybackEchoEvidence, PlaybackEchoSummary};
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 

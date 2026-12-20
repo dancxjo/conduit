@@ -1,30 +1,21 @@
 //! Fenced loopback fixture joining native render custody and raw PCM recognition.
 
 mod acoustic_fit;
+mod live_face;
 mod live_overlap;
 mod live_turn;
 
-const SAMPLE_RATE_HZ: u32 = 48_000;
-#[path = "../../../../targets/std/src/hosted_audio/render_reference/mod.rs"]
-mod render_reference;
-mod hosted_audio {
-    pub use crate::render_reference::{PlaybackRenderReference, RenderReferenceRefusal};
-}
-#[path = "../../../../targets/std/src/hosted_microphone/recognition_projection/mod.rs"]
-mod recognition_projection;
-use recognition_projection::*;
-#[path = "../../../../targets/std/src/hosted_microphone/playback_projection/mod.rs"]
-mod playback_projection;
+use conduit_std_host::hosted_audio::{PlaybackRenderReference, RenderReferenceRefusal};
+use conduit_std_host::hosted_microphone::{
+    ObservedPlaybackWindow, PlaybackProjectionOutcome, PreparedPlaybackProjection,
+    RecognitionProjectionOutcome, PLAYBACK_FILTER_TAPS,
+};
 
 use conduit_audio::{
     align_pcm_render_frame, check_pcm_position_cadence, PcmPositionCadence, PcmPositionObservation,
     PcmRenderAlignmentBounds,
 };
 use conduit_core::{BootId, HostId, MonotonicClockIdentity, MonotonicInstant, TemporalScale};
-use hosted_audio::PlaybackRenderReference;
-use playback_projection::{
-    ObservedPlaybackWindow, PlaybackProjectionOutcome, PreparedPlaybackProjection,
-};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -523,17 +514,17 @@ fn main() {
     let mut tail = [[0_i16; 2]];
     assert_eq!(
         rendering.copy_observed(output.frame, &mut tail),
-        Err(hosted_audio::RenderReferenceRefusal::Unobserved)
+        Err(RenderReferenceRefusal::Unobserved)
     );
     rendering.retire_before(output.frame).unwrap();
     assert_eq!(
         rendering.copy_observed(0, &mut tail),
-        Err(hosted_audio::RenderReferenceRefusal::Retired)
+        Err(RenderReferenceRefusal::Retired)
     );
     rendering.mark_lost();
     assert_eq!(
         rendering.copy_observed(0, &mut tail),
-        Err(hosted_audio::RenderReferenceRefusal::Lost)
+        Err(RenderReferenceRefusal::Lost)
     );
     println!(
         "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"projected_holdout_blocks\":{projected_blocks},\"unprojected_holdout_blocks\":{unprojected_blocks},\"warming_blocks\":{warming_blocks},\"phase_corrected_blocks\":{phase_corrected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",

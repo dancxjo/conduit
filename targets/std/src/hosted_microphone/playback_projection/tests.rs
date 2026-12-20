@@ -352,13 +352,13 @@ fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_c
         assert!(std::ptr::eq(turn.recognition, recognition.as_slice()));
         if expected == PlaybackEchoTurnDisposition::EligibleForAddressing {
             let event =
-                conduit_tongues::decode_recognition_event(&turn.user_event.unwrap()).unwrap();
+                conduit_tongues::decode_recognition_event(turn.user_event().unwrap()).unwrap();
             let message = conduit_tongues::committed_user_message(&event)
                 .unwrap()
                 .unwrap();
             assert_eq!(message.text, words);
         } else {
-            assert!(turn.user_event.is_none());
+            assert!(turn.user_event().is_none());
         }
     }
 }

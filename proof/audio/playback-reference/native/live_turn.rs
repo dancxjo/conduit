@@ -4,12 +4,12 @@
 //! then reads its provider result. Each packet begins with a little-endian
 //! u32 byte count. Only the disposition and test counters leave on stderr.
 
-use super::playback_projection::{
-    PlaybackEchoEvidence, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
-};
 use conduit_audio::{
     encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
     MAXIMUM_PCM_CLIP_BYTES,
+};
+use conduit_std_host::hosted_microphone::{
+    PlaybackEchoEvidence, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
 };
 use std::io::{self, Read, Write};
 
@@ -70,7 +70,7 @@ pub(super) fn exchange(
         PlaybackEchoTurnDisposition::EchoCorrelated => "echo-correlated",
         PlaybackEchoTurnDisposition::EligibleForAddressing => "eligible-for-addressing",
     };
-    let committed = turn.user_event.as_deref().map(|encoded| {
+    let committed = turn.user_event().map(|encoded| {
         let event = conduit_tongues::decode_recognition_event(encoded).unwrap();
         conduit_tongues::committed_user_message(&event)
             .unwrap()
@@ -78,9 +78,9 @@ pub(super) fn exchange(
     });
     let time_question =
         committed.is_some_and(|message| message.text.eq_ignore_ascii_case("what time is it?"));
-    eprintln!(
-        "OVERLAP_TURN {disposition} {} {time_question}",
-        turn.user_event.is_some()
-    );
+    let (admitted, clock_reading) = super::live_face::route(&turn, super::wall_millis() as u64);
+    assert_eq!(admitted, turn.user_event().is_some());
+    eprintln!("OVERLAP_CLOCK {clock_reading}");
+    eprintln!("OVERLAP_TURN {disposition} {admitted} {time_question}");
     Ok(())
 }

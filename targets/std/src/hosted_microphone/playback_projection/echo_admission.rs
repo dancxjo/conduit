@@ -35,7 +35,13 @@ pub struct PlaybackEchoTurn<'a> {
     pub echo: PlaybackEchoSummary,
     pub disposition: PlaybackEchoTurnDisposition,
     /// Only this event enters the ordinary addressing/commit path.
-    pub user_event: Option<Vec<u8>>,
+    user_event: Option<Vec<u8>>,
+}
+
+impl PlaybackEchoTurn<'_> {
+    pub fn user_event(&self) -> Option<&[u8]> {
+        self.user_event.as_deref()
+    }
 }
 
 impl PlaybackEchoTurnLimits {
