@@ -53,6 +53,7 @@ impl StdHost {
 }
 
 impl InitialMicrophone {
+    #[cfg(all(target_os = "linux", feature = "linux-display"))]
     pub(crate) fn stage_if_selected(
         config: &StdHostConfig,
         image: &HostImage,
