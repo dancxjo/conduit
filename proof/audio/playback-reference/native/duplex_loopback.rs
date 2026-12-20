@@ -32,6 +32,10 @@ const OUTPUT_FRAMES: usize = 38_400;
 const OVERLAP_OUTPUT_FRAMES: usize = 48_000;
 const INPUT_FRAMES: usize = 16_000;
 const OVERLAP_INPUT_FRAMES: usize = 48_000;
+const SPOKEN_INPUT_FRAMES: usize = 64_000;
+const MAXIMUM_SPEECH_FRAMES: usize = 28_800;
+const SPOKEN_START: usize = 6_400;
+const SPOKEN_TAIL: usize = 2_400;
 const BLOCK: usize = 160;
 const OUTPUT_STREAM: u64 = 7;
 const INPUT_STREAM: u64 = 8;
@@ -152,10 +156,11 @@ fn wall_millis() -> u128 {
 }
 
 fn main() {
-    let (acoustic, overlap) = match std::env::args().nth(1).as_deref() {
-        Some("--authorize-isolated-loopback") => (false, false),
-        Some("--authorize-brief-usb-acoustic") => (true, false),
-        Some("--authorize-usb-overlap-comparison") => (true, true),
+    let (acoustic, overlap, spoken) = match std::env::args().nth(1).as_deref() {
+        Some("--authorize-isolated-loopback") => (false, false, false),
+        Some("--authorize-brief-usb-acoustic") => (true, false, false),
+        Some("--authorize-usb-overlap-comparison") => (true, true, false),
+        Some("--authorize-usb-spoken-overlap") => (true, true, true),
         _ => panic!("fixture requires explicit authority for its audio route"),
     };
     if overlap {
@@ -165,6 +170,26 @@ fn main() {
             "overlap PCM must stream directly into the recognition harness"
         );
     }
+    // This fixture accepts synthesized mono 16 kHz signed LE input only.
+    // Buffer it before opening either physical endpoint. Captured audio still
+    // leaves only through the paired output pipe, never through a file.
+    let spoken_samples = if spoken {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .lock()
+            .take((MAXIMUM_SPEECH_FRAMES * 2 + 1) as u64)
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert!((16_000..=MAXIMUM_SPEECH_FRAMES * 2).contains(&bytes.len()));
+        assert_eq!(bytes.len() % 2, 0);
+        bytes
+            .chunks_exact(2)
+            .map(|s| i16::from_le_bytes([s[0], s[1]]))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let stimulus = if acoustic {
         acoustic_fit::excitation
     } else {
@@ -195,20 +220,37 @@ fn main() {
         open_loopback_capture
     });
     let mut retained = [[0_i16; 2]; OVERLAP_OUTPUT_FRAMES];
-    let output_frames = if overlap {
+    let output_frames = if spoken {
+        3 * (SPOKEN_START + spoken_samples.len() + SPOKEN_TAIL)
+    } else if overlap {
         OVERLAP_OUTPUT_FRAMES
     } else {
         OUTPUT_FRAMES
     };
     let mut rendering =
         PlaybackRenderReference::new(&mut retained, &clock, OUTPUT_STREAM, 0).unwrap();
-    let mut raw = [0_i16; OVERLAP_INPUT_FRAMES];
-    let capture_frames = if overlap {
+    let mut raw = [0_i16; SPOKEN_INPUT_FRAMES];
+    let capture_frames = if spoken {
+        SPOKEN_INPUT_FRAMES
+    } else if overlap {
         OVERLAP_INPUT_FRAMES
     } else {
         INPUT_FRAMES
     };
-    let stop_observing_frame = if overlap { 45_000 } else { 32_000 };
+    let stop_observing_frame = if spoken {
+        output_frames as u64 - 3000
+    } else if overlap {
+        45_000
+    } else {
+        32_000
+    };
+    let reference_end = if spoken {
+        stop_observing_frame - 480
+    } else {
+        88 * 480
+    };
+    let mut speech_started = false;
+    let mut speech_finished = false;
     let mut live = None;
     let stdout = std::io::stdout();
     let mut pipe = std::io::BufWriter::with_capacity(BLOCK * 4, stdout.lock());
@@ -216,14 +258,24 @@ fn main() {
     let mut capture_pair = PositionPair::new(INPUT_STREAM, 16_000);
     let mut accepted = 0;
     let mut consumed = 0;
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(6);
 
     while consumed < capture_frames || accepted < output_frames {
         assert!(Instant::now() < deadline, "loopback stream stalled");
         if accepted < output_frames {
             let count = (output_frames - accepted).min(480);
-            let stereo: [[i16; 2]; 480] =
-                std::array::from_fn(|index| [stimulus((accepted + index) / 3); 2]);
+            let stereo: [[i16; 2]; 480] = std::array::from_fn(|index| {
+                let input = (accepted + index) / 3;
+                let value = if spoken && input >= SPOKEN_START {
+                    spoken_samples
+                        .get(input - SPOKEN_START)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    stimulus(input)
+                };
+                [value; 2]
+            });
             let reservation = rendering
                 .reserve(accepted as u64, &stereo[..count])
                 .unwrap();
@@ -260,6 +312,17 @@ fn main() {
                 let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
                 if output_pair.sample(cursor, instant) {
                     rendering.observe_progress(output_pair.qualified()).unwrap();
+                    if spoken && !speech_started && cursor >= (SPOKEN_START * 3) as u64 {
+                        speech_started = true;
+                        eprintln!("SPOKEN_RENDER_START {} {}", wall_millis(), cursor);
+                    }
+                    if spoken
+                        && !speech_finished
+                        && cursor >= ((SPOKEN_START + spoken_samples.len()) * 3) as u64
+                    {
+                        speech_finished = true;
+                        eprintln!("SPOKEN_RENDER_END {} {}", wall_millis(), cursor);
+                    }
                     if overlap && cursor >= stop_observing_frame {
                         eprintln!("OVERLAP_RENDER_END {} {}", wall_millis(), cursor);
                     }
@@ -288,6 +351,7 @@ fn main() {
                     &raw[..consumed],
                     &output_pair,
                     &capture_pair,
+                    reference_end,
                 );
                 if live.is_some() {
                     eprintln!("OVERLAP_READY {}", wall_millis());
@@ -305,6 +369,7 @@ fn main() {
     drop(speaker);
 
     if overlap {
+        assert!(!spoken || (speech_started && speech_finished));
         use std::io::Write;
         let mut live = live.expect("prepared overlap calibration");
         live.pump(

@@ -10,7 +10,6 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 const FIRST_HOLDOUT_BLOCK: u64 = 25;
-const END_RENDER_BLOCK: u64 = 88;
 const MAXIMUM_REFERENCE_WAIT: Duration = Duration::from_millis(80);
 
 pub(super) struct LiveOverlap {
@@ -19,6 +18,7 @@ pub(super) struct LiveOverlap {
     projection: PreparedPlaybackProjection,
     next_capture: usize,
     next_render: u64,
+    reference_end: u64,
     ready_since: Option<Instant>,
     frames_sent: usize,
     projected: usize,
@@ -34,13 +34,14 @@ impl LiveOverlap {
         raw: &[i16],
         playback: &PositionPair,
         capture: &PositionPair,
+        reference_end: u64,
     ) -> Option<Self> {
         let render_anchor = playback.try_qualified()?;
         let capture_anchor = capture.try_qualified()?;
         let mut bounds = PcmRenderAlignmentBounds {
             acoustic_delay_ns: 0,
             acoustic_uncertainty_ns: 0,
-            maximum_anchor_distance_frames: 50_000,
+            maximum_anchor_distance_frames: reference_end.max(50_000),
             maximum_uncertainty_frames: 2,
         };
         let base = align_pcm_render_frame(
@@ -88,6 +89,7 @@ impl LiveOverlap {
             .unwrap(),
             next_capture,
             next_render,
+            reference_end,
             ready_since: None,
             frames_sent: 0,
             projected: 0,
@@ -114,7 +116,7 @@ impl LiveOverlap {
             let observed = &raw[self.next_capture..self.next_capture + count];
             let ready_since = *self.ready_since.get_or_insert_with(Instant::now);
             let next_render = self.next_render + count as u64 * 3;
-            let in_playback = self.next_render < END_RENDER_BLOCK * BLOCK as u64 * 3;
+            let in_playback = self.next_render < self.reference_end;
             let complete = next_render <= observed_render_end;
             let waiting = ready_since.elapsed();
             if in_playback && !complete && !final_capture && waiting < MAXIMUM_REFERENCE_WAIT {
