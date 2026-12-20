@@ -99,6 +99,7 @@ impl Owner {
         mut receipt: serde_json::Value,
         stop_reason: &'static str,
     ) -> Result<bool, String> {
+        let phase = std::time::Instant::now();
         self.require_committed_fragment_cohort(cohort)?;
         self.ensure_execution_retained(root)?;
         super::super::super::state::require_execution_capacity_for(root, 1)?;
@@ -108,6 +109,11 @@ impl Owner {
             .lull(&authority.host_id, &authority.boot_id, Some(&cohort.play))
             .map_err(super::super::debug)?;
 
+        eprintln!(
+            "rehearsal renewal phase=stop-prepare elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         // An unknown Cancel outcome must not authorize a second attempt.
         cohort.drive_refused = false;
         let playback = cohort.observe_mask_playback();
@@ -127,6 +133,11 @@ impl Owner {
                 }
             };
         }
+        eprintln!(
+            "rehearsal renewal phase=stop-member-release elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         if let Some(local) = cohort.local.as_mut() {
             match local.stop(&mut self.host) {
                 Ok(()) => {
@@ -141,6 +152,11 @@ impl Owner {
                 }
             }
         }
+        eprintln!(
+            "rehearsal renewal phase=stop-local-release elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         receipt["owner_fragment"] = owner_fragment_receipt(cohort);
         receipt["mask"] = serde_json::json!(cohort.mask_receipt());
         receipt["mask_observation_failure"] = serde_json::json!(playback.err());
@@ -159,7 +175,16 @@ impl Owner {
 
         receipt["disposition"] = serde_json::json!("cancelled");
         receipt["stop_reason"] = serde_json::json!(stop_reason);
+        eprintln!(
+            "rehearsal renewal phase=stop-assemble-receipt elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         self.retain_execution(root, lulled, receipt)?;
+        eprintln!(
+            "rehearsal renewal phase=stop-persist-release elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
         cohort.mark_interactions_terminal();
         self.retire_cohort_interaction_faces(&cohort.play)?;
         Ok(true)

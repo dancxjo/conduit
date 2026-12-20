@@ -188,6 +188,7 @@ impl Owner {
         if !cfg!(unix) {
             return Err("installed member cohort requires a native Unix Host".into());
         }
+        let phase = std::time::Instant::now();
         selection.validate()?;
         if !(1..=super::super::continuing::MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
             return Err("member cohort requires a finite service deadline".into());
@@ -198,17 +199,42 @@ impl Owner {
             root,
             2 * (1 + selection.renewal_rendezvous.len()),
         )?;
+        eprintln!(
+            "rehearsal renewal phase=start-validate-and-capacity elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
+        eprintln!(
+            "rehearsal renewal phase=start-read-workset elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         let partitions = self.prepare_cohort_selection(
             &self.session.evidence().body.workset,
             &sources,
             &selection,
         )?;
+        eprintln!(
+            "rehearsal renewal phase=start-prepare-selection elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         let mut partitions = partitions;
         let admitted_masks = std::mem::take(&mut partitions.admitted_masks);
         self.propose_fragment_member_plans(partitions, selection.body_time)?;
+        eprintln!(
+            "rehearsal renewal phase=start-propose-plan elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         self.persist(root)?;
+        eprintln!(
+            "rehearsal renewal phase=start-persist-proposal elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
+        let phase = std::time::Instant::now();
         let members: Vec<_> = selection.members.iter().collect();
         let control = RunControl::default();
         let cohort = self.prepare_fragment_member_cohort(
@@ -218,6 +244,10 @@ impl Owner {
             admitted_masks,
             &sources,
         )?;
+        eprintln!(
+            "rehearsal renewal phase=start-prepare-members elapsed_us={}",
+            phase.elapsed().as_micros()
+        );
         Ok(CohortWorker {
             cohort,
             control,
