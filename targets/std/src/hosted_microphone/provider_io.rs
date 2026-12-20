@@ -13,6 +13,13 @@ pub(super) struct CaptureBuffers {
 }
 
 impl CaptureBuffers {
+    pub(super) fn reserve_standing_output(&self, backing_bytes: usize) {
+        #[cfg(target_os = "linux")]
+        reserve_finite_capture_pipe(&self.output, backing_bytes);
+        #[cfg(not(target_os = "linux"))]
+        let _ = backing_bytes;
+    }
+
     pub(super) fn prepare(
         output_limit: usize,
         diagnostic_limit: usize,

@@ -71,13 +71,12 @@ impl AlsaMicrophoneAdapter {
         if clock == 0 || self.format != AlsaMicrophoneFormat::AlsaPlug {
             return Err(MicrophoneFailure::InvalidLimits);
         }
-        Ok(PreparedStandingPcm {
-            buffers: provider_io::CaptureBuffers::prepare(
-                AUDIO_CAPACITY,
-                MAXIMUM_DIAGNOSTIC_BYTES,
-            )?,
-            clock,
-        })
+        let buffers =
+            provider_io::CaptureBuffers::prepare(AUDIO_CAPACITY, MAXIMUM_DIAGNOSTIC_BYTES)?;
+        // Keep the block-sized user-space queue. Reserve a separate bounded
+        // Linux pipe window from the selected capture profile before launch.
+        buffers.reserve_standing_output(raw_bytes_for_duration(self.limits.capture_milliseconds));
+        Ok(PreparedStandingPcm { buffers, clock })
     }
 
     // Preparation and launch belong to the same exclusively reserved adapter.
