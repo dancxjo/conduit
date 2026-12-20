@@ -5,14 +5,15 @@ use super::MAX_BLOCK;
 const BUFFERED_BLOCKS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RenderBlock {
-    start: u64,
-    len: usize,
-    samples: [i16; MAX_BLOCK],
+pub(super) struct RenderBlock {
+    pub(super) stream: u64,
+    pub(super) start: u64,
+    pub(super) len: usize,
+    pub(super) samples: [i16; MAX_BLOCK],
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Refusal {
+pub(super) enum Refusal {
     WrongStream,
     InvalidExtent,
     Discontinuous,
@@ -22,7 +23,7 @@ enum Refusal {
     StreamLost,
 }
 
-struct AcceptedRender {
+pub(super) struct AcceptedRender {
     stream: u64,
     blocks: [Option<RenderBlock>; BUFFERED_BLOCKS],
     head: usize,
@@ -32,7 +33,7 @@ struct AcceptedRender {
     lost: bool,
 }
 
-struct ReservedWrite<'a> {
+pub(super) struct ReservedWrite<'a> {
     render: &'a mut AcceptedRender,
     candidate: RenderBlock,
 }
@@ -44,7 +45,7 @@ impl ReservedWrite<'_> {
 
     // The caller supplies the count actually accepted by the device. Dropping
     // the reservation before completion leaves accepted history untouched.
-    fn complete(mut self, accepted: usize) -> Result<(), Refusal> {
+    pub(super) fn complete(mut self, accepted: usize) -> Result<(), Refusal> {
         if accepted == 0 || accepted > self.candidate.len {
             return Err(Refusal::InvalidExtent);
         }
@@ -58,7 +59,7 @@ impl ReservedWrite<'_> {
 }
 
 impl AcceptedRender {
-    fn for_stream(stream: u64) -> Self {
+    pub(super) fn for_stream(stream: u64) -> Self {
         Self {
             stream,
             blocks: [None; BUFFERED_BLOCKS],
@@ -82,7 +83,7 @@ impl AcceptedRender {
 
     // This reservation precedes the device call. The exclusive borrow keeps
     // the slot available until the caller consumes or releases the reservation.
-    fn reserve(
+    pub(super) fn reserve(
         &mut self,
         stream: u64,
         start: u64,
@@ -106,6 +107,7 @@ impl AcceptedRender {
         Ok(ReservedWrite {
             render: self,
             candidate: RenderBlock {
+                stream,
                 start,
                 len: samples.len(),
                 samples: owned,
@@ -113,7 +115,11 @@ impl AcceptedRender {
         })
     }
 
-    fn observe_device_cursor(&mut self, stream: u64, cursor: u64) -> Result<(), Refusal> {
+    pub(super) fn observe_device_cursor(
+        &mut self,
+        stream: u64,
+        cursor: u64,
+    ) -> Result<(), Refusal> {
         self.check_stream(stream)?;
         if cursor < self.device_cursor {
             return Err(Refusal::CursorRegression);
@@ -125,7 +131,7 @@ impl AcceptedRender {
         Ok(())
     }
 
-    fn take_completed(&mut self) -> Option<RenderBlock> {
+    pub(super) fn take_completed(&mut self) -> Option<RenderBlock> {
         let block = self.blocks[self.head]?;
         if block.start + block.len as u64 > self.device_cursor {
             return None;
@@ -136,7 +142,7 @@ impl AcceptedRender {
         Some(block)
     }
 
-    fn lose_stream(&mut self, stream: u64) -> Result<(), Refusal> {
+    pub(super) fn lose_stream(&mut self, stream: u64) -> Result<(), Refusal> {
         self.check_stream(stream)?;
         self.blocks.fill(None);
         self.count = 0;

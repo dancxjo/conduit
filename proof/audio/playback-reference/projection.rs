@@ -1,5 +1,6 @@
 //! Fenced test of aligned PCM projection with independent capture custody.
 
+mod acoustic_custody;
 mod alignment;
 mod capture_projection;
 mod proc_position;

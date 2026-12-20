@@ -2,14 +2,14 @@
 
 use super::{MAX_BLOCK, PlaybackReference, Refusal, TAPS};
 
-struct AlignedRender<'a> {
-    stream: u64,
-    capture_frame: u64,
-    samples: &'a [i16],
+pub(super) struct AlignedRender<'a> {
+    pub(super) stream: u64,
+    pub(super) capture_frame: u64,
+    pub(super) samples: &'a [i16],
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum ReferenceUse {
+pub(super) enum ReferenceUse {
     Applied,
     Missing,
     WrongStream,
@@ -17,13 +17,13 @@ enum ReferenceUse {
     Discontinuous,
 }
 
-struct CaptureProjection {
+pub(super) struct CaptureProjection {
     playback_stream: u64,
     filter: PlaybackReference,
 }
 
 impl CaptureProjection {
-    fn new(playback_stream: u64, coefficients: [i16; TAPS]) -> Self {
+    pub(super) fn new(playback_stream: u64, coefficients: [i16; TAPS]) -> Self {
         Self {
             playback_stream,
             filter: PlaybackReference::new(coefficients),
@@ -36,7 +36,7 @@ impl CaptureProjection {
 
     // The caller keeps capture as an independent observation. The destination
     // is a derived recognition input even when it equals the original bytes.
-    fn project(
+    pub(super) fn project(
         &mut self,
         capture_frame: u64,
         capture: &[i16],

@@ -3,17 +3,17 @@
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 
 #[derive(Clone, Copy)]
-struct FrameObservation {
+pub(super) struct FrameObservation {
     // The observation source must supply the same Host Boot and clock identity.
-    clock: u64,
-    frame: u64,
-    time_ns: u64,
-    uncertainty_ns: u64,
-    rate_hz: u32,
+    pub(super) clock: u64,
+    pub(super) frame: u64,
+    pub(super) time_ns: u64,
+    pub(super) uncertainty_ns: u64,
+    pub(super) rate_hz: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum AlignmentRefusal {
+pub(super) enum AlignmentRefusal {
     WrongClock,
     WrongRate,
     OutsideCaptureGrid,
@@ -21,12 +21,12 @@ enum AlignmentRefusal {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Alignment {
-    capture_frame: u64,
-    uncertainty_frames: u64,
+pub(super) struct Alignment {
+    pub(super) capture_frame: u64,
+    pub(super) uncertainty_frames: u64,
 }
 
-fn align_render_frame(
+pub(super) fn align_render_frame(
     playback: FrameObservation,
     capture: FrameObservation,
     render_frame: u64,
