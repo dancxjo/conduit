@@ -291,12 +291,11 @@ impl Owner {
         }
         self.ensure_execution_retained(root)?;
         self.member_carrier_peer()?;
-        super::super::state::require_execution_capacity_for(
+        let sources = super::super::super::retained_source::workset_with_execution_capacity(
             root,
             2 * (1 + selection.renewal_rendezvous.len()),
-        )?;
-        let sources = super::super::super::retained_source::workset(root)?
-            .ok_or("retained complete workset Source is unavailable")?;
+        )?
+        .ok_or("retained complete workset Source is unavailable")?;
         if sources.len() != selection.plots.len() {
             return Err("member cohort selections must cover the exact retained workset".into());
         }

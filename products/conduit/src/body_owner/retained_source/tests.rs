@@ -159,3 +159,26 @@ fn captured_source_is_immutable_and_does_not_promote_checked_identity() {
         "retained checked Plot differs from the installed Body workset"
     );
 }
+
+#[test]
+fn cohort_checks_execution_capacity_before_acquiring_its_source() {
+    let installed = Installed::new(SOURCE);
+    let sources = workset_with_execution_capacity(&installed.0, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(sources[0].plot.expanded.name, "retained-clock");
+
+    fs::write(installed.0.join("body/source.conduit"), OTHER).unwrap();
+    assert_eq!(
+        workset_with_execution_capacity(&installed.0, usize::MAX)
+            .err()
+            .unwrap(),
+        "execution custody capacity exhausted before Play"
+    );
+    assert_eq!(
+        workset_with_execution_capacity(&installed.0, 2)
+            .err()
+            .unwrap(),
+        "retained Source bytes differ from the installed Body workset"
+    );
+}

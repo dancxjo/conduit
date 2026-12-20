@@ -65,7 +65,23 @@ pub(super) fn workset(root: &Path) -> Result<Option<Vec<RetainedPlotSource>>, St
 }
 
 pub(super) fn capture(root: &Path) -> Result<Option<CapturedRetainedWorkset>, String> {
-    let biography = super::state::load(root)?;
+    capture_for_biography(root, super::state::load(root)?)
+}
+
+pub(super) fn workset_with_execution_capacity(
+    root: &Path,
+    outcomes: usize,
+) -> Result<Option<Vec<RetainedPlotSource>>, String> {
+    let biography = super::state::load_with_execution_capacity(root, outcomes)?;
+    capture_for_biography(root, Some(biography))?
+        .map(CapturedRetainedWorkset::expand)
+        .transpose()
+}
+
+fn capture_for_biography(
+    root: &Path,
+    biography: Option<BodyBiographyEvidence>,
+) -> Result<Option<CapturedRetainedWorkset>, String> {
     if let Some(biography) = &biography {
         if let Some(sources) = super::state::capture_workset_sources(root, biography)? {
             return Ok(Some(CapturedRetainedWorkset {
