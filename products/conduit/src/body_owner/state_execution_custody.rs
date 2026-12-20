@@ -49,9 +49,9 @@ pub(super) struct Prepared {
     index: Index,
     additions: Vec<Record>,
 }
-fn record(host: &str, body: &str, receipt: Value) -> Result<Record, String> {
+fn validate_receipt(body: &str, receipt: &Value) -> Result<(), String> {
     if !receipt.is_object()
-        || serde_json::to_vec(&receipt)
+        || serde_json::to_vec(receipt)
             .map_err(|e| e.to_string())?
             .len() as u64
             > MAX_RECEIPT_BYTES
@@ -61,6 +61,11 @@ fn record(host: &str, body: &str, receipt: Value) -> Result<Record, String> {
     {
         return Err("execution custody receipt is oversized or belongs to another Body".into());
     }
+    Ok(())
+}
+
+fn record(host: &str, body: &str, receipt: Value) -> Result<Record, String> {
+    validate_receipt(body, &receipt)?;
     Ok(Record {
         schema: RECORD_SCHEMA.into(),
         host_id: host.into(),
@@ -132,7 +137,7 @@ fn validate(index: &Index, host: &str, body: &str) -> Result<(), String> {
         return Err("execution custody index digest differs".into());
     }
     if let Some(value) = &index.last_execution {
-        record(host, body, value.clone())?;
+        validate_receipt(body, value)?;
     }
     Ok(())
 }
@@ -203,7 +208,7 @@ fn read_record(root: &Path, hash: &str, host: &str, body: &str) -> Result<Record
     if value.schema != RECORD_SCHEMA || value.host_id != host || value.body_id != body {
         return Err("execution custody record belongs to another Host or Body".into());
     }
-    record(host, body, value.receipt.clone())?;
+    validate_receipt(body, &value.receipt)?;
     Ok(value)
 }
 fn verify_history(root: &Path, index: &Index) -> Result<(), String> {
@@ -301,7 +306,7 @@ pub(super) fn commit(
         if value.schema != RECORD_SCHEMA || value.host_id != host || value.body_id != body {
             return Err("execution custody transaction scope differs".into());
         }
-        record(host, body, value.receipt.clone())?;
+        validate_receipt(body, &value.receipt)?;
         let data = bytes(value)?;
         let hash = digest(&data);
         if !prepared.index.history.contains(&hash) {
