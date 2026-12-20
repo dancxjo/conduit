@@ -107,3 +107,27 @@ fn a_bounded_suffix_is_readable_and_mismatched_visible_text_refuses() {
         Err(ChatStateRefusal::InvalidFace)
     );
 }
+
+#[test]
+fn a_full_speech_segment_uses_the_face_text_row_and_compact_typed_position() {
+    let mut state = chat(4);
+    let wording = "é".repeat(512);
+    let committed = segment(1, 0, &wording);
+    assert_eq!(
+        state.receive_from(BodyChatRole::Human, wording.as_bytes()),
+        Err(ChatStateRefusal::OversizeMessage)
+    );
+    state.receive_reply_segment(committed.clone()).unwrap();
+    let encoded = serde_json::to_vec(&state.face().unwrap()).unwrap();
+    let face = serde_json::from_slice::<Face>(&encoded).unwrap();
+    assert_eq!(committed_chat_replies(&face).unwrap(), [committed]);
+    let position = face
+        .properties
+        .iter()
+        .find(|property| property.name == CHAT_REPLY_SEGMENT_PROPERTY)
+        .unwrap();
+    assert!(matches!(
+        &position.value,
+        FacePropertyValue::TypedValue { bytes, .. } if bytes.len() < wording.len()
+    ));
+}

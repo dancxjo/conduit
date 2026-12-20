@@ -137,9 +137,6 @@ impl ChatFaceState {
         &mut self,
         segment: BodyChatReplySegment,
     ) -> Result<(), ChatStateRefusal> {
-        if segment.text().len() > self.configuration.maximum_message_bytes as usize {
-            return Err(ChatStateRefusal::OversizeMessage);
-        }
         let identity = (*segment.turn(), *segment.index());
         let expected = match self.latest_reply_segment {
             Some((turn, index)) if turn == identity.0 => identity.1 == index + 1,

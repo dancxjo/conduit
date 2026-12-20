@@ -4,8 +4,12 @@ use alloc::{format, string::String, vec::Vec};
 use conduit_core::CheckedValueContract;
 use conduit_face::{Face, FaceProperty, FacePropertyValue, FaceRelationshipKind};
 use conduit_plot::rust_binding::NativeRustBinding;
+use sha2::{Digest, Sha256};
 
-use crate::{BodyChatReplySegment, ChatStateRefusal};
+use crate::{
+    generated::{BodyChatReplyPosition, BodyChatReplyTextDigest},
+    BodyChatReplySegment, ChatStateRefusal,
+};
 
 pub const CHAT_MESSAGE_AUTHOR_PROPERTY: &str = "chat/author";
 pub const CHAT_REPLY_SEGMENT_PROPERTY: &str = "chat/committed-reply";
@@ -16,7 +20,7 @@ pub(crate) fn reply_segment_subject(segment: &BodyChatReplySegment) -> String {
 }
 
 fn segment_contract() -> Result<CheckedValueContract, ChatStateRefusal> {
-    let kind = BodyChatReplySegment::semantic_type()
+    let kind = BodyChatReplyPosition::semantic_type()
         .and_then(|value| {
             value
                 .profile()
@@ -29,13 +33,18 @@ fn segment_contract() -> Result<CheckedValueContract, ChatStateRefusal> {
         .map_err(|_| ChatStateRefusal::InvalidFace)
 }
 
+fn text_digest(text: &str) -> Result<BodyChatReplyTextDigest, ChatStateRefusal> {
+    BodyChatReplyTextDigest::new(format!("{:x}", Sha256::digest(text.as_bytes())))
+        .map_err(|_| ChatStateRefusal::InvalidFace)
+}
+
 pub(crate) fn committed_reply_property(
     subject: &str,
     segment: &BodyChatReplySegment,
 ) -> Result<FaceProperty, ChatStateRefusal> {
-    let bytes = segment
-        .clone()
-        .encode()
+    let digest = text_digest(segment.text())?;
+    let bytes = BodyChatReplyPosition::new(*segment.index(), digest, *segment.turn())
+        .and_then(|position| position.encode())
         .map_err(|_| ChatStateRefusal::InvalidFace)?;
     Ok(FaceProperty {
         subject: subject.into(),
@@ -67,8 +76,20 @@ pub fn committed_chat_replies(face: &Face) -> Result<Vec<BodyChatReplySegment>, 
         if declared != &contract || bytes.len() > MAXIMUM_REPLY_SEGMENT_WIRE_BYTES as usize {
             return Err(ChatStateRefusal::InvalidFace);
         }
+        let position =
+            BodyChatReplyPosition::decode(bytes).map_err(|_| ChatStateRefusal::InvalidFace)?;
+        let mut rows = face
+            .text
+            .iter()
+            .filter(|item| item.subject == property.subject);
+        let visible = rows.next().ok_or(ChatStateRefusal::InvalidFace)?;
+        let digest = text_digest(&visible.text)?;
+        if rows.next().is_some() || position.text_digest() != &digest {
+            return Err(ChatStateRefusal::InvalidFace);
+        }
         let segment =
-            BodyChatReplySegment::decode(bytes).map_err(|_| ChatStateRefusal::InvalidFace)?;
+            BodyChatReplySegment::new(*position.index(), visible.text.clone(), *position.turn())
+                .map_err(|_| ChatStateRefusal::InvalidFace)?;
         if property.subject != reply_segment_subject(&segment)
             || !face.relationships.iter().any(|edge| {
                 edge.kind == FaceRelationshipKind::Contains
@@ -79,10 +100,6 @@ pub fn committed_chat_replies(face: &Face) -> Result<Vec<BodyChatReplySegment>, 
                 .filter(|author| author.subject == property.subject && author.name == CHAT_MESSAGE_AUTHOR_PROPERTY)
                 .map(|author| matches!(&author.value, FacePropertyValue::Identity(role) if role == "chat/author/body"))
                 .eq([true])
-            || !face.text.iter()
-                .filter(|item| item.subject == property.subject)
-                .map(|item| &item.text)
-                .eq([segment.text()])
         {
             return Err(ChatStateRefusal::InvalidFace);
         }

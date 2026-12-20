@@ -100,7 +100,15 @@ type BodyChatHistoryItem = {
 type BodyChatReplySegment = {
     turn: U64 in 1..
     index: U16 in 0..=255
-    text: Text <= 256B not in [""]
+    text: Text <= 1024B not in [""]
+}
+
+type BodyChatReplyTextDigest = Text <= 64B not in [""]
+
+type BodyChatReplyPosition = {
+    turn: U64 in 1..
+    index: U16 in 0..=255
+    text-digest: BodyChatReplyTextDigest
 }
 
 type BodyConversationalSummary = {
