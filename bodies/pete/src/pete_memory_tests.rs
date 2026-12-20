@@ -92,7 +92,7 @@ fn corrections_append_and_pressure_provider_loss_and_authority_are_explicit() {
 
 #[test]
 fn canonical_memory_plot_is_checked_and_host_neutral() {
-    let source = include_str!("../../../plots/pete-memory/main.conduit");
+    let source = crate::PETE_MEMORY_PLOT_SOURCE;
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     install_pete_memory_catalog(&mut startup, &mut profile).unwrap();
@@ -100,10 +100,16 @@ fn canonical_memory_plot_is_checked_and_host_neutral() {
     let authored = expand_canonical_plot_for_authoring(&checked, "pete-memory", &profile).unwrap();
     assert_eq!(authored.input_bindings.len(), 1);
     assert_eq!(authored.output_bindings.len(), 1);
-    assert_eq!(
-        authored.expanded.gears[0].kind_id.as_str(),
-        PETE_MEMORY_RETAIN_KIND
-    );
+    assert_eq!(authored.expanded.gears.len(), 3);
+    assert!(authored
+        .expanded
+        .gears
+        .iter()
+        .any(|gear| gear.kind_id.as_str() == PETE_MEMORY_STORE_KIND));
+    assert!(authored.expanded.gears.iter().any(|gear| gear
+        .kind_id
+        .as_str()
+        .starts_with("conduitese/pure-expression/")));
 }
 
 #[test]

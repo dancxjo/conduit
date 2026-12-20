@@ -44,15 +44,16 @@ impl KernelOperationFactory for HomeostasisPowerProjectionFactory {
         _: &mut HostedValueStore,
     ) -> Result<Box<dyn StepBack<PORTS> + Send>, String> {
         HomeostasisPowerProjection::from_placement(placement)?;
-        Ok(Box::new(PowerProjectionBack { pending: false }))
+        Ok(Box::new(ForwardProjectionBack::default()))
     }
 }
 
-struct PowerProjectionBack {
+#[derive(Default)]
+pub(crate) struct ForwardProjectionBack {
     pending: bool,
 }
 
-impl StepBack<PORTS> for PowerProjectionBack {
+impl StepBack<PORTS> for ForwardProjectionBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, _: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         let power = PortId(0);
         let observation = PortId(0);
