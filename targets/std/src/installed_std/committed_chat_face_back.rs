@@ -1,0 +1,222 @@
+//! Installed projection of committed conversation streams to a shared Chat Face.
+use super::back::{BackBudget, BackFactory, InstalledBack};
+use super::episode_loop_back::{exact_pure_gear, fail};
+use conduit_chat::{
+    decode_body_conversation_context, BodyChatReplySegment, BodyChatRole, ChatFaceConfiguration,
+    ChatFaceState, MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+};
+use conduit_core::PlannedGear;
+use conduit_face::FaceBasis;
+use conduit_kernel::{
+    scheduler::{StepBack, StepInputBytes, StepIo, StepOutcome},
+    FailureCode, HostedValueStore, PortId,
+};
+
+pub(super) static FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::COMMITTED_CHAT_FACE_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
+const HUMAN: PortId = PortId(0);
+const REPLY: PortId = PortId(1);
+const CONTEXT: PortId = PortId(2);
+const FACE: PortId = PortId(0);
+
+#[derive(Clone)]
+struct Conversation {
+    chat: ChatFaceState,
+    owner: Option<(conduit_body::BodyId, conduit_body::WakeId)>,
+    turn: u64,
+    stream: Option<String>,
+}
+
+pub(super) struct CommittedChatFaceBack {
+    current: Conversation,
+    staged: Option<Conversation>,
+    encoded: Vec<u8>,
+    closed: [bool; 2],
+}
+
+impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
+    fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
+        let input = [HUMAN, REPLY]
+            .into_iter()
+            .find_map(|port| bytes.input(port).map(|value| (port, value)));
+        if let Some((port, value)) = input {
+            if !io.output_ready(FACE) {
+                return StepOutcome::Await;
+            }
+            let Some(context) = bytes.input(CONTEXT) else {
+                return StepOutcome::Await;
+            };
+            let Ok(context) = decode_body_conversation_context(context) else {
+                return fail(FailureCode::InvalidInput, 1);
+            };
+            let mut staged = self.current.clone();
+            let owner = (context.body_id.clone(), context.wake_id.clone());
+            if staged
+                .owner
+                .as_ref()
+                .is_some_and(|current| current != &owner)
+            {
+                return fail(FailureCode::InvalidInput, 4);
+            }
+            staged.owner = Some(owner);
+            if staged.admit(port, value).is_err() {
+                return fail(FailureCode::InvalidInput, 2);
+            }
+            let mut sign_ids = context.recent_sign_ids;
+            sign_ids.sort_unstable();
+            sign_ids.dedup();
+            let Ok(face) = staged.chat.face().and_then(|face| {
+                face.with_basis(FaceBasis {
+                    body_id: Some(context.body_id),
+                    wake_id: Some(context.wake_id),
+                    plan_id: None,
+                    active_play_id: None,
+                    sign_ids,
+                    source_document_id: None,
+                    checked_plot_id: None,
+                    expanded_plot_id: None,
+                })
+                .map_err(|_| conduit_chat::ChatStateRefusal::InvalidFace)
+            }) else {
+                return fail(FailureCode::InvalidInput, 3);
+            };
+            self.encoded.clear();
+            if serde_json::to_writer(BoundedFaceWriter(&mut self.encoded), &face).is_err() {
+                return fail(FailureCode::StorageExhausted, 1);
+            }
+            let length = self.encoded.len() as u32;
+            if !io.output_ready_for(FACE, length) {
+                return StepOutcome::Await;
+            }
+            if io.consume(port).is_err() || io.send_prepared(FACE, length).is_err() {
+                return fail(FailureCode::WorkBudgetExhausted, 1);
+            }
+            self.staged = Some(staged);
+            return StepOutcome::Progress;
+        }
+
+        for port in [HUMAN, REPLY] {
+            let closed = &mut self.closed[usize::from(port.0)];
+            if io.input_closed(port) && !*closed {
+                if io.consume_closed(port).is_err() {
+                    return fail(FailureCode::InvalidLifecycle, 1);
+                }
+                *closed = true;
+                return if self.closed.iter().all(|closed| *closed) {
+                    StepOutcome::Complete
+                } else {
+                    StepOutcome::Progress
+                };
+            }
+        }
+        StepOutcome::Await
+    }
+
+    fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
+        (port == FACE && self.staged.is_some()).then_some(&self.encoded)
+    }
+
+    fn step_committed(&mut self) {
+        if let Some(state) = self.staged.take() {
+            self.current = state;
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.staged = None;
+        self.encoded.clear();
+    }
+}
+
+impl Conversation {
+    fn admit(&mut self, port: PortId, value: &[u8]) -> Result<(), conduit_chat::ChatStateRefusal> {
+        use conduit_chat::ChatStateRefusal;
+        if port == HUMAN {
+            // The source commits one generated stream per Play. A second
+            // human turn needs an explicit per-turn provider correlation.
+            if self.turn != 0 {
+                return Err(ChatStateRefusal::ReplyOutOfOrder);
+            }
+            self.chat.receive_from(BodyChatRole::Human, value)?;
+            self.turn = 1;
+            self.stream = None;
+            return Ok(());
+        }
+        if self.turn == 0 {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        let segment = conduit_tongues::decode_speakable_segment(value)
+            .map_err(|_| ChatStateRefusal::MalformedMessage)?;
+        if self
+            .stream
+            .as_ref()
+            .is_some_and(|stream| stream != &segment.stream_identity)
+        {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        let index =
+            u16::try_from(segment.sequence).map_err(|_| ChatStateRefusal::ReplyOutOfOrder)?;
+        self.chat.receive_reply_segment(
+            BodyChatReplySegment::new(index, segment.text, self.turn)
+                .map_err(|_| ChatStateRefusal::MalformedMessage)?,
+        )?;
+        self.stream = Some(segment.stream_identity);
+        Ok(())
+    }
+}
+
+struct BoundedFaceWriter<'a>(&'a mut Vec<u8>);
+
+impl std::io::Write for BoundedFaceWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAXIMUM_COMMITTED_CHAT_FACE_BYTES as usize - self.0.len() {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
+    exact_pure_gear(gear, &conduit_std_offers::committed_chat_face_offer())?;
+    Ok(BackBudget {
+        value_items: 1,
+        value_bytes: MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+        maximum_value_bytes: MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+        host_requests: 0,
+        sign_items: 32,
+    })
+}
+
+fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack, String> {
+    budget(gear)?;
+    let chat = ChatFaceState::new(ChatFaceConfiguration {
+        title: "Body Chat".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Body".into(),
+        maximum_message_bytes: conduit_chat::MAXIMUM_CHAT_MESSAGE_BYTES,
+        maximum_history_items: conduit_chat::MAXIMUM_CHAT_HISTORY_ITEMS,
+    })
+    .map_err(|why| format!("prepare Chat Face: {why:?}"))?;
+    Ok(InstalledBack::CommittedChatFace(CommittedChatFaceBack {
+        current: Conversation {
+            chat,
+            owner: None,
+            turn: 0,
+            stream: None,
+        },
+        staged: None,
+        encoded: Vec::with_capacity(MAXIMUM_COMMITTED_CHAT_FACE_BYTES as usize),
+        closed: [false; 2],
+    }))
+}

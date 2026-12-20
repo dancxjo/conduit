@@ -25,6 +25,7 @@ pub(super) mod calendar_proposal_encoding;
 mod calendar_provider_back;
 mod calendar_provider_host;
 mod catalog;
+mod committed_chat_face_back;
 pub(super) mod contract;
 mod count_backs;
 mod creche_back;

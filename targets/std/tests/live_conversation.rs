@@ -29,6 +29,13 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
     )
     .unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     (startup, profile)
@@ -89,6 +96,26 @@ fn canonical_live_conversation_is_one_reviewed_temporal_plot() {
             "canonical Plot contains {forbidden}"
         );
     }
+}
+
+#[test]
+fn live_chat_face_routes_committed_text_without_acoustic_effects() {
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let (startup, profile) = catalogs();
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot = expand_canonical_plot_for_authoring(&checked, "live-chat-face", &profile).unwrap();
+    let [face] = plot.front.outputs() else {
+        panic!("expected one semantic Face output");
+    };
+    assert_eq!(face.value_kind.as_str(), conduit_face::FACE_VALUE_KIND);
+    assert_eq!(face.temporal, PortTemporal::Flow { closes: true });
+    let kinds = plot.expanded.gears.iter().map(|gear| gear.kind_id.as_str());
+    assert!(kinds
+        .clone()
+        .any(|kind| kind == conduit_chat::COMMITTED_CHAT_FACE_KIND));
+    assert!(!kinds
+        .clone()
+        .any(|kind| kind == conduit_tongues::SPEECH_SYNTHESIZE_STREAM_KIND));
 }
 
 #[test]

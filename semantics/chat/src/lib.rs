@@ -89,6 +89,8 @@ pub use live_conversation_flow::*;
 mod shared_pool;
 pub use shared_pool::*;
 mod committed_reply;
+mod committed_reply_catalog;
+pub use committed_reply_catalog::*;
 mod interactive_state;
 pub use committed_reply::*;
 pub use interactive_state::*;

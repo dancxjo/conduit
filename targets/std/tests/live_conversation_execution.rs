@@ -119,6 +119,13 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_catalogs(&mut startup, &mut profile).unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )
+    .unwrap();
+    conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
     conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(

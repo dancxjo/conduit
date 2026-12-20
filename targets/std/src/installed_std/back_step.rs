@@ -369,6 +369,7 @@ installed_step_dispatch!(
     VisionExperience,
     ModelText,
     GeneratedSpeechCommit,
+    CommittedChatFace,
     Navigation,
     VectorSearch,
     ModelWork,

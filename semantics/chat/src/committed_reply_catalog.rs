@@ -1,0 +1,68 @@
+//! The portable Fore for publishing committed conversation into one Chat Face.
+use alloc::vec;
+use conduit_core::{kind_id, CapabilityLimits, Kind, PortDescriptor, PortDirection, PortTemporal};
+
+pub const COMMITTED_CHAT_FACE_KIND: &str = "chat/committed-reply-face";
+pub const COMMITTED_CHAT_FACE_REVISION: &str = "conduit.chat/committed-reply-face@1";
+pub const MAXIMUM_COMMITTED_CHAT_FACE_BYTES: u32 = 131_072;
+
+pub fn committed_chat_face_contract(committed_text_kind: &str) -> Kind {
+    let flow = PortTemporal::Flow { closes: true };
+    let port = |name: &str, kind: &str, direction, temporal| PortDescriptor {
+        port_id: name.into(),
+        value_kind: kind_id(kind),
+        direction,
+        temporal,
+        abnormal_kind: None,
+    };
+    Kind {
+        startup_parameters: vec![],
+        shorthand: None,
+        kind_id: kind_id(COMMITTED_CHAT_FACE_KIND),
+        kind_contract_revision: COMMITTED_CHAT_FACE_REVISION.into(),
+        inputs: vec![
+            port(
+                "human",
+                conduit_text::TEXT_VALUE_KIND,
+                PortDirection::Input,
+                flow,
+            ),
+            port("reply", committed_text_kind, PortDirection::Input, flow),
+            port(
+                "context",
+                conduit_body::BODY_CONVERSATION_CONTEXT_VALUE_KIND,
+                PortDirection::Input,
+                PortTemporal::Current,
+            ),
+        ],
+        outputs: vec![port(
+            "face",
+            conduit_face::FACE_VALUE_KIND,
+            PortDirection::Output,
+            flow,
+        )],
+        configuration: vec![],
+        semantic_laws: vec![],
+        limits: CapabilityLimits {
+            max_active_instances: 1,
+            max_queue_items: crate::MAXIMUM_CHAT_HISTORY_ITEMS as u16,
+            max_queue_bytes: MAXIMUM_COMMITTED_CHAT_FACE_BYTES * 2,
+        },
+    }
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_committed_chat_face_catalog(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+    committed_text_kind: &str,
+) -> Result<(), alloc::string::String> {
+    startup.insert(conduit_plot::KindSignature {
+        kind: COMMITTED_CHAT_FACE_KIND.into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(committed_chat_face_contract(committed_text_kind))
+        .map_err(|why| alloc::format!("committed Chat Face: {why}"))?;
+    Ok(())
+}

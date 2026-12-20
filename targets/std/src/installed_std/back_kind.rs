@@ -243,6 +243,7 @@ pub(super) enum InstalledBack {
     VisionExperience(VisionExperienceBack),
     ModelText(ModelTextBack),
     GeneratedSpeechCommit(GeneratedSpeechCommitBack),
+    CommittedChatFace(super::committed_chat_face_back::CommittedChatFaceBack),
     Navigation(NavigationBack),
     VectorSearch(VectorSearchBack),
     ModelWork(ModelWorkBack),

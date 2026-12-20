@@ -9,7 +9,7 @@ use crate::{BodyChatReplySegment, ChatStateRefusal};
 
 pub const CHAT_MESSAGE_AUTHOR_PROPERTY: &str = "chat/author";
 pub const CHAT_REPLY_SEGMENT_PROPERTY: &str = "chat/committed-reply";
-const MAXIMUM_REPLY_SEGMENT_WIRE_BYTES: u32 = 1_024;
+const MAXIMUM_REPLY_SEGMENT_WIRE_BYTES: u32 = conduit_face::MAX_FACE_VALUE_BYTES;
 
 pub(crate) fn reply_segment_subject(segment: &BodyChatReplySegment) -> String {
     format!("chat/reply/{}/{}", segment.turn(), segment.index())
