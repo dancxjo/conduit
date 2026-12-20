@@ -1,7 +1,7 @@
 //! Bounded installation decoding and identity validation before use or explicit repair.
 use super::{
-    bounded_read, digest, membership, selected_speech, selected_todo, valid_digest, Installation,
-    INSTALL_SCHEMA,
+    INSTALL_SCHEMA, Installation, bounded_read, digest, membership, selected_speech, selected_todo,
+    valid_digest,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -159,9 +159,9 @@ fn read(
     Ok(value)
 }
 
-// These exact serial and protected-file Bases add declarative inventory to
-// the audio worker IMAGE. Reusing an unchanged IMAGE check does not re-use
-// an equipment observation or a current membership decision.
+// The exact declarative display, preference and passive Bases below can
+// reuse Source-to-IMAGE validation across byte-identical installation reads.
+// Equipment observation and current membership still use their own checks.
 fn member_drive_may_reuse_image_check(kind: &str, driver: &str) -> bool {
     matches!(
         kind,
@@ -182,6 +182,15 @@ fn member_drive_may_reuse_image_check(kind: &str, driver: &str) -> bool {
             "serial/text",
             "raspberry-pi-os/serial@1" | "hosted/serial@1"
         ) | ("storage/protected-file", "hosted/protected-file@1")
+            | ("display/scanout", "display/linear-framebuffer@1")
+            | (
+                "locale/regional-preferences",
+                "hosted/linux-regional-preferences@1"
+            )
+            | (
+                "viewer/visual-preferences",
+                "hosted/native-visual-preferences@1"
+            )
     )
 }
 
@@ -204,6 +213,23 @@ fn member_drive_reuses_the_audio_image_check_with_only_exact_passive_bases() {
         "storage/protected-file",
         "raspberry-pi-os/serial@1"
     ));
+    for (kind, driver) in [
+        ("display/scanout", "display/linear-framebuffer@1"),
+        (
+            "locale/regional-preferences",
+            "hosted/linux-regional-preferences@1",
+        ),
+        (
+            "viewer/visual-preferences",
+            "hosted/native-visual-preferences@1",
+        ),
+    ] {
+        assert!(member_drive_may_reuse_image_check(kind, driver));
+        assert!(!member_drive_may_reuse_image_check(
+            kind,
+            "unknown/driver@1"
+        ));
+    }
     assert!(!member_drive_may_reuse_image_check(
         "display/scanout",
         "hosted/serial@1"
