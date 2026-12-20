@@ -8,22 +8,20 @@ plot live-conversation-replies (
 ) {
     recognize: speech/recognize-stream(language-request = { language: "language/english", variety: none(empty), variety_policy: language_sufficient(empty) })
     commit-turn: speech/commit-recognized-turn
-    turn-text: speech/committed-turn-to-text
     context: body/conversation-context
-    conversation: body/chat-prompt
+    conversation: body/chat-turn-prompt
     model: llm/generate-stream(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
     generated-text: llm/generated-chunk-to-text
     speech-commit: speech/commit-generated-text
 
     audio >> recognize.audio
     recognize.events >> commit-turn.events
-    commit-turn.message >> turn-text.message
-    turn-text.text >> conversation.message
+    commit-turn.message >> conversation.message
     context.context >> conversation.context
     conversation.request >> model.request
     model.result >> generated-text.chunk
     generated-text.text >> speech-commit.generated
-    commit-turn.message >> human
+    conversation.human-message >> human
     speech-commit.segments >> reply
     context.context >> body-context
 }

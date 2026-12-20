@@ -54,6 +54,15 @@ pub fn install_committed_chat_face_catalog(
     committed_text_kind: &str,
 ) -> Result<(), alloc::string::String> {
     startup.insert(conduit_plot::KindSignature {
+        kind: crate::BODY_CHAT_TURN_PROMPT_KIND.into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(crate::body_chat_turn_prompt_semantic_contract(
+            human_turn_kind,
+        ))
+        .map_err(|why| alloc::format!("committed Chat prompt: {why}"))?;
+    startup.insert(conduit_plot::KindSignature {
         kind: COMMITTED_CHAT_FACE_KIND.into(),
         startup_parameters: vec![],
     })?;

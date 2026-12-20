@@ -1,7 +1,6 @@
 //! Installed streaming publication of committed Body replies on the shared Face.
 use std::{
     collections::BTreeMap,
-    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -48,13 +47,18 @@ plot publication (
     >> human: ChatMessage...|
     >> generated: Text...| <= 1024B
     face: Face...| >>
+    request: GenerationRequest...| >>
 ) {
     context: body/conversation-context
+    prompt: body/chat-turn-prompt
     commit: speech/commit-generated-text
     chat: chat/committed-reply-face
 
     context.context >> chat.context
-    human >> chat.human
+    context.context >> prompt.context
+    human >> prompt.message
+    prompt.human-message >> chat.human
+    prompt.request >> request
     generated >> commit.generated
     commit.segments >> chat.reply
     chat.face >> face
@@ -85,6 +89,12 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
     conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
+    startup
+        .insert_value_kind_alias(
+            "GenerationRequest",
+            conduit_core::kind_id(conduit_ai::GENERATION_REQUEST_VALUE_KIND),
+        )
+        .unwrap();
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile).unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
@@ -109,6 +119,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     advertisement.capabilities.extend([
         conduit_std_offers::generated_speech_commit_offer(),
         conduit_std_offers::committed_chat_face_offer(),
+        conduit_std_offers::body_chat_turn_prompt_std_offer(),
     ]);
     advertisement
         .capabilities
@@ -122,6 +133,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     let boundaries = [
         (PortDirection::Input, "human", 4_096),
         (PortDirection::Input, "generated", 1024),
+        (PortDirection::Output, "request", 4096),
         (
             PortDirection::Output,
             "face",
@@ -185,28 +197,16 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
     let speech = discovery.map(|discovery| SpokenProof::new(discovery, artifacts.path()));
-    let first_chunk = OnceLock::new();
     let mut reader = GatedReply {
         ingress: &ingress,
-        first_chunk: &first_chunk,
+        first_chunk: None,
         context,
         control: &control,
         segments: Vec::new(),
+        saw_request: false,
         speech,
     };
     std::thread::scope(|scope| {
-        let producer = &ingress;
-        let first_chunk = &first_chunk;
-        scope.spawn(move || {
-            producer.wait_until_play_started().unwrap();
-            first_chunk.set(Instant::now()).unwrap();
-            assert_eq!(
-                producer
-                    .submit(b"My name is Pete Oakesworth. I am")
-                    .unwrap(),
-                BodyLiveForeAdmission::Accepted { sequence: 0 },
-            );
-        });
         let (complete, wait) = std::sync::mpsc::channel();
         let stop = &control;
         scope.spawn(move || {
@@ -255,6 +255,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
         ]
     );
     assert!(ingress.status().kernel_closed);
+    assert!(reader.saw_request);
     assert_eq!(
         std::fs::read_dir(artifacts.path()).unwrap().count(),
         if reader.speech.is_some() { 3 } else { 0 }
@@ -263,16 +264,31 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
 
 struct GatedReply<'a> {
     ingress: &'a BodyLiveForeQueue,
-    first_chunk: &'a OnceLock<Instant>,
+    first_chunk: Option<Instant>,
     context: conduit_body::BodyConversationContext,
     control: &'a RunControl,
     segments: Vec<String>,
+    saw_request: bool,
     speech: Option<SpokenProof>,
 }
 
 impl ExternalForeOutputAdapter for GatedReply<'_> {
     fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
         if delivery.track != ConnectionTrack::Payload {
+            return Ok(());
+        }
+        if delivery.front_port_id.as_str() == "request" {
+            let prompt: serde_json::Value =
+                serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
+            assert_eq!(prompt["source_turn_identity"], HUMAN_TURN);
+            assert_eq!(prompt["current_message"], "Introduce yourself.");
+            assert!(!self.saw_request);
+            self.saw_request = true;
+            self.first_chunk = Some(Instant::now());
+            assert_eq!(
+                self.ingress.submit(b"My name is Pete Oakesworth. I am")?,
+                BodyLiveForeAdmission::Accepted { sequence: 0 },
+            );
             return Ok(());
         }
         let face_arrived = Instant::now();
@@ -302,7 +318,7 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 let pcm_bytes = speech.produce(&face, position, latest.text())?;
                 let face_to_pcm = face_arrived.elapsed();
                 if position.index == 0 {
-                    let submitted = self.first_chunk.get().expect("first chunk was submitted");
+                    let submitted = self.first_chunk.expect("first chunk was submitted");
                     println!(
                         "first reply PCM: {} bytes, submitted chunk to completed WAV {:.1} ms, Face to completed WAV {:.1} ms",
                         pcm_bytes,

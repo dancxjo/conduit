@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub const BODY_CHAT_PROMPT_KIND: &str = "body/chat-prompt";
+pub const BODY_CHAT_TURN_PROMPT_KIND: &str = "body/chat-turn-prompt";
 pub const BODY_CONVERSATION_CONTEXT_KIND: &str = "body/conversation-context";
 pub const BODY_CONVERSATION_CONTEXT_REVISION: &str = "conduit.body/conversation-context@2";
 pub const BODY_CHAT_PROMPT_REVISION: &str = "conduit.body/chat-prompt@3";
@@ -267,6 +268,8 @@ fn validate_context(
 struct Prompt<'a> {
     schema: &'static str,
     request_identity: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_turn_identity: Option<&'a str>,
     instruction: &'static str,
     current_message: &'a str,
     history: &'a VecDeque<BodyChatHistoryItem>,
@@ -317,12 +320,36 @@ impl BodyChatPromptState {
         &mut self,
         message: &[u8],
     ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        self.request_with_turn(message, None)
+    }
+
+    pub fn request_for_turn(
+        &mut self,
+        message: &[u8],
+        identity: &str,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
+        if identity.is_empty() || identity.len() > 256 {
+            return Err(BodyChatRefusal::MalformedContext);
+        }
+        self.request_with_turn(message, Some(identity))
+    }
+
+    fn request_with_turn(
+        &mut self,
+        message: &[u8],
+        source_turn_identity: Option<&str>,
+    ) -> Result<BodyChatGenerationRequest, BodyChatRefusal> {
         let message = decode_message(message)?;
         let model_context_sha256 = self.model_context_sha256;
         let mut recent_history = self.history.clone();
         let (request_identity, encoded_request) = loop {
             let mut digest = Sha256::new();
             digest.update(b"conduit-body-chat-request-v1\0");
+            if let Some(identity) = source_turn_identity {
+                digest.update(b"admitted-turn\0");
+                digest.update((identity.len() as u64).to_le_bytes());
+                digest.update(identity.as_bytes());
+            }
             digest.update(model_context_sha256);
             digest.update(message.get().as_bytes());
             for item in &recent_history {
@@ -333,6 +360,7 @@ impl BodyChatPromptState {
             let prompt = Prompt {
                 schema: "conduit.body/chat-prompt-value@2",
                 request_identity: &request_identity,
+                source_turn_identity,
                 instruction: "Answer as this body, briefly and only from the supplied current body truth and explicitly labeled conversation history. Never claim an action occurred merely because it was requested.",
                 current_message: message.get(),
                 history: &recent_history,
@@ -504,6 +532,16 @@ pub fn body_chat_prompt_limits() -> CapabilityLimits {
 #[cfg(feature = "plot-catalog")]
 pub fn body_chat_prompt_semantic_contract() -> Kind {
     semantic_contract(body_chat_prompt_definition(), body_chat_prompt_limits())
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn body_chat_turn_prompt_semantic_contract(turn_kind: &str) -> Kind {
+    let mut definition = body_chat_prompt_definition();
+    definition.kind_id = kind_id(BODY_CHAT_TURN_PROMPT_KIND);
+    definition.kind_contract_revision = KindIdentity::from("conduit.body/chat-turn-prompt@1");
+    definition.inputs[0].value_kind = kind_id(turn_kind);
+    definition.outputs[1].value_kind = kind_id(turn_kind);
+    semantic_contract(definition, body_chat_prompt_limits())
 }
 
 #[cfg(feature = "plot-catalog")]

@@ -67,9 +67,8 @@ fn canonical_live_conversation_is_one_reviewed_temporal_plot() {
     for expected in [
         conduit_tongues::STREAMING_SPEECH_RECOGNIZE_KIND,
         conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
-        conduit_tongues::COMMITTED_TURN_TO_TEXT_KIND,
         conduit_chat::BODY_CONVERSATION_CONTEXT_KIND,
-        conduit_chat::BODY_CHAT_PROMPT_KIND,
+        conduit_chat::BODY_CHAT_TURN_PROMPT_KIND,
         conduit_ai::LLM_STREAM_GENERATE_KIND,
         conduit_ai::GENERATED_CHUNK_TO_TEXT_KIND,
         conduit_tongues::SPEECH_COMMIT_KIND,

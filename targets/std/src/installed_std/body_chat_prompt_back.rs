@@ -12,10 +12,20 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static TURN_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 pub(super) struct BodyChatPromptBack {
+    maximum_message_bytes: usize,
+    context_ready: bool,
+    calls: [HostCallId; 3],
     pending: Option<RequestId>,
     next_request: u32,
     queued_human: Option<ValueRef>,
+    forwarded_human: bool,
     emit_human: bool,
     closed: [bool; 3],
 }
@@ -39,7 +49,9 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                             .expect("ready Body Chat prompt output");
                         io.send(PortId(1), human)
                             .expect("ready Body Chat human-message output");
-                        self.queued_human = None;
+                        // Keep the pinned input until the kernel transfers it
+                        // to the outgoing Cord in the committed step.
+                        self.forwarded_human = true;
                     } else {
                         if !io.output_ready(PortId(2)) {
                             return StepOutcome::Await;
@@ -56,6 +68,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                     io.consume_host_completion()
                         .expect("observed Body Chat state completion");
                     self.pending = None;
+                    self.context_ready = true;
                     return StepOutcome::Progress;
                 }
                 (HostCallDisposition::Denied, _, _) => {
@@ -65,15 +78,18 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
                 _ => return step_fail(FailureCode::HostCallFailed, 3),
             }
         }
-        for port in 0..3_u16 {
+        for port in [2_u16, 0, 1] {
+            if port != 2 && !self.context_ready {
+                break;
+            }
             let id = PortId(port);
             let Some(value) = io.input(id) else {
                 continue;
             };
-            let maximum = if port == 2 {
-                conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES
-            } else {
-                conduit_chat::BodyChatMessage::MAXIMUM_BYTES
+            let maximum = match port {
+                0 => self.maximum_message_bytes,
+                2 => conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES,
+                _ => conduit_chat::BodyChatMessage::MAXIMUM_BYTES,
             } as u32;
             let Ok(input) = BoundedValueRef::new(value, maximum) else {
                 return step_fail(FailureCode::InvalidInput, 1);
@@ -88,7 +104,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
             } else {
                 io.consume(id).expect("present Body Chat state input");
             }
-            io.request_host_call(request, HostCallId(port), input)
+            io.request_host_call(request, self.calls[usize::from(port)], input)
                 .expect("Body Chat prompt Host Call");
             self.next_request = next;
             self.pending = Some(request);
@@ -106,6 +122,13 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
         StepOutcome::Await
     }
 
+    fn step_committed(&mut self) {
+        if self.forwarded_human {
+            self.queued_human = None;
+            self.forwarded_human = false;
+        }
+    }
+
     fn retains_host_call_input(&self, _request: RequestId, value: ValueRef) -> bool {
         self.queued_human == Some(value)
     }
@@ -113,6 +136,7 @@ impl<const PORTS: usize> StepBack<PORTS> for BodyChatPromptBack {
     fn cancel(&mut self) {
         self.pending = None;
         self.queued_human = None;
+        self.forwarded_human = false;
         self.emit_human = false;
     }
 }
@@ -125,13 +149,15 @@ impl BodyChatPromptBack {}
 
 pub(super) struct BodyChatPromptHost {
     state: Option<conduit_chat::BodyChatPromptState>,
+    committed_turn: bool,
     output: Vec<u8>,
 }
 
 impl BodyChatPromptHost {
-    fn new() -> Self {
+    fn new(committed_turn: bool) -> Self {
         Self {
             state: None,
+            committed_turn,
             output: Vec::with_capacity(conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES),
         }
     }
@@ -158,14 +184,18 @@ impl BodyChatPromptHost {
                 Ok(None)
             }
             conduit_std_offers::BODY_CHAT_MESSAGE_OPERATION => {
-                let request = self
+                let state = self
                     .state
                     .as_mut()
-                    .ok_or_else(|| {
-                        "Body Chat message arrived before current body context".to_string()
-                    })?
-                    .request(input)
-                    .map_err(|error| format!("Body Chat message: {error:?}"))?;
+                    .ok_or("Body Chat message arrived before current body context")?;
+                let request = if self.committed_turn {
+                    let turn = conduit_tongues::decode_committed_user_message(input)
+                        .map_err(|error| format!("Body Chat turn: {error:?}"))?;
+                    state.request_for_turn(turn.text.as_bytes(), &turn.turn_identity)
+                } else {
+                    state.request(input)
+                }
+                .map_err(|error| format!("Body Chat message: {error:?}"))?;
                 self.output.clear();
                 self.output.extend_from_slice(&request.encoded_request);
                 Ok(Some(&self.output))
@@ -191,8 +221,11 @@ pub(super) fn prepare_hosts(
     fragment: &conduit_core::PlanFragment,
 ) -> Vec<Option<BodyChatPromptHost>> {
     let selected = |placement: &conduit_core::PlannedGear| {
-        placement.implementation_id.as_str()
-            == conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+        matches!(
+            placement.implementation_id.as_str(),
+            conduit_std_offers::BODY_CHAT_PROMPT_STD_IMPLEMENTATION
+                | conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION
+        )
     };
     if !fragment.placements.iter().any(selected) {
         return Vec::new();
@@ -200,31 +233,40 @@ pub(super) fn prepare_hosts(
     fragment
         .placements
         .iter()
-        .map(|placement| selected(placement).then(BodyChatPromptHost::new))
+        .map(|placement| {
+            selected(placement).then(|| BodyChatPromptHost::new(uses_committed_turn(placement)))
+        })
         .collect()
 }
 
-fn validate(placement: &PlannedGear) -> Result<(), String> {
-    let offer = conduit_std_offers::body_chat_prompt_std_offer();
+fn uses_committed_turn(placement: &PlannedGear) -> bool {
+    placement.implementation_id.as_str()
+        == conduit_std_offers::BODY_CHAT_TURN_PROMPT_STD_IMPLEMENTATION
+}
+
+fn validate(placement: &PlannedGear) -> Result<usize, String> {
+    let offer = if uses_committed_turn(placement) {
+        conduit_std_offers::body_chat_turn_prompt_std_offer()
+    } else {
+        conduit_std_offers::body_chat_prompt_std_offer()
+    };
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
-        || placement.execution_profile_id.as_str()
-            != conduit_std_offers::BODY_CHAT_PROMPT_STD_PROFILE
-        || placement.artifact_id.as_str() != conduit_std_offers::BODY_CHAT_PROMPT_STD_ARTIFACT
+        || placement.execution_profile_id != offer.implementation.execution_profile_id
+        || placement.artifact_id != offer.implementation.artifact_id
         || placement.inputs != offer.inputs
         || placement.outputs != offer.outputs
         || placement.host_calls != offer.host_calls
     {
-        return Err("planned body Chat prompt identity does not match installation".into());
+        return Err("planned Body Chat prompt identity does not match installation".into());
     }
-    Ok(())
+    Ok(offer.host_calls[1].maximum_input_bytes as usize)
 }
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
-    validate(placement)?;
+    let maximum_message_bytes = validate(placement)?;
     Ok(BackBudget {
         value_items: 2,
-        value_bytes: (conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES
-            + conduit_chat::BodyChatMessage::MAXIMUM_BYTES) as u32,
+        value_bytes: (conduit_chat::MAXIMUM_BODY_CHAT_PROMPT_BYTES + maximum_message_bytes) as u32,
         host_requests: 3,
         sign_items: 32,
         maximum_value_bytes: conduit_chat::MAXIMUM_BODY_CHAT_CONTEXT_BYTES as u32,
@@ -234,11 +276,15 @@ fn prepare(
     placement: &PlannedGear,
     _values: &mut conduit_kernel::HostedValueStore,
 ) -> Result<InstalledBack, String> {
-    validate(placement)?;
+    let maximum_message_bytes = validate(placement)?;
     Ok(InstalledBack::BodyChatPrompt(BodyChatPromptBack {
+        maximum_message_bytes,
+        context_ready: false,
+        calls: [HostCallId(1), HostCallId(2), HostCallId(0)],
         pending: None,
         next_request: 0,
         queued_human: None,
+        forwarded_human: false,
         emit_human: false,
         closed: [false; 3],
     }))
@@ -288,7 +334,7 @@ mod tests {
 
     #[test]
     fn installed_prompt_host_owns_bounded_history_across_stateless_model_requests() {
-        let mut host = BodyChatPromptHost::new();
+        let mut host = BodyChatPromptHost::new(false);
         assert!(host
             .execute(conduit_std_offers::BODY_CHAT_CONTEXT_OPERATION, &context())
             .unwrap()

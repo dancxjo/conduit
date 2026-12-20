@@ -11,7 +11,9 @@ use super::audio_spectral_analysis_back::FACTORY as AUDIO_SPECTRAL_ANALYSIS_FACT
 use super::audio_time_analysis_back::FACTORY as AUDIO_TIME_ANALYSIS_FACTORY;
 use super::audio_tone_back::FACTORY as AUDIO_TONE_FACTORY;
 use super::back::BackFactory;
-use super::body_chat_prompt_back::FACTORY as BODY_CHAT_PROMPT_FACTORY;
+use super::body_chat_prompt_back::{
+    FACTORY as BODY_CHAT_PROMPT_FACTORY, TURN_FACTORY as BODY_CHAT_TURN_PROMPT_FACTORY,
+};
 use super::body_conversation_context_back::FACTORY as BODY_CONVERSATION_CONTEXT_FACTORY;
 use super::bool_face::BOOL_FACE_FACTORY;
 use super::calendar_proposal_back::FACTORY as CALENDAR_PROPOSAL_FACTORY;

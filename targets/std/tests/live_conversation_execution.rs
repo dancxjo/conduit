@@ -150,9 +150,8 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
     let mut expected_kinds = vec![
         "speech/recognize-stream",
         "speech/commit-recognized-turn",
-        "speech/committed-turn-to-text",
         "body/conversation-context",
-        "body/chat-prompt",
+        "body/chat-turn-prompt",
         "llm/generate-stream",
         "llm/generated-chunk-to-text",
         "speech/commit-generated-text",
@@ -187,7 +186,9 @@ fn checked_live_plot_executes_one_streaming_turn_with_fake_asr_model_and_tts() {
 
     let encoded_context = conduit_chat::encode_body_conversation_context(&context()).unwrap();
     let mut chat = conduit_chat::BodyChatPromptState::new(&encoded_context, 4).unwrap();
-    let request = chat.request(user_text.as_bytes()).unwrap();
+    let request = chat
+        .request_for_turn(user_text.as_bytes(), &message.turn_identity)
+        .unwrap();
     assert_eq!(request.context_basis.revision, 3);
     assert!(request
         .encoded_request

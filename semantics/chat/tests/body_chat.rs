@@ -251,3 +251,29 @@ fn canonical_body_chat_is_an_ordinary_checked_plot() {
         assert!(!source.to_ascii_lowercase().contains(forbidden));
     }
 }
+
+#[test]
+fn identical_wording_in_distinct_admitted_turns_yields_distinct_model_requests() {
+    let encoded = conduit_chat::encode_body_conversation_context(&context()).unwrap();
+    let mut first = BodyChatPromptState::new(&encoded, 4).unwrap();
+    let mut second = first.clone();
+    assert!(first.request_for_turn(b"What time is it?", "").is_err());
+    assert!(first.history().is_empty());
+
+    let first = first
+        .request_for_turn(b"What time is it?", "tongues/first/turn")
+        .unwrap();
+    let second = second
+        .request_for_turn(b"What time is it?", "tongues/second/turn")
+        .unwrap();
+    assert_ne!(first.request_identity, second.request_identity);
+    assert_eq!(first.model_context_sha256, second.model_context_sha256);
+    for (request, identity) in [
+        (first, "tongues/first/turn"),
+        (second, "tongues/second/turn"),
+    ] {
+        let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+        assert_eq!(prompt["source_turn_identity"], identity);
+        assert_eq!(prompt["request_identity"], request.request_identity);
+    }
+}
