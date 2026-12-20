@@ -132,6 +132,7 @@ mod tests {
         let server = Server::start([Response::Hold("{\"response\":\"First.\",\"done\":true}\n")]);
         let mut adapter = finite_adapter_fixture();
         adapter.endpoint = server.endpoint.clone();
+        adapter.offer.limits.work = conduit_ai::LlmWorkBounds::new(4096, 1, 256, 64, 0).unwrap();
         let mut selected = placement();
         selected.kind_id = conduit_ai::LLM_STREAM_GENERATE_KIND.into();
 
@@ -150,6 +151,7 @@ mod tests {
         assert!(request.get("system").is_none());
         assert_eq!(request["stream"], true);
         assert_eq!(request["think"], false);
+        assert_eq!(request["options"]["num_predict"], 64);
         assert_eq!(adapter.poll_stream_step(), None);
 
         let Some(LocalModelStreamStep::Terminal(refused)) =
