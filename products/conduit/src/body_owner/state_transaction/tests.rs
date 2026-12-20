@@ -77,11 +77,12 @@ fn borrowed_transaction_preserves_null_fields_and_original_recovery() {
     ] {
         assert_eq!(bytes[field], serde_json::Value::Null);
     }
-    write_json_atomic(
-        &root.join("body/owner-transaction.json"),
-        &view(&transaction),
-    )
-    .unwrap();
+    let journal = root.join("body/owner-transaction.json");
+    publish(&journal, &view(&transaction)).unwrap();
+    assert_eq!(
+        fs::read(&journal).unwrap(),
+        serde_json::to_vec_pretty(&transaction).unwrap()
+    );
     recover(&root).unwrap();
     assert_eq!(load(&root).unwrap().as_ref(), Some(&transaction.biography));
     fs::remove_dir_all(root).unwrap();
@@ -283,4 +284,33 @@ fn archive_fixture() -> (BodyBiographyEvidence, Vec<BodyBiographyArchiveSegment>
         session.lull(&host, &boot, None).unwrap();
     }
     panic!("fixture did not reach the archive boundary");
+}
+
+#[test]
+fn oversized_written_representation_refuses_before_creating_journal() {
+    let (root, biography) = super::super::execution_custody_tests::fixture();
+    let source_bytes = vec![b' '; super::super::super::MAXIMUM_SOURCE as usize];
+    let transaction = Transaction {
+        schema: "conduit.body/owner-transaction@1".into(),
+        biography,
+        installation: read_installation(&root.join("installation.json")).unwrap(),
+        last_execution: Some(serde_json::json!({"events": vec![0; 64 * 1024 - 32]})),
+        execution_custody: None,
+        admissions: None,
+        admission_custody: None,
+        source: Some(source_bytes),
+        workset_sources: None,
+        archives: Vec::new(),
+    };
+    let journal = root.join("body/owner-transaction.json");
+    let view = view(&transaction);
+    assert!(serde_json::to_vec(&view).unwrap().len() as u64 <= MAXIMUM_STATE);
+    assert!(serde_json::to_vec_pretty(&view).unwrap().len() as u64 > MAXIMUM_STATE);
+    assert_eq!(
+        publish(&journal, &view).unwrap_err(),
+        "owner transaction storage bound exhausted"
+    );
+    assert!(!journal.exists());
+    assert!(!journal.with_extension("tmp").exists());
+    fs::remove_dir_all(root).unwrap();
 }

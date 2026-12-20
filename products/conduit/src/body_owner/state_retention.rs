@@ -131,14 +131,7 @@ pub(super) fn retain_selected(
         workset_sources: source.workset(),
         archives,
     };
-    if serde_json::to_vec(&transaction)
-        .map_err(|e| e.to_string())?
-        .len() as u64
-        > MAXIMUM_STATE
-    {
-        return Err("owner transaction storage bound exhausted".into());
-    }
-    write_json_atomic(&directory.join("owner-transaction.json"), &transaction)?;
+    transaction::publish(&directory.join("owner-transaction.json"), &transaction)?;
     recover(root)
 }
 

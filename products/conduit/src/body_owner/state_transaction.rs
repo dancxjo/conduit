@@ -18,6 +18,15 @@ pub(super) struct View<'a> {
     pub(super) archives: &'a [BodyBiographyArchiveSegment],
 }
 
+pub(super) fn publish(path: &Path, transaction: &View<'_>) -> Result<(), String> {
+    // Recovery reads this exact representation within MAXIMUM_STATE.
+    let bytes = serde_json::to_vec_pretty(transaction).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAXIMUM_STATE {
+        return Err("owner transaction storage bound exhausted".into());
+    }
+    write_bytes_atomic(path, &bytes)
+}
+
 #[cfg(test)]
 #[path = "state_transaction/tests.rs"]
 mod tests;
