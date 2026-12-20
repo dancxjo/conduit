@@ -142,3 +142,33 @@ fn discontinuity_and_uncertainty_are_distinct_without_changing_capture() {
     );
     assert_eq!(output, raw);
 }
+
+#[test]
+fn disagreed_prediction_leaves_the_raw_signal_in_recognition() {
+    let mut state = prepared();
+    let render = [1200; FRAMES];
+    let raw = [-250; FRAMES];
+    let mut output = [0; FRAMES];
+    project(&mut state, 0, &raw, &render, &mut output);
+    project(&mut state, FRAMES as u64, &raw, &render, &mut output);
+    assert_eq!(
+        project(&mut state, 2 * FRAMES as u64, &raw, &render, &mut output),
+        RecognitionProjectionOutcome::WeakReference
+    );
+    assert_eq!(output, raw);
+}
+
+#[test]
+fn calibrated_prediction_can_only_be_attenuated_when_its_gain_overestimates_echo() {
+    let mut state = prepared();
+    let render = [1200; FRAMES];
+    let raw = [200; FRAMES];
+    let mut output = [0; FRAMES];
+    project(&mut state, 0, &raw, &render, &mut output);
+    project(&mut state, FRAMES as u64, &raw, &render, &mut output);
+    assert_eq!(
+        project(&mut state, 2 * FRAMES as u64, &raw, &render, &mut output),
+        RecognitionProjectionOutcome::Projected
+    );
+    assert!(output.iter().all(|sample| sample.abs() <= 1));
+}

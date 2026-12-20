@@ -298,6 +298,8 @@ fn main() {
     let mut raw_energy = 0_u64;
     let mut derived_energy = 0_u64;
     let mut projected_blocks = 0;
+    let mut unprojected_blocks = 0;
+    let mut warming_blocks = 0;
     for block in holdout_start..55 {
         let first = (block * BLOCK * 3) as u64;
         let alignment = align_pcm_render_frame(
@@ -316,7 +318,7 @@ fn main() {
             playback: output,
             capture,
         };
-        if projection
+        let outcome = projection
             .project(
                 INPUT_STREAM,
                 alignment.capture_frame,
@@ -324,16 +326,25 @@ fn main() {
                 Some(observed),
                 &mut derived,
             )
-            .unwrap()
-            == PlaybackProjectionOutcome::Recognition(RecognitionProjectionOutcome::Projected)
-        {
-            projected_blocks += 1;
-            raw_energy += mic.iter().map(|&s| i64::from(s).pow(2) as u64).sum::<u64>();
-            derived_energy += derived
-                .iter()
-                .map(|&s| i64::from(s).pow(2) as u64)
-                .sum::<u64>();
+            .unwrap();
+        match outcome {
+            PlaybackProjectionOutcome::Recognition(RecognitionProjectionOutcome::WarmingUp) => {
+                warming_blocks += 1;
+                continue;
+            }
+            PlaybackProjectionOutcome::Recognition(RecognitionProjectionOutcome::Projected) => {
+                projected_blocks += 1;
+            }
+            _ => {
+                unprojected_blocks += 1;
+                assert_eq!(derived, mic);
+            }
         }
+        raw_energy += mic.iter().map(|&s| i64::from(s).pow(2) as u64).sum::<u64>();
+        derived_energy += derived
+            .iter()
+            .map(|&s| i64::from(s).pow(2) as u64)
+            .sum::<u64>();
     }
     let attenuation_db = 10.0 * (raw_energy as f64 / derived_energy.max(1) as f64).log10();
     let qualified = projected_blocks >= minimum_blocks
@@ -355,7 +366,7 @@ fn main() {
         Err(hosted_audio::RenderReferenceRefusal::Lost)
     );
     println!(
-        "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"holdout_blocks\":{projected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
+        "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"projected_holdout_blocks\":{projected_blocks},\"unprojected_holdout_blocks\":{unprojected_blocks},\"warming_blocks\":{warming_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
         output.frame,
     );
     assert!(
