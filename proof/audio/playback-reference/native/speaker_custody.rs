@@ -1,67 +1,23 @@
 //! Fenced silent USB fixture for direct ALSA accepted writes and device status.
 
-#[path = "../../../../targets/std/src/hosted_audio/render_reference/mod.rs"]
-mod render_reference;
-
 use conduit_audio::{check_pcm_position_cadence, PcmPositionCadence, PcmPositionObservation};
-use conduit_core::{BootId, HostId, MonotonicClockIdentity, MonotonicInstant, TemporalScale};
-use render_reference::{PlaybackRenderReference, RenderReferenceRefusal};
-use std::ffi::c_void;
-use std::ptr::NonNull;
+use conduit_core::{
+    BootId, HostId, MonotonicClockIdentity, MonotonicInstant, OfferGeneration, TemporalScale,
+};
+use conduit_std_host::hosted_audio::{
+    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaRefusal, NativeAlsaWrite,
+    PlaybackRenderReference, PreparedNativeAlsaPlayback, RenderReferenceRefusal,
+};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const SAMPLE_RATE_HZ: u32 = 48_000;
 const BLOCK: usize = 480;
 const SUBMIT: u64 = 38_400;
 
-unsafe extern "C" {
-    fn open_speaker(handle: *mut *mut c_void) -> i32;
-    fn close_speaker(handle: *mut c_void);
-    fn write_speaker(handle: *mut c_void, samples: *const i16, frames: usize) -> i64;
-    fn observe_speaker(handle: *mut c_void, delay: *mut i64, stamp: *mut u64) -> i32;
-}
-
-struct Speaker(NonNull<c_void>);
-
-impl Speaker {
-    fn open() -> Self {
-        let mut pointer = std::ptr::null_mut();
-        // The fixture opens the preflighted exact USB PCM device.
-        let status = unsafe { open_speaker(&mut pointer) };
-        assert_eq!(status, 0, "ALSA open or native initialization failed");
-        Self(NonNull::new(pointer).expect("opened speaker handle"))
-    }
-
-    fn write(&self, frames: &[[i16; 2]]) -> usize {
-        // Interleaved pairs are exactly the native selected stereo format.
-        let count = unsafe { write_speaker(self.0.as_ptr(), frames.as_ptr().cast(), frames.len()) };
-        assert!(
-            (0..=frames.len() as i64).contains(&count),
-            "ALSA write error {count}"
-        );
-        count as usize
-    }
-
-    fn observe(&self, accepted: u64) -> Option<(u64, u64)> {
-        let mut delay = 0_i64;
-        let mut stamp = 0_u64;
-        // ALSA returns position and monotonic timestamp from one snapshot.
-        match unsafe { observe_speaker(self.0.as_ptr(), &mut delay, &mut stamp) } {
-            0 => None,
-            1 => Some((
-                accepted.checked_sub(u64::try_from(delay).unwrap()).unwrap(),
-                stamp,
-            )),
-            error => panic!("ALSA status error {error} after {accepted} accepted frames"),
-        }
-    }
-}
-
-impl Drop for Speaker {
-    fn drop(&mut self) {
-        // This fixture owns the only handle and drops any remaining silence.
-        unsafe { close_speaker(self.0.as_ptr()) };
-    }
+fn parse_digest(value: &str) -> [u8; 32] {
+    assert_eq!(value.len(), 64);
+    std::array::from_fn(|index| u8::from_str_radix(&value[2 * index..2 * index + 2], 16).unwrap())
 }
 
 fn position(frame: u64, instant: &MonotonicInstant) -> PcmPositionObservation<'_> {
@@ -75,10 +31,11 @@ fn position(frame: u64, instant: &MonotonicInstant) -> PcmPositionObservation<'_
 }
 
 fn main() {
-    assert_eq!(
-        std::env::args().nth(1).as_deref(),
-        Some("--authorize-silent-usb")
-    );
+    let mut args = std::env::args().skip(1);
+    assert_eq!(args.next().as_deref(), Some("--authorize-silent-usb"));
+    let library_path = args.next().unwrap();
+    let hash = parse_digest(&args.next().unwrap());
+    assert!(args.next().is_none());
     let clock = MonotonicClockIdentity::new(
         HostId::from("motherbrain/quiet-fixture"),
         BootId::from("motherbrain/quiet-fixture-boot"),
@@ -88,7 +45,23 @@ fn main() {
         0,
     )
     .unwrap();
-    let speaker = Speaker::open();
+    let selected = discover_alsa_playback()
+        .unwrap()
+        .into_iter()
+        .find(|device| device.card_id == "Device" && device.device == 0)
+        .expect("exact quiet fixture USB playback device");
+    let selection = HostedPlaybackSelection::from_observation(
+        selected,
+        clock.boot_id().clone(),
+        OfferGeneration(1),
+    );
+    assert!(matches!(
+        PreparedNativeAlsaPlayback::prepare(selection.clone(), Path::new(&library_path), [0; 32]),
+        Err(NativeAlsaRefusal::LibraryIdentityMismatch),
+    ));
+    let prepared =
+        PreparedNativeAlsaPlayback::prepare(selection, Path::new(&library_path), hash).unwrap();
+    let mut speaker = prepared.open_selected().unwrap();
     // The fixture's bounded working memory is preallocated before any write.
     let mut storage = [[0; 2]; 32_768];
     let mut reference = PlaybackRenderReference::new(&mut storage, &clock, 7, 0).unwrap();
@@ -111,8 +84,9 @@ fn main() {
         if accepted < SUBMIT {
             match reference.reserve(accepted, &silence) {
                 Ok(pending) => {
-                    let moved = speaker.write(pending.samples());
-                    if moved > 0 {
+                    if let NativeAlsaWrite::Accepted(moved) =
+                        speaker.poll_write(pending.samples()).unwrap()
+                    {
                         pending.complete(moved).unwrap();
                         accepted += moved as u64;
                     }
@@ -121,7 +95,9 @@ fn main() {
                 Err(error) => panic!("reserve exact speaker reference: {error:?}"),
             }
         }
-        if let Some((frame, stamp)) = speaker.observe(accepted) {
+        if let Some(candidate) = speaker.poll_position().unwrap() {
+            let frame = candidate.device_frame;
+            let stamp = candidate.monotonic_ns;
             let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
             if let Some((last_frame, last_instant)) = &previous {
                 if last_instant.ticks() == stamp {

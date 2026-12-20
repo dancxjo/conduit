@@ -9,6 +9,8 @@ mod base_registration;
 mod discovery;
 mod discovery_rows;
 mod executable_identity;
+#[cfg(all(target_os = "linux", target_endian = "little", target_pointer_width = "64"))]
+mod native_alsa;
 #[cfg(test)]
 mod fake;
 mod playback_identity;
@@ -26,6 +28,11 @@ pub use alsa_aplay::{
 };
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
+#[cfg(all(target_os = "linux", target_endian = "little", target_pointer_width = "64"))]
+pub use native_alsa::{
+    NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite,
+    PreparedNativeAlsaPlayback,
+};
 pub use render_reference::{
     PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,
     MAXIMUM_RENDER_REFERENCE_FRAMES,
