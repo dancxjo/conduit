@@ -7,6 +7,10 @@ use conduit_core::{
     TerminalDisposition,
 };
 use conduit_face::Face;
+use conduit_language::{
+    LanguageCoverage, LanguageExternalIdentity, LanguageId, LanguageMappingDeclaration,
+    LanguageRequest, LanguageVarietyPolicy,
+};
 use conduit_planner::{
     default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
     ForeBoundaryKey, PlanningOptions,
@@ -16,6 +20,13 @@ use conduit_plot::{
     ProfileCatalog, StartupCatalog,
 };
 use conduit_std_host::{
+    hosted_speech_synthesis::EspeakDiscovery,
+    hosted_wav_artifact::WavArtifactSelection,
+    spoken_face_mask::{
+        ChatReplyPosition, SpokenBatchDelivery, SpokenFaceRefusal, SpokenFaceSession,
+        SpokenTurnOutcome,
+    },
+    spoken_face_stream_execution::execute_spoken_batch_on_attached_artifact_host,
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, ExternalForeInput,
     ExternalForeOutputAdapter, RunControl, RunControlRequestId, StdHost, StdHostComposition,
     StdHostConfig, TimerAdapter,
@@ -23,6 +34,8 @@ use conduit_std_host::{
 
 #[allow(dead_code)]
 mod common_episode_loop;
+#[path = "../../../semantics/face/tests/common/mod.rs"]
+mod face_fixture;
 
 const SOURCE: &str = r#"
 plot publication (
@@ -44,6 +57,24 @@ plot publication (
 
 #[test]
 fn committed_chat_face_publishes_prefix_before_generation_closes() {
+    publishing_proof(None);
+}
+
+#[test]
+#[ignore = "requires an explicitly selected installed eSpeak executable, engine and data"]
+fn spoken_mask_produces_first_reply_pcm_before_generation_closes() {
+    let required = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
+    let discovery = EspeakDiscovery::inspect(
+        &required("CONDUIT_PROOF_ESPEAK"),
+        &required("CONDUIT_PROOF_ESPEAK_DATA"),
+        "en-us",
+        &[required("CONDUIT_PROOF_ESPEAK_ENGINE")],
+    )
+    .unwrap();
+    publishing_proof(Some(discovery));
+}
+
+fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
@@ -136,11 +167,14 @@ fn committed_chat_face_publishes_prefix_before_generation_closes() {
         2,
     )
     .unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let speech = discovery.map(|discovery| SpokenProof::new(discovery, artifacts.path()));
     let mut reader = GatedReply {
         ingress: &ingress,
         context,
         control: &control,
         segments: Vec::new(),
+        speech,
     };
     std::thread::scope(|scope| {
         let producer = &ingress;
@@ -156,7 +190,7 @@ fn committed_chat_face_publishes_prefix_before_generation_closes() {
         let (complete, wait) = std::sync::mpsc::channel();
         let stop = &control;
         scope.spawn(move || {
-            if wait.recv_timeout(Duration::from_secs(10)).is_err() {
+            if wait.recv_timeout(Duration::from_secs(30)).is_err() {
                 let _ = stop
                     .request_stop(RunControlRequestId::new("proof/missing-chat-prefix").unwrap());
             }
@@ -201,6 +235,10 @@ fn committed_chat_face_publishes_prefix_before_generation_closes() {
         ]
     );
     assert!(ingress.status().kernel_closed);
+    assert_eq!(
+        std::fs::read_dir(artifacts.path()).unwrap().count(),
+        if reader.speech.is_some() { 3 } else { 0 }
+    );
 }
 
 struct GatedReply<'a> {
@@ -208,6 +246,7 @@ struct GatedReply<'a> {
     context: conduit_body::BodyConversationContext,
     control: &'a RunControl,
     segments: Vec<String>,
+    speech: Option<SpokenProof>,
 }
 
 impl ExternalForeOutputAdapter for GatedReply<'_> {
@@ -222,7 +261,15 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
         if let Some(latest) = reply.last() {
             assert_eq!(*latest.turn(), 1);
             assert_eq!(usize::from(*latest.index()), self.segments.len());
-            if *latest.index() == 0 {
+            let position = ChatReplyPosition {
+                turn: *latest.turn(),
+                index: *latest.index(),
+            };
+            if let Some(speech) = &mut self.speech {
+                assert!(position.index != 0 || !self.ingress.status().close_requested);
+                speech.produce(&face, position, latest.text())?;
+            }
+            if position.index == 0 {
                 assert!(!self.ingress.status().close_requested);
                 assert_eq!(
                     self.ingress
@@ -239,6 +286,137 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                     .request_stop(RunControlRequestId::new("proof/chat-face-observed")?);
             }
         }
+        Ok(())
+    }
+}
+
+struct SpokenProof {
+    session: Option<SpokenFaceSession>,
+    speech_host: StdHost,
+    language: LanguageRequest,
+}
+
+impl SpokenProof {
+    fn new(discovery: EspeakDiscovery, artifacts: &std::path::Path) -> Self {
+        use conduit_plot::rust_binding::BoundedSequence;
+        let language = LanguageId::new("language/english".into()).unwrap();
+        let identity = discovery.provider_identity();
+        let mapping = LanguageMappingDeclaration::new(
+            LanguageExternalIdentity::new(identity.clone(), "en-us".into()).unwrap(),
+            language.clone(),
+            None,
+        )
+        .unwrap();
+        let coverage = LanguageCoverage::new(
+            identity,
+            BoundedSequence::try_from_iter([language.clone()]).unwrap(),
+            BoundedSequence::try_from_iter([mapping]).unwrap(),
+            "proof/english@1".into(),
+            BoundedSequence::try_from_iter([]).unwrap(),
+            false,
+        )
+        .unwrap();
+        let config = StdHostConfig {
+            host_id: "proof/spoken-chat-mask".into(),
+            boot_id: "proof/spoken-chat-mask-boot".into(),
+            offer_generation: OfferGeneration(1),
+        };
+        let artifact = WavArtifactSelection::per_play_root(
+            artifacts,
+            config.boot_id.clone(),
+            config.offer_generation,
+        )
+        .unwrap();
+        let adapter = discovery
+            .declare_language_coverage(coverage)
+            .unwrap()
+            .initialize(
+                config.host_id.clone(),
+                config.boot_id.clone(),
+                config.offer_generation,
+                "grant/proof/spoken-chat".into(),
+                Duration::from_secs(10),
+            )
+            .unwrap();
+        let mut speech_host =
+            StdHost::new_with_composition(config, StdHostComposition::minimal().with_text());
+        speech_host
+            .attach_espeak_speech_and_wav_artifact(adapter, artifact)
+            .unwrap();
+        Self {
+            session: None,
+            speech_host,
+            language: LanguageRequest::new(
+                language,
+                None,
+                LanguageVarietyPolicy::LanguageSufficient,
+            )
+            .unwrap(),
+        }
+    }
+
+    fn produce(
+        &mut self,
+        face: &Face,
+        position: ChatReplyPosition,
+        text: &str,
+    ) -> Result<(), String> {
+        let show = face_fixture::available_mask_show(face);
+        let session = match &mut self.session {
+            Some(session) => {
+                session
+                    .refresh_silently(face.clone(), show.clone())
+                    .map_err(|why| format!("refresh spoken Mask: {why:?}"))?;
+                session
+            }
+            slot @ None => slot.insert(
+                SpokenFaceSession::new(face.clone(), show.clone())
+                    .map_err(|why| format!("prepare spoken Mask: {why:?}"))?,
+            ),
+        };
+        if position.index > 0 {
+            assert_eq!(
+                session.begin_body_reply(
+                    face,
+                    &show,
+                    ChatReplyPosition {
+                        turn: position.turn,
+                        index: position.index - 1,
+                    }
+                ),
+                Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
+            );
+        }
+        session
+            .begin_body_reply(face, &show, position)
+            .map_err(|why| format!("begin Body reply: {why:?}"))?;
+        let batch = session
+            .next_batch()
+            .map_err(|why| format!("read Body reply: {why:?}"))?
+            .ok_or("spoken Mask did not produce a batch")?;
+        let [packet] = batch.segments.as_slice() else {
+            return Err("expected one exact reply sentence".into());
+        };
+        assert_eq!(&packet.segment.text, text);
+        assert_eq!(packet.chat_reply, Some(position));
+        let execution = execute_spoken_batch_on_attached_artifact_host(
+            face,
+            &show,
+            &batch,
+            &self.language,
+            &RunControl::default(),
+            &mut self.speech_host,
+        )
+        .map_err(|why| format!("produce spoken PCM: {why:?}"))?;
+        let pcm_bytes = execution.receipt.pcm_bytes;
+        let receipt = session
+            .acknowledge_batch(SpokenBatchDelivery::Completed(execution.receipt))
+            .map_err(|why| format!("acknowledge spoken PCM: {why:?}"))?
+            .ok_or("spoken Mask did not complete the reply segment")?;
+        assert_eq!(receipt.chat_reply, Some(position));
+        assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
+        assert_eq!(receipt.produced_pcm_bytes, u64::from(pcm_bytes));
+        assert!(pcm_bytes > 0);
         Ok(())
     }
 }
