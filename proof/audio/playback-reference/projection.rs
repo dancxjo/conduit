@@ -1,5 +1,7 @@
 //! Fenced test of aligned PCM projection with independent capture custody.
 
+mod alignment;
+
 const TAPS: usize = 192;
 const MAX_BLOCK: usize = 160;
 const Q15: i64 = 1 << 15;
