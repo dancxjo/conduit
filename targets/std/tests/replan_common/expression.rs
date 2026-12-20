@@ -52,20 +52,29 @@ pub fn case_with_config(config: StdHostConfig) -> Case {
 pub fn case_with_profile(config: StdHostConfig, local: bool) -> Case {
     let source =
         include_str!("../../../../architecture/plot/tests/fixtures/expression_baseline.conduit");
+    let (case, program) = case_for_source(config, source, "baseline-32", local);
+    assert_eq!(
+        program.evaluate(&7u64.to_le_bytes()).unwrap(),
+        231u64.to_le_bytes()
+    );
+    case
+}
+
+pub fn case_for_source(
+    config: StdHostConfig,
+    source: &str,
+    entry: &str,
+    local: bool,
+) -> (Case, PortableExpressionProgram) {
     let checked =
         check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
     let authored =
-        expand_canonical_plot_for_authoring(&checked, "baseline-32", &ProfileCatalog::new())
-            .unwrap();
+        expand_canonical_plot_for_authoring(&checked, entry, &ProfileCatalog::new()).unwrap();
     let gear = &authored.expanded.gears[0];
     let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
         panic!("program")
     };
     let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
-    assert_eq!(
-        program.evaluate(&7u64.to_le_bytes()).unwrap(),
-        231u64.to_le_bytes()
-    );
     let generic =
         conduit_std_offers::pure_expression_std_offer(&program, PortTemporal::Value).unwrap();
     let tape = if local {
@@ -89,25 +98,25 @@ pub fn case_with_profile(config: StdHostConfig, local: bool) -> Case {
                 },
             )]),
         };
-        let boundaries = [
-            (PortDirection::Input, "value"),
-            (PortDirection::Output, "result"),
-        ]
-        .into_iter()
-        .map(|(direction, port)| {
-            (
-                ForeBoundaryKey {
-                    direction,
-                    front_port_id: port.into(),
-                    track: ConnectionTrack::Payload,
-                },
-                ConnectionQueueLimits {
-                    item_capacity: 1,
-                    byte_capacity: 4096,
-                },
-            )
-        })
-        .collect();
+        let boundaries = authored
+            .front
+            .inputs()
+            .iter()
+            .chain(authored.front.outputs())
+            .map(|port| {
+                (
+                    ForeBoundaryKey {
+                        direction: port.direction,
+                        front_port_id: port.port_id.clone(),
+                        track: ConnectionTrack::Payload,
+                    },
+                    ConnectionQueueLimits {
+                        item_capacity: 1,
+                        byte_capacity: 4096,
+                    },
+                )
+            })
+            .collect();
         plan_expanded_authoring_with_options(
             &authored,
             &[host.advertisement().clone()],
@@ -128,12 +137,15 @@ pub fn case_with_profile(config: StdHostConfig, local: bool) -> Case {
     };
     let previous = plan(generic.capability_id);
     let candidate = plan(tape.capability_id);
-    Case {
-        host,
-        previous,
-        candidate,
-        authored,
-    }
+    (
+        Case {
+            host,
+            previous,
+            candidate,
+            authored,
+        },
+        program,
+    )
 }
 pub fn old_run(case: &mut Case) -> StdRunReport {
     let mut outputs = Outputs::default();
