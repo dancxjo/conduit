@@ -214,6 +214,79 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         .startup_member_command(confirm(receipt.clone()))
         .is_err());
     assert!(f.runtime.startup_member_custody_retained());
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let actor = f.runtime.startup_member.as_mut().unwrap();
+    let Authentication::Authenticated(original_challenge) = &mut actor.authentication else {
+        panic!("committed member must have authenticated custody");
+    };
+    // Place the already committed fixture near its lease boundary without a
+    // wall-clock sleep. The replacement still goes through both real signatures.
+    original_challenge.federation.expires_at_millis = now + 5_000;
+    **original_challenge = (**original_challenge).clone().bind_session().unwrap();
+    let original_challenge = original_challenge.clone();
+    let original_budget = actor.remaining_frames;
+    let response = f
+        .runtime
+        .startup_member_command(Command::BeginRefresh { session_id: id })
+        .unwrap();
+    let Reply::Challenge {
+        session_id,
+        challenge,
+        ..
+    } = response
+    else {
+        panic!("member-issued refresh challenge required");
+    };
+    assert_eq!(session_id, id);
+    assert_eq!(challenge.global_play, original_challenge.global_play);
+    assert_eq!(
+        challenge.transport_binding_sha256,
+        original_challenge.transport_binding_sha256
+    );
+    assert_ne!(
+        challenge.federation.nonce,
+        original_challenge.federation.nonce
+    );
+    assert!(
+        challenge.federation.expires_at_millis > original_challenge.federation.expires_at_millis
+    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginRefresh { session_id: id })
+        .is_err());
+
+    let now = crate::durable_host::current_time_millis().unwrap();
+    let signature = f.identity.sign_startup_challenge(&challenge, now).unwrap();
+    let mut foreign = challenge.clone();
+    foreign.global_play.play_sequence += 1;
+    assert!(f
+        .runtime
+        .startup_member_command(Command::Refresh {
+            session_id: id,
+            challenge: foreign,
+            owner_signature: Signature(signature),
+        })
+        .is_err());
+    let refresh = || Command::Refresh {
+        session_id: id,
+        challenge: challenge.clone(),
+        owner_signature: Signature(signature),
+    };
+    assert!(matches!(
+        f.runtime.startup_member_command(refresh()).unwrap(),
+        Reply::Refreshed { session_id } if session_id == id
+    ));
+    assert!(f.runtime.startup_member_command(refresh()).is_err());
+    let actor = f.runtime.startup_member.as_ref().unwrap();
+    assert_eq!(actor.remaining_frames, original_budget - 2);
+    assert_eq!(
+        actor.active_fragments.as_ref().unwrap()[0].identity(),
+        &receipt.fragments[0].play
+    );
+    assert!(
+        matches!(&actor.authentication, Authentication::Authenticated(active) if *active == challenge)
+    );
+
     #[cfg(unix)]
     {
         let mut foreign = receipt.clone();
@@ -278,6 +351,20 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         })
         .is_err());
     assert!(f.runtime.startup_member_custody_retained());
+    let actor = f.runtime.startup_member.as_mut().unwrap();
+    let Authentication::Authenticated(active) = &mut actor.authentication else {
+        panic!("expected retained authentication");
+    };
+    active.federation.expires_at_millis = crate::durable_host::current_time_millis().unwrap() - 1;
+    **active = (**active).clone().bind_session().unwrap();
+    let budget = actor.remaining_frames;
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginRefresh { session_id: id })
+        .is_err());
+    let actor = f.runtime.startup_member.as_ref().unwrap();
+    assert_eq!(actor.remaining_frames, budget);
+    assert!(actor.pending_refresh.is_none());
     assert!(matches!(
         f.runtime.startup_member_command(Command::CancelFragments {
             session_id: id,

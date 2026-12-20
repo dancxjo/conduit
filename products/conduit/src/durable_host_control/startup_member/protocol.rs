@@ -26,6 +26,14 @@ pub(crate) enum Command {
         challenge: Box<StartupOwnerChallenge>,
         owner_signature: Signature,
     },
+    BeginRefresh {
+        session_id: [u8; 32],
+    },
+    Refresh {
+        session_id: [u8; 32],
+        challenge: Box<StartupOwnerChallenge>,
+        owner_signature: Signature,
+    },
     Prepare {
         session_id: [u8; 32],
         wake: Box<Wake>,
@@ -129,6 +137,9 @@ pub(crate) enum Reply {
     Resumed {
         session_id: [u8; 32],
         member_offer_digest: [u8; 32],
+    },
+    Refreshed {
+        session_id: [u8; 32],
     },
     Prepared {
         receipt: Box<DelegatedBodyPreparationReceipt>,
