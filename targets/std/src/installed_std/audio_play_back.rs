@@ -50,8 +50,11 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             };
         }
 
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed || self.next_request >= self.work.blocks {
+            if self.closed || self.next_request >= self.work.blocks {
                 return step_fail(60);
             }
             let Ok(input) = BoundedValueRef::new(
@@ -82,7 +85,7 @@ impl<const PORTS: usize> StepBack<PORTS> for AudioPlayBack {
             return StepOutcome::Progress;
         }
 
-        if io.input_closed(PortId(0)) && self.pending.is_none() && !self.closed {
+        if io.input_closed(PortId(0)) && !self.closed {
             let request = RequestId(self.next_request);
             let Ok(input) = BoundedValueRef::new(
                 self.drain_marker,
@@ -352,6 +355,17 @@ mod tests {
             Some((RequestId(0), value))
         );
         assert!(io.test_consumed(PortId(0)));
+
+        let mut waiting = StepIo::test_frame([Some(value)], [false], [None], None, 8);
+        assert_eq!(
+            operation.step(
+                &mut waiting,
+                &StepInputBytes::test_frame([Some(&encoded)], None),
+            ),
+            StepOutcome::Await
+        );
+        assert!(!waiting.test_consumed(PortId(0)));
+        assert!(waiting.test_host_request().is_none());
         let mut io = StepIo::test_frame(
             [None],
             [false],
