@@ -2,7 +2,7 @@
 use super::super::{discover_alsa_playback, HostedPlaybackSelection, SAMPLE_RATE_HZ};
 use super::{
     api::AlsaApi,
-    device::{NativePcmDevice, PcmDirection, PcmParameters},
+    device::{NativePcmDevice, PcmDirection, PcmParameters, PcmState},
     NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite, PreparedNativeAlsaLibrary,
 };
 use std::ffi::CString;
@@ -43,9 +43,24 @@ impl PreparedNativeAlsaPlayback {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeAlsaDrain {
+    Pending,
+    Drained { accepted_frames: u64 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaybackState {
+    Writing,
+    Draining,
+    Drained,
+    Failed(NativeAlsaRefusal),
+}
+
 pub struct NativeAlsaPlayback<'a> {
     device: NativePcmDevice<'a>,
     accepted_frames: u64,
+    state: PlaybackState,
 }
 
 impl<'a> NativeAlsaPlayback<'a> {
@@ -64,6 +79,7 @@ impl<'a> NativeAlsaPlayback<'a> {
                 },
             )?,
             accepted_frames: 0,
+            state: PlaybackState::Writing,
         })
     }
 
@@ -73,6 +89,9 @@ impl<'a> NativeAlsaPlayback<'a> {
         &mut self,
         samples: &[[i16; 2]],
     ) -> Result<NativeAlsaWrite, NativeAlsaRefusal> {
+        if self.state != PlaybackState::Writing {
+            return Err(NativeAlsaRefusal::InvalidLifecycle);
+        }
         self.device
             .check_extent(samples.len(), self.accepted_frames)?;
         // The selected PCM profile is interleaved signed 16-bit little-endian stereo.
@@ -83,7 +102,12 @@ impl<'a> NativeAlsaPlayback<'a> {
                 samples.len() as libc::c_ulong,
             )
         };
-        let accepted = self.device.count_frames(result, samples.len())?;
+        let accepted = self
+            .device
+            .count_frames(result, samples.len())
+            .inspect_err(|error| {
+                self.state = PlaybackState::Failed(*error);
+            })?;
         if accepted == 0 {
             return Ok(NativeAlsaWrite::Pending);
         }
@@ -93,7 +117,17 @@ impl<'a> NativeAlsaPlayback<'a> {
 
     /// A sampled cursor candidate, separate from write acceptance.
     pub fn poll_position(&mut self) -> Result<Option<NativeAlsaPosition>, NativeAlsaRefusal> {
-        let Some(observed) = self.device.poll_status()? else {
+        // ALSA may add drain padding. Device positions from that interval
+        // cannot establish exact render-reference custody.
+        match self.state {
+            PlaybackState::Writing => {}
+            PlaybackState::Failed(error) => return Err(error),
+            _ => return Ok(None),
+        }
+        let Some(observed) = self.device.poll_status().inspect_err(|error| {
+            self.state = PlaybackState::Failed(*error);
+        })?
+        else {
             return Ok(None);
         };
         let frame = self
@@ -104,5 +138,44 @@ impl<'a> NativeAlsaPlayback<'a> {
             device_frame: frame,
             monotonic_ns: observed.monotonic_ns,
         }))
+    }
+
+    /// End the input and advance at most one nonblocking drain step.
+    /// A drain certifies extent only. It does not add a timestamped cursor.
+    pub fn poll_drain(&mut self) -> Result<NativeAlsaDrain, NativeAlsaRefusal> {
+        self.advance_drain().inspect_err(|error| {
+            self.state = PlaybackState::Failed(*error);
+        })
+    }
+
+    fn advance_drain(&mut self) -> Result<NativeAlsaDrain, NativeAlsaRefusal> {
+        match self.state {
+            PlaybackState::Writing if self.accepted_frames == 0 => {}
+            PlaybackState::Writing => {
+                match self.device.state()? {
+                    PcmState::Prepared | PcmState::Running => {}
+                    _ => return Err(NativeAlsaRefusal::ProviderLost),
+                }
+                self.device.begin_drain()?;
+                // The ioctl can normalize a late XRUN to SETUP. Require an
+                // observed DRAINING state before trusting subsequent SETUP.
+                if self.device.state()? != PcmState::Draining {
+                    return Err(NativeAlsaRefusal::UnconfirmedDrain);
+                }
+                self.state = PlaybackState::Draining;
+                return Ok(NativeAlsaDrain::Pending);
+            }
+            PlaybackState::Draining => match self.device.state()? {
+                PcmState::Draining => return Ok(NativeAlsaDrain::Pending),
+                PcmState::Setup => {}
+                _ => return Err(NativeAlsaRefusal::ProviderLost),
+            },
+            PlaybackState::Drained => {}
+            PlaybackState::Failed(error) => return Err(error),
+        }
+        self.state = PlaybackState::Drained;
+        Ok(NativeAlsaDrain::Drained {
+            accepted_frames: self.accepted_frames,
+        })
     }
 }

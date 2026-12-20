@@ -55,6 +55,7 @@ macro_rules! alsa_api {
 alsa_api! {
     open: (unsafe extern "C" fn(*mut PcmPtr, *const c_char, c_int, c_int) -> c_int) => c"snd_pcm_open",
     close: (unsafe extern "C" fn(PcmPtr) -> c_int) => c"snd_pcm_close",
+    drain: (unsafe extern "C" fn(PcmPtr) -> c_int) => c"snd_pcm_drain",
     drop_pcm: (unsafe extern "C" fn(PcmPtr) -> c_int) => c"snd_pcm_drop",
     set_params: (unsafe extern "C" fn(PcmPtr, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int) => c"snd_pcm_set_params",
     software_malloc: (unsafe extern "C" fn(*mut SoftwarePtr) -> c_int) => c"snd_pcm_sw_params_malloc",

@@ -32,6 +32,14 @@ pub(super) struct PcmParameters {
     pub buffer_micros: u32,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum PcmState {
+    Setup,
+    Prepared,
+    Running,
+    Draining,
+}
+
 pub(super) struct NativeStatus {
     pub buffered_frames: u64,
     pub monotonic_ns: u64,
@@ -138,24 +146,41 @@ impl<'a> NativePcmDevice<'a> {
         Ok(frames)
     }
 
+    pub fn begin_drain(&mut self) -> Result<(), NativeAlsaRefusal> {
+        let result = unsafe { (self.api.drain)(self.pcm) } as i64;
+        if result == -(libc::EAGAIN as i64) {
+            return Ok(());
+        }
+        self.check(result)
+    }
+
+    pub fn state(&mut self) -> Result<PcmState, NativeAlsaRefusal> {
+        unsafe {
+            self.check((self.api.status)(self.pcm, self.status) as i64)?;
+            match (self.api.status_state)(self.status) {
+                1 => Ok(PcmState::Setup),
+                2 => Ok(PcmState::Prepared),
+                3 => Ok(PcmState::Running),
+                4 => Err(self.direction.xrun()),
+                5 => Ok(PcmState::Draining),
+                _ => Err(NativeAlsaRefusal::ProviderLost),
+            }
+        }
+    }
+
     /// A candidate device snapshot. Timestamp freshness and cadence must be
     /// qualified before passing the cursor to render or raw capture alignment.
     pub fn poll_status(&mut self) -> Result<Option<NativeStatus>, NativeAlsaRefusal> {
-        const PREPARED: i32 = 2;
-        const RUNNING: i32 = 3;
-        const XRUN: i32 = 4;
+        match self.state()? {
+            PcmState::Prepared => return Ok(None),
+            PcmState::Running => {}
+            _ => return Err(NativeAlsaRefusal::ProviderLost),
+        }
         let mut timestamp = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
         let buffered_frames = unsafe {
-            self.check((self.api.status)(self.pcm, self.status) as i64)?;
-            match (self.api.status_state)(self.status) {
-                PREPARED => return Ok(None),
-                XRUN => return Err(self.direction.xrun()),
-                RUNNING => {}
-                _ => return Err(NativeAlsaRefusal::ProviderLost),
-            }
             (self.api.status_timestamp)(self.status, &mut timestamp);
             match self.direction {
                 PcmDirection::Playback => u64::try_from((self.api.status_delay)(self.status))

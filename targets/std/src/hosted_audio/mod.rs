@@ -37,8 +37,8 @@ pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDis
     target_pointer_width = "64"
 ))]
 pub use native_alsa::{
-    NativeAlsaCapture, NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal,
-    NativeAlsaWrite, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
+    NativeAlsaCapture, NativeAlsaDrain, NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRead,
+    NativeAlsaRefusal, NativeAlsaWrite, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
     PreparedNativeAlsaPlayback,
 };
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};

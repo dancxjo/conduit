@@ -5,9 +5,9 @@ use conduit_core::{
     BootId, HostId, MonotonicClockIdentity, MonotonicInstant, OfferGeneration, TemporalScale,
 };
 use conduit_std_host::hosted_audio::{
-    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaRead, NativeAlsaRefusal,
-    NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
-    PreparedNativeAlsaPlayback, RenderReferenceRefusal,
+    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaDrain, NativeAlsaRead,
+    NativeAlsaRefusal, NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture,
+    PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback, RenderReferenceRefusal,
 };
 use conduit_std_host::hosted_microphone::{AlsaMicrophoneDiscovery, AlsaMicrophoneFormat};
 use std::path::Path;
@@ -254,11 +254,87 @@ fn main() {
         reference.copy_observed(released, &mut checked[..1]),
         Err(RenderReferenceRefusal::Lost)
     );
+    let drain_started = Instant::now();
+    let mut drain_polls = 0;
+    let mut microphone_frames_during_drain = 0;
+    while speaker.poll_drain().unwrap() == NativeAlsaDrain::Pending {
+        assert!(drain_started.elapsed() < Duration::from_secs(2));
+        assert_eq!(speaker.poll_position().unwrap(), None);
+        assert_eq!(
+            speaker.poll_write(&silence),
+            Err(NativeAlsaRefusal::InvalidLifecycle)
+        );
+        if let Some(capture) = capture.as_mut() {
+            if let NativeAlsaRead::Captured {
+                first_frame,
+                frames,
+            } = capture.poll_read(&mut raw_capture).unwrap()
+            {
+                assert_eq!(
+                    first_frame,
+                    captured_frames + microphone_frames_during_drain
+                );
+                microphone_frames_during_drain += frames as u64;
+            }
+        }
+        drain_polls += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(drain_polls > 0);
+    assert_eq!(
+        speaker.poll_drain().unwrap(),
+        NativeAlsaDrain::Drained {
+            accepted_frames: accepted
+        }
+    );
+    if duplex {
+        assert!(microphone_frames_during_drain > 0);
+    }
     drop(speaker);
     drop(capture);
+    prove_short_drain_and_underrun(&prepared, &silence);
 
     println!(
-        "{{\"accepted_frames\":{accepted},\"observed_frames\":{released},\"first_qualified_cursor\":{},\"duplicate_statuses\":{repeated},\"stale_timestamp_positions\":{stale_timestamp_positions},\"phase_discontinuities\":{discontinuities},\"captured_frames\":{captured_frames},\"qualified_capture_cursor\":{capture_position},\"raw_audio_retained\":false}}",
+        "{{\"accepted_frames\":{accepted},\"observed_frames\":{released},\"first_qualified_cursor\":{},\"duplicate_statuses\":{repeated},\"stale_timestamp_positions\":{stale_timestamp_positions},\"phase_discontinuities\":{discontinuities},\"captured_frames\":{captured_frames},\"qualified_capture_cursor\":{capture_position},\"drain_polls\":{drain_polls},\"microphone_frames_during_drain\":{microphone_frames_during_drain},\"raw_audio_retained\":false}}",
         first_moving.unwrap()
     );
+}
+
+fn prove_short_drain_and_underrun(
+    prepared: &PreparedNativeAlsaPlayback,
+    silence: &[[i16; 2]; BLOCK],
+) {
+    let mut speaker = prepared.open_selected().unwrap();
+    for _ in 0..10 {
+        assert_eq!(
+            speaker.poll_write(silence).unwrap(),
+            NativeAlsaWrite::Accepted(BLOCK)
+        );
+    }
+    // Ten blocks are below the provider's automatic start threshold.
+    assert_eq!(speaker.poll_position().unwrap(), None);
+    assert_eq!(speaker.poll_drain().unwrap(), NativeAlsaDrain::Pending);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let NativeAlsaDrain::Drained { accepted_frames } = speaker.poll_drain().unwrap() {
+            assert_eq!(accepted_frames, 10 * BLOCK as u64);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(speaker);
+
+    let mut speaker = prepared.open_selected().unwrap();
+    for _ in 0..30 {
+        assert_eq!(
+            speaker.poll_write(silence).unwrap(),
+            NativeAlsaWrite::Accepted(BLOCK)
+        );
+    }
+    // Leave the running endpoint unfed for longer than its admitted buffer.
+    std::thread::sleep(Duration::from_millis(550));
+    for _ in 0..2 {
+        assert_eq!(speaker.poll_drain(), Err(NativeAlsaRefusal::Underrun));
+    }
 }

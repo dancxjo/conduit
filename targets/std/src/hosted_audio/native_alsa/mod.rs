@@ -19,7 +19,7 @@ impl PreparedNativeAlsaLibrary {
 }
 
 pub use capture::{NativeAlsaCapture, NativeAlsaRead, PreparedNativeAlsaCapture};
-pub use playback::{NativeAlsaPlayback, PreparedNativeAlsaPlayback};
+pub use playback::{NativeAlsaDrain, NativeAlsaPlayback, PreparedNativeAlsaPlayback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAlsaRefusal {
@@ -31,6 +31,7 @@ pub enum NativeAlsaRefusal {
     InvalidExtent,
     InvalidPosition,
     InvalidLifecycle,
+    UnconfirmedDrain,
     DeviceError(i64),
     Underrun,
     Overrun,
