@@ -10,7 +10,7 @@ use conduit_std_host::{StdHostComposition, StdHostConfig};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const BYTES_PER_SAMPLE: usize = 2;
 const MAXIMUM_RAW_PCM_BYTES: usize = MAXIMUM_PCM_CLIP_FRAMES as usize * BYTES_PER_SAMPLE;
@@ -104,10 +104,15 @@ pub(super) fn prove(
         timeout: Duration::from_secs(request.timeout_seconds),
     })?;
     let clip_sha256 = format!("{:x}", Sha256::digest(&clip));
+    let boot_id = conduit_core::BootId::from(format!(
+        "boot/xtask-whisper-recorded-clip-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
     let receipt = conduit_std_host::whisper_clip_proof::run(
         StdHostConfig {
             host_id: conduit_core::HostId::from("xtask-whisper-recorded-clip-host"),
-            boot_id: conduit_core::BootId::from("xtask-whisper-recorded-clip-boot"),
+            boot_id,
             offer_generation: conduit_core::OfferGeneration(1),
         },
         StdHostComposition::reference(),
