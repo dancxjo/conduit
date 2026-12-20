@@ -127,6 +127,10 @@ impl ChatFaceState {
         Ok(())
     }
 
+    pub fn body_reply_pending(&self) -> bool {
+        self.latest_committed_human.is_some() && !self.closed_body_reply_stream
+    }
+
     pub fn latest_committed_human(&self) -> Option<&str> {
         self.latest_committed_human.as_deref()
     }

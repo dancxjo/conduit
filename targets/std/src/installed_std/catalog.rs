@@ -48,7 +48,10 @@ use super::flow_join_by_key_back::FACTORY as FLOW_JOIN_BY_KEY_FACTORY;
 use super::flow_pressure_backs::{FLOW_BACKPRESSURE_FACTORY, FLOW_COALESCE_LATEST_FACTORY};
 use super::flow_state_backs::{FLOW_TEE_SCALAR_FACTORY, STATE_LATEST_SCALAR_FACTORY};
 use super::flow_zip_back::FACTORY as FLOW_ZIP_FACTORY;
-use super::generated_speech_commit_back::FACTORY as GENERATED_SPEECH_COMMIT_FACTORY;
+use super::generated_speech_commit_back::{
+    FACTORY as GENERATED_SPEECH_COMMIT_FACTORY,
+    TURN_FACTORY as GENERATED_SPEECH_COMMIT_TURNS_FACTORY,
+};
 use super::generated_validation_backs::{
     ENVELOPE_FACTORY as GENERATED_VALIDATION_ENVELOPE_FACTORY,
     RETAIN_FACTORY as RETAIN_GENERATED_VALIDATION_FACTORY,

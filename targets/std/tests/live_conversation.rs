@@ -36,6 +36,13 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )
     .unwrap();
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )
+    .unwrap();
     conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
     conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
     conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
@@ -357,5 +364,35 @@ fn spoken_live_conversation_wraps_the_unchanged_pipeline_with_portable_audio_edg
             .filter(|kind| **kind == conduit_semantic_catalog::AUDIO_PLAY_KIND)
             .count(),
         1
+    );
+}
+
+#[test]
+fn repeated_conversation_projects_turn_boundaries_on_the_same_chat_face() {
+    let (startup, profile) = catalogs();
+    let source = include_str!("../../../plots/live-conversation/main.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "live-conversation-turns", &profile).unwrap();
+    let kinds = authored
+        .expanded
+        .gears
+        .iter()
+        .map(|gear| gear.kind_id.as_str())
+        .collect::<Vec<_>>();
+    for expected in [
+        conduit_tongues::COMMIT_RECOGNIZED_TURN_KIND,
+        conduit_ai::LLM_STREAM_GENERATE_TURNS_KIND,
+        conduit_tongues::SPEECH_COMMIT_TURNS_KIND,
+        conduit_chat::COMMITTED_CHAT_TURNS_FACE_KIND,
+    ] {
+        assert!(
+            kinds.contains(&expected),
+            "repeated conversation omitted {expected}"
+        );
+    }
+    assert_eq!(
+        authored.front.outputs()[0].temporal,
+        PortTemporal::Flow { closes: true }
     );
 }

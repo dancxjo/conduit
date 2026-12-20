@@ -93,6 +93,13 @@ fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )
     .unwrap();
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )
+    .unwrap();
     (startup, profile)
 }
 

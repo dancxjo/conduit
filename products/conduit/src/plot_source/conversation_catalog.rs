@@ -21,6 +21,12 @@ pub(super) fn install(
         conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )?;
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        startup,
+        profiles,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;
     conduit_ai::install_model_text_catalog(startup, profiles)?;
     // The existing sound catalog also owns push-to-talk capture.

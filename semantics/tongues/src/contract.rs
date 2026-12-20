@@ -192,7 +192,8 @@ pub fn install_speech_commit_catalog(
     })?;
     profile
         .insert_kind(crate::speech_commit_semantic_contract())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::install_speech_commit_turns_catalog(startup, profile)
 }
 
 pub fn install_speech_synthesis_catalog(

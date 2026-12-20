@@ -1,5 +1,8 @@
 //! One live admitted model request through the shared Chat Face and spoken Mask.
 use super::*;
+
+#[path = "repeated_face.rs"]
+mod repeated_face;
 use conduit_ai::LocalModelKindProfile;
 use conduit_std_host::hosted_local_model::{sample_ollama_runtime, OllamaDiscovery};
 
@@ -56,47 +59,7 @@ fn live_ollama_commits_pete_name_through_the_shared_face_and_spoken_mask() {
         expand_canonical_plot_for_authoring(&checked, "live-model-publication", &profile).unwrap();
     let hosts = [host.advertisement().clone()];
     let placements = default_expanded_placements(&plot.expanded, &hosts).unwrap();
-    let limits = [
-        (PortDirection::Input, "human", 4096),
-        (
-            PortDirection::Output,
-            "face",
-            conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
-        ),
-    ]
-    .into_iter()
-    .map(|(direction, name, byte_capacity)| {
-        (
-            ForeBoundaryKey {
-                direction,
-                front_port_id: name.into(),
-                track: ConnectionTrack::Payload,
-            },
-            ConnectionQueueLimits {
-                item_capacity: 1,
-                byte_capacity,
-            },
-        )
-    })
-    .collect();
-    let plan = plan_expanded_authoring_with_options(
-        &plot,
-        &hosts,
-        &placements,
-        &["conduit.base/local@1".into()],
-        PlanningOptions {
-            connection_bases: &BTreeMap::new(),
-            line_candidates: &BTreeMap::new(),
-            connection_item_capacity: 1,
-            connection_byte_capacity: 4096,
-            authority_grants: &[],
-            protected_resource_grants: &[],
-            line_offers: &[],
-        },
-        &limits,
-    )
-    .unwrap();
-
+    let plan = plan_face(&plot, &hosts, &placements);
     let fragment = plan.fragments[0].clone();
     let control = RunControl::default();
     let ingress = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
@@ -386,4 +349,51 @@ plot repeated-requests (
         "one admitted model Play completed two turns: {:?}",
         turns.completed
     );
+}
+
+fn plan_face(
+    plot: &conduit_plot::ExpandedAuthoringPlot,
+    hosts: &[conduit_core::HostAdvertisement],
+    placements: &conduit_planner::PlacementChoices,
+) -> conduit_core::Plan {
+    let limits = [
+        (PortDirection::Input, "human", 4096),
+        (
+            PortDirection::Output,
+            "face",
+            conduit_chat::MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+        ),
+    ]
+    .into_iter()
+    .map(|(direction, name, byte_capacity)| {
+        (
+            ForeBoundaryKey {
+                direction,
+                front_port_id: name.into(),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    plan_expanded_authoring_with_options(
+        plot,
+        hosts,
+        placements,
+        &["conduit.base/local@1".into()],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 4096,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &limits,
+    )
+    .unwrap()
 }

@@ -1,0 +1,190 @@
+//! Two requests admitted in sequence against one live Chat Face.
+use super::*;
+
+const FOLLOW_UP: &str = "tongues/proof/follow-up/turn";
+
+#[test]
+#[ignore = "requires an installed Ollama model and selected eSpeak installation"]
+fn live_mask_acknowledges_two_replies_in_one_wake() {
+    let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").unwrap();
+    let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").unwrap();
+    let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let adapter = OllamaDiscovery::discover_at(&endpoint, &model)
+        .unwrap()
+        .initialize(memory_mib, vec![LocalModelKindProfile::StreamGenerateTurns])
+        .unwrap();
+    let mut host = StdHost::new_with_local_model(
+        StdHostConfig {
+            host_id: "proof/repeated-chat-face".into(),
+            boot_id: "proof/repeated-chat-face-boot".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+        Box::new(adapter),
+    )
+    .unwrap();
+    let mut context = common_episode_loop::context();
+    context.display_name = "Pete Oakesworth".into();
+    host.install_body_conversation_context(&context).unwrap();
+
+    let (mut startup, mut profile) = publication_catalogs();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
+    conduit_ai::install_model_text_catalog(&mut startup, &mut profile).unwrap();
+    conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_audio_play_catalog(&mut startup, &mut profile).unwrap();
+    conduit_semantic_catalog::install_audio_capture_push_to_talk_catalog(
+        &mut startup,
+        &mut profile,
+    )
+    .unwrap();
+    let source = include_str!("../../../../plots/live-conversation/main.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot = expand_canonical_plot_for_authoring(&checked, "chat-turn-stream", &profile).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let placements = default_expanded_placements(&plot.expanded, &hosts).unwrap();
+    let fragment = plan_face(&plot, &hosts, &placements).fragments.remove(0);
+    let control = RunControl::default();
+    let ingress = BodyLiveForeQueue::for_local_unseeded_flow_fragment(
+        &fragment,
+        "human",
+        control.clone(),
+        1,
+        2,
+    )
+    .unwrap();
+    submit(
+        &ingress,
+        HUMAN_TURN,
+        "What is your full name? Answer with just your full name.",
+        0,
+    )
+    .unwrap();
+    let artifacts = tempfile::tempdir().unwrap();
+    let mut reader = Replies {
+        context,
+        ingress: &ingress,
+        speech: SpokenProof::new(selected_speech_provider(), artifacts.path()),
+        text: [String::new(), String::new()],
+        last: None,
+        closed: 0,
+        started: Instant::now(),
+    };
+    std::thread::scope(|scope| {
+        let (finished, wait) = std::sync::mpsc::channel();
+        let stop = &control;
+        scope.spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(45)).is_err() {
+                let _ = stop
+                    .request_stop(RunControlRequestId::new("proof/repeated-face-timeout").unwrap());
+            }
+        });
+        let result = host.run_external_plot_live_to(
+            fragment,
+            &ingress,
+            &mut reader,
+            &mut std::io::sink(),
+            &mut NoTimer,
+            &control,
+        );
+        let _ = finished.send(());
+        result.unwrap();
+    });
+    assert_eq!(reader.closed, 2, "observed {:?}", reader.text);
+    assert!(
+        reader.text[0].contains("Pete Oakesworth"),
+        "{:?}",
+        reader.text
+    );
+    let follow_up = reader.text[1].to_lowercase();
+    assert!(
+        follow_up.contains("awake") && !follow_up.contains("not awake"),
+        "{:?}",
+        reader.text
+    );
+    println!("same-Wake acknowledged speech: {:?}", reader.text);
+}
+
+fn submit(ingress: &BodyLiveForeQueue, id: &str, text: &str, sequence: u64) -> Result<(), String> {
+    let bytes =
+        conduit_tongues::encode_committed_user_message(&conduit_tongues::CommittedUserMessage {
+            turn_identity: id.into(),
+            role: "user".into(),
+            source: "committed-external-speech".into(),
+            text: text.into(),
+        })
+        .map_err(|why| format!("commit fixture user message: {why:?}"))?;
+    assert_eq!(
+        ingress.submit(&bytes).unwrap(),
+        BodyLiveForeAdmission::Accepted { sequence }
+    );
+    Ok(())
+}
+
+struct Replies<'a> {
+    context: conduit_body::BodyConversationContext,
+    ingress: &'a BodyLiveForeQueue,
+    speech: SpokenProof,
+    text: [String; 2],
+    last: Option<ChatReplyPosition>,
+    closed: usize,
+    started: Instant,
+}
+
+impl ExternalForeOutputAdapter for Replies<'_> {
+    fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
+        if delivery.track != ConnectionTrack::Payload {
+            return Ok(());
+        }
+        let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
+        assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
+        assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
+        let replies = committed_chat_replies(&face).map_err(|why| format!("chat Face: {why:?}"))?;
+        for reply in replies {
+            let position = ChatReplyPosition {
+                turn: *reply.turn(),
+                index: *reply.index(),
+            };
+            if self
+                .last
+                .is_some_and(|last| (last.turn, last.index) >= (position.turn, position.index))
+            {
+                continue;
+            }
+            assert_eq!(position.turn as usize, self.closed + 1);
+            let bytes = self.speech.produce(&face, position, reply.text())?;
+            println!(
+                "turn {} segment {} acknowledged after {:.1} ms ({bytes} PCM bytes)",
+                position.turn,
+                position.index,
+                self.started.elapsed().as_secs_f64() * 1000.0
+            );
+            self.text[self.closed].push_str(reply.text());
+            self.last = Some(position);
+        }
+        let Some(&id) = [HUMAN_TURN, FOLLOW_UP].get(self.closed) else {
+            return Ok(());
+        };
+        if face.properties.iter().any(|entry| {
+            entry.subject == "chat/history"
+                && entry.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+                && entry.value == FacePropertyValue::Identity(id.into())
+        }) {
+            assert!(!self.text[self.closed].is_empty());
+            self.closed += 1;
+            if self.closed == 1 {
+                self.started = Instant::now();
+                submit(
+                    self.ingress,
+                    FOLLOW_UP,
+                    "Are you awake? Answer in one short sentence.",
+                    1,
+                )?;
+                self.ingress.close().unwrap();
+            }
+        }
+        Ok(())
+    }
+}

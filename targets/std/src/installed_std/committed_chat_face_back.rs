@@ -18,6 +18,12 @@ pub(super) static FACTORY: BackFactory = BackFactory {
     prepare,
 };
 
+pub(super) static TURN_FACTORY: BackFactory = BackFactory {
+    implementation_id: conduit_std_offers::COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION,
+    budget,
+    prepare,
+};
+
 const HUMAN: PortId = PortId(0);
 const REPLY: PortId = PortId(1);
 const CONTEXT: PortId = PortId(2);
@@ -26,6 +32,8 @@ const FACE: PortId = PortId(0);
 #[derive(Clone)]
 struct Conversation {
     chat: ChatFaceState,
+    turn: u16,
+    repeated: bool,
     owner: Option<(conduit_body::BodyId, conduit_body::WakeId)>,
     stream: Option<String>,
     closed: [bool; 2],
@@ -40,11 +48,18 @@ pub(super) struct CommittedChatFaceBack {
 impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
         self.encoded.clear();
+        let waiting_for_reply = self.current.repeated && self.current.chat.body_reply_pending();
         let input = [HUMAN, REPLY]
             .into_iter()
+            .filter(|port| *port != HUMAN || !waiting_for_reply)
             .find_map(|port| bytes.input(port).map(|value| (port, value)));
         let closes_reply = io.input_closed(REPLY) && !self.current.closed[usize::from(REPLY.0)];
-        let publishes_close = closes_reply && self.current.chat.latest_committed_human().is_some();
+        if closes_reply && waiting_for_reply && input.is_none() {
+            return fail(FailureCode::InvalidLifecycle, 2);
+        }
+        let publishes_close = !self.current.repeated
+            && closes_reply
+            && self.current.chat.latest_committed_human().is_some();
         if input.is_some() || publishes_close {
             if !io.output_ready(FACE) {
                 return StepOutcome::Await;
@@ -156,19 +171,39 @@ impl Conversation {
     fn admit(&mut self, port: PortId, value: &[u8]) -> Result<(), conduit_chat::ChatStateRefusal> {
         use conduit_chat::ChatStateRefusal;
         if port == HUMAN {
-            // The source commits one generated stream per Play. A second
-            // human turn needs an explicit per-turn provider correlation.
-            if self.chat.latest_committed_human().is_some() {
+            if (!self.repeated && self.turn != 0) || self.closed[usize::from(REPLY.0)] {
                 return Err(ChatStateRefusal::ReplyOutOfOrder);
             }
+            let turn = self
+                .turn
+                .checked_add(1)
+                .ok_or(ChatStateRefusal::SequenceExhausted)?;
             let message = conduit_tongues::decode_committed_user_message(value)
                 .map_err(|_| ChatStateRefusal::MalformedMessage)?;
             self.chat
                 .receive_committed_human(&message.turn_identity, message.text.as_bytes())?;
+            self.turn = turn;
+            self.stream = None;
             return Ok(());
         }
-        let segment = conduit_tongues::decode_speakable_segment(value)
-            .map_err(|_| ChatStateRefusal::MalformedMessage)?;
+        if !self.chat.body_reply_pending() {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        let segment = if self.repeated {
+            use conduit_tongues::CommittedTurnSpeech;
+            match conduit_tongues::decode_committed_turn_speech(value)
+                .map_err(|_| ChatStateRefusal::MalformedMessage)?
+            {
+                CommittedTurnSpeech::Segment(turn, segment) if turn == self.turn => segment,
+                CommittedTurnSpeech::Completed(turn) if turn == self.turn => {
+                    return self.chat.finish_body_reply_stream();
+                }
+                _ => return Err(ChatStateRefusal::ReplyOutOfOrder),
+            }
+        } else {
+            conduit_tongues::decode_speakable_segment(value)
+                .map_err(|_| ChatStateRefusal::MalformedMessage)?
+        };
         if self
             .stream
             .as_ref()
@@ -179,7 +214,7 @@ impl Conversation {
         let index =
             u16::try_from(segment.sequence).map_err(|_| ChatStateRefusal::ReplyOutOfOrder)?;
         self.chat.receive_reply_for_current_turn(
-            BodyChatReplySegment::new(index, segment.text, 1)
+            BodyChatReplySegment::new(index, segment.text, u64::from(self.turn))
                 .map_err(|_| ChatStateRefusal::MalformedMessage)?,
         )?;
         self.stream = Some(segment.stream_identity);
@@ -204,7 +239,12 @@ impl std::io::Write for BoundedFaceWriter<'_> {
 }
 
 fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
-    exact_pure_gear(gear, &conduit_std_offers::committed_chat_face_offer())?;
+    let offer = if repeats(gear) {
+        conduit_std_offers::committed_chat_turns_face_offer()
+    } else {
+        conduit_std_offers::committed_chat_face_offer()
+    };
+    exact_pure_gear(gear, &offer)?;
     Ok(BackBudget {
         value_items: 1,
         value_bytes: MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
@@ -212,6 +252,10 @@ fn budget(gear: &PlannedGear) -> Result<BackBudget, String> {
         host_requests: 0,
         sign_items: 32,
     })
+}
+
+fn repeats(gear: &PlannedGear) -> bool {
+    gear.implementation_id.as_str() == conduit_std_offers::COMMITTED_CHAT_TURNS_FACE_IMPLEMENTATION
 }
 
 fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack, String> {
@@ -229,6 +273,8 @@ fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack
     Ok(InstalledBack::CommittedChatFace(CommittedChatFaceBack {
         current: Conversation {
             chat,
+            turn: 0,
+            repeated: repeats(gear),
             owner: None,
             stream: None,
             closed: [false; 2],

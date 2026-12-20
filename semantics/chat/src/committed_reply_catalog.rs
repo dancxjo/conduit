@@ -3,6 +3,7 @@ use alloc::vec;
 use conduit_core::{kind_id, CapabilityLimits, Kind, PortDescriptor, PortDirection, PortTemporal};
 
 pub const COMMITTED_CHAT_FACE_KIND: &str = "chat/committed-reply-face";
+pub const COMMITTED_CHAT_TURNS_FACE_KIND: &str = "chat/committed-turns-face";
 pub const COMMITTED_CHAT_FACE_REVISION: &str = "conduit.chat/committed-reply-face@2";
 pub const MAXIMUM_COMMITTED_CHAT_FACE_BYTES: u32 = 131_072;
 
@@ -46,6 +47,13 @@ pub fn committed_chat_face_contract(human_turn_kind: &str, committed_text_kind: 
     }
 }
 
+pub fn committed_chat_turns_face_contract(human_turn_kind: &str, speech_event_kind: &str) -> Kind {
+    let mut kind = committed_chat_face_contract(human_turn_kind, speech_event_kind);
+    kind.kind_id = kind_id(COMMITTED_CHAT_TURNS_FACE_KIND);
+    kind.kind_contract_revision = "conduit.chat/committed-turns-face@1".into();
+    kind
+}
+
 #[cfg(feature = "plot-catalog")]
 pub fn install_committed_chat_face_catalog(
     startup: &mut conduit_plot::StartupCatalog,
@@ -73,4 +81,23 @@ pub fn install_committed_chat_face_catalog(
         ))
         .map_err(|why| alloc::format!("committed Chat Face: {why}"))?;
     Ok(())
+}
+
+#[cfg(feature = "plot-catalog")]
+pub fn install_committed_chat_turns_face_catalog(
+    startup: &mut conduit_plot::StartupCatalog,
+    profile: &mut conduit_plot::ProfileCatalog,
+    human_turn_kind: &str,
+    speech_event_kind: &str,
+) -> Result<(), alloc::string::String> {
+    startup.insert(conduit_plot::KindSignature {
+        kind: COMMITTED_CHAT_TURNS_FACE_KIND.into(),
+        startup_parameters: vec![],
+    })?;
+    profile
+        .insert_kind(committed_chat_turns_face_contract(
+            human_turn_kind,
+            speech_event_kind,
+        ))
+        .map_err(|why| alloc::format!("committed Chat turns: {why}"))
 }
