@@ -229,8 +229,8 @@ impl AlsaMicrophoneAdapter {
         if started.elapsed() >= self.limits.timeout {
             return Err(MicrophoneFailure::Timeout);
         }
-        provider_io::CapturePipes::attach(
-            self.spawn(standing)?,
+        provider_io::CapturePipes::start(
+            |output| self.spawn(standing, output),
             buffers,
             started,
             self.limits.timeout,
@@ -325,7 +325,11 @@ impl AlsaMicrophoneAdapter {
         self.last_receipt.take()
     }
 
-    fn spawn(&self, standing: bool) -> Result<Child, MicrophoneFailure> {
+    fn spawn(
+        &self,
+        standing: bool,
+        output: std::io::PipeWriter,
+    ) -> Result<Child, MicrophoneFailure> {
         let device = format!(
             "{}:CARD={},DEV={}",
             self.format.device_prefix(),
@@ -360,7 +364,7 @@ impl AlsaMicrophoneAdapter {
         }
         command
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::from(output))
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| MicrophoneFailure::SpawnFailed)
