@@ -63,13 +63,19 @@ plot publication (
 
 #[test]
 fn committed_chat_face_publishes_prefix_before_generation_closes() {
-    publishing_proof(None);
+    publishing_proof(None, false);
 }
 
 #[test]
 #[ignore = "requires an explicitly selected installed eSpeak executable, engine and data"]
 fn spoken_mask_produces_first_reply_pcm_before_generation_closes() {
-    publishing_proof(Some(selected_speech_provider()));
+    publishing_proof(Some(selected_speech_provider()), false);
+}
+
+#[test]
+#[ignore = "requires explicitly selected eSpeak installation and physical ALSA speaker"]
+fn spoken_mask_drains_all_three_reply_segments_on_selected_speaker() {
+    publishing_proof(Some(selected_speech_provider()), true);
 }
 
 fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
@@ -103,7 +109,7 @@ fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
     (startup, profile)
 }
 
-fn publishing_proof(discovery: Option<EspeakDiscovery>) {
+fn publishing_proof(discovery: Option<EspeakDiscovery>, speaker: bool) {
     let (startup, profile) = publication_catalogs();
     let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
     let plot = expand_canonical_plot_for_authoring(&checked, "publication", &profile).unwrap();
@@ -196,7 +202,13 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     )
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
-    let speech = discovery.map(|discovery| SpokenProof::new(discovery, artifacts.path()));
+    let speech = discovery.map(|discovery| {
+        if speaker {
+            SpokenProof::selected_speaker(discovery)
+        } else {
+            SpokenProof::new(discovery, artifacts.path())
+        }
+    });
     let mut reader = GatedReply {
         ingress: &ingress,
         first_chunk: None,
@@ -260,7 +272,11 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     assert!(reader.saw_reply_close);
     assert_eq!(
         std::fs::read_dir(artifacts.path()).unwrap().count(),
-        if reader.speech.is_some() { 3 } else { 0 }
+        if reader.speech.is_some() && !speaker {
+            3
+        } else {
+            0
+        }
     );
 }
 
@@ -337,7 +353,7 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 if position.index == 0 {
                     let submitted = self.first_chunk.expect("first chunk was submitted");
                     println!(
-                        "first reply PCM: {} bytes, submitted chunk to completed WAV {:.1} ms, Face to completed WAV {:.1} ms",
+                        "first reply PCM: {} bytes, submitted chunk to output acknowledgement {:.1} ms, Face to output acknowledgement {:.1} ms",
                         pcm_bytes,
                         submitted.elapsed().as_secs_f64() * 1000.0,
                         face_to_pcm.as_secs_f64() * 1000.0,

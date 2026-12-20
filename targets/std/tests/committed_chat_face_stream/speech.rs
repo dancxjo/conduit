@@ -5,11 +5,16 @@ use conduit_language::{
     LanguageRequest, LanguageVarietyPolicy,
 };
 use conduit_std_host::{
+    hosted_audio::{
+        discover_alsa_playback, ExplicitPlaybackAuthorization, HostedPlaybackSelection,
+    },
     hosted_wav_artifact::WavArtifactSelection,
     spoken_face_mask::{
         SpokenBatchDelivery, SpokenFaceRefusal, SpokenFaceSession, SpokenTurnOutcome,
     },
-    spoken_face_stream_execution::execute_spoken_batch_on_attached_artifact_host,
+    spoken_face_stream_execution::{
+        execute_spoken_batch_on_attached_artifact_host, execute_spoken_batch_on_attached_host,
+    },
 };
 
 pub(super) fn selected_speech_provider() -> EspeakDiscovery {
@@ -27,10 +32,19 @@ pub(super) struct SpokenProof {
     session: Option<SpokenFaceSession>,
     speech_host: StdHost,
     language: LanguageRequest,
+    speaker: Option<(HostedPlaybackSelection, ExplicitPlaybackAuthorization)>,
 }
 
 impl SpokenProof {
     pub(super) fn new(discovery: EspeakDiscovery, artifacts: &std::path::Path) -> Self {
+        Self::prepare(discovery, Some(artifacts))
+    }
+
+    pub(super) fn selected_speaker(discovery: EspeakDiscovery) -> Self {
+        Self::prepare(discovery, None)
+    }
+
+    fn prepare(discovery: EspeakDiscovery, artifacts: Option<&std::path::Path>) -> Self {
         use conduit_plot::rust_binding::BoundedSequence;
         let language = LanguageId::new("language/english".into()).unwrap();
         let identity = discovery.provider_identity();
@@ -54,12 +68,6 @@ impl SpokenProof {
             boot_id: "proof/spoken-chat-mask-boot".into(),
             offer_generation: OfferGeneration(1),
         };
-        let artifact = WavArtifactSelection::per_play_root(
-            artifacts,
-            config.boot_id.clone(),
-            config.offer_generation,
-        )
-        .unwrap();
         let adapter = discovery
             .declare_language_coverage(coverage)
             .unwrap()
@@ -71,14 +79,47 @@ impl SpokenProof {
                 Duration::from_secs(10),
             )
             .unwrap();
-        let mut speech_host =
-            StdHost::new_with_composition(config, StdHostComposition::minimal().with_text());
-        speech_host
-            .attach_espeak_speech_and_wav_artifact(adapter, artifact)
+        let composition = StdHostComposition::minimal().with_text();
+        let (speech_host, speaker) = if let Some(root) = artifacts {
+            let artifact = WavArtifactSelection::per_play_root(
+                root,
+                config.boot_id.clone(),
+                config.offer_generation,
+            )
             .unwrap();
+            let mut host = StdHost::new_with_composition(config, composition);
+            host.attach_espeak_speech_and_wav_artifact(adapter, artifact)
+                .unwrap();
+            (host, None)
+        } else {
+            let card = std::env::var("CONDUIT_PROOF_ALSA_CARD").expect("select an exact ALSA card");
+            let device = std::env::var("CONDUIT_PROOF_ALSA_DEVICE")
+                .expect("select an exact ALSA device")
+                .parse::<u16>()
+                .unwrap();
+            let observed = discover_alsa_playback()
+                .unwrap()
+                .into_iter()
+                .find(|item| item.card_id == card && item.device == device)
+                .expect("explicit speaker was not discovered");
+            let selected = HostedPlaybackSelection::from_observation(
+                observed,
+                config.boot_id.clone(),
+                config.offer_generation,
+            )
+            .with_bounded_speech_queue();
+            let mut host =
+                StdHost::new_with_playback(config, composition, selected.clone()).unwrap();
+            host.attach_espeak_speech_for_selected_playback(adapter)
+                .unwrap();
+            let authorization =
+                ExplicitPlaybackAuthorization::new("grant/proof/selected-speaker").unwrap();
+            (host, Some((selected, authorization)))
+        };
         Self {
             session: None,
             speech_host,
+            speaker,
             language: LanguageRequest::new(
                 language,
                 None,
@@ -133,23 +174,45 @@ impl SpokenProof {
         };
         assert_eq!(&packet.segment.text, text);
         assert_eq!(packet.chat_reply, Some(position));
-        let execution = execute_spoken_batch_on_attached_artifact_host(
-            face,
-            &show,
-            &batch,
-            &self.language,
-            &RunControl::default(),
-            &mut self.speech_host,
-        )
-        .map_err(|why| format!("produce spoken PCM: {why:?}"))?;
-        let pcm_bytes = execution.receipt.pcm_bytes;
+        let control = RunControl::default();
+        let delivery = if let Some((selection, authorization)) = &self.speaker {
+            let execution = execute_spoken_batch_on_attached_host(
+                face,
+                &show,
+                &batch,
+                &self.language,
+                selection,
+                authorization,
+                &control,
+                &mut self.speech_host,
+            )
+            .map_err(|why| format!("play selected speaker: {why:?}"))?;
+            println!(
+                "selected speaker reply {position:?}, plan {}, play {}, frames {}",
+                execution.playback_plan_id,
+                execution.playback_play_id,
+                execution.playback.metrics.frames_committed
+            );
+            execution.delivery()
+        } else {
+            let execution = execute_spoken_batch_on_attached_artifact_host(
+                face,
+                &show,
+                &batch,
+                &self.language,
+                &control,
+                &mut self.speech_host,
+            )
+            .map_err(|why| format!("produce spoken PCM: {why:?}"))?;
+            SpokenBatchDelivery::Completed(execution.receipt)
+        };
         let receipt = session
-            .acknowledge_batch(SpokenBatchDelivery::Completed(execution.receipt))
+            .acknowledge_batch(delivery)
             .map_err(|why| format!("acknowledge spoken PCM: {why:?}"))?
             .ok_or("spoken Mask did not complete the reply segment")?;
         assert_eq!(receipt.chat_reply, Some(position));
         assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
-        assert_eq!(receipt.produced_pcm_bytes, u64::from(pcm_bytes));
+        let pcm_bytes = u32::try_from(receipt.produced_pcm_bytes).unwrap();
         assert!(pcm_bytes > 0);
         Ok(pcm_bytes)
     }
