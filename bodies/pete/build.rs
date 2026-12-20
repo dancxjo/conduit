@@ -1,5 +1,5 @@
 use conduit_plot::rust_binding::{
-    generate_rust_bindings_with_forms_and_external_bindings,
+    generate_rust_bindings, generate_rust_bindings_with_forms_and_external_bindings,
     semantic_core::StructuredInfoTypeShape, ExternalNativeRustBinding, RustBindingOptions,
 };
 use conduit_plot::{check_syntax_document, parse_syntax_document, StartupCatalog};
@@ -43,5 +43,13 @@ fn main() {
     )
     .unwrap();
     let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("cognition_types.rs");
+    fs::write(path, generated.source).unwrap();
+
+    println!("cargo:rerun-if-changed=plots/energy-classification.conduit");
+    let policy = parse_syntax_document(include_str!("plots/energy-classification.conduit"));
+    let checked = check_syntax_document(&policy, &StartupCatalog::new()).unwrap();
+    let generated =
+        generate_rust_bindings(&checked.native_types, &RustBindingOptions::default()).unwrap();
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("energy_policy_types.rs");
     fs::write(path, generated.source).unwrap();
 }
