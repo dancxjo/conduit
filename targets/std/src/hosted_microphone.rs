@@ -7,10 +7,15 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod pcm_stream;
+mod recognition_projection;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
 pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
+pub use recognition_projection::{
+    AlignedPlayback, PreparedRecognitionProjection, RecognitionProjectionOutcome,
+    RecognitionProjectionRefusal, MAXIMUM_RECOGNITION_PROJECTION_FRAMES, PLAYBACK_FILTER_TAPS,
+};
 use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
