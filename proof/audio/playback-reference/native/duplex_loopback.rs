@@ -1,0 +1,325 @@
+//! Fenced loopback fixture joining native render custody and raw PCM recognition.
+
+const SAMPLE_RATE_HZ: u32 = 48_000;
+#[path = "../../../../targets/std/src/hosted_audio/render_reference/mod.rs"]
+mod render_reference;
+mod hosted_audio {
+    pub use crate::render_reference::{PlaybackRenderReference, RenderReferenceRefusal};
+}
+#[path = "../../../../targets/std/src/hosted_microphone/recognition_projection/mod.rs"]
+mod recognition_projection;
+use recognition_projection::*;
+#[path = "../../../../targets/std/src/hosted_microphone/playback_projection/mod.rs"]
+mod playback_projection;
+
+use conduit_audio::{
+    align_pcm_render_frame, check_pcm_position_cadence, PcmPositionCadence, PcmPositionObservation,
+    PcmRenderAlignmentBounds,
+};
+use conduit_core::{BootId, HostId, MonotonicClockIdentity, MonotonicInstant, TemporalScale};
+use hosted_audio::PlaybackRenderReference;
+use playback_projection::{
+    ObservedPlaybackWindow, PlaybackProjectionOutcome, PreparedPlaybackProjection,
+};
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::time::{Duration, Instant};
+
+const OUTPUT_FRAMES: usize = 38_400;
+const INPUT_FRAMES: usize = 16_000;
+const BLOCK: usize = 160;
+const OUTPUT_STREAM: u64 = 7;
+const INPUT_STREAM: u64 = 8;
+
+unsafe extern "C" {
+    fn open_loopback_speaker(handle: *mut *mut c_void) -> i32;
+    fn open_loopback_capture(handle: *mut *mut c_void) -> i32;
+    fn close_speaker(handle: *mut c_void);
+    fn write_speaker(handle: *mut c_void, samples: *const i16, frames: usize) -> i64;
+    fn read_capture(handle: *mut c_void, samples: *mut i16, frames: usize) -> i64;
+    fn observe_speaker(handle: *mut c_void, delay: *mut i64, stamp: *mut u64) -> i32;
+    fn observe_capture(handle: *mut c_void, available: *mut u64, stamp: *mut u64) -> i32;
+}
+
+struct FixturePcm(NonNull<c_void>);
+
+impl FixturePcm {
+    fn open(open: unsafe extern "C" fn(*mut *mut c_void) -> i32) -> Self {
+        let mut pointer = std::ptr::null_mut();
+        assert_eq!(
+            unsafe { open(&mut pointer) },
+            0,
+            "open exact loopback endpoint"
+        );
+        Self(NonNull::new(pointer).unwrap())
+    }
+}
+
+impl Drop for FixturePcm {
+    fn drop(&mut self) {
+        unsafe { close_speaker(self.0.as_ptr()) };
+    }
+}
+
+struct PositionPair {
+    previous: Option<(u64, MonotonicInstant)>,
+    qualified: Option<(u64, MonotonicInstant)>,
+    stream: u64,
+    rate: u32,
+}
+
+impl PositionPair {
+    fn new(stream: u64, rate: u32) -> Self {
+        Self {
+            previous: None,
+            qualified: None,
+            stream,
+            rate,
+        }
+    }
+
+    fn position<'a>(
+        &self,
+        frame: u64,
+        instant: &'a MonotonicInstant,
+    ) -> PcmPositionObservation<'a> {
+        PcmPositionObservation {
+            stream_clock: self.stream,
+            frame,
+            instant,
+            sample_rate_hz: self.rate,
+            uncertainty_ns: 0,
+        }
+    }
+
+    fn sample(&mut self, frame: u64, instant: MonotonicInstant) -> bool {
+        let mut advance = false;
+        if let Some((old_frame, old_time)) = &self.previous {
+            // A new clock stamp without frame progress cannot reanchor a
+            // capture position; the loopback plug reports cached positions.
+            if old_time.ticks() == instant.ticks() || *old_frame == frame {
+                return false;
+            }
+            advance = check_pcm_position_cadence(
+                self.position(*old_frame, old_time),
+                self.position(frame, &instant),
+                750_000,
+            ) == Ok(PcmPositionCadence::Advanced);
+        }
+        if advance {
+            self.qualified = Some((frame, instant.clone()));
+        }
+        self.previous = Some((frame, instant));
+        advance
+    }
+
+    fn qualified(&self) -> PcmPositionObservation<'_> {
+        let (frame, instant) = self.qualified.as_ref().unwrap_or_else(|| {
+            panic!(
+                "stream {} has no qualified PCM device position",
+                self.stream
+            )
+        });
+        self.position(*frame, instant)
+    }
+}
+
+fn excitation(index: usize) -> i16 {
+    if index < BLOCK {
+        return 0;
+    }
+    let t = (index - BLOCK) as f64 / 16_000.0;
+    (3300.0 * (std::f64::consts::TAU * (193.0 * t + 290.0 * t * t)).sin()) as i16
+}
+
+fn main() {
+    assert_eq!(
+        std::env::args().nth(1).as_deref(),
+        Some("--authorize-isolated-loopback")
+    );
+    let clock = MonotonicClockIdentity::new(
+        HostId::from("motherbrain/loopback-fixture"),
+        BootId::from("motherbrain/loopback-fixture-boot"),
+        "clock/monotonic".into(),
+        TemporalScale::Nanoseconds,
+        1,
+        0,
+    )
+    .unwrap();
+    let speaker = FixturePcm::open(open_loopback_speaker);
+    let microphone = FixturePcm::open(open_loopback_capture);
+    let mut retained = [[0_i16; 2]; OUTPUT_FRAMES];
+    let mut rendering =
+        PlaybackRenderReference::new(&mut retained, &clock, OUTPUT_STREAM, 0).unwrap();
+    let mut raw = [0_i16; INPUT_FRAMES];
+    let mut output_pair = PositionPair::new(OUTPUT_STREAM, 48_000);
+    let mut capture_pair = PositionPair::new(INPUT_STREAM, 16_000);
+    let mut accepted = 0;
+    let mut consumed = 0;
+    let deadline = Instant::now() + Duration::from_secs(4);
+
+    while consumed < INPUT_FRAMES || accepted < OUTPUT_FRAMES {
+        assert!(Instant::now() < deadline, "loopback stream stalled");
+        if accepted < OUTPUT_FRAMES {
+            let count = (OUTPUT_FRAMES - accepted).min(480);
+            let stereo: [[i16; 2]; 480] =
+                std::array::from_fn(|index| [excitation((accepted + index) / 3); 2]);
+            let reservation = rendering
+                .reserve(accepted as u64, &stereo[..count])
+                .unwrap();
+            let wrote = unsafe {
+                write_speaker(
+                    speaker.0.as_ptr(),
+                    reservation.samples().as_ptr().cast(),
+                    count,
+                )
+            };
+            assert!((0..=count as i64).contains(&wrote), "native output {wrote}");
+            if wrote > 0 {
+                reservation.complete(wrote as usize).unwrap();
+                accepted += wrote as usize;
+            }
+        }
+
+        if output_pair
+            .qualified
+            .as_ref()
+            .is_none_or(|(f, _)| *f < 32_000)
+        {
+            let mut delay = 0_i64;
+            let mut stamp = 0_u64;
+            let status = unsafe { observe_speaker(speaker.0.as_ptr(), &mut delay, &mut stamp) };
+            assert!(
+                status >= 0,
+                "native output status {status}, accepted {accepted}"
+            );
+            if status == 1 {
+                let cursor = (accepted as u64)
+                    .checked_sub(u64::try_from(delay).unwrap())
+                    .unwrap();
+                let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
+                if output_pair.sample(cursor, instant) {
+                    rendering.observe_progress(output_pair.qualified()).unwrap();
+                }
+            }
+        }
+
+        if consumed < INPUT_FRAMES {
+            let count = (INPUT_FRAMES - consumed).min(BLOCK);
+            let read =
+                unsafe { read_capture(microphone.0.as_ptr(), raw[consumed..].as_mut_ptr(), count) };
+            assert!((0..=count as i64).contains(&read), "native input {read}");
+            consumed += read as usize;
+            let mut queued = 0_u64;
+            let mut stamp = 0_u64;
+            let status = unsafe { observe_capture(microphone.0.as_ptr(), &mut queued, &mut stamp) };
+            assert!(status >= 0, "native input status {status}");
+            if status == 1 {
+                let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
+                capture_pair.sample(consumed as u64 + queued, instant);
+            }
+        }
+        std::thread::sleep(Duration::from_micros(500));
+    }
+    drop(microphone);
+    drop(speaker);
+
+    let output = output_pair.qualified();
+    let capture = capture_pair.qualified();
+    let mut bounds = PcmRenderAlignmentBounds {
+        acoustic_delay_ns: 0,
+        acoustic_uncertainty_ns: 0,
+        maximum_anchor_distance_frames: 50_000,
+        maximum_uncertainty_frames: 2,
+    };
+    let physical_prediction =
+        align_pcm_render_frame(output, capture, (OUTPUT_STREAM, INPUT_STREAM), 0, bounds)
+            .unwrap()
+            .capture_frame as i64;
+    // Calibrate only over the first 80 ms of the known loopback excitation.
+    let alignment_score = |shift: i64| -> i64 {
+        (BLOCK..9 * BLOCK)
+            .map(|i| {
+                let slot = (i as i64 + physical_prediction + shift) as usize;
+                i64::from(raw[slot]) * i64::from(excitation(i))
+            })
+            .sum()
+    };
+    let shift = (-128..=128)
+        .max_by_key(|shift| alignment_score(*shift))
+        .unwrap();
+    assert!(alignment_score(shift) > 1_000_000_000);
+    // The probe treats only a measured nonnegative offset as a route delay.
+    assert!(shift >= 0, "loopback scope needs signed correction {shift}");
+    bounds.acoustic_delay_ns = shift as u64 * 62_500;
+
+    let mut coefficients = [0; PLAYBACK_FILTER_TAPS];
+    coefficients[PLAYBACK_FILTER_TAPS - 1] = i16::MAX;
+    let mut projection =
+        PreparedPlaybackProjection::new(OUTPUT_STREAM, INPUT_STREAM, bounds, coefficients).unwrap();
+    let mut derived = [0_i16; BLOCK];
+    let mut raw_energy = 0_u64;
+    let mut derived_energy = 0_u64;
+    let mut projected_blocks = 0;
+    for block in 12..55 {
+        let first = (block * BLOCK * 3) as u64;
+        let alignment = align_pcm_render_frame(
+            output,
+            capture,
+            (OUTPUT_STREAM, INPUT_STREAM),
+            first,
+            bounds,
+        )
+        .unwrap();
+        let capture_index = alignment.capture_frame as usize;
+        let mic = &raw[capture_index..capture_index + BLOCK];
+        let observed = ObservedPlaybackWindow {
+            retained: &rendering,
+            first_frame: first,
+            playback: output,
+            capture,
+        };
+        if projection
+            .project(
+                INPUT_STREAM,
+                alignment.capture_frame,
+                mic,
+                Some(observed),
+                &mut derived,
+            )
+            .unwrap()
+            == PlaybackProjectionOutcome::Recognition(RecognitionProjectionOutcome::Projected)
+        {
+            projected_blocks += 1;
+            raw_energy += mic.iter().map(|&s| i64::from(s).pow(2) as u64).sum::<u64>();
+            derived_energy += derived
+                .iter()
+                .map(|&s| i64::from(s).pow(2) as u64)
+                .sum::<u64>();
+        }
+    }
+    let attenuation_db = 10.0 * (raw_energy as f64 / derived_energy.max(1) as f64).log10();
+    assert!(
+        projected_blocks >= 40 && attenuation_db >= 8.0,
+        "holdout projection blocks={projected_blocks} attenuation_db={attenuation_db}"
+    );
+    let mut tail = [[0_i16; 2]];
+    assert_eq!(
+        rendering.copy_observed(output.frame, &mut tail),
+        Err(hosted_audio::RenderReferenceRefusal::Unobserved)
+    );
+    rendering.retire_before(output.frame).unwrap();
+    assert_eq!(
+        rendering.copy_observed(0, &mut tail),
+        Err(hosted_audio::RenderReferenceRefusal::Retired)
+    );
+    rendering.mark_lost();
+    assert_eq!(
+        rendering.copy_observed(0, &mut tail),
+        Err(hosted_audio::RenderReferenceRefusal::Lost)
+    );
+    println!(
+        "{{\"device\":\"PeteFixture/subdev1\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"holdout_blocks\":{projected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"raw_audio_retained\":false}}",
+        output.frame,
+    );
+}
