@@ -2,6 +2,7 @@
 
 mod acoustic_fit;
 mod live_overlap;
+mod live_turn;
 
 const SAMPLE_RATE_HZ: u32 = 48_000;
 #[path = "../../../../targets/std/src/hosted_audio/render_reference/mod.rs"]
@@ -156,11 +157,12 @@ fn wall_millis() -> u128 {
 }
 
 fn main() {
-    let (acoustic, overlap, spoken) = match std::env::args().nth(1).as_deref() {
-        Some("--authorize-isolated-loopback") => (false, false, false),
-        Some("--authorize-brief-usb-acoustic") => (true, false, false),
-        Some("--authorize-usb-overlap-comparison") => (true, true, false),
-        Some("--authorize-usb-spoken-overlap") => (true, true, true),
+    let (acoustic, overlap, spoken, turn) = match std::env::args().nth(1).as_deref() {
+        Some("--authorize-isolated-loopback") => (false, false, false, false),
+        Some("--authorize-brief-usb-acoustic") => (true, false, false, false),
+        Some("--authorize-usb-overlap-comparison") => (true, true, false, false),
+        Some("--authorize-usb-spoken-overlap") => (true, true, true, false),
+        Some("--authorize-usb-spoken-turn") => (true, true, true, true),
         _ => panic!("fixture requires explicit authority for its audio route"),
     };
     if overlap {
@@ -175,12 +177,17 @@ fn main() {
     // leaves only through the paired output pipe, never through a file.
     let spoken_samples = if spoken {
         use std::io::Read;
-        let mut bytes = Vec::new();
-        std::io::stdin()
-            .lock()
-            .take((MAXIMUM_SPEECH_FRAMES * 2 + 1) as u64)
-            .read_to_end(&mut bytes)
-            .unwrap();
+        let bytes = if turn {
+            live_turn::read_packet(&mut std::io::stdin().lock(), MAXIMUM_SPEECH_FRAMES * 2).unwrap()
+        } else {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .lock()
+                .take((MAXIMUM_SPEECH_FRAMES * 2 + 1) as u64)
+                .read_to_end(&mut bytes)
+                .unwrap();
+            bytes
+        };
         assert!((16_000..=MAXIMUM_SPEECH_FRAMES * 2).contains(&bytes.len()));
         assert_eq!(bytes.len() % 2, 0);
         bytes
@@ -209,6 +216,7 @@ fn main() {
         0,
     )
     .unwrap();
+    let mut recognition_pcm = turn.then(|| Vec::with_capacity(SPOKEN_INPUT_FRAMES * 2));
     let speaker = FixturePcm::open(if acoustic {
         open_speaker
     } else {
@@ -353,7 +361,8 @@ fn main() {
                     &capture_pair,
                     reference_end,
                 );
-                if live.is_some() {
+                if let Some(live) = live.as_mut() {
+                    live.set_recognition_pcm(recognition_pcm.take());
                     eprintln!("OVERLAP_READY {}", wall_millis());
                 }
             }
@@ -381,7 +390,7 @@ fn main() {
         )
         .unwrap();
         pipe.flush().unwrap();
-        live.finish();
+        live.finish(&mut pipe).unwrap();
         rendering.mark_lost();
         return;
     }

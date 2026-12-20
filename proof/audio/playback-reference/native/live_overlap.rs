@@ -18,6 +18,7 @@ pub(super) struct LiveOverlap {
     capture: PositionPair,
     projection: PreparedPlaybackProjection,
     echo: PlaybackEchoEvidence,
+    recognition_pcm: Option<Vec<u8>>,
     next_capture: usize,
     next_render: u64,
     reference_end: u64,
@@ -91,6 +92,7 @@ impl LiveOverlap {
             .unwrap(),
             echo: PlaybackEchoEvidence::new(OUTPUT_STREAM, INPUT_STREAM, next_capture as u64)
                 .unwrap(),
+            recognition_pcm: None,
             next_capture,
             next_render,
             reference_end,
@@ -103,6 +105,10 @@ impl LiveOverlap {
             derived_energy: 0,
             maximum_wait: Duration::ZERO,
         })
+    }
+
+    pub fn set_recognition_pcm(&mut self, pcm: Option<Vec<u8>>) {
+        self.recognition_pcm = pcm;
     }
 
     pub fn pump(
@@ -169,16 +175,23 @@ impl LiveOverlap {
             }
             // Packed pairs keep raw and derived bytes synchronized as they
             // leave the fixture. The harness never writes these to disk.
-            let mut pair_bytes = [0; BLOCK * 4];
-            for ((&raw_sample, &projected_sample), slot) in observed
-                .iter()
-                .zip(&derived)
-                .zip(pair_bytes.chunks_exact_mut(4))
-            {
-                slot[..2].copy_from_slice(&raw_sample.to_le_bytes());
-                slot[2..].copy_from_slice(&projected_sample.to_le_bytes());
+            if let Some(pcm) = &mut self.recognition_pcm {
+                assert!(count * 2 <= pcm.capacity() - pcm.len());
+                for sample in &derived[..count] {
+                    pcm.extend_from_slice(&sample.to_le_bytes());
+                }
+            } else {
+                let mut pair_bytes = [0; BLOCK * 4];
+                for ((&raw_sample, &projected_sample), slot) in observed
+                    .iter()
+                    .zip(&derived)
+                    .zip(pair_bytes.chunks_exact_mut(4))
+                {
+                    slot[..2].copy_from_slice(&raw_sample.to_le_bytes());
+                    slot[2..].copy_from_slice(&projected_sample.to_le_bytes());
+                }
+                output.write_all(&pair_bytes[..count * 4])?;
             }
-            output.write_all(&pair_bytes[..count * 4])?;
             self.frames_sent += count;
             self.next_capture += count;
             self.next_render = next_render;
@@ -187,7 +200,7 @@ impl LiveOverlap {
         Ok(())
     }
 
-    pub fn finish(&self) {
+    pub fn finish(&self, output: &mut impl Write) -> io::Result<()> {
         assert!(self.projected > 0);
         let echo: PlaybackEchoSummary = self.echo.summary();
         assert_eq!(echo.capture_frames, self.frames_sent as u64);
@@ -210,5 +223,9 @@ impl LiveOverlap {
             self.timed_out,
             self.maximum_wait.as_micros(),
         );
+        if let Some(pcm) = &self.recognition_pcm {
+            super::live_turn::exchange(pcm, &self.echo, output)?;
+        }
+        Ok(())
     }
 }

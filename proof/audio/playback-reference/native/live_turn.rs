@@ -1,0 +1,86 @@
+//! Bounded recognition round trip for the physical fixture.
+//!
+//! The authorized turn mode reads synthesized PCM, sends the derived clip,
+//! then reads its provider result. Each packet begins with a little-endian
+//! u32 byte count. Only the disposition and test counters leave on stderr.
+
+use super::playback_projection::{
+    PlaybackEchoEvidence, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
+};
+use conduit_audio::{
+    encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    MAXIMUM_PCM_CLIP_BYTES,
+};
+use std::io::{self, Read, Write};
+
+pub(super) fn read_packet(input: &mut impl Read, maximum: usize) -> io::Result<Vec<u8>> {
+    let mut length = [0; 4];
+    input.read_exact(&mut length)?;
+    let length = u32::from_le_bytes(length) as usize;
+    if length == 0 || length > maximum {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "fixture packet extent",
+        ));
+    }
+    let mut bytes = vec![0; length];
+    input.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub(super) fn exchange(
+    recognition_pcm: &[u8],
+    evidence: &PlaybackEchoEvidence,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    let summary = evidence.summary();
+    let header = PcmFrameHeader::new(
+        PcmSampleRepresentation::Signed16LittleEndian,
+        16_000,
+        PcmChannelLayout::Mono,
+        1,
+        summary.capture_stream,
+        summary.first_capture_frame,
+        false,
+    )
+    .unwrap();
+    let mut clip = vec![0; MAXIMUM_PCM_CLIP_BYTES];
+    let length = encode_contiguous_pcm_clip_into(header, recognition_pcm, &mut clip).unwrap();
+    let clip = &clip[..length];
+    let bound = evidence.bind_recognition_clip(clip).unwrap();
+    output.write_all(&(length as u32).to_le_bytes())?;
+    output.write_all(clip)?;
+    output.flush()?;
+    let result = read_packet(
+        &mut io::stdin().lock(),
+        conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES,
+    )?;
+    // This fixed setting belongs to the room fixture. Product preparation
+    // must select limits for its actual equipment and acoustic profile.
+    let limits = PlaybackEchoTurnLimits {
+        minimum_projected_frames: 1_600,
+        minimum_projected_power_permille: 950,
+        maximum_residual_power_permille: 180,
+    };
+    let turn = limits.route(&result, &bound).unwrap();
+    assert!(std::ptr::eq(turn.recognition, result.as_slice()));
+    assert_eq!(turn.echo, summary);
+    let disposition = match turn.disposition {
+        PlaybackEchoTurnDisposition::NoSpeech => "no-speech",
+        PlaybackEchoTurnDisposition::EchoCorrelated => "echo-correlated",
+        PlaybackEchoTurnDisposition::EligibleForAddressing => "eligible-for-addressing",
+    };
+    let committed = turn.user_event.as_deref().map(|encoded| {
+        let event = conduit_tongues::decode_recognition_event(encoded).unwrap();
+        conduit_tongues::committed_user_message(&event)
+            .unwrap()
+            .unwrap()
+    });
+    let time_question =
+        committed.is_some_and(|message| message.text.eq_ignore_ascii_case("what time is it?"));
+    eprintln!(
+        "OVERLAP_TURN {disposition} {} {time_question}",
+        turn.user_event.is_some()
+    );
+    Ok(())
+}
