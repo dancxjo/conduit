@@ -20,6 +20,8 @@ use std::{
 mod codec;
 #[path = "carrier/fragments.rs"]
 mod fragments;
+#[path = "carrier/refresh.rs"]
+mod refresh;
 pub(super) use fragments::DriveReply;
 #[cfg(test)]
 #[path = "carrier/drive_tests.rs"]
@@ -30,6 +32,7 @@ pub(super) struct Carrier {
     session_id: [u8; 32],
     offer_digest: [u8; 32],
     transport_binding: [u8; 32],
+    authenticated: Option<Box<StartupOwnerChallenge>>,
     deadline_request: Option<RunControlRequestId>,
     timeout: Duration,
     workspace: Arc<Mutex<StartupMemberControlWorkspace>>,
@@ -111,6 +114,7 @@ impl Carrier {
             session_id,
             offer_digest: [0; 32],
             transport_binding: candidate.authentication.transport_binding_sha256,
+            authenticated: None,
             deadline_request: Some(RunControlRequestId::new("owner/member-deadline")?),
             timeout: Duration::from_millis(u64::from(candidate.attempt_timeout_millis)),
             workspace,
@@ -216,7 +220,7 @@ impl Carrier {
         .map_err(|_| "startup member original key proof failed")?;
         self.send_command(&Command::Resume {
             session_id,
-            challenge,
+            challenge: challenge.clone(),
             owner_signature: Signature(owner_signature),
         })?;
         match self.receive()? {
@@ -224,6 +228,7 @@ impl Carrier {
                 session_id,
                 member_offer_digest,
             } if session_id == self.session_id && member_offer_digest == self.offer_digest => {
+                self.authenticated = Some(challenge);
                 Ok(())
             }
             _ => Err("startup original owner resume was refused".into()),

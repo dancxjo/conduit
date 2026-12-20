@@ -79,6 +79,41 @@ impl Owner {
         challenge: &StartupOwnerChallenge,
         now_millis: u64,
     ) -> Result<[u8; 64], String> {
+        let realization = self
+            .session
+            .realization()
+            .ok_or("original Body proposal is absent")?;
+        if realization.play.is_some() {
+            return Err("startup challenge differs from original owner proposal/member".into());
+        }
+        let expected = self
+            .host
+            .prospective_body_play(&realization.wake, &realization.plan)?;
+        self.sign_exact_startup_member_challenge(selection, challenge, &expected, now_millis)
+    }
+
+    pub(super) fn sign_committed_member_refresh(
+        &self,
+        selection: &StartupMemberSelection,
+        challenge: &StartupOwnerChallenge,
+        now_millis: u64,
+    ) -> Result<[u8; 64], String> {
+        let expected = self
+            .session
+            .realization()
+            .and_then(|scope| scope.play.as_ref())
+            .ok_or("startup refresh requires the owner's current committed Play")?;
+        self.require_current_native_member(&selection.member)?;
+        self.sign_exact_startup_member_challenge(selection, challenge, expected, now_millis)
+    }
+
+    fn sign_exact_startup_member_challenge(
+        &self,
+        selection: &StartupMemberSelection,
+        challenge: &StartupOwnerChallenge,
+        expected: &conduit_body::BodyPlayIdentity,
+        now_millis: u64,
+    ) -> Result<[u8; 64], String> {
         // No setup call here: a received challenge cannot create a signing key.
         let identity = self
             .member_carrier_identity
@@ -89,14 +124,10 @@ impl Owner {
             .session
             .realization()
             .ok_or("original Body proposal is absent")?;
-        if realization.play.is_some()
-            || challenge.body_id != self.session.evidence().body_id
+        if challenge.body_id != self.session.evidence().body_id
             || challenge.wake_id != realization.wake.wake_id
             || challenge.plan_id != realization.plan.plan_id
-            || challenge.global_play
-                != self
-                    .host
-                    .prospective_body_play(&realization.wake, &realization.plan)?
+            || &challenge.global_play != expected
             || challenge.part_id != selection.member.credential.part_id
             || challenge.credential_id != selection.member.credential.credential_id
             || challenge.federation.initiator != self.startup_member_peer(selection)?

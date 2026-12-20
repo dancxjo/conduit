@@ -310,6 +310,9 @@ impl Owner {
         self.require_committed_fragment_cohort(cohort)?;
         let mut ready = true;
         for member in &mut cohort.prepared {
+            member
+                .carrier
+                .refresh_if_due(self, &member.selection, cohort.run.deadline())?;
             ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
         }
         Ok(ready)
@@ -330,6 +333,9 @@ impl Owner {
             pressured: false,
         };
         for member in &mut cohort.prepared {
+            member
+                .carrier
+                .refresh_if_due(self, &member.selection, cohort.run.deadline())?;
             let progress = match member.carrier.drive_fragments(&member.receipt)? {
                 super::carrier::DriveReply::Progress(progress) => progress,
                 super::carrier::DriveReply::Refused(code) => {
