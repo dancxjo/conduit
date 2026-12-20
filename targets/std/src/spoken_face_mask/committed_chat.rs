@@ -20,6 +20,26 @@ impl SpokenFaceSession {
         committed_chat_replies(&self.face).map_err(|_| SpokenFaceRefusal::InvalidValue)
     }
 
+    /// Begin the first unacknowledged Body reply segment on the current Show.
+    /// A later segment of the current reply cannot skip an unacknowledged index.
+    pub fn begin_next_body_reply(
+        &mut self,
+        current_face: &Face,
+        current_show: &MaskShow,
+    ) -> Result<Option<ChatReplyPosition>, SpokenFaceRefusal> {
+        let completed = self.completed_chat_reply;
+        let next = self
+            .committed_body_replies(current_face, current_show)?
+            .into_iter()
+            .find(|segment| {
+                completed.is_none_or(|previous| {
+                    (*segment.turn(), *segment.index()) > (previous.turn, previous.index)
+                })
+            });
+        next.map(|segment| self.begin_published_reply(segment))
+            .transpose()
+    }
+
     /// Begin exact text delivery for one committed segment on the current Show.
     pub fn begin_body_reply(
         &mut self,
@@ -28,6 +48,30 @@ impl SpokenFaceSession {
         reply: ChatReplyPosition,
     ) -> Result<(), SpokenFaceRefusal> {
         self.check_current(current_face, current_show)?;
+        self.check_next_body_reply(reply)?;
+        let segment = committed_chat_replies(&self.face)
+            .map_err(|_| SpokenFaceRefusal::InvalidValue)?
+            .into_iter()
+            .find(|segment| (*segment.turn(), *segment.index()) == (reply.turn, reply.index))
+            .ok_or(SpokenFaceRefusal::UnknownSubject)?;
+        self.start_body_reply(reply, segment);
+        Ok(())
+    }
+
+    fn begin_published_reply(
+        &mut self,
+        segment: BodyChatReplySegment,
+    ) -> Result<ChatReplyPosition, SpokenFaceRefusal> {
+        let position = ChatReplyPosition {
+            turn: *segment.turn(),
+            index: *segment.index(),
+        };
+        self.check_next_body_reply(position)?;
+        self.start_body_reply(position, segment);
+        Ok(position)
+    }
+
+    fn check_next_body_reply(&self, reply: ChatReplyPosition) -> Result<(), SpokenFaceRefusal> {
         if self.reading.is_some() || self.pending.is_some() || self.pending_batch.is_some() {
             return Err(SpokenFaceRefusal::SpeechPressure);
         }
@@ -39,14 +83,12 @@ impl SpokenFaceSession {
         if !next {
             return Err(SpokenFaceRefusal::ChatReplyOutOfOrder);
         }
-        let segment = committed_chat_replies(&self.face)
-            .map_err(|_| SpokenFaceRefusal::InvalidValue)?
-            .into_iter()
-            .find(|segment| (*segment.turn(), *segment.index()) == (reply.turn, reply.index))
-            .ok_or(SpokenFaceRefusal::UnknownSubject)?;
-        self.begin_message(segment.text().clone());
-        self.chat_reply = Some(reply);
         Ok(())
+    }
+
+    fn start_body_reply(&mut self, position: ChatReplyPosition, segment: BodyChatReplySegment) {
+        self.begin_message(segment.text().clone());
+        self.chat_reply = Some(position);
     }
 
     /// Project one committed user message after the caller has admitted it as
@@ -184,7 +226,10 @@ mod tests {
                 turn: 9,
                 index: index as u16,
             };
-            reader.begin_body_reply(&face, &show, position).unwrap();
+            assert_eq!(
+                reader.begin_next_body_reply(&face, &show).unwrap(),
+                Some(position)
+            );
             let packet = reader.next_segment().unwrap().unwrap();
             assert_eq!(packet.segment.text, words);
             let receipt = reader
@@ -204,6 +249,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(receipt.chat_reply, Some(position));
+            assert_eq!(reader.begin_next_body_reply(&face, &show).unwrap(), None);
             assert_eq!(receipt.completed_segments, 1);
         }
     }

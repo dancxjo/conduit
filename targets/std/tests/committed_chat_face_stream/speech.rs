@@ -120,9 +120,10 @@ impl SpokenProof {
                 Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
             );
         }
-        session
-            .begin_body_reply(face, &show, position)
+        let begun = session
+            .begin_next_body_reply(face, &show)
             .map_err(|why| format!("begin Body reply: {why:?}"))?;
+        assert_eq!(begun, Some(position));
         let batch = session
             .next_batch()
             .map_err(|why| format!("read Body reply: {why:?}"))?
