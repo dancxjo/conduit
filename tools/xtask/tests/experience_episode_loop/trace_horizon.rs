@@ -3,7 +3,7 @@
 //! before episode 32 is a product prerequisite, not permission to shrink facts,
 //! drop retained frames, increase bounds, or fabricate a replay gap.
 use super::*;
-use conduit_chat::{EpisodeMemoryState, EpisodeRecall, EpisodeRecord};
+use conduit_chat::{EpisodeMemoryState, EpisodeRecord, EpisodeStoredRecall};
 use conduit_plot::rust_binding::BoundedSequence;
 use std::collections::BTreeSet;
 
@@ -218,7 +218,7 @@ fn assert_maximal_checkpoint_suffix(
 ) -> Option<(Vec<u64>, usize)> {
     let kept = current.memories().get().as_slice();
     assert!(!kept.is_empty());
-    assert!(kept.len() <= conduit_chat::MAXIMUM_EPISODE_RECALL);
+    assert!(kept.len() <= conduit_chat::MAXIMUM_STORED_EPISODE_RECALL);
     assert_eq!(current.completed(), record.episode());
     let retained: Vec<_> = kept.iter().map(|memory| *memory.episode()).collect();
     let first = *current.completed() + 1 - kept.len() as u64;
@@ -234,11 +234,13 @@ fn assert_maximal_checkpoint_suffix(
     // Equality covers every field, including complete evidence, observation
     // and actual outcome. Previously evicted records cannot reappear.
     assert_eq!(survivors, &available[available.len() - survivors.len()..]);
-    if kept.len() == conduit_chat::MAXIMUM_EPISODE_RECALL || survivors.len() == available.len() {
+    if kept.len() == conduit_chat::MAXIMUM_STORED_EPISODE_RECALL
+        || survivors.len() == available.len()
+    {
         return None;
     }
 
-    // One more older record remains within the four-entry ceiling. If this
+    // One more older record remains within the entry ceiling. If this
     // nearest rejected suffix is too large, every still-longer suffix is too.
     let excluded = &available[available.len() - survivors.len() - 1];
     assert_eq!(*excluded.episode() + 1, first);
@@ -247,7 +249,7 @@ fn assert_maximal_checkpoint_suffix(
             .unwrap();
     let candidate = EpisodeMemoryState::new(
         *current.completed(),
-        EpisodeRecall::new(memories).unwrap(),
+        EpisodeStoredRecall::new(memories).unwrap(),
         current.owner().clone(),
     )
     .unwrap();

@@ -110,6 +110,10 @@ fn main() {
             "episode_checkpoint_v2",
             include_str!("episode_checkpoint_v2.conduit"),
         ),
+        (
+            "episode_checkpoint_v3",
+            include_str!("episode_checkpoint_v3.conduit"),
+        ),
     ] {
         println!("cargo:rerun-if-changed={name}.conduit");
         let legacy = check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new())

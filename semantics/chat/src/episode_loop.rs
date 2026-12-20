@@ -32,13 +32,16 @@ pub use episode_retention::EpisodeRetainer;
 #[path = "episode_checkpoint_v2.rs"]
 mod episode_checkpoint_v2;
 pub use episode_checkpoint_v2::{episode_checkpoint_v2_type, migrate_episode_checkpoint_v2};
+#[path = "episode_checkpoint_v3.rs"]
+mod episode_checkpoint_v3;
+pub use episode_checkpoint_v3::{episode_checkpoint_v3_type, migrate_episode_checkpoint_v3};
 
 pub use episode_recollection::{episode_recollection_request, MAXIMUM_EPISODE_RECOLLECTION_BYTES};
 
 use crate::{
     EpisodeMemory, EpisodeMemoryOwner, EpisodeMemoryState, EpisodeModelResponse,
     EpisodeObservation, EpisodeOutcome, EpisodePending, EpisodeRecall, EpisodeRecord,
-    EpisodeRefusal,
+    EpisodeRefusal, EpisodeStoredRecall,
 };
 
 pub const EPISODE_COMPOSE_KIND: &str = "body/episode-compose";
@@ -46,9 +49,10 @@ pub const EPISODE_COMPOSE_REVISION: &str = "conduit.body/episode-compose@2";
 pub const EPISODE_RETAIN_KIND: &str = "body/episode-retain";
 pub const EPISODE_RETAIN_REVISION: &str = "conduit.body/episode-retain@2";
 pub const EPISODE_MEMORY_KIND: &str = "body/episode-memory";
-pub const EPISODE_MEMORY_REVISION: &str = "conduit.body/episode-memory@2";
+pub const EPISODE_MEMORY_REVISION: &str = "conduit.body/episode-memory@3";
 pub const EPISODE_PROMPT_SCHEMA: &str = "conduit.body/episode-prompt@1";
 pub const MAXIMUM_EPISODE_RECALL: usize = 4;
+pub const MAXIMUM_STORED_EPISODE_RECALL: usize = 8;
 pub const MAXIMUM_EPISODE_PROMPT_BYTES: usize = 4_096;
 pub const MAXIMUM_EPISODE_OBSERVATION_BYTES: usize = 1_024;
 pub const MAXIMUM_EPISODE_MEMORY_BYTES: usize = 8_192;
@@ -201,8 +205,8 @@ impl EpisodeComposer {
             memory.memories().get().as_slice(),
             selected_experience.is_some(),
         );
-        // The pending record names exactly the memories that fit.
-        let mut first = 0;
+        // Bound the selected Fore independently from the retained window.
+        let mut first = memories.len().saturating_sub(MAXIMUM_EPISODE_RECALL);
         let request = loop {
             let prompt = prompt(
                 body,
@@ -294,7 +298,7 @@ impl EpisodeComposer {
 }
 
 /// The explicit, Play-scoped memory cell. Its Current advances once for
-/// every completed episode and keeps at most four selected memories.
+/// every completed episode and keeps a bounded suffix of selected memories.
 #[derive(Debug)]
 pub struct EpisodeMemoryCell {
     state: EpisodeMemoryState,
@@ -360,9 +364,9 @@ impl EpisodeMemoryCell {
         if *self.state.completed() != 0 && self.state.owner() != &owner {
             return Err(EpisodeRefusal::ContextChangedIdentity);
         }
-        let mut memories = BoundedSequence::<_, MAXIMUM_EPISODE_RECALL>::new();
+        let mut memories = BoundedSequence::<_, MAXIMUM_STORED_EPISODE_RECALL>::new();
         let kept = self.state.memories().get().as_slice();
-        let skip = usize::from(*record.retained() && kept.len() == MAXIMUM_EPISODE_RECALL);
+        let skip = usize::from(*record.retained() && kept.len() == MAXIMUM_STORED_EPISODE_RECALL);
         for memory in &kept[skip..] {
             memories
                 .push(memory.clone())
@@ -416,7 +420,7 @@ fn fit_memory(
             .map_err(|_| EpisodeRefusal::Encoding)?;
         let next = EpisodeMemoryState::new(
             completed,
-            EpisodeRecall::new(kept).map_err(|_| EpisodeRefusal::Encoding)?,
+            EpisodeStoredRecall::new(kept).map_err(|_| EpisodeRefusal::Encoding)?,
             owner.clone(),
         )
         .map_err(|_| EpisodeRefusal::Encoding)?;
@@ -457,7 +461,7 @@ fn decode_memory(bytes: &[u8]) -> Result<EpisodeMemoryState, EpisodeRefusal> {
 fn empty_memory() -> Result<EpisodeMemoryState, EpisodeRefusal> {
     EpisodeMemoryState::new(
         0,
-        EpisodeRecall::new(BoundedSequence::new()).map_err(|_| EpisodeRefusal::Encoding)?,
+        EpisodeStoredRecall::new(BoundedSequence::new()).map_err(|_| EpisodeRefusal::Encoding)?,
         EpisodeMemoryOwner::Unbound,
     )
     .map_err(|_| EpisodeRefusal::Encoding)

@@ -16,8 +16,8 @@ mod encoding;
 use encoding::*;
 type View<'a> = ValidatedCanonicalStructuredValue<'a>;
 const MAX: usize = conduit_ai::TEMPORAL_EVIDENCE_FLOW_MAX_BYTES;
-pub const MAXIMUM_EPISODE_TEMPORAL_CANDIDATES: usize =
-    4 * super::episode_retrieval_evidence::MAXIMUM_EPISODE_EVIDENCE_ITEMS;
+pub const MAXIMUM_EPISODE_TEMPORAL_CANDIDATES: usize = crate::MAXIMUM_STORED_EPISODE_RECALL
+    * super::episode_retrieval_evidence::MAXIMUM_EPISODE_EVIDENCE_ITEMS;
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum EpisodeTemporalOmissionReason {
     MissingEvidence,

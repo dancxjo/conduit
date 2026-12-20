@@ -267,6 +267,9 @@ type EpisodeMemory = {
 
 type EpisodeRecall = sequence EpisodeMemory <= 4
 
+# A larger resident window leaves the selected model context budget independent.
+type EpisodeStoredRecall = sequence EpisodeMemory <= 8
+
 # The explicit memory cell's Current: how many episodes have completed and the
 # bounded selected memories retained from them.
 type EpisodeMemoryOwner =
@@ -279,7 +282,7 @@ type EpisodeMemoryOwner =
 
 type EpisodeMemoryState = {
     completed: U64
-    memories: EpisodeRecall
+    memories: EpisodeStoredRecall
     owner: EpisodeMemoryOwner
     where (.completed == 0) == (.owner is unbound)
 }

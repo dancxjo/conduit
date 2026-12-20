@@ -55,13 +55,13 @@ pub use generated::{
     EpisodeExperience, EpisodeExperienceInput, EpisodeMemory, EpisodeMemoryOwner,
     EpisodeMemoryState, EpisodeModelResponse, EpisodeObservation, EpisodeOutcome, EpisodePending,
     EpisodeRecall, EpisodeRecallScores, EpisodeRecollection, EpisodeRecord, EpisodeRefusal,
-    EpisodeRetrievalCapture, EpisodeRetrievalClockClass, LiveConversationFlowProjection,
-    LiveConversationProjectionError, LiveConversationStage, LiveConversationStageKind,
-    LiveConversationStageState, LiveConversationStages, MessageAttachment, MessageAttachmentSlot,
-    MessageMetadataEntry, MessageMetadataSlot, MessageOptionalDisplayName, MessageOptionalSender,
-    MessageOptionalSubject, MessageRecipient, MessageRecipientSlot, NotificationEvent,
-    PortableMessage, PresenceEvent, PresenceState, RecognitionEvidenceStatus,
-    RecognitionEvidenceView, SpeechCommitEvidenceView,
+    EpisodeRetrievalCapture, EpisodeRetrievalClockClass, EpisodeStoredRecall,
+    LiveConversationFlowProjection, LiveConversationProjectionError, LiveConversationStage,
+    LiveConversationStageKind, LiveConversationStageState, LiveConversationStages,
+    MessageAttachment, MessageAttachmentSlot, MessageMetadataEntry, MessageMetadataSlot,
+    MessageOptionalDisplayName, MessageOptionalSender, MessageOptionalSubject, MessageRecipient,
+    MessageRecipientSlot, NotificationEvent, PortableMessage, PresenceEvent, PresenceState,
+    RecognitionEvidenceStatus, RecognitionEvidenceView, SpeechCommitEvidenceView,
 };
 
 mod episode_integration;
