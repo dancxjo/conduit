@@ -99,6 +99,40 @@ fn reply_uses_exact_next_row_across_face_refresh_and_audio_credit() {
 }
 
 #[test]
+fn delayed_drain_allows_one_refresh_to_deliver_both_queued_sentences() {
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "First sentence.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let first_packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(first_packet.segment.text, "First sentence.");
+
+    // The producer continues while the reader still owns the first packet.
+    commit(&mut chat, 1, "Second sentence.");
+    let latest = commit(&mut chat, 2, "Third sentence.");
+    assert_eq!(
+        mask.refresh(latest.clone(), available_mask_show(&latest)),
+        Err(SpokenFaceRefusal::SpeechPressure.into())
+    );
+    assert_eq!(mask.source().0, &first);
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&first_packet)))
+        .unwrap()
+        .unwrap();
+    mask.refresh(latest.clone(), available_mask_show(&latest))
+        .unwrap();
+
+    for expected in ["Second sentence.", "Third sentence."] {
+        let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+        assert_eq!(packet.segment.text, expected);
+        assert_eq!(packet.face_revision, latest.revision);
+        mask.acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+            .unwrap()
+            .unwrap();
+    }
+    assert!(mask.next_segment_up_to(1024).unwrap().is_none());
+}
+
+#[test]
 fn reply_refuses_to_skip_a_committed_row_that_fell_out_of_history() {
     let mut chat = chat(1);
     let first = commit(&mut chat, 0, "First.");
