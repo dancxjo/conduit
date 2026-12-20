@@ -111,6 +111,7 @@ fn exchange(
     candidate: &RendezvousCandidate,
 ) -> Result<MembershipCredential, String> {
     let timeout = Duration::from_millis(u64::from(candidate.attempt_timeout_millis.min(3_000)));
+    let began = std::time::Instant::now();
     let mut line = SecureWebSocketClientLine::connect_pinned(
         route_address(&candidate.reachability)?,
         &candidate.reachability,
@@ -139,20 +140,28 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
-    let now = current_time_millis()?;
-    let wait = return_issue_wait(now, challenge.issued_at_millis, challenge.expires_at_millis);
+    let mut now = current_time_millis()?;
+    let wait = return_issue_wait(
+        now,
+        challenge.issued_at_millis,
+        challenge.expires_at_millis,
+        candidate.expires_at_millis,
+    );
     if !wait.is_zero() {
-        // This finite exchange already blocks on the owner. Wait for the
-        // actual clock and let the signer recheck the unchanged interval.
+        if wait >= timeout.saturating_sub(began.elapsed()) {
+            return Err("member return challenge is ahead of the remaining exchange budget".into());
+        }
         std::thread::sleep(wait);
+        if began.elapsed() >= timeout {
+            return Err("member return clock wait exhausted the exchange budget".into());
+        }
+        now = current_time_millis()?;
     }
-    let proof = super::super::membership::sign_return_challenge(
-        state,
-        prior,
-        actual,
-        &challenge,
-        current_time_millis()?,
-    )?;
+    if now >= candidate.expires_at_millis {
+        return Err("member encounter expired".into());
+    }
+    let proof =
+        super::super::membership::sign_return_challenge(state, prior, actual, &challenge, now)?;
     send(
         &mut line,
         &MemberReturnFrame::Proof {
@@ -182,11 +191,11 @@ fn exchange(
     Ok(returned)
 }
 
-fn return_issue_wait(now: u64, issued: u64, expires: u64) -> Duration {
+fn return_issue_wait(now: u64, issued: u64, expires: u64, route_expires: u64) -> Duration {
     const MAX_ISSUE_WAIT_MILLIS: u64 = 500;
     let wait = issued.saturating_sub(now);
     if wait > MAX_ISSUE_WAIT_MILLIS
-        || expires <= issued
+        || issued >= expires.min(route_expires)
         || expires - issued > conduit_body::MAX_ADMISSION_TTL_MILLIS
     {
         return Duration::ZERO;
@@ -221,18 +230,33 @@ mod issue_wait_tests {
     #[test]
     fn wait_is_bounded_to_a_well_formed_near_future_interval() {
         assert_eq!(
-            return_issue_wait(1_000, 1_150, 2_000),
+            return_issue_wait(1_000, 1_150, 2_000, 2_000),
             Duration::from_millis(150)
         );
         assert_eq!(
-            return_issue_wait(1_000, 1_500, 2_000),
+            return_issue_wait(1_000, 1_500, 2_000, 2_000),
             Duration::from_millis(500)
         );
-        assert_eq!(return_issue_wait(1_000, 1_501, 2_000), Duration::ZERO);
-        assert_eq!(return_issue_wait(1_000, 900, 2_000), Duration::ZERO);
-        assert_eq!(return_issue_wait(1_000, 1_150, 1_150), Duration::ZERO);
         assert_eq!(
-            return_issue_wait(1_000, 1_150, 1_151 + conduit_body::MAX_ADMISSION_TTL_MILLIS),
+            return_issue_wait(1_000, 1_501, 2_000, 2_000),
+            Duration::ZERO
+        );
+        assert_eq!(return_issue_wait(1_000, 900, 2_000, 2_000), Duration::ZERO);
+        assert_eq!(
+            return_issue_wait(1_000, 1_150, 1_150, 2_000),
+            Duration::ZERO
+        );
+        assert_eq!(
+            return_issue_wait(1_000, 1_150, 2_000, 1_150),
+            Duration::ZERO
+        );
+        assert_eq!(
+            return_issue_wait(
+                1_000,
+                1_150,
+                1_151 + conduit_body::MAX_ADMISSION_TTL_MILLIS,
+                u64::MAX
+            ),
             Duration::ZERO
         );
     }
