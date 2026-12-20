@@ -195,17 +195,16 @@ impl Owner {
         }
         self.ensure_execution_retained(root)?;
         self.member_carrier_peer()?;
-        super::super::state::require_execution_capacity_for(
-            root,
-            2 * (1 + selection.renewal_rendezvous.len()),
-        )?;
         eprintln!(
             "rehearsal renewal phase=start-validate-and-capacity elapsed_us={}",
             phase.elapsed().as_micros()
         );
         let phase = std::time::Instant::now();
-        let sources = super::super::super::retained_source::workset(root)?
-            .ok_or("retained complete workset Source is unavailable")?;
+        let sources = super::super::super::retained_source::workset_with_execution_capacity(
+            root,
+            2 * (1 + selection.renewal_rendezvous.len()),
+        )?
+        .ok_or("retained complete workset Source is unavailable")?;
         eprintln!(
             "rehearsal renewal phase=start-read-workset elapsed_us={}",
             phase.elapsed().as_micros()

@@ -11,6 +11,10 @@ use admission_custody::AdmissionUpdate;
 mod archive;
 #[path = "state_execution_custody.rs"]
 mod execution_custody;
+#[path = "state_lifecycle_read.rs"]
+mod lifecycle_read;
+pub(crate) use lifecycle_read::require_execution_capacity_for;
+pub(super) use lifecycle_read::{load, load_with_execution_capacity};
 #[path = "state_retention.rs"]
 mod retention;
 use retention::retain_inner;
@@ -298,30 +302,6 @@ fn validate_source(biography: &BodyBiographyEvidence, source: &[u8]) -> Result<(
     }
     Ok(())
 }
-pub(super) fn load(root: &Path) -> Result<Option<BodyBiographyEvidence>, String> {
-    recover(root)?;
-    let installation = read_installation(&root.join("installation.json"))?;
-    if installation.joined_body_state.is_some() {
-        return Err("a joined Host cannot birth or own another Body".into());
-    }
-    let Some(binding) = installation.body_state else {
-        return Ok(None);
-    };
-    let bytes = bounded_read(Path::new(&binding.biography_path), MAXIMUM_STATE)?;
-    if digest(&bytes) != binding.biography_sha256 {
-        return Err("retained biography digest differs".into());
-    }
-    let biography: BodyBiographyEvidence =
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    biography
-        .validate()
-        .map_err(|e| format!("invalid retained biography: {e:?}"))?;
-    if biography.body_id.as_str() != binding.body_id {
-        return Err("retained Body identity differs".into());
-    }
-    Ok(Some(biography))
-}
-
 /// Retained execution is historical evidence, never an instruction to restart a Play.
 pub(super) fn execution(root: &Path) -> Result<Option<serde_json::Value>, String> {
     recover(root)?;
@@ -392,15 +372,6 @@ pub(super) fn find_execution_receipt(
 }
 pub(super) fn require_execution_capacity(root: &Path) -> Result<(), String> {
     require_execution_capacity_for(root, 1)
-}
-pub(crate) fn require_execution_capacity_for(root: &Path, outcomes: usize) -> Result<(), String> {
-    recover(root)?;
-    let installation = read_installation(&root.join("installation.json"))?;
-    let binding = installation
-        .body_state
-        .as_ref()
-        .ok_or("execution custody requires a retained Body")?;
-    execution_custody::require_capacity(root, &installation.host_id, &binding.body_id, outcomes)
 }
 fn new_play_started(root: &Path, biography: &BodyBiographyEvidence) -> Result<bool, String> {
     let file = root.join("body/biography.json");
