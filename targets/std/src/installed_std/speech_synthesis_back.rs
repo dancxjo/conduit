@@ -108,6 +108,10 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
                 _ => step_fail(FailureCode::InvalidLifecycle, 7),
             }
         } else if let Some(value) = io.input(PortId(0)) {
+            // The next streamed segment stays in the Cord until the active request ends.
+            if self.streaming && self.pending.is_some() {
+                return StepOutcome::Await;
+            }
             if self.started || self.pending.is_some() || self.input_closed {
                 return step_fail(FailureCode::InvalidLifecycle, 8);
             }

@@ -164,11 +164,23 @@ fn streaming_operation_synthesizes_ordered_segments_until_input_closes() {
         io.test_host_request().map(|request| request.0),
         Some(RequestId(0))
     );
+    let queued = value(2, 128);
+    let (outcome, io) = input_step(&mut operation, queued);
+    assert_eq!(outcome, StepOutcome::Await);
+    assert!(!io.test_consumed(PortId(0)));
+    assert!(io.test_host_request().is_none());
+    assert_eq!(operation.pending, Some(RequestId(0)));
+
     assert_eq!(
         completion_step(&mut operation, 0, None).0,
         StepOutcome::Progress
     );
-    let (outcome, io) = input_step(&mut operation, value(2, 128));
+    let (outcome, io) = input_step(&mut operation, queued);
+    assert!(io.test_consumed(PortId(0)));
+    assert_eq!(
+        io.test_host_request().map(|(_, _, input)| input.value),
+        Some(queued)
+    );
     assert_eq!(outcome, StepOutcome::Progress);
     assert_eq!(
         io.test_host_request().map(|request| request.0),
