@@ -161,6 +161,15 @@ pub(super) fn validate_current(
     actual: &conduit_core::HostAdvertisement,
     root: &Path,
 ) -> Result<(), String> {
+    validate_current_challenges(session, [challenge], actual, root)
+}
+
+pub(super) fn validate_current_challenges<'a>(
+    session: &Session,
+    challenges: impl IntoIterator<Item = &'a StartupOwnerChallenge>,
+    actual: &conduit_core::HostAdvertisement,
+    root: &Path,
+) -> Result<(), String> {
     let credential = crate::durable_host::current_joined_credential(root)?;
     let pinned = crate::durable_host::current_joined_owner_pin(root)?;
     let digest: [u8; 32] = sha2::Sha256::digest(
@@ -169,15 +178,22 @@ pub(super) fn validate_current(
     .into();
     if session.member != credential
         || session.owner != pinned
-        || challenge.federation.responder != pinned
-        || challenge.member_offer_digest != digest
-        || challenge.federation.initiator.host_id != actual.host_id
-        || challenge.federation.initiator.boot_id != actual.boot_id
-        || challenge.federation.initiator.offer_generation != actual.offer_generation
         || credential.host_id != actual.host_id
         || credential.boot_id != actual.boot_id
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
+    let now = crate::durable_host::current_time_millis()?;
+    for challenge in challenges {
+        if challenge.federation.responder != pinned
+            || challenge.member_offer_digest != digest
+            || challenge.federation.initiator.host_id != actual.host_id
+            || challenge.federation.initiator.boot_id != actual.boot_id
+            || challenge.federation.initiator.offer_generation != actual.offer_generation
+        {
+            return Err("startup authentication no longer matches current member/owner".into());
+        }
+        challenge.validate(&pinned, now)?;
+    }
+    Ok(())
 }

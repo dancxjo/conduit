@@ -96,7 +96,6 @@ impl DurableHostRuntime {
             .ok_or("startup session is absent")?;
         let current = active_challenge(member, session_id)?;
         let actual = self.host.advertisement();
-        authentication::validate_current(&member.session, current, actual, root)?;
         if member
             .pending_refresh
             .as_ref()
@@ -104,13 +103,19 @@ impl DurableHostRuntime {
         {
             return Err("startup refresh response differs from its pending challenge".into());
         }
-        let now = crate::durable_host::current_time_millis()?;
-        current.validate(&member.session.owner, now)?;
+        let previous = current.clone();
         let pending = member
             .pending_refresh
             .take()
             .expect("checked single refresh challenge");
-        authentication::validate_current(&member.session, &challenge, actual, root)?;
+        authentication::validate_current_challenges(
+            &member.session,
+            [&previous, &challenge],
+            actual,
+            root,
+        )?;
+        let now = crate::durable_host::current_time_millis()?;
+        previous.validate(&member.session.owner, now)?;
         conduit_body::FederatedReceivingSession::establish(
             challenge.federation.clone(),
             pending.member_signature,
