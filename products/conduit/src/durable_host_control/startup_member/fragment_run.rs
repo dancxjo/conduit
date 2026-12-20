@@ -38,6 +38,7 @@ impl MemberRun {
         root: &Path,
         receipt: Box<conduit_std_host::MemberFragmentPreparationReceipt>,
     ) -> Result<Reply, String> {
+        let began = std::time::Instant::now();
         let Authentication::Authenticated(authenticated) = &self.authentication else {
             return Err("startup original owner is not authenticated".into());
         };
@@ -63,6 +64,7 @@ impl MemberRun {
             .ok_or("committed fragments are absent")?;
         #[cfg(unix)]
         {
+            let checked = began.elapsed();
             let progress = drive_member_turn(
                 active,
                 host,
@@ -72,6 +74,15 @@ impl MemberRun {
                 None,
                 None,
             )?;
+            let total = began.elapsed();
+            if total.as_millis() >= 150 {
+                eprintln!(
+                    "rehearsal slow member drive checked_ms={} execution_ms={} total_ms={}",
+                    checked.as_millis(),
+                    (total - checked).as_millis(),
+                    total.as_millis(),
+                );
+            }
             Ok(Reply::FragmentRunProgress { receipt, progress })
         }
         #[cfg(not(unix))]

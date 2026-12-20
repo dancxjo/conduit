@@ -37,7 +37,12 @@ fn serve_inner(
     let mut polling_play = false;
     loop {
         if let Some(poll) = foreground.as_deref_mut() {
+            let started = std::time::Instant::now();
             poll(&mut runtime)?;
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 150 {
+                eprintln!("rehearsal slow member foreground elapsed_ms={}", elapsed.as_millis());
+            }
         }
         #[cfg(unix)]
         terminal_attach::retire_closed_attachment(state_dir, &mut runtime)?;
@@ -74,7 +79,14 @@ fn serve_inner(
             Err(error) => return Err(format!("accept local host control: {error}")),
         };
         #[cfg(unix)]
-        client_frame::serve_client(state_dir, &mut stream, &mut runtime, &token)?;
+        {
+            let started = std::time::Instant::now();
+            client_frame::serve_client(state_dir, &mut stream, &mut runtime, &token)?;
+            let elapsed = started.elapsed();
+            if elapsed.as_millis() >= 150 {
+                eprintln!("rehearsal slow member control elapsed_ms={}", elapsed.as_millis());
+            }
+        }
         #[cfg(windows)]
         client_frame::serve_windows_client(&mut stream, &mut runtime, &token);
     }
