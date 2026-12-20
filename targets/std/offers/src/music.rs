@@ -282,8 +282,16 @@ fn build_audio_convert_pcm_profile_offer() -> CapabilityOffer {
 
 pub const AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION: &str = "std/audio-convert-pcm-replies@2";
 pub const AUDIO_CONVERT_PCM_REPLY_OPERATION: &str = "conduit.host/pcm-reply-profile-convert@2";
-pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 =
-    AUDIO_CONVERT_PCM_MAXIMUM_OUTPUT_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES: u16 =
+    (crate::RYAN_REPLY_FRAMES_PER_BLOCK as u32 * 48_000).div_ceil(22_050) as u16;
+const _: () = assert!(
+    AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES
+        <= conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_BLOCK_FRAMES
+);
+pub const AUDIO_CONVERT_PCM_REPLY_OUTPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
+    as u32
+    + AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES as u32 * 4
+    + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 
 pub fn audio_convert_pcm_reply_offer() -> CapabilityOffer {
     audio_convert_pcm_reply_offer_ref().clone()
@@ -300,7 +308,7 @@ fn build_audio_convert_pcm_reply_offer() -> CapabilityOffer {
         conduit_semantic_catalog::AUDIO_CONVERT_PCM_REPLY_REVISION,
         identity(
             "audio-convert-pcm-replies",
-            "std/audio-convert-pcm-replies-p117@2",
+            "std/audio-convert-pcm-replies-p468@2",
             AUDIO_CONVERT_PCM_REPLY_IMPLEMENTATION,
             "conduit-std-host/audio-convert-pcm-replies@2",
         ),

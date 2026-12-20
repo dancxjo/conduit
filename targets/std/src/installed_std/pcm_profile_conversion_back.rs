@@ -243,10 +243,21 @@ impl PcmProfileConversionHost {
             code: FailureCode::InvalidInput,
             detail: 10,
         })?;
+        let (maximum_source_frames, maximum_target_frames) = if self.reply.is_some() {
+            (
+                conduit_std_offers::RYAN_REPLY_FRAMES_PER_BLOCK,
+                conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES,
+            )
+        } else {
+            (
+                conduit_std_offers::SPEECH_FRAMES_PER_BLOCK,
+                conduit_std_offers::AUDIO_CONVERT_PCM_OUTPUT_FRAMES,
+            )
+        };
         if header.representation != PcmSampleRepresentation::Signed16LittleEndian
             || header.sample_rate_hz != SOURCE_RATE as u32
             || header.layout != PcmChannelLayout::Mono
-            || header.frame_count > conduit_std_offers::SPEECH_FRAMES_PER_BLOCK
+            || header.frame_count > maximum_source_frames
             || header.discontinuity
             || header.start_frame != self.source_frames
             || self
@@ -272,7 +283,7 @@ impl PcmProfileConversionHost {
             code: FailureCode::WorkBudgetExhausted,
             detail: 13,
         })?;
-        if frame_count == 0 || frame_count > conduit_std_offers::AUDIO_CONVERT_PCM_OUTPUT_FRAMES {
+        if frame_count == 0 || frame_count > maximum_target_frames {
             return Err(Failure {
                 code: FailureCode::WorkBudgetExhausted,
                 detail: 14,

@@ -44,8 +44,10 @@ pub fn ryan_streaming_offer(provider: ResourceContentRequirement) -> CapabilityO
 pub const RYAN_SYNTHESIZER_BASE_KIND: &str = "speech/synthesizer";
 pub const RYAN_REPLY_STREAM_IMPLEMENTATION: &str = "std/ryan-onnx-reply-stream@1";
 pub const RYAN_REPLY_STREAM_OPERATION: &str = "conduit.host/ryan-onnx-reply-stream-next@1";
-pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 =
-    crate::SPEECH_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+pub const RYAN_REPLY_FRAMES_PER_BLOCK: u16 = 468;
+pub const RYAN_REPLY_PCM_BLOCK_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN as u32
+    + RYAN_REPLY_FRAMES_PER_BLOCK as u32 * 2
+    + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 
 pub fn ryan_reply_streaming_offer(provider: ResourceContentRequirement) -> CapabilityOffer {
     let ordinary = ryan_streaming_offer(provider);

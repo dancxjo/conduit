@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 pub(in super::super) struct AlsaPlaybackTiming {
     pub(in super::super) buffer_frames: u16,
     start_delay_micros: Option<u32>,
+    pub(super) maximum_pcm_frames: u16,
     pub(in super::super) startup_policy: &'static str,
     pub(super) external_buffer_class: &'static str,
 }
@@ -15,6 +16,7 @@ impl AlsaPlaybackTiming {
     pub(in super::super) const DIRECT: Self = Self {
         buffer_frames: BUFFER_FRAMES,
         start_delay_micros: None,
+        maximum_pcm_frames: PERIOD_FRAMES,
         startup_policy: "start-on-first-committed-frame",
         external_buffer_class: "configured-alsa-hw-8192-frames",
     };
@@ -24,6 +26,7 @@ impl AlsaPlaybackTiming {
     pub(in super::super) const OBSERVED_REPLY: Self = Self {
         buffer_frames: 16_384,
         start_delay_micros: Some(250_000),
+        maximum_pcm_frames: conduit_semantic_catalog::AUDIO_OBSERVED_REPLY_BLOCK_FRAMES,
         startup_policy: "start-after-12000-device-frames-or-drain",
         external_buffer_class: "configured-alsa-hw-16384-frames",
     };

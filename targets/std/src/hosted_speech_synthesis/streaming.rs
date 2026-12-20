@@ -2,10 +2,7 @@
 use super::ryan_worker::{RyanWorker, SCRIPT as RYAN_WORKER_SCRIPT};
 use super::*;
 use crate::hosted_process::stream::{ProcessStream, StreamFailure};
-use conduit_audio::{
-    PcmChannelLayout, PcmFrameHeader, PcmReplyEvent, PcmSampleRepresentation,
-    PCM_REPLY_EVENT_PREFIX_BYTES,
-};
+use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmReplyEvent, PcmSampleRepresentation};
 use conduit_tongues::CommittedReplySpeech;
 use std::task::Poll;
 
@@ -76,14 +73,13 @@ pub(crate) struct StreamingSpeech {
     reply_first_frame: u64,
     reply_boundary: ReplyBoundary,
     segment_boundary_sent: bool,
-    reply_block:
-        [u8; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize + PCM_REPLY_EVENT_PREFIX_BYTES],
+    reply_block: [u8; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
     clock: u64,
     segment_bytes: usize,
     ryan_ended: bool,
     header: [u8; 44],
     header_read: usize,
-    payload: [u8; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
+    payload: [u8; conduit_std_offers::RYAN_REPLY_FRAMES_PER_BLOCK as usize * 2],
     payload_read: usize,
     block: Vec<u8>,
     text_hash: Sha256,
@@ -134,7 +130,7 @@ impl StreamingSpeech {
             })
             .and_then(|bytes| {
                 bytes
-                    .checked_add(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize)
+                    .checked_add(conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize)
                     .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Self>()))
             })
             .ok_or_else(|| "speech stream preparation backing overflow".into())
@@ -162,16 +158,15 @@ impl StreamingSpeech {
             reply_first_frame: 0,
             reply_boundary: ReplyBoundary::None,
             segment_boundary_sent: false,
-            reply_block: [0; conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize
-                + PCM_REPLY_EVENT_PREFIX_BYTES],
+            reply_block: [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize],
             clock: 0,
             segment_bytes: 0,
             ryan_ended: false,
             header: [0; 44],
             header_read: 0,
-            payload: [0; conduit_std_offers::SPEECH_FRAMES_PER_BLOCK as usize * 2],
+            payload: [0; conduit_std_offers::RYAN_REPLY_FRAMES_PER_BLOCK as usize * 2],
             payload_read: 0,
-            block: Vec::with_capacity(conduit_std_offers::SPEECH_PCM_BLOCK_BYTES as usize),
+            block: Vec::with_capacity(conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize),
             text_hash: Sha256::new(),
             pcm_hash: Sha256::new(),
         }
@@ -430,15 +425,20 @@ impl StreamingSpeech {
             validation[40..44].copy_from_slice(&2_u32.to_le_bytes());
             wav::pcm(&validation, 2)?;
         }
+        let limit = if self.limits.maximum_replies == 0 {
+            usize::from(conduit_std_offers::SPEECH_FRAMES_PER_BLOCK) * 2
+        } else {
+            self.payload.len()
+        };
         let read = if self.ryan_ended {
             Some(0)
         } else if let Some(worker) = self.ryan.as_mut() {
-            worker.poll_read(&mut self.payload[self.payload_read..], &cancelled)?
+            worker.poll_read(&mut self.payload[self.payload_read..limit], &cancelled)?
         } else {
             self.process
                 .as_mut()
                 .ok_or(EspeakFailure::InvalidText)?
-                .poll_read(&mut self.payload[self.payload_read..], &cancelled)
+                .poll_read(&mut self.payload[self.payload_read..limit], &cancelled)
                 .map_err(terminal)?
         };
         let eof = match read {
@@ -446,7 +446,7 @@ impl StreamingSpeech {
             Some(0) => true,
             Some(count) => {
                 self.payload_read += count;
-                if self.payload_read < self.payload.len() {
+                if self.payload_read < limit {
                     return Ok(Poll::Pending);
                 }
                 false

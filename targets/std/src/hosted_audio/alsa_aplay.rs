@@ -360,7 +360,7 @@ impl AlsaAplaySession {
             || header.sample_rate_hz != SAMPLE_RATE_HZ
             || header.layout != PcmChannelLayout::StereoLeftRight
             || header.frame_count == 0
-            || header.frame_count > PERIOD_FRAMES
+            || header.frame_count > self.timing.maximum_pcm_frames
             || header.clock_id != SOURCE_CLOCK_ID
         {
             return Err(PlaybackFailure::InvalidPcm);

@@ -53,8 +53,12 @@ pub fn audio_continuous_play_contract() -> StandardKindContract {
 pub const AUDIO_OBSERVED_REPLY_PLAY_KIND: &str = "audio/play-observed-pcm-replies";
 pub const AUDIO_OBSERVED_REPLY_PLAY_REVISION: &str =
     "conduit.std/audio-play-observed-pcm-replies@3";
-pub const AUDIO_OBSERVED_REPLY_INPUT_BYTES: u32 =
-    AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
+/// Four device periods can be written as one atomic observed PCM pipe write.
+pub const AUDIO_OBSERVED_REPLY_BLOCK_FRAMES: u16 = 1024;
+pub const AUDIO_OBSERVED_REPLY_INPUT_BYTES: u32 = conduit_audio::PCM_FRAME_HEADER_ENCODED_LEN
+    as u32
+    + AUDIO_OBSERVED_REPLY_BLOCK_FRAMES as u32 * 4
+    + conduit_audio::PCM_REPLY_EVENT_PREFIX_BYTES as u32;
 pub(super) const AUDIO_OBSERVED_REPLY_QUEUE_ITEMS: u16 = 3;
 pub(super) const AUDIO_OBSERVED_REPLY_QUEUE_BYTES: u32 =
     2 * AUDIO_OBSERVED_REPLY_INPUT_BYTES + conduit_audio::REPLY_PLAYBACK_COMPLETION_BYTES as u32;

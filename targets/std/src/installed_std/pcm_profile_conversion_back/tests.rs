@@ -130,3 +130,41 @@ fn completion_preserves_reply_order_and_resets_frame_position() {
         );
     }
 }
+
+#[test]
+fn observed_reply_blocks_preserve_pcm_and_fit_one_atomic_speaker_write() {
+    let small = conduit_std_offers::SPEECH_FRAMES_PER_BLOCK;
+    let large = conduit_std_offers::RYAN_REPLY_FRAMES_PER_BLOCK;
+    assert_eq!(large, small * 4);
+    let mut reply = PcmProfileConversionHost::new(Some(0));
+    let mut ordinary = PcmProfileConversionHost::new(None);
+    let mut encoded = [0; conduit_std_offers::RYAN_REPLY_PCM_BLOCK_BYTES as usize];
+    let original = block(0, large, 7);
+    let length = PcmReplyEvent::Frame {
+        reply: 0,
+        encoded: &original,
+    }
+    .encode_into(&mut encoded)
+    .unwrap();
+    let mut output = Vec::new();
+    assert!(ordinary.convert(&original, &mut output).is_err());
+    reply.convert(&encoded[..length], &mut output).unwrap();
+    let PcmReplyEvent::Frame { reply: 0, encoded } = PcmReplyEvent::decode(&output).unwrap() else {
+        panic!("expected PCM for the original reply");
+    };
+    let (header, payload) = PcmFrameHeader::decode_frame(encoded).unwrap();
+    assert_eq!(
+        header.frame_count,
+        conduit_std_offers::AUDIO_CONVERT_PCM_REPLY_OUTPUT_FRAMES
+    );
+    assert!(payload.len() <= 4096);
+    let reply_payload = payload.to_vec();
+    let mut ordinary_payload = Vec::new();
+    for position in 0..4 {
+        ordinary
+            .convert(&block(u64::from(position * small), small, 7), &mut output)
+            .unwrap();
+        ordinary_payload.extend_from_slice(PcmFrameHeader::decode_frame(&output).unwrap().1);
+    }
+    assert_eq!(reply_payload, ordinary_payload);
+}
