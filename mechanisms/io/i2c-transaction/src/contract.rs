@@ -1,6 +1,8 @@
 //! Preparation-only contract derived from reviewed Conduit Types.
 
 use alloc::vec;
+#[cfg(feature = "source-catalog")]
+use alloc::{format, string::String};
 use conduit_core::{
     kind_id, port_id, CapabilityLimits, Kind, KindIdentity, PortDescriptor, PortDirection,
     PortTemporal, PreparedStructuredValueValidator, StructuredInfoRefusal, StructuredInfoType,
@@ -87,10 +89,24 @@ impl I2cContract {
     /// can omit this feature and its Source machinery entirely.
     #[cfg(feature = "source-catalog")]
     pub fn catalogs(&self) -> (StartupCatalog, ProfileCatalog) {
+        let mut startup = StartupCatalog::new();
+        let mut profile = ProfileCatalog::new();
+        self.install_catalogs(&mut startup, &mut profile)
+            .expect("isolated build-checked I2C catalog");
+        (startup, profile)
+    }
+
+    /// Install checked meaning into an existing authoring catalog. No offer
+    /// or authority is created by this operation.
+    #[cfg(feature = "source-catalog")]
+    pub fn install_catalogs(
+        &self,
+        startup: &mut StartupCatalog,
+        profile: &mut ProfileCatalog,
+    ) -> Result<(), String> {
         let syntax = parse_syntax_document(I2C_TYPES);
         let checked = check_syntax_document(&syntax, &StartupCatalog::new())
-            .expect("build-checked I2C Type Source");
-        let mut startup = StartupCatalog::new();
+            .map_err(|error| format!("I2C Type Source: {error:?}"))?;
         for (name, path) in [
             ("I2cTransaction", "machine/i2c/transact/request"),
             ("I2cResult", "machine/i2c/transact/result"),
@@ -99,22 +115,16 @@ impl I2cContract {
                 .native_types
                 .iter()
                 .find(|ty| ty.name == name)
-                .expect("checked I2C Type");
-            startup
-                .insert_checked_native_type_from_document(path, &checked, &ty.identity)
-                .expect("I2C import");
+                .ok_or_else(|| format!("I2C Type Source omitted {name}"))?;
+            startup.insert_checked_native_type_from_document(path, &checked, &ty.identity)?;
         }
-        startup
-            .insert(conduit_plot::KindSignature {
-                kind: I2C_KIND.into(),
-                startup_parameters: vec![],
-            })
-            .expect("I2C startup");
-        startup
-            .insert_fore(I2C_KIND, self.kind.checked_front())
-            .expect("I2C Fore");
-        let mut profile = ProfileCatalog::new();
-        profile.insert_kind(self.kind.clone()).expect("I2C Kind");
-        (startup, profile)
+        startup.insert(conduit_plot::KindSignature {
+            kind: I2C_KIND.into(),
+            startup_parameters: vec![],
+        })?;
+        startup.insert_fore(I2C_KIND, self.kind.checked_front())?;
+        profile
+            .insert_kind(self.kind.clone())
+            .map_err(|error| format!("I2C Kind: {error:?}"))
     }
 }

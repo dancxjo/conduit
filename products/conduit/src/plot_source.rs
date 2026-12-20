@@ -353,6 +353,27 @@ mod tests {
     }
 
     #[test]
+    fn installed_catalog_checks_the_max1704x_battery_plot() {
+        use conduit_i2c_transaction::contract::I2C_KIND;
+
+        let source = parse(include_str!(
+            "../../../plots/device-protocols/max1704x.conduit"
+        ))
+        .unwrap();
+        let expanded = source.expand_entry_for_authoring().unwrap();
+        assert_eq!(expanded.expanded.name, "max1704x-read");
+        assert_eq!(
+            expanded
+                .expanded
+                .gears
+                .iter()
+                .filter(|gear| gear.kind_id.as_str() == I2C_KIND)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn installed_catalog_checks_the_authored_wallpaper_selection() {
         let wallpaper = parse(include_str!(
             "../../../plots/ambient-wallpaper/main.conduit"

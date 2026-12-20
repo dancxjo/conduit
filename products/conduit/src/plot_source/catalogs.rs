@@ -37,6 +37,9 @@ fn prepare_catalogs(include_dsp: bool) -> Result<(StartupCatalog, ProfileCatalog
     let mut profiles = conduit_signal::primary_signal_profile_catalog();
     conduit_semantic_catalog::install_numerical_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_body_startup_catalogs(&mut startup, &mut profiles)?;
+    conduit_i2c_transaction::contract::I2cContract::prepare()
+        .map_err(|error| format!("installed I2C contract refused: {error:?}"))?
+        .install_catalogs(&mut startup, &mut profiles)?;
     conduit_semantic_catalog::install_quantity_info_catalog(&mut startup, &mut profiles)?;
     if include_dsp {
         // Keep shipped Types before other catalogs, as in the original full

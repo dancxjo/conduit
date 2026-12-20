@@ -1609,6 +1609,7 @@ dependencies = [
  "conduit-host-browser-make",
  "conduit-host-make",
  "conduit-human",
+ "conduit-i2c-transaction",
  "conduit-kernel",
  "conduit-language",
  "conduit-linux-display",
