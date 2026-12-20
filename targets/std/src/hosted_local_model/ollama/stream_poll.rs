@@ -1,6 +1,7 @@
 //! Custody of the one incremental Ollama output stream.
 use super::{
-    configuration_count, LocalModelStreamStep, OllamaLocalModelAdapter, REQUEST_TIMEOUT_SECONDS,
+    work_budget::FiniteWorkBudget, LocalModelStreamStep, OllamaLocalModelAdapter,
+    REQUEST_TIMEOUT_SECONDS,
 };
 use crate::hosted_local_model::{
     ollama_stream::{empty, Session, Step},
@@ -55,10 +56,12 @@ impl OllamaLocalModelAdapter {
             };
         }
         let input = std::str::from_utf8(input).map_err(|_| lost())?;
-        let maximum_output_bytes = configuration_count(placement, "maximum-output-bytes")
-            .unwrap_or(self.offer.limits.work.maximum_output_bytes())
-            .min(self.offer.limits.work.maximum_output_bytes());
-        let maximum_tokens = (maximum_output_bytes / 8).clamp(1, 512);
+        let budget = FiniteWorkBudget::admit(placement, self.offer.limits.work, input.len())
+            .map_err(|_| lost())?;
+        let maximum_output_bytes = budget.output_bytes();
+        // The stream independently enforces its UTF-8 byte limit. A fixed
+        // bytes-per-token estimate can stop a short valid reply prematurely.
+        let maximum_tokens = budget.decoder_tokens(maximum_output_bytes.min(512));
         let body = self.stream_request(input, maximum_tokens)?;
         let session = Session::spawn(
             &self.endpoint,
