@@ -25,10 +25,11 @@ use playback_projection::{
 };
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const OUTPUT_FRAMES: usize = 38_400;
 const INPUT_FRAMES: usize = 16_000;
+const OVERLAP_INPUT_FRAMES: usize = 48_000;
 const BLOCK: usize = 160;
 const OUTPUT_STREAM: u64 = 7;
 const INPUT_STREAM: u64 = 8;
@@ -136,12 +137,27 @@ fn excitation(index: usize) -> i16 {
     (3300.0 * (std::f64::consts::TAU * (193.0 * t + 290.0 * t * t)).sin()) as i16
 }
 
+fn wall_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+}
+
 fn main() {
-    let acoustic = match std::env::args().nth(1).as_deref() {
-        Some("--authorize-isolated-loopback") => false,
-        Some("--authorize-brief-usb-acoustic") => true,
+    let (acoustic, overlap) = match std::env::args().nth(1).as_deref() {
+        Some("--authorize-isolated-loopback") => (false, false),
+        Some("--authorize-brief-usb-acoustic") => (true, false),
+        Some("--authorize-usb-overlap-comparison") => (true, true),
         _ => panic!("fixture requires explicit authority for its audio route"),
     };
+    if overlap {
+        let output = std::fs::read_link("/proc/self/fd/1").expect("fixture output pipe");
+        assert!(
+            output.to_string_lossy().starts_with("pipe:["),
+            "overlap PCM must stream directly into the recognition harness"
+        );
+    }
     let stimulus = if acoustic {
         acoustic_fit::excitation
     } else {
@@ -174,14 +190,21 @@ fn main() {
     let mut retained = [[0_i16; 2]; OUTPUT_FRAMES];
     let mut rendering =
         PlaybackRenderReference::new(&mut retained, &clock, OUTPUT_STREAM, 0).unwrap();
-    let mut raw = [0_i16; INPUT_FRAMES];
+    let mut raw = [0_i16; OVERLAP_INPUT_FRAMES];
+    let capture_frames = if overlap {
+        OVERLAP_INPUT_FRAMES
+    } else {
+        INPUT_FRAMES
+    };
+    let stop_observing_frame = if overlap { 35_000 } else { 32_000 };
+    let mut cue_signalled = false;
     let mut output_pair = PositionPair::new(OUTPUT_STREAM, 48_000);
     let mut capture_pair = PositionPair::new(INPUT_STREAM, 16_000);
     let mut accepted = 0;
     let mut consumed = 0;
     let deadline = Instant::now() + Duration::from_secs(4);
 
-    while consumed < INPUT_FRAMES || accepted < OUTPUT_FRAMES {
+    while consumed < capture_frames || accepted < OUTPUT_FRAMES {
         assert!(Instant::now() < deadline, "loopback stream stalled");
         if accepted < OUTPUT_FRAMES {
             let count = (OUTPUT_FRAMES - accepted).min(480);
@@ -207,7 +230,7 @@ fn main() {
         if output_pair
             .qualified
             .as_ref()
-            .is_none_or(|(f, _)| *f < 32_000)
+            .is_none_or(|(f, _)| *f < stop_observing_frame)
         {
             let mut delay = 0_i64;
             let mut stamp = 0_u64;
@@ -223,12 +246,19 @@ fn main() {
                 let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
                 if output_pair.sample(cursor, instant) {
                     rendering.observe_progress(output_pair.qualified()).unwrap();
+                    if overlap && !cue_signalled {
+                        eprintln!("OVERLAP_READY {}", wall_millis());
+                        cue_signalled = true;
+                    }
+                    if overlap && cursor >= stop_observing_frame {
+                        eprintln!("OVERLAP_RENDER_END {} {}", wall_millis(), cursor);
+                    }
                 }
             }
         }
 
-        if consumed < INPUT_FRAMES {
-            let count = (INPUT_FRAMES - consumed).min(BLOCK);
+        if consumed < capture_frames {
+            let count = (capture_frames - consumed).min(BLOCK);
             let read =
                 unsafe { read_capture(microphone.0.as_ptr(), raw[consumed..].as_mut_ptr(), count) };
             assert!((0..=count as i64).contains(&read), "native input {read}");
@@ -237,7 +267,7 @@ fn main() {
             let mut stamp = 0_u64;
             let status = unsafe { observe_capture(microphone.0.as_ptr(), &mut queued, &mut stamp) };
             assert!(status >= 0, "native input status {status}");
-            if status == 1 {
+            if status == 1 && consumed <= INPUT_FRAMES {
                 let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
                 capture_pair.sample(consumed as u64 + queued, instant);
             }
@@ -292,7 +322,13 @@ fn main() {
         };
     bounds.acoustic_delay_ns = shift as u64 * 62_500;
     if acoustic {
-        acoustic_fit::inspect_holdout(&raw, physical_prediction as usize + shift, &coefficients);
+        if !overlap {
+            acoustic_fit::inspect_holdout(
+                &raw,
+                physical_prediction as usize + shift,
+                &coefficients,
+            );
+        }
         // Calibration indexes by lag from the newest sample. The runtime FIR
         // consumes coefficients in chronological sample order.
         coefficients.reverse();
@@ -304,13 +340,15 @@ fn main() {
     let mut projection =
         PreparedPlaybackProjection::new(OUTPUT_STREAM, INPUT_STREAM, bounds, coefficients).unwrap();
     let mut derived = [0_i16; BLOCK];
+    let mut derived_capture = raw;
     let mut raw_energy = 0_u64;
     let mut derived_energy = 0_u64;
     let mut projected_blocks = 0;
     let mut unprojected_blocks = 0;
     let mut warming_blocks = 0;
     let mut phase_corrected_blocks = 0;
-    for block in holdout_start..55 {
+    let holdout_end = if overlap { 70 } else { 55 };
+    for block in holdout_start..holdout_end {
         let first = (block * BLOCK * 3) as u64;
         let alignment = align_pcm_render_frame(
             output,
@@ -356,6 +394,9 @@ fn main() {
                 assert_eq!(derived, mic);
             }
         }
+        if overlap {
+            derived_capture[capture_index..capture_index + BLOCK].copy_from_slice(&derived);
+        }
         raw_energy += mic.iter().map(|&s| i64::from(s).pow(2) as u64).sum::<u64>();
         derived_energy += derived
             .iter()
@@ -381,6 +422,25 @@ fn main() {
         rendering.copy_observed(0, &mut tail),
         Err(hosted_audio::RenderReferenceRefusal::Lost)
     );
+    if overlap {
+        use std::io::Write;
+        assert!(cue_signalled && projected_blocks > 0 && consumed == capture_frames);
+        let first = physical_prediction as usize + shift + 24 * BLOCK;
+        // The caller must pipe this authorized fixture payload directly to
+        // recognition. It includes raw and derived PCM, both only in memory.
+        let length = consumed - first;
+        eprintln!(
+            "OVERLAP_PCM {length} {projected_blocks} {unprojected_blocks} {attenuation_db:.2}"
+        );
+        let stdout = std::io::stdout();
+        let mut pipe = stdout.lock();
+        for track in [&raw[first..consumed], &derived_capture[first..consumed]] {
+            for sample in track {
+                pipe.write_all(&sample.to_le_bytes()).unwrap();
+            }
+        }
+        return;
+    }
     println!(
         "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"projected_holdout_blocks\":{projected_blocks},\"unprojected_holdout_blocks\":{unprojected_blocks},\"warming_blocks\":{warming_blocks},\"phase_corrected_blocks\":{phase_corrected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
         output.frame,
