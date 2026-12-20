@@ -126,6 +126,23 @@ fn self_observation_feeds_experience_and_retains_every_exact_source_sign() {
 }
 
 #[test]
+fn unavailable_power_stays_unknown_and_retains_its_source() {
+    let mut values = inputs();
+    let sign = "sign/power-unavailable/8";
+    values.power = unavailable("create/battery", sign);
+    let state = reduce_homeostasis(&at(100), &HomeostasisPolicy::default(), &values).unwrap();
+
+    assert_eq!(state.energy, EnergyState::Unknown);
+    assert_eq!(state.charging, None);
+    assert_eq!(state.source_inputs.power, values.power);
+    assert!(state.source_observations.iter().any(|fact| {
+        fact.source_identity == "create/battery"
+            && fact.availability == SourceAvailability::Unavailable
+            && fact.observation_sign_id.as_ref() == Some(&SignId::from(sign))
+    }));
+}
+
+#[test]
 fn unavailable_is_witnessed_and_can_go_stale() {
     let mut values = inputs();
     values.storage_pressure.observed_at = Some(at(80));
