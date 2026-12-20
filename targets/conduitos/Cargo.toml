@@ -12,6 +12,13 @@ test = false
 bench = false
 
 [[bin]]
+name = "conduit-max1704x-hil"
+path = "proof/max1704x_hil.rs"
+test = false
+bench = false
+required-features = ["linux-i2c-proof"]
+
+[[bin]]
 name = "conduitos-aarch64-a0"
 path = "proof/appliances/aarch64/a0.rs"
 test = false

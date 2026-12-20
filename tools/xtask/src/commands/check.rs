@@ -465,18 +465,15 @@ const MAX1704X_HIL_STEPS: &[Step] = &[Step::new(
     "Read the assigned physical fuel gauge through a sealed I²C Play",
     "cargo",
     &[
-        "test",
+        "run",
         "--locked",
         "--release",
         "-p",
         "conduitos",
         "--features",
         "native-compositor-core,linux-i2c-proof",
-        "--lib",
-        "max1704x_physical_battery_completes_an_admitted_linux_host_call",
-        "--",
-        "--ignored",
-        "--nocapture",
+        "--bin",
+        "conduit-max1704x-hil",
     ],
 )];
 

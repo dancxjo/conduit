@@ -1,7 +1,7 @@
 use super::common::possession;
 use super::*;
 use crate::protocol_play::PreparedProtocolPlay;
-use alloc::{boxed::Box, sync::Arc};
+use alloc::sync::Arc;
 use conduit_composite::*;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,8 +10,6 @@ struct Scripted {
     address: u8,
     register: u8,
     response: &'static [u8],
-    #[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-    physical: Option<conduit_i2c_transaction::linux::LinuxI2cProvider>,
 }
 impl I2cProvider for Scripted {
     fn transact(
@@ -24,39 +22,31 @@ impl I2cProvider for Scripted {
         assert_eq!(input.len(), self.response.len());
         assert_eq!(usize::from(transaction.read_length()), self.response.len());
         self.effects.fetch_add(1, Ordering::SeqCst);
-        #[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-        if let Some(provider) = &mut self.physical {
-            return provider.transact(transaction, input);
-        }
         input.copy_from_slice(self.response);
         Ok(input.len())
     }
     fn revoke(&mut self) {
-        #[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-        if let Some(provider) = &mut self.physical {
-            provider.revoke();
-        }
         self.effects.fetch_add(100, Ordering::SeqCst);
     }
 }
 
 #[test]
 fn checked_register_plot_runs_through_kernel_and_retained_bus_owner() {
-    run_register(Wrapping::None, None);
+    run_register(Wrapping::None);
 }
 
 #[test]
 fn checked_selector_feeds_register_plot_through_the_same_native_kernel() {
-    run_register(Wrapping::Field, None);
+    run_register(Wrapping::Field);
 }
 
 #[test]
 fn checked_variant_routing_feeds_register_plot() {
-    run_register(Wrapping::Read, None);
+    run_register(Wrapping::Read);
 }
 #[test]
 fn checked_unmatched_variant_drains_without_a_bus_effect() {
-    run_register(Wrapping::Drop, None);
+    run_register(Wrapping::Drop);
 }
 #[derive(Clone, Copy)]
 enum Wrapping {
@@ -69,40 +59,15 @@ enum Wrapping {
 }
 #[test]
 fn bme280_source_initializer_and_action_issue_identity_read_through_native_kernel() {
-    run_register(Wrapping::Bme, None);
+    run_register(Wrapping::Bme);
 }
 
 #[test]
 fn max1704x_battery_uses_one_admitted_read_and_publishes_a_typed_observation() {
-    run_register(Wrapping::Battery, None);
+    run_register(Wrapping::Battery);
 }
 
-#[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-#[test]
-#[ignore = "requires an exclusively assigned Linux I2C bus with a single-cell MAX1704x gauge"]
-fn max1704x_physical_battery_completes_an_admitted_linux_host_call() {
-    let device = std::env::var_os("CONDUIT_PROOF_I2C_DEVICE").expect("assign the proof bus");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(device)
-        .unwrap();
-    // The proof operator supplies a dedicated controller and a synchronous
-    // bounded kernel adapter. Only the authored four-byte read is admitted.
-    let physical =
-        unsafe { conduit_i2c_transaction::linux::LinuxI2cProvider::from_owned_attachment(file) }
-            .unwrap();
-    run_register(
-        Wrapping::Battery,
-        Some(Box::new(move |provider| {
-            provider.physical = Some(physical);
-        })),
-    );
-}
-
-type ConfigurePhysical = Box<dyn FnOnce(&mut Scripted)>;
-
-fn run_register(wrapping: Wrapping, configure: Option<ConfigurePhysical>) {
+fn run_register(wrapping: Wrapping) {
     let wrapped = matches!(wrapping, Wrapping::Field | Wrapping::Read | Wrapping::Drop);
     let battery = matches!(wrapping, Wrapping::Battery);
     let bme = matches!(wrapping, Wrapping::Bme);
@@ -125,8 +90,6 @@ fn run_register(wrapping: Wrapping, configure: Option<ConfigurePhysical>) {
         } else {
             0x12
         },
-        #[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-        physical: None,
         response: if battery {
             &[0xce, 0x90, 0x5d, 0x12]
         } else if bme {
@@ -166,12 +129,7 @@ fn run_register(wrapping: Wrapping, configure: Option<ConfigurePhysical>) {
     } else {
         "i2c-register-read"
     };
-    let mut selected_provider = provider();
-    let attached_hardware = configure.is_some();
-    if let Some(configure) = configure {
-        configure(&mut selected_provider);
-    }
-    let (plan, ready, identity) = planned_named_source(selected_provider, source, name);
+    let (plan, ready, identity) = planned_named_source(provider(), source, name);
     let fragment = &plan.fragments[0];
     let gear = fragment
         .placements
@@ -385,20 +343,9 @@ fn run_register(wrapping: Wrapping, configure: Option<ConfigurePhysical>) {
             ("soc_256ths_percent", 23_826),
         ] {
             let field = fields.iter().find(|field| field.name() == name).unwrap();
-            let StructuredInfoValueShape::Leaf(bytes) = field.value().shape() else {
-                panic!("expected scalar");
-            };
-            let value = u64::from_le_bytes(bytes.try_into().unwrap());
-            if attached_hardware {
-                match name {
-                    "microvolts" => assert!((2_000_000..=5_000_000).contains(&value)),
-                    _ => assert!(value <= 110 * 256),
-                }
-                #[cfg(all(target_os = "linux", feature = "linux-i2c-proof"))]
-                std::println!("{name}={value}");
-            } else {
-                assert_eq!(value, expected);
-            }
+            assert!(
+                matches!(field.value().shape(), StructuredInfoValueShape::Leaf(bytes) if bytes == expected.to_le_bytes())
+            );
         }
     } else {
         let mut encoder = crate::i2c_base::result::PreparedI2cResultEncoder::new(
