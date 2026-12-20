@@ -12,15 +12,7 @@ impl BodyKernel<'_> {
             .as_mut()
             .and_then(|adapter| adapter.patchbay_interaction_host())
             .ok_or("Patchbay Host Call lost its admitted owner receiver")?;
-        let input = self
-            .scheduler
-            .host_value(request.input.value)
-            .map_err(|error| format!("Patchbay Host Call value: {error:?}"))?;
-        let outcome = host.apply_interaction(input);
-        self.scheduler
-            .complete_host_call(request.node, request.request, outcome)
-            .map_err(|error| format!("Patchbay Host Call completion: {error:?}"))?;
-        Ok(())
+        super::super::patchbay_interaction_factory::complete(&mut self.scheduler, request, host)
     }
 
     #[allow(clippy::too_many_arguments)]

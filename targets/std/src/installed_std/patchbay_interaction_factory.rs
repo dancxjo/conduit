@@ -1,7 +1,10 @@
 //! Hosted sink factory for the canonical resident Patchbay Fore.
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::PlannedGear;
-use conduit_kernel::scheduler::HostCallSinkBack;
+use conduit_kernel::{
+    scheduler::{HostCallRequest, HostCallSinkBack},
+    HostCallId,
+};
 
 pub(super) use conduit_std_offers::{
     PATCHBAY_INTERACTION_IMPLEMENTATION as IMPLEMENTATION,
@@ -53,4 +56,27 @@ fn prepare(
     Ok(InstalledBack::PatchbayInteraction(HostCallSinkBack::new(
         BYTES,
     )))
+}
+
+/// Complete the exact installed Patchbay call through its retained owner.
+pub(super) fn complete(
+    scheduler: &mut super::InstalledScheduler,
+    request: HostCallRequest,
+    owner: &mut dyn crate::body_execution::PatchbayInteractionHost,
+) -> Result<(), String> {
+    if request.call != HostCallId(0)
+        || !matches!(
+            scheduler.drivers().get(usize::from(request.node.0)),
+            Some(InstalledBack::PatchbayInteraction(_))
+        )
+    {
+        return Err("Patchbay Host Call has no matching installed Back".into());
+    }
+    let input = scheduler
+        .host_value(request.input.value)
+        .map_err(|error| format!("Patchbay Host Call value: {error:?}"))?;
+    let outcome = owner.apply_interaction(input);
+    scheduler
+        .complete_host_call(request.node, request.request, outcome)
+        .map_err(|error| format!("Patchbay Host Call completion: {error:?}"))
 }
