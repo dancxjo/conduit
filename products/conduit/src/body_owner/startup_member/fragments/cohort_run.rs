@@ -90,6 +90,11 @@ impl Owner {
             None
         };
         if let Some(reason) = stop_reason {
+            eprintln!(
+                "rehearsal member cohort stop requested: {reason}; prepared={}; remaining_ms={}",
+                matches!(phase, Phase::Prepared),
+                cohort.run.deadline().saturating_duration_since(now).as_millis(),
+            );
             match phase {
                 Phase::Prepared => {
                     cohort.run.phase = Phase::Uncertain;
