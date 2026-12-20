@@ -139,6 +139,13 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
+    let now = current_time_millis()?;
+    let wait = return_issue_wait(now, challenge.issued_at_millis, challenge.expires_at_millis);
+    if !wait.is_zero() {
+        // This finite exchange already blocks on the owner. Wait for the
+        // actual clock and let the signer recheck the unchanged interval.
+        std::thread::sleep(wait);
+    }
     let proof = super::super::membership::sign_return_challenge(
         state,
         prior,
@@ -175,6 +182,18 @@ fn exchange(
     Ok(returned)
 }
 
+fn return_issue_wait(now: u64, issued: u64, expires: u64) -> Duration {
+    const MAX_ISSUE_WAIT_MILLIS: u64 = 500;
+    let wait = issued.saturating_sub(now);
+    if wait > MAX_ISSUE_WAIT_MILLIS
+        || expires <= issued
+        || expires - issued > conduit_body::MAX_ADMISSION_TTL_MILLIS
+    {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(wait)
+}
+
 fn send(line: &mut SecureWebSocketClientLine, frame: &MemberReturnFrame) -> Result<(), String> {
     let bytes = serde_json::to_vec(frame).map_err(|e| e.to_string())?;
     if bytes.is_empty() || bytes.len() > MAXIMUM_ROUTE_FRAME_BYTES {
@@ -194,3 +213,27 @@ fn receive(line: &mut SecureWebSocketClientLine) -> Result<MemberReturnFrame, St
 #[cfg(test)]
 #[path = "return_client/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod issue_wait_tests {
+    use super::*;
+
+    #[test]
+    fn wait_is_bounded_to_a_well_formed_near_future_interval() {
+        assert_eq!(
+            return_issue_wait(1_000, 1_150, 2_000),
+            Duration::from_millis(150)
+        );
+        assert_eq!(
+            return_issue_wait(1_000, 1_500, 2_000),
+            Duration::from_millis(500)
+        );
+        assert_eq!(return_issue_wait(1_000, 1_501, 2_000), Duration::ZERO);
+        assert_eq!(return_issue_wait(1_000, 900, 2_000), Duration::ZERO);
+        assert_eq!(return_issue_wait(1_000, 1_150, 1_150), Duration::ZERO);
+        assert_eq!(
+            return_issue_wait(1_000, 1_150, 1_151 + conduit_body::MAX_ADMISSION_TTL_MILLIS),
+            Duration::ZERO
+        );
+    }
+}
