@@ -64,6 +64,19 @@ pub(in crate::durable_host::owner::controller::startup_member) enum FragmentCoho
 }
 
 impl Owner {
+    pub(super) fn refresh_member_cohort_leases(
+        &self,
+        cohort: &mut FragmentMemberCohort,
+    ) -> Result<(), String> {
+        let deadline = cohort.run.deadline();
+        for member in &mut cohort.prepared {
+            member
+                .carrier
+                .refresh_if_due(self, &member.selection, deadline)?;
+        }
+        Ok(())
+    }
+
     /// Complete at most one authenticated round. The caller owns the original
     /// cohort across refusal, stop, timeout and every uncertain response.
     pub(in crate::durable_host::owner::controller::startup_member) fn advance_fragment_cohort_run(
@@ -93,7 +106,11 @@ impl Owner {
             eprintln!(
                 "rehearsal member cohort stop requested: {reason}; prepared={}; remaining_ms={}",
                 matches!(phase, Phase::Prepared),
-                cohort.run.deadline().saturating_duration_since(now).as_millis(),
+                cohort
+                    .run
+                    .deadline()
+                    .saturating_duration_since(now)
+                    .as_millis(),
             );
             match phase {
                 Phase::Prepared => {

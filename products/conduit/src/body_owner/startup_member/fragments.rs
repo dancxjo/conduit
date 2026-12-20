@@ -321,6 +321,7 @@ impl Owner {
         cohort: &mut FragmentMemberCohort,
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
+        self.refresh_member_cohort_leases(cohort)?;
         for member in &mut cohort.prepared {
             member
                 .carrier
@@ -349,6 +350,7 @@ impl Owner {
     ) -> Result<FragmentRunProgress, String> {
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
+        self.refresh_member_cohort_leases(cohort)?;
         let mut result = FragmentRunProgress {
             progressed: false,
             kernels_drained: true,
