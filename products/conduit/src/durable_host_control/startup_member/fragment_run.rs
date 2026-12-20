@@ -118,18 +118,20 @@ pub(crate) fn drive_member_turn(
     }
     use std::time::{Duration, Instant};
     const MAXIMUM_WINDOW: Duration = Duration::from_millis(96);
-    const IDLE_INTERVAL: Duration = Duration::from_millis(2);
+    const ORDINARY_IDLE: Duration = Duration::from_millis(2);
+    const SPEECH_IDLE: Duration = Duration::from_micros(250);
+    const ORDINARY_SWEEPS: usize = 64;
+    const SPEECH_SWEEPS: usize = 384;
     let deadline =
         Instant::now() + MAXIMUM_WINDOW.min(Duration::from_millis(remaining(expiry)?.into()));
-    const ORDINARY_SWEEPS: usize = 64;
-    const OBSERVED_SPEAKER_SWEEPS: usize = 384;
-    let maximum_sweeps = if active
-        .iter()
-        .any(|fragment| fragment.runtime().has_member_observed_speaker())
-    {
-        OBSERVED_SPEAKER_SWEEPS
+    let speech = active.iter().any(|fragment| {
+        let runtime = fragment.runtime();
+        runtime.has_member_observed_speaker() || runtime.has_member_streaming_speech()
+    });
+    let (maximum_sweeps, idle_interval) = if speech {
+        (SPEECH_SWEEPS, SPEECH_IDLE)
     } else {
-        ORDINARY_SWEEPS
+        (ORDINARY_SWEEPS, ORDINARY_IDLE)
     };
     drive_sweeps(
         maximum_sweeps,
@@ -147,7 +149,7 @@ pub(crate) fn drive_member_turn(
         },
         || {
             std::thread::sleep(
-                IDLE_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+                idle_interval.min(deadline.saturating_duration_since(Instant::now())),
             )
         },
     )

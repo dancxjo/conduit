@@ -30,6 +30,11 @@ fn selected(fragment: &PlanFragment) -> impl Iterator<Item = &PlannedGear> + Clo
 }
 
 impl InstalledRemoteFragment {
+    /// Whether this selected member Drive advances a prepared speech stream.
+    pub fn has_member_streaming_speech(&self) -> bool {
+        !self.speech_streams.is_empty()
+    }
+
     pub fn member_ryan_voice_is_ready(&self, placement: &conduit_core::PlacementId) -> bool {
         self.speech_streams.iter().any(|stream| {
             self.lowered.identity.placement_for_node(stream.node) == Some(placement)
