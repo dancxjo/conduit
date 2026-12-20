@@ -56,7 +56,7 @@ fn exact_plot_requirements_and_reused_non_pete_plots_are_inspectable() {
     ));
     assert!(requires(
         PeteWorkloadRole::AutobiographicalMemory,
-        "pete/memory-retain"
+        "pete/store-selected-memory"
     ));
     assert!(requires(
         PeteWorkloadRole::HistoricalIndex,

@@ -14,6 +14,14 @@ mod generated {
 
 use generated::{MemoryExperienceKind, MemoryRetentionDecision, MemoryRetentionRequest};
 
+pub(crate) fn retention_request_type() -> Result<StructuredInfoType, MemoryRefusal> {
+    MemoryRetentionRequest::semantic_type().map_err(invalid_selection)
+}
+
+pub(crate) fn retention_decision_type() -> Result<StructuredInfoType, MemoryRefusal> {
+    MemoryRetentionDecision::semantic_type().map_err(invalid_selection)
+}
+
 pub const PETE_MEMORY_POLICY_SOURCE: &str =
     include_str!("../../../plots/pete-memory/retention-policy.conduit");
 
@@ -23,7 +31,7 @@ impl ExperienceCandidate {
         &self,
         input_type: &StructuredInfoType,
     ) -> Result<Vec<u8>, MemoryRefusal> {
-        if input_type != &MemoryRetentionRequest::semantic_type().map_err(invalid_selection)? {
+        if input_type != &retention_request_type()? {
             return Err(MemoryRefusal::InvalidSelection);
         }
         let kind = match self.kind {
@@ -53,9 +61,7 @@ impl BoundedAutobiography {
         decision: &[u8],
     ) -> Result<&RetainedExperience, MemoryRefusal> {
         self.retain_with_selection(candidate, write_authorized, || {
-            if decision_type
-                != &MemoryRetentionDecision::semantic_type().map_err(invalid_selection)?
-            {
+            if decision_type != &retention_decision_type()? {
                 return Err(MemoryRefusal::InvalidSelection);
             }
             let classification =

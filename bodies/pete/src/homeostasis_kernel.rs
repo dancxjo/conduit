@@ -61,21 +61,29 @@ impl KernelOperationFactory for HomeostasisKernelFactory {
             return Err("homeostasis placement selected a different implementation".into());
         }
         policy_from_placement(placement)?;
-        Ok(Box::new(HomeostasisBack {
-            phase: 0,
-            input_count: OBSERVATION_INPUTS + u8::from(uses_authored_energy(placement)),
-            pending: false,
-        }))
+        Ok(Box::new(CollectingHostBack::new(
+            OBSERVATION_INPUTS + u8::from(uses_authored_energy(placement)),
+        )))
     }
 }
 
-struct HomeostasisBack {
+pub(crate) struct CollectingHostBack {
     phase: u8,
     input_count: u8,
     pending: bool,
 }
 
-impl StepBack<{ FIXED_KERNEL_STORAGE_PORTS_PER_NODE }> for HomeostasisBack {
+impl CollectingHostBack {
+    pub(crate) fn new(input_count: u8) -> Self {
+        Self {
+            phase: 0,
+            input_count,
+            pending: false,
+        }
+    }
+}
+
+impl StepBack<{ FIXED_KERNEL_STORAGE_PORTS_PER_NODE }> for CollectingHostBack {
     fn step(
         &mut self,
         io: &mut StepIo<{ FIXED_KERNEL_STORAGE_PORTS_PER_NODE }>,

@@ -2,7 +2,13 @@ plot pete-memory (
     >> candidate: ExperienceCandidate
     retained: RetainedExperience >>
 ) {
-    memory: pete/memory-retain
-    candidate >> memory.candidate
-    memory.retained >> retained
+    project: pete/project-retention
+    select: pete/select-memory
+    store: pete/store-selected-memory
+
+    candidate >> project.candidate
+    project.forwarded >> store.candidate
+    project.request >> select.request
+    select.decision >> store.decision
+    store.retained >> retained
 }
