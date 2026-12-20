@@ -32,6 +32,31 @@ struct AcceptedRender {
     lost: bool,
 }
 
+struct ReservedWrite<'a> {
+    render: &'a mut AcceptedRender,
+    candidate: RenderBlock,
+}
+
+impl ReservedWrite<'_> {
+    fn samples(&self) -> &[i16] {
+        &self.candidate.samples[..self.candidate.len]
+    }
+
+    // The caller supplies the count actually accepted by the device. Dropping
+    // the reservation before completion leaves accepted history untouched.
+    fn complete(mut self, accepted: usize) -> Result<(), Refusal> {
+        if accepted == 0 || accepted > self.candidate.len {
+            return Err(Refusal::InvalidExtent);
+        }
+        self.candidate.len = accepted;
+        let tail = (self.render.head + self.render.count) % BUFFERED_BLOCKS;
+        self.render.blocks[tail] = Some(self.candidate);
+        self.render.count += 1;
+        self.render.accepted_end = self.candidate.start + accepted as u64;
+        Ok(())
+    }
+}
+
 impl AcceptedRender {
     fn for_stream(stream: u64) -> Self {
         Self {
@@ -55,9 +80,14 @@ impl AcceptedRender {
         Ok(())
     }
 
-    // Called with the exact prefix the playback device accepted. A staged
-    // block or an unsuccessful write cannot call this boundary.
-    fn accept(&mut self, stream: u64, start: u64, samples: &[i16]) -> Result<(), Refusal> {
+    // This reservation precedes the device call. The exclusive borrow keeps
+    // the slot available until the caller consumes or releases the reservation.
+    fn reserve(
+        &mut self,
+        stream: u64,
+        start: u64,
+        samples: &[i16],
+    ) -> Result<ReservedWrite<'_>, Refusal> {
         self.check_stream(stream)?;
         if samples.is_empty() || samples.len() > MAX_BLOCK {
             return Err(Refusal::InvalidExtent);
@@ -65,7 +95,7 @@ impl AcceptedRender {
         if start != self.accepted_end {
             return Err(Refusal::Discontinuous);
         }
-        let end = start
+        start
             .checked_add(samples.len() as u64)
             .ok_or(Refusal::InvalidExtent)?;
         if self.count == BUFFERED_BLOCKS {
@@ -73,15 +103,14 @@ impl AcceptedRender {
         }
         let mut owned = [0; MAX_BLOCK];
         owned[..samples.len()].copy_from_slice(samples);
-        let tail = (self.head + self.count) % BUFFERED_BLOCKS;
-        self.blocks[tail] = Some(RenderBlock {
-            start,
-            len: samples.len(),
-            samples: owned,
-        });
-        self.count += 1;
-        self.accepted_end = end;
-        Ok(())
+        Ok(ReservedWrite {
+            render: self,
+            candidate: RenderBlock {
+                start,
+                len: samples.len(),
+                samples: owned,
+            },
+        })
     }
 
     fn observe_device_cursor(&mut self, stream: u64, cursor: u64) -> Result<(), Refusal> {
@@ -123,8 +152,12 @@ fn acceptance_and_device_progress_are_both_required() {
         render.observe_device_cursor(5, 1),
         Err(Refusal::BeyondAccepted)
     );
-    render.accept(5, 0, &[10, 20]).unwrap();
-    render.accept(5, 2, &[30]).unwrap();
+    render
+        .reserve(5, 0, &[10, 20])
+        .unwrap()
+        .complete(2)
+        .unwrap();
+    render.reserve(5, 2, &[30]).unwrap().complete(1).unwrap();
     assert_eq!(render.take_completed(), None);
     render.observe_device_cursor(5, 1).unwrap();
     assert_eq!(render.take_completed(), None);
@@ -140,17 +173,24 @@ fn acceptance_and_device_progress_are_both_required() {
 fn pressure_keeps_the_next_exact_range_and_a_gap_does_not_replace_it() {
     let mut render = AcceptedRender::for_stream(5);
     for frame in 0..BUFFERED_BLOCKS as u64 {
-        render.accept(5, frame, &[frame as i16]).unwrap();
+        render
+            .reserve(5, frame, &[frame as i16])
+            .unwrap()
+            .complete(1)
+            .unwrap();
     }
     let next = BUFFERED_BLOCKS as u64;
-    assert_eq!(render.accept(5, next, &[88]), Err(Refusal::Full));
+    assert_eq!(
+        render.reserve(5, next, &[88]).map(|_| ()),
+        Err(Refusal::Full)
+    );
     render.observe_device_cursor(5, 1).unwrap();
     assert_eq!(render.take_completed().unwrap().start, 0);
     assert_eq!(
-        render.accept(5, next + 1, &[88]),
+        render.reserve(5, next + 1, &[88]).map(|_| ()),
         Err(Refusal::Discontinuous)
     );
-    render.accept(5, next, &[88]).unwrap();
+    render.reserve(5, next, &[88]).unwrap().complete(1).unwrap();
     render.observe_device_cursor(5, next + 1).unwrap();
     for frame in 1..=next {
         assert_eq!(render.take_completed().unwrap().start, frame);
@@ -160,7 +200,11 @@ fn pressure_keeps_the_next_exact_range_and_a_gap_does_not_replace_it() {
 #[test]
 fn stream_loss_discards_pending_reference_and_replacement_cannot_reuse_it() {
     let mut render = AcceptedRender::for_stream(5);
-    render.accept(5, 0, &[10, 20]).unwrap();
+    render
+        .reserve(5, 0, &[10, 20])
+        .unwrap()
+        .complete(2)
+        .unwrap();
     render.observe_device_cursor(5, 1).unwrap();
     assert_eq!(
         render.observe_device_cursor(5, 0),
@@ -173,5 +217,40 @@ fn stream_loss_discards_pending_reference_and_replacement_cannot_reuse_it() {
     render.lose_stream(5).unwrap();
     assert_eq!(render.take_completed(), None);
     assert_eq!(render.observe_device_cursor(5, 2), Err(Refusal::StreamLost));
-    assert_eq!(render.accept(6, 0, &[30]), Err(Refusal::WrongStream));
+    assert_eq!(
+        render.reserve(6, 0, &[30]).map(|_| ()),
+        Err(Refusal::WrongStream)
+    );
+}
+
+#[test]
+fn partial_and_cancelled_writes_publish_only_the_accepted_prefix() {
+    let mut render = AcceptedRender::for_stream(5);
+    {
+        let cancelled = render.reserve(5, 0, &[10, 20, 30]).unwrap();
+        assert_eq!(cancelled.samples(), &[10, 20, 30]);
+    }
+    assert_eq!(
+        render.observe_device_cursor(5, 1),
+        Err(Refusal::BeyondAccepted)
+    );
+
+    let write = render.reserve(5, 0, &[10, 20, 30]).unwrap();
+    assert_eq!(write.samples(), &[10, 20, 30]);
+    write.complete(2).unwrap();
+    render.observe_device_cursor(5, 2).unwrap();
+    let first = render.take_completed().unwrap();
+    assert_eq!(&first.samples[..first.len], &[10, 20]);
+
+    let remainder = render.reserve(5, 2, &[30]).unwrap();
+    assert_eq!(remainder.complete(2), Err(Refusal::InvalidExtent));
+    assert_eq!(
+        render.observe_device_cursor(5, 3),
+        Err(Refusal::BeyondAccepted)
+    );
+    render.reserve(5, 2, &[30]).unwrap().complete(1).unwrap();
+    render.observe_device_cursor(5, 3).unwrap();
+    let final_frame = render.take_completed().unwrap();
+    assert_eq!(final_frame.start, 2);
+    assert_eq!(&final_frame.samples[..final_frame.len], &[30]);
 }
