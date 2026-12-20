@@ -134,6 +134,23 @@ impl<'admission> PlaybackRenderReference<'admission> {
         Ok(())
     }
 
+    /// A planned consumer names the exact stream whose PCM it expects.
+    pub fn copy_observed_for(
+        &self,
+        stream: u64,
+        clock: &MonotonicClockIdentity,
+        first_frame: u64,
+        output: &mut [[i16; 2]],
+    ) -> Result<(), RenderReferenceRefusal> {
+        if clock != self.clock {
+            return Err(RenderReferenceRefusal::WrongClock);
+        }
+        if stream != self.stream {
+            return Err(RenderReferenceRefusal::InvalidStream);
+        }
+        self.copy_observed(first_frame, output)
+    }
+
     /// Copy the exact already-observed interval into another planned stage.
     /// A refusal leaves the destination and the retained interval unchanged.
     pub fn copy_observed(
