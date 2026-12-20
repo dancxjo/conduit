@@ -21,6 +21,17 @@ impl StdHost {
             &config, image, checked, catalog,
         )?;
         let recognition = InitialWhisper::prepare(&config, image, checked, recognizer)?;
+        let ryan = checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND)
+            .then(|| {
+                super::initial_bases::ryan::InitialRyan::prepare(
+                    &config, image, catalog, checked, &memory,
+                )
+            })
+            .transpose()?;
         #[cfg(target_os = "linux")]
         let ollama = super::ollama::InitialOllama::stage_if_selected(
             &config, image, catalog, checked, &memory,
@@ -31,6 +42,7 @@ impl StdHost {
             catalog,
             InitialBases {
                 recognition: Some(recognition),
+                ryan,
                 #[cfg(target_os = "linux")]
                 ollama,
                 memory: Some(memory),

@@ -105,7 +105,9 @@ impl Selection {
                     base.initialization.is_some()
                         && !matches!(
                             base.kind.as_str(),
-                            "speech/recognizer" | conduit_std_offers::OLLAMA_BASE_KIND
+                            "speech/recognizer"
+                                | conduit_std_offers::OLLAMA_BASE_KIND
+                                | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
                         )
                 })
             {
