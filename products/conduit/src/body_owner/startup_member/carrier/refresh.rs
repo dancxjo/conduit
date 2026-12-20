@@ -4,6 +4,33 @@ use super::*;
 const REFRESH_LEAD_MILLIS: u64 = 8_000;
 const REFRESH_READ_LIMIT: Duration = Duration::from_secs(2);
 
+#[derive(Clone, Copy)]
+enum RefreshReply {
+    Challenge,
+    Acknowledgment,
+}
+
+impl RefreshReply {
+    fn failure(self, error: ReceiveError) -> &'static str {
+        match (self, error) {
+            (Self::Challenge, ReceiveError::Waiting) => "startup refresh challenge timed out",
+            (Self::Challenge, ReceiveError::Unknown) => "startup refresh challenge outcome unknown",
+            (Self::Challenge, ReceiveError::Malformed) => {
+                "startup refresh challenge reply malformed"
+            }
+            (Self::Acknowledgment, ReceiveError::Waiting) => {
+                "startup refresh acknowledgment timed out"
+            }
+            (Self::Acknowledgment, ReceiveError::Unknown) => {
+                "startup refresh acknowledgment outcome unknown"
+            }
+            (Self::Acknowledgment, ReceiveError::Malformed) => {
+                "startup refresh acknowledgment reply malformed"
+            }
+        }
+    }
+}
+
 impl Carrier {
     pub(in super::super) fn refresh_if_due(
         &mut self,
@@ -34,7 +61,7 @@ impl Carrier {
             session_id,
             challenge,
             member_signature,
-        } = self.receive_refresh(expiry)?
+        } = self.receive_refresh(expiry, RefreshReply::Challenge)?
         else {
             return Err("startup refresh requires a fresh member challenge".into());
         };
@@ -56,7 +83,7 @@ impl Carrier {
             challenge: challenge.clone(),
             owner_signature: Signature(owner_signature),
         })?;
-        match self.receive_refresh(expiry)? {
+        match self.receive_refresh(expiry, RefreshReply::Acknowledgment)? {
             Reply::Refreshed { session_id } if session_id == self.session_id => {
                 self.authenticated = Some(challenge);
                 Ok(())
@@ -65,7 +92,7 @@ impl Carrier {
         }
     }
 
-    fn receive_refresh(&mut self, expiry: u64) -> Result<Reply, String> {
+    fn receive_refresh(&mut self, expiry: u64, phase: RefreshReply) -> Result<Reply, String> {
         let now = crate::durable_host::current_time_millis()?;
         let left = expiry
             .checked_sub(now)
@@ -79,7 +106,7 @@ impl Carrier {
             ))
             .map_err(|_| "startup refresh timeout unavailable")?;
         self.receive_reply()
-            .map_err(|_| "startup refresh reply outcome unknown".into())
+            .map_err(|error| phase.failure(error).into())
     }
 }
 
@@ -102,6 +129,22 @@ mod tests {
     use super::*;
     use conduit_body::FederationPeer;
     use conduit_core::{LineSecurity, OfferGeneration};
+
+    #[test]
+    fn interrupted_refresh_preserves_the_failed_reply_phase_and_kind() {
+        assert_eq!(
+            RefreshReply::Challenge.failure(ReceiveError::Waiting),
+            "startup refresh challenge timed out"
+        );
+        assert_eq!(
+            RefreshReply::Acknowledgment.failure(ReceiveError::Unknown),
+            "startup refresh acknowledgment outcome unknown"
+        );
+        assert_eq!(
+            RefreshReply::Acknowledgment.failure(ReceiveError::Malformed),
+            "startup refresh acknowledgment reply malformed"
+        );
+    }
 
     #[test]
     fn refresh_cannot_replace_the_selected_play_transport_or_budget() {
