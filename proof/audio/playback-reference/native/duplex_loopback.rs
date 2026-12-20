@@ -1,6 +1,7 @@
 //! Fenced loopback fixture joining native render custody and raw PCM recognition.
 
 mod acoustic_fit;
+mod live_capture;
 mod live_face;
 mod live_output;
 mod live_overlap;
@@ -368,7 +369,6 @@ fn main() {
         }
         std::thread::sleep(Duration::from_micros(500));
     }
-    drop(microphone);
     drop(speaker);
 
     if overlap {
@@ -384,11 +384,13 @@ fn main() {
         )
         .unwrap();
         pipe.flush().unwrap();
-        live.finish(&mut pipe, reply.as_mut()).unwrap();
+        drop(pipe);
+        live.finish(reply.as_mut(), &microphone).unwrap();
         rendering.mark_lost();
         return;
     }
     drop(pipe);
+    drop(microphone);
     let output = output_pair.qualified();
     let capture = capture_pair.qualified();
     let mut bounds = PcmRenderAlignmentBounds {

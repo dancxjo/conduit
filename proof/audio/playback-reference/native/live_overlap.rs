@@ -202,8 +202,8 @@ impl LiveOverlap {
 
     pub fn finish(
         &self,
-        output: &mut impl Write,
         reply: Option<&mut super::live_output::FixtureSpeechOutput>,
+        microphone: &super::FixturePcm,
     ) -> io::Result<()> {
         assert!(self.projected > 0);
         let echo: PlaybackEchoSummary = self.echo.summary();
@@ -228,7 +228,7 @@ impl LiveOverlap {
             self.maximum_wait.as_micros(),
         );
         if let Some(pcm) = &self.recognition_pcm {
-            super::live_turn::exchange(pcm, &self.echo, output, reply)?;
+            super::live_turn::exchange(pcm, &self.echo, reply, microphone)?;
         }
         Ok(())
     }

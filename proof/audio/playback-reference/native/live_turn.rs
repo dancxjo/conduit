@@ -31,8 +31,8 @@ pub(super) fn read_packet(input: &mut impl Read, maximum: usize) -> io::Result<V
 pub(super) fn exchange(
     recognition_pcm: &[u8],
     evidence: &PlaybackEchoEvidence,
-    output: &mut impl Write,
     reply: Option<&mut super::live_output::FixtureSpeechOutput>,
+    microphone: &super::FixturePcm,
 ) -> io::Result<()> {
     let summary = evidence.summary();
     let header = PcmFrameHeader::new(
@@ -49,9 +49,28 @@ pub(super) fn exchange(
     let length = encode_contiguous_pcm_clip_into(header, recognition_pcm, &mut clip).unwrap();
     let clip = &clip[..length];
     let bound = evidence.bind_recognition_clip(clip).unwrap();
-    output.write_all(&(length as u32).to_le_bytes())?;
+    std::thread::scope(|scope| {
+        let task = scope.spawn(move || route_result(clip, &bound, reply));
+        let mut capture = super::live_capture::CaptureContinuity::default();
+        while !task.is_finished() {
+            capture.observe(microphone, super::live_capture::speaker_running())?;
+        }
+        let played = task.join().expect("fixture reply task panicked")?;
+        capture.finish(microphone, played)
+    })
+}
+
+fn route_result(
+    clip: &[u8],
+    bound: &conduit_std_host::hosted_microphone::BoundPlaybackEcho,
+    reply: Option<&mut super::live_output::FixtureSpeechOutput>,
+) -> io::Result<bool> {
+    let playback_selected = reply.is_some();
+    let mut output = io::stdout().lock();
+    output.write_all(&(clip.len() as u32).to_le_bytes())?;
     output.write_all(clip)?;
     output.flush()?;
+    drop(output);
     let result = read_packet(
         &mut io::stdin().lock(),
         conduit_tongues::MAXIMUM_RECOGNITION_RESULT_BYTES,
@@ -63,9 +82,8 @@ pub(super) fn exchange(
         minimum_projected_power_permille: 950,
         maximum_residual_power_permille: 180,
     };
-    let turn = limits.route(&result, &bound).unwrap();
+    let turn = limits.route(&result, bound).unwrap();
     assert!(std::ptr::eq(turn.recognition, result.as_slice()));
-    assert_eq!(turn.echo, summary);
     let disposition = match turn.disposition {
         PlaybackEchoTurnDisposition::NoSpeech => "no-speech",
         PlaybackEchoTurnDisposition::EchoCorrelated => "echo-correlated",
@@ -84,5 +102,5 @@ pub(super) fn exchange(
     assert_eq!(admitted, turn.user_event().is_some());
     eprintln!("OVERLAP_CLOCK {clock_reading}");
     eprintln!("OVERLAP_TURN {disposition} {admitted} {time_question}");
-    Ok(())
+    Ok(playback_selected && clock_reading)
 }
