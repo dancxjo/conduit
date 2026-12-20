@@ -1,26 +1,151 @@
 //! Staged original-counter raw/model/Scene preparation; no detached Host.
 use super::*;
+use crate::durable_host::presentation::native_route::NativeConnection;
 use conduit_std_host::selected_native_mask::{NativeMaskPreparation, NativeMaskPresentation};
 use conduitos::{native_face_mask::NativeFaceMaskError, product_bases::RetiredNativeMaskEvidence};
 use std::io::Write;
 
+enum DesktopRouteResult {
+    Connected(FundedNativeContext<NativeConnection>),
+    Refreshed(FundedNativeContext<NativeRoute>),
+    Acknowledged(FundedNativeContext<NativeRoute>, bool),
+}
+
+pub(super) struct PendingConnection {
+    worker: Option<std::thread::JoinHandle<Result<DesktopRouteResult, String>>>,
+    offer: [u8; 32],
+}
+
+impl Drop for PendingConnection {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl NativeDesktop {
-    pub(super) fn connect(
+    fn start_route_work(
+        &mut self,
+        offer: [u8; 32],
+        work: impl FnOnce() -> Result<DesktopRouteResult, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.connection.is_some() {
+            return Err("native route exchange is already pending".into());
+        }
+        let worker = std::thread::Builder::new()
+            .name("conduit-native-route".into())
+            .spawn(work)
+            .map_err(|error| format!("start native route worker: {error}"))?;
+        self.connection = Some(PendingConnection {
+            worker: Some(worker),
+            offer,
+        });
+        Ok(())
+    }
+
+    pub(super) fn progress_connection(
         &mut self,
         runtime: &mut DurableHostRuntime,
         output: &mut Scanout<'_>,
     ) -> Result<(), String> {
+        use crate::durable_host::presentation::native_route::offer_digest;
+        if let Some(pending) = self.connection.as_ref() {
+            if !pending
+                .worker
+                .as_ref()
+                .expect("retained route worker")
+                .is_finished()
+            {
+                return Ok(());
+            }
+            let mut pending = self.connection.take().expect("finished route exchange");
+            let result = pending
+                .worker
+                .take()
+                .expect("finished route worker")
+                .join()
+                .map_err(|_| "native route worker failed")??;
+            let actual = runtime.presentation_host_mut()?.advertisement();
+            if pending.offer != offer_digest(actual)? {
+                return Err("native route result differs from current Host advertisement".into());
+            }
+            return match result {
+                DesktopRouteResult::Connected(carrier) => {
+                    if let NativeConnection::Returned { prior, credential } = carrier.get() {
+                        durable_host::membership::retain_returned_membership(
+                            &self.state,
+                            prior,
+                            credential,
+                            actual,
+                        )?;
+                        self.next_refresh = Instant::now();
+                        return Ok(());
+                    }
+                    // SAFETY: selecting the already retained route adds no backing.
+                    self.carrier = Some(unsafe {
+                        carrier.complete(|result| match result {
+                            NativeConnection::Ready(route) => Ok(route),
+                            NativeConnection::Returned { .. } => {
+                                Err("native connection route absent".into())
+                            }
+                        })
+                    }?);
+                    self.present(runtime, output)
+                }
+                DesktopRouteResult::Refreshed(carrier) => {
+                    self.carrier = Some(carrier);
+                    self.retire_presentation(runtime, output)?;
+                    self.present(runtime, output)
+                }
+                DesktopRouteResult::Acknowledged(carrier, accepted) => {
+                    self.carrier = Some(carrier);
+                    if !accepted {
+                        return Err("native owner refused stale Face; no input or replay".into());
+                    }
+                    let shown = self
+                        .model
+                        .as_ref()
+                        .and_then(|model| model.get().shown.as_ref())
+                        .ok_or("native Mask did not acknowledge scanout")?;
+                    self.carrier
+                        .as_ref()
+                        .expect("acknowledged carrier")
+                        .get()
+                        .check_show(shown)?;
+                    self.available = true;
+                    self.input_fence = true;
+                    self.fence_reported = false;
+                    self.next_refresh = Instant::now() + Duration::from_secs(15);
+                    self.reported_failure = None;
+                    eprintln!("native desktop current Show acknowledged");
+                    Ok(())
+                }
+            };
+        }
+
         let host = runtime.presentation_host_mut()?;
         let actual = host.advertisement();
+        let offer = offer_digest(actual)?;
         let bytes =
-            crate::durable_host::presentation::native_carrier_policy::managed_context_bytes()?;
-        // SAFETY: Root's scoped carrier policy covers all managed raw/metadata/
-        // inflater workspaces. TLS/SDL baseline remains independent and explicit.
-        let carrier = unsafe {
-            host.prepare_native_context(bytes, bytes, || NativeRoute::connect(&self.state, actual))
+            crate::durable_host::presentation::native_carrier_policy::managed_context_bytes()?
+                .checked_add(
+                    crate::durable_host::presentation::native_route::connection_input_bytes(
+                        &self.state,
+                    )?,
+                )
+                .ok_or("native connection context accounting overflow")?;
+        // SAFETY: the route policy covers the native carrier, with the
+        // owned advertisement and path capture charged before cloning.
+        let input = unsafe {
+            host.prepare_native_context(bytes, bytes, || Ok((self.state.clone(), actual.clone())))
         }?;
-        self.carrier = Some(carrier);
-        self.present(runtime, output)
+        self.start_route_work(offer, move || {
+            // SAFETY: the original allowance covers the admitted connection
+            // inputs and the bounded native route result.
+            unsafe { input.complete(|(state, actual)| NativeRoute::connect(&state, &actual)) }
+                .map(DesktopRouteResult::Connected)
+        })
     }
     pub(super) fn refresh(
         &mut self,
@@ -30,14 +155,14 @@ impl NativeDesktop {
         self.capture_reading(runtime, output)?;
         self.available = false;
         self.pending_input_feedback = None;
-        self.carrier
-            .as_mut()
-            .ok_or("native carrier absent")?
-            .with_mut(NativeRoute::refresh)?;
-        // Release the prior Scene and model before funding their replacements.
-        // Keep scanout stable while the new Show is prepared and acknowledged.
-        self.retire_presentation(runtime, output)?;
-        self.present(runtime, output)
+        let offer = crate::durable_host::presentation::native_route::offer_digest(
+            runtime.presentation_host_mut()?.advertisement(),
+        )?;
+        let mut carrier = self.carrier.take().ok_or("native carrier absent")?;
+        self.start_route_work(offer, move || {
+            carrier.with_mut(NativeRoute::refresh)?;
+            Ok(DesktopRouteResult::Refreshed(carrier))
+        })
     }
     fn present(
         &mut self,
@@ -151,20 +276,14 @@ impl NativeDesktop {
             .shown
             .as_ref()
             .ok_or("native Mask did not acknowledge scanout")?;
-        self.available = self
-            .carrier
-            .as_mut()
-            .ok_or("native carrier absent")?
-            .with_mut(|carrier| carrier.acknowledge(shown))?;
-        self.input_fence = true;
-        self.fence_reported = false;
-        self.next_refresh = Instant::now() + Duration::from_secs(15);
-        if !self.available {
-            return Err("native owner refused stale Face; no input or replay".into());
-        }
-        self.reported_failure = None;
-        eprintln!("native desktop current Show acknowledged");
-        Ok(())
+        let offer =
+            crate::durable_host::presentation::native_route::offer_digest(host.advertisement())?;
+        let shown = shown.clone();
+        let mut carrier = self.carrier.take().ok_or("native carrier absent")?;
+        self.start_route_work(offer, move || {
+            let accepted = carrier.with_mut(|carrier| carrier.acknowledge(&shown))?;
+            Ok(DesktopRouteResult::Acknowledged(carrier, accepted))
+        })
     }
     fn capture_reading(
         &mut self,
