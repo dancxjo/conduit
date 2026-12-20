@@ -90,6 +90,7 @@ fn verify_drive_reply(refuse: bool) {
         offer_digest: [0; 32],
         transport_binding: pin,
         authenticated: None,
+        pending_refresh: None,
         deadline_request: None,
         timeout: deadline,
         workspace: conduit_std_host::StdHost::new()

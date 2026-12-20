@@ -1,7 +1,7 @@
 //! Original owner custody of Prepared receipts and the durable Started cut.
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
-use super::{carrier::Carrier, Owner, StartupMemberSelection};
+use super::{Owner, StartupMemberSelection, carrier::Carrier};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_plan_lowering::lowering::RemoteCordDirection;
@@ -309,10 +309,15 @@ impl Owner {
     ) -> Result<bool, String> {
         self.require_committed_fragment_cohort(cohort)?;
         let mut ready = true;
+        let mut renewed = false;
         for member in &mut cohort.prepared {
-            member
-                .carrier
-                .refresh_if_due(self, &member.selection, cohort.run.deadline())?;
+            if !renewed {
+                renewed = member.carrier.refresh_if_due(
+                    self,
+                    &member.selection,
+                    cohort.run.deadline(),
+                )?;
+            }
             ready &= member.carrier.advance_fragment_cords(&member.receipt)?;
         }
         Ok(ready)
@@ -332,10 +337,15 @@ impl Owner {
             cords_terminal: true,
             pressured: false,
         };
+        let mut renewed = false;
         for member in &mut cohort.prepared {
-            member
-                .carrier
-                .refresh_if_due(self, &member.selection, cohort.run.deadline())?;
+            if !renewed {
+                renewed = member.carrier.refresh_if_due(
+                    self,
+                    &member.selection,
+                    cohort.run.deadline(),
+                )?;
+            }
             let progress = match member.carrier.drive_fragments(&member.receipt)? {
                 super::carrier::DriveReply::Progress(progress) => progress,
                 super::carrier::DriveReply::Refused(code) => {

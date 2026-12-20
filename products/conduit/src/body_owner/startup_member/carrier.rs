@@ -3,12 +3,12 @@ use super::*;
 use crate::durable_host_control::startup_member::{Command, Progress, Reply, Session, Signature};
 use conduit_body::{BodyBiographyEvidence, BodyPlan, BodyPlayIdentity, FederationChallenge, Wake};
 use conduit_std_host::{
+    MemberFragmentPreparationReceipt, RunControl, RunControlRequestId,
     body_execution::{
         DelegatedBodyPreparationReceipt, DelegatedBodyTerminalReceipt,
         StartupMemberControlWorkspace, StartupOwnerChallenge,
     },
     secure_websocket::SecureWebSocketClientLine,
-    MemberFragmentPreparationReceipt, RunControl, RunControlRequestId,
 };
 use serde::Serialize;
 use sha2::Digest;
@@ -33,6 +33,7 @@ pub(super) struct Carrier {
     offer_digest: [u8; 32],
     transport_binding: [u8; 32],
     authenticated: Option<Box<StartupOwnerChallenge>>,
+    pending_refresh: Option<refresh::PreparedRefresh>,
     deadline_request: Option<RunControlRequestId>,
     timeout: Duration,
     workspace: Arc<Mutex<StartupMemberControlWorkspace>>,
@@ -115,6 +116,7 @@ impl Carrier {
             offer_digest: [0; 32],
             transport_binding: candidate.authentication.transport_binding_sha256,
             authenticated: None,
+            pending_refresh: None,
             deadline_request: Some(RunControlRequestId::new("owner/member-deadline")?),
             timeout: Duration::from_millis(u64::from(candidate.attempt_timeout_millis)),
             workspace,
