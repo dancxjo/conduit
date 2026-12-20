@@ -95,6 +95,7 @@ impl Selection {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
         let native = self.requires_scanout()?;
+        let ambient_selected = super::ambient::selected(&checked);
         if let Some(recognizer) = checked
             .configuration()
             .bases
@@ -124,6 +125,7 @@ impl Selection {
             );
         }
         if !native
+            && !ambient_selected
             && checked.configuration().bases.iter().any(|base| {
                 base.kind == "audio/microphone"
                     || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
@@ -154,7 +156,6 @@ impl Selection {
                 speaker.as_ref(),
             );
         }
-        let ambient_selected = super::ambient::selected(&checked);
         #[cfg(target_os = "linux")]
         let ambient_cache = _installed
             .map(|(state_dir, installation)| {
@@ -197,6 +198,10 @@ impl Selection {
                 if mask.input().is_some() && mask.picture_frame() {
                     continue;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if ambient_selected && !native && base.kind == conduit_std_offers::OLLAMA_BASE_KIND {
+                continue;
             }
             if base.initialization.is_some()
                 && !matches!(

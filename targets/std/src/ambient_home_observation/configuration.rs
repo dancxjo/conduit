@@ -207,6 +207,10 @@ impl crate::StdHost {
                 prepare_playback_on(&config, image, catalog, checked, selected, &memory)
             })
             .transpose()?;
+        #[cfg(target_os = "linux")]
+        let ollama = crate::image_initialization::InitialOllama::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         Self::from_selected_initial_bases(
             config.clone(),
             image,
@@ -216,6 +220,8 @@ impl crate::StdHost {
                 compiler,
                 cpu,
                 creche,
+                #[cfg(target_os = "linux")]
+                ollama,
                 playback,
                 memory: Some(memory),
                 ..InitialBases::default()

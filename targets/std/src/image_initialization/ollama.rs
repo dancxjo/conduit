@@ -13,7 +13,7 @@ pub(crate) struct InitialOllama {
 }
 
 impl InitialOllama {
-    pub(super) fn stage_if_selected(
+    pub(crate) fn stage_if_selected(
         config: &StdHostConfig,
         image: &HostImage,
         catalog: &MakeCatalog,

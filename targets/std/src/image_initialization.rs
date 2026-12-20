@@ -26,6 +26,8 @@ pub(crate) use finite_microphone::InitialMicrophone;
 mod initial_bases;
 #[cfg(target_os = "linux")]
 mod ollama;
+#[cfg(target_os = "linux")]
+pub(crate) use ollama::InitialOllama;
 mod playback;
 mod presentation;
 mod quantity_face;
