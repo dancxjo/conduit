@@ -39,6 +39,8 @@ use conduit_std_host::{
 mod common_episode_loop;
 #[path = "../../../semantics/face/tests/common/mod.rs"]
 mod face_fixture;
+#[path = "committed_chat_face_stream/ollama.rs"]
+mod ollama;
 
 const HUMAN_TURN: &str = "tongues/proof/introduction/turn";
 
@@ -73,18 +75,21 @@ fn committed_chat_face_publishes_prefix_before_generation_closes() {
 #[test]
 #[ignore = "requires an explicitly selected installed eSpeak executable, engine and data"]
 fn spoken_mask_produces_first_reply_pcm_before_generation_closes() {
+    publishing_proof(Some(selected_speech_provider()));
+}
+
+fn selected_speech_provider() -> EspeakDiscovery {
     let required = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
-    let discovery = EspeakDiscovery::inspect(
+    EspeakDiscovery::inspect(
         &required("CONDUIT_PROOF_ESPEAK"),
         &required("CONDUIT_PROOF_ESPEAK_DATA"),
         "en-us",
         &[required("CONDUIT_PROOF_ESPEAK_ENGINE")],
     )
-    .unwrap();
-    publishing_proof(Some(discovery));
+    .unwrap()
 }
 
-fn publishing_proof(discovery: Option<EspeakDiscovery>) {
+fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
     let mut startup = StartupCatalog::new();
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
@@ -105,6 +110,11 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )
     .unwrap();
+    (startup, profile)
+}
+
+fn publishing_proof(discovery: Option<EspeakDiscovery>) {
+    let (startup, profile) = publication_catalogs();
     let checked = check_syntax_document(&parse_syntax_document(SOURCE), &startup).unwrap();
     let plot = expand_canonical_plot_for_authoring(&checked, "publication", &profile).unwrap();
     let base = StdHost::new_with_composition(

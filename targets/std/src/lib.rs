@@ -592,6 +592,8 @@ fn add_local_model_offers(
         conduit_std_offers::house_prompt_std_offer(),
         conduit_std_offers::body_chat_prompt_std_offer(),
         conduit_std_offers::body_chat_turn_prompt_std_offer(),
+        conduit_std_offers::committed_chat_face_offer(),
+        conduit_std_offers::generated_speech_commit_offer(),
         conduit_std_offers::episode_compose_offer(),
         conduit_std_offers::episode_experience_compose_offer(),
         conduit_std_offers::episode_recall_experience_offer(),
