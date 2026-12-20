@@ -32,9 +32,9 @@ fn spoken_and_typed_values_can_share_one_checked_conversation() {
     assert_eq!(count(BODY_CHAT_PROMPT_KIND), 1);
     assert_eq!(count("chat/authored-state"), 1);
     assert_eq!(count("llm/generate-reply-events"), 1);
-    assert_eq!(count("speech/reply-segment"), 1);
+    assert_eq!(count("speech/commit-streaming-replies"), 1);
     assert!(authored.expanded.connections.iter().any(|cord| {
-        cord.source_port_id.as_str() == "segment" && cord.sink_port_id.as_str() == "body-reply"
+        cord.source_port_id.as_str() == "segments" && cord.sink_port_id.as_str() == "body-reply"
     }));
     assert!(!authored
         .expanded

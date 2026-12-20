@@ -228,3 +228,66 @@ fn reply_finishes_only_after_the_face_marker_and_the_last_speaker_receipt() {
     assert!(mask.is_complete().unwrap());
     assert!(mask.next_segment_up_to(1024).unwrap().is_none());
 }
+
+#[test]
+fn configured_chat_retains_a_full_reply_while_the_first_packet_drains() {
+    use conduit_tongues::StreamingSpeechCommitter;
+
+    let configuration = ChatFaceConfiguration {
+        title: "Pete".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Connection".into(),
+        maximum_message_bytes: 256,
+        maximum_history_items: 48,
+    };
+    let mut prepared = conduit_chat::PreparedChatFace::new(configuration.clone()).unwrap();
+    let mut chat = ChatFaceState::new(configuration).unwrap();
+    for _ in 0..16 {
+        chat.receive(b"Older chat message.").unwrap();
+    }
+    let text = "Go now. ".repeat(32);
+    assert_eq!(text.len(), 256);
+    let mut producer = StreamingSpeechCommitter::new(STREAM).unwrap();
+    let opening = producer.push(&text[..11]).unwrap();
+    let [first_segment] = opening.as_slice() else {
+        panic!("generation must commit the first sentence before advancing");
+    };
+    let first = commit(&mut chat, first_segment.sequence, &first_segment.text);
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let first_packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(first_packet.segment.text, first_segment.text);
+
+    let mut rest = producer.push(&text[11..]).unwrap();
+    rest.extend(producer.close().unwrap());
+    assert_eq!(rest.len(), 31);
+    for segment in &rest {
+        commit(&mut chat, segment.sequence, &segment.text);
+    }
+    chat.complete_reply(STREAM, 31).unwrap();
+    assert_eq!(chat.history_len(), 48);
+    let latest = chat.face().unwrap();
+    assert_eq!(prepared.project(&chat).unwrap(), &latest);
+    assert_eq!(
+        mask.refresh(latest.clone(), available_mask_show(&latest)),
+        Err(SpokenFaceRefusal::SpeechPressure.into())
+    );
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&first_packet)))
+        .unwrap()
+        .unwrap();
+    mask.refresh(latest.clone(), available_mask_show(&latest))
+        .unwrap();
+
+    for expected in &rest {
+        let packet = mask.next_segment_up_to(1024).unwrap().unwrap();
+        assert_eq!(packet.segment.text, expected.text);
+        assert_eq!(packet.face_revision, latest.revision);
+        mask.acknowledge(SpokenDelivery::Completed(receipt(&packet)))
+            .unwrap()
+            .unwrap();
+    }
+    assert!(mask.is_complete().unwrap());
+    assert!(mask.next_segment_up_to(1024).unwrap().is_none());
+}

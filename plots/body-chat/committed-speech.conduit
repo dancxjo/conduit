@@ -4,7 +4,8 @@ plot body-chat (
     >> spoken-turn: ChatMessage...|
     face: Face...| >>
 ) {
-    ui: chat/authored-state(title = "Body Chat", history-label = "Conversation", input-label = "Message", submit-label = "Send", status-label = "Body", maximum-history-items = 16, maximum-message-bytes = 256)
+    # Keep the recent 16 rows and the full 32-segment reply visible during playback.
+    ui: chat/authored-state(title = "Body Chat", history-label = "Conversation", input-label = "Message", submit-label = "Send", status-label = "Body", maximum-history-items = 48, maximum-message-bytes = 256)
     submit: chat/submit(action = "chat/send", maximum-message-bytes = 256)
     available: boolean/literal(value = true)
     availability: chat/current-connection
