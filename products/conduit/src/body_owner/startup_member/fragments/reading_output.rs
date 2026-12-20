@@ -371,6 +371,7 @@ impl ReadingOutput {
                         .next_reply
                         .checked_add(1)
                         .ok_or("spoken reply identity exhausted")?;
+                    eprintln!("rehearsal speech lookahead staged ordinal={ordinal}");
                     self.lookahead = Some(InFlightReading::prepare(
                         segment,
                         ordinal,
@@ -444,6 +445,7 @@ impl ReadingOutput {
             if let Some(completed) = completed {
                 self.last_reading = Some(completed);
             }
+            let played = audio.is_some();
             if let Some(audio) = audio {
                 if self.recent_speaker_text.len() == RECENT_SPEAKER_PACKETS {
                     self.recent_speaker_text.pop_front();
@@ -455,6 +457,11 @@ impl ReadingOutput {
                     audio,
                 });
             }
+            eprintln!(
+                "rehearsal speech drain ordinal={} played={played} next_submitted={}",
+                self.next_reply,
+                self.lookahead.as_ref().map_or(0, |packet| packet.submitted)
+            );
             self.pending = self.lookahead.take().filter(|_| played && !ended);
             self.next_reply = self
                 .next_reply
