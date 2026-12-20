@@ -9,7 +9,7 @@ struct Scripted {
     effects: Arc<AtomicUsize>,
     address: u8,
     register: u8,
-    response: u8,
+    response: &'static [u8],
 }
 impl I2cProvider for Scripted {
     fn transact(
@@ -19,10 +19,11 @@ impl I2cProvider for Scripted {
     ) -> Result<usize, I2cDisposition> {
         assert_eq!(transaction.address(), self.address);
         assert_eq!(transaction.write(), &[self.register]);
-        assert_eq!(input.len(), 1);
+        assert_eq!(input.len(), self.response.len());
+        assert_eq!(usize::from(transaction.read_length()), self.response.len());
         self.effects.fetch_add(1, Ordering::SeqCst);
-        input[0] = self.response;
-        Ok(1)
+        input.copy_from_slice(self.response);
+        Ok(input.len())
     }
     fn revoke(&mut self) {
         self.effects.fetch_add(100, Ordering::SeqCst);
@@ -54,23 +55,48 @@ enum Wrapping {
     Read,
     Drop,
     Bme,
+    Battery,
 }
 #[test]
 fn bme280_source_initializer_and_action_issue_identity_read_through_native_kernel() {
     run_register(Wrapping::Bme);
 }
 
+#[test]
+fn max1704x_battery_uses_one_admitted_read_and_publishes_a_typed_observation() {
+    run_register(Wrapping::Battery);
+}
+
 fn run_register(wrapping: Wrapping) {
-    let wrapped = !matches!(wrapping, Wrapping::None | Wrapping::Bme);
+    let wrapped = matches!(wrapping, Wrapping::Field | Wrapping::Read | Wrapping::Drop);
+    let battery = matches!(wrapping, Wrapping::Battery);
     let bme = matches!(wrapping, Wrapping::Bme);
     let dropped = matches!(wrapping, Wrapping::Drop);
 
     let effects = Arc::new(AtomicUsize::new(0));
     let provider = || Scripted {
         effects: effects.clone(),
-        address: if bme { 0x76 } else { 0x55 },
-        register: if bme { 0xd0 } else { 0x12 },
-        response: if bme { 0x60 } else { 0xa5 },
+        address: if battery {
+            0x36
+        } else if bme {
+            0x76
+        } else {
+            0x55
+        },
+        register: if battery {
+            0x02
+        } else if bme {
+            0xd0
+        } else {
+            0x12
+        },
+        response: if battery {
+            &[0xce, 0x90, 0x5d, 0x12]
+        } else if bme {
+            &[0x60]
+        } else {
+            &[0xa5]
+        },
     };
     let source = include_str!("../../../../../../plots/device-protocols/i2c-register.conduit");
     let declaration = if matches!(wrapping, Wrapping::Field) {
@@ -87,14 +113,18 @@ fn run_register(wrapping: Wrapping) {
         .replace("type I2cRegisterWrite", declaration)
         .replace("query: I2cRegisterRead...|", "query: WrappedRead...|")
         .replacen("    query >> ({", selector, 1);
-    let source = if bme {
+    let source = if battery {
+        include_str!("../../../../../../plots/device-protocols/max1704x.conduit")
+    } else if bme {
         BME_FIRST_CALL_SOURCE
     } else if wrapped {
         wrapped_source.as_str()
     } else {
         source
     };
-    let name = if bme {
+    let name = if battery {
+        "max1704x-read"
+    } else if bme {
         "bme280-first-call"
     } else {
         "i2c-register-read"
@@ -140,7 +170,7 @@ fn run_register(wrapping: Wrapping) {
         .iter()
         .find(|gear| {
             gear.implementation_id.as_str() == expression_host_call::IMPLEMENTATION
-                && (!bme
+                && (!(bme || battery)
                     || fragment.fore_ports.iter().any(|fore| {
                         fore.direction == PortDirection::Input
                             && fore.placement_id == gear.placement_id
@@ -212,28 +242,32 @@ fn run_register(wrapping: Wrapping) {
     let mut play = PreparedProtocolPlay::prepare(definition, ready, table, handle, claim).unwrap();
     play.start().unwrap();
     let ty = program.input_type.clone();
-    let StructuredInfoTypeShape::Record { fields, .. } = ty.shape() else {
-        panic!("query")
-    };
-    let values = fields
-        .iter()
-        .map(|field| {
-            StructuredFieldValue::new(
-                field.name(),
-                StructuredInfoValue::leaf(
-                    field.value_type().clone(),
-                    vec![if field.name() == "address" {
-                        if bme { 0x76 } else { 0x55 }
-                    } else {
-                        0x12
-                    }],
+    let query = if battery {
+        StructuredInfoValue::leaf(ty, vec![]).unwrap()
+    } else {
+        let StructuredInfoTypeShape::Record { fields, .. } = ty.shape() else {
+            panic!("query")
+        };
+        let values = fields
+            .iter()
+            .map(|field| {
+                StructuredFieldValue::new(
+                    field.name(),
+                    StructuredInfoValue::leaf(
+                        field.value_type().clone(),
+                        vec![if field.name() == "address" {
+                            if bme { 0x76 } else { 0x55 }
+                        } else {
+                            0x12
+                        }],
+                    )
+                    .unwrap(),
                 )
-                .unwrap(),
-            )
-            .unwrap()
-        })
-        .collect();
-    let query = StructuredInfoValue::record(ty, values).unwrap();
+                .unwrap()
+            })
+            .collect();
+        StructuredInfoValue::record(ty, values).unwrap()
+    };
     let query = if let Some(ty) = selector_input {
         if matches!(wrapping, Wrapping::Field) {
             StructuredInfoValue::record(
@@ -254,7 +288,11 @@ fn run_register(wrapping: Wrapping) {
     } else {
         query
     };
-    let encoded = query.canonical_bytes().unwrap();
+    let encoded = if battery {
+        vec![]
+    } else {
+        query.canonical_bytes().unwrap()
+    };
     play.admit_input(
         &input_port.port_id,
         0,
@@ -288,19 +326,44 @@ fn run_register(wrapping: Wrapping) {
     }
     assert_eq!(sequence, Some(0));
     assert_eq!(effects.load(Ordering::SeqCst), 1);
-    let mut encoder =
-        crate::i2c_base::result::PreparedI2cResultEncoder::new(&I2cContract::prepare().unwrap())
-            .unwrap();
-    assert_eq!(
-        output.encoded,
-        encoder
-            .completed(1, &[if bme { 0x60 } else { 0xa5 }])
-            .unwrap()
-    );
     let result = StructuredInfoValue::from_canonical_bytes(&output.encoded).unwrap();
-    assert!(
-        matches!(result.shape(), StructuredInfoValueShape::Variant { tag, .. } if tag == "completed")
-    );
+    if battery {
+        let StructuredInfoValueShape::Variant {
+            tag: "sampled",
+            payload,
+        } = result.shape()
+        else {
+            panic!("expected one battery observation: {result:?}");
+        };
+        let StructuredInfoValueShape::Record(fields) = payload.shape() else {
+            panic!("expected telemetry fields");
+        };
+        for (name, expected) in [
+            ("microvolts", 4_131_250_u64),
+            ("soc_256ths_percent", 23_826),
+        ] {
+            let field = fields.iter().find(|field| field.name() == name).unwrap();
+            assert!(
+                matches!(field.value().shape(), StructuredInfoValueShape::Leaf(bytes) if bytes == expected.to_le_bytes())
+            );
+        }
+    } else {
+        let mut encoder = crate::i2c_base::result::PreparedI2cResultEncoder::new(
+            &I2cContract::prepare().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            output.encoded,
+            encoder.completed(1, provider().response).unwrap()
+        );
+        assert!(matches!(
+            result.shape(),
+            StructuredInfoValueShape::Variant {
+                tag: "completed",
+                ..
+            }
+        ));
+    }
     for _ in 0..100 {
         play.step().unwrap();
     }
