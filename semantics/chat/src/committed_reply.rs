@@ -13,6 +13,7 @@ use crate::{
 
 pub const CHAT_MESSAGE_AUTHOR_PROPERTY: &str = "chat/author";
 pub const CHAT_REPLY_SEGMENT_PROPERTY: &str = "chat/committed-reply";
+pub const CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY: &str = "chat/closed-body-reply-turn";
 const MAXIMUM_REPLY_SEGMENT_WIRE_BYTES: u32 = conduit_face::MAX_FACE_VALUE_BYTES;
 
 pub(crate) fn reply_segment_subject(segment: &BodyChatReplySegment) -> String {

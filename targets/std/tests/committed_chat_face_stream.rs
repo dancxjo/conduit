@@ -10,10 +10,6 @@ use conduit_core::{
     TerminalDisposition,
 };
 use conduit_face::{Face, FacePropertyValue};
-use conduit_language::{
-    LanguageCoverage, LanguageExternalIdentity, LanguageId, LanguageMappingDeclaration,
-    LanguageRequest, LanguageVarietyPolicy,
-};
 use conduit_planner::{
     default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
     ForeBoundaryKey, PlanningOptions,
@@ -23,13 +19,7 @@ use conduit_plot::{
     ProfileCatalog, StartupCatalog,
 };
 use conduit_std_host::{
-    hosted_speech_synthesis::EspeakDiscovery,
-    hosted_wav_artifact::WavArtifactSelection,
-    spoken_face_mask::{
-        ChatReplyPosition, SpokenBatchDelivery, SpokenFaceRefusal, SpokenFaceSession,
-        SpokenTurnOutcome,
-    },
-    spoken_face_stream_execution::execute_spoken_batch_on_attached_artifact_host,
+    hosted_speech_synthesis::EspeakDiscovery, spoken_face_mask::ChatReplyPosition,
     BodyLiveForeAdmission, BodyLiveForeQueue, ExternalForeDelivery, ExternalForeInput,
     ExternalForeOutputAdapter, RunControl, RunControlRequestId, StdHost, StdHostComposition,
     StdHostConfig, TimerAdapter,
@@ -41,6 +31,10 @@ mod common_episode_loop;
 mod face_fixture;
 #[path = "committed_chat_face_stream/ollama.rs"]
 mod ollama;
+
+#[path = "committed_chat_face_stream/speech.rs"]
+mod speech;
+use speech::{selected_speech_provider, SpokenProof};
 
 const HUMAN_TURN: &str = "tongues/proof/introduction/turn";
 
@@ -76,17 +70,6 @@ fn committed_chat_face_publishes_prefix_before_generation_closes() {
 #[ignore = "requires an explicitly selected installed eSpeak executable, engine and data"]
 fn spoken_mask_produces_first_reply_pcm_before_generation_closes() {
     publishing_proof(Some(selected_speech_provider()));
-}
-
-fn selected_speech_provider() -> EspeakDiscovery {
-    let required = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
-    EspeakDiscovery::inspect(
-        &required("CONDUIT_PROOF_ESPEAK"),
-        &required("CONDUIT_PROOF_ESPEAK_DATA"),
-        "en-us",
-        &[required("CONDUIT_PROOF_ESPEAK_ENGINE")],
-    )
-    .unwrap()
 }
 
 fn publication_catalogs() -> (StartupCatalog, ProfileCatalog) {
@@ -214,6 +197,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
         control: &control,
         segments: Vec::new(),
         saw_request: false,
+        saw_reply_close: false,
         speech,
     };
     std::thread::scope(|scope| {
@@ -266,6 +250,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     );
     assert!(ingress.status().kernel_closed);
     assert!(reader.saw_request);
+    assert!(reader.saw_reply_close);
     assert_eq!(
         std::fs::read_dir(artifacts.path()).unwrap().count(),
         if reader.speech.is_some() { 3 } else { 0 }
@@ -279,6 +264,7 @@ struct GatedReply<'a> {
     control: &'a RunControl,
     segments: Vec<String>,
     saw_request: bool,
+    saw_reply_close: bool,
     speech: Option<SpokenProof>,
 }
 
@@ -311,6 +297,20 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 && property.value == FacePropertyValue::Identity(HUMAN_TURN.into())
         }));
         let reply = committed_chat_replies(&face).map_err(|why| format!("reply: {why:?}"))?;
+        if face.properties.iter().any(|property| {
+            property.subject == "chat/history"
+                && property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+                && property.value == FacePropertyValue::Identity(HUMAN_TURN.into())
+        }) {
+            assert_eq!(self.segments.len(), 3);
+            assert_eq!(reply.len(), self.segments.len());
+            assert!(!self.saw_reply_close);
+            self.saw_reply_close = true;
+            let _ = self
+                .control
+                .request_stop(RunControlRequestId::new("proof/chat-face-observed")?);
+            return Ok(());
+        }
         if let Some(latest) = reply.last() {
             assert!(face.properties.iter().any(|property| {
                 property.subject == format!("chat/reply/1/{}", latest.index())
@@ -347,145 +347,8 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
                 self.ingress.close()?;
             }
             self.segments.push(latest.text().clone());
-            if self.segments.len() == 3 {
-                // The installed Current context remains live until explicitly stopped.
-                let _ = self
-                    .control
-                    .request_stop(RunControlRequestId::new("proof/chat-face-observed")?);
-            }
         }
         Ok(())
-    }
-}
-
-struct SpokenProof {
-    session: Option<SpokenFaceSession>,
-    speech_host: StdHost,
-    language: LanguageRequest,
-}
-
-impl SpokenProof {
-    fn new(discovery: EspeakDiscovery, artifacts: &std::path::Path) -> Self {
-        use conduit_plot::rust_binding::BoundedSequence;
-        let language = LanguageId::new("language/english".into()).unwrap();
-        let identity = discovery.provider_identity();
-        let mapping = LanguageMappingDeclaration::new(
-            LanguageExternalIdentity::new(identity.clone(), "en-us".into()).unwrap(),
-            language.clone(),
-            None,
-        )
-        .unwrap();
-        let coverage = LanguageCoverage::new(
-            identity,
-            BoundedSequence::try_from_iter([language.clone()]).unwrap(),
-            BoundedSequence::try_from_iter([mapping]).unwrap(),
-            "proof/english@1".into(),
-            BoundedSequence::try_from_iter([]).unwrap(),
-            false,
-        )
-        .unwrap();
-        let config = StdHostConfig {
-            host_id: "proof/spoken-chat-mask".into(),
-            boot_id: "proof/spoken-chat-mask-boot".into(),
-            offer_generation: OfferGeneration(1),
-        };
-        let artifact = WavArtifactSelection::per_play_root(
-            artifacts,
-            config.boot_id.clone(),
-            config.offer_generation,
-        )
-        .unwrap();
-        let adapter = discovery
-            .declare_language_coverage(coverage)
-            .unwrap()
-            .initialize(
-                config.host_id.clone(),
-                config.boot_id.clone(),
-                config.offer_generation,
-                "grant/proof/spoken-chat".into(),
-                Duration::from_secs(10),
-            )
-            .unwrap();
-        let mut speech_host =
-            StdHost::new_with_composition(config, StdHostComposition::minimal().with_text());
-        speech_host
-            .attach_espeak_speech_and_wav_artifact(adapter, artifact)
-            .unwrap();
-        Self {
-            session: None,
-            speech_host,
-            language: LanguageRequest::new(
-                language,
-                None,
-                LanguageVarietyPolicy::LanguageSufficient,
-            )
-            .unwrap(),
-        }
-    }
-
-    fn produce(
-        &mut self,
-        face: &Face,
-        position: ChatReplyPosition,
-        text: &str,
-    ) -> Result<u32, String> {
-        let show = face_fixture::available_mask_show(face);
-        let session = match &mut self.session {
-            Some(session) => {
-                session
-                    .refresh_silently(face.clone(), show.clone())
-                    .map_err(|why| format!("refresh spoken Mask: {why:?}"))?;
-                session
-            }
-            slot @ None => slot.insert(
-                SpokenFaceSession::new(face.clone(), show.clone())
-                    .map_err(|why| format!("prepare spoken Mask: {why:?}"))?,
-            ),
-        };
-        if position.index > 0 {
-            assert_eq!(
-                session.begin_body_reply(
-                    face,
-                    &show,
-                    ChatReplyPosition {
-                        turn: position.turn,
-                        index: position.index - 1,
-                    }
-                ),
-                Err(SpokenFaceRefusal::ChatReplyOutOfOrder)
-            );
-        }
-        session
-            .begin_body_reply(face, &show, position)
-            .map_err(|why| format!("begin Body reply: {why:?}"))?;
-        let batch = session
-            .next_batch()
-            .map_err(|why| format!("read Body reply: {why:?}"))?
-            .ok_or("spoken Mask did not produce a batch")?;
-        let [packet] = batch.segments.as_slice() else {
-            return Err("expected one exact reply sentence".into());
-        };
-        assert_eq!(&packet.segment.text, text);
-        assert_eq!(packet.chat_reply, Some(position));
-        let execution = execute_spoken_batch_on_attached_artifact_host(
-            face,
-            &show,
-            &batch,
-            &self.language,
-            &RunControl::default(),
-            &mut self.speech_host,
-        )
-        .map_err(|why| format!("produce spoken PCM: {why:?}"))?;
-        let pcm_bytes = execution.receipt.pcm_bytes;
-        let receipt = session
-            .acknowledge_batch(SpokenBatchDelivery::Completed(execution.receipt))
-            .map_err(|why| format!("acknowledge spoken PCM: {why:?}"))?
-            .ok_or("spoken Mask did not complete the reply segment")?;
-        assert_eq!(receipt.chat_reply, Some(position));
-        assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
-        assert_eq!(receipt.produced_pcm_bytes, u64::from(pcm_bytes));
-        assert!(pcm_bytes > 0);
-        Ok(pcm_bytes)
     }
 }
 

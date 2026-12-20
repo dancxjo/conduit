@@ -38,6 +38,7 @@ pub struct ChatFaceState {
     messages: VecDeque<MessageRow>,
     latest_reply_segment: Option<(u64, u16)>,
     latest_committed_human: Option<String>,
+    closed_body_reply_stream: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -84,6 +85,7 @@ impl ChatFaceState {
             messages: VecDeque::with_capacity(maximum_history_items),
             latest_reply_segment: None,
             latest_committed_human: None,
+            closed_body_reply_stream: false,
         })
     }
 
@@ -121,6 +123,7 @@ impl ChatFaceState {
         }
         self.receive_message(Some(BodyChatRole::Human), Some(turn_identity.into()), bytes)?;
         self.latest_committed_human = Some(turn_identity.into());
+        self.closed_body_reply_stream = false;
         Ok(())
     }
 
@@ -166,10 +169,24 @@ impl ChatFaceState {
         self.receive_reply(segment, None)
     }
 
+    /// Record a normal close of the committed reply Flow. This asserts
+    /// semantic completion only and carries no acoustic acknowledgement.
+    pub fn finish_body_reply_stream(&mut self) -> Result<(), ChatStateRefusal> {
+        if self.latest_committed_human.is_none() || self.closed_body_reply_stream {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        self.bump_revision()?;
+        self.closed_body_reply_stream = true;
+        Ok(())
+    }
+
     pub fn receive_reply_for_current_turn(
         &mut self,
         segment: BodyChatReplySegment,
     ) -> Result<(), ChatStateRefusal> {
+        if self.closed_body_reply_stream {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
         let identity = self
             .latest_committed_human
             .clone()
@@ -257,6 +274,17 @@ impl ChatFaceState {
                 value: FacePropertyValue::Count(self.configuration.maximum_message_bytes.into()),
             },
         ];
+        if let Some(turn) = self
+            .latest_committed_human
+            .as_ref()
+            .filter(|_| self.closed_body_reply_stream)
+        {
+            properties.push(FaceProperty {
+                subject: "chat/history".into(),
+                name: crate::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY.into(),
+                value: FacePropertyValue::Identity(turn.clone()),
+            });
+        }
         for row in &self.messages {
             let identity = match row {
                 MessageRow::Message { sequence, .. } => format!("chat/message/{sequence}"),

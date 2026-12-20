@@ -128,6 +128,7 @@ fn live_ollama_commits_pete_name_through_the_shared_face_and_spoken_mask() {
         speech: SpokenProof::new(selected_speech_provider(), artifacts.path()),
         started: Instant::now(),
         words: None,
+        saw_close: false,
     };
     std::thread::scope(|scope| {
         let (finished, wait) = std::sync::mpsc::channel();
@@ -149,6 +150,7 @@ fn live_ollama_commits_pete_name_through_the_shared_face_and_spoken_mask() {
         let _ = finished.send(());
         result.unwrap();
     });
+    assert!(reader.saw_close, "model reply did not reach normal closure");
     let words = reader
         .words
         .expect("live model must produce an acknowledged reply");
@@ -164,16 +166,35 @@ struct LiveReply<'a> {
     speech: SpokenProof,
     started: Instant,
     words: Option<String>,
+    saw_close: bool,
 }
 
 impl ExternalForeOutputAdapter for LiveReply<'_> {
     fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
-        if delivery.track != ConnectionTrack::Payload || self.words.is_some() {
+        if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }
         let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
+        if face.properties.iter().any(|entry| {
+            entry.subject == "chat/history"
+                && entry.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+                && entry.value == FacePropertyValue::Identity(HUMAN_TURN.into())
+        }) {
+            assert!(
+                self.words.is_some(),
+                "model closed without an acknowledged spoken reply"
+            );
+            self.saw_close = true;
+            let _ = self
+                .control
+                .request_stop(RunControlRequestId::new("proof/live-model-reply-observed")?);
+            return Ok(());
+        }
+        if self.words.is_some() {
+            return Ok(());
+        }
         let replies = committed_chat_replies(&face).map_err(|why| format!("chat Face: {why:?}"))?;
         if let Some(reply) = replies.first() {
             assert!(face.properties.iter().any(|entry| {
@@ -194,9 +215,6 @@ impl ExternalForeOutputAdapter for LiveReply<'_> {
                 self.started.elapsed().as_secs_f64() * 1000.0
             );
             self.words = Some(reply.text().clone());
-            let _ = self
-                .control
-                .request_stop(RunControlRequestId::new("proof/live-model-reply-observed")?);
         }
         Ok(())
     }

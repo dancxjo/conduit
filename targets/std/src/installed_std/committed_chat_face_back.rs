@@ -28,21 +28,24 @@ struct Conversation {
     chat: ChatFaceState,
     owner: Option<(conduit_body::BodyId, conduit_body::WakeId)>,
     stream: Option<String>,
+    closed: [bool; 2],
 }
 
 pub(super) struct CommittedChatFaceBack {
     current: Conversation,
     staged: Option<Conversation>,
     encoded: Vec<u8>,
-    closed: [bool; 2],
 }
 
 impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
     fn step(&mut self, io: &mut StepIo<PORTS>, bytes: &StepInputBytes<'_, PORTS>) -> StepOutcome {
+        self.encoded.clear();
         let input = [HUMAN, REPLY]
             .into_iter()
             .find_map(|port| bytes.input(port).map(|value| (port, value)));
-        if let Some((port, value)) = input {
+        let closes_reply = io.input_closed(REPLY) && !self.current.closed[usize::from(REPLY.0)];
+        let publishes_close = closes_reply && self.current.chat.latest_committed_human().is_some();
+        if input.is_some() || publishes_close {
             if !io.output_ready(FACE) {
                 return StepOutcome::Await;
             }
@@ -62,7 +65,13 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
                 return fail(FailureCode::InvalidInput, 4);
             }
             staged.owner = Some(owner);
-            if staged.admit(port, value).is_err() {
+            let revised = if let Some((port, value)) = input {
+                staged.admit(port, value)
+            } else {
+                staged.closed[usize::from(REPLY.0)] = true;
+                staged.chat.finish_body_reply_stream()
+            };
+            if revised.is_err() {
                 return fail(FailureCode::InvalidInput, 2);
             }
             let mut sign_ids = context.recent_sign_ids;
@@ -83,7 +92,6 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             }) else {
                 return fail(FailureCode::InvalidInput, 3);
             };
-            self.encoded.clear();
             if serde_json::to_writer(BoundedFaceWriter(&mut self.encoded), &face).is_err() {
                 return fail(FailureCode::StorageExhausted, 1);
             }
@@ -91,21 +99,34 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
             if !io.output_ready_for(FACE, length) {
                 return StepOutcome::Await;
             }
-            if io.consume(port).is_err() || io.send_prepared(FACE, length).is_err() {
+            let consumed = if let Some((port, _)) = input {
+                io.consume(port).map(|_| ())
+            } else {
+                io.consume_closed(REPLY)
+            };
+            if consumed.is_err() || io.send_prepared(FACE, length).is_err() {
                 return fail(FailureCode::WorkBudgetExhausted, 1);
             }
+            let complete = staged.closed.iter().all(|closed| *closed);
             self.staged = Some(staged);
-            return StepOutcome::Progress;
+            return if complete {
+                StepOutcome::Complete
+            } else {
+                StepOutcome::Progress
+            };
         }
 
         for port in [HUMAN, REPLY] {
-            let closed = &mut self.closed[usize::from(port.0)];
-            if io.input_closed(port) && !*closed {
+            let index = usize::from(port.0);
+            if io.input_closed(port) && !self.current.closed[index] {
                 if io.consume_closed(port).is_err() {
                     return fail(FailureCode::InvalidLifecycle, 1);
                 }
-                *closed = true;
-                return if self.closed.iter().all(|closed| *closed) {
+                let mut staged = self.current.clone();
+                staged.closed[index] = true;
+                let complete = staged.closed.iter().all(|closed| *closed);
+                self.staged = Some(staged);
+                return if complete {
                     StepOutcome::Complete
                 } else {
                     StepOutcome::Progress
@@ -116,7 +137,7 @@ impl<const PORTS: usize> StepBack<PORTS> for CommittedChatFaceBack {
     }
 
     fn prepared_output(&self, port: PortId) -> Option<&[u8]> {
-        (port == FACE && self.staged.is_some()).then_some(&self.encoded)
+        (port == FACE && self.staged.is_some() && !self.encoded.is_empty()).then_some(&self.encoded)
     }
 
     fn step_committed(&mut self) {
@@ -210,9 +231,9 @@ fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack
             chat,
             owner: None,
             stream: None,
+            closed: [false; 2],
         },
         staged: None,
         encoded: Vec::with_capacity(MAXIMUM_COMMITTED_CHAT_FACE_BYTES as usize),
-        closed: [false; 2],
     }))
 }

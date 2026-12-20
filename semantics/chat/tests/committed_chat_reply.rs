@@ -165,3 +165,42 @@ fn reply_cites_the_admitted_human_turn_even_after_its_row_is_evicted() {
         }));
     }
 }
+
+#[test]
+fn closing_a_body_reply_records_its_turn_and_allows_a_later_admitted_human() {
+    let mut state = chat(6);
+    let first = "tongues/proof/first/turn";
+    assert_eq!(
+        state.finish_body_reply_stream(),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    state
+        .receive_committed_human(first, b"Introduce yourself.")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 0, "Pete Oakesworth."))
+        .unwrap();
+    state.finish_body_reply_stream().unwrap();
+    let face = state.face().unwrap();
+    assert!(face.properties.iter().any(|property| {
+        property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY
+            && property.value == FacePropertyValue::Identity(first.into())
+    }));
+    assert_eq!(
+        state.receive_reply_for_current_turn(segment(1, 1, "Late sentence.")),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    state
+        .receive_committed_human("tongues/proof/next/turn", b"What are you doing?")
+        .unwrap();
+    state
+        .receive_reply_for_current_turn(segment(2, 0, "I am answering you."))
+        .unwrap();
+    let next = state.face().unwrap();
+    assert!(next.revision > face.revision);
+    assert!(!next
+        .properties
+        .iter()
+        .any(|property| property.name == conduit_chat::CHAT_CLOSED_BODY_REPLY_TURN_PROPERTY));
+    assert_eq!(committed_chat_replies(&next).unwrap().len(), 2);
+}
