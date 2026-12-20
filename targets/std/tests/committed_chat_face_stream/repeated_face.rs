@@ -66,6 +66,7 @@ fn live_mask_acknowledges_two_replies_in_one_wake() {
     let mut reader = Replies {
         context,
         ingress: &ingress,
+        control: &control,
         speech: SpokenProof::new(selected_speech_provider(), artifacts.path()),
         text: [String::new(), String::new()],
         last: None,
@@ -90,9 +91,22 @@ fn live_mask_acknowledges_two_replies_in_one_wake() {
             &control,
         );
         let _ = finished.send(());
-        result.unwrap();
+        let report = result.unwrap();
+        assert_eq!(
+            reader.closed,
+            2,
+            "observed {:?}; queue {:?}; last signs {:?}",
+            reader.text,
+            ingress.status(),
+            report
+                .observations
+                .iter()
+                .rev()
+                .take(12)
+                .map(|event| &event.kind)
+                .collect::<Vec<_>>()
+        );
     });
-    assert_eq!(reader.closed, 2, "observed {:?}", reader.text);
     assert!(
         reader.text[0].contains("Pete Oakesworth"),
         "{:?}",
@@ -126,6 +140,7 @@ fn submit(ingress: &BodyLiveForeQueue, id: &str, text: &str, sequence: u64) -> R
 struct Replies<'a> {
     context: conduit_body::BodyConversationContext,
     ingress: &'a BodyLiveForeQueue,
+    control: &'a RunControl,
     speech: SpokenProof,
     text: [String; 2],
     last: Option<ChatReplyPosition>,
@@ -182,7 +197,11 @@ impl ExternalForeOutputAdapter for Replies<'_> {
                     "Are you awake? Answer in one short sentence.",
                     1,
                 )?;
-                self.ingress.close().unwrap();
+                self.ingress.close()?;
+            } else {
+                let _ = self
+                    .control
+                    .request_stop(RunControlRequestId::new("proof/repeated-face-observed")?);
             }
         }
         Ok(())
