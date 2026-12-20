@@ -151,3 +151,95 @@ fn first_recall_and_oversized_identity_refuse_without_panicking() {
     assert_eq!(memory.retain(oversized, true), Err(MemoryRefusal::TooLarge));
     assert!(memory.records(true).unwrap().is_empty());
 }
+
+#[test]
+fn authored_memory_selection_changes_retention_without_granting_write_authority() {
+    use crate::PETE_MEMORY_POLICY_SOURCE;
+    use conduit_core::ConfigurationValue;
+    use conduit_plot::{PortableExpressionProgram, PreparedPortableExpressionEvaluator};
+
+    let program = |source| {
+        let checked =
+            check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
+        let authored = expand_canonical_plot_for_authoring(
+            &checked,
+            "pete/select-memory",
+            &ProfileCatalog::new(),
+        )
+        .unwrap();
+        let ConfigurationValue::Text(encoded) = &authored.expanded.gears[0].configuration[0].value
+        else {
+            panic!("expected checked selection policy");
+        };
+        PortableExpressionProgram::from_canonical_hex(encoded).unwrap()
+    };
+    let original = program(PETE_MEMORY_POLICY_SOURCE);
+    let changed = program(&PETE_MEMORY_POLICY_SOURCE.replace(
+        ".kind is body_biography ?",
+        ".kind is body_biography || .kind is model_derived ?",
+    ));
+    assert_eq!(original.input_type, changed.input_type);
+    assert_eq!(original.output_type, changed.output_type);
+
+    for (kind, selected) in [
+        (ExperienceKind::ObservedSign, false),
+        (ExperienceKind::HumanStatement, false),
+        (ExperienceKind::ModelDerived, false),
+        (ExperienceKind::ActionRequest, false),
+        (ExperienceKind::EffectResult, true),
+        (ExperienceKind::BodyBiography, true),
+        (ExperienceKind::OperatorCorrection, true),
+    ] {
+        for explicit_remember in [false, true] {
+            let mut experience = candidate("candidate", kind);
+            experience.explicit_remember = explicit_remember;
+            let bytes = experience
+                .retention_policy_input(&original.input_type)
+                .unwrap();
+            let mut prepared = PreparedPortableExpressionEvaluator::new(&original).unwrap();
+            let decision = prepared.evaluate(&bytes).unwrap();
+            let mut memory = BoundedAutobiography::new(1).unwrap();
+            assert_eq!(
+                memory.retain_policy_result(
+                    experience.clone(),
+                    false,
+                    &original.output_type,
+                    &decision
+                ),
+                Err(MemoryRefusal::AuthorityRefused),
+            );
+            let result = memory.retain_policy_result(
+                experience.clone(),
+                true,
+                &original.output_type,
+                &decision,
+            );
+            if selected || explicit_remember {
+                assert_eq!(result.unwrap().candidate, experience);
+            } else {
+                assert_eq!(result, Err(MemoryRefusal::NotSelected));
+                assert!(memory.records(true).unwrap().is_empty());
+            }
+        }
+    }
+    let mut model = candidate("model-derived", ExperienceKind::ModelDerived);
+    model.explicit_remember = false;
+    let bytes = model.retention_policy_input(&changed.input_type).unwrap();
+    let mut prepared = PreparedPortableExpressionEvaluator::new(&changed).unwrap();
+    let decision = prepared.evaluate(&bytes).unwrap();
+    let mut memory = BoundedAutobiography::new(1).unwrap();
+    assert_eq!(
+        memory
+            .retain_policy_result(model.clone(), true, &changed.output_type, &decision)
+            .unwrap()
+            .candidate,
+        model,
+    );
+    let another = candidate("another", ExperienceKind::EffectResult);
+    let bytes = another.retention_policy_input(&changed.input_type).unwrap();
+    let decision = prepared.evaluate(&bytes).unwrap();
+    assert_eq!(
+        memory.retain_policy_result(another, true, &changed.output_type, &decision),
+        Err(MemoryRefusal::CapacityPressure),
+    );
+}

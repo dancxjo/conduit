@@ -45,11 +45,24 @@ fn main() {
     let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("cognition_types.rs");
     fs::write(path, generated.source).unwrap();
 
-    println!("cargo:rerun-if-changed=plots/energy-classification.conduit");
-    let policy = parse_syntax_document(include_str!("plots/energy-classification.conduit"));
+    generate_policy_bindings(
+        "plots/energy-classification.conduit",
+        include_str!("plots/energy-classification.conduit"),
+        "energy_policy_types.rs",
+    );
+    generate_policy_bindings(
+        "../../plots/pete-memory/retention-policy.conduit",
+        include_str!("../../plots/pete-memory/retention-policy.conduit"),
+        "memory_policy_types.rs",
+    );
+}
+
+fn generate_policy_bindings(path: &str, source: &str, output: &str) {
+    println!("cargo:rerun-if-changed={path}");
+    let policy = parse_syntax_document(source);
     let checked = check_syntax_document(&policy, &StartupCatalog::new()).unwrap();
     let generated =
         generate_rust_bindings(&checked.native_types, &RustBindingOptions::default()).unwrap();
-    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("energy_policy_types.rs");
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(output);
     fs::write(path, generated.source).unwrap();
 }
