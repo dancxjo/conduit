@@ -291,6 +291,15 @@ fn main() {
             (shift as usize, 1.0, 12, 40, 8.0)
         };
     bounds.acoustic_delay_ns = shift as u64 * 62_500;
+    if acoustic {
+        acoustic_fit::inspect_holdout(&raw, physical_prediction as usize + shift, &coefficients);
+        // Calibration indexes by lag from the newest sample. The runtime FIR
+        // consumes coefficients in chronological sample order.
+        coefficients.reverse();
+        // The exact acoustic onset is only located to about one sample.
+        // Bound the independent timing uncertainty in the held-out stage.
+        bounds.acoustic_uncertainty_ns = 62_500;
+    }
 
     let mut projection =
         PreparedPlaybackProjection::new(OUTPUT_STREAM, INPUT_STREAM, bounds, coefficients).unwrap();
@@ -300,6 +309,7 @@ fn main() {
     let mut projected_blocks = 0;
     let mut unprojected_blocks = 0;
     let mut warming_blocks = 0;
+    let mut phase_corrected_blocks = 0;
     for block in holdout_start..55 {
         let first = (block * BLOCK * 3) as u64;
         let alignment = align_pcm_render_frame(
@@ -335,6 +345,12 @@ fn main() {
             PlaybackProjectionOutcome::Recognition(RecognitionProjectionOutcome::Projected) => {
                 projected_blocks += 1;
             }
+            PlaybackProjectionOutcome::Recognition(
+                RecognitionProjectionOutcome::PhaseCorrected { .. },
+            ) => {
+                projected_blocks += 1;
+                phase_corrected_blocks += 1;
+            }
             _ => {
                 unprojected_blocks += 1;
                 assert_eq!(derived, mic);
@@ -366,7 +382,7 @@ fn main() {
         Err(hosted_audio::RenderReferenceRefusal::Lost)
     );
     println!(
-        "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"projected_holdout_blocks\":{projected_blocks},\"unprojected_holdout_blocks\":{unprojected_blocks},\"warming_blocks\":{warming_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
+        "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"projected_holdout_blocks\":{projected_blocks},\"unprojected_holdout_blocks\":{unprojected_blocks},\"warming_blocks\":{warming_blocks},\"phase_corrected_blocks\":{phase_corrected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
         output.frame,
     );
     assert!(

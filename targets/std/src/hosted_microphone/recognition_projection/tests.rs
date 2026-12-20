@@ -172,3 +172,69 @@ fn calibrated_prediction_can_only_be_attenuated_when_its_gain_overestimates_echo
     );
     assert!(output.iter().all(|sample| sample.abs() <= 1));
 }
+
+#[test]
+fn asymmetric_filter_coefficients_follow_chronological_order() {
+    let mut filter = [0; PLAYBACK_FILTER_TAPS];
+    filter[PLAYBACK_FILTER_TAPS - 2] = 16384; // One sample behind, gain 1/2.
+    filter[PLAYBACK_FILTER_TAPS - 4] = -8192; // Three samples behind, gain -1/4.
+    let mut state = PreparedRecognitionProjection::new(CAPTURE, PLAYBACK, 2, filter).unwrap();
+    let rendered = core::array::from_fn::<_, FRAMES, _>(|i| 4 * (i as i16 - 80));
+    let external = core::array::from_fn::<_, FRAMES, _>(|i| (i % 5) as i16 - 2);
+    let observed = core::array::from_fn::<_, FRAMES, _>(|i| {
+        rendered[(i + FRAMES - 1) % FRAMES] / 2 - rendered[(i + FRAMES - 3) % FRAMES] / 4
+            + external[i]
+    });
+    let mut output = [0; FRAMES];
+    project(&mut state, 0, &observed, &rendered, &mut output);
+    project(&mut state, FRAMES as u64, &observed, &rendered, &mut output);
+    assert_eq!(
+        project(
+            &mut state,
+            (2 * FRAMES) as u64,
+            &observed,
+            &rendered,
+            &mut output
+        ),
+        RecognitionProjectionOutcome::Projected
+    );
+    assert_eq!(output, external);
+}
+
+#[test]
+fn phase_correction_stays_inside_the_admitted_alignment_uncertainty() {
+    let mut state = prepared();
+    let render = core::array::from_fn::<_, FRAMES, _>(|i| 2 * ((i * i * 17 % 1021) as i16 - 510));
+    let raw = core::array::from_fn::<_, FRAMES, _>(|i| render[(i + FRAMES - 1) % FRAMES] / 2);
+    let mut output = [0; FRAMES];
+    for frame in [0, FRAMES as u64] {
+        project(&mut state, frame, &raw, &render, &mut output);
+    }
+    assert_eq!(
+        project(&mut state, 2 * FRAMES as u64, &raw, &render, &mut output),
+        RecognitionProjectionOutcome::PhaseCorrected { delay_frames: 1 }
+    );
+    assert_eq!(output[0], raw[0]);
+    assert!(output[1..].iter().all(|sample| *sample == 0));
+
+    let alignment = PcmRenderAlignment {
+        capture_frame: 3 * FRAMES as u64,
+        uncertainty_frames: 0,
+    };
+    assert_eq!(
+        state.project(
+            CAPTURE,
+            alignment.capture_frame,
+            &raw,
+            Some(AlignedPlayback {
+                playback_stream: PLAYBACK,
+                capture_stream: CAPTURE,
+                alignment: &alignment,
+                samples: &render,
+            }),
+            &mut output,
+        ),
+        Ok(RecognitionProjectionOutcome::WeakReference)
+    );
+    assert_eq!(output, raw);
+}

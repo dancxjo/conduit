@@ -6,6 +6,7 @@ use conduit_audio::PcmRenderAlignment;
 pub const PLAYBACK_FILTER_TAPS: usize = 192;
 /// Ten milliseconds on the 16 kHz recognition grid.
 pub const MAXIMUM_RECOGNITION_PROJECTION_FRAMES: usize = 160;
+const MAXIMUM_PHASE_CORRECTION: u64 = 2;
 
 /// Borrowed playback reference resampled onto the microphone's recognition grid.
 /// The caller supplies device-observed playback custody and the exact alignment.
@@ -19,6 +20,7 @@ pub struct AlignedPlayback<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecognitionProjectionOutcome {
     Projected,
+    PhaseCorrected { delay_frames: i8 },
     WarmingUp,
     WeakReference,
     MissingReference,
@@ -51,6 +53,8 @@ pub struct PreparedRecognitionProjection {
 }
 
 impl PreparedRecognitionProjection {
+    /// Coefficients follow chronological sample order: the final tap
+    /// multiplies the newest playback sample.
     pub fn new(
         capture_stream: u64,
         playback_stream: u64,
@@ -159,14 +163,27 @@ impl PreparedRecognitionProjection {
             recognition.copy_from_slice(raw);
             return Ok(Outcome::WarmingUp);
         }
-        let Some(gain_q15) = supported_gain(raw, prediction) else {
+        let radius = playback
+            .alignment
+            .uncertainty_frames
+            .min(MAXIMUM_PHASE_CORRECTION) as usize;
+        let delay = supported_delay(raw, prediction, radius);
+        let PredictionOverlap {
+            observed,
+            predicted,
+            offset,
+        } = overlap(raw, prediction, delay);
+        let Some((gain_q15, _)) = supported_gain(observed, predicted) else {
             recognition.copy_from_slice(raw);
             return Ok(Outcome::WeakReference);
         };
+        recognition.copy_from_slice(raw);
         let mut input_energy = 0_i64;
         let mut output_energy = 0_i64;
-        for ((&observed, &predicted), output) in
-            raw.iter().zip(prediction.iter()).zip(&mut *recognition)
+        for ((&observed, &predicted), output) in observed
+            .iter()
+            .zip(predicted)
+            .zip(&mut recognition[offset..])
         {
             let subtraction = i64::from(predicted) * gain_q15 / (1 << 15);
             *output =
@@ -178,14 +195,65 @@ impl PreparedRecognitionProjection {
             recognition.copy_from_slice(raw);
             return Ok(Outcome::WeakReference);
         }
-        Ok(Outcome::Projected)
+        Ok(if delay == 0 {
+            Outcome::Projected
+        } else {
+            Outcome::PhaseCorrected {
+                delay_frames: delay,
+            }
+        })
     }
+}
+
+struct PredictionOverlap<'a> {
+    observed: &'a [i16],
+    predicted: &'a [i32],
+    offset: usize,
+}
+
+fn overlap<'a>(observed: &'a [i16], predicted: &'a [i32], delay: i8) -> PredictionOverlap<'a> {
+    let offset = delay.max(0) as usize;
+    let render_offset = (-delay).max(0) as usize;
+    let frames = observed.len() - delay.unsigned_abs() as usize;
+    PredictionOverlap {
+        observed: &observed[offset..offset + frames],
+        predicted: &predicted[render_offset..render_offset + frames],
+        offset,
+    }
+}
+
+/// Compare the same capture interior for every candidate in the admitted
+/// alignment uncertainty. Prefer nominal timing unless there is a distinct
+/// increase in explained capture energy.
+fn supported_delay(observed: &[i16], predicted: &[i32], radius: usize) -> i8 {
+    if radius == 0 || observed.len() <= 2 * radius {
+        return 0;
+    }
+    let end = observed.len() - radius;
+    let interior = &observed[radius..end];
+    let score = |delay: i8| {
+        let begin = radius.checked_add_signed(-isize::from(delay)).unwrap();
+        let count = interior.len();
+        supported_gain(interior, &predicted[begin..begin + count]).map_or(0, |(_, score)| score)
+    };
+    let nominal = score(0);
+    let mut best = nominal + nominal / 16;
+    let mut selected = 0;
+    let radius = radius as i8;
+    for delay in -radius..=radius {
+        let energy = score(delay);
+        if energy > best {
+            best = energy;
+            selected = delay;
+        }
+    }
+    selected
 }
 
 // Only attenuate when the independently aligned prediction agrees with the
 // observed PCM. The gain stays within the calibrated prediction. The caller
 // still owns speech event attribution and the original microphone observation.
-fn supported_gain(observed: &[i16], predicted: &[i32]) -> Option<i64> {
+fn supported_gain(observed: &[i16], predicted: &[i32]) -> Option<(i64, i128)> {
     let (mut observed_energy, mut predicted_energy, mut cross) = (0_i64, 0_i64, 0_i64);
     for (&observed, &predicted) in observed.iter().zip(predicted) {
         let (observed, predicted) = (i64::from(observed), i64::from(predicted));
@@ -199,11 +267,12 @@ fn supported_gain(observed: &[i16], predicted: &[i32]) -> Option<i64> {
     {
         return None;
     }
+    let explained_energy = i128::from(cross).pow(2) / i128::from(predicted_energy);
     if cross * 4 >= predicted_energy * 3 {
-        return Some(1 << 15);
+        return Some((1 << 15, explained_energy));
     }
     let gain = (i128::from(cross) << 15) / i128::from(predicted_energy);
-    i64::try_from(gain).ok()
+    Some((i64::try_from(gain).ok()?, explained_energy))
 }
 
 #[cfg(test)]

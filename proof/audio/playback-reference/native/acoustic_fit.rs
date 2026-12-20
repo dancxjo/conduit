@@ -134,3 +134,51 @@ mod tests {
         assert!(!calibration.usable());
     }
 }
+
+/// Diagnose time-local agreement without changing the held-out projection.
+/// Return clock displacement as well as polarity-aware normalized correlation.
+pub(super) fn inspect_holdout(
+    capture: &[i16],
+    calibrated_capture_start: usize,
+    coefficients: &[i16; PLAYBACK_FILTER_TAPS],
+) {
+    const BLOCKS_PER_WINDOW: usize = 6;
+    const FRAMES: usize = BLOCKS_PER_WINDOW * BLOCK;
+    for block in (25..55).step_by(BLOCKS_PER_WINDOW) {
+        let first = block * BLOCK;
+        let expected: [f64; FRAMES] = std::array::from_fn(|index| {
+            coefficients
+                .iter()
+                .enumerate()
+                .map(|(lag, coefficient)| {
+                    f64::from(*coefficient) * f64::from(excitation(first + index - lag))
+                })
+                .sum::<f64>()
+                / 32_768.0
+        });
+        let echo_energy: f64 = expected.iter().map(|sample| sample * sample).sum();
+        let score = |shift: i64| {
+            let start = (calibrated_capture_start + first)
+                .checked_add_signed(shift as isize)
+                .unwrap();
+            let observed = &capture[start..start + FRAMES];
+            let (power, dot) = observed
+                .iter()
+                .zip(expected)
+                .fold((0.0, 0.0), |(p, d), (y, x)| {
+                    let y = f64::from(*y);
+                    (p + y * y, d + y * x)
+                });
+            dot / (power * echo_energy).max(1.0).sqrt()
+        };
+        let (shift, best) = (-48..=48)
+            .map(|shift| (shift, score(shift)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        println!(
+            "{{\"acoustic_holdout_start_ms\":{},\"best_lag_capture_frames\":{shift},\"best_correlation\":{best:.3},\"unadjusted_correlation\":{:.3}}}",
+            block * 10,
+            score(0),
+        );
+    }
+}
