@@ -116,10 +116,16 @@ fn thirty_two_retained_frames_preserve_checkpoints_and_expose_trace_horizon() {
         .iter()
         .map(|memory| *memory.episode())
         .collect();
-    assert_eq!(retained, vec![30, 31, 32]);
+    assert!(
+        retained.len() > conduit_chat::MAXIMUM_EPISODE_RECALL,
+        "full episodes must survive beyond the four-record model recall ceiling"
+    );
+    assert_eq!(retained.last(), Some(&FRAME_COUNT));
     let (completed, candidate, rejected_bytes) = rejected_suffixes.last().unwrap();
     assert_eq!(*completed, FRAME_COUNT);
-    assert_eq!(candidate, &[29, 30, 31, 32]);
+    let mut expected = vec![retained[0] - 1];
+    expected.extend_from_slice(&retained);
+    assert_eq!(candidate, &expected);
     assert!(*rejected_bytes > conduit_chat::MAXIMUM_EPISODE_CHECKPOINT_BYTES);
     for memory in state.memories().get() {
         let number = *memory.episode();

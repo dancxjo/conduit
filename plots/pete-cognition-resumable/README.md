@@ -10,13 +10,15 @@ Each frame carries battery charge and charging state. The Situation Gear uses
 the reviewed homeostasis policy to add derived energy and safety context while
 preserving the raw observations.
 
-The checkpoint holds the completed episode count and at most four selected
-observations and actual attempt outcomes, within the same 8 KiB bound as resident memory. Oldest entries are evicted as needed
-to fit. Recovery checks the owner and count before any recalled history can enter
-a model request. A replacement Play continues the episode count in the same Wake.
-Recovery upgrades the previous successful-only checkpoint profiles. Selected
-observations made during provider loss retain their failure metadata and can
-be recalled after restart.
+The checkpoint holds the completed episode count and up to eight selected
+observations and actual attempt outcomes within the resident memory's 16 KiB
+bound. The last update names evictions due to the entry and byte limits.
+If a newly selected episode cannot fit, the update refuses. Recovery checks the
+owner and count before recalled history can enter a model request, whose limit
+remains 4 KiB. A replacement Play continues the episode count in the same Wake.
+Recovery upgrades earlier checkpoint profiles, including those that stored only
+successful outcomes. Newer checkpoints retain provider-loss metadata for recall
+after restart.
 
 Run `cargo xtask check pete-cognition` for the proof. It commits the first Play's
 checkpoint, reopens the journal, then selects the recovered bytes in a new
@@ -32,9 +34,13 @@ calls. All 33 checkpoints preserve their owner and ordered completion count;
 surviving memories remain complete. Each byte eviction is checked against the
 nearest excluded suffix, encoded only in the test after Play. The first run of
 this corrected contract retained episodes 30–32 in 8154 bytes; adding episode 29
-required 10257 bytes, exceeding the unchanged 8192-byte limit. Maximum model
+required 10257 bytes, exceeding that run’s 8192-byte limit. Maximum model
 request size was 3791/4096 bytes. The earlier exactly-four occupancy expectation
 was invalid, and its failed observations remain separate.
+
+With the 16 KiB profile and retention receipts, the same fenced workload
+kept episodes 27–32 in 15,139 bytes. Adding episode 26 would have required
+17,229 bytes. The largest model request was 3,906 bytes.
 
 The actual debug history retained 128 records and reported 692 evictions. Replay
 preserved the gap and unavailable parent ancestry with

@@ -58,7 +58,9 @@ pub const MAXIMUM_EPISODE_RECALL: usize = 4;
 pub const MAXIMUM_STORED_EPISODE_RECALL: usize = 8;
 pub const MAXIMUM_EPISODE_PROMPT_BYTES: usize = 4_096;
 pub const MAXIMUM_EPISODE_OBSERVATION_BYTES: usize = 1_024;
-pub const MAXIMUM_EPISODE_MEMORY_BYTES: usize = 8_192;
+/// Finite resident storage for full evidence and its retention receipt.
+/// The selected model request keeps its separate 4 KiB limit.
+pub const MAXIMUM_EPISODE_MEMORY_BYTES: usize = 16_384;
 // Persistence must preserve the resident cell's admitted retention policy.
 pub const MAXIMUM_EPISODE_CHECKPOINT_BYTES: usize = MAXIMUM_EPISODE_MEMORY_BYTES;
 pub const MAXIMUM_EPISODE_RECORD_BYTES: usize = 8_192;

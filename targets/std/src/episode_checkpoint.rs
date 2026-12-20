@@ -59,6 +59,14 @@ impl EpisodeCheckpointResidence {
         for (profile, maximum_value_bytes, migrate) in [
             (
                 episode_memory_state_type(),
+                8_192,
+                (|bytes: &[u8]| {
+                    decode_episode_checkpoint(bytes)?;
+                    Ok(bytes.to_vec())
+                }) as Migrate,
+            ),
+            (
+                episode_memory_state_type(),
                 4096,
                 (|bytes: &[u8]| {
                     decode_episode_checkpoint(bytes)?;
@@ -67,12 +75,12 @@ impl EpisodeCheckpointResidence {
             ),
             (
                 episode_checkpoint_v4_type(),
-                MAXIMUM_EPISODE_CHECKPOINT_BYTES as u32,
+                8_192,
                 migrate_episode_checkpoint_v4 as Migrate,
             ),
             (
                 episode_checkpoint_v3_type(),
-                MAXIMUM_EPISODE_CHECKPOINT_BYTES as u32,
+                8_192,
                 migrate_episode_checkpoint_v3 as Migrate,
             ),
             (
