@@ -1,5 +1,7 @@
 //! Selected direct speaker custody for ordered reply events.
-use super::{HostedPlaybackSelection, PlaybackFailure, PlaybackReport, PlaybackSession};
+use super::{
+    AlsaPlaybackTiming, HostedPlaybackSelection, PlaybackFailure, PlaybackReport, PlaybackSession,
+};
 use conduit_audio::{ObservedPcmDrain, PcmFrameHeader, PcmReplyEvent, ReplyPlaybackCompletion};
 use sha2::{Digest, Sha256};
 use std::task::Poll;
@@ -20,7 +22,10 @@ pub(crate) struct ReplyPlayback {
 impl ReplyPlayback {
     pub(super) fn new(selection: HostedPlaybackSelection) -> Self {
         Self {
-            speaker: PlaybackSession::resolved_direct(selection),
+            speaker: PlaybackSession::resolved_direct_with_timing(
+                selection,
+                AlsaPlaybackTiming::OBSERVED_REPLY,
+            ),
             next_reply: 0,
             next_segment: 0,
             has_frames: false,

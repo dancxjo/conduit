@@ -6,13 +6,16 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 
 use std::io::{self, Read, Write};
-use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin};
 use std::time::Instant;
 
 const MAXIMUM_DIAGNOSTIC_BYTES: usize = 4_096;
 
 #[cfg(target_os = "linux")]
 mod nonblocking;
+
+mod timing;
+pub(super) use timing::AlsaPlaybackTiming;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackLifecycle {
@@ -95,6 +98,7 @@ impl PlaybackMetrics {
 /// first admitted PCM block crosses the Host Call boundary.
 pub struct AlsaAplaySession {
     selection: HostedPlaybackSelection,
+    timing: AlsaPlaybackTiming,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Option<ChildStderr>,
@@ -109,13 +113,21 @@ pub struct AlsaAplaySession {
 
 impl AlsaAplaySession {
     pub fn resolved(selection: HostedPlaybackSelection) -> Self {
+        Self::resolved_with_timing(selection, AlsaPlaybackTiming::DIRECT)
+    }
+
+    pub(super) fn resolved_with_timing(
+        selection: HostedPlaybackSelection,
+        timing: AlsaPlaybackTiming,
+    ) -> Self {
         Self {
             selection,
+            timing,
             child: None,
             stdin: None,
             stderr: None,
             lifecycle: PlaybackLifecycle::ResolvedAvailable,
-            metrics: PlaybackMetrics::new(),
+            metrics: timing.metrics(),
             committed_pcm: Sha256::new(),
             expected_start_frame: None,
             play_started: None,
@@ -154,7 +166,7 @@ impl AlsaAplaySession {
         {
             self.poll_writes = false;
         }
-        self.metrics = PlaybackMetrics::new();
+        self.metrics = self.timing.metrics();
         self.committed_pcm = Sha256::new();
         self.expected_start_frame = None;
         self.play_started = None;
@@ -180,7 +192,7 @@ impl AlsaAplaySession {
             timing_class: "measured-hosted-best-effort",
             clock_correlation: "first-commit-monotonic-observed-no-hardware-timestamp-guarantee",
             controlled_staging_bytes: 0,
-            external_buffer_class: "configured-alsa-hw-8192-frames",
+            external_buffer_class: self.timing.external_buffer_class,
         }
     }
 
@@ -330,28 +342,9 @@ impl AlsaAplaySession {
             return Err(failure);
         }
         let target = self.selection.alsa_target();
-        let buffer_size = format!("--buffer-size={BUFFER_FRAMES}");
-        let mut child = Command::new("/usr/bin/aplay")
-            .args([
-                "--quiet",
-                "--file-type=raw",
-                "--format=S16_LE",
-                "--rate=48000",
-                "--channels=2",
-                "--period-size=256",
-                buffer_size.as_str(),
-                "--disable-resample",
-                "--disable-channels",
-                "--disable-format",
-                "--disable-softvol",
-                "--fatal-errors",
-                "--device",
-                target.as_str(),
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
+        let mut child = self
+            .timing
+            .spawn(&target)
             .map_err(|_| PlaybackFailure::OpenFailed)?;
         self.stdin = child.stdin.take();
         self.stderr = child.stderr.take();

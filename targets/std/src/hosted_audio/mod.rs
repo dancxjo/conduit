@@ -21,6 +21,7 @@ mod startup_chime_host;
 #[cfg(test)]
 pub(crate) use fake::FakePlaybackBehavior;
 
+use alsa_aplay::AlsaPlaybackTiming;
 pub use alsa_aplay::{
     AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
 };
@@ -159,6 +160,7 @@ impl HostedPlaybackSelection {
                 host_id,
                 "audio-play-observed-pcm-replies",
                 "drain-at-reply-boundary-stop-on-cancel",
+                AlsaPlaybackTiming::OBSERVED_REPLY,
             )
         })
     }
@@ -168,6 +170,7 @@ impl HostedPlaybackSelection {
             host_id,
             "audio-play-alsa-hw",
             "drain-on-input-close-stop-on-cancel",
+            AlsaPlaybackTiming::DIRECT,
         )
     }
 
@@ -176,13 +179,17 @@ impl HostedPlaybackSelection {
         host_id: HostId,
         capability: &str,
         drain_policy: &str,
+        timing: AlsaPlaybackTiming,
     ) -> RealizationAdvertisement {
         use conduit_semantic_catalog::*;
         let profile = compatibility_profile();
         let mut characteristics = sound_profile_characteristics(&profile);
         characteristics.extend([
             count(AUDIO_PERIOD_FRAMES_CHARACTERISTIC, u64::from(PERIOD_FRAMES)),
-            count(AUDIO_BUFFER_FRAMES_CHARACTERISTIC, u64::from(BUFFER_FRAMES)),
+            count(
+                AUDIO_BUFFER_FRAMES_CHARACTERISTIC,
+                u64::from(timing.buffer_frames),
+            ),
             count(
                 AUDIO_MAXIMUM_BLOCKS_CHARACTERISTIC,
                 u64::from(AUDIO_PLAY_ALSA_MAXIMUM_BLOCKS),
@@ -206,7 +213,7 @@ impl HostedPlaybackSelection {
             label(
                 AUDIO_STARTUP_POLICY_CHARACTERISTIC,
                 match self.delivery_mode {
-                    PlaybackDeliveryMode::Direct => "start-on-first-committed-frame",
+                    PlaybackDeliveryMode::Direct => timing.startup_policy,
                     PlaybackDeliveryMode::BoundedSpeech => {
                         "start-after-60000-queued-frames-or-input-close"
                     }
@@ -357,11 +364,18 @@ impl PlaybackSession {
     }
 
     fn resolved_direct(selection: HostedPlaybackSelection) -> Self {
+        Self::resolved_direct_with_timing(selection, AlsaPlaybackTiming::DIRECT)
+    }
+
+    fn resolved_direct_with_timing(
+        selection: HostedPlaybackSelection,
+        timing: AlsaPlaybackTiming,
+    ) -> Self {
         #[cfg(test)]
         if let Some(behavior) = selection.fake_behavior {
             return Self::Fake(fake::FakePlaybackSession::new(selection, behavior));
         }
-        Self::Alsa(AlsaAplaySession::resolved(selection))
+        Self::Alsa(AlsaAplaySession::resolved_with_timing(selection, timing))
     }
 
     pub(crate) fn write_frame(&mut self, encoded: &[u8]) -> Result<(), PlaybackFailure> {
