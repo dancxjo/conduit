@@ -17,7 +17,7 @@ pub const CHAT_MESSAGE_INPUT: &str = "chat/message-input";
 pub const CHAT_MESSAGE_AUTHOR_ROLE: &str = "chat/author-role";
 pub const CHAT_MESSAGE_TARGET: &str = "chat/message-entry";
 pub const MAXIMUM_CHAT_MESSAGE_BYTES: u32 = 256;
-pub const MAXIMUM_CHAT_HISTORY_ITEMS: usize = 16;
+pub const MAXIMUM_CHAT_HISTORY_ITEMS: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatSubmissionRefusal {
