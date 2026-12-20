@@ -132,10 +132,10 @@ impl Owner {
         let control = RunControl::default();
         let (patchbay, chat) = match patchbay_receiver::prepare(
             &host,
-            &proposed.wake,
             &proposed.plan,
             &sources,
             control.clone(),
+            || host.prospective_body_play(&proposed.wake, &proposed.plan),
         )
         .and_then(|patchbay| {
             chat::prepare(&host, &proposed.wake, &proposed.plan, control.clone())

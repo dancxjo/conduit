@@ -22,10 +22,10 @@ pub(in super::super) struct PreparedPatchbay {
 
 pub(super) fn prepare(
     host: &conduit_std_host::StdHost,
-    wake: &conduit_body::Wake,
     plan: &conduit_body::BodyPlan,
     sources: &[super::super::super::retained_source::RetainedPlotSource],
     control: conduit_std_host::RunControl,
+    select_play: impl FnOnce() -> Result<conduit_body::BodyPlayIdentity, String>,
 ) -> Result<Option<PreparedPatchbay>, String> {
     let mut owners = plan.plots.iter().flat_map(|part| {
         part.plan.fragments.iter().flat_map(move |fragment| {
@@ -41,7 +41,10 @@ pub(super) fn prepare(
     if owners.next().is_some() || host.image_identity().is_none() {
         return Err("Patchbay requires one resident owner on an IMAGE-bound Host".into());
     }
-    let play = host.prospective_body_play(wake, plan)?;
+    let play = select_play()?;
+    if play != conduit_body::BodyPlayIdentity::bind(plan, play.play_sequence) {
+        return Err("Patchbay Play differs from the retained Body Plan".into());
+    }
     let subjects = plan
         .plots
         .iter()
