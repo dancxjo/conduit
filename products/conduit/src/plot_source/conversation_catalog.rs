@@ -18,6 +18,7 @@ pub(super) fn install(
     conduit_chat::install_committed_chat_face_catalog(
         startup,
         profiles,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )?;
     conduit_ai::install_llm_semantic_catalog(startup, profiles)?;

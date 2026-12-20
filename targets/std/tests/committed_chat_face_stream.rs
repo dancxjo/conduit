@@ -10,7 +10,7 @@ use conduit_core::{
     CancellationReason, ConnectionTrack, ObservationKind, OfferGeneration, PortDirection,
     TerminalDisposition,
 };
-use conduit_face::Face;
+use conduit_face::{Face, FacePropertyValue};
 use conduit_language::{
     LanguageCoverage, LanguageExternalIdentity, LanguageId, LanguageMappingDeclaration,
     LanguageRequest, LanguageVarietyPolicy,
@@ -41,9 +41,11 @@ mod common_episode_loop;
 #[path = "../../../semantics/face/tests/common/mod.rs"]
 mod face_fixture;
 
+const HUMAN_TURN: &str = "tongues/proof/introduction/turn";
+
 const SOURCE: &str = r#"
 plot publication (
-    >> human: Text...| <= 256B
+    >> human: ChatMessage...|
     >> generated: Text...| <= 1024B
     face: Face...| >>
 ) {
@@ -83,11 +85,13 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     let mut profile = ProfileCatalog::new();
     conduit_text::install_text_catalogs(&mut startup, &mut profile).unwrap();
     conduit_face::install_mask_plot_value_aliases(&mut startup).unwrap();
+    conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile).unwrap();
     conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile).unwrap();
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile).unwrap();
     conduit_chat::install_committed_chat_face_catalog(
         &mut startup,
         &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )
     .unwrap();
@@ -116,7 +120,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     let hosts = [host.advertisement().clone()];
     let placements = default_expanded_placements(&plot.expanded, &hosts).unwrap();
     let boundaries = [
-        (PortDirection::Input, "human", 256),
+        (PortDirection::Input, "human", 4_096),
         (PortDirection::Input, "generated", 1024),
         (
             PortDirection::Output,
@@ -164,7 +168,15 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
         ExternalForeInput {
             front_port_id: "human".into(),
             track: ConnectionTrack::Payload,
-            bytes: b"Introduce yourself.".to_vec(),
+            bytes: conduit_tongues::encode_committed_user_message(
+                &conduit_tongues::CommittedUserMessage {
+                    turn_identity: HUMAN_TURN.into(),
+                    role: "user".into(),
+                    source: "committed-external-speech".into(),
+                    text: "Introduce yourself.".into(),
+                },
+            )
+            .unwrap(),
         },
         control.clone(),
         1,
@@ -267,8 +279,18 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
         let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
+        assert!(face.properties.iter().any(|property| {
+            property.subject == "chat/message/0"
+                && property.name == "chat/committed-human-turn"
+                && property.value == FacePropertyValue::Identity(HUMAN_TURN.into())
+        }));
         let reply = committed_chat_replies(&face).map_err(|why| format!("reply: {why:?}"))?;
         if let Some(latest) = reply.last() {
+            assert!(face.properties.iter().any(|property| {
+                property.subject == format!("chat/reply/1/{}", latest.index())
+                    && property.name == "chat/reply-to-turn"
+                    && property.value == FacePropertyValue::Identity(HUMAN_TURN.into())
+            }));
             assert_eq!(*latest.turn(), 1);
             assert_eq!(usize::from(*latest.index()), self.segments.len());
             let position = ChatReplyPosition {

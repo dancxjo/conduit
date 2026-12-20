@@ -2,8 +2,8 @@
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use super::episode_loop_back::{exact_pure_gear, fail};
 use conduit_chat::{
-    decode_body_conversation_context, BodyChatReplySegment, BodyChatRole, ChatFaceConfiguration,
-    ChatFaceState, MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
+    decode_body_conversation_context, BodyChatReplySegment, ChatFaceConfiguration, ChatFaceState,
+    MAXIMUM_COMMITTED_CHAT_FACE_BYTES,
 };
 use conduit_core::PlannedGear;
 use conduit_face::FaceBasis;
@@ -27,7 +27,6 @@ const FACE: PortId = PortId(0);
 struct Conversation {
     chat: ChatFaceState,
     owner: Option<(conduit_body::BodyId, conduit_body::WakeId)>,
-    turn: u64,
     stream: Option<String>,
 }
 
@@ -138,16 +137,14 @@ impl Conversation {
         if port == HUMAN {
             // The source commits one generated stream per Play. A second
             // human turn needs an explicit per-turn provider correlation.
-            if self.turn != 0 {
+            if self.chat.latest_committed_human().is_some() {
                 return Err(ChatStateRefusal::ReplyOutOfOrder);
             }
-            self.chat.receive_from(BodyChatRole::Human, value)?;
-            self.turn = 1;
-            self.stream = None;
+            let message = conduit_tongues::decode_committed_user_message(value)
+                .map_err(|_| ChatStateRefusal::MalformedMessage)?;
+            self.chat
+                .receive_committed_human(&message.turn_identity, message.text.as_bytes())?;
             return Ok(());
-        }
-        if self.turn == 0 {
-            return Err(ChatStateRefusal::ReplyOutOfOrder);
         }
         let segment = conduit_tongues::decode_speakable_segment(value)
             .map_err(|_| ChatStateRefusal::MalformedMessage)?;
@@ -160,8 +157,8 @@ impl Conversation {
         }
         let index =
             u16::try_from(segment.sequence).map_err(|_| ChatStateRefusal::ReplyOutOfOrder)?;
-        self.chat.receive_reply_segment(
-            BodyChatReplySegment::new(index, segment.text, self.turn)
+        self.chat.receive_reply_for_current_turn(
+            BodyChatReplySegment::new(index, segment.text, 1)
                 .map_err(|_| ChatStateRefusal::MalformedMessage)?,
         )?;
         self.stream = Some(segment.stream_identity);
@@ -212,7 +209,6 @@ fn prepare(gear: &PlannedGear, _: &mut HostedValueStore) -> Result<InstalledBack
         current: Conversation {
             chat,
             owner: None,
-            turn: 0,
             stream: None,
         },
         staged: None,

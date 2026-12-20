@@ -37,6 +37,7 @@ pub struct ChatFaceState {
     next_message: u64,
     messages: VecDeque<MessageRow>,
     latest_reply_segment: Option<(u64, u16)>,
+    latest_committed_human: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -44,9 +45,13 @@ enum MessageRow {
     Message {
         sequence: u64,
         author: Option<BodyChatRole>,
+        committed_turn: Option<String>,
         text: String,
     },
-    Reply(BodyChatReplySegment),
+    Reply {
+        segment: BodyChatReplySegment,
+        in_reply_to: Option<String>,
+    },
 }
 
 impl ChatFaceConfiguration {
@@ -78,6 +83,7 @@ impl ChatFaceState {
             next_message: 0,
             messages: VecDeque::with_capacity(maximum_history_items),
             latest_reply_segment: None,
+            latest_committed_human: None,
         })
     }
 
@@ -93,7 +99,7 @@ impl ChatFaceState {
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ChatStateRefusal> {
-        self.receive_message(None, bytes)
+        self.receive_message(None, None, bytes)
     }
 
     pub fn receive_from(
@@ -101,12 +107,31 @@ impl ChatFaceState {
         author: BodyChatRole,
         bytes: &[u8],
     ) -> Result<(), ChatStateRefusal> {
-        self.receive_message(Some(author), bytes)
+        self.receive_message(Some(author), None, bytes)
+    }
+
+    pub fn receive_committed_human(
+        &mut self,
+        turn_identity: &str,
+        bytes: &[u8],
+    ) -> Result<(), ChatStateRefusal> {
+        validate_turn_identity(turn_identity)?;
+        if self.latest_committed_human.as_deref() == Some(turn_identity) {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        self.receive_message(Some(BodyChatRole::Human), Some(turn_identity.into()), bytes)?;
+        self.latest_committed_human = Some(turn_identity.into());
+        Ok(())
+    }
+
+    pub fn latest_committed_human(&self) -> Option<&str> {
+        self.latest_committed_human.as_deref()
     }
 
     fn receive_message(
         &mut self,
         author: Option<BodyChatRole>,
+        committed_turn: Option<String>,
         bytes: &[u8],
     ) -> Result<(), ChatStateRefusal> {
         if bytes.is_empty() {
@@ -125,6 +150,7 @@ impl ChatFaceState {
         self.push(MessageRow::Message {
             sequence,
             author,
+            committed_turn,
             text,
         })?;
         self.next_message = next;
@@ -137,6 +163,25 @@ impl ChatFaceState {
         &mut self,
         segment: BodyChatReplySegment,
     ) -> Result<(), ChatStateRefusal> {
+        self.receive_reply(segment, None)
+    }
+
+    pub fn receive_reply_for_current_turn(
+        &mut self,
+        segment: BodyChatReplySegment,
+    ) -> Result<(), ChatStateRefusal> {
+        let identity = self
+            .latest_committed_human
+            .clone()
+            .ok_or(ChatStateRefusal::ReplyOutOfOrder)?;
+        self.receive_reply(segment, Some(identity))
+    }
+
+    fn receive_reply(
+        &mut self,
+        segment: BodyChatReplySegment,
+        in_reply_to: Option<String>,
+    ) -> Result<(), ChatStateRefusal> {
         let identity = (*segment.turn(), *segment.index());
         let expected = match self.latest_reply_segment {
             Some((turn, index)) if turn == identity.0 => identity.1 == index + 1,
@@ -146,7 +191,10 @@ impl ChatFaceState {
         if !expected {
             return Err(ChatStateRefusal::ReplyOutOfOrder);
         }
-        self.push(MessageRow::Reply(segment))?;
+        self.push(MessageRow::Reply {
+            segment,
+            in_reply_to,
+        })?;
         self.latest_reply_segment = Some(identity);
         Ok(())
     }
@@ -212,15 +260,42 @@ impl ChatFaceState {
         for row in &self.messages {
             let identity = match row {
                 MessageRow::Message { sequence, .. } => format!("chat/message/{sequence}"),
-                MessageRow::Reply(segment) => crate::reply_segment_subject(segment),
+                MessageRow::Reply { segment, .. } => crate::reply_segment_subject(segment),
             };
-            let (author, content) = match row {
-                MessageRow::Message { author, text, .. } => (*author, text.clone()),
-                MessageRow::Reply(segment) => {
+            let (author, content, turn) = match row {
+                MessageRow::Message {
+                    author,
+                    text,
+                    committed_turn,
+                    ..
+                } => (
+                    *author,
+                    text.clone(),
+                    committed_turn
+                        .as_ref()
+                        .map(|turn| ("chat/committed-human-turn", turn)),
+                ),
+                MessageRow::Reply {
+                    segment,
+                    in_reply_to,
+                } => {
                     properties.push(committed_reply_property(&identity, segment)?);
-                    (Some(BodyChatRole::Body), segment.text().clone())
+                    (
+                        Some(BodyChatRole::Body),
+                        segment.text().clone(),
+                        in_reply_to
+                            .as_ref()
+                            .map(|turn| ("chat/reply-to-turn", turn)),
+                    )
                 }
             };
+            if let Some((name, turn)) = turn {
+                properties.push(FaceProperty {
+                    subject: identity.clone(),
+                    name: name.into(),
+                    value: FacePropertyValue::Identity(turn.clone()),
+                });
+            }
             let label = match author {
                 Some(BodyChatRole::Body) => "Body",
                 Some(BodyChatRole::Human) => "Human",
@@ -331,4 +406,11 @@ fn empty_basis() -> FaceBasis {
         active_play_id: None,
         sign_ids: Vec::new(),
     }
+}
+
+fn validate_turn_identity(identity: &str) -> Result<(), ChatStateRefusal> {
+    if identity.is_empty() || identity.len() > conduit_face::MAX_FACE_ID_BYTES {
+        return Err(ChatStateRefusal::MalformedMessage);
+    }
+    Ok(())
 }

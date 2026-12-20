@@ -32,6 +32,7 @@ fn catalogs() -> (StartupCatalog, ProfileCatalog) {
     conduit_chat::install_committed_chat_face_catalog(
         &mut startup,
         &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
         conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
     )
     .unwrap();

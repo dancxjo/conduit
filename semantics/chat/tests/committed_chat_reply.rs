@@ -131,3 +131,37 @@ fn a_full_speech_segment_uses_the_face_text_row_and_compact_typed_position() {
         FacePropertyValue::TypedValue { bytes, .. } if bytes.len() < wording.len()
     ));
 }
+
+#[test]
+fn reply_cites_the_admitted_human_turn_even_after_its_row_is_evicted() {
+    let mut state = chat(2);
+    let opening = segment(1, 0, "First sentence.");
+    assert_eq!(
+        state.receive_reply_for_current_turn(opening.clone()),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    let turn = "tongues/proof/first/turn";
+    state
+        .receive_committed_human(turn, b"Introduce yourself.")
+        .unwrap();
+    assert_eq!(
+        state.receive_committed_human(turn, b"An altered duplicate."),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    state.receive_reply_for_current_turn(opening).unwrap();
+    state
+        .receive_reply_for_current_turn(segment(1, 1, "Second sentence."))
+        .unwrap();
+    let face = state.face().unwrap();
+    assert!(!face
+        .subjects
+        .iter()
+        .any(|subject| subject.identity == "chat/message/0"));
+    for reply in ["chat/reply/1/0", "chat/reply/1/1"] {
+        assert!(face.properties.iter().any(|property| {
+            property.subject == reply
+                && property.name == "chat/reply-to-turn"
+                && property.value == FacePropertyValue::Identity(turn.into())
+        }));
+    }
+}

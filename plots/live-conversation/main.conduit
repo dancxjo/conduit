@@ -2,7 +2,7 @@
 # provider choice, devices, and placement remain realization truth.
 plot live-conversation-replies (
     >> audio: PcmFrames...|
-    human: Text...| >>
+    human: ChatMessage...| >>
     reply: CommittedSpeech...| >>
     body-context: $BodyConversationContext >>
 ) {
@@ -23,7 +23,7 @@ plot live-conversation-replies (
     conversation.request >> model.request
     model.result >> generated-text.chunk
     generated-text.text >> speech-commit.generated
-    conversation.human-message >> human
+    commit-turn.message >> human
     speech-commit.segments >> reply
     context.context >> body-context
 }

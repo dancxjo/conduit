@@ -17,14 +17,17 @@ pub const GENERATED_SPEECH_PUSH_OPERATION: &str = "conduit.host/generated-speech
 pub const GENERATED_SPEECH_DRAIN_OPERATION: &str = "conduit.host/generated-speech-drain@1";
 pub const GENERATED_SPEECH_CLOSE_OPERATION: &str = "conduit.host/generated-speech-close@1";
 
-pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@1";
+pub const COMMITTED_CHAT_FACE_IMPLEMENTATION: &str = "std/committed-chat-face@2";
 
 pub fn committed_chat_face_offer() -> CapabilityOffer {
     BackOfferBuilder::new(
-        conduit_chat::committed_chat_face_contract(conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND),
+        conduit_chat::committed_chat_face_contract(
+            conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+            conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+        ),
         Back {
-            capability_id: CapabilityId::from("std-committed-chat-face-v1"),
-            execution_profile_id: ExecutionProfileId::from("std/committed-chat-face-kernel@1"),
+            capability_id: CapabilityId::from("std-committed-chat-face-v2"),
+            execution_profile_id: ExecutionProfileId::from("std/committed-chat-face-kernel@2"),
             implementation_id: ImplementationId::from(COMMITTED_CHAT_FACE_IMPLEMENTATION),
             artifact_id: ArtifactId::from("conduit-std-host/committed-chat-face@1"),
             host_calls: vec![],
