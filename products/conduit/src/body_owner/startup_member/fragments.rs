@@ -82,6 +82,7 @@ pub(super) struct FragmentMemberCohort {
     abort_started: bool,
     terminal_round: Option<FragmentRunProgress>,
     drive_refused: bool,
+    last_pressured_member: Option<usize>,
     run: cohort_run::FragmentRun,
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
@@ -94,6 +95,11 @@ pub(super) struct FragmentMemberCohort {
 }
 
 impl FragmentMemberCohort {
+    pub(super) fn last_pressured_member(&self) -> Option<&conduit_core::HostId> {
+        let member = self.prepared.get(self.last_pressured_member?)?;
+        Some(&member.selection.member.host_advertisement.host_id)
+    }
+
     pub(super) fn play(&self) -> &BodyPlayIdentity {
         &self.play
     }
@@ -268,6 +274,7 @@ impl Owner {
             abort_started: false,
             terminal_round: None,
             drive_refused: false,
+            last_pressured_member: None,
             run,
             prepared: Vec::with_capacity(members.len()),
             unacknowledged: None,
@@ -363,7 +370,7 @@ impl Owner {
             );
         }
         let mut refusal = None;
-        for member in &mut cohort.prepared {
+        for (index, member) in cohort.prepared.iter_mut().enumerate() {
             let progress = match member.carrier.receive_fragment_drive(&member.receipt)? {
                 super::carrier::DriveReply::Progress(progress) => progress,
                 super::carrier::DriveReply::Refused(code) => {
@@ -371,6 +378,9 @@ impl Owner {
                     continue;
                 }
             };
+            if progress.pressured {
+                cohort.last_pressured_member = Some(index);
+            }
             merge_progress(&mut result, progress);
         }
         // Cancellation after a refusal requires the responses from the whole

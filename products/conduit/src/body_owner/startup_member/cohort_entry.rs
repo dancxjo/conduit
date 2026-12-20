@@ -419,6 +419,7 @@ impl CohortWorker {
                     "mask_observation_failure": playback.err(),
                     "global_play":self.cohort.play(),
                     "diagnostic":error,
+                    "last_pressured_member": self.cohort.last_pressured_member(),
                 });
                 // Keep carrier custody available while the retained write recovers.
                 let _ = owner.retain_execution(root, owner.session.clone(), receipt);
