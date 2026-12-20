@@ -36,6 +36,7 @@ struct ClientSession {
 
 struct PoolMemberClient {
     sessions: Vec<ClientSession>,
+    streamed: bool,
     prompt_offered: bool,
     result_received: bool,
 }
@@ -170,6 +171,15 @@ pub extern "C" fn conduit_browser_pool_member_start(length: u32) -> i32 {
             return Err("pool-member session grants differ from the exact finite front".into());
         }
 
+        let streamed =
+            pool.member_front.outputs().iter().any(|port| {
+                port.value_kind.as_str() == conduit_ai::GENERATED_TEXT_CHUNK_VALUE_KIND
+            });
+        if streamed
+            && (pool.member_front.inputs().len() != 1 || pool.member_front.outputs().len() != 1)
+        {
+            return Err("streamed pool member needs one request and one result Cord".into());
+        }
         let mut sessions = Vec::with_capacity(count);
         let mut initial_frames = Vec::with_capacity(count * 2);
         for (direction, ports, role) in [
@@ -242,6 +252,7 @@ pub extern "C" fn conduit_browser_pool_member_start(length: u32) -> i32 {
         STATE.with(|state| {
             *state.borrow_mut() = Some(PoolMemberClient {
                 sessions,
+                streamed,
                 prompt_offered: false,
                 result_received: false,
             });
@@ -284,53 +295,104 @@ pub extern "C" fn conduit_browser_pool_member_offer(length: u32) -> i32 {
     status
 }
 
+fn exchange_frame(client: &mut PoolMemberClient, bytes: &[u8]) -> Result<(), String> {
+    let frame = decode_session_frame(bytes, CAPACITY as u32, CAPACITY as u32)
+        .map_err(|error| format!("decode worker pool-member frame: {error:?}"))?;
+    let index = client
+        .sessions
+        .iter()
+        .position(|session| session.binding.identity() == frame.identity)
+        .ok_or_else(|| "worker frame names no admitted pool-member session".to_string())?;
+    let session = &client.sessions[index];
+    let message = frame.message;
+    // Publish the result and its acknowledgments together before moving the
+    // retained session cursor. An unwritable ABI response consumes no frame.
+    let mut machine = session.machine.clone();
+    machine
+        .admit_inbound(frame)
+        .map_err(|error| format!("admit worker pool-member frame: {error:?}"))?;
+    let mut responses = Vec::new();
+    let mut respond = |message| {
+        let frame = session.binding.frame(message);
+        machine
+            .admit_outbound(frame)
+            .map_err(|error| format!("admit browser pool-member response: {error:?}"))?;
+        responses.push(encode(&session.binding, frame)?);
+        Ok::<(), String>(())
+    };
+    let result = match message {
+        SessionMessage::Offered { sequence, payload } => {
+            if session.direction != PoolMemberSessionDirection::Output
+                || (!client.streamed && client.result_received)
+            {
+                return Err("worker offered an unexpected pool-member result".into());
+            }
+            if client.streamed {
+                let chunk = conduit_ai::decode_generated_text_chunk(payload)
+                    .map_err(|error| format!("decode selected model chunk: {error:?}"))?;
+                if *chunk.sequence() != sequence {
+                    return Err("selected model chunk differs from its Cord sequence".into());
+                }
+            }
+            respond(SessionMessage::Accepted { sequence })?;
+            respond(SessionMessage::Delivered { sequence })?;
+            Some(payload)
+        }
+        SessionMessage::Delivered { sequence }
+            if client.streamed && session.direction == PoolMemberSessionDirection::Input =>
+        {
+            let final_sequence = sequence
+                .checked_add(1)
+                .ok_or("pool input sequence exhausted")?;
+            respond(SessionMessage::InputClosed { final_sequence })?;
+            None
+        }
+        SessionMessage::Terminal {
+            disposition,
+            final_sequence,
+        } if client.streamed => {
+            respond(SessionMessage::Terminal {
+                disposition,
+                final_sequence,
+            })?;
+            None
+        }
+        _ => None,
+    };
+    let active = if client.streamed {
+        client
+            .sessions
+            .iter()
+            .enumerate()
+            .any(|(peer_index, peer)| {
+                if peer_index == index {
+                    !machine.is_terminal()
+                } else {
+                    !peer.machine.is_terminal()
+                }
+            })
+    } else {
+        machine.is_active()
+    };
+    write(&serde_json::json!({
+        "schema": "conduit.browser/pool-member-client-exchange@1",
+        "message": message_name(message),
+        "responses": responses,
+        "result": result,
+        "active": active,
+    }))?;
+    client.sessions[index].machine = machine;
+    client.result_received |= result.is_some();
+    Ok(())
+}
+
 #[no_mangle]
 pub extern "C" fn conduit_browser_pool_member_exchange(length: u32) -> i32 {
     let mut bytes = match input(length) {
         Ok(bytes) => bytes,
         Err(error) => return refuse(error),
     };
-    let status = with_state(|client| {
-        let frame = decode_session_frame(&bytes, CAPACITY as u32, CAPACITY as u32)
-            .map_err(|error| format!("decode worker pool-member frame: {error:?}"))?;
-        let session = client
-            .sessions
-            .iter_mut()
-            .find(|session| session.binding.identity() == frame.identity)
-            .ok_or_else(|| "worker frame names no admitted pool-member session".to_string())?;
-        let message = frame.message;
-        let label = message_name(message);
-        session
-            .machine
-            .admit_inbound(frame)
-            .map_err(|error| format!("admit worker pool-member frame: {error:?}"))?;
-        let mut responses = Vec::new();
-        let mut result = None;
-        if let SessionMessage::Offered { sequence, payload } = message {
-            if session.direction != PoolMemberSessionDirection::Output || client.result_received {
-                return Err("worker offered an unexpected pool-member result".into());
-            }
-            result = Some(payload.to_vec());
-            client.result_received = true;
-            for response in [
-                SessionMessage::Accepted { sequence },
-                SessionMessage::Delivered { sequence },
-            ] {
-                let frame = session.binding.frame(response);
-                session.machine.admit_outbound(frame).map_err(|error| {
-                    format!("admit browser pool-member acknowledgement: {error:?}")
-                })?;
-                responses.push(encode(&session.binding, frame)?);
-            }
-        }
-        write(&serde_json::json!({
-            "schema": "conduit.browser/pool-member-client-exchange@1",
-            "message": label,
-            "responses": responses,
-            "result": result,
-            "active": session.machine.is_active(),
-        }))
-    });
+    let status = with_state(|client| exchange_frame(client, &bytes));
     bytes.fill(0);
     status
 }
@@ -363,3 +425,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "pool_member_client_abi/stream_tests.rs"]
+mod stream_tests;
