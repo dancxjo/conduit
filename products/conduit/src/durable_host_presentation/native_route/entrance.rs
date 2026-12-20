@@ -122,8 +122,10 @@ pub(super) fn return_on_line(
         #[serde(borrow)]
         advertisement: &'a RawValue,
     }
-    let reply: Admitted<'_> = serde_json::from_slice(raw.control_bytes(line)?)
-        .map_err(|_| "native member return receipt")?;
+    let bytes = raw.control_bytes(line)?;
+    let reply: Admitted<'_> = serde_json::from_slice(bytes).map_err(|_| {
+        super::member_codec::member_refusal(bytes).unwrap_or("native member return receipt")
+    })?;
     if reply.kind != "Admitted"
         || reply.schema != SCHEMA
         || !wire::equals_serialized(reply.advertisement.get().as_bytes(), actual)?

@@ -44,8 +44,35 @@ fn decode_member(bytes: &[u8], expected: &[&str]) -> Result<Frame, String> {
         "CarrierAuthenticated" => {
             decode!(Authenticated { inspection:Box<conduit_body::FederationInspection> }, CarrierAuthenticated)
         }
-        "Refused" => return Err("native member request refused".into()),
+        "Refused" => {
+            return Err(member_refusal(bytes)
+                .unwrap_or("native member request refused")
+                .into())
+        }
         _ => return Err("native member unsupported response".into()),
+    })
+}
+
+/// Preserve recognized owner outcomes without displaying arbitrary peer text.
+pub(super) fn member_refusal(bytes: &[u8]) -> Option<&'static str> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Refusal<'a> {
+        kind: &'a str,
+        schema: &'a str,
+        code: &'a str,
+    }
+    let refusal: Refusal<'_> = serde_json::from_slice(bytes).ok()?;
+    if refusal.kind != "Refused" || refusal.schema != routed_join::MEMBER_RETURN_SCHEMA {
+        return None;
+    }
+    Some(match refusal.code {
+        "member return credential is stale or unknown" => {
+            "native member return credential is stale or unknown"
+        }
+        "member return challenge expired" => "native member return challenge expired",
+        "body-play-active" => "native member return refused: body-play-active",
+        _ => "native member request refused",
     })
 }
 
@@ -64,5 +91,18 @@ mod tests {
             &["Challenge"]
         )
         .is_err());
+    }
+    #[test]
+    fn stale_return_refusal_survives_the_native_codec() {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "kind": "Refused",
+            "schema": routed_join::MEMBER_RETURN_SCHEMA,
+            "code": "member return credential is stale or unknown",
+        }))
+        .unwrap();
+        assert_eq!(
+            decode_member(&bytes, &["Challenge"]).err().as_deref(),
+            Some("native member return credential is stale or unknown")
+        );
     }
 }
