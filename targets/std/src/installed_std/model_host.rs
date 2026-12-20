@@ -105,7 +105,7 @@ pub(super) fn execute(
     {
         return Ok(ModelHostCompletion::Refused);
     }
-    if placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND {
+    if conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
         return Ok(finish_stream_step(
             adapter.execute_stream_step(placement, input),
             output,

@@ -23,7 +23,7 @@ impl InstalledRemoteFragment {
             .placements
             .get(usize::from(request.node.0))
             .ok_or("remote stream has no selected placement")?;
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
+        if !conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
             return Ok(false);
         }
         let work = self.host_request_view(request)?;

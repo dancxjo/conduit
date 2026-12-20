@@ -41,7 +41,7 @@ impl OllamaLocalModelAdapter {
         input: &[u8],
     ) -> Result<(), GeneratedTextFlowEvidence> {
         let lost = || empty(GeneratedTextFlowTerminal::ProviderLost);
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
+        if !conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
             return Err(lost());
         }
         let input_sha256 = Sha256::digest(input).into();

@@ -219,3 +219,171 @@ impl ExternalForeOutputAdapter for LiveReply<'_> {
         Ok(())
     }
 }
+
+#[test]
+#[ignore = "requires an already installed Ollama model"]
+fn admitted_live_model_keeps_one_play_open_across_two_streamed_turns() {
+    use conduit_ai::{decode_generated_turn_event, GeneratedTurnEvent};
+    let endpoint = std::env::var("CONDUIT_PROOF_OLLAMA").expect("select Ollama endpoint");
+    let model = std::env::var("CONDUIT_PROOF_OLLAMA_MODEL").expect("select installed model");
+    let memory_mib = std::env::var("CONDUIT_PROOF_OLLAMA_MEMORY_MIB")
+        .expect("declare model memory admission")
+        .parse()
+        .unwrap();
+    let adapter = OllamaDiscovery::discover_at(&endpoint, &model)
+        .unwrap()
+        .initialize(memory_mib, vec![LocalModelKindProfile::StreamGenerateTurns])
+        .unwrap();
+    let mut host = StdHost::new_with_local_model(
+        StdHostConfig {
+            host_id: "proof/live-ollama-turns".into(),
+            boot_id: "proof/live-ollama-turns-boot".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+        Box::new(adapter),
+    )
+    .unwrap();
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    conduit_ai::install_llm_semantic_catalog(&mut startup, &mut profile).unwrap();
+    for (name, kind) in [
+        (
+            "GenerationRequest",
+            conduit_ai::GENERATION_REQUEST_VALUE_KIND,
+        ),
+        ("TurnEvent", conduit_ai::GENERATED_TURN_EVENT_VALUE_KIND),
+    ] {
+        startup
+            .insert_value_kind_alias(name, conduit_core::kind_id(kind))
+            .unwrap();
+    }
+    let source = r#"
+plot repeated-requests (
+    >> requests: GenerationRequest...|
+    events: TurnEvent...| >>
+) {
+    model: llm/generate-turns(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
+    requests >> model.request
+    model.result >> events
+}
+"#;
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let plot =
+        expand_canonical_plot_for_authoring(&checked, "repeated-requests", &profile).unwrap();
+    let hosts = [host.advertisement().clone()];
+    let placements = default_expanded_placements(&plot.expanded, &hosts).unwrap();
+    let limits = [
+        (PortDirection::Input, "requests", 4096),
+        (
+            PortDirection::Output,
+            "events",
+            conduit_ai::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32,
+        ),
+    ]
+    .into_iter()
+    .map(|(direction, name, byte_capacity)| {
+        (
+            ForeBoundaryKey {
+                direction,
+                front_port_id: name.into(),
+                track: ConnectionTrack::Payload,
+            },
+            ConnectionQueueLimits {
+                item_capacity: 1,
+                byte_capacity,
+            },
+        )
+    })
+    .collect();
+    let plan = plan_expanded_authoring_with_options(
+        &plot,
+        &hosts,
+        &placements,
+        &["conduit.base/local@1".into()],
+        PlanningOptions {
+            connection_bases: &BTreeMap::new(),
+            line_candidates: &BTreeMap::new(),
+            connection_item_capacity: 1,
+            connection_byte_capacity: 4096,
+            authority_grants: &[],
+            protected_resource_grants: &[],
+            line_offers: &[],
+        },
+        &limits,
+    )
+    .unwrap();
+
+    #[derive(Default)]
+    struct Turns {
+        active: String,
+        chunks: u64,
+        completed: Vec<String>,
+    }
+    impl ExternalForeOutputAdapter for Turns {
+        fn deliver(&mut self, delivery: ExternalForeDelivery) -> Result<(), String> {
+            if delivery.track != ConnectionTrack::Payload {
+                return Ok(());
+            }
+            let expected = self.completed.len() as u16 + 1;
+            match decode_generated_turn_event(&delivery.bytes)
+                .map_err(|error| format!("{error:?}"))?
+            {
+                GeneratedTurnEvent::Chunk(event) => {
+                    assert_eq!(event.turn(), &expected);
+                    assert_eq!(*event.delta().sequence(), self.chunks);
+                    self.chunks += 1;
+                    self.active.push_str(event.delta().text());
+                }
+                GeneratedTurnEvent::Completed(turn) => {
+                    assert_eq!(*turn.turn(), expected);
+                    assert!(self.chunks > 0);
+                    self.completed.push(std::mem::take(&mut self.active));
+                    self.chunks = 0;
+                }
+            }
+            Ok(())
+        }
+    }
+    let prompts = [
+        "Repeat exactly the workspace name ALPINE. Give only that word.",
+        "Repeat exactly the workspace name MARIGOLD. Give only that word.",
+    ]
+    .map(|text| ExternalForeInput {
+        front_port_id: "requests".into(),
+        track: ConnectionTrack::Payload,
+        bytes: text.as_bytes().to_vec(),
+    });
+    let mut turns = Turns::default();
+    let report = host
+        .run_external_plot_sequence_controlled_to(
+            plan.fragments[0].clone(),
+            &prompts,
+            &mut turns,
+            &mut std::io::sink(),
+            &mut NoTimer,
+            &RunControl::default(),
+        )
+        .unwrap();
+    assert!(matches!(
+        report.observations.last().map(|event| &event.kind),
+        Some(ObservationKind::PlanTerminal {
+            disposition: TerminalDisposition::Completed
+        })
+    ));
+    assert_eq!(turns.completed.len(), 2);
+    assert!(
+        turns.completed[0].contains("ALPINE"),
+        "{:?}",
+        turns.completed
+    );
+    assert!(
+        turns.completed[1].contains("MARIGOLD"),
+        "{:?}",
+        turns.completed
+    );
+    println!(
+        "one admitted model Play completed two turns: {:?}",
+        turns.completed
+    );
+}
