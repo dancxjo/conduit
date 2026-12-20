@@ -176,6 +176,20 @@ pub fn run(args: CheckArgs, opts: &GlobalOpts) -> Result<(), StepError> {
         CheckSuite::Ros2Base => run_suite(ROS2_BASE_STEPS, &root, opts),
         CheckSuite::SecurityAcceptance => run_suite(SECURITY_ACCEPTANCE_STEPS, &root, opts),
         CheckSuite::PhysicalEffectHil => run_suite(PHYSICAL_EFFECT_HIL_STEPS, &root, opts),
+        CheckSuite::Max1704xHil => {
+            if !opts.dry_run {
+                if !cfg!(target_os = "linux") {
+                    return Err(StepError::prereq("max1704x-hil", "requires a Linux Host"));
+                }
+                if std::env::var_os("CONDUIT_PROOF_I2C_DEVICE").is_none_or(|path| path.is_empty()) {
+                    return Err(StepError::prereq(
+                        "max1704x-hil",
+                        "set CONDUIT_PROOF_I2C_DEVICE to the assigned controller device path",
+                    ));
+                }
+            }
+            run_suite(MAX1704X_HIL_STEPS, &root, opts)
+        }
         CheckSuite::All => {
             run_suite(WORKSPACE_STEPS, &root, opts)?;
             run_suite(NETWORK_CAPABILITY_STEPS, &root, opts)?;
@@ -445,6 +459,26 @@ const SECURITY_ACCEPTANCE_STEPS: &[Step] = &[
         &["xtask", "make", "conduitos", "isolation-proof"],
     ),
 ];
+
+const MAX1704X_HIL_STEPS: &[Step] = &[Step::new(
+    "max1704x-hil.admitted-read",
+    "Read the assigned physical fuel gauge through a sealed I²C Play",
+    "cargo",
+    &[
+        "test",
+        "--locked",
+        "--release",
+        "-p",
+        "conduitos",
+        "--features",
+        "native-compositor-core,linux-i2c-proof",
+        "--lib",
+        "max1704x_physical_battery_completes_an_admitted_linux_host_call",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ],
+)];
 
 const PHYSICAL_EFFECT_HIL_STEPS: &[Step] = &[Step::new(
     "physical-effect-hil.wifi",

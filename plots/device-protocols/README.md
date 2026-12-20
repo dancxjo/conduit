@@ -59,6 +59,19 @@ distinguishable. The Plot uses the shared I²C transaction Fore and can be
 sampled by an enclosing Body Plot. External power and charge control depend on
 the UPS board and its revision and use separate device contracts.
 
+Run the opt-in physical proof on the Linux Host that owns the controller.
+Assign a dedicated controller with a bounded synchronous kernel adapter and
+set `CONDUIT_PROOF_I2C_DEVICE` to that controller's device path. For Motherbrain
+the assigned path is `/dev/i2c-1`.
+
+```sh
+CONDUIT_PROOF_I2C_DEVICE=/dev/i2c-1 cargo xtask check max1704x-hil
+```
+
+The proof opens that controller for a single admitted gauge transaction. It
+prints the resulting voltage and charge fields. The standing Body workload is
+a separate installation.
+
 Imported checked Types retain their refinement metadata. Construction may
 forward an identical field contract or use a valid constant; it cannot silently
 discard a law or justify arithmetic changes from shape alone.

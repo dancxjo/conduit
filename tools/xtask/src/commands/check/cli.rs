@@ -140,5 +140,7 @@ pub enum CheckSuite {
     SecurityAcceptance,
     /// Run the attended low-energy physical-effect HIL proof.
     PhysicalEffectHil,
+    /// Read a dedicated Linux MAX1704x fuel gauge through an admitted I²C Play.
+    Max1704xHil,
     All,
 }
