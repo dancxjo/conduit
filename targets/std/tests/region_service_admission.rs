@@ -7,6 +7,9 @@ use conduit_std_host::kernel_multivalue;
 #[path = "support/region_accounting.rs"]
 mod accounting;
 #[allow(dead_code)]
+#[path = "../src/allocation_probe.rs"]
+mod allocation_probe;
+#[allow(dead_code)]
 #[path = "../../../architecture/composite/tests/support/region_fixture.rs"]
 mod fixture;
 #[allow(unused_imports)]
