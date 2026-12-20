@@ -2,6 +2,7 @@
 
 mod alignment;
 mod capture_projection;
+mod proc_position;
 mod write_custody;
 
 const TAPS: usize = 192;
