@@ -5,9 +5,11 @@ use conduit_core::{
     BootId, HostId, MonotonicClockIdentity, MonotonicInstant, OfferGeneration, TemporalScale,
 };
 use conduit_std_host::hosted_audio::{
-    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaRefusal, NativeAlsaWrite,
-    PlaybackRenderReference, PreparedNativeAlsaPlayback, RenderReferenceRefusal,
+    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaRead, NativeAlsaRefusal,
+    NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture,
+    PreparedNativeAlsaPlayback, RenderReferenceRefusal,
 };
+use conduit_std_host::hosted_microphone::{AlsaMicrophoneDiscovery, AlsaMicrophoneFormat};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -20,19 +22,28 @@ fn parse_digest(value: &str) -> [u8; 32] {
     std::array::from_fn(|index| u8::from_str_radix(&value[2 * index..2 * index + 2], 16).unwrap())
 }
 
-fn position(frame: u64, instant: &MonotonicInstant) -> PcmPositionObservation<'_> {
+fn position(
+    stream: u64,
+    rate: u32,
+    frame: u64,
+    instant: &MonotonicInstant,
+) -> PcmPositionObservation<'_> {
     PcmPositionObservation {
-        stream_clock: 7,
+        stream_clock: stream,
         frame,
         instant,
-        sample_rate_hz: SAMPLE_RATE_HZ,
+        sample_rate_hz: rate,
         uncertainty_ns: 0,
     }
 }
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    assert_eq!(args.next().as_deref(), Some("--authorize-silent-usb"));
+    let duplex = match args.next().as_deref() {
+        Some("--authorize-silent-usb") => false,
+        Some("--authorize-silent-usb-duplex") => true,
+        _ => panic!("explicit physical audio fixture authority is required"),
+    };
     let library_path = args.next().unwrap();
     let hash = parse_digest(&args.next().unwrap());
     assert!(args.next().is_none());
@@ -61,6 +72,34 @@ fn main() {
     ));
     let prepared =
         PreparedNativeAlsaPlayback::prepare(selection, Path::new(&library_path), hash).unwrap();
+    let capture_prepared = duplex.then(|| {
+        let discovery = AlsaMicrophoneDiscovery::inspect("/usr/bin/arecord").unwrap();
+        let selected = discovery
+            .observations
+            .iter()
+            .find(|device| device.card_id == "Device" && device.device == 0)
+            .expect("exact quiet fixture USB capture device")
+            .clone();
+        PreparedNativeAlsaCapture::prepare(
+            discovery,
+            selected,
+            AlsaMicrophoneFormat::AlsaPlug,
+            Path::new(&library_path),
+            hash,
+        )
+        .unwrap()
+    });
+    let mut capture = capture_prepared.as_ref().map(|prepared| {
+        let mut capture = prepared.open_selected().unwrap();
+        assert_eq!(capture.poll_position().unwrap(), None);
+        assert_eq!(
+            capture.poll_read(&mut [0_i16; 1]),
+            Err(NativeAlsaRefusal::InvalidLifecycle)
+        );
+        capture.start().unwrap();
+        assert_eq!(capture.start(), Err(NativeAlsaRefusal::InvalidLifecycle));
+        capture
+    });
     let mut speaker = prepared.open_selected().unwrap();
     // The fixture's bounded working memory is preallocated before any write.
     let mut storage = [[0; 2]; 32_768];
@@ -74,12 +113,20 @@ fn main() {
     let mut discontinuities = 0;
     let mut first_moving = None;
     let mut previous: Option<(u64, MonotonicInstant)> = None;
+    let mut capture_previous: Option<(u64, MonotonicInstant)> = None;
+    let mut captured_frames = 0_u64;
+    let mut capture_position = 0_u64;
+    let mut rejected_capture_positions = 0;
+    let mut raw_capture = [0_i16; 160];
     let deadline = Instant::now() + Duration::from_secs(3);
 
-    while accepted < SUBMIT || released < 24_000 {
+    while accepted < SUBMIT
+        || released < 24_000
+        || (duplex && (captured_frames < 6000 || capture_position < 6000))
+    {
         assert!(
             Instant::now() < deadline,
-            "bounded USB fixture exceeded deadline"
+            "bounded USB fixture exceeded deadline: capture={captured_frames}, qualified={capture_position}"
         );
         if accepted < SUBMIT {
             match reference.reserve(accepted, &silence) {
@@ -95,12 +142,19 @@ fn main() {
                 Err(error) => panic!("reserve exact speaker reference: {error:?}"),
             }
         }
-        if let Some(candidate) = speaker.poll_position().unwrap() {
+        let candidate = if released < 24_000 || accepted < SUBMIT {
+            speaker.poll_position().unwrap()
+        } else {
+            None
+        };
+        if let Some(candidate) = candidate {
             let frame = candidate.device_frame;
             let stamp = candidate.monotonic_ns;
             let instant = MonotonicInstant::new(stamp, clock.clone()).unwrap();
+            let mut fresh = true;
             if let Some((last_frame, last_instant)) = &previous {
                 if last_instant.ticks() == stamp {
+                    fresh = false;
                     if *last_frame == frame {
                         repeated += 1;
                     } else {
@@ -108,34 +162,73 @@ fn main() {
                         // timestamp. Their new pointer has no fresh time anchor.
                         stale_timestamp_positions += 1;
                     }
-                    std::thread::sleep(Duration::from_micros(400));
-                    continue;
-                }
-                match check_pcm_position_cadence(
-                    position(*last_frame, last_instant),
-                    position(frame, &instant),
-                    250_000,
-                ) {
-                    Ok(PcmPositionCadence::Advanced) => {
-                        first_moving.get_or_insert(frame);
-                        reference
-                            .observe_progress(position(frame, &instant))
-                            .unwrap();
-                        while released < frame {
-                            let count = (frame - released).min(BLOCK as u64) as usize;
+                } else {
+                    match check_pcm_position_cadence(
+                        position(7, SAMPLE_RATE_HZ, *last_frame, last_instant),
+                        position(7, SAMPLE_RATE_HZ, frame, &instant),
+                        250_000,
+                    ) {
+                        Ok(PcmPositionCadence::Advanced) => {
+                            first_moving.get_or_insert(frame);
                             reference
-                                .copy_observed(released, &mut checked[..count])
+                                .observe_progress(position(7, SAMPLE_RATE_HZ, frame, &instant))
                                 .unwrap();
-                            assert_eq!(checked[..count], silence[..count]);
-                            released += count as u64;
-                            reference.retire_before(released).unwrap();
+                            while released < frame {
+                                let count = (frame - released).min(BLOCK as u64) as usize;
+                                reference
+                                    .copy_observed(released, &mut checked[..count])
+                                    .unwrap();
+                                assert_eq!(checked[..count], silence[..count]);
+                                released += count as u64;
+                                reference.retire_before(released).unwrap();
+                            }
                         }
+                        Ok(PcmPositionCadence::Repeated) => repeated += 1,
+                        Err(_) => discontinuities += 1,
                     }
-                    Ok(PcmPositionCadence::Repeated) => repeated += 1,
-                    Err(_) => discontinuities += 1,
                 }
             }
-            previous = Some((frame, instant));
+            if fresh {
+                previous = Some((frame, instant));
+            }
+        }
+        if let Some(capture) = capture.as_mut() {
+            if let NativeAlsaRead::Captured {
+                first_frame,
+                frames,
+            } = capture.poll_read(&mut raw_capture).unwrap()
+            {
+                assert_eq!(first_frame, captured_frames);
+                assert!(frames <= raw_capture.len());
+                captured_frames += frames as u64;
+            }
+            if let Some(candidate) = capture.poll_position().unwrap() {
+                let frame = candidate.device_frame;
+                let instant = MonotonicInstant::new(candidate.monotonic_ns, clock.clone()).unwrap();
+                if let Some((previous_frame, previous_time)) = &capture_previous {
+                    if frame != *previous_frame && instant.ticks() != previous_time.ticks() {
+                        let cadence = check_pcm_position_cadence(
+                            position(8, 16_000, *previous_frame, previous_time),
+                            position(8, 16_000, frame, &instant),
+                            250_000,
+                        );
+                        if cadence == Ok(PcmPositionCadence::Advanced) {
+                            capture_position = frame;
+                        } else {
+                            rejected_capture_positions += 1;
+                            if rejected_capture_positions <= 8 {
+                                eprintln!(
+                                    "capture cursor={frame} previous={previous_frame} elapsed_ns={} {cadence:?}",
+                                    i128::from(instant.ticks()) - i128::from(previous_time.ticks()),
+                                );
+                            }
+                        }
+                        capture_previous = Some((frame, instant));
+                    }
+                } else {
+                    capture_previous = Some((frame, instant));
+                }
+            }
         }
         std::thread::sleep(Duration::from_micros(400));
     }
@@ -150,8 +243,10 @@ fn main() {
         Err(RenderReferenceRefusal::Lost)
     );
     drop(speaker);
+    drop(capture);
+
     println!(
-        "{{\"accepted_frames\":{accepted},\"observed_frames\":{released},\"first_qualified_cursor\":{},\"duplicate_statuses\":{repeated},\"stale_timestamp_positions\":{stale_timestamp_positions},\"phase_discontinuities\":{discontinuities},\"raw_audio_retained\":false}}",
+        "{{\"accepted_frames\":{accepted},\"observed_frames\":{released},\"first_qualified_cursor\":{},\"duplicate_statuses\":{repeated},\"stale_timestamp_positions\":{stale_timestamp_positions},\"phase_discontinuities\":{discontinuities},\"captured_frames\":{captured_frames},\"qualified_capture_cursor\":{capture_position},\"raw_audio_retained\":false}}",
         first_moving.unwrap()
     );
 }

@@ -122,7 +122,7 @@ impl AlsaMicrophoneFormat {
             Self::AlsaPlug => conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION,
         }
     }
-    fn device_prefix(self) -> &'static str {
+    pub(crate) fn device_prefix(self) -> &'static str {
         match self {
             Self::ExactHardware => "hw",
             Self::AlsaPlug => "plughw",

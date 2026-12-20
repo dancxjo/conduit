@@ -30,8 +30,8 @@ pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDis
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 #[cfg(all(target_os = "linux", target_endian = "little", target_pointer_width = "64"))]
 pub use native_alsa::{
-    NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite,
-    PreparedNativeAlsaPlayback,
+    NativeAlsaCapture, NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal, NativeAlsaWrite,
+    PreparedNativeAlsaCapture, PreparedNativeAlsaPlayback,
 };
 pub use render_reference::{
     PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,

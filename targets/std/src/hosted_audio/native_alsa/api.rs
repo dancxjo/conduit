@@ -66,6 +66,9 @@ alsa_api! {
     status_state: (unsafe extern "C" fn(StatusPtr) -> c_int) => c"snd_pcm_status_get_state",
     status_delay: (unsafe extern "C" fn(StatusPtr) -> c_long) => c"snd_pcm_status_get_delay",
     status_timestamp: (unsafe extern "C" fn(StatusPtr, *mut libc::timespec)) => c"snd_pcm_status_get_htstamp",
+    start: (unsafe extern "C" fn(PcmPtr) -> c_int) => c"snd_pcm_start",
+    read: (unsafe extern "C" fn(PcmPtr, *mut c_void, c_ulong) -> c_long) => c"snd_pcm_readi",
+    status_available: (unsafe extern "C" fn(StatusPtr) -> c_ulong) => c"snd_pcm_status_get_avail",
     write: (unsafe extern "C" fn(PcmPtr, *const c_void, c_ulong) -> c_long) => c"snd_pcm_writei",
 }
 
