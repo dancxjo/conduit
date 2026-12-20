@@ -1,7 +1,7 @@
 use super::{
-    HostedLocalModelAdapter,
     generation_transport::test_support::{Response, Server},
     work_budget::tests::finite_adapter_fixture,
+    HostedLocalModelAdapter,
 };
 use conduit_core::PoolRealizationHealth;
 use std::{sync::mpsc, thread, time::Duration};
@@ -29,5 +29,20 @@ fn stalled_pool_health_observation_releases_provider_connection() {
     assert_eq!(
         server.closed.recv_timeout(Duration::from_secs(1)).unwrap(),
         0
+    );
+}
+
+#[test]
+fn pool_health_requires_the_selected_model_digest() {
+    const EXACT: &str = r#"{"models":[{"name":"fixture:latest","digest":"fixture@1","size":1,"details":{"family":"fixture","parameter_size":"tiny","quantization_level":"fixture"}}]}"#;
+    const CHANGED: &str = r#"{"models":[{"name":"fixture:latest","digest":"fixture@2","size":1,"details":{"family":"fixture","parameter_size":"tiny","quantization_level":"fixture"}}]}"#;
+    let server = Server::start([Response::Json(EXACT), Response::Json(CHANGED)]);
+    let mut adapter = finite_adapter_fixture();
+    adapter.endpoint = server.endpoint.clone();
+
+    assert_eq!(adapter.current_pool_health(), PoolRealizationHealth::Ready);
+    assert_eq!(
+        adapter.current_pool_health(),
+        PoolRealizationHealth::Unavailable
     );
 }
