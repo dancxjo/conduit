@@ -91,6 +91,7 @@ impl DurableHostRuntime {
             cancellation_play: [0; 64],
             remaining_frames,
             checked_image,
+            pending_refresh: None,
             #[cfg(unix)]
             selected_tcp_cords: Default::default(),
             authentication: Authentication::Pending {

@@ -23,6 +23,7 @@ pub(crate) use fragment_run::drive_member_turn;
 mod fragments;
 pub(crate) mod preflight;
 mod protocol;
+mod refresh;
 #[cfg(unix)]
 mod selected_clock;
 #[cfg(unix)]
@@ -37,6 +38,7 @@ pub(crate) use signature::Signature;
 
 pub(super) struct MemberRun {
     authentication: Authentication,
+    pending_refresh: Option<refresh::PendingRefresh>,
     session: Session,
     scope: Option<(Box<Wake>, Box<BodyPlan>, BodyPlayIdentity)>,
     prepared: Option<PreparedDelegatedBody>,
@@ -103,6 +105,17 @@ impl DurableHostRuntime {
         {
             return self.complete_startup_member_resume(session_id, challenge, owner_signature);
         }
+        if let Command::BeginRefresh { session_id } = command {
+            return self.begin_startup_member_refresh(session_id);
+        }
+        if let Command::Refresh {
+            session_id,
+            challenge,
+            owner_signature,
+        } = command
+        {
+            return self.complete_startup_member_refresh(session_id, challenge, owner_signature);
+        }
         let current = self
             .startup_member
             .as_mut()
@@ -136,7 +149,10 @@ impl DurableHostRuntime {
                 session_id,
                 preparation_id,
             } => (*session_id, Some(preparation_id)),
-            Command::BeginResume { .. } | Command::Resume { .. } => unreachable!(),
+            Command::BeginResume { .. }
+            | Command::Resume { .. }
+            | Command::BeginRefresh { .. }
+            | Command::Refresh { .. } => unreachable!(),
         };
         if !matches!(current.authentication, Authentication::Authenticated(_)) {
             return Err("startup original owner is not authenticated".into());
@@ -384,7 +400,10 @@ impl DurableHostRuntime {
                     preparation_id,
                 })
             }
-            Command::BeginResume { .. } | Command::Resume { .. } => unreachable!(),
+            Command::BeginResume { .. }
+            | Command::Resume { .. }
+            | Command::BeginRefresh { .. }
+            | Command::Refresh { .. } => unreachable!(),
         }
     }
 }
