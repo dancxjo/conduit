@@ -374,3 +374,36 @@ fn unsuccessful_playback_discards_prepared_successor() {
         Err(SpokenChatReplyRefusal::Terminal)
     );
 }
+
+#[test]
+fn each_reply_row_can_prepare_its_successor_from_one_face_revision() {
+    let mut chat = chat(4);
+    commit(&mut chat, 0, "First.");
+    commit(&mut chat, 1, "Second.");
+    let face = commit(&mut chat, 2, "Third.");
+    let show = available_mask_show(&face);
+    let mut mask = SpokenChatReply::new(face.clone(), show.clone(), STREAM).unwrap();
+    let first = mask.next_segment_up_to(1024).unwrap().unwrap();
+
+    assert!(mask.prepare_next_row(face.clone(), show.clone()).unwrap());
+    let second = mask.next_prepared_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(second.segment.text, "Second.");
+    assert!(!mask.can_prepare_next_row(face.revision));
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&first)))
+        .unwrap();
+
+    assert!(mask.prepare_next_row(face.clone(), show.clone()).unwrap());
+    let third = mask.next_prepared_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(third.segment.text, "Third.");
+    assert_eq!(third.face_revision, second.face_revision);
+    assert_ne!(
+        third.segment.stream_identity,
+        second.segment.stream_identity
+    );
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&second)))
+        .unwrap();
+    assert!(!mask.prepare_next_row(face.clone(), show.clone()).unwrap());
+    assert!(!mask.can_prepare_next_row(face.revision));
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&third)))
+        .unwrap();
+}
