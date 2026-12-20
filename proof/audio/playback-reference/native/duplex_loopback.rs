@@ -2,6 +2,7 @@
 
 mod acoustic_fit;
 mod live_face;
+mod live_output;
 mod live_overlap;
 mod live_turn;
 
@@ -148,12 +149,13 @@ fn wall_millis() -> u128 {
 }
 
 fn main() {
-    let (acoustic, overlap, spoken, turn) = match std::env::args().nth(1).as_deref() {
-        Some("--authorize-isolated-loopback") => (false, false, false, false),
-        Some("--authorize-brief-usb-acoustic") => (true, false, false, false),
-        Some("--authorize-usb-overlap-comparison") => (true, true, false, false),
-        Some("--authorize-usb-spoken-overlap") => (true, true, true, false),
-        Some("--authorize-usb-spoken-turn") => (true, true, true, true),
+    let (acoustic, overlap, spoken, turn, reply) = match std::env::args().nth(1).as_deref() {
+        Some("--authorize-isolated-loopback") => (false, false, false, false, false),
+        Some("--authorize-brief-usb-acoustic") => (true, false, false, false, false),
+        Some("--authorize-usb-overlap-comparison") => (true, true, false, false, false),
+        Some("--authorize-usb-spoken-overlap") => (true, true, true, false, false),
+        Some("--authorize-usb-spoken-turn") => (true, true, true, true, false),
+        Some("--authorize-usb-spoken-reply") => (true, true, true, true, true),
         _ => panic!("fixture requires explicit authority for its audio route"),
     };
     if overlap {
@@ -207,6 +209,7 @@ fn main() {
         0,
     )
     .unwrap();
+    let mut reply = reply.then(live_output::FixtureSpeechOutput::prepare);
     let mut recognition_pcm = turn.then(|| Vec::with_capacity(SPOKEN_INPUT_FRAMES * 2));
     let speaker = FixturePcm::open(if acoustic {
         open_speaker
@@ -381,7 +384,7 @@ fn main() {
         )
         .unwrap();
         pipe.flush().unwrap();
-        live.finish(&mut pipe).unwrap();
+        live.finish(&mut pipe, reply.as_mut()).unwrap();
         rendering.mark_lost();
         return;
     }

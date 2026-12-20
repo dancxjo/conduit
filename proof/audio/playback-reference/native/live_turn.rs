@@ -32,6 +32,7 @@ pub(super) fn exchange(
     recognition_pcm: &[u8],
     evidence: &PlaybackEchoEvidence,
     output: &mut impl Write,
+    reply: Option<&mut super::live_output::FixtureSpeechOutput>,
 ) -> io::Result<()> {
     let summary = evidence.summary();
     let header = PcmFrameHeader::new(
@@ -78,7 +79,8 @@ pub(super) fn exchange(
     });
     let time_question =
         committed.is_some_and(|message| message.text.eq_ignore_ascii_case("what time is it?"));
-    let (admitted, clock_reading) = super::live_face::route(&turn, super::wall_millis() as u64);
+    let (admitted, clock_reading) =
+        super::live_face::route(&turn, super::wall_millis() as u64, reply);
     assert_eq!(admitted, turn.user_event().is_some());
     eprintln!("OVERLAP_CLOCK {clock_reading}");
     eprintln!("OVERLAP_TURN {disposition} {admitted} {time_question}");

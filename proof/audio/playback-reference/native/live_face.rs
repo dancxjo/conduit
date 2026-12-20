@@ -13,7 +13,11 @@ use conduit_std_host::{
     spoken_face_mask::{SpokenFaceSession, SpokenRecognitionRoute},
 };
 
-pub(super) fn route(turn: &PlaybackEchoTurn<'_>, now_ms: u64) -> (bool, bool) {
+pub(super) fn route(
+    turn: &PlaybackEchoTurn<'_>,
+    now_ms: u64,
+    output: Option<&mut super::live_output::FixtureSpeechOutput>,
+) -> (bool, bool) {
     let clock = PreparedAmbientClock::prepare("America/Los_Angeles")
         .unwrap()
         .project(now_ms)
@@ -34,11 +38,14 @@ pub(super) fn route(turn: &PlaybackEchoTurn<'_>, now_ms: u64) -> (bool, bool) {
             (true, false)
         }
         SpokenRecognitionRoute::Reading(_) => {
-            let word = session
-                .next_segment()
+            let batch = session
+                .next_batch()
                 .unwrap()
                 .expect("selected clock wording");
-            let Some(FaceUtteranceProvenance::Property(property)) = word.clause_provenance else {
+            let [word] = batch.segments.as_slice() else {
+                panic!("the fixture clock must produce exactly one segment");
+            };
+            let Some(FaceUtteranceProvenance::Property(property)) = &word.clause_provenance else {
                 panic!("clock reading must retain its exact property provenance");
             };
             let property = &face.properties[*property.index() as usize];
@@ -54,6 +61,9 @@ pub(super) fn route(turn: &PlaybackEchoTurn<'_>, now_ms: u64) -> (bool, bool) {
                 word.segment.text,
                 format!("It is {}:{minute} {suffix}.", (hour + 11) % 12 + 1)
             );
+            if let Some(output) = output {
+                output.play(&face, &show, &mut session, &batch);
+            }
             (true, true)
         }
     }
