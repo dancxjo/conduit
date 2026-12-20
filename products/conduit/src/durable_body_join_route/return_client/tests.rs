@@ -21,6 +21,18 @@ fn server_send(line: &mut SecureWebSocketLine, frame: &MemberReturnFrame) {
 }
 
 #[test]
+fn clock_wait_stays_within_the_original_challenge_and_route_windows() {
+    assert_eq!(
+        return_clock_wait(100, 137, 900, 1000),
+        Duration::from_millis(37)
+    );
+    assert_eq!(return_clock_wait(100, 201, 900, 1000), Duration::ZERO);
+    assert_eq!(return_clock_wait(100, 137, 137, 1000), Duration::ZERO);
+    assert_eq!(return_clock_wait(100, 137, 900, 136), Duration::ZERO);
+    assert_eq!(return_clock_wait(100, 85, 900, 1000), Duration::ZERO);
+}
+
+#[test]
 fn signed_return_recovers_lost_committed_reply_over_real_pinned_tls_once() {
     run_return(true);
 }

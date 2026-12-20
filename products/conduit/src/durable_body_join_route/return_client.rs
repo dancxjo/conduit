@@ -104,6 +104,15 @@ pub(super) fn validate_member_encounter(
     ))
 }
 
+fn return_clock_wait(now: u64, issued_at: u64, expires_at: u64, route_expires_at: u64) -> Duration {
+    const MAXIMUM_CLOCK_WAIT_MILLIS: u64 = 100;
+    let ahead = issued_at.saturating_sub(now);
+    if ahead > MAXIMUM_CLOCK_WAIT_MILLIS || issued_at >= expires_at.min(route_expires_at) {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(ahead)
+}
+
 fn exchange(
     state: &Path,
     prior: &MembershipCredential,
@@ -111,6 +120,7 @@ fn exchange(
     candidate: &RendezvousCandidate,
 ) -> Result<MembershipCredential, String> {
     let timeout = Duration::from_millis(u64::from(candidate.attempt_timeout_millis.min(3_000)));
+    let began = std::time::Instant::now();
     let mut line = SecureWebSocketClientLine::connect_pinned(
         route_address(&candidate.reachability)?,
         &candidate.reachability,
@@ -139,12 +149,34 @@ fn exchange(
         }
         _ => return Err("member return challenge response schema".into()),
     };
+    // A slightly slower member clock can reach the authenticated challenge's
+    // issuance time within this same finite authenticated exchange.
+    let mut now = current_time_millis()?;
+    let wait = return_clock_wait(
+        now,
+        challenge.issued_at_millis,
+        challenge.expires_at_millis,
+        candidate.expires_at_millis,
+    );
+    if !wait.is_zero() {
+        if wait >= timeout.saturating_sub(began.elapsed()) {
+            return Err("member return challenge is ahead of the remaining exchange budget".into());
+        }
+        std::thread::sleep(wait);
+        if began.elapsed() >= timeout {
+            return Err("member return clock wait exhausted the exchange budget".into());
+        }
+        now = current_time_millis()?;
+    }
+    if now >= candidate.expires_at_millis {
+        return Err("member encounter expired".into());
+    }
     let proof = super::super::membership::sign_return_challenge(
         state,
         prior,
         actual,
         &challenge,
-        current_time_millis()?,
+        now,
     )?;
     send(
         &mut line,
