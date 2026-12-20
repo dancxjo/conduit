@@ -3,6 +3,7 @@
 mod api;
 mod capture;
 mod device;
+mod pcm_input;
 mod playback;
 mod selection;
 
@@ -20,6 +21,7 @@ impl PreparedNativeAlsaLibrary {
 }
 
 pub use capture::{NativeAlsaCapture, NativeAlsaRead, PreparedNativeAlsaCapture};
+pub use pcm_input::{NativePcmInput, NativePcmInputProgress, NativePcmInputRefusal};
 pub use playback::{NativeAlsaDrain, NativeAlsaPlayback, PreparedNativeAlsaPlayback};
 pub use selection::NativeAlsaEndpointIdentity;
 

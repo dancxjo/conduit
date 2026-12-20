@@ -116,6 +116,10 @@ impl<'a> NativeAlsaPlayback<'a> {
         })
     }
 
+    pub(super) fn accepted_frames(&self) -> u64 {
+        self.accepted_frames
+    }
+
     /// Supply at most one admitted stereo block without waiting for capacity.
     /// The caller keeps the unaccepted suffix and retains only the accepted PCM.
     pub fn poll_write(

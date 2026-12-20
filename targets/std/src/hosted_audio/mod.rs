@@ -38,8 +38,9 @@ pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDis
 ))]
 pub use native_alsa::{
     NativeAlsaCapture, NativeAlsaDrain, NativeAlsaEndpointIdentity, NativeAlsaPlayback,
-    NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal, NativeAlsaWrite,
-    PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback,
+    NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal, NativeAlsaWrite, NativePcmInput,
+    NativePcmInputProgress, NativePcmInputRefusal, PreparedNativeAlsaCapture,
+    PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback,
 };
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 pub use render_reference::{
