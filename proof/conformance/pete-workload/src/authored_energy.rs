@@ -1,0 +1,145 @@
+//! Exercise the authored policy through a selected installed Gear before assembling self-state.
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use conduit_core::{ConfigurationValue, ConnectionTrack, OfferGeneration, PortDirection};
+use conduit_pete::{EnergyState, HomeostasisPolicy, ValidatedHomeostaticInputs};
+use conduit_planner::{
+    default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
+    ForeBoundaryKey, PlanningOptions,
+};
+use conduit_plot::{
+    check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+    PortableExpressionProgram, ProfileCatalog, StartupCatalog,
+};
+use conduit_std_host::{
+    ExternalForeDelivery, ExternalForeInput, ExternalForeOutputAdapter, StdHost,
+    StdHostComposition, StdHostConfig, TimerAdapter,
+};
+
+const SOURCE: &str = include_str!("../../../../bodies/pete/plots/energy-classification.conduit");
+
+#[test]
+fn installed_policy_changes_self_state_with_unchanged_host_and_exact_source_facts() {
+    let changed = SOURCE.replace(
+        ".reserve.measured <= .critical_permille",
+        ".reserve.measured < .critical_permille",
+    );
+    let mut host = StdHost::new_with_composition(
+        StdHostConfig {
+            host_id: "proof/pete-energy".into(),
+            boot_id: "proof/pete-energy-boot".into(),
+            offer_generation: OfferGeneration(1),
+        },
+        StdHostComposition::minimal(),
+    );
+
+    let observation = super::tests::inputs(100, 100, true, 400, false, true);
+    let reference = super::tests::at(100);
+    let policy = HomeostasisPolicy::default();
+    for (source, expected) in [
+        (SOURCE, EnergyState::Critical),
+        (&changed, EnergyState::Low),
+    ] {
+        let checked =
+            check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
+        let authored = expand_canonical_plot_for_authoring(
+            &checked,
+            "pete/classify-energy",
+            &ProfileCatalog::new(),
+        )
+        .unwrap();
+        let [gear] = authored.expanded.gears.as_slice() else {
+            panic!("expected one planned classification");
+        };
+        let ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+            panic!("expected exact authored program");
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        host.prepare_expression_realizations(&authored.expanded)
+            .unwrap();
+        let hosts = [host.advertisement().clone()];
+        let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
+        let boundaries = [
+            (PortDirection::Input, "observation"),
+            (PortDirection::Output, "state"),
+        ]
+        .into_iter()
+        .map(|(direction, name)| {
+            (
+                ForeBoundaryKey {
+                    direction,
+                    front_port_id: name.into(),
+                    track: ConnectionTrack::Payload,
+                },
+                ConnectionQueueLimits {
+                    item_capacity: 1,
+                    byte_capacity: 4096,
+                },
+            )
+        })
+        .collect();
+        let plan = plan_expanded_authoring_with_options(
+            &authored,
+            &hosts,
+            &placements,
+            &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &BTreeMap::new(),
+                line_candidates: &BTreeMap::new(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 4096,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+            &boundaries,
+        )
+        .unwrap();
+
+        let snapshot = ValidatedHomeostaticInputs::new(&reference, &policy, &observation).unwrap();
+        let inputs = [ExternalForeInput {
+            front_port_id: "observation".into(),
+            track: ConnectionTrack::Payload,
+            bytes: snapshot.energy_policy_input(&program.input_type).unwrap(),
+        }];
+        let mut delivery = ClassificationDelivery::default();
+        host.run_external_plot_to(
+            plan.fragments[0].clone(),
+            &inputs,
+            &mut delivery,
+            &mut std::io::sink(),
+            &mut NoTimer,
+        )
+        .unwrap();
+        let value = delivery.0.unwrap();
+        assert_eq!(value.front_port_id.as_str(), "state");
+        let state = snapshot
+            .finish_energy_policy(&program.output_type, &value.bytes)
+            .unwrap();
+        assert_eq!(state.energy, expected);
+        assert_eq!(state.source_inputs, observation);
+        assert_eq!(state.charging, Some(true));
+    }
+}
+
+#[derive(Default)]
+struct ClassificationDelivery(Option<ExternalForeDelivery>);
+
+impl ExternalForeOutputAdapter for ClassificationDelivery {
+    fn deliver(&mut self, value: ExternalForeDelivery) -> Result<(), String> {
+        if self.0.is_some() {
+            return Err("the classification Fore emitted twice".into());
+        }
+        self.0 = Some(value);
+        Ok(())
+    }
+}
+
+struct NoTimer;
+
+impl TimerAdapter for NoTimer {
+    fn wait(&mut self, _: Duration) {
+        panic!("the energy policy requested a timer");
+    }
+}

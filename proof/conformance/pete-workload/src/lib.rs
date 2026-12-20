@@ -1,6 +1,10 @@
 //! Fixed deterministic topology proving Pete workload planning and projection.
 
 #[cfg(test)]
+#[path = "authored_energy.rs"]
+mod authored_energy;
+
+#[cfg(test)]
 mod tests {
     use conduit_ai::{
         TemporalEvidenceIdentities, TemporalEvidenceIdentity, TemporalEvidenceSelection,
@@ -330,7 +334,7 @@ mod tests {
         assert_eq!(play.plan_id, body_plan.plan_id);
     }
 
-    fn at(ticks: u64) -> TemporalInstant {
+    pub(super) fn at(ticks: u64) -> TemporalInstant {
         TemporalInstant {
             ticks,
             scale: TemporalScale::Milliseconds,
@@ -354,7 +358,7 @@ mod tests {
         }
     }
 
-    fn inputs(
+    pub(super) fn inputs(
         ticks: u64,
         reserve: u16,
         charging: bool,
