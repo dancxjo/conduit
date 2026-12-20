@@ -42,6 +42,8 @@ pub(crate) mod workset_proposal;
 pub(crate) use body_status::run as body_status;
 #[cfg(target_os = "linux")]
 mod ambient_owner_upgrade;
+#[cfg(target_os = "linux")]
+mod source_policy_rebind;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn migrate_ambient_workset(
@@ -142,6 +144,18 @@ struct BodyBinding {
 
 pub(crate) fn dispatch(command: HostServiceCommand) -> Result<(), String> {
     match command {
+        #[cfg(target_os = "linux")]
+        HostServiceCommand::RebindSourcePolicy {
+            state_dir,
+            expected_policy_sha256,
+            previous_release,
+            previous_configuration,
+        } => source_policy_rebind::run(
+            &state_dir,
+            &expected_policy_sha256,
+            &previous_release,
+            &previous_configuration,
+        ),
         HostServiceCommand::Configure {
             configuration,
             image,
