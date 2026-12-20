@@ -21,6 +21,8 @@ pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod finite_microphone;
+
+pub(crate) use finite_microphone::InitialMicrophone;
 mod initial_bases;
 mod playback;
 mod quantity_face;

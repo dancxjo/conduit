@@ -279,6 +279,9 @@ impl StdHost {
                 )
             })
             .transpose()?;
+        let microphone = crate::image_initialization::InitialMicrophone::stage_if_selected(
+            &config, image, catalog, checked, &memory,
+        )?;
         let width = parameters.scanout().width();
         let height = parameters.scanout().height();
         let (kernel, raster) = SelectedNativeMaskBase::required_bytes(width, height)?;
@@ -480,7 +483,7 @@ impl StdHost {
                 worker,
                 playback,
                 recognition,
-                microphone: None,
+                microphone,
                 scanout: Some(Box::new(scanout)),
                 native_mask: Some(native),
             },
