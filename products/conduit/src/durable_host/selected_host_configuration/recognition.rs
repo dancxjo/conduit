@@ -7,6 +7,23 @@ use conduit_std_host::hosted_speech_recognition::{
 use serde::Deserialize;
 use std::{io::Read, path::PathBuf, time::Duration};
 
+pub(super) fn require_headless_equipment(
+    checked: &conduit_host_make::CheckedHostConfiguration,
+) -> Result<(), String> {
+    if checked.configuration().bases.iter().any(|base| {
+        base.initialization.is_some()
+            && !matches!(
+                base.kind.as_str(),
+                "speech/recognizer"
+                    | conduit_std_offers::OLLAMA_BASE_KIND
+                    | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+            )
+    }) {
+        return Err("selected recognition IMAGE requires its headless equipment scope".into());
+    }
+    Ok(())
+}
+
 pub(super) fn initialize_base(base: &ConfigurationBase) -> Result<WhisperSpeechAdapter, String> {
     let initialization = base
         .initialization

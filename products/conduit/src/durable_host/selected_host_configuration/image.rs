@@ -102,19 +102,7 @@ impl Selection {
             .iter()
             .find(|base| base.kind == "speech/recognizer" && !native)
         {
-            if checked.configuration().bases.iter().any(|base| {
-                base.initialization.is_some()
-                    && !matches!(
-                        base.kind.as_str(),
-                        "speech/recognizer"
-                            | conduit_std_offers::OLLAMA_BASE_KIND
-                            | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
-                    )
-            }) {
-                return Err(
-                    "selected recognition IMAGE requires its headless equipment scope".into(),
-                );
-            }
+            super::recognition::require_headless_equipment(&checked)?;
             let adapter = super::recognition::initialize_base(recognizer)?;
             return StdHost::from_selected_timer_and_recognizer_image(
                 config,
