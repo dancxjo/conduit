@@ -182,6 +182,15 @@ fn member_drive_may_reuse_image_check(kind: &str, driver: &str) -> bool {
             "serial/text",
             "raspberry-pi-os/serial@1" | "hosted/serial@1"
         ) | ("storage/protected-file", "hosted/protected-file@1")
+            | ("display/scanout", "display/linear-framebuffer@1")
+            | (
+                "locale/regional-preferences",
+                "hosted/linux-regional-preferences@1"
+            )
+            | (
+                "viewer/visual-preferences",
+                "hosted/native-visual-preferences@1"
+            )
     )
 }
 
@@ -203,6 +212,18 @@ fn member_drive_reuses_the_audio_image_check_with_only_exact_passive_bases() {
     assert!(!member_drive_may_reuse_image_check(
         "storage/protected-file",
         "raspberry-pi-os/serial@1"
+    ));
+    assert!(member_drive_may_reuse_image_check(
+        "display/scanout",
+        "display/linear-framebuffer@1"
+    ));
+    assert!(member_drive_may_reuse_image_check(
+        "locale/regional-preferences",
+        "hosted/linux-regional-preferences@1"
+    ));
+    assert!(member_drive_may_reuse_image_check(
+        "viewer/visual-preferences",
+        "hosted/native-visual-preferences@1"
     ));
     assert!(!member_drive_may_reuse_image_check(
         "display/scanout",
