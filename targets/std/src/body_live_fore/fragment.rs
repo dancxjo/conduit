@@ -159,6 +159,41 @@ impl BodyLiveForeQueue {
         })
     }
 
+    /// Transfer the current head into the selected fragment. Full leaves its
+    /// bytes and sequence in Host custody until the same input can be accepted.
+    pub(crate) fn feed_protected_fragment(
+        &self,
+        runtime: &mut crate::InstalledRemoteFragment,
+    ) -> Result<bool, String> {
+        use conduit_kernel::scheduler::RemoteIngressOutcome;
+        let result = self.with_front(|front, _| {
+            front
+                .map(|(sequence, bytes)| {
+                    runtime
+                        .admit_local_fore_input(&self.port().front_port_id, sequence, bytes)
+                        .map(|outcome| (sequence, outcome))
+                })
+                .transpose()
+        })?;
+        match result {
+            Some((sequence, RemoteIngressOutcome::Accepted { sequence: accepted }))
+                if sequence == accepted =>
+            {
+                self.acknowledge(sequence)?;
+                Ok(true)
+            }
+            Some((sequence, RemoteIngressOutcome::Full { sequence: pending }))
+                if sequence == pending =>
+            {
+                Ok(false)
+            }
+            None => Ok(false),
+            Some(_) => {
+                Err("protected Fore admission outcome differs from its expected sequence".into())
+            }
+        }
+    }
+
     pub(crate) fn matches_local_flow_fragment(
         &self,
         fragment: &PlanFragment,

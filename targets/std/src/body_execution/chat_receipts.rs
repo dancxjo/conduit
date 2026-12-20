@@ -80,31 +80,7 @@ impl PreparedChatReceipts {
         &self,
         runtime: &mut crate::InstalledRemoteFragment,
     ) -> Result<bool, String> {
-        use conduit_kernel::scheduler::RemoteIngressOutcome;
-        let result = self.queue.with_front(|front, _| {
-            front
-                .map(|(sequence, bytes)| {
-                    runtime
-                        .admit_local_fore_input(&self.queue.port().front_port_id, sequence, bytes)
-                        .map(|outcome| (sequence, outcome))
-                })
-                .transpose()
-        })?;
-        match result {
-            Some((sequence, RemoteIngressOutcome::Accepted { sequence: accepted }))
-                if sequence == accepted =>
-            {
-                self.queue.acknowledge(sequence)?;
-                Ok(true)
-            }
-            Some((sequence, RemoteIngressOutcome::Full { sequence: pending }))
-                if sequence == pending =>
-            {
-                Ok(false)
-            }
-            None => Ok(false),
-            Some(_) => Err("cohort Chat input outcome differs from its expected sequence".into()),
-        }
+        self.queue.feed_protected_fragment(runtime)
     }
 
     /// The owner supplies the current Face and its acknowledged Show. Queue
