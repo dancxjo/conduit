@@ -88,6 +88,7 @@ impl DurableHostRuntime {
         challenge: Box<StartupOwnerChallenge>,
         owner_signature: Signature,
     ) -> Result<Reply, String> {
+        let started = std::time::Instant::now();
         let root = self
             .birth_root
             .as_deref()
@@ -98,13 +99,6 @@ impl DurableHostRuntime {
             .ok_or("startup session is absent")?;
         let current = active_challenge(member, session_id)?.clone();
         let actual = self.host.advertisement();
-        authentication::validate_current(
-            &member.session,
-            &current,
-            actual,
-            root,
-            &mut member.checked_image,
-        )?;
         if member
             .pending_refresh
             .as_ref()
@@ -112,19 +106,19 @@ impl DurableHostRuntime {
         {
             return Err("startup refresh response differs from its pending challenge".into());
         }
-        let now = crate::durable_host::current_time_millis()?;
-        current.validate(&member.session.owner, now)?;
         let pending = member
             .pending_refresh
             .take()
             .expect("checked single refresh challenge");
-        authentication::validate_current(
+        authentication::validate_current_challenges(
             &member.session,
-            &challenge,
+            [&current, &challenge],
             actual,
             root,
             &mut member.checked_image,
         )?;
+        let now = crate::durable_host::current_time_millis()?;
+        current.validate(&member.session.owner, now)?;
         conduit_body::FederatedReceivingSession::establish(
             challenge.federation.clone(),
             pending.member_signature,
@@ -133,6 +127,10 @@ impl DurableHostRuntime {
         )
         .map_err(|_| "startup refresh failed original owner authentication")?;
         member.authentication = Authentication::Authenticated(challenge);
+        eprintln!(
+            "rehearsal member refresh committed elapsed_us={}",
+            started.elapsed().as_micros()
+        );
         Ok(Reply::Refreshed { session_id })
     }
 }

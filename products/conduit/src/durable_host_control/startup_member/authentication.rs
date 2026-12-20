@@ -162,38 +162,41 @@ pub(super) fn validate_current(
     root: &Path,
     checked_image: &mut Option<[u8; 32]>,
 ) -> Result<(), String> {
-    let custody = crate::durable_host::current_joined_startup_custody(root, checked_image)?;
-    validate_custody(
-        session,
-        challenge,
-        actual,
-        custody.credential(),
-        custody.owner(),
-    )
+    validate_current_challenges(session, [challenge], actual, root, checked_image)
 }
 
-fn validate_custody(
+pub(super) fn validate_current_challenges<'a>(
     session: &Session,
-    challenge: &StartupOwnerChallenge,
+    challenges: impl IntoIterator<Item = &'a StartupOwnerChallenge>,
     actual: &conduit_core::HostAdvertisement,
-    credential: &conduit_body::MembershipCredential,
-    pinned: &conduit_body::FederationPeer,
+    root: &Path,
+    checked_image: &mut Option<[u8; 32]>,
 ) -> Result<(), String> {
+    let custody = crate::durable_host::current_joined_startup_custody(root, checked_image)?;
+    let credential = custody.credential();
+    let pinned = custody.owner();
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
     .into();
     if &session.member != credential
         || &session.owner != pinned
-        || &challenge.federation.responder != pinned
-        || challenge.member_offer_digest != digest
-        || challenge.federation.initiator.host_id != actual.host_id
-        || challenge.federation.initiator.boot_id != actual.boot_id
-        || challenge.federation.initiator.offer_generation != actual.offer_generation
         || credential.host_id != actual.host_id
         || credential.boot_id != actual.boot_id
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    challenge.validate(pinned, crate::durable_host::current_time_millis()?)
+    let now = crate::durable_host::current_time_millis()?;
+    for challenge in challenges {
+        if &challenge.federation.responder != pinned
+            || challenge.member_offer_digest != digest
+            || challenge.federation.initiator.host_id != actual.host_id
+            || challenge.federation.initiator.boot_id != actual.boot_id
+            || challenge.federation.initiator.offer_generation != actual.offer_generation
+        {
+            return Err("startup authentication no longer matches current member/owner".into());
+        }
+        challenge.validate(pinned, now)?;
+    }
+    Ok(())
 }
