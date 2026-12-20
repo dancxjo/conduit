@@ -144,17 +144,18 @@ impl LocalParticipant {
         }
     }
 
-    pub(super) fn deliver_clock_face(&mut self, owner: &mut super::Owner) -> Result<bool, String> {
+    pub(super) fn deliver_resident_faces(&mut self, owner: &mut super::Owner) -> Result<bool, String> {
         let active = self
             .active
             .as_mut()
             .ok_or("cohort clock fragments are not committed")?;
+        let mut progressed = false;
         for fragment in active.iter_mut() {
             if let Some(frame) = fragment.runtime_mut().take_member_clock_face() {
-                return owner.retain_cohort_clock_face(frame);
+                progressed |= owner.retain_cohort_resident_face(frame)?;
             }
         }
-        Ok(false)
+        Ok(progressed)
     }
 
     pub(super) fn deliver_chat_face(

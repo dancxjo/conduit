@@ -380,7 +380,7 @@ impl Owner {
             return Err(format!("member refused to drive fragments: {code}"));
         }
         if let Some(local) = cohort.local.as_mut() {
-            result.progressed |= local.deliver_clock_face(self)?;
+            result.progressed |= local.deliver_resident_faces(self)?;
         }
         if let (Some(local), Some(chat)) = (&mut cohort.local, &cohort.chat_face) {
             result.progressed |= local.deliver_chat_face(self, chat)?;
