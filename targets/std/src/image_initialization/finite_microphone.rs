@@ -58,9 +58,8 @@ impl StdHost {
                 .iter()
                 .any(|base| base.kind == kind)
         };
-        let microphone = has_base(BASE_KIND)
-            .then(|| InitialMicrophone::prepare(&config, image, catalog, checked, &memory))
-            .transpose()?;
+        let microphone =
+            InitialMicrophone::stage_if_selected(&config, image, catalog, checked, &memory)?;
         let playback = speaker
             .map(|selection| {
                 prepare_playback_on(&config, image, catalog, checked, selection, &memory)
@@ -95,6 +94,22 @@ impl StdHost {
 }
 
 impl InitialMicrophone {
+    pub(crate) fn stage_if_selected(
+        config: &StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        memory: &StagedImageMemory<'_>,
+    ) -> Result<Option<Self>, String> {
+        checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == BASE_KIND)
+            .then(|| Self::prepare(config, image, catalog, checked, memory))
+            .transpose()
+    }
+
     fn prepare(
         config: &StdHostConfig,
         image: &HostImage,

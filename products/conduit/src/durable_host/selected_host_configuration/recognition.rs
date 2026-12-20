@@ -1,11 +1,32 @@
 //! Initialize exact declared recognition equipment without starting recognition.
-use conduit_host_make::BaseInitialization;
+use conduit_host_make::{BaseInitialization, ConfigurationBase};
 use conduit_plot::rust_binding::NativeRustBinding;
 use conduit_std_host::hosted_speech_recognition::{
     WhisperDiscovery, WhisperLimits, WhisperSpeechAdapter,
 };
 use serde::Deserialize;
 use std::{io::Read, path::PathBuf, time::Duration};
+
+pub(super) fn initialize_base(base: &ConfigurationBase) -> Result<WhisperSpeechAdapter, String> {
+    let initialization = base
+        .initialization
+        .as_ref()
+        .ok_or("selected recognition IMAGE lacks a checked initialization")?;
+    initialize(initialization)
+}
+
+#[cfg(all(target_os = "linux", feature = "native-display"))]
+pub(super) fn stage_if_selected(
+    checked: &conduit_host_make::CheckedHostConfiguration,
+) -> Result<Option<WhisperSpeechAdapter>, String> {
+    checked
+        .configuration()
+        .bases
+        .iter()
+        .find(|base| base.kind == "speech/recognizer")
+        .map(initialize_base)
+        .transpose()
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

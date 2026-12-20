@@ -94,32 +94,27 @@ impl Selection {
     ) -> Result<StdHost, String> {
         let image = self.host_image.as_ref().ok_or("selected IMAGE is absent")?;
         let checked = self.checked()?;
+        let native = self.requires_scanout()?;
         if let Some(recognizer) = checked
             .configuration()
             .bases
             .iter()
-            .find(|base| base.kind == "speech/recognizer")
+            .find(|base| base.kind == "speech/recognizer" && !native)
         {
-            if self.requires_scanout()?
-                || checked.configuration().bases.iter().any(|base| {
-                    base.initialization.is_some()
-                        && !matches!(
-                            base.kind.as_str(),
-                            "speech/recognizer"
-                                | conduit_std_offers::OLLAMA_BASE_KIND
-                                | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
-                        )
-                })
-            {
+            if checked.configuration().bases.iter().any(|base| {
+                base.initialization.is_some()
+                    && !matches!(
+                        base.kind.as_str(),
+                        "speech/recognizer"
+                            | conduit_std_offers::OLLAMA_BASE_KIND
+                            | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                    )
+            }) {
                 return Err(
                     "selected recognition IMAGE requires its headless equipment scope".into(),
                 );
             }
-            let initialization = recognizer
-                .initialization
-                .as_ref()
-                .ok_or("selected recognition IMAGE lacks a checked initialization")?;
-            let adapter = super::recognition::initialize(initialization)?;
+            let adapter = super::recognition::initialize_base(recognizer)?;
             return StdHost::from_selected_timer_and_recognizer_image(
                 config,
                 image,
@@ -128,23 +123,23 @@ impl Selection {
                 adapter,
             );
         }
-        if checked.configuration().bases.iter().any(|base| {
-            base.kind == "audio/microphone"
-                || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
-                || base.kind == conduit_std_offers::OLLAMA_BASE_KIND
-        }) {
-            if self.requires_scanout()?
-                || checked.configuration().bases.iter().any(|base| {
-                    base.initialization.is_some()
-                        && !matches!(
-                            base.kind.as_str(),
-                            "audio/microphone"
-                                | "audio/speaker"
-                                | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
-                                | conduit_std_offers::OLLAMA_BASE_KIND
-                        )
-                })
-            {
+        if !native
+            && checked.configuration().bases.iter().any(|base| {
+                base.kind == "audio/microphone"
+                    || base.kind == conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                    || base.kind == conduit_std_offers::OLLAMA_BASE_KIND
+            })
+        {
+            if checked.configuration().bases.iter().any(|base| {
+                base.initialization.is_some()
+                    && !matches!(
+                        base.kind.as_str(),
+                        "audio/microphone"
+                            | "audio/speaker"
+                            | conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND
+                            | conduit_std_offers::OLLAMA_BASE_KIND
+                    )
+            }) {
                 return Err(
                     "selected audio or Ollama IMAGE requires its independent equipment scope"
                         .into(),
@@ -187,6 +182,12 @@ impl Selection {
             );
         }
         for base in &checked.configuration().bases {
+            if native
+                && !ambient_selected
+                && matches!(base.kind.as_str(), "audio/microphone" | "speech/recognizer")
+            {
+                continue;
+            }
             #[cfg(all(target_os = "linux", target_env = "gnu", feature = "native-display"))]
             if base.kind == "locale/regional-preferences" && scanout.is_some() {
                 let mask =
@@ -286,20 +287,22 @@ impl Selection {
                 );
             }
             let catalog = conduit_workspace_make::catalog();
+            let recognizer = super::recognition::stage_if_selected(&checked)?;
             return match (selected.as_ref(), native_images) {
                 (Some(speaker), images) => {
                     StdHost::from_selected_timer_native_mask_with_equipment_and_playback_image(
-                        config, image, &catalog, &checked, parameters, output, None, input, images,
-                        speaker,
+                        config, image, &catalog, &checked, parameters, output, recognizer, input,
+                        images, speaker,
                     )
                 }
                 (None, Some(images)) => {
                     StdHost::from_selected_timer_native_mask_with_equipment_and_images_image(
-                        config, image, &catalog, &checked, parameters, output, None, input, images,
+                        config, image, &catalog, &checked, parameters, output, recognizer, input,
+                        images,
                     )
                 }
                 (None, None) => StdHost::from_selected_timer_native_mask_with_equipment_image(
-                    config, image, &catalog, &checked, parameters, output, None, input,
+                    config, image, &catalog, &checked, parameters, output, recognizer, input,
                 ),
             };
         }
