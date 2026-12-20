@@ -348,9 +348,11 @@ impl Owner {
         cohort: &mut FragmentMemberCohort,
         control: &conduit_std_host::RunControl,
     ) -> Result<FragmentRunProgress, String> {
+        let entered = std::time::Instant::now();
         cohort.terminal_round = None;
         self.require_committed_fragment_cohort(cohort)?;
         self.refresh_member_cohort_leases(cohort)?;
+        let checked = entered.elapsed();
         let mut result = FragmentRunProgress {
             progressed: false,
             kernels_drained: true,
@@ -360,6 +362,7 @@ impl Owner {
         for member in &mut cohort.prepared {
             member.carrier.send_fragment_drive(&member.receipt)?;
         }
+        let sent = entered.elapsed();
         if let Some(local) = cohort.local.as_mut() {
             merge_progress(
                 &mut result,
@@ -371,6 +374,7 @@ impl Owner {
                 )?,
             );
         }
+        let local_driven = entered.elapsed();
         let mut refusal = None;
         for (index, member) in cohort.prepared.iter_mut().enumerate() {
             let progress = match member.carrier.receive_fragment_drive(&member.receipt)? {
@@ -385,6 +389,7 @@ impl Owner {
             }
             merge_progress(&mut result, progress);
         }
+        let remote_driven = entered.elapsed();
         // Cancellation after a refusal requires the responses from the whole
         // round. A missing response leaves the original cohort uncertain.
         if let Some(code) = refusal {
@@ -409,12 +414,29 @@ impl Owner {
             result.progressed |= local.advance_mask(mask, face, cohort.spoken_turn.as_ref())?;
             result.pressured |= mask.is_pending();
         }
+        let faces_delivered = entered.elapsed();
         if let (Some(local), Some(turn)) = (&mut cohort.local, &mut cohort.spoken_turn) {
             result.progressed |= local.advance_spoken_turn(self, turn, cohort.mask.as_ref())?;
             result.pressured |= turn.has_pending_turn();
         }
         if result.kernels_drained && result.cords_terminal && !result.pressured {
             cohort.terminal_round = Some(result);
+        }
+        let finished = entered.elapsed();
+        if finished.as_millis() >= 150 {
+            let epoch_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis());
+            eprintln!(
+                "rehearsal slow owner drive epoch_ms={epoch_ms} checked_ms={} send_ms={} local_ms={} receive_ms={} faces_ms={} spoken_ms={} total_ms={}",
+                checked.as_millis(),
+                (sent - checked).as_millis(),
+                (local_driven - sent).as_millis(),
+                (remote_driven - local_driven).as_millis(),
+                (faces_delivered - remote_driven).as_millis(),
+                (finished - faces_delivered).as_millis(),
+                finished.as_millis(),
+            );
         }
         Ok(result)
     }
