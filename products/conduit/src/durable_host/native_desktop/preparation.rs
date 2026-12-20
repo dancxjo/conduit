@@ -17,7 +17,9 @@ impl NativeDesktop {
         // SAFETY: Root's scoped carrier policy covers all managed raw/metadata/
         // inflater workspaces. TLS/SDL baseline remains independent and explicit.
         let carrier = unsafe {
-            host.prepare_native_context(bytes, bytes, || NativeRoute::connect(&self.state, actual))
+            host.prepare_native_context(bytes, bytes, || {
+                NativeRoute::connect(&self.state, actual, &mut self.checked_route_image)
+            })
         }?;
         self.carrier = Some(carrier);
         self.present(runtime, output)

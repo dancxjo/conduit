@@ -61,10 +61,22 @@ impl NativeRoute {
     pub(in crate::durable_host) fn connect(
         state: &Path,
         actual: &HostAdvertisement,
+        checked_image: &mut Option<[u8; 32]>,
     ) -> Result<Self, String> {
-        let contact = membership::selected_member_contact(state)?;
-        let installation = durable_host::read_installation(&state.join("installation.json"))?;
-        let mut credential = membership::load_joined_credential(state, &installation)?;
+        let started = Instant::now();
+        let installation = durable_host::installation_read::read_installation_for_member_drive(
+            &state.join("installation.json"),
+            checked_image,
+        )?;
+        let (mut credential, contact) =
+            membership::selected_custody_for_installation(state, &installation)?;
+        let elapsed = started.elapsed();
+        if elapsed.as_millis() >= 150 {
+            eprintln!(
+                "rehearsal slow viewer reconnect custody elapsed_ms={}",
+                elapsed.as_millis()
+            );
+        }
         if actual.host_id != credential.host_id {
             return Err("native member Host differs from retained membership".into());
         }

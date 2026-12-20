@@ -22,7 +22,7 @@ pub(super) fn read_installation_for_workset_proposal(path: &Path) -> Result<Inst
     read(path, false, false, true, None)
 }
 
-pub(super) fn read_installation_for_member_drive(
+pub(in crate::durable_host) fn read_installation_for_member_drive(
     path: &Path,
     checked_image: &mut Option<[u8; 32]>,
 ) -> Result<Installation, String> {
