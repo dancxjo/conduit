@@ -1,11 +1,16 @@
 //! Nonwaiting selected native ALSA playback.
-use super::super::{discover_alsa_playback, HostedPlaybackSelection, SAMPLE_RATE_HZ};
+use super::super::{
+    discover_alsa_playback, executable_identity::verify_file, HostedPlaybackSelection,
+    SAMPLE_RATE_HZ,
+};
 use super::{
     api::AlsaApi,
     device::{NativePcmDevice, PcmDirection, PcmParameters, PcmState},
-    NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite, PreparedNativeAlsaLibrary,
+    NativeAlsaEndpointIdentity, NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite,
+    PreparedNativeAlsaLibrary,
 };
-use std::ffi::CString;
+use conduit_core::{BootId, OfferGeneration};
+use std::{ffi::CString, path::Path};
 
 const START_FRAMES: libc::c_ulong = 12_000;
 
@@ -13,21 +18,31 @@ pub struct PreparedNativeAlsaPlayback {
     library: PreparedNativeAlsaLibrary,
     target: CString,
     selection: HostedPlaybackSelection,
+    discovery_sha256: [u8; 32],
 }
 
 impl PreparedNativeAlsaPlayback {
     /// Prepare an explicitly selected physical endpoint and root-owned
     /// installed library. Only a selected Host Call may subsequently open it.
     pub fn prepare(
-        selection: HostedPlaybackSelection,
+        identity: NativeAlsaEndpointIdentity<'_>,
+        boot: BootId,
+        offer_generation: OfferGeneration,
+        discovery_sha256: [u8; 32],
         library: &PreparedNativeAlsaLibrary,
     ) -> Result<Self, NativeAlsaRefusal> {
+        let observation = identity.select(discover_reviewed(&discovery_sha256)?, |row| {
+            (&row.card_id, row.device, &row.base_identity)
+        })?;
+        let selection =
+            HostedPlaybackSelection::from_observation(observation, boot, offer_generation);
         let target =
             CString::new(selection.alsa_target()).map_err(|_| NativeAlsaRefusal::StaleSelection)?;
         Ok(Self {
             library: library.clone(),
             target,
             selection,
+            discovery_sha256,
         })
     }
 
@@ -35,12 +50,30 @@ impl PreparedNativeAlsaPlayback {
     /// Opening and status allocation happen in bounded Host preparation; the
     /// regular write and position methods use only these prepared handles.
     pub fn open_selected(&self) -> Result<NativeAlsaPlayback<'_>, NativeAlsaRefusal> {
-        let available = discover_alsa_playback().map_err(|_| NativeAlsaRefusal::ProviderLost)?;
-        if !available.contains(&self.selection.observation) {
+        let selected = &self.selection.observation;
+        let identity = NativeAlsaEndpointIdentity {
+            card_id: &selected.card_id,
+            device: selected.device,
+            base_identity: &selected.base_identity,
+        };
+        let current = identity.select(discover_reviewed(&self.discovery_sha256)?, |row| {
+            (&row.card_id, row.device, &row.base_identity)
+        })?;
+        if &current != selected {
             return Err(NativeAlsaRefusal::StaleSelection);
         }
         NativeAlsaPlayback::open(&self.library.0, &self.target)
     }
+}
+
+fn discover_reviewed(
+    digest: &[u8; 32],
+) -> Result<Vec<super::super::AlsaPlaybackObservation>, NativeAlsaRefusal> {
+    let path = Path::new("/usr/bin/aplay");
+    verify_file(path, digest).map_err(|_| NativeAlsaRefusal::DiscoveryIdentityMismatch)?;
+    let rows = discover_alsa_playback().map_err(|_| NativeAlsaRefusal::ProviderLost)?;
+    verify_file(path, digest).map_err(|_| NativeAlsaRefusal::DiscoveryIdentityMismatch)?;
+    Ok(rows)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

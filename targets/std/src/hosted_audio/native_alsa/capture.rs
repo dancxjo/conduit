@@ -2,12 +2,12 @@
 
 use super::{
     device::{NativePcmDevice, PcmDirection, PcmParameters},
-    NativeAlsaPosition, NativeAlsaRefusal, PreparedNativeAlsaLibrary,
+    NativeAlsaEndpointIdentity, NativeAlsaPosition, NativeAlsaRefusal, PreparedNativeAlsaLibrary,
 };
 use crate::hosted_microphone::{
     AlsaMicrophoneDiscovery, AlsaMicrophoneFormat, AlsaMicrophoneObservation, SAMPLE_RATE_HZ,
 };
-use std::ffi::CString;
+use std::{ffi::CString, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAlsaRead {
@@ -25,14 +25,23 @@ pub struct PreparedNativeAlsaCapture {
 
 impl PreparedNativeAlsaCapture {
     pub fn prepare(
-        discovery: AlsaMicrophoneDiscovery,
-        selection: AlsaMicrophoneObservation,
+        identity: NativeAlsaEndpointIdentity<'_>,
+        discovery_executable: &Path,
+        discovery_sha256: &str,
         format: AlsaMicrophoneFormat,
         library: &PreparedNativeAlsaLibrary,
     ) -> Result<Self, NativeAlsaRefusal> {
-        if !discovery.observations.contains(&selection) {
-            return Err(NativeAlsaRefusal::StaleSelection);
+        if !discovery_executable.is_absolute() {
+            return Err(NativeAlsaRefusal::DiscoveryIdentityMismatch);
         }
+        let discovery =
+            AlsaMicrophoneDiscovery::inspect_reviewed(discovery_executable, discovery_sha256)
+                .map_err(discovery_refusal)?;
+        let selection = identity
+            .select(discovery.observations.iter(), |row| {
+                (&row.card_id, row.device, &row.base_identity)
+            })?
+            .clone();
         let target = CString::new(format!(
             "{}:CARD={},DEV={}",
             format.device_prefix(),
@@ -52,11 +61,16 @@ impl PreparedNativeAlsaCapture {
     /// Revalidate existing selected metadata, then open a prepared capture
     /// handle. Only the caller's selected capture operation may start it.
     pub fn open_selected(&self) -> Result<NativeAlsaCapture<'_>, NativeAlsaRefusal> {
-        let current = self
-            .discovery
-            .refresh()
-            .map_err(|_| NativeAlsaRefusal::StaleSelection)?;
-        if !current.observations.contains(&self.selection) {
+        let current = self.discovery.refresh().map_err(discovery_refusal)?;
+        let identity = NativeAlsaEndpointIdentity {
+            card_id: &self.selection.card_id,
+            device: self.selection.device,
+            base_identity: &self.selection.base_identity,
+        };
+        let observed = identity.select(current.observations.iter(), |row| {
+            (&row.card_id, row.device, &row.base_identity)
+        })?;
+        if observed != &self.selection {
             return Err(NativeAlsaRefusal::StaleSelection);
         }
         let device = NativePcmDevice::open(
@@ -76,6 +90,15 @@ impl PreparedNativeAlsaCapture {
             read_frames: 0,
             started: false,
         })
+    }
+}
+
+fn discovery_refusal(error: crate::hosted_microphone::MicrophoneFailure) -> NativeAlsaRefusal {
+    match error {
+        crate::hosted_microphone::MicrophoneFailure::SelectionDrift => {
+            NativeAlsaRefusal::DiscoveryIdentityMismatch
+        }
+        _ => NativeAlsaRefusal::ProviderLost,
     }
 }
 

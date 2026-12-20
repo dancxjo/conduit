@@ -4,6 +4,7 @@ mod api;
 mod capture;
 mod device;
 mod playback;
+mod selection;
 
 use std::{path::Path, rc::Rc};
 
@@ -20,6 +21,7 @@ impl PreparedNativeAlsaLibrary {
 
 pub use capture::{NativeAlsaCapture, NativeAlsaRead, PreparedNativeAlsaCapture};
 pub use playback::{NativeAlsaDrain, NativeAlsaPlayback, PreparedNativeAlsaPlayback};
+pub use selection::NativeAlsaEndpointIdentity;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAlsaRefusal {
@@ -28,6 +30,8 @@ pub enum NativeAlsaRefusal {
     LibraryIdentityMismatch,
     MissingSymbol,
     StaleSelection,
+    AmbiguousSelection,
+    DiscoveryIdentityMismatch,
     InvalidExtent,
     InvalidPosition,
     InvalidLifecycle,

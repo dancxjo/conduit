@@ -5,11 +5,11 @@ use conduit_core::{
     BootId, HostId, MonotonicClockIdentity, MonotonicInstant, OfferGeneration, TemporalScale,
 };
 use conduit_std_host::hosted_audio::{
-    discover_alsa_playback, HostedPlaybackSelection, NativeAlsaDrain, NativeAlsaRead,
-    NativeAlsaRefusal, NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture,
-    PreparedNativeAlsaLibrary, PreparedNativeAlsaPlayback, RenderReferenceRefusal,
+    NativeAlsaDrain, NativeAlsaEndpointIdentity, NativeAlsaRead, NativeAlsaRefusal,
+    NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
+    PreparedNativeAlsaPlayback, RenderReferenceRefusal,
 };
-use conduit_std_host::hosted_microphone::{AlsaMicrophoneDiscovery, AlsaMicrophoneFormat};
+use conduit_std_host::hosted_microphone::AlsaMicrophoneFormat;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,8 @@ fn main() {
     };
     let library_path = args.next().unwrap();
     let hash = parse_digest(&args.next().unwrap());
+    let playback_discovery_hash = parse_digest(&args.next().unwrap());
+    let capture_discovery_hash = args.next().unwrap();
     let other_library = args
         .next()
         .map(|path| (path, parse_digest(&args.next().unwrap())));
@@ -59,16 +61,11 @@ fn main() {
         0,
     )
     .unwrap();
-    let selected = discover_alsa_playback()
-        .unwrap()
-        .into_iter()
-        .find(|device| device.card_id == "Device" && device.device == 0)
-        .expect("exact quiet fixture USB playback device");
-    let selection = HostedPlaybackSelection::from_observation(
-        selected,
-        clock.boot_id().clone(),
-        OfferGeneration(1),
-    );
+    let endpoint = NativeAlsaEndpointIdentity {
+        card_id: "Device",
+        device: 0,
+        base_identity: "2-1:1.0",
+    };
     assert!(matches!(
         PreparedNativeAlsaLibrary::prepare(Path::new(&library_path), [0; 32]),
         Err(NativeAlsaRefusal::LibraryIdentityMismatch),
@@ -82,22 +79,45 @@ fn main() {
             Err(NativeAlsaRefusal::MissingSymbol)
         ));
     }
-    let prepared = PreparedNativeAlsaPlayback::prepare(selection, &library).unwrap();
-    let capture_prepared = duplex.then(|| {
-        let discovery = AlsaMicrophoneDiscovery::inspect("/usr/bin/arecord").unwrap();
-        let selected = discovery
-            .observations
-            .iter()
-            .find(|device| device.card_id == "Device" && device.device == 0)
-            .expect("exact quiet fixture USB capture device")
-            .clone();
-        PreparedNativeAlsaCapture::prepare(
-            discovery,
-            selected,
-            AlsaMicrophoneFormat::AlsaPlug,
+    let prepare_speaker = |identity, digest| {
+        PreparedNativeAlsaPlayback::prepare(
+            identity,
+            clock.boot_id().clone(),
+            OfferGeneration(1),
+            digest,
             &library,
         )
-        .unwrap()
+    };
+    assert!(matches!(
+        prepare_speaker(endpoint, [0; 32]),
+        Err(NativeAlsaRefusal::DiscoveryIdentityMismatch),
+    ));
+    assert!(matches!(
+        prepare_speaker(
+            NativeAlsaEndpointIdentity {
+                base_identity: "absent",
+                ..endpoint
+            },
+            playback_discovery_hash
+        ),
+        Err(NativeAlsaRefusal::StaleSelection),
+    ));
+    let prepared = prepare_speaker(endpoint, playback_discovery_hash).unwrap();
+    let capture_prepared = duplex.then(|| {
+        let prepare_capture = |identity, digest: &str| {
+            PreparedNativeAlsaCapture::prepare(
+                identity,
+                Path::new("/usr/bin/arecord"),
+                digest,
+                AlsaMicrophoneFormat::AlsaPlug,
+                &library,
+            )
+        };
+        assert!(matches!(
+            prepare_capture(endpoint, &"0".repeat(64)),
+            Err(NativeAlsaRefusal::DiscoveryIdentityMismatch),
+        ));
+        prepare_capture(endpoint, &capture_discovery_hash).unwrap()
     });
     // Endpoint preparations each retain the exact verified library.
     drop(library);
