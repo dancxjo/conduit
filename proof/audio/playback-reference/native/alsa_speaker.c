@@ -89,10 +89,10 @@ int observe_speaker(struct speaker *speaker, int64_t *delay, uint64_t *timestamp
 }
 
 
-int open_loopback_capture(struct speaker **output) {
+static int open_input(struct speaker **output, const char *device) {
     struct speaker *capture = calloc(1, sizeof(*capture));
     if (capture == NULL) return -ENOMEM;
-    int result = snd_pcm_open(&capture->pcm, "plughw:CARD=PeteFixture,DEV=0,SUBDEV=1",
+    int result = snd_pcm_open(&capture->pcm, device,
                              SND_PCM_STREAM_CAPTURE, SND_PCM_NONBLOCK);
     if (result < 0) goto fail;
     result = snd_pcm_set_params(capture->pcm, SND_PCM_FORMAT_S16_LE,
@@ -117,6 +117,14 @@ int open_loopback_capture(struct speaker **output) {
 fail:
     close_speaker(capture);
     return result;
+}
+
+int open_loopback_capture(struct speaker **output) {
+    return open_input(output, "plughw:CARD=PeteFixture,DEV=0,SUBDEV=1");
+}
+
+int open_usb_capture(struct speaker **output) {
+    return open_input(output, "plughw:CARD=Device,DEV=0");
 }
 
 int64_t read_capture(struct speaker *capture, int16_t *mono, size_t frames) {

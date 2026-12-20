@@ -1,5 +1,7 @@
 //! Fenced loopback fixture joining native render custody and raw PCM recognition.
 
+mod acoustic_fit;
+
 const SAMPLE_RATE_HZ: u32 = 48_000;
 #[path = "../../../../targets/std/src/hosted_audio/render_reference/mod.rs"]
 mod render_reference;
@@ -32,6 +34,8 @@ const OUTPUT_STREAM: u64 = 7;
 const INPUT_STREAM: u64 = 8;
 
 unsafe extern "C" {
+    fn open_speaker(handle: *mut *mut c_void) -> i32;
+    fn open_usb_capture(handle: *mut *mut c_void) -> i32;
     fn open_loopback_speaker(handle: *mut *mut c_void) -> i32;
     fn open_loopback_capture(handle: *mut *mut c_void) -> i32;
     fn close_speaker(handle: *mut c_void);
@@ -133,10 +137,21 @@ fn excitation(index: usize) -> i16 {
 }
 
 fn main() {
-    assert_eq!(
-        std::env::args().nth(1).as_deref(),
-        Some("--authorize-isolated-loopback")
-    );
+    let acoustic = match std::env::args().nth(1).as_deref() {
+        Some("--authorize-isolated-loopback") => false,
+        Some("--authorize-brief-usb-acoustic") => true,
+        _ => panic!("fixture requires explicit authority for its audio route"),
+    };
+    let stimulus = if acoustic {
+        acoustic_fit::excitation
+    } else {
+        excitation
+    };
+    let device = if acoustic {
+        "motherbrain/USB"
+    } else {
+        "PeteFixture/subdev1"
+    };
     let clock = MonotonicClockIdentity::new(
         HostId::from("motherbrain/loopback-fixture"),
         BootId::from("motherbrain/loopback-fixture-boot"),
@@ -146,8 +161,16 @@ fn main() {
         0,
     )
     .unwrap();
-    let speaker = FixturePcm::open(open_loopback_speaker);
-    let microphone = FixturePcm::open(open_loopback_capture);
+    let speaker = FixturePcm::open(if acoustic {
+        open_speaker
+    } else {
+        open_loopback_speaker
+    });
+    let microphone = FixturePcm::open(if acoustic {
+        open_usb_capture
+    } else {
+        open_loopback_capture
+    });
     let mut retained = [[0_i16; 2]; OUTPUT_FRAMES];
     let mut rendering =
         PlaybackRenderReference::new(&mut retained, &clock, OUTPUT_STREAM, 0).unwrap();
@@ -163,7 +186,7 @@ fn main() {
         if accepted < OUTPUT_FRAMES {
             let count = (OUTPUT_FRAMES - accepted).min(480);
             let stereo: [[i16; 2]; 480] =
-                std::array::from_fn(|index| [excitation((accepted + index) / 3); 2]);
+                std::array::from_fn(|index| [stimulus((accepted + index) / 3); 2]);
             let reservation = rendering
                 .reserve(accepted as u64, &stereo[..count])
                 .unwrap();
@@ -236,32 +259,46 @@ fn main() {
         align_pcm_render_frame(output, capture, (OUTPUT_STREAM, INPUT_STREAM), 0, bounds)
             .unwrap()
             .capture_frame as i64;
-    // Calibrate only over the first 80 ms of the known loopback excitation.
-    let alignment_score = |shift: i64| -> i64 {
-        (BLOCK..9 * BLOCK)
-            .map(|i| {
-                let slot = (i as i64 + physical_prediction + shift) as usize;
-                i64::from(raw[slot]) * i64::from(excitation(i))
-            })
-            .sum()
-    };
-    let shift = (-128..=128)
-        .max_by_key(|shift| alignment_score(*shift))
-        .unwrap();
-    assert!(alignment_score(shift) > 1_000_000_000);
-    // The probe treats only a measured nonnegative offset as a route delay.
-    assert!(shift >= 0, "loopback scope needs signed correction {shift}");
+    let mut coefficients = [0; PLAYBACK_FILTER_TAPS];
+    let (shift, calibration_correlation, holdout_start, minimum_blocks, minimum_attenuation) =
+        if acoustic {
+            let fit = acoustic_fit::calibrate(&raw, physical_prediction.try_into().unwrap());
+            if !fit.usable() {
+                println!(
+                    "{{\"device\":\"{device}\",\"calibrated_offset_capture_frames\":{},\"training_correlation\":{:.3},\"calibration_validation_db\":{:.2},\"qualified\":false,\"raw_audio_retained\":false}}",
+                    fit.delay, fit.training_correlation, fit.validation_attenuation_db,
+                );
+                panic!("acoustic fit rejected before projecting recognition PCM");
+            }
+            coefficients = fit.coefficients;
+            (fit.delay, fit.training_correlation, 25, 28, 6.0)
+        } else {
+            // Digital calibration precedes the holdout and only estimates offset.
+            let alignment_score = |shift: i64| -> i64 {
+                (BLOCK..9 * BLOCK)
+                    .map(|i| {
+                        let slot = (i as i64 + physical_prediction + shift) as usize;
+                        i64::from(raw[slot]) * i64::from(excitation(i))
+                    })
+                    .sum()
+            };
+            let shift = (-128..=128)
+                .max_by_key(|shift| alignment_score(*shift))
+                .unwrap();
+            assert!(alignment_score(shift) > 1_000_000_000);
+            assert!(shift >= 0, "loopback scope needs signed correction {shift}");
+            coefficients[PLAYBACK_FILTER_TAPS - 1] = i16::MAX;
+            (shift as usize, 1.0, 12, 40, 8.0)
+        };
     bounds.acoustic_delay_ns = shift as u64 * 62_500;
 
-    let mut coefficients = [0; PLAYBACK_FILTER_TAPS];
-    coefficients[PLAYBACK_FILTER_TAPS - 1] = i16::MAX;
     let mut projection =
         PreparedPlaybackProjection::new(OUTPUT_STREAM, INPUT_STREAM, bounds, coefficients).unwrap();
     let mut derived = [0_i16; BLOCK];
     let mut raw_energy = 0_u64;
     let mut derived_energy = 0_u64;
     let mut projected_blocks = 0;
-    for block in 12..55 {
+    for block in holdout_start..55 {
         let first = (block * BLOCK * 3) as u64;
         let alignment = align_pcm_render_frame(
             output,
@@ -299,10 +336,9 @@ fn main() {
         }
     }
     let attenuation_db = 10.0 * (raw_energy as f64 / derived_energy.max(1) as f64).log10();
-    assert!(
-        projected_blocks >= 40 && attenuation_db >= 8.0,
-        "holdout projection blocks={projected_blocks} attenuation_db={attenuation_db}"
-    );
+    let qualified = projected_blocks >= minimum_blocks
+        && attenuation_db >= minimum_attenuation
+        && calibration_correlation >= 0.2;
     let mut tail = [[0_i16; 2]];
     assert_eq!(
         rendering.copy_observed(output.frame, &mut tail),
@@ -319,7 +355,11 @@ fn main() {
         Err(hosted_audio::RenderReferenceRefusal::Lost)
     );
     println!(
-        "{{\"device\":\"PeteFixture/subdev1\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"holdout_blocks\":{projected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"raw_audio_retained\":false}}",
+        "{{\"device\":\"{device}\",\"accepted_frames\":{accepted},\"observed_output_frames\":{},\"raw_capture_frames\":{consumed},\"calibrated_offset_capture_frames\":{shift},\"holdout_blocks\":{projected_blocks},\"holdout_attenuation_db\":{attenuation_db:.2},\"calibration_correlation\":{calibration_correlation:.3},\"qualified\":{qualified},\"raw_audio_retained\":false}}",
         output.frame,
+    );
+    assert!(
+        qualified,
+        "held-out acoustic projection did not meet its fixture bounds"
     );
 }
