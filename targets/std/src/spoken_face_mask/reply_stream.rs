@@ -28,6 +28,7 @@ pub struct SpokenChatReply {
     reading_segment: bool,
     terminal: bool,
     prepared_next: Option<SpokenFaceSession>,
+    last_lookahead_revision: Option<u64>,
 }
 
 impl SpokenChatReply {
@@ -42,6 +43,7 @@ impl SpokenChatReply {
             reading_segment: false,
             terminal: false,
             prepared_next: None,
+            last_lookahead_revision: None,
         })
     }
 
@@ -62,13 +64,16 @@ impl SpokenChatReply {
     }
 
     /// At most one upcoming row can be prepared while the current row drains.
-    pub fn can_prepare_next_row(&self) -> bool {
+    pub fn can_prepare_next_row(&self, revision: u64) -> bool {
         !self.terminal
             && self.reading_segment
             && self.prepared_next.is_none()
             && self.reader.pending.is_some()
             && self.reader.reading.is_none()
             && !self.reader.cancel_requested
+            && self
+                .last_lookahead_revision
+                .is_none_or(|previous| revision > previous)
     }
 
     /// Prepare wording for the exact successor, without advancing the receipt cursor.
@@ -77,7 +82,7 @@ impl SpokenChatReply {
         face: Face,
         show: MaskShow,
     ) -> Result<bool, SpokenChatReplyRefusal> {
-        if !self.can_prepare_next_row() {
+        if !self.can_prepare_next_row(face.revision) {
             return Ok(false);
         }
         let (present, selected) = self.source();
@@ -91,6 +96,7 @@ impl SpokenChatReply {
             .next
             .checked_add(1)
             .ok_or(SpokenChatReplyRefusal::Terminal)?;
+        self.last_lookahead_revision = Some(face.revision);
         let (Some(text), _) = next_reply_row(&face, &self.stream, ordinal)? else {
             return Ok(false);
         };
@@ -246,6 +252,7 @@ impl SpokenChatReply {
         if let Some(receipt) = receipt {
             self.reading_segment = false;
             let prepared = self.prepared_next.take();
+            self.last_lookahead_revision = None;
             if receipt.outcome == SpokenTurnOutcome::Completed {
                 if let Some(next) = self.next.checked_add(1) {
                     self.next = next;
