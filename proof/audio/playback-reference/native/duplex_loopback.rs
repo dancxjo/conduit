@@ -150,15 +150,17 @@ fn wall_millis() -> u128 {
 }
 
 fn main() {
-    let (acoustic, overlap, spoken, turn, reply) = match std::env::args().nth(1).as_deref() {
-        Some("--authorize-isolated-loopback") => (false, false, false, false, false),
-        Some("--authorize-brief-usb-acoustic") => (true, false, false, false, false),
-        Some("--authorize-usb-overlap-comparison") => (true, true, false, false, false),
-        Some("--authorize-usb-spoken-overlap") => (true, true, true, false, false),
-        Some("--authorize-usb-spoken-turn") => (true, true, true, true, false),
-        Some("--authorize-usb-spoken-reply") => (true, true, true, true, true),
-        _ => panic!("fixture requires explicit authority for its audio route"),
-    };
+    let (acoustic, overlap, spoken, turn, reply, follow_up) =
+        match std::env::args().nth(1).as_deref() {
+            Some("--authorize-isolated-loopback") => (false, false, false, false, false, false),
+            Some("--authorize-brief-usb-acoustic") => (true, false, false, false, false, false),
+            Some("--authorize-usb-overlap-comparison") => (true, true, false, false, false, false),
+            Some("--authorize-usb-spoken-overlap") => (true, true, true, false, false, false),
+            Some("--authorize-usb-spoken-turn") => (true, true, true, true, false, false),
+            Some("--authorize-usb-spoken-reply") => (true, true, true, true, true, false),
+            Some("--authorize-usb-spoken-follow-up") => (true, true, true, true, true, true),
+            _ => panic!("fixture requires explicit authority for its audio route"),
+        };
     if overlap {
         let output = std::fs::read_link("/proc/self/fd/1").expect("fixture output pipe");
         assert!(
@@ -385,7 +387,7 @@ fn main() {
         .unwrap();
         pipe.flush().unwrap();
         drop(pipe);
-        live.finish(reply.as_mut(), &microphone).unwrap();
+        live.finish(reply.as_mut(), &microphone, follow_up).unwrap();
         rendering.mark_lost();
         return;
     }

@@ -33,7 +33,37 @@ pub(super) fn exchange(
     evidence: &PlaybackEchoEvidence,
     reply: Option<&mut super::live_output::FixtureSpeechOutput>,
     microphone: &super::FixturePcm,
+    follow_up: bool,
 ) -> io::Result<()> {
+    let mut session = None;
+    let mut reply = reply;
+    let (played, captured) = run_turn(
+        recognition_pcm,
+        evidence,
+        reply.as_deref_mut(),
+        microphone,
+        &mut session,
+    )?;
+    if follow_up {
+        assert!(played);
+        let summary = evidence.summary();
+        let follow_up_start = summary.first_capture_frame + summary.capture_frames + captured;
+        eprintln!("OVERLAP_FOLLOW_UP_READY {follow_up_start}");
+        let (pcm, follow_up_evidence) =
+            super::live_capture::record_follow_up(microphone, follow_up_start)?;
+        let (played, _) = run_turn(&pcm, &follow_up_evidence, reply, microphone, &mut session)?;
+        assert!(played);
+    }
+    Ok(())
+}
+
+fn run_turn(
+    recognition_pcm: &[u8],
+    evidence: &PlaybackEchoEvidence,
+    reply: Option<&mut super::live_output::FixtureSpeechOutput>,
+    microphone: &super::FixturePcm,
+    session: &mut Option<conduit_std_host::spoken_face_mask::SpokenFaceSession>,
+) -> io::Result<(bool, u64)> {
     let summary = evidence.summary();
     let header = PcmFrameHeader::new(
         PcmSampleRepresentation::Signed16LittleEndian,
@@ -50,13 +80,14 @@ pub(super) fn exchange(
     let clip = &clip[..length];
     let bound = evidence.bind_recognition_clip(clip).unwrap();
     std::thread::scope(|scope| {
-        let task = scope.spawn(move || route_result(clip, &bound, reply));
+        let task = scope.spawn(move || route_result(clip, &bound, reply, session));
         let mut capture = super::live_capture::CaptureContinuity::default();
         while !task.is_finished() {
             capture.observe(microphone, super::live_capture::speaker_running())?;
         }
         let played = task.join().expect("fixture reply task panicked")?;
-        capture.finish(microphone, played)
+        let captured = capture.finish(microphone, played)?;
+        Ok((played, captured))
     })
 }
 
@@ -64,6 +95,7 @@ fn route_result(
     clip: &[u8],
     bound: &conduit_std_host::hosted_microphone::BoundPlaybackEcho,
     reply: Option<&mut super::live_output::FixtureSpeechOutput>,
+    session: &mut Option<conduit_std_host::spoken_face_mask::SpokenFaceSession>,
 ) -> io::Result<bool> {
     let playback_selected = reply.is_some();
     let mut output = io::stdout().lock();
@@ -98,7 +130,7 @@ fn route_result(
     let time_question =
         committed.is_some_and(|message| message.text.eq_ignore_ascii_case("what time is it?"));
     let (admitted, clock_reading) =
-        super::live_face::route(&turn, super::wall_millis() as u64, reply);
+        super::live_face::route(&turn, super::wall_millis() as u64, reply, session);
     assert_eq!(admitted, turn.user_event().is_some());
     eprintln!("OVERLAP_CLOCK {clock_reading}");
     eprintln!("OVERLAP_TURN {disposition} {admitted} {time_question}");

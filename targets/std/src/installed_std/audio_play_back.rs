@@ -124,8 +124,11 @@ impl AudioPlayBack {}
 fn budget(placement: &PlannedGear) -> Result<BackBudget, String> {
     validate(placement)?;
     Ok(BackBudget {
-        value_items: 1,
-        value_bytes: DRAIN_MARKER.len() as u32,
+        // The drain marker persists. A stalled speaker Host Call owns its
+        // input block independently of the refilled incoming Cord.
+        value_items: 2,
+        value_bytes: DRAIN_MARKER.len() as u32
+            + conduit_semantic_catalog::AUDIO_PLAY_ALSA_PCM_BLOCK_BYTES,
         host_requests: super::audio_stream_budget::AudioStreamBudget::from_placement(placement)?
             .blocks as usize
             + 1,
