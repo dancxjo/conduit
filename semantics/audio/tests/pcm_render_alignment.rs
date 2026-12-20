@@ -126,3 +126,35 @@ fn maps_native_48_khz_playback_to_native_16_khz_capture_without_rounding_twice()
         })
     );
 }
+
+#[test]
+fn distinguishes_alsa_startup_phase_jump_from_stable_advances_and_duplicates() {
+    use conduit_audio::{
+        check_pcm_position_cadence, PcmPositionCadence, PcmPositionCadenceRefusal,
+    };
+    // Relative positions/times from the quiet USB playback observation.
+    let start = instant("boot/current", 0);
+    let first_update = instant("boot/current", 24_230_107);
+    let second_update = instant("boot/current", 64_235_923);
+    let start = position(5, 48, &start);
+    let first_update = position(5, 1104, &first_update);
+    let second_update = position(5, 3024, &second_update);
+    assert_eq!(
+        check_pcm_position_cadence(start, first_update, 250_000),
+        Err(PcmPositionCadenceRefusal::PhaseDiscontinuity {
+            error_ns: 2_230_107
+        })
+    );
+    assert_eq!(
+        check_pcm_position_cadence(first_update, first_update, 250_000),
+        Ok(PcmPositionCadence::Repeated)
+    );
+    assert_eq!(
+        check_pcm_position_cadence(first_update, second_update, 250_000),
+        Ok(PcmPositionCadence::Advanced)
+    );
+    assert_eq!(
+        check_pcm_position_cadence(second_update, first_update, 250_000),
+        Err(PcmPositionCadenceRefusal::Regressed)
+    );
+}
