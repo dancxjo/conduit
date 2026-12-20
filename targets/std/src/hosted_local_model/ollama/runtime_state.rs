@@ -114,6 +114,13 @@ fn decode(bytes: &[u8], name: &str, digest: &str) -> Result<LocalModelRuntimeSta
         if selected.is_some() {
             return Err("ambiguous duplicate loaded model".into());
         }
+        if model
+            .size
+            .zip(model.size_vram)
+            .is_some_and(|(resident, vram)| vram > resident)
+        {
+            return Err("loaded model VRAM exceeds reported resident size".into());
+        }
         selected = Some(LocalModelRuntimeState {
             residency: ModelResidencyState::ResidentWithoutEpoch,
             runtime_version: None,
@@ -159,6 +166,33 @@ mod tests {
             ModelResidencyState::NotResident
         );
     }
+    #[test]
+    fn selected_runtime_requires_vram_to_fit_the_reported_total_when_both_are_known() {
+        let invalid =
+            br#"{"models":[{"name":"pinned","digest":"exact","size":4096,"size_vram":8192}]}"#;
+        assert_eq!(
+            decode(invalid, "pinned", "exact").unwrap_err(),
+            "loaded model VRAM exceeds reported resident size"
+        );
+        for (raw, resident, vram) in [
+            (
+                br#"{"models":[{"name":"pinned","digest":"exact","size":4096,"size_vram":2048}]}"#
+                    .as_slice(),
+                Some(4096),
+                Some(2048),
+            ),
+            (
+                br#"{"models":[{"name":"pinned","digest":"exact","size_vram":2048}]}"#.as_slice(),
+                None,
+                Some(2048),
+            ),
+        ] {
+            let state = decode(raw, "pinned", "exact").unwrap();
+            assert_eq!(state.resident_bytes, resident);
+            assert_eq!(state.vram_bytes, vram);
+        }
+    }
+
     #[test]
     fn malformed_rebound_duplicate_and_oversized_inventory_refuse() {
         for raw in [br#"{"models":[{"name":"pinned","digest":"changed"}]}"#.as_slice(),
