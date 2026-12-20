@@ -12,7 +12,7 @@ use conduit_pete::{
 };
 use conduit_planner::{
     default_expanded_placements, plan_expanded_authoring_with_options, plan_expanded_canonical,
-    ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
+    plan_expanded_canonical_with_options, ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
 };
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
@@ -176,6 +176,96 @@ fn assembly_plan() -> (conduit_plot::ExpandedAuthoringPlot, conduit_core::Plan) 
     )
     .unwrap();
     (authored, plan)
+}
+
+#[test]
+fn projection_policy_and_assembly_run_in_one_plan() {
+    let tail = include_str!("../../../../bodies/pete/plots/homeostasis-authored.conduit");
+    let changed = SOURCE.replace(
+        ".reserve.measured <= .critical_permille",
+        ".reserve.measured < .critical_permille",
+    );
+    let observed = super::tests::inputs(100, 100, true, 400, false, true);
+    let reference = super::tests::at(100);
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_homeostasis_catalogs(&mut startup, &mut profile).unwrap();
+    for (source, expected) in [(SOURCE, "critical"), (&changed, "low")] {
+        let source = format!("{source}\n{tail}");
+        let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
+        let authored =
+            expand_canonical_plot_for_authoring(&checked, "pete-homeostasis-authored", &profile)
+                .unwrap();
+        let policy = authored
+            .expanded
+            .gears
+            .iter()
+            .find(|gear| {
+                gear.kind_id
+                    .as_str()
+                    .starts_with("conduitese/pure-expression/")
+            })
+            .unwrap();
+        let ConfigurationValue::Text(encoded) = &policy.configuration[0].value else {
+            panic!("expected the checked energy expression");
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        let mut workload = reviewed_pete_workload().unwrap();
+        workload
+            .resident_plots
+            .iter_mut()
+            .find(|item| item.role == PeteWorkloadRole::Homeostasis)
+            .unwrap()
+            .expanded = authored.expanded.clone();
+        let mut host = super::tests::proof_host(
+            &workload,
+            "proof/energy-composite",
+            "proof/energy-composite-boot",
+            &[PeteWorkloadRole::Homeostasis],
+        );
+        host.capabilities
+            .retain(|offer| offer.kind_id != policy.kind_id);
+        host.capabilities.push(
+            conduit_std_host::flow_activation::pure_expression_local_offer(&program).unwrap(),
+        );
+        host.capabilities
+            .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+        let hosts = [host];
+        let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
+        let plan = plan_expanded_canonical_with_options(
+            &authored.expanded,
+            &hosts,
+            &placements,
+            &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &BTreeMap::new(),
+                line_candidates: &BTreeMap::new(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 8_192,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.fragments[0].placements.len(), 3);
+
+        let committed =
+            super::tests::execute_homeostasis(&authored, &plan, &observed, &reference, None);
+        let value = StructuredInfoValue::from_canonical_bytes(&committed).unwrap();
+        let conduit_core::StructuredInfoValueShape::Record(fields) = value.shape() else {
+            panic!("expected committed state");
+        };
+        let energy = fields
+            .iter()
+            .find(|field| field.name() == "energy")
+            .unwrap()
+            .value();
+        let conduit_core::StructuredInfoValueShape::Variant { tag, .. } = energy.shape() else {
+            panic!("expected committed energy outcome");
+        };
+        assert_eq!(tag, expected);
+    }
 }
 
 #[derive(Default)]

@@ -15,6 +15,9 @@ use std::{
 };
 
 pub const HOMEOSTASIS_REDUCE_KIND: &str = "pete/reduce-homeostasis";
+pub const HOMEOSTASIS_POWER_PROJECTION_KIND: &str = "pete/project-homeostasis-power";
+pub const HOMEOSTASIS_POWER_PROJECTION_REVISION: &str =
+    "conduit.pete/homeostasis-power-projection@1";
 pub const HOMEOSTASIS_ASSEMBLY_KIND: &str = "pete/assemble-homeostasis";
 pub const HOMEOSTASIS_ASSEMBLY_REVISION: &str = "conduit.pete/homeostasis-assembly@1";
 pub const HOMEOSTASIS_REDUCE_REVISION: &str = "conduit.pete/homeostasis-reduce@1";
@@ -200,18 +203,46 @@ pub fn install_homeostasis_catalogs(
     startup
         .insert_structured_type("PeteHomeostaticState", crate::homeostatic_state_type())
         .map_err(|error| error.to_string())?;
+    let request = crate::homeostasis_energy_port::energy_request_type()
+        .map_err(|why| format!("homeostasis energy request: {why:?}"))?;
     let energy = crate::homeostasis_energy_port::energy_result_type()
         .map_err(|why| format!("homeostasis energy result: {why:?}"))?;
     startup
-        .insert_structured_type("EnergyClassification", energy.clone())
+        .insert_structured_type("PeteEnergyPolicyResult", energy.clone())
         .map_err(|error| error.to_string())?;
     let output = crate::homeostatic_state_type();
+    let power = &types[0].1;
+    startup
+        .insert(KindSignature {
+            kind: HOMEOSTASIS_POWER_PROJECTION_KIND.into(),
+            startup_parameters: policy_startup_parameters()
+                .into_iter()
+                .filter(|parameter| parameter.name.starts_with("energy-"))
+                .collect(),
+        })
+        .map_err(|error| error.to_string())?;
+    let mut original = port("observation", power, PortDirection::Output);
+    original.temporal = PortTemporal::Flow { closes: false };
+    profile
+        .insert(KindProjection {
+            kind_id: kind_id(HOMEOSTASIS_POWER_PROJECTION_KIND),
+            kind_contract_revision: KindIdentity::from(HOMEOSTASIS_POWER_PROJECTION_REVISION),
+            inputs: vec![port("power", power, PortDirection::Input)],
+            outputs: vec![original, port("request", &request, PortDirection::Output)],
+            configuration: policy_configuration()
+                .into_iter()
+                .filter(|field| field.key.starts_with("energy-"))
+                .collect(),
+        })
+        .map_err(|error| error.to_string())?;
     let observation_inputs: Vec<_> = types
         .iter()
         .map(|(name, value_type)| port(input_port(name), value_type, PortDirection::Input))
         .collect();
     let mut assembly_inputs = observation_inputs.clone();
-    assembly_inputs.push(port("energy", &energy, PortDirection::Input));
+    let mut classification = port("energy", &energy, PortDirection::Input);
+    classification.temporal = PortTemporal::Value;
+    assembly_inputs.push(classification);
     for (kind, revision, inputs) in [
         (
             HOMEOSTASIS_REDUCE_KIND,
