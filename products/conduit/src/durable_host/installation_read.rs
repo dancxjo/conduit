@@ -122,25 +122,11 @@ fn read(
         let selection = value.selected_host_configuration.as_ref()?;
         let image = selection.host_image()?;
         (!selection.has_residence_source()
-            && image.manifest.base_selections.iter().all(|base| {
-                matches!(
-                    base.kind.as_str(),
-                    "timer/monotonic" | "speech/recognizer" | conduit_std_offers::OLLAMA_BASE_KIND
-                ) || matches!(
-                    (base.kind.as_str(), base.driver.as_str()),
-                    (
-                        "audio/microphone",
-                        conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION
-                            | conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
-                    ) | (
-                        "audio/speaker",
-                        conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
-                    ) | (
-                        conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND,
-                        conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
-                    )
-                )
-            }))
+            && image
+                .manifest
+                .base_selections
+                .iter()
+                .all(|base| member_drive_may_reuse_image_check(&base.kind, &base.driver)))
         .then(|| Sha256::digest(&bytes).into())
     });
     let image_already_checked =
@@ -171,4 +157,55 @@ fn read(
         *checked_image = image_digest;
     }
     Ok(value)
+}
+
+// These exact serial and protected-file Bases add declarative inventory to
+// the audio worker IMAGE. Reusing an unchanged IMAGE check does not re-use
+// an equipment observation or a current membership decision.
+fn member_drive_may_reuse_image_check(kind: &str, driver: &str) -> bool {
+    matches!(
+        kind,
+        "timer/monotonic" | "speech/recognizer" | conduit_std_offers::OLLAMA_BASE_KIND
+    ) || matches!(
+        (kind, driver),
+        (
+            "audio/microphone",
+            conduit_std_offers::MICROPHONE_CLIP_IMPLEMENTATION
+                | conduit_std_offers::CONVERTED_MICROPHONE_CLIP_IMPLEMENTATION
+        ) | (
+            "audio/speaker",
+            conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
+        ) | (
+            conduit_std_offers::RYAN_SYNTHESIZER_BASE_KIND,
+            conduit_std_offers::RYAN_REPLY_STREAM_IMPLEMENTATION
+        ) | (
+            "serial/text",
+            "raspberry-pi-os/serial@1" | "hosted/serial@1"
+        ) | ("storage/protected-file", "hosted/protected-file@1")
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn member_drive_reuses_the_audio_image_check_with_only_exact_passive_bases() {
+    assert!(member_drive_may_reuse_image_check(
+        "serial/text",
+        "raspberry-pi-os/serial@1"
+    ));
+    assert!(member_drive_may_reuse_image_check(
+        "storage/protected-file",
+        "hosted/protected-file@1"
+    ));
+    assert!(!member_drive_may_reuse_image_check(
+        "serial/text",
+        "raspberry-pi-os/serial@2"
+    ));
+    assert!(!member_drive_may_reuse_image_check(
+        "storage/protected-file",
+        "raspberry-pi-os/serial@1"
+    ));
+    assert!(!member_drive_may_reuse_image_check(
+        "display/scanout",
+        "hosted/serial@1"
+    ));
 }
