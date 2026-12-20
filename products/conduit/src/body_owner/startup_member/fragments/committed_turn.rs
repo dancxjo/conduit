@@ -1,12 +1,12 @@
 //! Admit committed recognition through the current spoken Mask in the same Wake.
-use super::{Owner, reading_output::SelectedReading};
+use super::{reading_output::SelectedReading, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
-    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
     spoken_face_mask::{
         CommittedSpokenTurn, SpokenChatReply, SpokenFaceRefusal, SpokenFaceSession,
     },
+    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
 use std::collections::BTreeSet;
@@ -159,6 +159,7 @@ impl CommittedTurn {
         active: &mut CommittedMemberFragments,
         mask: Option<&super::mask_boundary::MaskBoundary>,
     ) -> Result<bool, String> {
+        let newly_delivered = self.accept_recognition(receipt, active)?;
         if let Some(reader) = &mut self.reading {
             let output = self
                 .output
@@ -174,45 +175,58 @@ impl CommittedTurn {
                         .ok_or("spoken follow-up deadline overflow")?,
                 );
             }
-            return Ok(progressed);
+            return Ok(progressed || newly_delivered);
         }
         if self.reply.is_some() {
-            return self.advance_reply(owner, receipt, active, mask);
+            return self
+                .advance_reply(owner, receipt, active, mask)
+                .map(|progressed| progressed || newly_delivered);
         }
-        let newly_delivered = if self.pending.is_none() {
-            let index = receipt
-                .fragments
-                .iter()
-                .position(|part| {
-                    part.fragment_id == self.fragment && part.play.plan_id == self.plan
-                })
-                .ok_or("spoken input has no exact prepared fragment")?;
-            let fragment = active
-                .get_mut(index)
-                .filter(|fragment| fragment.identity() == &receipt.fragments[index].play)
-                .ok_or("spoken input fragment differs from its preparation receipt")?;
-            let mut outside_bound = false;
-            let delivered = fragment.runtime_mut().deliver_local_fore(
-                &self.port,
-                ConnectionTrack::Payload,
-                |_, sequence, bytes| {
-                    let Some(buffer) = self.bytes.get_mut(..bytes.len()) else {
-                        outside_bound = true;
-                        return false;
-                    };
-                    buffer.copy_from_slice(bytes);
-                    self.pending = Some((sequence, bytes.len(), Instant::now()));
-                    true
-                },
-            )?;
-            if outside_bound {
-                return Err("committed recognition exceeds its checked turn bound".into());
-            }
-            delivered
-        } else {
-            false
-        };
         Ok(self.dispatch(owner, &receipt.global_play, mask)? || newly_delivered)
+    }
+
+    fn accept_recognition(
+        &mut self,
+        receipt: &MemberFragmentPreparationReceipt,
+        active: &mut CommittedMemberFragments,
+    ) -> Result<bool, String> {
+        if self.pending.is_some() {
+            return Ok(false);
+        }
+        let index = receipt
+            .fragments
+            .iter()
+            .position(|part| part.fragment_id == self.fragment && part.play.plan_id == self.plan)
+            .ok_or("spoken input has no exact prepared fragment")?;
+        let fragment = active
+            .get_mut(index)
+            .filter(|fragment| fragment.identity() == &receipt.fragments[index].play)
+            .ok_or("spoken input fragment differs from its preparation receipt")?;
+        let mut outside_bound = false;
+        let delivered = fragment.runtime_mut().deliver_local_fore(
+            &self.port,
+            ConnectionTrack::Payload,
+            |_, sequence, bytes| {
+                let Some(buffer) = self.bytes.get_mut(..bytes.len()) else {
+                    outside_bound = true;
+                    return false;
+                };
+                buffer.copy_from_slice(bytes);
+                self.pending = Some((sequence, bytes.len(), Instant::now()));
+                true
+            },
+        )?;
+        if outside_bound {
+            return Err("committed recognition exceeds its checked turn bound".into());
+        }
+        if delivered {
+            let (sequence, _, _) = self.pending.expect("delivered recognition is retained");
+            eprintln!(
+                "rehearsal retained recognition Fore {sequence}; playback_pending={}",
+                self.reading.is_some() || self.reply.is_some(),
+            );
+        }
+        Ok(delivered)
     }
 
     fn advance_reply(
