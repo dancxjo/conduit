@@ -9,7 +9,11 @@ use conduit_audio::{
     PcmRenderAlignmentRefusal,
 };
 
+mod echo_admission;
 mod echo_evidence;
+pub use echo_admission::{
+    PlaybackEchoTurn, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits, PlaybackEchoTurnRefusal,
+};
 pub use echo_evidence::{
     BoundPlaybackEcho, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary,
 };

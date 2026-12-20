@@ -15,7 +15,8 @@ mod recognition_projection;
 pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
 pub use playback_projection::{
     BoundPlaybackEcho, ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal,
-    PlaybackEchoSummary, PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome,
+    PlaybackEchoSummary, PlaybackEchoTurn, PlaybackEchoTurnDisposition, PlaybackEchoTurnLimits,
+    PlaybackEchoTurnRefusal, PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome,
     PreparedPlaybackProjection,
 };
 use provider_discovery::capture_command;

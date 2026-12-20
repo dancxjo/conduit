@@ -270,3 +270,95 @@ fn refuses_retained_pcm_from_another_boot_even_when_both_new_observations_agree(
     );
     assert_eq!(output, raw);
 }
+
+#[test]
+fn echo_correlated_recognition_stays_in_perception_and_independent_words_reach_chat() {
+    use conduit_audio::{
+        encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use sha2::{Digest, Sha256};
+
+    let limits = PlaybackEchoTurnLimits {
+        minimum_projected_frames: 1_600,
+        minimum_projected_power_permille: 950,
+        maximum_residual_power_permille: 180,
+    };
+    for (residual, qualified, words, expected) in [
+        (
+            700_i16,
+            true,
+            "My name is Pete Oakesworth.",
+            PlaybackEchoTurnDisposition::EchoCorrelated,
+        ),
+        (
+            2_000,
+            true,
+            "What time is it?",
+            PlaybackEchoTurnDisposition::EligibleForAddressing,
+        ),
+        (
+            2_000,
+            true,
+            "My name is Pete Oakesworth.",
+            PlaybackEchoTurnDisposition::EligibleForAddressing,
+        ),
+        (
+            4_000,
+            false,
+            "What time is it?",
+            PlaybackEchoTurnDisposition::EligibleForAddressing,
+        ),
+    ] {
+        let mut evidence = PlaybackEchoEvidence::new(7, 8, 22).unwrap();
+        let outcome = PlaybackProjectionOutcome::Recognition(if qualified {
+            RecognitionProjectionOutcome::Projected
+        } else {
+            RecognitionProjectionOutcome::MissingReference
+        });
+        let raw = [4_000; 160];
+        let derived = [residual; 160];
+        let mut pcm = Vec::new();
+        for index in 0..16 {
+            evidence
+                .check_block(7, 8, 22 + index * 160, raw.len())
+                .unwrap();
+            evidence.record(&raw, &derived, &outcome);
+            pcm.extend(derived.iter().flat_map(|sample| sample.to_le_bytes()));
+        }
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            CAPTURE_RATE,
+            PcmChannelLayout::Mono,
+            1,
+            8,
+            22,
+            false,
+        )
+        .unwrap();
+        let mut clip = vec![0; pcm.len() + 256];
+        let length = encode_contiguous_pcm_clip_into(header, &pcm, &mut clip).unwrap();
+        let clip = &clip[..length];
+        let bound = evidence.bind_recognition_clip(clip).unwrap();
+        let result = conduit_tongues::recognized_result(
+            Sha256::digest(clip).into(),
+            length as u32,
+            "fixture/provider@1".into(),
+            words.into(),
+        )
+        .unwrap();
+        let recognition = conduit_tongues::encode_speech_recognition_result(&result).unwrap();
+        let turn = limits.route(&recognition, &bound).unwrap();
+        assert_eq!(turn.disposition, expected);
+        assert!(std::ptr::eq(turn.recognition, recognition.as_slice()));
+        if expected == PlaybackEchoTurnDisposition::EligibleForAddressing {
+            let event =
+                conduit_tongues::decode_recognition_event(&turn.user_event.unwrap()).unwrap();
+            let message = conduit_tongues::committed_user_message(&event)
+                .unwrap()
+                .unwrap();
+            assert_eq!(message.text, words);
+        } else {
+            assert!(turn.user_event.is_none());
+        }
+    }
+}
