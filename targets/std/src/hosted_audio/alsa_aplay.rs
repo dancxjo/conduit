@@ -443,6 +443,7 @@ fn micros(duration: std::time::Duration) -> u64 {
 mod tests {
     use super::*;
     use conduit_core::{BootId, OfferGeneration};
+    use std::process::{Command, Stdio};
 
     pub(super) fn selection() -> HostedPlaybackSelection {
         HostedPlaybackSelection::from_observation(

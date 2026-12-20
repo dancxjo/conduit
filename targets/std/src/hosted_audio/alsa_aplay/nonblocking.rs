@@ -65,6 +65,7 @@ impl AlsaAplaySession {
 mod tests {
     use super::super::tests::{frame, selection};
     use super::*;
+    use std::process::{Command, Stdio};
 
     #[test]
     fn full_pipe_does_not_commit_a_period_or_discontinuity() {
