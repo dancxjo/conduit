@@ -1,15 +1,24 @@
 //! Signal evidence for one contiguous capture used in recognition.
 
-use super::{PlaybackProjectionOutcome, RecognitionProjectionOutcome};
+use super::{
+    PlaybackProjectionOutcome, RecognitionProjectionOutcome, MAXIMUM_RECOGNITION_PROJECTION_FRAMES,
+};
+use conduit_audio::{PcmChannelLayout, PcmClipView, PcmSampleRepresentation};
+use conduit_tongues::SpeechRecognitionResult;
+use sha2::{Digest, Sha256};
 
 // The finite recognition provider admits at most six seconds of 16 kHz PCM.
-const MAXIMUM_CAPTURE_FRAMES: u64 = 96_000;
+const MAXIMUM_CAPTURE_FRAMES: u64 = conduit_audio::MAXIMUM_PCM_CLIP_FRAMES as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackEchoEvidenceRefusal {
     WrongStream,
     DiscontinuousCapture,
     ExtentExceeded,
+    InvalidRecognitionClip,
+    WrongRecognitionWindow,
+    RecognitionPcmMismatch,
+    RecognitionResultMismatch,
 }
 
 /// Energy over the same raw and derived frames. It is evidence of how much
@@ -27,7 +36,41 @@ pub struct PlaybackEchoSummary {
     pub residual_energy: u64,
 }
 
-pub struct PlaybackEchoEvidence(PlaybackEchoSummary);
+pub struct PlaybackEchoEvidence {
+    summary: PlaybackEchoSummary,
+    derived_digest: Sha256,
+}
+
+/// Evidence tied to one exact, validated recognition input. The private
+/// fields keep arbitrary signal summaries from standing in for a bound clip.
+#[derive(Debug)]
+pub struct BoundPlaybackEcho {
+    summary: PlaybackEchoSummary,
+    clip_sha256: [u8; 32],
+    clip_bytes: u32,
+}
+
+impl BoundPlaybackEcho {
+    /// Match the provider result while it still carries its input extent and
+    /// digest, before projecting a terminal event into the Chat Flow.
+    pub fn match_recognition_result(
+        &self,
+        result: &SpeechRecognitionResult,
+    ) -> Result<PlaybackEchoSummary, PlaybackEchoEvidenceRefusal> {
+        let (bytes, digest) = match result {
+            SpeechRecognitionResult::Recognized(result) => {
+                (*result.audio_extent_bytes(), result.audio_sha256().get())
+            }
+            SpeechRecognitionResult::NoSpeech(result) => {
+                (*result.audio_extent_bytes(), result.audio_sha256().get())
+            }
+        };
+        if bytes != self.clip_bytes || digest != &self.clip_sha256 {
+            return Err(PlaybackEchoEvidenceRefusal::RecognitionResultMismatch);
+        }
+        Ok(self.summary)
+    }
+}
 
 impl PlaybackEchoEvidence {
     pub fn new(
@@ -38,20 +81,60 @@ impl PlaybackEchoEvidence {
         if playback_stream == 0 || capture_stream == 0 || playback_stream == capture_stream {
             return Err(PlaybackEchoEvidenceRefusal::WrongStream);
         }
-        Ok(Self(PlaybackEchoSummary {
-            playback_stream,
-            capture_stream,
-            first_capture_frame,
-            capture_frames: 0,
-            projected_frames: 0,
-            raw_energy: 0,
-            projected_raw_energy: 0,
-            residual_energy: 0,
-        }))
+        Ok(Self {
+            summary: PlaybackEchoSummary {
+                playback_stream,
+                capture_stream,
+                first_capture_frame,
+                capture_frames: 0,
+                projected_frames: 0,
+                raw_energy: 0,
+                projected_raw_energy: 0,
+                residual_energy: 0,
+            },
+            derived_digest: Sha256::new(),
+        })
     }
 
     pub fn summary(&self) -> PlaybackEchoSummary {
-        self.0
+        self.summary
+    }
+
+    /// Match decoded PCM bytes, capture stream and time extent against the
+    /// exact derived samples that were measured. Clips may use different
+    /// block boundaries, so the aggregate sample digest is checked first.
+    pub fn bind_recognition_clip(
+        &self,
+        encoded: &[u8],
+    ) -> Result<BoundPlaybackEcho, PlaybackEchoEvidenceRefusal> {
+        use PlaybackEchoEvidenceRefusal as Refusal;
+        let clip = PcmClipView::decode(encoded).map_err(|_| Refusal::InvalidRecognitionClip)?;
+        let profile = clip.profile();
+        let first = clip
+            .frames()
+            .next()
+            .ok_or(Refusal::InvalidRecognitionClip)?;
+        if *profile.representation() != PcmSampleRepresentation::Signed16LittleEndian
+            || *profile.layout() != PcmChannelLayout::Mono
+            || *profile.sample_rate_hz() != super::CAPTURE_RATE
+            || *profile.clock_id() != self.summary.capture_stream
+            || first.header.start_frame != self.summary.first_capture_frame
+            || u64::from(clip.frame_count()) != self.summary.capture_frames
+        {
+            return Err(Refusal::WrongRecognitionWindow);
+        }
+        let mut digest = Sha256::new();
+        for frame in clip.frames() {
+            digest.update(frame.payload);
+        }
+        if digest.finalize() != self.derived_digest.clone().finalize() {
+            return Err(Refusal::RecognitionPcmMismatch);
+        }
+        Ok(BoundPlaybackEcho {
+            summary: self.summary,
+            clip_sha256: Sha256::digest(encoded).into(),
+            clip_bytes: encoded.len() as u32,
+        })
     }
 
     pub(super) fn check_block(
@@ -61,17 +144,19 @@ impl PlaybackEchoEvidence {
         first: u64,
         frames: usize,
     ) -> Result<(), PlaybackEchoEvidenceRefusal> {
-        if self.0.playback_stream != playback_stream || self.0.capture_stream != capture_stream {
+        if self.summary.playback_stream != playback_stream
+            || self.summary.capture_stream != capture_stream
+        {
             return Err(PlaybackEchoEvidenceRefusal::WrongStream);
         }
         let expected = self
-            .0
+            .summary
             .first_capture_frame
-            .checked_add(self.0.capture_frames);
+            .checked_add(self.summary.capture_frames);
         if expected != Some(first) {
             return Err(PlaybackEchoEvidenceRefusal::DiscontinuousCapture);
         }
-        if self.0.capture_frames + frames as u64 > MAXIMUM_CAPTURE_FRAMES
+        if self.summary.capture_frames + frames as u64 > MAXIMUM_CAPTURE_FRAMES
             || first.checked_add(frames as u64).is_none()
         {
             return Err(PlaybackEchoEvidenceRefusal::ExtentExceeded);
@@ -92,9 +177,14 @@ impl PlaybackEchoEvidence {
                 .sum::<u64>()
         };
         let raw_energy = energy(raw);
-        self.0.capture_frames += raw.len() as u64;
-        self.0.raw_energy += raw_energy;
-        self.0.residual_energy += energy(derived);
+        self.summary.capture_frames += raw.len() as u64;
+        self.summary.raw_energy += raw_energy;
+        self.summary.residual_energy += energy(derived);
+        let mut bytes = [0; 2 * MAXIMUM_RECOGNITION_PROJECTION_FRAMES];
+        for (&sample, slot) in derived.iter().zip(bytes.chunks_exact_mut(2)) {
+            slot.copy_from_slice(&sample.to_le_bytes());
+        }
+        self.derived_digest.update(&bytes[..2 * derived.len()]);
         if matches!(
             outcome,
             PlaybackProjectionOutcome::Recognition(
@@ -102,8 +192,8 @@ impl PlaybackEchoEvidence {
                     | RecognitionProjectionOutcome::PhaseCorrected { .. }
             )
         ) {
-            self.0.projected_frames += raw.len() as u64;
-            self.0.projected_raw_energy += raw_energy;
+            self.summary.projected_frames += raw.len() as u64;
+            self.summary.projected_raw_energy += raw_energy;
         }
     }
 }

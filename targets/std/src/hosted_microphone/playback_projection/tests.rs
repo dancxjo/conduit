@@ -142,6 +142,68 @@ fn projects_only_observed_stereo_into_mono_and_preserves_overlapping_pcm() {
         after.residual_energy,
         before.residual_energy + energy(&external)
     );
+
+    use conduit_audio::{
+        encode_contiguous_pcm_clip_into, PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation,
+    };
+    use sha2::{Digest, Sha256};
+    let mut bytes: Vec<u8> = raw
+        .iter()
+        .chain(&raw)
+        .chain(&external)
+        .chain(&external)
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    let encode = |clock, first, bytes: &[u8]| {
+        let header = PcmFrameHeader::new(
+            PcmSampleRepresentation::Signed16LittleEndian,
+            CAPTURE_RATE,
+            PcmChannelLayout::Mono,
+            1,
+            clock,
+            first,
+            false,
+        )
+        .unwrap();
+        let mut encoded = vec![0; bytes.len() + 256];
+        let len = encode_contiguous_pcm_clip_into(header, bytes, &mut encoded).unwrap();
+        encoded.truncate(len);
+        encoded
+    };
+    let clip = encode(8, 72, &bytes);
+    let bound = evidence.bind_recognition_clip(&clip).unwrap();
+    let result_for = |clip: &[u8]| {
+        conduit_tongues::recognized_result(
+            Sha256::digest(clip).into(),
+            clip.len() as u32,
+            "provider/test".into(),
+            "What time is it?".into(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        bound.match_recognition_result(&result_for(&clip)).unwrap(),
+        after
+    );
+    let moved = encode(8, 73, &bytes);
+    assert!(matches!(
+        evidence.bind_recognition_clip(&moved),
+        Err(PlaybackEchoEvidenceRefusal::WrongRecognitionWindow)
+    ));
+    assert!(matches!(
+        evidence.bind_recognition_clip(&encode(9, 72, &bytes)),
+        Err(PlaybackEchoEvidenceRefusal::WrongRecognitionWindow)
+    ));
+    bytes[0] ^= 0x01;
+    let replacement = encode(8, 72, &bytes);
+    assert!(matches!(
+        evidence.bind_recognition_clip(&replacement),
+        Err(PlaybackEchoEvidenceRefusal::RecognitionPcmMismatch)
+    ));
+    assert_eq!(
+        bound.match_recognition_result(&result_for(&replacement)),
+        Err(PlaybackEchoEvidenceRefusal::RecognitionResultMismatch)
+    );
 }
 
 #[test]

@@ -10,7 +10,9 @@ use conduit_audio::{
 };
 
 mod echo_evidence;
-pub use echo_evidence::{PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary};
+pub use echo_evidence::{
+    BoundPlaybackEcho, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackProjectionEvidenceRefusal {
