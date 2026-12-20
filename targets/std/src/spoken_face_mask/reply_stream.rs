@@ -102,6 +102,23 @@ impl SpokenChatReply {
         Ok(true)
     }
 
+    /// Stage the first packet of the retained successor. Its delivery can only
+    /// be acknowledged through the normal reader after the preceding row succeeds.
+    pub fn next_prepared_segment_up_to(
+        &mut self,
+        maximum_text_bytes: usize,
+    ) -> Result<Option<SpokenSegment>, SpokenChatReplyRefusal> {
+        let Some(prepared) = self.prepared_next.as_mut() else {
+            return Ok(None);
+        };
+        if prepared.pending.is_some() {
+            return Ok(None);
+        }
+        prepared
+            .next_segment_up_to(maximum_text_bytes)
+            .map_err(Into::into)
+    }
+
     fn check_source(&self, face: &Face, show: &MaskShow) -> Result<(), SpokenChatReplyRefusal> {
         let (present, selected) = self.source();
         if face.basis.body_id != present.basis.body_id

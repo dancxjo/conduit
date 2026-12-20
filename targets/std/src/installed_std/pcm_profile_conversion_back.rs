@@ -88,8 +88,11 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             }
         }
 
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed {
+            if self.closed {
                 return step_failure(FailureCode::InvalidLifecycle, 3);
             }
             let Ok(input) = BoundedValueRef::new(value, self.maximum_input) else {
@@ -127,7 +130,7 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             return StepOutcome::Progress;
         }
 
-        if io.input_closed(PortId(0)) && self.pending.is_none() && !self.closed {
+        if io.input_closed(PortId(0)) && !self.closed {
             io.consume_closed(PortId(0))
                 .expect("observed PCM conversion closure");
             self.closed = true;

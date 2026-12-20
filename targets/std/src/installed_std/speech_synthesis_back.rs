@@ -130,6 +130,9 @@ impl<const PORTS: usize> StepBack<PORTS> for SpeechSynthesisBack {
             self.pending = Some(request);
             StepOutcome::Progress
         } else if let Some(value) = io.input(PortId(0)) {
+            if self.streaming && self.pending.is_some() {
+                return StepOutcome::Await;
+            }
             if self.started || self.pending.is_some() || self.input_closed {
                 return step_fail(FailureCode::InvalidLifecycle, 8);
             }
