@@ -1,0 +1,109 @@
+use conduit_chat::{
+    committed_chat_replies, BodyChatReplySegment, BodyChatRole, ChatFaceConfiguration,
+    ChatFaceState, ChatStateRefusal, CHAT_MESSAGE_AUTHOR_PROPERTY, CHAT_REPLY_SEGMENT_PROPERTY,
+};
+use conduit_face::{Face, FacePropertyValue};
+
+fn chat(capacity: usize) -> ChatFaceState {
+    ChatFaceState::new(ChatFaceConfiguration {
+        title: "Body Chat".into(),
+        history_label: "Conversation".into(),
+        input_label: "Message".into(),
+        submit_label: "Send".into(),
+        status_label: "Body".into(),
+        maximum_message_bytes: 256,
+        maximum_history_items: capacity,
+    })
+    .unwrap()
+}
+
+fn segment(turn: u64, index: u16, text: &str) -> BodyChatReplySegment {
+    BodyChatReplySegment::new(index, text.into(), turn).unwrap()
+}
+
+#[test]
+fn current_chat_face_retains_authored_reply_identity_and_exact_order() {
+    let mut state = chat(4);
+    state
+        .receive_from(BodyChatRole::Human, b"Introduce yourself.")
+        .unwrap();
+    let first = segment(1, 0, "I am Pete Oakesworth.");
+    state.receive_reply_segment(first.clone()).unwrap();
+    let early = state.face().unwrap();
+    assert_eq!(committed_chat_replies(&early).unwrap(), vec![first.clone()]);
+    assert!(early.properties.iter().any(|property| {
+        property.subject == "chat/message/0"
+            && property.name == CHAT_MESSAGE_AUTHOR_PROPERTY
+            && property.value == FacePropertyValue::Identity("chat/author/human".into())
+    }));
+
+    let revision = state.revision();
+    for bad in [
+        first.clone(),
+        segment(1, 2, "Out of order."),
+        segment(2, 1, "Missing prefix."),
+    ] {
+        assert_eq!(
+            state.receive_reply_segment(bad),
+            Err(ChatStateRefusal::ReplyOutOfOrder)
+        );
+    }
+    assert_eq!(state.revision(), revision);
+    let second = segment(1, 1, "I am listening.");
+    let third = segment(1, 2, "You can ask another question.");
+    state.receive_reply_segment(second.clone()).unwrap();
+    state.receive_reply_segment(third.clone()).unwrap();
+    let face = serde_json::from_slice::<Face>(&serde_json::to_vec(&state.face().unwrap()).unwrap())
+        .unwrap();
+    assert_eq!(
+        committed_chat_replies(&face).unwrap(),
+        vec![first, second, third]
+    );
+
+    let next = segment(2, 0, "I am answering you.");
+    state.receive_reply_segment(next.clone()).unwrap();
+    assert_eq!(
+        state.receive_reply_segment(segment(1, 3, "Late.")),
+        Err(ChatStateRefusal::ReplyOutOfOrder)
+    );
+    assert_eq!(
+        committed_chat_replies(&state.face().unwrap())
+            .unwrap()
+            .last(),
+        Some(&next)
+    );
+}
+
+#[test]
+fn a_bounded_suffix_is_readable_and_mismatched_visible_text_refuses() {
+    let mut state = chat(2);
+    for index in 0..3 {
+        state
+            .receive_reply_segment(segment(1, index, "Exact sentence."))
+            .unwrap();
+    }
+    let mut face = state.face().unwrap();
+    assert_eq!(
+        committed_chat_replies(&face).unwrap(),
+        [
+            segment(1, 1, "Exact sentence."),
+            segment(1, 2, "Exact sentence.")
+        ],
+    );
+    let subject = face
+        .properties
+        .iter()
+        .find(|property| property.name == CHAT_REPLY_SEGMENT_PROPERTY)
+        .unwrap()
+        .subject
+        .clone();
+    face.text
+        .iter_mut()
+        .find(|item| item.subject == subject)
+        .unwrap()
+        .text = "Different words.".into();
+    assert_eq!(
+        committed_chat_replies(&face),
+        Err(ChatStateRefusal::InvalidFace)
+    );
+}

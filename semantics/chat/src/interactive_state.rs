@@ -7,7 +7,10 @@ use conduit_face::{
     FaceText,
 };
 
-use crate::{ChatConnectionState, ChatStateRefusal};
+use crate::{
+    committed_reply_property, BodyChatReplySegment, BodyChatRole, ChatConnectionState,
+    ChatStateRefusal, CHAT_MESSAGE_AUTHOR_PROPERTY,
+};
 
 pub const CHAT_SEND_ACTION: &str = "chat/send";
 pub const CHAT_MESSAGE_INPUT: &str = "chat/message-input";
@@ -32,7 +35,18 @@ pub struct ChatFaceState {
     connection: ChatConnectionState,
     revision: u64,
     next_message: u64,
-    messages: VecDeque<(u64, String)>,
+    messages: VecDeque<MessageRow>,
+    latest_reply_segment: Option<(u64, u16)>,
+}
+
+#[derive(Debug, Clone)]
+enum MessageRow {
+    Message {
+        sequence: u64,
+        author: Option<BodyChatRole>,
+        text: String,
+    },
+    Reply(BodyChatReplySegment),
 }
 
 impl ChatFaceConfiguration {
@@ -63,6 +77,7 @@ impl ChatFaceState {
             revision: 1,
             next_message: 0,
             messages: VecDeque::with_capacity(maximum_history_items),
+            latest_reply_segment: None,
         })
     }
 
@@ -78,25 +93,74 @@ impl ChatFaceState {
     }
 
     pub fn receive(&mut self, bytes: &[u8]) -> Result<(), ChatStateRefusal> {
+        self.receive_message(None, bytes)
+    }
+
+    pub fn receive_from(
+        &mut self,
+        author: BodyChatRole,
+        bytes: &[u8],
+    ) -> Result<(), ChatStateRefusal> {
+        self.receive_message(Some(author), bytes)
+    }
+
+    fn receive_message(
+        &mut self,
+        author: Option<BodyChatRole>,
+        bytes: &[u8],
+    ) -> Result<(), ChatStateRefusal> {
         if bytes.is_empty() {
             return Err(ChatStateRefusal::EmptyMessage);
         }
         if bytes.len() > self.configuration.maximum_message_bytes as usize {
             return Err(ChatStateRefusal::OversizeMessage);
         }
-        let message = core::str::from_utf8(bytes)
+        let text = core::str::from_utf8(bytes)
             .map_err(|_| ChatStateRefusal::MalformedMessage)?
             .into();
         let sequence = self.next_message;
-        self.next_message = self
-            .next_message
+        let next = sequence
             .checked_add(1)
             .ok_or(ChatStateRefusal::SequenceExhausted)?;
+        self.push(MessageRow::Message {
+            sequence,
+            author,
+            text,
+        })?;
+        self.next_message = next;
+        Ok(())
+    }
+
+    /// Admit only the next committed element of the current turn, or the
+    /// first element of a newer turn. Publication is independent of playback.
+    pub fn receive_reply_segment(
+        &mut self,
+        segment: BodyChatReplySegment,
+    ) -> Result<(), ChatStateRefusal> {
+        if segment.text().len() > self.configuration.maximum_message_bytes as usize {
+            return Err(ChatStateRefusal::OversizeMessage);
+        }
+        let identity = (*segment.turn(), *segment.index());
+        let expected = match self.latest_reply_segment {
+            Some((turn, index)) if turn == identity.0 => identity.1 == index + 1,
+            Some((turn, _)) => identity.0 > turn && identity.1 == 0,
+            None => identity.1 == 0,
+        };
+        if !expected {
+            return Err(ChatStateRefusal::ReplyOutOfOrder);
+        }
+        self.push(MessageRow::Reply(segment))?;
+        self.latest_reply_segment = Some(identity);
+        Ok(())
+    }
+
+    fn push(&mut self, row: MessageRow) -> Result<(), ChatStateRefusal> {
+        self.bump_revision()?;
         if self.messages.len() == self.configuration.maximum_history_items {
             self.messages.pop_front();
         }
-        self.messages.push_back((sequence, message));
-        self.bump_revision()
+        self.messages.push_back(row);
+        Ok(())
     }
 
     pub fn face(&self) -> Result<Face, ChatStateRefusal> {
@@ -136,13 +200,53 @@ impl ChatFaceState {
             }
             .into(),
         }];
-        for (sequence, message) in &self.messages {
-            let identity = format!("chat/message/{sequence}");
-            subjects.push(subject(&identity, FaceRole::Item, "Chat message"));
+        let mut properties = vec![
+            FaceProperty {
+                subject: "chat/history".into(),
+                name: "maximum-items".into(),
+                value: FacePropertyValue::Count(self.configuration.maximum_history_items as u64),
+            },
+            FaceProperty {
+                subject: CHAT_MESSAGE_TARGET.into(),
+                name: "maximum-bytes".into(),
+                value: FacePropertyValue::Count(self.configuration.maximum_message_bytes.into()),
+            },
+        ];
+        for row in &self.messages {
+            let identity = match row {
+                MessageRow::Message { sequence, .. } => format!("chat/message/{sequence}"),
+                MessageRow::Reply(segment) => crate::reply_segment_subject(segment),
+            };
+            let (author, content) = match row {
+                MessageRow::Message { author, text, .. } => (*author, text.clone()),
+                MessageRow::Reply(segment) => {
+                    properties.push(committed_reply_property(&identity, segment)?);
+                    (Some(BodyChatRole::Body), segment.text().clone())
+                }
+            };
+            let label = match author {
+                Some(BodyChatRole::Body) => "Body",
+                Some(BodyChatRole::Human) => "Human",
+                None => "Chat message",
+            };
+            if let Some(author) = author {
+                properties.push(FaceProperty {
+                    subject: identity.clone(),
+                    name: CHAT_MESSAGE_AUTHOR_PROPERTY.into(),
+                    value: FacePropertyValue::Identity(
+                        match author {
+                            BodyChatRole::Body => "chat/author/body",
+                            BodyChatRole::Human => "chat/author/human",
+                        }
+                        .into(),
+                    ),
+                });
+            }
+            subjects.push(subject(&identity, FaceRole::Item, label));
             relationships.push(contains("chat/history", &identity));
             text.push(FaceText {
                 subject: identity,
-                text: message.clone(),
+                text: content,
             });
         }
         Face::new_with_semantics(
@@ -150,22 +254,7 @@ impl ChatFaceState {
             empty_basis(),
             subjects,
             relationships,
-            vec![
-                FaceProperty {
-                    subject: "chat/history".into(),
-                    name: "maximum-items".into(),
-                    value: FacePropertyValue::Count(
-                        self.configuration.maximum_history_items as u64,
-                    ),
-                },
-                FaceProperty {
-                    subject: CHAT_MESSAGE_TARGET.into(),
-                    name: "maximum-bytes".into(),
-                    value: FacePropertyValue::Count(
-                        self.configuration.maximum_message_bytes.into(),
-                    ),
-                },
-            ],
+            properties,
             text,
             vec![FaceAction {
                 identity: CHAT_SEND_ACTION.into(),
