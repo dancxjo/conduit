@@ -55,14 +55,13 @@ fn authenticated_fragment_prepare_keeps_exact_custody_until_abort() {
     assert!(f.runtime.startup_member_custody_retained());
     assert!(f.runtime.startup_member_command(prepare()).is_err());
     let stale = BodyPlayIdentity::bind(&plan, global_play.play_sequence + 1);
-    assert!(
-        f.runtime
-            .startup_member_command(Command::AbortFragments {
-                session_id: id,
-                global_play: stale,
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: stale,
+        })
+        .is_err());
     assert!(f.runtime.startup_member_custody_retained());
     assert!(matches!(
         f.runtime.startup_member_command(Command::AbortFragments {
@@ -96,14 +95,13 @@ fn selected_image_fragment_prepare_refuses_unsupported_remote_shape() {
     let play = f.challenge.global_play.clone();
     let id = f.wire_session.id;
     let wrong = BodyPlayIdentity::bind(&scope.plan, play.play_sequence + 1);
-    assert!(
-        f.runtime
-            .startup_member_command(Command::AbortFragments {
-                session_id: id,
-                global_play: wrong,
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play: wrong,
+        })
+        .is_err());
     assert!(matches!(
         f.runtime.startup_member_command(Command::AbortFragments {
             session_id: id,
@@ -140,11 +138,10 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     };
     let mut foreign_readiness = receipt.clone();
     foreign_readiness.fragments[0].play.play_sequence += 1;
-    assert!(
-        f.runtime
-            .startup_member_command(confirm(foreign_readiness))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(confirm(foreign_readiness))
+        .is_err());
     assert!(matches!(
         f.runtime.startup_member_command(confirm(receipt.clone())).unwrap(),
         Reply::FragmentCordsReady { receipt: ready } if ready == receipt
@@ -153,42 +150,38 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         session_id: id,
         receipt,
     };
-    assert!(
-        f.runtime
-            .startup_member_command(advance(receipt.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(advance(receipt.clone()))
+        .is_err());
     let drive = |receipt| Command::DriveFragments {
         session_id: id,
         receipt,
     };
-    assert!(
-        f.runtime
-            .startup_member_command(drive(receipt.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(drive(receipt.clone()))
+        .is_err());
     let release = |receipt| Command::ReleaseCompletedFragments {
         session_id: id,
         receipt,
     };
-    assert!(
-        f.runtime
-            .startup_member_command(release(receipt.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(release(receipt.clone()))
+        .is_err());
     let commit = |receipt, biography| Command::CommitFragments {
         session_id: id,
         receipt,
         biography,
     };
-    assert!(
-        f.runtime
-            .startup_member_command(commit(
-                receipt.clone(),
-                Box::new(f.session.evidence().clone())
-            ))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(commit(
+            receipt.clone(),
+            Box::new(f.session.evidence().clone())
+        ))
+        .is_err());
     let (play, wake) = f
         .owner
         .acknowledge_member_fragment_preparations(
@@ -208,20 +201,18 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     let biography = Box::new(f.session.evidence().clone());
     let mut foreign = receipt.clone();
     foreign.fragments[0].play.play_sequence += 1;
-    assert!(
-        f.runtime
-            .startup_member_command(commit(foreign, biography.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(commit(foreign, biography.clone()))
+        .is_err());
     assert!(matches!(
         f.runtime.startup_member_command(commit(receipt.clone(), biography.clone())).unwrap(),
         Reply::FragmentsCommitted { receipt: actual } if actual == receipt
     ));
-    assert!(
-        f.runtime
-            .startup_member_command(confirm(receipt.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(confirm(receipt.clone()))
+        .is_err());
     assert!(f.runtime.startup_member_custody_retained());
     let now = crate::durable_host::current_time_millis().unwrap();
     let actor = f.runtime.startup_member.as_mut().unwrap();
@@ -259,25 +250,23 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     assert!(
         challenge.federation.expires_at_millis > original_challenge.federation.expires_at_millis
     );
-    assert!(
-        f.runtime
-            .startup_member_command(Command::BeginRefresh { session_id: id })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginRefresh { session_id: id })
+        .is_err());
 
     let now = crate::durable_host::current_time_millis().unwrap();
     let signature = f.identity.sign_startup_challenge(&challenge, now).unwrap();
     let mut foreign = challenge.clone();
     foreign.global_play.play_sequence += 1;
-    assert!(
-        f.runtime
-            .startup_member_command(Command::Refresh {
-                session_id: id,
-                challenge: foreign,
-                owner_signature: Signature(signature),
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::Refresh {
+            session_id: id,
+            challenge: foreign,
+            owner_signature: Signature(signature),
+        })
+        .is_err());
     #[cfg(unix)]
     {
         assert!(matches!(
@@ -301,10 +290,7 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     ));
     assert!(f.runtime.startup_member_command(refresh()).is_err());
     let actor = f.runtime.startup_member.as_ref().unwrap();
-    assert_eq!(
-        actor.remaining_frames,
-        original_budget - 2 - 2 * u32::from(cfg!(unix))
-    );
+    assert_eq!(actor.remaining_frames, original_budget - 2 - 2 * u32::from(cfg!(unix)));
     assert_eq!(
         actor.active_fragments.as_ref().unwrap()[0].identity(),
         &receipt.fragments[0].play
@@ -325,53 +311,48 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
         foreign.fragments[0].play.play_sequence += 1;
         assert!(f.runtime.startup_member_command(drive(foreign)).is_err());
     }
-    assert!(
-        f.runtime
-            .startup_member_command(release(receipt.clone()))
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(release(receipt.clone()))
+        .is_err());
     let actor = f.runtime.startup_member.as_ref().unwrap();
     assert_eq!(
         actor.active_fragments.as_ref().unwrap()[0].identity(),
         &receipt.fragments[0].play
     );
-    assert!(
-        f.runtime
-            .startup_member_command(commit(receipt.clone(), biography))
-            .is_err()
-    );
-    assert!(
-        f.runtime
-            .startup_member_command(Command::AbortFragments {
-                session_id: id,
-                global_play
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(commit(receipt.clone(), biography))
+        .is_err());
+    assert!(f
+        .runtime
+        .startup_member_command(Command::AbortFragments {
+            session_id: id,
+            global_play
+        })
+        .is_err());
     let authenticated = std::mem::replace(
         &mut f.runtime.startup_member.as_mut().unwrap().authentication,
         Authentication::Failed,
     );
-    assert!(
-        f.runtime
-            .startup_member_command(Command::BeginResume {
-                session: Box::new(f.wire_session.clone()),
-                challenge: Box::new(f.challenge.clone()),
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginResume {
+            session: Box::new(f.wire_session.clone()),
+            challenge: Box::new(f.challenge.clone()),
+        })
+        .is_err());
     assert!(f.runtime.startup_member_custody_retained());
     f.runtime.startup_member.as_mut().unwrap().authentication = authenticated;
     let mut wrong = receipt.clone();
     wrong.fragments[0].play.play_sequence += 1;
-    assert!(
-        f.runtime
-            .startup_member_command(Command::CancelFragments {
-                session_id: id,
-                receipt: wrong
-            })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::CancelFragments {
+            session_id: id,
+            receipt: wrong
+        })
+        .is_err());
     assert!(f.runtime.startup_member_custody_retained());
     let actor = f.runtime.startup_member.as_mut().unwrap();
     let Authentication::Authenticated(active) = &mut actor.authentication else {
@@ -380,11 +361,10 @@ fn authenticated_fragment_commit_requires_exact_preparation_and_retained_started
     active.federation.expires_at_millis = crate::durable_host::current_time_millis().unwrap() - 1;
     **active = (**active).clone().bind_session().unwrap();
     let budget = actor.remaining_frames;
-    assert!(
-        f.runtime
-            .startup_member_command(Command::BeginRefresh { session_id: id })
-            .is_err()
-    );
+    assert!(f
+        .runtime
+        .startup_member_command(Command::BeginRefresh { session_id: id })
+        .is_err());
     let actor = f.runtime.startup_member.as_ref().unwrap();
     assert_eq!(actor.remaining_frames, budget);
     assert!(actor.pending_refresh.is_none());
