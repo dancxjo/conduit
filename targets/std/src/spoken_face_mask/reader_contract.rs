@@ -21,6 +21,7 @@ pub enum ProjectionSpeech {
     Graph,
     CivilMinute,
     BodyName,
+    BodyActivity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub enum ReaderCommand {
     ReadRole(FaceRole),
     ReadCurrentTime,
     ReadBodyName,
+    ReadBodyActivity,
     /// Begin a finite page of primary items from the current Face.
     ReadItemPage,
     /// Continue that exact Face selection; refuse after a revision change.
@@ -66,6 +68,12 @@ impl ReaderCommand {
     /// questions continue through the Body's offered conversation action.
     pub fn requested_reading(text: &str) -> Option<Self> {
         let request = text.trim().trim_end_matches(['?', '.']);
+        if ["what are you doing", "what are you doing right now"]
+            .iter()
+            .any(|phrase| request.eq_ignore_ascii_case(phrase))
+        {
+            return Some(Self::ReadBodyActivity);
+        }
         if request.eq_ignore_ascii_case("read the clock") {
             return Some(Self::ReadRole(FaceRole::Semantic(conduit_core::kind_id(
                 "time/civil-observation",

@@ -141,6 +141,7 @@ impl SpokenFaceSession {
             ReaderCommand::ReadAll
             | ReaderCommand::ReadCurrentTime
             | ReaderCommand::ReadBodyName
+            | ReaderCommand::ReadBodyActivity
             | ReaderCommand::ReadRole(_)
             | ReaderCommand::ReadCurrentItems
             | ReaderCommand::Next
@@ -157,6 +158,7 @@ impl SpokenFaceSession {
                 let speech = match command {
                     ReaderCommand::ReadCurrentTime => ProjectionSpeech::CivilMinute,
                     ReaderCommand::ReadBodyName => ProjectionSpeech::BodyName,
+                    ReaderCommand::ReadBodyActivity => ProjectionSpeech::BodyActivity,
                     _ => ProjectionSpeech::Exact,
                 };
                 let reading_command = match command {
@@ -169,6 +171,11 @@ impl SpokenFaceSession {
                         FaceRole::Body,
                         conduit_face::FaceDisclosureLevel::Primary,
                         "canonical-name".into(),
+                    ),
+                    ReaderCommand::ReadBodyActivity => FaceReadingCommand::ReadRoleProperty(
+                        FaceRole::Body,
+                        conduit_face::FaceDisclosureLevel::Primary,
+                        "lifecycle-state".into(),
                     ),
                     ReaderCommand::ReadRole(role) => FaceReadingCommand::ReadRoleWording(
                         role,
@@ -229,6 +236,8 @@ impl SpokenFaceSession {
                         "The current time is unavailable.".into()
                     } else if speech == ProjectionSpeech::BodyName {
                         "My name is unavailable.".into()
+                    } else if speech == ProjectionSpeech::BodyActivity {
+                        "My current activity is unavailable.".into()
                     } else if reading_role {
                         "No matching current subject.".into()
                     } else if moving_backward {

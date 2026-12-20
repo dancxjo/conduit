@@ -1424,3 +1424,6 @@ fn committed_name_question_reads_the_current_body_face_property() {
         ["My name is unavailable."]
     );
 }
+
+#[path = "tests/body_activity.rs"]
+mod body_activity;

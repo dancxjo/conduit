@@ -146,6 +146,9 @@ impl SpokenFaceSession {
                         ProjectionSpeech::BodyName => {
                             voice::body_name(&self.face, clause)[offset..].to_owned()
                         }
+                        ProjectionSpeech::BodyActivity => {
+                            voice::body_activity(&self.face, clause)[offset..].to_owned()
+                        }
                         _ => self.voiced[index][text_offset..].to_owned(),
                     });
                 }
@@ -160,6 +163,9 @@ impl SpokenFaceSession {
                     clauses.push(match speech {
                         ProjectionSpeech::CivilMinute => voice::civil_minute(&self.face, clause),
                         ProjectionSpeech::BodyName => voice::body_name(&self.face, clause),
+                        ProjectionSpeech::BodyActivity => {
+                            voice::body_activity(&self.face, clause).into()
+                        }
                         _ => self.voiced[index].clone(),
                     });
                 }
@@ -263,6 +269,8 @@ impl SpokenFaceSession {
                 } else if *speech == ProjectionSpeech::BodyName {
                     graph_wording = voice::body_name(&self.face, clause);
                     &graph_wording
+                } else if *speech == ProjectionSpeech::BodyActivity {
+                    voice::body_activity(&self.face, clause)
                 } else {
                     &self.voiced[index]
                 };
@@ -273,7 +281,7 @@ impl SpokenFaceSession {
                     offset,
                 )
             }
-            Reading::Message { text, offset } => (&*text, None, None, offset),
+            Reading::Message { text, offset } => (text.as_str(), None, None, offset),
         };
         let remaining = &text[*offset..];
         let cut = split_at_char_boundary(remaining, maximum_text_bytes);

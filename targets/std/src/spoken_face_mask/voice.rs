@@ -238,6 +238,36 @@ pub(super) fn body_name(face: &Face, clause: &FaceUtteranceClause) -> String {
     }
 }
 
+pub(super) fn body_activity(face: &Face, clause: &FaceUtteranceClause) -> &'static str {
+    use conduit_face::FaceRelationshipKind;
+
+    let Some(body) = &face.basis.body_id else {
+        return "My current activity is unavailable.";
+    };
+    let subject = format!("body/{}", body.as_str());
+    match property_text(face, clause, "lifecycle-state", Some(&subject)) {
+        Some("awake")
+            if face.relationships.iter().any(|relation| {
+                relation.source == subject
+                    && relation.kind == FaceRelationshipKind::Contains
+                    && face.subjects.iter().any(|plan| {
+                        plan.identity == relation.target && plan.role == FaceRole::Plan
+                    })
+                    && face.properties.iter().any(|property| {
+                        property.subject == relation.target
+                            && property.name == "wake-plan-state"
+                            && matches!(&property.value, FacePropertyValue::Text(state) if state == "Playing")
+                    })
+            }) =>
+        {
+            "I'm running my current plots."
+        }
+        Some("awake") => "I'm awake, with no active play.",
+        Some("lulled") => "I'm resting.",
+        _ => "My current activity is unavailable.",
+    }
+}
+
 fn property_text<'a>(
     face: &'a Face,
     clause: &FaceUtteranceClause,
