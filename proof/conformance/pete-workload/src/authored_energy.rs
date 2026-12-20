@@ -180,7 +180,7 @@ fn assembly_plan() -> (conduit_plot::ExpandedAuthoringPlot, conduit_core::Plan) 
 
 #[test]
 fn projection_policy_and_assembly_run_in_one_plan() {
-    let tail = include_str!("../../../../bodies/pete/plots/homeostasis-authored.conduit");
+    let tail = include_str!("../../../../bodies/pete/plots/homeostasis.conduit");
     let changed = SOURCE.replace(
         ".reserve.measured <= .critical_permille",
         ".reserve.measured < .critical_permille",
@@ -194,22 +194,7 @@ fn projection_policy_and_assembly_run_in_one_plan() {
         let source = format!("{source}\n{tail}");
         let checked = check_syntax_document(&parse_syntax_document(&source), &startup).unwrap();
         let authored =
-            expand_canonical_plot_for_authoring(&checked, "pete-homeostasis-authored", &profile)
-                .unwrap();
-        let policy = authored
-            .expanded
-            .gears
-            .iter()
-            .find(|gear| {
-                gear.kind_id
-                    .as_str()
-                    .starts_with("conduitese/pure-expression/")
-            })
-            .unwrap();
-        let ConfigurationValue::Text(encoded) = &policy.configuration[0].value else {
-            panic!("expected the checked energy expression");
-        };
-        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+            expand_canonical_plot_for_authoring(&checked, "pete-homeostasis", &profile).unwrap();
         let mut workload = reviewed_pete_workload().unwrap();
         workload
             .resident_plots
@@ -217,20 +202,12 @@ fn projection_policy_and_assembly_run_in_one_plan() {
             .find(|item| item.role == PeteWorkloadRole::Homeostasis)
             .unwrap()
             .expanded = authored.expanded.clone();
-        let mut host = super::tests::proof_host(
+        let hosts = [super::tests::proof_host(
             &workload,
             "proof/energy-composite",
             "proof/energy-composite-boot",
             &[PeteWorkloadRole::Homeostasis],
-        );
-        host.capabilities
-            .retain(|offer| offer.kind_id != policy.kind_id);
-        host.capabilities.push(
-            conduit_std_host::flow_activation::pure_expression_local_offer(&program).unwrap(),
-        );
-        host.capabilities
-            .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
-        let hosts = [host];
+        )];
         let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
         let plan = plan_expanded_canonical_with_options(
             &authored.expanded,

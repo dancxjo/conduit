@@ -41,7 +41,10 @@ mod tests {
         HOMEOSTASIS_POWER_PROJECTION_IMPLEMENTATION, HOMEOSTASIS_POWER_PROJECTION_KIND,
         HOMEOSTASIS_REDUCE_KIND, HOMEOSTATIC_STATE_KIND,
     };
-    use conduit_planner::{default_expanded_placements, plan_expanded_canonical};
+    use conduit_planner::{
+        default_expanded_placements, plan_expanded_canonical, plan_expanded_canonical_with_options,
+        PlanningOptions,
+    };
     use conduit_plot::rust_binding::BoundedSequence;
     use conduit_plot::{CompositeFrontTerminal, ExpandedAuthoringPlot};
     use conduit_std_host::StdHost;
@@ -229,19 +232,32 @@ mod tests {
         );
         let placements =
             default_expanded_placements(&resident.expanded, std::slice::from_ref(&host)).unwrap();
-        let plan = plan_expanded_canonical(
+        let plan = plan_expanded_canonical_with_options(
             &resident.expanded,
             &[host],
             &placements,
             &["conduit.base/local@1".into()],
+            PlanningOptions {
+                connection_bases: &Default::default(),
+                line_candidates: &Default::default(),
+                connection_item_capacity: 1,
+                connection_byte_capacity: 8_192,
+                authority_grants: &[],
+                protected_resource_grants: &[],
+                line_offers: &[],
+            },
         )
         .unwrap();
-        assert!(plan.fragments[0].placements[0]
-            .configuration
-            .iter()
-            .any(|entry| entry.key == "policy-revision"
-                && entry.value
-                    == conduit_core::ConfigurationValue::Text(HOMEOSTASIS_POLICY_REVISION.into())));
+        assert!(plan.fragments[0].placements.iter().any(|placement| {
+            placement.kind_id.as_str() == HOMEOSTASIS_ASSEMBLY_KIND
+                && placement.configuration.iter().any(|entry| {
+                    entry.key == "policy-revision"
+                        && entry.value
+                            == conduit_core::ConfigurationValue::Text(
+                                HOMEOSTASIS_POLICY_REVISION.into(),
+                            )
+                })
+        }));
         let workset = BodyWorkset::from_plots([resident.plot.clone()]).unwrap();
         let body =
             Body::born_with_plots(workset, 21, SignId::from("proof/pete-body-born")).unwrap();
@@ -723,6 +739,15 @@ mod tests {
             .flat_map(|item| &item.expanded.gears)
             .enumerate()
             .map(|(index, gear)| {
+                if gear.gear_id.as_str().starts_with("pete-homeostasis/")
+                    && gear.kind_id.as_str().starts_with("conduitese/pure-expression/")
+                {
+                    let conduit_core::ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+                        panic!("expected the checked homeostasis expression");
+                    };
+                    let program = conduit_plot::PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+                    return conduit_std_host::flow_activation::pure_expression_local_offer(&program).unwrap();
+                }
                 conduit_core::capability_offer_from_parts! {
                     semantic_contract: gear.semantic_contract.clone(),
                     startup_parameters: gear.startup_parameters.clone(),
