@@ -1,5 +1,9 @@
 //! Installed streaming publication of committed Body replies on the shared Face.
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use conduit_chat::committed_chat_replies;
 use conduit_core::{
@@ -169,8 +173,10 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     .unwrap();
     let artifacts = tempfile::tempdir().unwrap();
     let speech = discovery.map(|discovery| SpokenProof::new(discovery, artifacts.path()));
+    let first_chunk = OnceLock::new();
     let mut reader = GatedReply {
         ingress: &ingress,
+        first_chunk: &first_chunk,
         context,
         control: &control,
         segments: Vec::new(),
@@ -178,8 +184,10 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
     };
     std::thread::scope(|scope| {
         let producer = &ingress;
+        let first_chunk = &first_chunk;
         scope.spawn(move || {
             producer.wait_until_play_started().unwrap();
+            first_chunk.set(Instant::now()).unwrap();
             assert_eq!(
                 producer
                     .submit(b"My name is Pete Oakesworth. I am")
@@ -243,6 +251,7 @@ fn publishing_proof(discovery: Option<EspeakDiscovery>) {
 
 struct GatedReply<'a> {
     ingress: &'a BodyLiveForeQueue,
+    first_chunk: &'a OnceLock<Instant>,
     context: conduit_body::BodyConversationContext,
     control: &'a RunControl,
     segments: Vec<String>,
@@ -254,6 +263,7 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
         if delivery.track != ConnectionTrack::Payload {
             return Ok(());
         }
+        let face_arrived = Instant::now();
         let face: Face = serde_json::from_slice(&delivery.bytes).map_err(|why| why.to_string())?;
         assert_eq!(face.basis.body_id.as_ref(), Some(&self.context.body_id));
         assert_eq!(face.basis.wake_id.as_ref(), Some(&self.context.wake_id));
@@ -267,7 +277,17 @@ impl ExternalForeOutputAdapter for GatedReply<'_> {
             };
             if let Some(speech) = &mut self.speech {
                 assert!(position.index != 0 || !self.ingress.status().close_requested);
-                speech.produce(&face, position, latest.text())?;
+                let pcm_bytes = speech.produce(&face, position, latest.text())?;
+                let face_to_pcm = face_arrived.elapsed();
+                if position.index == 0 {
+                    let submitted = self.first_chunk.get().expect("first chunk was submitted");
+                    println!(
+                        "first reply PCM: {} bytes, submitted chunk to completed WAV {:.1} ms, Face to completed WAV {:.1} ms",
+                        pcm_bytes,
+                        submitted.elapsed().as_secs_f64() * 1000.0,
+                        face_to_pcm.as_secs_f64() * 1000.0,
+                    );
+                }
             }
             if position.index == 0 {
                 assert!(!self.ingress.status().close_requested);
@@ -360,7 +380,7 @@ impl SpokenProof {
         face: &Face,
         position: ChatReplyPosition,
         text: &str,
-    ) -> Result<(), String> {
+    ) -> Result<u32, String> {
         let show = face_fixture::available_mask_show(face);
         let session = match &mut self.session {
             Some(session) => {
@@ -417,7 +437,7 @@ impl SpokenProof {
         assert_eq!(receipt.outcome, SpokenTurnOutcome::Completed);
         assert_eq!(receipt.produced_pcm_bytes, u64::from(pcm_bytes));
         assert!(pcm_bytes > 0);
-        Ok(())
+        Ok(pcm_bytes)
     }
 }
 
