@@ -41,7 +41,7 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             }
             match (outcome.disposition, outcome.output, outcome.failure) {
                 (HostCallDisposition::Completed, Some(output), None) => {
-                    if !io.output_ready(PortId(0)) {
+                    if !io.output_ready_for(PortId(0), output.value.byte_len) {
                         return StepOutcome::Await;
                     }
                     io.consume_host_completion()
@@ -63,8 +63,11 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             }
         }
 
+        if self.pending.is_some() {
+            return StepOutcome::Await;
+        }
         if let Some(value) = io.input(PortId(0)) {
-            if self.pending.is_some() || self.closed {
+            if self.closed {
                 return step_failure(FailureCode::InvalidLifecycle, 3);
             }
             let Ok(input) = BoundedValueRef::new(value, conduit_std_offers::SPEECH_PCM_BLOCK_BYTES)
@@ -92,7 +95,7 @@ impl<const PORTS: usize> StepBack<PORTS> for PcmProfileConversionBack {
             return StepOutcome::Progress;
         }
 
-        if io.input_closed(PortId(0)) && self.pending.is_none() && !self.closed {
+        if io.input_closed(PortId(0)) && !self.closed {
             io.consume_closed(PortId(0))
                 .expect("observed PCM conversion closure");
             self.closed = true;
@@ -299,6 +302,55 @@ mod tests {
             })
             .collect::<Vec<_>>();
         header.encode_frame(&payload).unwrap()
+    }
+
+    #[test]
+    fn conversion_retains_queued_pcm_and_waits_for_output_bytes() {
+        use conduit_kernel::{HostCallOutcome, ValueRef};
+
+        let mut back = PcmProfileConversionBack {
+            work: super::super::audio_stream_budget::AudioStreamBudget::playback_for_test(),
+            pending: Some(RequestId(0)),
+            next_request: 1,
+            emitted: false,
+            closed: false,
+        };
+        let queued = ValueRef {
+            slot: 1,
+            generation: 1,
+            byte_len: 32,
+        };
+        let input = StepInputBytes::test_frame([None], None);
+        let mut waiting = StepIo::test_frame([Some(queued)], [false], [None], None, 8);
+        assert_eq!(back.step(&mut waiting, &input), StepOutcome::Await);
+        assert!(!waiting.test_consumed(PortId(0)));
+        assert!(waiting.test_host_request().is_none());
+
+        let converted = ValueRef {
+            slot: 2,
+            generation: 1,
+            byte_len: 80,
+        };
+        let completed = Some((
+            RequestId(0),
+            HostCallOutcome {
+                disposition: HostCallDisposition::Completed,
+                output: Some(BoundedValueRef::new(converted, 80).unwrap()),
+                failure: None,
+            },
+        ));
+        let mut full = StepIo::test_frame([Some(queued)], [false], [Some(79)], completed, 8);
+        assert_eq!(back.step(&mut full, &input), StepOutcome::Await);
+        assert!(!full.test_host_completion_consumed());
+        assert!(!full.test_consumed(PortId(0)));
+        assert_eq!(full.test_output(PortId(0)), None);
+
+        let mut ready = StepIo::test_frame([Some(queued)], [false], [Some(80)], completed, 8);
+        assert_eq!(back.step(&mut ready, &input), StepOutcome::Progress);
+        assert!(ready.test_host_completion_consumed());
+        assert!(!ready.test_consumed(PortId(0)));
+        assert_eq!(ready.test_output(PortId(0)), Some(converted));
+        assert_eq!(back.pending, None);
     }
 
     #[test]
