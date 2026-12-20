@@ -4,6 +4,7 @@ use super::{BLOCK, PLAYBACK_FILTER_TAPS};
 
 const TRAINING_END: usize = 16 * BLOCK;
 const CALIBRATION_END: usize = 22 * BLOCK;
+pub(super) const MINIMUM_CAPTURE_FRAMES: usize = CALIBRATION_END + 240;
 const ADAPTATION_PASSES: usize = 12;
 
 pub(super) fn excitation(frame: usize) -> i16 {
