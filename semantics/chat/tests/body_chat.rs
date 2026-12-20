@@ -52,6 +52,18 @@ fn prompt_uses_bounded_owned_history_and_current_body_truth() {
     let encoded = serde_json::to_vec(&context()).unwrap();
     let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
     let first = state.request(b"What are you doing?").unwrap();
+    let mut digest = <sha2::Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut digest, b"conduit-body-chat-request-v2\0");
+    sha2::Digest::update(&mut digest, first.model_context_sha256);
+    sha2::Digest::update(&mut digest, b"What are you doing?");
+    assert_eq!(
+        first.request_identity,
+        format!("body-chat-request/{:x}", sha2::Digest::finalize(digest))
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&first.encoded_request).unwrap();
+    let instruction = parsed["instruction"].as_str().unwrap();
+    assert!(instruction.contains("Host and Line counts describe availability"));
+    assert!(instruction.contains("If the fact needed to answer is missing, say I do not know"));
     let prompt = String::from_utf8(first.encoded_request).unwrap();
     assert!(prompt.contains("Roseau"));
     assert!(prompt.contains("\"present_hosts\":1"));
