@@ -21,27 +21,6 @@ impl RemoteSchedulerStorage {
         let mut maximum_value_bytes = super::super::TICK_ENCODED_LEN;
         let mut sign_items = 32_u16;
         for placement in &fragment.placements {
-            if super::native_clock::selected(placement) {
-                for cord in fragment.connections.iter().filter(|cord| {
-                    cord.source_placement_id == placement.placement_id
-                        && cord.selected_line.is_none()
-                }) {
-                    let maximum = u64::from(cord.item_capacity)
-                        * u64::from(
-                            placement
-                                .host_calls
-                                .first()
-                                .ok_or("selected clock call missing")?
-                                .maximum_output_bytes,
-                        );
-                    value_items = value_items
-                        .checked_add(cord.item_capacity)
-                        .ok_or("member clock queue items overflow")?;
-                    value_bytes = value_bytes
-                        .checked_add(u64::from(cord.byte_capacity).min(maximum) as u32)
-                        .ok_or("member clock queue bytes overflow")?;
-                }
-            }
             let budget = preparation::funded_remote_back_budget(placement)?;
             value_items = value_items
                 .checked_add(budget.value_items)
@@ -54,28 +33,17 @@ impl RemoteSchedulerStorage {
                 .ok_or("remote fragment Sign item budget overflow")?;
             maximum_value_bytes = maximum_value_bytes.max(budget.maximum_value_bytes);
         }
-        for endpoint in &lowered.remote_endpoints {
-            if endpoint.direction == RemoteCordDirection::Ingress {
-                let cord = exact_cord(lowered, endpoint.cord)?;
-                value_items = value_items
-                    .checked_add(cord.item_capacity)
-                    .ok_or("remote ingress value item budget overflow")?;
-                value_bytes = value_bytes
-                    .checked_add(cord.byte_capacity)
-                    .ok_or("remote ingress value byte budget overflow")?;
-                maximum_value_bytes = maximum_value_bytes.max(cord.byte_capacity);
-            }
-        }
-        for port in &lowered.fore_ports {
-            if port.direction == conduit_core::PortDirection::Input {
-                value_items = value_items
-                    .checked_add(port.item_capacity)
-                    .ok_or("remote Fore ingress value item budget overflow")?;
-                value_bytes = value_bytes
-                    .checked_add(port.byte_capacity)
-                    .ok_or("remote Fore ingress value byte budget overflow")?;
-                maximum_value_bytes = maximum_value_bytes.max(port.byte_capacity);
-            }
+        // A queued value can coexist with a producer's current Host Call
+        // and a receiver's already dispatched call. Fund Cord storage once
+        // from the lowered Plan, including fragment-local Cords.
+        value_items = value_items
+            .checked_add(lowered.cord_value_slots)
+            .ok_or("remote fragment Cord value item budget overflow")?;
+        value_bytes = value_bytes
+            .checked_add(lowered.cord_value_bytes)
+            .ok_or("remote fragment Cord value byte budget overflow")?;
+        for cord in &lowered.cords {
+            maximum_value_bytes = maximum_value_bytes.max(cord.spec.byte_capacity);
         }
         let remote_sign_items = remote_sign_capacity(lowered)?.max(retention.remote_items);
         Ok(Self {
