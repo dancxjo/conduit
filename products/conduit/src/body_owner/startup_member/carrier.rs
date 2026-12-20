@@ -401,12 +401,26 @@ impl Carrier {
             _ => Err("startup member release outcome unknown".into()),
         }
     }
+    #[track_caller]
     fn receive(&mut self) -> Result<Reply, String> {
+        let caller = std::panic::Location::caller();
         self.line
             .set_read_timeout(Some(self.timeout))
             .map_err(|_| "startup response timeout unavailable")?;
-        self.receive_reply()
-            .map_err(|_| "startup control reply outcome unknown".into())
+        self.receive_reply().map_err(|error| {
+            let category = match error {
+                ReceiveError::Waiting => "deadline",
+                ReceiveError::Unknown => "transport",
+                ReceiveError::Malformed => "malformed",
+            };
+            eprintln!(
+                "startup member reply failed: {category} at {}:{} (read deadline {} ms)",
+                caller.file(),
+                caller.line(),
+                self.timeout.as_millis(),
+            );
+            "startup control reply outcome unknown".into()
+        })
     }
 }
 fn terminal_matches(t: &DelegatedBodyTerminalReceipt, p: &DelegatedBodyPreparationReceipt) -> bool {
