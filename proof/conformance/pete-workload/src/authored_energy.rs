@@ -2,11 +2,17 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use conduit_core::{ConfigurationValue, ConnectionTrack, OfferGeneration, PortDirection};
-use conduit_pete::{EnergyState, HomeostasisPolicy, ValidatedHomeostaticInputs};
+use conduit_core::{
+    ConfigurationValue, ConnectionTrack, OfferGeneration, PortDirection, StructuredInfoValue,
+    ValuePayload,
+};
+use conduit_pete::{
+    install_homeostasis_catalogs, reviewed_pete_workload, EnergyState, HomeostasisPolicy,
+    PeteWorkloadRole, ValidatedHomeostaticInputs,
+};
 use conduit_planner::{
-    default_expanded_placements, plan_expanded_authoring_with_options, ConnectionQueueLimits,
-    ForeBoundaryKey, PlanningOptions,
+    default_expanded_placements, plan_expanded_authoring_with_options, plan_expanded_canonical,
+    ConnectionQueueLimits, ForeBoundaryKey, PlanningOptions,
 };
 use conduit_plot::{
     check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
@@ -34,6 +40,7 @@ fn installed_policy_changes_self_state_with_unchanged_host_and_exact_source_fact
         StdHostComposition::minimal(),
     );
 
+    let (assembly, assembly_plan) = assembly_plan();
     let observation = super::tests::inputs(100, 100, true, 400, false, true);
     let reference = super::tests::at(100);
     let policy = HomeostasisPolicy::default();
@@ -120,7 +127,55 @@ fn installed_policy_changes_self_state_with_unchanged_host_and_exact_source_fact
         assert_eq!(state.energy, expected);
         assert_eq!(state.source_inputs, observation);
         assert_eq!(state.charging, Some(true));
+        let committed = super::tests::execute_homeostasis(
+            &assembly,
+            &assembly_plan,
+            &observation,
+            &reference,
+            Some(ValuePayload {
+                value_kind: value.value_kind.clone(),
+                encoded: value.bytes.to_vec(),
+            }),
+        );
+        assert_eq!(
+            StructuredInfoValue::from_canonical_bytes(&committed).unwrap(),
+            state.canonical_value().unwrap(),
+        );
     }
+}
+
+fn assembly_plan() -> (conduit_plot::ExpandedAuthoringPlot, conduit_core::Plan) {
+    let mut startup = StartupCatalog::new();
+    let mut profile = ProfileCatalog::new();
+    install_homeostasis_catalogs(&mut startup, &mut profile).unwrap();
+    let source = include_str!("../../../../bodies/pete/plots/homeostasis-from-energy.conduit");
+    let checked = check_syntax_document(&parse_syntax_document(source), &startup).unwrap();
+    let authored =
+        expand_canonical_plot_for_authoring(&checked, "pete-homeostasis-from-energy", &profile)
+            .unwrap();
+
+    let mut workload = reviewed_pete_workload().unwrap();
+    let resident = workload
+        .resident_plots
+        .iter_mut()
+        .find(|item| item.role == PeteWorkloadRole::Homeostasis)
+        .unwrap();
+    resident.expanded = authored.expanded.clone();
+    let hosts = [super::tests::proof_host(
+        &workload,
+        "proof/pete-assembly",
+        "proof/pete-assembly-boot",
+        &[PeteWorkloadRole::Homeostasis],
+    )];
+    let placements = default_expanded_placements(&authored.expanded, &hosts).unwrap();
+    let plan = plan_expanded_canonical(
+        &authored.expanded,
+        &hosts,
+        &placements,
+        &["conduit.base/local@1".into()],
+    )
+    .unwrap();
+    (authored, plan)
 }
 
 #[derive(Default)]

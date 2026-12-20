@@ -12,6 +12,10 @@ mod generated {
 
 use generated::{EnergyClassification, EnergyReserve, EnergyThresholds};
 
+pub(crate) fn energy_result_type() -> Result<StructuredInfoType, HomeostasisRefusal> {
+    EnergyClassification::semantic_type().map_err(|_| HomeostasisRefusal::InvalidPolicy)
+}
+
 impl ValidatedHomeostaticInputs<'_> {
     /// Serialize policy inputs with the Type selected during Plot checking.
     pub fn energy_policy_input(
@@ -40,8 +44,7 @@ impl ValidatedHomeostaticInputs<'_> {
         output_type: &StructuredInfoType,
         bytes: &[u8],
     ) -> Result<HomeostaticState, HomeostasisRefusal> {
-        let expected =
-            EnergyClassification::semantic_type().map_err(|_| HomeostasisRefusal::InvalidPolicy)?;
+        let expected = energy_result_type()?;
         if output_type != &expected {
             return Err(HomeostasisRefusal::InvalidPolicy);
         }
