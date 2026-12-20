@@ -9,10 +9,14 @@ mod base_registration;
 mod discovery;
 mod discovery_rows;
 mod executable_identity;
-#[cfg(all(target_os = "linux", target_endian = "little", target_pointer_width = "64"))]
-mod native_alsa;
 #[cfg(test)]
 mod fake;
+#[cfg(all(
+    target_os = "linux",
+    target_endian = "little",
+    target_pointer_width = "64"
+))]
+mod native_alsa;
 mod playback_identity;
 mod proof;
 mod render_reference;
@@ -27,12 +31,17 @@ pub use alsa_aplay::{
     AlsaAplaySession, PlaybackFailure, PlaybackLifecycle, PlaybackMetrics, PlaybackReport,
 };
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
-pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
-#[cfg(all(target_os = "linux", target_endian = "little", target_pointer_width = "64"))]
+#[cfg(all(
+    target_os = "linux",
+    target_endian = "little",
+    target_pointer_width = "64"
+))]
 pub use native_alsa::{
-    NativeAlsaCapture, NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal, NativeAlsaWrite,
-    PreparedNativeAlsaCapture, PreparedNativeAlsaPlayback,
+    NativeAlsaCapture, NativeAlsaPlayback, NativeAlsaPosition, NativeAlsaRead, NativeAlsaRefusal,
+    NativeAlsaWrite, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
+    PreparedNativeAlsaPlayback,
 };
+pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
 pub use render_reference::{
     PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,
     MAXIMUM_RENDER_REFERENCE_FRAMES,

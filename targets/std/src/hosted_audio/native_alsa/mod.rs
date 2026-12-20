@@ -5,6 +5,19 @@ mod capture;
 mod device;
 mod playback;
 
+use std::{path::Path, rc::Rc};
+
+/// One verified installed library shared by explicitly prepared endpoints.
+/// Loading the library neither opens PCM nor selects either endpoint.
+#[derive(Clone)]
+pub struct PreparedNativeAlsaLibrary(Rc<api::AlsaApi>);
+
+impl PreparedNativeAlsaLibrary {
+    pub fn prepare(path: &Path, sha256: [u8; 32]) -> Result<Self, NativeAlsaRefusal> {
+        Ok(Self(Rc::new(api::AlsaApi::prepare(path, sha256)?)))
+    }
+}
+
 pub use capture::{NativeAlsaCapture, NativeAlsaRead, PreparedNativeAlsaCapture};
 pub use playback::{NativeAlsaPlayback, PreparedNativeAlsaPlayback};
 

@@ -6,7 +6,7 @@ use conduit_core::{
 };
 use conduit_std_host::hosted_audio::{
     discover_alsa_playback, HostedPlaybackSelection, NativeAlsaRead, NativeAlsaRefusal,
-    NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture,
+    NativeAlsaWrite, PlaybackRenderReference, PreparedNativeAlsaCapture, PreparedNativeAlsaLibrary,
     PreparedNativeAlsaPlayback, RenderReferenceRefusal,
 };
 use conduit_std_host::hosted_microphone::{AlsaMicrophoneDiscovery, AlsaMicrophoneFormat};
@@ -46,6 +46,9 @@ fn main() {
     };
     let library_path = args.next().unwrap();
     let hash = parse_digest(&args.next().unwrap());
+    let other_library = args
+        .next()
+        .map(|path| (path, parse_digest(&args.next().unwrap())));
     assert!(args.next().is_none());
     let clock = MonotonicClockIdentity::new(
         HostId::from("motherbrain/quiet-fixture"),
@@ -67,11 +70,19 @@ fn main() {
         OfferGeneration(1),
     );
     assert!(matches!(
-        PreparedNativeAlsaPlayback::prepare(selection.clone(), Path::new(&library_path), [0; 32]),
+        PreparedNativeAlsaLibrary::prepare(Path::new(&library_path), [0; 32]),
         Err(NativeAlsaRefusal::LibraryIdentityMismatch),
     ));
-    let prepared =
-        PreparedNativeAlsaPlayback::prepare(selection, Path::new(&library_path), hash).unwrap();
+    let library = PreparedNativeAlsaLibrary::prepare(Path::new(&library_path), hash).unwrap();
+    if let Some((path, digest)) = other_library {
+        // A different, verified system library cannot inherit ALSA symbols
+        // through reuse of the live library's /proc/self/fd loader pathname.
+        assert!(matches!(
+            PreparedNativeAlsaLibrary::prepare(Path::new(&path), digest),
+            Err(NativeAlsaRefusal::MissingSymbol)
+        ));
+    }
+    let prepared = PreparedNativeAlsaPlayback::prepare(selection, &library).unwrap();
     let capture_prepared = duplex.then(|| {
         let discovery = AlsaMicrophoneDiscovery::inspect("/usr/bin/arecord").unwrap();
         let selected = discovery
@@ -84,11 +95,12 @@ fn main() {
             discovery,
             selected,
             AlsaMicrophoneFormat::AlsaPlug,
-            Path::new(&library_path),
-            hash,
+            &library,
         )
         .unwrap()
     });
+    // Endpoint preparations each retain the exact verified library.
+    drop(library);
     let mut capture = capture_prepared.as_ref().map(|prepared| {
         let mut capture = prepared.open_selected().unwrap();
         assert_eq!(capture.poll_position().unwrap(), None);

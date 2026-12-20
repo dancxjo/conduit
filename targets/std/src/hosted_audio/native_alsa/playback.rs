@@ -3,14 +3,14 @@ use super::super::{discover_alsa_playback, HostedPlaybackSelection, SAMPLE_RATE_
 use super::{
     api::AlsaApi,
     device::{NativePcmDevice, PcmDirection, PcmParameters},
-    NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite,
+    NativeAlsaPosition, NativeAlsaRefusal, NativeAlsaWrite, PreparedNativeAlsaLibrary,
 };
-use std::{ffi::CString, path::Path};
+use std::ffi::CString;
 
 const START_FRAMES: libc::c_ulong = 12_000;
 
 pub struct PreparedNativeAlsaPlayback {
-    api: AlsaApi,
+    library: PreparedNativeAlsaLibrary,
     target: CString,
     selection: HostedPlaybackSelection,
 }
@@ -20,13 +20,12 @@ impl PreparedNativeAlsaPlayback {
     /// installed library. Only a selected Host Call may subsequently open it.
     pub fn prepare(
         selection: HostedPlaybackSelection,
-        library_path: &Path,
-        library_sha256: [u8; 32],
+        library: &PreparedNativeAlsaLibrary,
     ) -> Result<Self, NativeAlsaRefusal> {
         let target =
             CString::new(selection.alsa_target()).map_err(|_| NativeAlsaRefusal::StaleSelection)?;
         Ok(Self {
-            api: AlsaApi::prepare(library_path, library_sha256)?,
+            library: library.clone(),
             target,
             selection,
         })
@@ -40,7 +39,7 @@ impl PreparedNativeAlsaPlayback {
         if !available.contains(&self.selection.observation) {
             return Err(NativeAlsaRefusal::StaleSelection);
         }
-        NativeAlsaPlayback::open(&self.api, &self.target)
+        NativeAlsaPlayback::open(&self.library.0, &self.target)
     }
 }
 

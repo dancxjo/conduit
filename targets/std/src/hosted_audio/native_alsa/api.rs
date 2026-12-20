@@ -3,6 +3,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString},
+    fs::File,
     io::Read,
     os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::Path,
@@ -15,12 +16,15 @@ pub(super) type PcmPtr = *mut c_void;
 pub(super) type StatusPtr = *mut c_void;
 pub(super) type SoftwarePtr = *mut c_void;
 
-struct Library(NonNull<c_void>);
+struct Library {
+    handle: NonNull<c_void>,
+    _descriptor: File,
+}
 
 impl Drop for Library {
     fn drop(&mut self) {
         // Symbol users are fields of the API, which owns this handle for their lifetime.
-        unsafe { libc::dlclose(self.0.as_ptr()) };
+        unsafe { libc::dlclose(self.handle.as_ptr()) };
     }
 }
 
@@ -36,7 +40,7 @@ macro_rules! alsa_api {
                 $(
                     // Each function is copied with the declared ALSA C ABI. The
                     // checked library handle stays alive in the returned value.
-                    let symbol = unsafe { libc::dlsym(library.0.as_ptr(), $symbol.as_ptr()) };
+                    let symbol = unsafe { libc::dlsym(library.handle.as_ptr(), $symbol.as_ptr()) };
                     if symbol.is_null() {
                         return Err(NativeAlsaRefusal::MissingSymbol);
                     }
@@ -117,6 +121,11 @@ impl AlsaApi {
         let handle =
             unsafe { libc::dlopen(descriptor.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
         let handle = NonNull::new(handle).ok_or(NativeAlsaRefusal::LibraryUnavailable)?;
-        Self::load(Library(handle))
+        // Keep the loader pathname bound to this inode until dlclose. A
+        // second checked library must never reuse this live descriptor name.
+        Self::load(Library {
+            handle,
+            _descriptor: file,
+        })
     }
 }

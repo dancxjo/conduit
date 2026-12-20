@@ -1,14 +1,13 @@
 //! Selected native mono capture with independent ALSA position evidence.
 
 use super::{
-    api::AlsaApi,
     device::{NativePcmDevice, PcmDirection, PcmParameters},
-    NativeAlsaPosition, NativeAlsaRefusal,
+    NativeAlsaPosition, NativeAlsaRefusal, PreparedNativeAlsaLibrary,
 };
 use crate::hosted_microphone::{
     AlsaMicrophoneDiscovery, AlsaMicrophoneFormat, AlsaMicrophoneObservation, SAMPLE_RATE_HZ,
 };
-use std::{ffi::CString, path::Path};
+use std::ffi::CString;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeAlsaRead {
@@ -17,7 +16,7 @@ pub enum NativeAlsaRead {
 }
 
 pub struct PreparedNativeAlsaCapture {
-    api: AlsaApi,
+    library: PreparedNativeAlsaLibrary,
     target: CString,
     discovery: AlsaMicrophoneDiscovery,
     selection: AlsaMicrophoneObservation,
@@ -29,8 +28,7 @@ impl PreparedNativeAlsaCapture {
         discovery: AlsaMicrophoneDiscovery,
         selection: AlsaMicrophoneObservation,
         format: AlsaMicrophoneFormat,
-        library_path: &Path,
-        library_sha256: [u8; 32],
+        library: &PreparedNativeAlsaLibrary,
     ) -> Result<Self, NativeAlsaRefusal> {
         if !discovery.observations.contains(&selection) {
             return Err(NativeAlsaRefusal::StaleSelection);
@@ -43,7 +41,7 @@ impl PreparedNativeAlsaCapture {
         ))
         .map_err(|_| NativeAlsaRefusal::StaleSelection)?;
         Ok(Self {
-            api: AlsaApi::prepare(library_path, library_sha256)?,
+            library: library.clone(),
             target,
             discovery,
             selection,
@@ -62,7 +60,7 @@ impl PreparedNativeAlsaCapture {
             return Err(NativeAlsaRefusal::StaleSelection);
         }
         let device = NativePcmDevice::open(
-            &self.api,
+            &self.library.0,
             &self.target,
             PcmParameters {
                 direction: PcmDirection::Capture,
