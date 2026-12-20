@@ -73,6 +73,7 @@ pub struct RetainedExperience {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryRefusal {
     NotSelected,
+    InvalidSelection,
     EmptyIdentity,
     EmptyContent,
     TooLarge,
@@ -127,6 +128,22 @@ impl BoundedAutobiography {
         candidate: ExperienceCandidate,
         write_authorized: bool,
     ) -> Result<&RetainedExperience, MemoryRefusal> {
+        let selected = candidate.explicit_remember
+            || matches!(
+                candidate.kind,
+                ExperienceKind::OperatorCorrection
+                    | ExperienceKind::EffectResult
+                    | ExperienceKind::BodyBiography
+            );
+        self.retain_with_selection(candidate, write_authorized, || Ok(selected))
+    }
+
+    pub(crate) fn retain_with_selection(
+        &mut self,
+        candidate: ExperienceCandidate,
+        write_authorized: bool,
+        selection: impl FnOnce() -> Result<bool, MemoryRefusal>,
+    ) -> Result<&RetainedExperience, MemoryRefusal> {
         if !self.provider_available {
             return Err(MemoryRefusal::ProviderUnavailable);
         }
@@ -134,14 +151,7 @@ impl BoundedAutobiography {
             return Err(MemoryRefusal::AuthorityRefused);
         }
         validate_experience_candidate(&candidate)?;
-        if !candidate.explicit_remember
-            && !matches!(
-                candidate.kind,
-                ExperienceKind::OperatorCorrection
-                    | ExperienceKind::EffectResult
-                    | ExperienceKind::BodyBiography
-            )
-        {
+        if !selection()? {
             return Err(MemoryRefusal::NotSelected);
         }
         if self.records.len() == self.capacity {
