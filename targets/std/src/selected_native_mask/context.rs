@@ -23,6 +23,23 @@ impl<T> FundedNativeContext<T> {
     pub fn with_mut<R>(&mut self, action: impl FnOnce(&mut T) -> R) -> R {
         action(&mut self.value)
     }
+
+    /// Complete a prepared context without transferring its payload outside
+    /// the original IMAGE backing guard.
+    ///
+    /// # Safety
+    /// The operation and result must fit within this context's retained
+    /// allowance, including any overlap between the input and output.
+    pub unsafe fn complete<U>(
+        self,
+        operation: impl FnOnce(T) -> Result<U, String>,
+    ) -> Result<FundedNativeContext<U>, String> {
+        let Self { value, _heap } = self;
+        Ok(FundedNativeContext {
+            value: operation(value)?,
+            _heap,
+        })
+    }
 }
 impl StdHost {
     /// Reserve hosted carrier/preparse backing on the original selected IMAGE.

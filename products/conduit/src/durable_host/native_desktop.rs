@@ -35,6 +35,7 @@ pub(super) struct NativeDesktop {
     // External payloads keep their own original-counter guards even if the
     // foreground Host exits. They never inherit a replacement Host's counter.
     carrier: Option<FundedNativeContext<NativeRoute>>,
+    connection: Option<preparation::PendingConnection>,
     model: Option<FundedNativeContext<Model>>,
     state: PathBuf,
     history: input::PointerHistory,
@@ -68,6 +69,7 @@ impl NativeDesktop {
             });
         Ok(Self {
             carrier: None,
+            connection: None,
             model: None,
             state: state.into(),
             history: input::PointerHistory::default(),
@@ -100,8 +102,8 @@ impl NativeDesktop {
         >,
     ) -> Result<(), String> {
         self.release_expired_show(runtime, output)?;
-        if !self.admitted && Instant::now() >= self.next_refresh {
-            if let Err(error) = self.connect(runtime, output) {
+        if self.connection.is_some() || (!self.admitted && Instant::now() >= self.next_refresh) {
+            if let Err(error) = self.progress_connection(runtime, output) {
                 self.retire_for_reconnect(runtime, output)?;
                 let failure = Sha256::digest(error.as_bytes()).into();
                 if self.reported_failure != Some(failure) {
