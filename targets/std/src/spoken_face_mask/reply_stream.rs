@@ -27,6 +27,7 @@ pub struct SpokenChatReply {
     next: u32,
     reading_segment: bool,
     terminal: bool,
+    prepared_next: Option<SpokenFaceSession>,
 }
 
 impl SpokenChatReply {
@@ -40,6 +41,7 @@ impl SpokenChatReply {
             next: 0,
             reading_segment: false,
             terminal: false,
+            prepared_next: None,
         })
     }
 
@@ -51,11 +53,57 @@ impl SpokenChatReply {
         if self.reading_segment {
             return Err(SpokenFaceRefusal::SpeechPressure.into());
         }
-        let present = self.reader.face();
-        let selected = self.reader.show();
-        if face.revision <= present.revision {
+        if face.revision <= self.reader.face().revision {
             return Err(SpokenFaceRefusal::StaleFace.into());
         }
+        self.check_source(&face, &show)?;
+        self.reader.refresh_silently(face, show)?;
+        Ok(())
+    }
+
+    /// At most one upcoming row can be prepared while the current row drains.
+    pub fn can_prepare_next_row(&self) -> bool {
+        !self.terminal
+            && self.reading_segment
+            && self.prepared_next.is_none()
+            && self.reader.pending.is_some()
+            && self.reader.reading.is_none()
+            && !self.reader.cancel_requested
+    }
+
+    /// Prepare wording for the exact successor, without advancing the receipt cursor.
+    pub fn prepare_next_row(
+        &mut self,
+        face: Face,
+        show: MaskShow,
+    ) -> Result<bool, SpokenChatReplyRefusal> {
+        if !self.can_prepare_next_row() {
+            return Ok(false);
+        }
+        let (present, selected) = self.source();
+        if face.revision < present.revision
+            || (face.revision == present.revision && (&face != present || &show != selected))
+        {
+            return Err(SpokenFaceRefusal::StaleFace.into());
+        }
+        self.check_source(&face, &show)?;
+        let ordinal = self
+            .next
+            .checked_add(1)
+            .ok_or(SpokenChatReplyRefusal::Terminal)?;
+        let (Some(text), _) = next_reply_row(&face, &self.stream, ordinal)? else {
+            return Ok(false);
+        };
+        let text = text.to_owned();
+        let mut prepared = SpokenFaceSession::new(face, show)?;
+        prepared.turn = self.reader.turn;
+        prepared.begin_message(text);
+        self.prepared_next = Some(prepared);
+        Ok(true)
+    }
+
+    fn check_source(&self, face: &Face, show: &MaskShow) -> Result<(), SpokenChatReplyRefusal> {
+        let (present, selected) = self.source();
         if face.basis.body_id != present.basis.body_id
             || face.basis.wake_id != present.basis.wake_id
             || face.basis.plan_id != present.basis.plan_id
@@ -66,7 +114,6 @@ impl SpokenChatReply {
         {
             return Err(SpokenChatReplyRefusal::DifferentSource);
         }
-        self.reader.refresh_silently(face, show)?;
         Ok(())
     }
 
@@ -138,6 +185,7 @@ impl SpokenChatReply {
         if self.terminal {
             return Err(SpokenChatReplyRefusal::Terminal);
         }
+        self.prepared_next = None;
         let (cancel_stream_identity, interrupted) = if self.reading_segment {
             self.reader.stop_reading()?
         } else {
@@ -180,9 +228,14 @@ impl SpokenChatReply {
     fn complete_row(&mut self, receipt: Option<&SpokenTurnReceipt>) {
         if let Some(receipt) = receipt {
             self.reading_segment = false;
+            let prepared = self.prepared_next.take();
             if receipt.outcome == SpokenTurnOutcome::Completed {
                 if let Some(next) = self.next.checked_add(1) {
                     self.next = next;
+                    if let Some(prepared) = prepared {
+                        self.reader = prepared;
+                        self.reading_segment = true;
+                    }
                 } else {
                     self.terminal = true;
                 }
