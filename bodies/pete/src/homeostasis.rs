@@ -200,14 +200,14 @@ pub fn reduce_homeostasis(
 /// The exact observation frame from which a portable policy takes its inputs.
 /// The frame remains borrowed until its classification is assembled with the
 /// original source facts.
-struct ValidatedHomeostaticInputs<'a> {
+pub struct ValidatedHomeostaticInputs<'a> {
     reference_at: &'a TemporalInstant,
     policy: &'a HomeostasisPolicy,
     inputs: &'a HomeostaticInputs,
 }
 
 impl<'a> ValidatedHomeostaticInputs<'a> {
-    fn new(
+    pub fn new(
         reference_at: &'a TemporalInstant,
         policy: &'a HomeostasisPolicy,
         inputs: &'a HomeostaticInputs,
@@ -224,17 +224,27 @@ impl<'a> ValidatedHomeostaticInputs<'a> {
         })
     }
 
-    fn energy_thresholds(&self) -> Option<(u16, u16, u16)> {
-        present(&self.inputs.power).map(|power| {
-            (
-                power.reserve_permille,
-                self.policy.energy_critical_permille,
-                self.policy.energy_low_permille,
-            )
-        })
+    pub(crate) fn energy_reserve(&self) -> Option<u16> {
+        present(&self.inputs.power).map(|power| power.reserve_permille)
     }
 
-    fn finish(self, energy: Option<EnergyState>) -> Result<HomeostaticState, HomeostasisRefusal> {
+    pub(crate) fn energy_policy(&self) -> (u16, u16) {
+        (
+            self.policy.energy_critical_permille,
+            self.policy.energy_low_permille,
+        )
+    }
+
+    fn energy_thresholds(&self) -> Option<(u16, u16, u16)> {
+        let (critical, low) = self.energy_policy();
+        self.energy_reserve()
+            .map(|reserve| (reserve, critical, low))
+    }
+
+    pub(crate) fn finish(
+        self,
+        energy: Option<EnergyState>,
+    ) -> Result<HomeostaticState, HomeostasisRefusal> {
         let Self {
             reference_at,
             policy,

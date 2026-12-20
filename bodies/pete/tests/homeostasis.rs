@@ -178,3 +178,51 @@ fn state_is_observation_only_and_carries_no_action_or_authority() {
         assert!(!debug.to_lowercase().contains(forbidden));
     }
 }
+
+#[test]
+fn authored_energy_result_updates_homeostasis_and_preserves_its_exact_observation() {
+    use conduit_plot::{
+        check_syntax_document, expand_canonical_plot_for_authoring, parse_syntax_document,
+        PortableExpressionProgram, ProfileCatalog, StartupCatalog,
+    };
+
+    let source = include_str!("../plots/energy-classification.conduit");
+    let changed = source.replace(
+        ".reserve.measured <= .critical_permille",
+        ".reserve.measured < .critical_permille",
+    );
+    let mut values = inputs();
+    values.power.value.as_mut().unwrap().reserve_permille = 100;
+    let policy = HomeostasisPolicy::default();
+    let reference = at(100);
+
+    for (source, expected) in [
+        (source, EnergyState::Critical),
+        (&changed, EnergyState::Low),
+    ] {
+        let checked =
+            check_syntax_document(&parse_syntax_document(source), &StartupCatalog::new()).unwrap();
+        let authored = expand_canonical_plot_for_authoring(
+            &checked,
+            "pete/classify-energy",
+            &ProfileCatalog::new(),
+        )
+        .unwrap();
+        let [gear] = authored.expanded.gears.as_slice() else {
+            panic!("expected one checked expression");
+        };
+        let conduit_core::ConfigurationValue::Text(encoded) = &gear.configuration[0].value else {
+            panic!("expected the checked policy");
+        };
+        let program = PortableExpressionProgram::from_canonical_hex(encoded).unwrap();
+        let snapshot = ValidatedHomeostaticInputs::new(&reference, &policy, &values).unwrap();
+        let request = snapshot.energy_policy_input(&program.input_type).unwrap();
+        let result = program.evaluate(&request).unwrap();
+        let state = snapshot
+            .finish_energy_policy(&program.output_type, &result)
+            .unwrap();
+        assert_eq!(state.energy, expected);
+        assert_eq!(state.source_inputs, values);
+        assert_eq!(state.charging, Some(false));
+    }
+}

@@ -33,6 +33,7 @@ mod create_speaker_play;
 mod homeostasis;
 mod homeostasis_catalog;
 mod homeostasis_codec;
+mod homeostasis_energy_port;
 mod homeostasis_kernel;
 mod imu_calibration_service;
 mod imu_observation;
