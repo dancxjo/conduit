@@ -137,3 +137,53 @@ fn a_selected_playback_failure_keeps_the_tail_silent() {
         Err(SpokenChatReplyRefusal::Terminal)
     ));
 }
+
+#[test]
+fn reply_refresh_keeps_the_exact_face_producer_and_accepts_new_signs() {
+    let mut chat = chat(4);
+    let initial = commit(&mut chat, 0, "First.");
+    let next = commit(&mut chat, 1, "Second.");
+    let mut basis = initial.basis.clone();
+    basis.source_document_id = Some("source/chat".into());
+    basis.checked_plot_id = Some("checked/chat".into());
+    basis.expanded_plot_id = Some("expanded/chat".into());
+    let initial = with_basis(initial, basis.clone());
+    let mut mask =
+        SpokenChatReply::new(initial.clone(), available_mask_show(&initial), STREAM).unwrap();
+
+    let mut different_source = basis.clone();
+    different_source.source_document_id = Some("source/other".into());
+    let mut different_checked = basis.clone();
+    different_checked.checked_plot_id = Some("checked/other".into());
+    let mut different_expanded = basis.clone();
+    different_expanded.expanded_plot_id = Some("expanded/other".into());
+    for other in [different_source, different_checked, different_expanded] {
+        let face = with_basis(next.clone(), other);
+        assert!(face.validate().is_ok());
+        assert_eq!(
+            mask.refresh(face.clone(), available_mask_show(&face)),
+            Err(SpokenChatReplyRefusal::DifferentSource)
+        );
+        assert_eq!(mask.source().0, &initial);
+    }
+
+    basis.sign_ids.push("sign/chat/next".into());
+    let next = with_basis(next, basis);
+    mask.refresh(next.clone(), available_mask_show(&next))
+        .unwrap();
+    assert_eq!(mask.source().0, &next);
+}
+
+fn with_basis(face: Face, basis: conduit_face::FaceBasis) -> Face {
+    Face::new_with_semantics(
+        face.revision,
+        basis,
+        face.subjects,
+        face.relationships,
+        face.properties,
+        face.text,
+        face.actions,
+        face.disclosures,
+    )
+    .unwrap()
+}

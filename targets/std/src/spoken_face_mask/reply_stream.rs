@@ -57,6 +57,9 @@ impl SpokenChatReply {
         }
         if face.basis.body_id != present.basis.body_id
             || face.basis.wake_id != present.basis.wake_id
+            || face.basis.source_document_id != present.basis.source_document_id
+            || face.basis.checked_plot_id != present.basis.checked_plot_id
+            || face.basis.expanded_plot_id != present.basis.expanded_plot_id
             || face.basis.plan_id != present.basis.plan_id
             || face.basis.active_play_id != present.basis.active_play_id
             || show.mask_plot != self.reader.show().mask_plot
