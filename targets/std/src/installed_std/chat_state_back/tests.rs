@@ -47,7 +47,10 @@ fn make_checked_plan(authored_roles: bool) -> (crate::StdHost, conduit_core::Pla
                 ">> line: Text...| <= 256B",
                 ">> line: Text...| <= 256B\n        >> reply: Text...| <= 256B\n        >> segment: CommittedReplySpeech...|",
             )
-            .replace("chat: chat/state", "chat: chat/authored-state")
+            .replace(
+                "chat: chat/state",
+                "chat: chat/authored-state(maximum-history-items = 48)",
+            )
             .replace(
                 "line >> chat.message",
                 "line >> chat.human-message\n        reply >> chat.body-message\n        segment >> chat.body-reply",
@@ -425,11 +428,70 @@ fn authored_chat_drains_body_after_human_close_and_retries_exact_face_credit() {
     assert_eq!(ready.test_output(FACE), Some(face));
 
     let mut body_closed =
-        StepIo::test_frame([None; 4], [false, false, true, true], [None; 4], None, 8);
+        StepIo::test_frame([None; 4], [false, false, true, false], [None; 4], None, 8);
     assert_eq!(back.step(&mut body_closed, &bytes), StepOutcome::Progress);
     assert!(body_closed.test_consumed_closed(BODY_MESSAGE));
     let mut reply_closed =
         StepIo::test_frame([None; 4], [false, false, false, true], [None; 4], None, 8);
     assert_eq!(back.step(&mut reply_closed, &bytes), StepOutcome::Complete);
     assert!(reply_closed.test_consumed_closed(REPLY));
+}
+
+#[test]
+fn funded_chat_workspace_serializes_the_full_reply_window() {
+    use conduit_tongues::{CommittedReplySpeech, SpeakableSegment, SpeechCommitReason};
+
+    let (_, plan) = make_checked_plan(true);
+    let fragment = &plan.fragments[0];
+    let placement = fragment
+        .placements
+        .iter()
+        .find(|gear| selected(gear))
+        .unwrap();
+    let (budget, _) = funding::budget(placement).unwrap();
+    let mut workspaces =
+        funding::prepare_body_hosts(&[fragment], fragment.placements.len(), true).unwrap();
+    let workspace = workspaces.iter_mut().flatten().next().unwrap();
+    let backing = workspace.retained_heap_bytes().unwrap();
+    for _ in 0..16 {
+        workspace
+            .execute(HUMAN_STATE_CALL, b"Earlier message.")
+            .unwrap();
+    }
+    for ordinal in 0..32 {
+        let segment = SpeakableSegment::new(
+            "pete/reply/1".into(),
+            ordinal,
+            format!("Sentence {ordinal}."),
+            SpeechCommitReason::TonguesBoundary,
+        )
+        .unwrap();
+        let bytes = CommittedReplySpeech::Segment { reply: 0, segment }
+            .encode()
+            .unwrap();
+        workspace.execute(REPLY_CALL, &bytes).unwrap();
+    }
+    let completion = CommittedReplySpeech::Completed { reply: 0 }
+        .encode()
+        .unwrap();
+    let encoded = workspace.execute(REPLY_CALL, &completion).unwrap();
+    assert!(encoded.len() <= budget.maximum_value_bytes as usize);
+    let face: conduit_face::Face = serde_json::from_slice(encoded).unwrap();
+    face.validate().unwrap();
+    assert_eq!(workspace.retained_heap_bytes().unwrap(), backing);
+    assert_eq!(workspace.state.history_len(), 48);
+    let sentences: Vec<_> = face
+        .text
+        .iter()
+        .filter(|row| row.text.starts_with("Sentence "))
+        .collect();
+    for (ordinal, row) in sentences.iter().enumerate() {
+        assert_eq!(row.text, format!("Sentence {ordinal}."));
+    }
+    assert_eq!(sentences.len(), 32);
+    assert!(face.properties.iter().any(|property| {
+        property.subject == sentences.last().unwrap().subject
+            && property.name == conduit_chat::CHAT_REPLY_COMPLETE
+            && property.value == conduit_face::FacePropertyValue::Count(1)
+    }));
 }
