@@ -70,6 +70,7 @@ impl MemberRun {
                 &self.control,
                 authenticated.federation.expires_at_millis,
                 None,
+                None,
             )?;
             Ok(Reply::FragmentRunProgress { receipt, progress })
         }
@@ -82,6 +83,13 @@ impl MemberRun {
 }
 
 #[cfg(unix)]
+type PatchbayInput<'a> = (
+    usize,
+    &'a conduit_std_host::BodyLiveForeQueue,
+    &'a mut dyn conduit_std_host::body_execution::PatchbayInteractionHost,
+);
+
+#[cfg(unix)]
 pub(crate) fn drive_member_turn(
     active: &mut conduit_std_host::CommittedMemberFragments,
     host: &mut StdHost,
@@ -92,6 +100,7 @@ pub(crate) fn drive_member_turn(
         usize,
         conduit_std_host::body_execution::PreparedChatReceipts,
     )>,
+    mut patchbay: Option<PatchbayInput<'_>>,
 ) -> Result<FragmentRunProgress, String> {
     if active.len() != receipt.fragments.len()
         || active
@@ -125,7 +134,17 @@ pub(crate) fn drive_member_turn(
     drive_sweeps(
         maximum_sweeps,
         || Instant::now() < deadline,
-        || drive_member_sweep(active, host, receipt, control, expiry, chat.as_mut()),
+        || {
+            drive_member_sweep(
+                active,
+                host,
+                receipt,
+                control,
+                expiry,
+                chat.as_mut(),
+                patchbay.as_mut(),
+            )
+        },
         || {
             std::thread::sleep(
                 IDLE_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
@@ -173,6 +192,7 @@ fn drive_member_sweep(
         usize,
         conduit_std_host::body_execution::PreparedChatReceipts,
     )>,
+    mut patchbay: Option<&mut PatchbayInput<'_>>,
 ) -> Result<FragmentRunProgress, String> {
     use conduit_kernel::scheduler::SchedulerStatus;
     use conduit_std_host::{
@@ -189,25 +209,33 @@ fn drive_member_sweep(
     let mut timer = ThreadTimer;
     for (index, fragment) in receipt.fragments.iter().enumerate() {
         remaining(expiry)?;
-        let kernel = match chat.as_deref_mut().filter(|route| route.0 == index) {
-            Some((_, chat)) => {
-                if !control.stop_requested() {
-                    progress.progressed |=
-                        chat.feed_cohort_fragment(active[index].runtime_mut())?;
-                }
-                active.advance_member_kernel_with_chat(
-                    host,
-                    &fragment.play,
-                    &mut timer,
-                    control,
-                    Some(chat),
-                )?
+        let chat = chat.as_deref_mut().filter(|route| route.0 == index);
+        let patchbay = patchbay.as_deref_mut().filter(|route| route.0 == index);
+        if !control.stop_requested() {
+            if let Some((_, chat)) = chat.as_ref() {
+                progress.progressed |= chat.feed_cohort_fragment(active[index].runtime_mut())?;
             }
-            None => active.advance_member_kernel(host, &fragment.play, &mut timer, control)?,
-        };
+            if let Some((_, queue, _)) = patchbay.as_ref() {
+                progress.progressed |=
+                    queue.feed_protected_fragment(active[index].runtime_mut())?;
+            }
+        }
+        let kernel = active.advance_member_kernel_with_owner_receivers(
+            host,
+            &fragment.play,
+            &mut timer,
+            control,
+            chat.map(|(_, chat)| {
+                chat as &mut dyn conduit_std_host::body_execution::ChatInteractionHost
+            }),
+            patchbay.map(|(_, _, receiver)| {
+                &mut **receiver
+                    as &mut dyn conduit_std_host::body_execution::PatchbayInteractionHost
+            }),
+        )?;
         match kernel {
             MemberKernelTurn::Scheduler(SchedulerStatus::Cancelled) => {
-                return Err("committed member kernel was cancelled".into())
+                return Err("committed member kernel was cancelled".into());
             }
             MemberKernelTurn::Scheduler(SchedulerStatus::Drained) => {}
             MemberKernelTurn::Scheduler(SchedulerStatus::Idle) => progress.kernels_drained = false,

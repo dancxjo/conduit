@@ -1,7 +1,8 @@
 //! Original owner custody of Prepared receipts and the durable Started cut.
 #![allow(dead_code)] // Wired when installed owner planning selects the multi-host path.
 
-use super::{Owner, StartupMemberSelection, carrier::Carrier};
+use super::super::continuing::patchbay_receiver::{self, PreparedPatchbay};
+use super::{carrier::Carrier, Owner, StartupMemberSelection};
 use crate::durable_host_control::startup_member::FragmentRunProgress;
 use conduit_body::{BodyPlayIdentity, PreparedBodyFragment};
 use conduit_std_host::MemberFragmentPreparationReceipt;
@@ -85,6 +86,7 @@ pub(super) struct FragmentMemberCohort {
     prepared: Vec<PreparedFragmentMember>,
     local: Option<LocalParticipant>,
     chat_face: Option<chat_face::CohortChatFace>,
+    patchbay: Option<PreparedPatchbay>,
     spoken_turn: Option<committed_turn::CommittedTurn>,
     conversation_context: Option<conduit_body::BodyConversationContext>,
     mask: Option<mask_boundary::MaskBoundary>,
@@ -126,7 +128,10 @@ impl FragmentMemberCohort {
         }
     }
 
-    pub(super) fn mark_chat_terminal(&self) {
+    pub(super) fn mark_interactions_terminal(&self) {
+        if let Some(patchbay) = &self.patchbay {
+            patchbay.mark_terminal();
+        }
         if let Some(chat) = self.chat_face.as_ref().and_then(|chat| chat.receipts()) {
             chat.mark_cohort_terminal();
         }
@@ -148,6 +153,7 @@ impl Owner {
         maximum_millis: u64,
         control: &conduit_std_host::RunControl,
         admitted_masks: Vec<conduit_face::PlannedMaskPlot>,
+        sources: &[super::super::super::retained_source::RetainedPlotSource],
     ) -> Result<FragmentMemberCohort, String> {
         let conversation_context = conversation_context::prepare(self)?;
         let proposal = self
@@ -230,6 +236,13 @@ impl Owner {
             self.host.advertisement(),
             control,
         )?;
+        let patchbay = patchbay_receiver::prepare(
+            &self.host,
+            &proposal.plan,
+            sources,
+            control.clone(),
+            || Ok(play.clone()),
+        )?;
         let spoken_turn = committed_turn::CommittedTurn::prepare(
             &proposal.plan,
             &self.host,
@@ -260,6 +273,7 @@ impl Owner {
             unacknowledged: None,
             local,
             chat_face,
+            patchbay,
             spoken_turn,
             conversation_context,
             mask,
@@ -340,7 +354,12 @@ impl Owner {
         if let Some(local) = cohort.local.as_mut() {
             merge_progress(
                 &mut result,
-                local.drive(&mut self.host, control, cohort.chat_face.as_ref())?,
+                local.drive(
+                    &mut self.host,
+                    control,
+                    cohort.chat_face.as_ref(),
+                    cohort.patchbay.as_mut(),
+                )?,
             );
         }
         let mut refusal = None;

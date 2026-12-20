@@ -2,6 +2,36 @@
 use super::*;
 
 impl DurableHostRuntime {
+    fn owned_body_patchbay_action(
+        &mut self,
+        show: &MaskShow,
+        interaction: &FaceInteraction,
+    ) -> Result<serde_json::Value, String> {
+        use crate::durable_host_control::body_run::OwnedRunWorker;
+        use std::time::{Duration, Instant};
+
+        let deadline =
+            Instant::now() + super::CONTROL_DEADLINE.saturating_sub(Duration::from_millis(250));
+        let HostSource::Body { owner, running, .. } = &mut self.host else {
+            return Err("installed Host does not own a live Body session".into());
+        };
+        if !matches!(running, Some(OwnedRunWorker::Cohort(_))) {
+            return owner.apply_runtime_patchbay_action(show, interaction, deadline);
+        }
+
+        let play = owner.stage_runtime_patchbay_action(show, interaction)?;
+        while Instant::now() < deadline {
+            self.progress_owned_body()?;
+            let HostSource::Body { owner, .. } = &mut self.host else {
+                return Err("control-outcome-unknown".into());
+            };
+            if let Some(result) = owner.take_runtime_patchbay_action(&play, show, interaction)? {
+                return Ok(result);
+            }
+        }
+        Err("control-outcome-unknown".into())
+    }
+
     pub(crate) fn owned_body_local_interaction(
         &mut self,
         show: &MaskShow,
@@ -105,12 +135,7 @@ impl DurableHostRuntime {
             };
         }
         if interaction.action_id.starts_with("patchbay.") {
-            let HostSource::Body { owner, .. } = &mut self.host else {
-                return Err("installed Host does not own a live Body session".into());
-            };
-            let deadline = std::time::Instant::now()
-                + super::CONTROL_DEADLINE.saturating_sub(std::time::Duration::from_millis(250));
-            return owner.apply_runtime_patchbay_action(show, interaction, deadline);
+            return self.owned_body_patchbay_action(show, interaction);
         }
         let action = {
             let HostSource::Body { owner, .. } = &self.host else {

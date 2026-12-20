@@ -161,7 +161,7 @@ impl BodyLiveForeQueue {
 
     /// Transfer the current head into the selected fragment. Full leaves its
     /// bytes and sequence in Host custody until the same input can be accepted.
-    pub(crate) fn feed_protected_fragment(
+    pub fn feed_protected_fragment(
         &self,
         runtime: &mut crate::InstalledRemoteFragment,
     ) -> Result<bool, String> {

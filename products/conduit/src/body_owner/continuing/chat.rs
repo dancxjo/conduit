@@ -291,7 +291,7 @@ impl Owner {
         Ok(())
     }
 
-    pub(in super::super) fn retire_cohort_chat_face(
+    pub(in super::super) fn retire_cohort_interaction_faces(
         &mut self,
         play: &BodyPlayIdentity,
     ) -> Result<(), String> {
@@ -302,6 +302,13 @@ impl Owner {
         {
             self.advance_runtime_face_revision()?;
             self.runtime_chat = None;
+        }
+        if self
+            .runtime_patchbay
+            .as_ref()
+            .is_some_and(|patchbay| patchbay.matches_play(&play.active_play_id))
+        {
+            self.runtime_patchbay = None;
         }
         Ok(())
     }

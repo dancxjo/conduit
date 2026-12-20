@@ -18,9 +18,11 @@ pub(in super::super) struct PreparedPatchbay {
     pub(super) queue: BodyLiveForeQueue,
     pub(super) receiver: PatchbayReceiver,
     basis: FaceContributionBasis,
+    fragment: conduit_core::FragmentId,
+    plan: conduit_core::PlanId,
 }
 
-pub(super) fn prepare(
+pub(in super::super) fn prepare(
     host: &conduit_std_host::StdHost,
     plan: &conduit_body::BodyPlan,
     sources: &[super::super::super::retained_source::RetainedPlotSource],
@@ -31,15 +33,22 @@ pub(super) fn prepare(
         part.plan.fragments.iter().flat_map(move |fragment| {
             fragment.placements.iter().filter_map(move |gear| {
                 (gear.kind_id.as_str() == patchbay_application::PATCHBAY_INTERACTION_KIND)
-                    .then_some((part, gear))
+                    .then_some((part, fragment, gear))
             })
         })
     });
-    let Some((part, gear)) = owners.next() else {
+    let Some((part, fragment, gear)) = owners.next() else {
         return Ok(None);
     };
     if owners.next().is_some() || host.image_identity().is_none() {
         return Err("Patchbay requires one resident owner on an IMAGE-bound Host".into());
+    }
+    let current = host.advertisement();
+    if fragment.host_id != current.host_id
+        || fragment.boot_id != current.boot_id
+        || fragment.offer_generation != current.offer_generation
+    {
+        return Err("Patchbay Fore requires the current owner Host fragment".into());
     }
     let play = select_play()?;
     if play != conduit_body::BodyPlayIdentity::bind(plan, play.play_sequence) {
@@ -70,6 +79,8 @@ pub(super) fn prepare(
         BodyLiveForeQueue::for_face_interaction_plan(&part.plan, &gear.placement_id, control, 256)?;
     Ok(Some(PreparedPatchbay {
         queue,
+        fragment: fragment.fragment_id.clone(),
+        plan: part.plan.plan_id.clone(),
         receiver: PatchbayReceiver::new(port),
         basis: FaceContributionBasis {
             checked_plot_id: part.plot.checked_plot_id.clone(),
@@ -81,6 +92,28 @@ pub(super) fn prepare(
 }
 
 impl PreparedPatchbay {
+    pub(in super::super) fn input_for(
+        &mut self,
+        receipt: &conduit_std_host::MemberFragmentPreparationReceipt,
+    ) -> Option<(usize, &BodyLiveForeQueue, &mut dyn PatchbayInteractionHost)> {
+        if receipt.global_play.active_play_id != self.basis.active_play_id {
+            return None;
+        }
+        let index = receipt
+            .fragments
+            .iter()
+            .position(|part| part.fragment_id == self.fragment && part.play.plan_id == self.plan)?;
+        Some((index, &self.queue, &mut self.receiver))
+    }
+
+    pub(in super::super) fn mark_started(&self) {
+        self.queue.mark_play_started();
+    }
+
+    pub(in super::super) fn mark_terminal(&self) {
+        self.queue.mark_play_terminal();
+    }
+
     pub(in super::super) fn matches_plot(&self, plot: &conduit_core::CheckedPlotId) -> bool {
         self.basis.checked_plot_id == *plot && !self.queue.status().play_terminal
     }
@@ -92,6 +125,24 @@ impl PreparedPatchbay {
         interaction: &FaceInteraction,
         deadline: std::time::Instant,
     ) -> Result<Option<PatchbayApplicationRequest>, String> {
+        self.submit(face, show, interaction)?;
+        loop {
+            if let Some(result) = self.take_result()? {
+                return Ok(result);
+            }
+            if self.queue.status().play_terminal || std::time::Instant::now() >= deadline {
+                return Err("control-outcome-unknown".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    pub(in super::super) fn submit(
+        &self,
+        face: Face,
+        show: &MaskShow,
+        interaction: &FaceInteraction,
+    ) -> Result<(), String> {
         if self.receiver.submit(
             &self.queue,
             face,
@@ -102,15 +153,20 @@ impl PreparedPatchbay {
         {
             return Err("Patchbay interaction Fore is full".into());
         }
-        loop {
-            if let Some(result) = self.receiver.take_result()? {
-                return result.map_err(|error| format!("Patchbay action refused: {error:?}"));
-            }
-            if self.queue.status().play_terminal || std::time::Instant::now() >= deadline {
-                return Err("control-outcome-unknown".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        Ok(())
+    }
+
+    pub(in super::super) fn take_result(
+        &self,
+    ) -> Result<Option<Option<PatchbayApplicationRequest>>, String> {
+        self.receiver
+            .take_result()?
+            .map(|result| result.map_err(|error| format!("Patchbay action refused: {error:?}")))
+            .transpose()
+    }
+
+    pub(in super::super) fn matches_play(&self, play: &conduit_core::ActivePlayId) -> bool {
+        self.basis.active_play_id == *play
     }
 
     pub(in super::super) fn fragment(
@@ -250,6 +306,86 @@ impl PatchbayInteractionHost for PatchbayReceiver {
         let outcome = patchbay_interaction_outcome(&result);
         state.result = Some(result);
         outcome
+    }
+}
+
+impl super::Owner {
+    pub(crate) fn apply_runtime_patchbay_action(
+        &mut self,
+        show: &conduit_face::MaskShow,
+        interaction: &conduit_face::FaceInteraction,
+        deadline: std::time::Instant,
+    ) -> Result<serde_json::Value, String> {
+        let face = self.local_face_snapshot()?;
+        if !self.patchbay_inspection {
+            return Err("Patchbay inspection is not current".into());
+        }
+        let request = self
+            .runtime_patchbay
+            .as_ref()
+            .ok_or("Patchbay has no current Play")?
+            .apply(face, show, interaction, deadline)?;
+        self.finish_runtime_patchbay_action(show, interaction, request)
+    }
+
+    pub(crate) fn stage_runtime_patchbay_action(
+        &mut self,
+        show: &conduit_face::MaskShow,
+        interaction: &conduit_face::FaceInteraction,
+    ) -> Result<conduit_core::ActivePlayId, String> {
+        let face = self.local_face_snapshot()?;
+        if !self.patchbay_inspection {
+            return Err("Patchbay inspection is not current".into());
+        }
+        let play = self
+            .current_play_id()
+            .cloned()
+            .ok_or("Patchbay has no current Play")?;
+        self.runtime_patchbay
+            .as_ref()
+            .filter(|patchbay| patchbay.matches_play(&play))
+            .ok_or("Patchbay has no receiver for the current Play")?
+            .submit(face, show, interaction)?;
+        Ok(play)
+    }
+
+    pub(crate) fn take_runtime_patchbay_action(
+        &mut self,
+        play: &conduit_core::ActivePlayId,
+        show: &conduit_face::MaskShow,
+        interaction: &conduit_face::FaceInteraction,
+    ) -> Result<Option<serde_json::Value>, String> {
+        let request = self
+            .runtime_patchbay
+            .as_ref()
+            .filter(|patchbay| patchbay.matches_play(play))
+            .ok_or("control-outcome-unknown")?
+            .take_result()?;
+        request
+            .map(|request| self.finish_runtime_patchbay_action(show, interaction, request))
+            .transpose()
+    }
+
+    fn finish_runtime_patchbay_action(
+        &mut self,
+        show: &conduit_face::MaskShow,
+        interaction: &conduit_face::FaceInteraction,
+        request: Option<patchbay_application::PatchbayApplicationRequest>,
+    ) -> Result<serde_json::Value, String> {
+        self.advance_runtime_face_revision()?;
+        let request = request.map(|request| match request {
+            patchbay_application::PatchbayApplicationRequest::EditCurrent { expanded_plot_id, subject_identity } =>
+                serde_json::json!({"kind": "edit-current", "plot_id": expanded_plot_id, "subject": subject_identity}),
+            patchbay_application::PatchbayApplicationRequest::ChangeMasks { body_plan_id, mode } =>
+                serde_json::json!({"kind": "change-masks", "body_plan_id": body_plan_id, "mode": format!("{mode:?}")}),
+        });
+        Ok(serde_json::json!({
+            "schema": "conduit.patchbay/installed-action@1",
+            "interaction_id": interaction.identity.as_str(),
+            "prior_show_id": show.show_id,
+            "active_play_id": self.current_play_id(),
+            "request": request,
+        }))
     }
 }
 

@@ -362,14 +362,14 @@ impl BodyLiveForeQueue {
         }
     }
 
-    pub(crate) fn mark_play_terminal(&self) {
+    pub fn mark_play_terminal(&self) {
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
         state.play_terminal = true;
         drop(state);
         self.control.signal_activity();
     }
 
-    pub(crate) fn mark_play_started(&self) {
+    pub fn mark_play_started(&self) {
         let mut state = self.state.lock().expect("live Fore queue lock poisoned");
         state.play_started = true;
         state.started_at = Some(Instant::now());

@@ -74,9 +74,7 @@ impl Owner {
             "owner_fragment": owner_fragment_receipt(cohort),
         });
         self.retain_execution(root, lulled, receipt)?;
-        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
-            chat.mark_cohort_terminal();
-        }
+        cohort.mark_interactions_terminal();
         Ok(())
     }
 
@@ -162,10 +160,8 @@ impl Owner {
         receipt["disposition"] = serde_json::json!("cancelled");
         receipt["stop_reason"] = serde_json::json!(stop_reason);
         self.retain_execution(root, lulled, receipt)?;
-        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
-            chat.mark_cohort_terminal();
-        }
-        self.retire_cohort_chat_face(&cohort.play)?;
+        cohort.mark_interactions_terminal();
+        self.retire_cohort_interaction_faces(&cohort.play)?;
         Ok(true)
     }
 
@@ -227,10 +223,8 @@ impl Owner {
         }
         self.session = next;
         self.last_execution = Some(receipt);
-        if let Some(chat) = cohort.chat_face.as_ref().and_then(|chat| chat.receipts()) {
-            chat.mark_cohort_terminal();
-        }
-        self.retire_cohort_chat_face(&cohort.play)?;
+        cohort.mark_interactions_terminal();
+        self.retire_cohort_interaction_faces(&cohort.play)?;
         Ok(true)
     }
 }

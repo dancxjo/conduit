@@ -69,6 +69,7 @@ pub struct RemoteValueTransfer {
 mod host_work;
 mod microphone;
 mod output_storage;
+mod patchbay;
 mod pcm_conversion;
 mod playback;
 mod runtime_storage;

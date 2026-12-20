@@ -462,6 +462,10 @@ impl super::FragmentMemberCohort {
         }
         owner.commit_prepared_fragment_members(root, &mut self.prepared, &mut self.local)?;
         self.publish_committed_conversation_context(owner)?;
+        if let Some(patchbay) = &self.patchbay {
+            patchbay.mark_started();
+            owner.runtime_patchbay = Some(patchbay.clone());
+        }
         if let Some(chat) = self.chat_face.as_ref().and_then(|chat| chat.receipts()) {
             chat.mark_cohort_started();
         }

@@ -216,6 +216,7 @@ impl Owner {
             maximum_millis,
             &control,
             admitted_masks,
+            &sources,
         )?;
         Ok(CohortWorker {
             cohort,
@@ -384,8 +385,8 @@ impl CohortWorker {
                     .as_ref()
                     .is_some_and(|receipt| self.cohort.matches_retained_stop(receipt))
             {
-                self.cohort.mark_chat_terminal();
-                owner.retire_cohort_chat_face(self.cohort.play())?;
+                self.cohort.mark_interactions_terminal();
+                owner.retire_cohort_interaction_faces(self.cohort.play())?;
                 return Ok(true);
             }
             if self.control.stop_requested() {

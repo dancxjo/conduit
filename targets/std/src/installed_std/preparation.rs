@@ -205,6 +205,7 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::NATIVE_CHAT_STATE_IMPLEMENTATION
             | conduit_std_offers::NATIVE_CHAT_AUTHORED_STATE_IMPLEMENTATION
             | conduit_std_offers::NATIVE_CHAT_SUBMIT_IMPLEMENTATION
+            | conduit_std_offers::PATCHBAY_INTERACTION_IMPLEMENTATION
             | conduit_std_offers::AUDIO_PLAY_ALSA_HW_IMPLEMENTATION
             | conduit_std_offers::AUDIO_OBSERVED_REPLY_PLAY_IMPLEMENTATION
             | conduit_std_offers::ESPEAK_STREAM_IMPLEMENTATION

@@ -31,6 +31,20 @@ impl CommittedMemberFragments {
         control: &RunControl,
         chat: Option<&mut dyn crate::body_execution::ChatInteractionHost>,
     ) -> Result<MemberKernelTurn, String> {
+        self.advance_member_kernel_with_owner_receivers(host, play, timer, control, chat, None)
+    }
+
+    /// Advance a selected owner-local fragment with its retained interaction receivers.
+    /// Remote member drives supply no owner receivers.
+    pub fn advance_member_kernel_with_owner_receivers(
+        &mut self,
+        host: &mut StdHost,
+        play: &ActivePlayIdentity,
+        timer: &mut impl TimerAdapter,
+        control: &RunControl,
+        chat: Option<&mut dyn crate::body_execution::ChatInteractionHost>,
+        patchbay: Option<&mut dyn crate::body_execution::PatchbayInteractionHost>,
+    ) -> Result<MemberKernelTurn, String> {
         if let Some(memory) = &self.memory {
             host.kernel_resources.require_input_memory_owner(memory)?;
         }
@@ -108,6 +122,15 @@ impl CommittedMemberFragments {
                 if part
                     .runtime_mut()
                     .complete_admitted_chat_submission(request, chat)?
+                {
+                    return Ok(MemberKernelTurn::HostWork);
+                }
+            }
+
+            if let Some(patchbay) = patchbay {
+                if part
+                    .runtime_mut()
+                    .complete_admitted_patchbay_interaction(request, patchbay)?
                 {
                     return Ok(MemberKernelTurn::HostWork);
                 }

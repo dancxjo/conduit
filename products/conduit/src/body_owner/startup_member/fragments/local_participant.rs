@@ -119,6 +119,7 @@ impl LocalParticipant {
         host: &mut StdHost,
         control: &RunControl,
         chat: Option<&super::chat_face::CohortChatFace>,
+        patchbay: Option<&mut super::PreparedPatchbay>,
     ) -> Result<FragmentRunProgress, String> {
         #[cfg(unix)]
         {
@@ -133,11 +134,12 @@ impl LocalParticipant {
                 control,
                 self.expires_at_millis,
                 chat.and_then(|chat| chat.input_for(self.prepared.receipt())),
+                patchbay.and_then(|patchbay| patchbay.input_for(self.prepared.receipt())),
             )
         }
         #[cfg(not(unix))]
         {
-            let _ = (host, control, chat);
+            let _ = (host, control, chat, patchbay);
             Err("owner fragment execution requires a native Unix Host".into())
         }
     }

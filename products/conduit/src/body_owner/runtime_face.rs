@@ -227,37 +227,6 @@ impl Owner {
         }))
     }
 
-    pub(crate) fn apply_runtime_patchbay_action(
-        &mut self,
-        show: &conduit_face::MaskShow,
-        interaction: &conduit_face::FaceInteraction,
-        deadline: std::time::Instant,
-    ) -> Result<serde_json::Value, String> {
-        let face = self.local_face_snapshot()?;
-        if !self.patchbay_inspection {
-            return Err("Patchbay inspection is not current".into());
-        }
-        let request = self
-            .runtime_patchbay
-            .as_ref()
-            .ok_or("Patchbay has no current Play")?
-            .apply(face, show, interaction, deadline)?;
-        self.advance_runtime_face_revision()?;
-        let request = request.map(|request| match request {
-            patchbay_application::PatchbayApplicationRequest::EditCurrent { expanded_plot_id, subject_identity } =>
-                serde_json::json!({"kind": "edit-current", "plot_id": expanded_plot_id, "subject": subject_identity}),
-            patchbay_application::PatchbayApplicationRequest::ChangeMasks { body_plan_id, mode } =>
-                serde_json::json!({"kind": "change-masks", "body_plan_id": body_plan_id, "mode": format!("{mode:?}")}),
-        });
-        Ok(serde_json::json!({
-            "schema": "conduit.patchbay/installed-action@1",
-            "interaction_id": interaction.identity.as_str(),
-            "prior_show_id": show.show_id,
-            "active_play_id": self.current_play_id(),
-            "request": request,
-        }))
-    }
-
     pub(super) fn advance_runtime_face_revision(&mut self) -> Result<(), String> {
         self.runtime_face_updates = self
             .runtime_face_updates
