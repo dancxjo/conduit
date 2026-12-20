@@ -26,7 +26,11 @@ fn clock_wait_stays_within_the_original_challenge_and_route_windows() {
         return_clock_wait(100, 137, 900, 1000),
         Duration::from_millis(37)
     );
-    assert_eq!(return_clock_wait(100, 201, 900, 1000), Duration::ZERO);
+    assert_eq!(
+        return_clock_wait(100, 250, 900, 1000),
+        Duration::from_millis(150)
+    );
+    assert_eq!(return_clock_wait(100, 601, 900, 1000), Duration::ZERO);
     assert_eq!(return_clock_wait(100, 137, 137, 1000), Duration::ZERO);
     assert_eq!(return_clock_wait(100, 137, 900, 136), Duration::ZERO);
     assert_eq!(return_clock_wait(100, 85, 900, 1000), Duration::ZERO);

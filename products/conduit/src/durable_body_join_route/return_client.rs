@@ -105,9 +105,12 @@ pub(super) fn validate_member_encounter(
 }
 
 fn return_clock_wait(now: u64, issued_at: u64, expires_at: u64, route_expires_at: u64) -> Duration {
-    const MAXIMUM_CLOCK_WAIT_MILLIS: u64 = 100;
+    const MAXIMUM_CLOCK_WAIT_MILLIS: u64 = 500;
     let ahead = issued_at.saturating_sub(now);
-    if ahead > MAXIMUM_CLOCK_WAIT_MILLIS || issued_at >= expires_at.min(route_expires_at) {
+    if ahead > MAXIMUM_CLOCK_WAIT_MILLIS
+        || issued_at >= expires_at.min(route_expires_at)
+        || expires_at - issued_at > conduit_body::MAX_ADMISSION_TTL_MILLIS
+    {
         return Duration::ZERO;
     }
     Duration::from_millis(ahead)
@@ -171,13 +174,8 @@ fn exchange(
     if now >= candidate.expires_at_millis {
         return Err("member encounter expired".into());
     }
-    let proof = super::super::membership::sign_return_challenge(
-        state,
-        prior,
-        actual,
-        &challenge,
-        now,
-    )?;
+    let proof =
+        super::super::membership::sign_return_challenge(state, prior, actual, &challenge, now)?;
     send(
         &mut line,
         &MemberReturnFrame::Proof {
