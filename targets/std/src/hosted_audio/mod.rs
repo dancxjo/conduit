@@ -13,6 +13,7 @@ mod executable_identity;
 mod fake;
 mod playback_identity;
 mod proof;
+mod render_reference;
 mod selected_identity;
 mod staged;
 pub(crate) mod startup_chime;
@@ -25,6 +26,10 @@ pub use alsa_aplay::{
 };
 pub use discovery::{discover_alsa_playback, AlsaPlaybackObservation, PlaybackDiscoveryError};
 pub use proof::{run_playback_proof, ExplicitPlaybackAuthorization, PlaybackProofReceipt};
+pub use render_reference::{
+    PlaybackRenderReference, RenderReferenceRefusal, ReservedRenderWrite,
+    MAXIMUM_RENDER_REFERENCE_FRAMES,
+};
 
 use conduit_core::{
     BootId, CapabilityId, HostId, OfferGeneration, RealizationAdvertisement,
