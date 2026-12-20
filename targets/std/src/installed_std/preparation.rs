@@ -220,6 +220,8 @@ pub(super) fn ordinary_driver_preparation_bytes(fragment: &PlanFragment) -> Resu
             | conduit_std_offers::BODY_CONVERSATION_CONTEXT_STD_IMPLEMENTATION
             | conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
             | conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
+            | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
+            | conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION
             | conduit_std_offers::RECOGNITION_TO_TEXT_STD_IMPLEMENTATION
             | conduit_std_offers::DIRECT_FACE_WORDING_IMPLEMENTATION
             | conduit_std_offers::DIRECT_ARTIFACT_SHOW_IMPLEMENTATION
