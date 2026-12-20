@@ -7,12 +7,16 @@ publish = false
 default = ["source-catalog"]
 source-catalog = ["dep:conduit-plot"]
 operation-factory = ["dep:conduit-composite"]
+linux-i2c-dev = ["dep:libc"]
 [dependencies]
 conduit-core = { path = "../../../architecture/core" }
 conduit-kernel = { path = "../../../architecture/kernel", features = ["alloc"] }
 conduit-plan-lowering = { path = "../../../architecture/plan-lowering", default-features = false }
 conduit-plot = { path = "../../../architecture/plot", optional = true }
 conduit-composite = { path = "../../../architecture/composite", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2", optional = true }
 
 [build-dependencies]
 conduit-core = { path = "../../../architecture/core" }

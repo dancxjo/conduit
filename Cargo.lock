@@ -2232,6 +2232,7 @@ dependencies = [
  "conduit-kernel",
  "conduit-plan-lowering",
  "conduit-plot",
+ "libc",
 ]
 
 [[package]]

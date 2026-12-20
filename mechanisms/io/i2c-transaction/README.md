@@ -10,6 +10,13 @@ Preparation constructs the exact contract, canonical decoder/encoder and schedul
 
 `I2cContract::prepare` decodes immutable schemas checked from Source during fabrication. The default `source-catalog` feature retains authoring catalogs; MCU consumers disable default features to omit the runtime parser dependency. Result composers borrow linked schemas and reserve output lengths derived from the full finite checked result shape, within the unchanged Host Call ceiling. Their retained heap payload is inspectable before admission; this does not make all preparation allocation fallible or prove MCU peak RAM. Provider installation, same-Body admission and sensor Plot execution remain separate.
 
+The optional Linux `linux-i2c-dev` feature realizes the same provider over
+a retained controller descriptor. It uses one combined `I2C_RDWR` transaction
+for a register read and revokes the descriptor on ambiguous device errors,
+loss, or timeout. The Linux composition root must establish exclusive
+attachment ownership and kernel-controller termination before advertising the
+provider. The Linux backend does not itself configure or claim a controller.
+
 Validation:
 
 ```sh
