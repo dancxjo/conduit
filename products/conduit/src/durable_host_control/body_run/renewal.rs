@@ -20,13 +20,22 @@ impl DurableHostRuntime {
         let Some(worker) = running else {
             return Ok(());
         };
+        let progress_start = std::time::Instant::now();
         if worker.progress(owner, root)? {
+            eprintln!(
+                "rehearsal-renewal terminal-progress {:?}",
+                progress_start.elapsed()
+            );
             let deadline = match worker {
                 OwnedRunWorker::General(worker) => worker.retained_clean_deadline(),
                 OwnedRunWorker::Cohort(worker) => worker.retained_clean_deadline(owner),
                 _ => false,
             };
             *running = None;
+            eprintln!(
+                "rehearsal-renewal released-worker {:?}",
+                progress_start.elapsed()
+            );
             if let Some(mut renewal) = self.body_renewal.take().filter(|_| deadline) {
                 let result = (|| {
                     if let Some(selection) = &mut renewal.selected {

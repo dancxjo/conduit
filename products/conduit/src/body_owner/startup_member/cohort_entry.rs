@@ -188,6 +188,7 @@ impl Owner {
         if !cfg!(unix) {
             return Err("installed member cohort requires a native Unix Host".into());
         }
+        let timing_start = std::time::Instant::now();
         selection.validate()?;
         if !(1..=super::super::continuing::MAXIMUM_SERVICE_RUN_MILLIS).contains(&maximum_millis) {
             return Err("member cohort requires a finite service deadline".into());
@@ -198,17 +199,30 @@ impl Owner {
             root,
             2 * (1 + selection.renewal_rendezvous.len()),
         )?;
+        eprintln!(
+            "rehearsal-renewal prerequisites {:?}",
+            timing_start.elapsed()
+        );
         let sources = super::super::super::retained_source::workset(root)?
             .ok_or("retained complete workset Source is unavailable")?;
+        eprintln!(
+            "rehearsal-renewal retained-source {:?}",
+            timing_start.elapsed()
+        );
         let partitions = self.prepare_cohort_selection(
             &self.session.evidence().body.workset,
             &sources,
             &selection,
         )?;
+        eprintln!("rehearsal-renewal partitions {:?}", timing_start.elapsed());
         let mut partitions = partitions;
         let admitted_masks = std::mem::take(&mut partitions.admitted_masks);
         self.propose_fragment_member_plans(partitions, selection.body_time)?;
         self.persist(root)?;
+        eprintln!(
+            "rehearsal-renewal proposed-and-persisted {:?}",
+            timing_start.elapsed()
+        );
         let members: Vec<_> = selection.members.iter().collect();
         let control = RunControl::default();
         let cohort = self.prepare_fragment_member_cohort(
@@ -217,6 +231,10 @@ impl Owner {
             &control,
             admitted_masks,
         )?;
+        eprintln!(
+            "rehearsal-renewal prepared-cohort {:?}",
+            timing_start.elapsed()
+        );
         Ok(CohortWorker {
             cohort,
             control,
