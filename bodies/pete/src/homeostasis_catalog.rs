@@ -15,6 +15,8 @@ use std::{
 };
 
 pub const HOMEOSTASIS_REDUCE_KIND: &str = "pete/reduce-homeostasis";
+pub const HOMEOSTASIS_ASSEMBLY_KIND: &str = "pete/assemble-homeostasis";
+pub const HOMEOSTASIS_ASSEMBLY_REVISION: &str = "conduit.pete/homeostasis-assembly@1";
 pub const HOMEOSTASIS_REDUCE_REVISION: &str = "conduit.pete/homeostasis-reduce@1";
 
 fn leaf(kind: &str) -> StructuredInfoType {
@@ -198,25 +200,47 @@ pub fn install_homeostasis_catalogs(
     startup
         .insert_structured_type("PeteHomeostaticState", crate::homeostatic_state_type())
         .map_err(|error| error.to_string())?;
-    let output = crate::homeostatic_state_type();
+    let energy = crate::homeostasis_energy_port::energy_result_type()
+        .map_err(|why| format!("homeostasis energy result: {why:?}"))?;
     startup
-        .insert(KindSignature {
-            kind: HOMEOSTASIS_REDUCE_KIND.into(),
-            startup_parameters: policy_startup_parameters(),
-        })
+        .insert_structured_type("EnergyClassification", energy.clone())
         .map_err(|error| error.to_string())?;
-    profile
-        .insert(KindProjection {
-            kind_id: kind_id(HOMEOSTASIS_REDUCE_KIND),
-            kind_contract_revision: KindIdentity::from(HOMEOSTASIS_REDUCE_REVISION),
-            inputs: types
-                .iter()
-                .map(|(name, value_type)| port(input_port(name), value_type, PortDirection::Input))
-                .collect(),
-            outputs: vec![port("state", &output, PortDirection::Output)],
-            configuration: policy_configuration(),
-        })
-        .map_err(|error| error.to_string())
+    let output = crate::homeostatic_state_type();
+    let observation_inputs: Vec<_> = types
+        .iter()
+        .map(|(name, value_type)| port(input_port(name), value_type, PortDirection::Input))
+        .collect();
+    let mut assembly_inputs = observation_inputs.clone();
+    assembly_inputs.push(port("energy", &energy, PortDirection::Input));
+    for (kind, revision, inputs) in [
+        (
+            HOMEOSTASIS_REDUCE_KIND,
+            HOMEOSTASIS_REDUCE_REVISION,
+            observation_inputs,
+        ),
+        (
+            HOMEOSTASIS_ASSEMBLY_KIND,
+            HOMEOSTASIS_ASSEMBLY_REVISION,
+            assembly_inputs,
+        ),
+    ] {
+        startup
+            .insert(KindSignature {
+                kind: kind.into(),
+                startup_parameters: policy_startup_parameters(),
+            })
+            .map_err(|error| error.to_string())?;
+        profile
+            .insert(KindProjection {
+                kind_id: kind_id(kind),
+                kind_contract_revision: KindIdentity::from(revision),
+                inputs,
+                outputs: vec![port("state", &output, PortDirection::Output)],
+                configuration: policy_configuration(),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 fn policy_startup_parameters() -> Vec<StartupParameterSignature> {

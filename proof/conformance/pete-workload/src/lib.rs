@@ -35,7 +35,8 @@ mod tests {
         ExperienceKind, ExperienceProvenance, HomeostasisHostAdapter, HomeostasisKernelFactory,
         HomeostaticInputs, MemoryQueryRefusal, PeteWorkloadRole, PowerCondition, PressureCondition,
         ReviewedPeteWorkload, SafetyCondition, Sensitivity, ThermalCondition,
-        HOMEOSTASIS_IMPLEMENTATION, HOMEOSTASIS_POLICY_REVISION, HOMEOSTATIC_STATE_KIND,
+        HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION, HOMEOSTASIS_ASSEMBLY_KIND, HOMEOSTASIS_IMPLEMENTATION,
+        HOMEOSTASIS_POLICY_REVISION, HOMEOSTASIS_REDUCE_KIND, HOMEOSTATIC_STATE_KIND,
     };
     use conduit_planner::{default_expanded_placements, plan_expanded_canonical};
     use conduit_plot::rust_binding::BoundedSequence;
@@ -260,7 +261,7 @@ mod tests {
         for (revision, source_inputs) in revisions.iter().enumerate() {
             let reduced_at = at(100 + revision as u64);
             let canonical_state =
-                execute_homeostasis(&resident.authoring, &plan, source_inputs, &reduced_at);
+                execute_homeostasis(&resident.authoring, &plan, source_inputs, &reduced_at, None);
             let reduction_sign = SignId::from(format!("proof/homeostasis/reduction/{revision}"));
             let observation = BodySelfObservation {
                 state_kind: conduit_core::kind_id(HOMEOSTATIC_STATE_KIND),
@@ -468,11 +469,12 @@ mod tests {
         .collect()
     }
 
-    fn execute_homeostasis(
+    pub(super) fn execute_homeostasis(
         authored: &ExpandedAuthoringPlot,
         plan: &Plan,
         inputs: &HomeostaticInputs,
         reduced_at: &TemporalInstant,
+        energy: Option<ValuePayload>,
     ) -> Vec<u8> {
         let placement = &plan.fragments[0].placements[0];
         let bind =
@@ -552,9 +554,12 @@ mod tests {
         };
         let mut adapter = HomeostasisHostAdapter::from_placement(placement).unwrap();
         let mut registry = KernelOperationRegistry::new();
-        registry
-            .install(HomeostasisKernelFactory::default())
-            .unwrap();
+        let factory = if energy.is_some() {
+            HomeostasisKernelFactory::authored_energy_assembly()
+        } else {
+            HomeostasisKernelFactory::default()
+        };
+        registry.install(factory).unwrap();
         let mut host = KernelCompositeHost::prepare(definition, &registry).unwrap();
         host.start().unwrap();
         let types = conduit_pete::homeostasis_registered_types();
@@ -627,6 +632,10 @@ mod tests {
             host.admit_input(&conduit_core::port_id(port), 0, &value)
                 .unwrap();
         }
+        if let Some(value) = energy {
+            host.admit_input(&conduit_core::port_id("energy"), 0, &value)
+                .unwrap();
+        }
         for _ in 0..128 {
             host.step().unwrap();
             while let Some(request) = host.next_host_request() {
@@ -662,7 +671,7 @@ mod tests {
         panic!("executable homeostasis Gear produced no state")
     }
 
-    fn proof_host(
+    pub(super) fn proof_host(
         workload: &ReviewedPeteWorkload,
         host_id: &str,
         boot_id: &str,
@@ -689,14 +698,14 @@ mod tests {
                     outputs: gear.outputs.clone(),
                     implementation: ImplementationOffer {
                         execution_profile_id: ExecutionProfileId::from("proof/pete-workload@1"),
-                        implementation_id: if gear.kind_id.as_str() == "pete/reduce-homeostasis" {
-                            ImplementationId::from(HOMEOSTASIS_IMPLEMENTATION)
-                        } else {
-                            ImplementationId::from(format!("proof/{host_id}/{index}@1"))
+                        implementation_id: match gear.kind_id.as_str() {
+                            HOMEOSTASIS_ASSEMBLY_KIND => ImplementationId::from(HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION),
+                            HOMEOSTASIS_REDUCE_KIND => ImplementationId::from(HOMEOSTASIS_IMPLEMENTATION),
+                            _ => ImplementationId::from(format!("proof/{host_id}/{index}@1")),
                         },
                         artifact_id: ArtifactId::from("proof/pete-workload-fixture@1"),
                     },
-                    host_calls: if gear.kind_id.as_str() == "pete/reduce-homeostasis" {
+                    host_calls: if matches!(gear.kind_id.as_str(), HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND) {
                         vec![HostCallRequirement {
                             contract_id: HostCallContractId::from(
                                 "conduit.pete/homeostasis-reduce-host@1",
