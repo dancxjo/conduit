@@ -70,9 +70,12 @@ impl Owner {
     ) -> Result<(), String> {
         let deadline = cohort.run.deadline();
         for member in &mut cohort.prepared {
-            member
+            if member
                 .carrier
-                .refresh_if_due(self, &member.selection, deadline)?;
+                .refresh_if_due(self, &member.selection, deadline)?
+            {
+                break;
+            }
         }
         Ok(())
     }
@@ -90,7 +93,7 @@ impl Owner {
         match phase {
             Phase::Released => return Ok(Turn::Released),
             Phase::Uncertain => {
-                return Err("member cohort outcome is uncertain; original custody retained".into())
+                return Err("member cohort outcome is uncertain; original custody retained".into());
             }
             _ => {}
         }
