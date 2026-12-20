@@ -138,14 +138,20 @@ fn planned_named_source_with_joins<P: I2cProvider>(
         envelope_id: CapabilityEnvelopeId::from("envelope/native-i2c"),
         artifact_id: ArtifactId::from("fixture/native-controller"),
     };
-    // SAFETY: callers retain only inert/scripted test providers; no hardware is accessible.
+    let (minimum_address, maximum_address) = if name == "max1704x-read" {
+        (0x36, 0x36)
+    } else {
+        (8, 119)
+    };
+    // The ordinary fixtures have inert providers. The opt-in Linux gauge
+    // fixture supplies a dedicated controller and exact address possession.
     let ready = unsafe {
         ReadyI2cBase::new(
             identity.clone(),
             I2cAttachment {
                 generation: 1,
-                minimum_address: 8,
-                maximum_address: 119,
+                minimum_address,
+                maximum_address,
                 resource_bytes: 32,
             },
             provider,
