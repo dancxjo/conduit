@@ -14,7 +14,7 @@ plot pete-homeostasis-from-energy (
     >> motion-safety: PeteMotionSafetyObservation...|
     >> important-capability: PeteImportantCapabilityObservation...|
     >> reduction-at: PeteReductionInstant...|
-    >> energy: EnergyClassification...|
+    >> energy: PeteEnergyPolicyResult
     state: PeteHomeostaticState >>
 ) {
     reduce: pete/assemble-homeostasis(policy-revision = policy-revision, energy-low-permille = energy-low-permille, energy-critical-permille = energy-critical-permille, thermal-constrained-milli-celsius = thermal-constrained-milli-celsius, thermal-critical-milli-celsius = thermal-critical-milli-celsius, pressure-high-permille = pressure-high-permille, pressure-critical-permille = pressure-critical-permille)

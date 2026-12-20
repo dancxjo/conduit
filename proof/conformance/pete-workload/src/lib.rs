@@ -33,10 +33,13 @@ mod tests {
     use conduit_pete::{
         reviewed_pete_workload, BoundedAutobiography, CapabilityCondition, ExperienceCandidate,
         ExperienceKind, ExperienceProvenance, HomeostasisHostAdapter, HomeostasisKernelFactory,
-        HomeostaticInputs, MemoryQueryRefusal, PeteWorkloadRole, PowerCondition, PressureCondition,
+        HomeostasisPowerProjection, HomeostasisPowerProjectionFactory, HomeostaticInputs,
+        MemoryQueryRefusal, PeteWorkloadRole, PowerCondition, PressureCondition,
         ReviewedPeteWorkload, SafetyCondition, Sensitivity, ThermalCondition,
         HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION, HOMEOSTASIS_ASSEMBLY_KIND, HOMEOSTASIS_IMPLEMENTATION,
-        HOMEOSTASIS_POLICY_REVISION, HOMEOSTASIS_REDUCE_KIND, HOMEOSTATIC_STATE_KIND,
+        HOMEOSTASIS_POLICY_REVISION, HOMEOSTASIS_POWER_PROJECTION_CALL,
+        HOMEOSTASIS_POWER_PROJECTION_IMPLEMENTATION, HOMEOSTASIS_POWER_PROJECTION_KIND,
+        HOMEOSTASIS_REDUCE_KIND, HOMEOSTATIC_STATE_KIND,
     };
     use conduit_planner::{default_expanded_placements, plan_expanded_canonical};
     use conduit_plot::rust_binding::BoundedSequence;
@@ -476,16 +479,36 @@ mod tests {
         reduced_at: &TemporalInstant,
         energy: Option<ValuePayload>,
     ) -> Vec<u8> {
-        let placement = &plan.fragments[0].placements[0];
-        let bind =
-            |binding: &conduit_plot::AuthoringFrontBinding,
-             descriptor: &conduit_core::PortDescriptor| KernelCompositeFrontBinding {
+        let placements = &plan.fragments[0].placements;
+        let placement = placements
+            .iter()
+            .find(|gear| {
+                matches!(
+                    gear.kind_id.as_str(),
+                    HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND
+                )
+            })
+            .unwrap();
+        let projection = placements
+            .iter()
+            .find(|gear| gear.kind_id.as_str() == HOMEOSTASIS_POWER_PROJECTION_KIND)
+            .map(HomeostasisPowerProjection::from_placement)
+            .transpose()
+            .unwrap();
+        let bind = |binding: &conduit_plot::AuthoringFrontBinding,
+                    descriptor: &conduit_core::PortDescriptor| {
+            let target = placements
+                .iter()
+                .find(|placement| placement.gear_id == binding.gear_id)
+                .unwrap();
+            KernelCompositeFrontBinding {
                 external_port: descriptor.clone(),
-                internal_child: placement.host_id.clone(),
-                internal_placement_id: placement.placement_id.clone(),
+                internal_child: target.host_id.clone(),
+                internal_placement_id: target.placement_id.clone(),
                 internal_port_id: binding.gear_port_id.clone(),
                 terminal: CompositeFrontTerminal::Independent,
-            };
+            }
+        };
         let boundary = KernelCompositeBoundary {
             input_fronts: authored
                 .input_bindings
@@ -554,12 +577,18 @@ mod tests {
         };
         let mut adapter = HomeostasisHostAdapter::from_placement(placement).unwrap();
         let mut registry = KernelOperationRegistry::new();
-        let factory = if energy.is_some() {
+        let factory = if placement.kind_id.as_str() == HOMEOSTASIS_ASSEMBLY_KIND {
             HomeostasisKernelFactory::authored_energy_assembly()
         } else {
             HomeostasisKernelFactory::default()
         };
         registry.install(factory).unwrap();
+        if projection.is_some() {
+            registry.install(HomeostasisPowerProjectionFactory).unwrap();
+            registry
+                .install(conduit_std_host::flow_activation::LocalExpressionFactory)
+                .unwrap();
+        }
         let mut host = KernelCompositeHost::prepare(definition, &registry).unwrap();
         host.start().unwrap();
         let types = conduit_pete::homeostasis_registered_types();
@@ -650,7 +679,14 @@ mod tests {
                     )
                     .unwrap();
                 let input = host.host_request_input(&request).unwrap().to_vec();
-                match adapter.handle(call, &input).unwrap() {
+                let result = if obligation.requirement.contract_id.as_str()
+                    == HOMEOSTASIS_POWER_PROJECTION_CALL
+                {
+                    Some(projection.as_ref().unwrap().project(&input).unwrap())
+                } else {
+                    adapter.handle(call, &input).unwrap()
+                };
+                match result {
                     Some(output) => host.complete_host_call_bytes(&request, &output).unwrap(),
                     None => host
                         .complete_host_call(
@@ -699,16 +735,21 @@ mod tests {
                     implementation: ImplementationOffer {
                         execution_profile_id: ExecutionProfileId::from("proof/pete-workload@1"),
                         implementation_id: match gear.kind_id.as_str() {
+                            HOMEOSTASIS_POWER_PROJECTION_KIND => ImplementationId::from(HOMEOSTASIS_POWER_PROJECTION_IMPLEMENTATION),
                             HOMEOSTASIS_ASSEMBLY_KIND => ImplementationId::from(HOMEOSTASIS_ASSEMBLY_IMPLEMENTATION),
                             HOMEOSTASIS_REDUCE_KIND => ImplementationId::from(HOMEOSTASIS_IMPLEMENTATION),
                             _ => ImplementationId::from(format!("proof/{host_id}/{index}@1")),
                         },
                         artifact_id: ArtifactId::from("proof/pete-workload-fixture@1"),
                     },
-                    host_calls: if matches!(gear.kind_id.as_str(), HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND) {
+                    host_calls: if matches!(gear.kind_id.as_str(), HOMEOSTASIS_POWER_PROJECTION_KIND | HOMEOSTASIS_ASSEMBLY_KIND | HOMEOSTASIS_REDUCE_KIND) {
                         vec![HostCallRequirement {
                             contract_id: HostCallContractId::from(
-                                "conduit.pete/homeostasis-reduce-host@1",
+                                if gear.kind_id.as_str() == HOMEOSTASIS_POWER_PROJECTION_KIND {
+                                    HOMEOSTASIS_POWER_PROJECTION_CALL
+                                } else {
+                                    "conduit.pete/homeostasis-reduce-host@1"
+                                }
                             ),
                             target_kind: None,
                             maximum_in_flight: 1,

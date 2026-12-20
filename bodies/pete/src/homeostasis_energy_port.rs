@@ -12,6 +12,25 @@ mod generated {
 
 use generated::{EnergyClassification, EnergyReserve, EnergyThresholds};
 
+pub(crate) fn energy_request_type() -> Result<StructuredInfoType, HomeostasisRefusal> {
+    EnergyThresholds::semantic_type().map_err(|_| HomeostasisRefusal::InvalidPolicy)
+}
+
+pub(crate) fn encode_energy_request(
+    reserve: Option<u16>,
+    critical: u16,
+    low: u16,
+) -> Result<Vec<u8>, HomeostasisRefusal> {
+    let reserve = match reserve {
+        Some(value) => EnergyReserve::Measured(i32::from(value)),
+        None => EnergyReserve::Absent,
+    };
+    EnergyThresholds::new(i32::from(critical), i32::from(low), reserve)
+        .map_err(|_| HomeostasisRefusal::InvalidPolicy)?
+        .encode()
+        .map_err(|_| HomeostasisRefusal::EncodingCapacity)
+}
+
 pub(crate) fn energy_result_type() -> Result<StructuredInfoType, HomeostasisRefusal> {
     EnergyClassification::semantic_type().map_err(|_| HomeostasisRefusal::InvalidPolicy)
 }
@@ -22,20 +41,12 @@ impl ValidatedHomeostaticInputs<'_> {
         &self,
         input_type: &StructuredInfoType,
     ) -> Result<Vec<u8>, HomeostasisRefusal> {
-        let expected =
-            EnergyThresholds::semantic_type().map_err(|_| HomeostasisRefusal::InvalidPolicy)?;
+        let expected = energy_request_type()?;
         if input_type != &expected {
             return Err(HomeostasisRefusal::InvalidPolicy);
         }
         let (critical, low) = self.energy_policy();
-        let reserve = match self.energy_reserve() {
-            Some(value) => EnergyReserve::Measured(i32::from(value)),
-            None => EnergyReserve::Absent,
-        };
-        EnergyThresholds::new(i32::from(critical), i32::from(low), reserve)
-            .map_err(|_| HomeostasisRefusal::InvalidPolicy)?
-            .encode()
-            .map_err(|_| HomeostasisRefusal::EncodingCapacity)
+        encode_energy_request(self.energy_reserve(), critical, low)
     }
 
     /// Assemble a classification delivered through the checked policy output.
