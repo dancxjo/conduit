@@ -176,6 +176,7 @@ fn callback_stale_snapshot_and_episode_overflow_refusals_clear_both_outputs() {
         u64::MAX,
         EpisodeStoredRecall::new(BoundedSequence::new()).unwrap(),
         EpisodeMemoryOwner::bound("body/one".into(), "wake/one".into(), 3).unwrap(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

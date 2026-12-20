@@ -3,9 +3,10 @@ use crate::state_value::{DurableStateBinding, FileDurableStateResidence, Recover
 use conduit_body::BodyConversationContext;
 use conduit_chat::{
     decode_episode_checkpoint, episode_checkpoint_v1_type, episode_checkpoint_v2_type,
-    episode_checkpoint_v3_type, episode_memory_state_type, initial_episode_memory,
-    migrate_episode_checkpoint_v1, migrate_episode_checkpoint_v2, migrate_episode_checkpoint_v3,
-    EpisodeMemoryOwner, MAXIMUM_EPISODE_CHECKPOINT_BYTES,
+    episode_checkpoint_v3_type, episode_checkpoint_v4_type, episode_memory_state_type,
+    initial_episode_memory, migrate_episode_checkpoint_v1, migrate_episode_checkpoint_v2,
+    migrate_episode_checkpoint_v3, migrate_episode_checkpoint_v4, EpisodeMemoryOwner,
+    MAXIMUM_EPISODE_CHECKPOINT_BYTES,
 };
 use std::path::Path;
 
@@ -63,6 +64,11 @@ impl EpisodeCheckpointResidence {
                     decode_episode_checkpoint(bytes)?;
                     Ok(bytes.to_vec())
                 }) as Migrate,
+            ),
+            (
+                episode_checkpoint_v4_type(),
+                MAXIMUM_EPISODE_CHECKPOINT_BYTES as u32,
+                migrate_episode_checkpoint_v4 as Migrate,
             ),
             (
                 episode_checkpoint_v3_type(),

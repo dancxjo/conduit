@@ -60,14 +60,7 @@ pub fn migrate_episode_checkpoint_v1(bytes: &[u8]) -> Result<Vec<u8>, EpisodeRef
             )
             .map_err(|_| EpisodeRefusal::MemoryMalformed)?;
     }
-    fit_memory(
-        *old.completed(),
-        &owner,
-        memories.as_slice(),
-        MAXIMUM_EPISODE_CHECKPOINT_BYTES,
-    )
-    .map(|(_, encoded)| encoded)
-    .map_err(|_| EpisodeRefusal::MemoryMalformed)
+    encode_migrated_memory(*old.completed(), &owner, memories.as_slice())
 }
 
 #[cfg(test)]

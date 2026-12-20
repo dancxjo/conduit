@@ -34,14 +34,17 @@ mod episode_checkpoint_v2;
 pub use episode_checkpoint_v2::{episode_checkpoint_v2_type, migrate_episode_checkpoint_v2};
 #[path = "episode_checkpoint_v3.rs"]
 mod episode_checkpoint_v3;
-pub use episode_checkpoint_v3::{episode_checkpoint_v3_type, migrate_episode_checkpoint_v3};
+pub use episode_checkpoint_v3::{
+    episode_checkpoint_v3_type, episode_checkpoint_v4_type, migrate_episode_checkpoint_v3,
+    migrate_episode_checkpoint_v4,
+};
 
 pub use episode_recollection::{episode_recollection_request, MAXIMUM_EPISODE_RECOLLECTION_BYTES};
 
 use crate::{
-    EpisodeMemory, EpisodeMemoryOwner, EpisodeMemoryState, EpisodeModelResponse,
-    EpisodeObservation, EpisodeOutcome, EpisodePending, EpisodeRecall, EpisodeRecord,
-    EpisodeRefusal, EpisodeStoredRecall,
+    EpisodeEvictedByBytes, EpisodeMemory, EpisodeMemoryOwner, EpisodeMemoryState,
+    EpisodeModelResponse, EpisodeObservation, EpisodeOutcome, EpisodePending, EpisodeRecall,
+    EpisodeRecord, EpisodeRefusal, EpisodeRetentionUpdate, EpisodeStoredRecall,
 };
 
 pub const EPISODE_COMPOSE_KIND: &str = "body/episode-compose";
@@ -49,7 +52,7 @@ pub const EPISODE_COMPOSE_REVISION: &str = "conduit.body/episode-compose@2";
 pub const EPISODE_RETAIN_KIND: &str = "body/episode-retain";
 pub const EPISODE_RETAIN_REVISION: &str = "conduit.body/episode-retain@2";
 pub const EPISODE_MEMORY_KIND: &str = "body/episode-memory";
-pub const EPISODE_MEMORY_REVISION: &str = "conduit.body/episode-memory@3";
+pub const EPISODE_MEMORY_REVISION: &str = "conduit.body/episode-memory@4";
 pub const EPISODE_PROMPT_SCHEMA: &str = "conduit.body/episode-prompt@1";
 pub const MAXIMUM_EPISODE_RECALL: usize = 4;
 pub const MAXIMUM_STORED_EPISODE_RECALL: usize = 8;
@@ -366,7 +369,11 @@ impl EpisodeMemoryCell {
         }
         let mut memories = BoundedSequence::<_, MAXIMUM_STORED_EPISODE_RECALL>::new();
         let kept = self.state.memories().get().as_slice();
-        let skip = usize::from(*record.retained() && kept.len() == MAXIMUM_STORED_EPISODE_RECALL);
+        let by_count = kept
+            .first()
+            .filter(|_| *record.retained() && kept.len() == MAXIMUM_STORED_EPISODE_RECALL)
+            .map(|memory| *memory.episode());
+        let skip = usize::from(by_count.is_some());
         for memory in &kept[skip..] {
             memories
                 .push(memory.clone())
@@ -390,6 +397,8 @@ impl EpisodeMemoryCell {
             *record.episode(),
             &owner,
             memories.as_slice(),
+            by_count,
+            *record.retained(),
             self.maximum_bytes,
         )?;
         let (_, encoded) = self.staged.insert((next, encoded));
@@ -413,15 +422,29 @@ fn fit_memory(
     completed: u64,
     owner: &EpisodeMemoryOwner,
     memories: &[EpisodeMemory],
+    by_count: Option<u64>,
+    retained_current: bool,
     maximum_bytes: usize,
 ) -> Result<(EpisodeMemoryState, Vec<u8>), EpisodeRefusal> {
-    for skipped in 0..=memories.len() {
+    // A selected current observation is never a candidate for eviction.
+    for skipped in 0..=memories.len() - usize::from(retained_current) {
         let kept = BoundedSequence::try_from_iter(memories[skipped..].iter().cloned())
             .map_err(|_| EpisodeRefusal::Encoding)?;
+        let evicted = BoundedSequence::try_from_iter(
+            memories[..skipped].iter().map(|memory| *memory.episode()),
+        )
+        .map_err(|_| EpisodeRefusal::Encoding)?;
+        let retention = EpisodeRetentionUpdate::committed(
+            EpisodeEvictedByBytes::new(evicted).map_err(|_| EpisodeRefusal::Encoding)?,
+            by_count,
+            retained_current,
+        )
+        .map_err(|_| EpisodeRefusal::Encoding)?;
         let next = EpisodeMemoryState::new(
             completed,
             EpisodeStoredRecall::new(kept).map_err(|_| EpisodeRefusal::Encoding)?,
             owner.clone(),
+            retention,
         )
         .map_err(|_| EpisodeRefusal::Encoding)?;
         let encoded = next
@@ -432,7 +455,29 @@ fn fit_memory(
             return Ok((next, encoded));
         }
     }
-    Err(EpisodeRefusal::Encoding)
+    Err(EpisodeRefusal::MemoryRetentionPressure)
+}
+
+fn encode_migrated_memory(
+    completed: u64,
+    owner: &EpisodeMemoryOwner,
+    memories: &[EpisodeMemory],
+) -> Result<Vec<u8>, EpisodeRefusal> {
+    let malformed = |_| EpisodeRefusal::MemoryMalformed;
+    let kept = BoundedSequence::try_from_iter(memories.iter().cloned())
+        .map_err(|_| EpisodeRefusal::MemoryMalformed)?;
+    let encoded = EpisodeMemoryState::new(
+        completed,
+        EpisodeStoredRecall::new(kept).map_err(malformed)?,
+        owner.clone(),
+        EpisodeRetentionUpdate::Unknown,
+    )
+    .and_then(NativeRustBinding::encode)
+    .map_err(malformed)?;
+    if encoded.len() > MAXIMUM_EPISODE_CHECKPOINT_BYTES {
+        return Err(EpisodeRefusal::MemoryMalformed);
+    }
+    Ok(encoded)
 }
 
 pub fn decode_episode_checkpoint(bytes: &[u8]) -> Result<EpisodeMemoryState, EpisodeRefusal> {
@@ -455,6 +500,31 @@ fn decode_memory(bytes: &[u8]) -> Result<EpisodeMemoryState, EpisodeRefusal> {
         }
         previous = episode;
     }
+    if let EpisodeRetentionUpdate::Committed(update) = memory.retention() {
+        let head = memory
+            .memories()
+            .get()
+            .first()
+            .map_or(*memory.completed(), |item| *item.episode());
+        let retained_current = previous != 0 && previous == *memory.completed();
+        if memory.completed() == &0
+            || *update.retained_current() != retained_current
+            || (update.evicted_by_count().is_some() && !retained_current)
+        {
+            return Err(EpisodeRefusal::MemoryMalformed);
+        }
+        let mut prior = 0;
+        for &episode in update
+            .evicted_by_count()
+            .iter()
+            .chain(update.evicted_by_bytes().get().iter())
+        {
+            if episode <= prior || episode >= head {
+                return Err(EpisodeRefusal::MemoryMalformed);
+            }
+            prior = episode;
+        }
+    }
     Ok(memory)
 }
 
@@ -463,6 +533,7 @@ fn empty_memory() -> Result<EpisodeMemoryState, EpisodeRefusal> {
         0,
         EpisodeStoredRecall::new(BoundedSequence::new()).map_err(|_| EpisodeRefusal::Encoding)?,
         EpisodeMemoryOwner::Unbound,
+        EpisodeRetentionUpdate::Unknown,
     )
     .map_err(|_| EpisodeRefusal::Encoding)
 }
@@ -472,4 +543,39 @@ pub fn initial_episode_memory() -> Vec<u8> {
     empty_memory()
         .and_then(|state| state.encode().map_err(|_| EpisodeRefusal::Encoding))
         .expect("the empty episode memory is a valid bounded value")
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    #[test]
+    fn byte_pressure_names_old_episode_and_refuses_to_discard_selected_current() {
+        let owner = EpisodeMemoryOwner::bound("body/one".into(), "wake/one".into(), 1).unwrap();
+        let records: Vec<_> = (1..=2)
+            .map(|episode| {
+                EpisodeMemory::new(
+                    episode,
+                    Some("x".repeat(2_048)),
+                    EpisodeObservation::new("observed".into(), "observation".into(), true).unwrap(),
+                    EpisodeOutcome::provider_lost("attempt".into(), "provider".into()).unwrap(),
+                )
+                .unwrap()
+            })
+            .collect();
+        let (_, full) = fit_memory(2, &owner, &records, None, true, usize::MAX).unwrap();
+        let (_, bytes) = fit_memory(2, &owner, &records, None, true, full.len() - 1).unwrap();
+        let saved = decode_episode_checkpoint(&bytes).unwrap();
+        let EpisodeRetentionUpdate::Committed(update) = saved.retention() else {
+            panic!("expected a committed retention update");
+        };
+        assert_eq!(saved.memories().get().as_slice(), &records[1..]);
+        assert_eq!(update.evicted_by_bytes().get().as_slice(), &[1]);
+        assert_eq!(*update.evicted_by_count(), None);
+        assert!(*update.retained_current());
+        assert_eq!(
+            fit_memory(2, &owner, &records, None, true, 128),
+            Err(EpisodeRefusal::MemoryRetentionPressure),
+        );
+    }
 }

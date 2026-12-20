@@ -96,6 +96,7 @@ fn custom_memory(observation: &str, response: &str) -> Vec<u8> {
         1,
         EpisodeStoredRecall::new(BoundedSequence::try_from_iter([record]).unwrap()).unwrap(),
         EpisodeMemoryOwner::bound("body/one".into(), "wake/one".into(), 3).unwrap(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

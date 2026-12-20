@@ -611,6 +611,7 @@ fn selected_context_does_not_leak_trigger_or_prior_model_words_from_a_selected_e
         *old.completed(),
         EpisodeStoredRecall::new(BoundedSequence::try_from_iter(rows).unwrap()).unwrap(),
         old.owner().clone(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

@@ -198,6 +198,12 @@ fn memory_is_a_bounded_ring_and_rejects_out_of_order_records() {
         .map(|m| *m.episode())
         .collect();
     assert_eq!(kept, (3..=10).collect::<Vec<_>>());
+    let EpisodeRetentionUpdate::Committed(update) = state.retention() else {
+        panic!("expected a committed retention update");
+    };
+    assert_eq!(*update.evicted_by_count(), Some(2));
+    assert!(update.evicted_by_bytes().get().is_empty());
+    assert!(*update.retained_current());
 
     let stale = EpisodeRetainer::new()
         .retain(&pending, &result("ok", ModelResultDisposition::Produced))

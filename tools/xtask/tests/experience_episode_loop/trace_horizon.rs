@@ -234,6 +234,23 @@ fn assert_maximal_checkpoint_suffix(
     // Equality covers every field, including complete evidence, observation
     // and actual outcome. Previously evicted records cannot reappear.
     assert_eq!(survivors, &available[available.len() - survivors.len()..]);
+    let conduit_chat::EpisodeRetentionUpdate::Committed(update) = current.retention() else {
+        panic!("a live checkpoint must report its retention update");
+    };
+    let evicted: Vec<_> = update
+        .evicted_by_count()
+        .iter()
+        .chain(update.evicted_by_bytes().get().iter())
+        .copied()
+        .collect();
+    assert_eq!(
+        evicted,
+        available[..available.len() - survivors.len()]
+            .iter()
+            .map(|memory| *memory.episode())
+            .collect::<Vec<_>>()
+    );
+    assert!(*update.retained_current());
     if kept.len() == conduit_chat::MAXIMUM_STORED_EPISODE_RECALL
         || survivors.len() == available.len()
     {
@@ -247,10 +264,28 @@ fn assert_maximal_checkpoint_suffix(
     let memories =
         BoundedSequence::try_from_iter(std::iter::once(excluded).chain(kept.iter()).cloned())
             .unwrap();
+    let (last, earlier) = update
+        .evicted_by_bytes()
+        .get()
+        .as_slice()
+        .split_last()
+        .unwrap();
+    assert_eq!(last, excluded.episode());
+    let without_last = conduit_chat::EpisodeEvictedByBytes::new(
+        BoundedSequence::try_from_iter(earlier.iter().copied()).unwrap(),
+    )
+    .unwrap();
+    let counterfactual = conduit_chat::EpisodeRetentionUpdate::committed(
+        without_last,
+        *update.evicted_by_count(),
+        true,
+    )
+    .unwrap();
     let candidate = EpisodeMemoryState::new(
         *current.completed(),
         EpisodeStoredRecall::new(memories).unwrap(),
         current.owner().clone(),
+        counterfactual,
     )
     .unwrap();
     let identities = candidate

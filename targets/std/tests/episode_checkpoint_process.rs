@@ -73,6 +73,7 @@ fn older_four_record_journal_migrates_once_with_exact_outcome() {
     };
     let previous_fields = fields
         .iter()
+        .filter(|field| field.name() != "retention")
         .map(|field| {
             let value = if field.name() == "memories" {
                 stored.clone()
@@ -100,9 +101,13 @@ fn older_four_record_journal_migrates_once_with_exact_outcome() {
     drop(legacy);
     for _ in 0..2 {
         let journal = EpisodeCheckpointResidence::open(&root.0, &context).unwrap();
+        let recovered = decode_episode_checkpoint(&journal.recover_seed().unwrap()).unwrap();
+        assert_eq!(recovered.completed(), current.completed());
+        assert_eq!(recovered.owner(), current.owner());
+        assert_eq!(recovered.memories(), current.memories());
         assert_eq!(
-            decode_episode_checkpoint(&journal.recover_seed().unwrap()).unwrap(),
-            current
+            recovered.retention(),
+            &conduit_chat::EpisodeRetentionUpdate::Unknown
         );
     }
 }
@@ -175,6 +180,12 @@ fn recover_history(root: &Path, context: &BodyConversationContext) {
     let recovered = decode_episode_checkpoint(&checkpoint).unwrap();
     assert_eq!(*recovered.completed(), 6);
     assert_eq!(recovered.memories().get().len(), 6);
+    let conduit_chat::EpisodeRetentionUpdate::Committed(update) = recovered.retention() else {
+        panic!("the checkpoint must carry the last committed retention update");
+    };
+    assert!(*update.retained_current());
+    assert_eq!(*update.evicted_by_count(), None);
+    assert!(update.evicted_by_bytes().get().is_empty());
     let mut composer = EpisodeComposer::new();
     composer
         .admit_context(&encode_body_conversation_context(context).unwrap())
