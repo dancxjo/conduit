@@ -251,6 +251,13 @@ fn next_row_preparation_does_not_spend_current_playback_credit() {
         .prepare_next_row(second.clone(), available_mask_show(&second))
         .unwrap());
     assert_eq!(mask.source().0.revision, first.revision);
+    let successor = mask.next_prepared_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(successor.segment.text, "Second sentence.");
+    assert_eq!(successor.face_revision, second.revision);
+    assert!(mask.next_prepared_segment_up_to(1024).unwrap().is_none());
+    assert!(mask
+        .acknowledge(SpokenDelivery::Completed(receipt(&successor)))
+        .is_err());
     assert_eq!(
         mask.next_segment_up_to(1024),
         Err(SpokenFaceRefusal::SpeechPressure.into())
@@ -268,13 +275,17 @@ fn next_row_preparation_does_not_spend_current_playback_credit() {
         .unwrap();
     assert_eq!(terminal.outcome, SpokenTurnOutcome::Completed);
     assert_eq!(terminal.completed_segments, 2);
-    let successor = mask.next_segment_up_to(1024).unwrap().unwrap();
-    assert_eq!(successor.segment.text, "Second sentence.");
-    assert_eq!(successor.face_revision, second.revision);
+    assert_eq!(mask.source().0.revision, second.revision);
     assert_ne!(
         successor.segment.stream_identity,
         current.segment.stream_identity
     );
+    let terminal = mask
+        .acknowledge(SpokenDelivery::Completed(receipt(&successor)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(terminal.outcome, SpokenTurnOutcome::Completed);
+    assert_eq!(terminal.completed_segments, 1);
 }
 
 #[test]
@@ -288,8 +299,12 @@ fn unsuccessful_playback_discards_prepared_successor() {
     assert!(mask
         .prepare_next_row(second.clone(), available_mask_show(&second))
         .unwrap());
+    let successor = mask.next_prepared_segment_up_to(1024).unwrap().unwrap();
     mask.acknowledge(SpokenDelivery::Failed("speaker failed".into()))
         .unwrap();
+    assert!(mask
+        .acknowledge(SpokenDelivery::Completed(receipt(&successor)))
+        .is_err());
     assert_eq!(mask.source().0.revision, first.revision);
     assert_eq!(
         mask.next_segment_up_to(1024),

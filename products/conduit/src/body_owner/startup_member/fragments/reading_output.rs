@@ -33,6 +33,15 @@ impl SelectedReading<'_> {
         }
     }
 
+    fn next_prepared(&mut self) -> Result<Option<SpokenSegment>, String> {
+        match self {
+            Self::Face(_) => Ok(None),
+            Self::Reply(reader) => reader
+                .next_prepared_segment_up_to(conduit_tongues::MAXIMUM_SPEAKABLE_SEGMENT_BYTES)
+                .map_err(|error| format!("{error:?}")),
+        }
+    }
+
     fn acknowledge(
         &mut self,
         delivery: SpokenDelivery,
@@ -60,12 +69,9 @@ impl SelectedReading<'_> {
     }
 }
 
-struct InFlightReading {
-    packet: ObservedReadingPacket,
-    inputs: [Vec<u8>; 2],
-    submitted: usize,
-    text: String,
-}
+#[path = "reading_output/packet.rs"]
+mod packet;
+use packet::InFlightReading;
 
 #[path = "reading_output/drain_evidence.rs"]
 mod drain_evidence;
@@ -97,6 +103,7 @@ pub(super) struct ReadingOutput {
     next_input: u64,
     next_reply: u64,
     pending: Option<InFlightReading>,
+    lookahead: Option<InFlightReading>,
     last_reading: Option<SpokenTurnReceipt>,
     recent_speaker_text: VecDeque<DrainedPacket>,
 }
@@ -206,6 +213,7 @@ impl ReadingOutput {
                 next_input: 0,
                 next_reply: 0,
                 pending: None,
+                lookahead: None,
                 last_reading: None,
                 recent_speaker_text: VecDeque::with_capacity(RECENT_SPEAKER_PACKETS),
             });
@@ -291,6 +299,7 @@ impl ReadingOutput {
                 .ok_or("stopped spoken packet did not produce a cancellation receipt")?;
             self.last_reading = Some(terminal);
             self.pending = None;
+            self.lookahead = None;
         }
         Ok(())
     }
@@ -334,26 +343,12 @@ impl ReadingOutput {
                 let finished = reader.finished(None)?;
                 return Ok((finished, finished));
             };
-            let text = segment.segment.text.clone();
-            let packet = ObservedReadingPacket::prepare(
+            self.pending = Some(InFlightReading::prepare(
                 segment,
                 self.next_reply,
-                play.clone(),
-                self.provider_sha256.clone(),
-            )
-            .map_err(|error| format!("prepare spoke reading packet: {error:?}"))?;
-            let segment = packet
-                .segment_bytes()
-                .map_err(|error| format!("{error:?}"))?;
-            let completion = packet
-                .completion_bytes()
-                .map_err(|error| format!("{error:?}"))?;
-            self.pending = Some(InFlightReading {
-                packet,
-                inputs: [segment, completion],
-                submitted: 0,
-                text,
-            });
+                play,
+                &self.provider_sha256,
+            )?);
         }
         if let Some(terminal) = member
             .runtime()
@@ -365,31 +360,57 @@ impl ReadingOutput {
             self.last_reading =
                 Some(receipt.ok_or("speaker failure did not terminate its reading")?);
             self.pending = None;
+            self.lookahead = None;
             return Ok((true, true));
         }
         let pending = self.pending.as_mut().expect("staged reading packet");
-        let previous_submitted = pending.submitted;
-        while let Some(input) = pending.inputs.get(pending.submitted) {
-            let expected = self.next_input;
-            let next = expected
-                .checked_add(1)
-                .ok_or("spoken input identity exhausted")?;
-            match member
-                .runtime_mut()
-                .admit_local_fore_input(&self.input, expected, input)?
-            {
-                RemoteIngressOutcome::Accepted { sequence } if sequence == expected => {
-                    self.next_input = next;
-                    pending.submitted += 1;
+        let sending = if pending.fully_submitted() {
+            if self.lookahead.is_none() {
+                if let Some(segment) = reader.next_prepared()? {
+                    let ordinal = self
+                        .next_reply
+                        .checked_add(1)
+                        .ok_or("spoken reply identity exhausted")?;
+                    self.lookahead = Some(InFlightReading::prepare(
+                        segment,
+                        ordinal,
+                        play,
+                        &self.provider_sha256,
+                    )?);
                 }
-                RemoteIngressOutcome::Full { sequence } if sequence == expected => {
-                    return Ok((pending.submitted != previous_submitted, false));
-                }
-                _ => return Err("spoken output admission differs from the retained packet".into()),
             }
-        }
-        if pending.submitted != previous_submitted {
-            return Ok((true, false));
+            self.lookahead.as_mut()
+        } else {
+            Some(&mut *pending)
+        };
+        if let Some(sending) = sending {
+            let previous_submitted = sending.submitted;
+            while let Some(input) = sending.inputs.get(sending.submitted) {
+                let expected = self.next_input;
+                let next = expected
+                    .checked_add(1)
+                    .ok_or("spoken input identity exhausted")?;
+                match member
+                    .runtime_mut()
+                    .admit_local_fore_input(&self.input, expected, input)?
+                {
+                    RemoteIngressOutcome::Accepted { sequence } if sequence == expected => {
+                        self.next_input = next;
+                        sending.submitted += 1;
+                    }
+                    RemoteIngressOutcome::Full { sequence } if sequence == expected => {
+                        break;
+                    }
+                    _ => {
+                        return Err(
+                            "spoken output admission differs from the retained packet".into()
+                        )
+                    }
+                }
+            }
+            if sending.submitted != previous_submitted {
+                return Ok((true, false));
+            }
         }
         let mut terminal = None;
         let delivered = member.runtime_mut().deliver_local_fore(
@@ -434,7 +455,7 @@ impl ReadingOutput {
                     audio,
                 });
             }
-            self.pending = None;
+            self.pending = self.lookahead.take().filter(|_| played && !ended);
             self.next_reply = self
                 .next_reply
                 .checked_add(1)

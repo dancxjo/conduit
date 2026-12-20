@@ -38,6 +38,7 @@ pub(super) fn prepare(
                 next_input: 0,
                 next_reply: 0,
                 pending: None,
+                lookahead: None,
                 last_reading: None,
                 recent_speaker_text: VecDeque::with_capacity(RECENT_SPEAKER_PACKETS),
             });
