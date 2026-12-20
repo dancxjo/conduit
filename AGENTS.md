@@ -109,6 +109,23 @@ their distinct realization and provenance facts. Reserve capability vocabulary
 for actual possession/authority, especially Base capabilities, rather than as a
 generic synonym for an implementation.
 
+## Author portable behavior in Conduitese
+
+- Express portable Body behavior, algorithms, policy, and state transitions
+  as ordinary checked Plots wherever the language can represent them.
+  Native Backs provide reusable realization, platform effects, and trusted
+  enforcement boundaries.
+- When portable logic cannot be expressed reasonably, identify the missing
+  reusable abstraction. Prefer finite, checked iteration or recurrence to
+  enumerating bounded cases by hand or burying the policy in a native Gear.
+- Keep Types, invariants, defaults, and policy owned by the source that
+  defines them. Generate downstream bindings where the language supports
+  generation. A native optimization preserves the portable Kind contract.
+- A forwarding Plot is insufficient evidence of application composition.
+  Show a meaningful change made in Conduitese with the same Host executable.
+  When claiming portability across realizations, execute the changed Plot
+  through each claimed eligible realization.
+
 ## Use the supported entrances
 
 Public workflows enter through `conduit`. Repository development, validation,

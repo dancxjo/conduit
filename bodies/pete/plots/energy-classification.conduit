@@ -1,0 +1,18 @@
+# Classify the reserve of an already validated, present power observation.
+# The caller supplies the policy thresholds. Observation provenance and
+# availability remain with the composing Plot.
+type EnergyThresholds = {
+    reserve_permille: I32
+    critical_permille: I32
+    low_permille: I32
+}
+type EnergyClassification =
+    critical
+    | low
+    | nominal
+    | invalid_profile
+
+plot pete/classify-energy (
+    >> observation: EnergyThresholds
+    state: EnergyClassification >>
+) = (.reserve_permille < 0 || .reserve_permille > 1000 || .critical_permille < 0 || .critical_permille > .low_permille || .low_permille > 1000 ? EnergyClassification.invalid_profile : .reserve_permille <= .critical_permille ? EnergyClassification.critical : .reserve_permille <= .low_permille ? EnergyClassification.low : EnergyClassification.nominal)
