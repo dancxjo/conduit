@@ -51,6 +51,14 @@ record schemas and use checked I128 arithmetic on every Host.
 The canonical `main.conduit` decodes signed and unsigned calibration fields,
 including packed signed twelve-bit humidity coefficients, and raw sample bytes.
 `i2c-register.conduit` supplies source-owned read/write register request idioms.
+
+`max1704x.conduit` requests one read of the single-cell fuel gauge at address
+`0x36`. It decodes VCELL into microvolts and retains SOC in units of 1/256
+percent. A short transfer, a malformed completion and a bus failure remain
+distinguishable. The Plot uses the shared I²C transaction Fore and can be
+sampled by an enclosing Body Plot. External power and charge control depend on
+the UPS board and its revision and use separate device contracts.
+
 Imported checked Types retain their refinement metadata. Construction may
 forward an identical field contract or use a valid constant; it cannot silently
 discard a law or justify arithmetic changes from shape alone.

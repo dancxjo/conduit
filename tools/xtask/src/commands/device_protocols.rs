@@ -191,6 +191,12 @@ pub fn run(opts: &GlobalOpts) -> Result<(), Box<dyn std::error::Error>> {
                 &["test", "--locked", "-p", "conduitos", "--lib", "spi_base"],
             ),
             Step::new(
+                "device-protocols.fuel-gauge",
+                "Check the authored MAX1704x fuel-gauge transaction and typed observation",
+                "cargo",
+                &["test", "--locked", "-p", "conduit-i2c-transaction", "--test", "max1704x_observation"],
+            ),
+            Step::new(
                 "device-protocols.i2c",
                 "Check exact I2C schemas, finite geometry and typed outcomes",
                 "cargo",

@@ -1,0 +1,32 @@
+# MAX1704x single-cell fuel-gauge telemetry. Reading the VCELL and SOC words
+# never changes configuration. The address is part of the device protocol.
+with machine/i2c/transact/request as I2cTransaction
+with machine/i2c/transact/result as I2cResult
+
+type Max1704xReading = {
+    microvolts: U64
+    soc_256ths_percent: U64
+}
+
+type Max1704xObservation =
+    sampled Max1704xReading
+    | malformed
+    | bus I2cResult
+
+plot max1704x-read-request (
+    begin: Empty...| >> request: I2cTransaction...|
+) = ({ address: 54, write: [2], read: 4 })
+
+# VCELL uses 625/8 microvolts per register unit. Round to the nearest
+# microvolt and retain the fractional SOC byte without clipping the gauge.
+plot max1704x-read-result (
+    result: I2cResult...| >> observation: Max1704xObservation...|
+) = (. is completed ? (sequence/length(.completed.input) == 4 ? sampled({ microvolts: ((value/u64(.completed.input.0) * 256 + value/u64(.completed.input.1)) * 625 + 4) / 8, soc_256ths_percent: value/u64(.completed.input.2) * 256 + value/u64(.completed.input.3) }) : malformed(empty)) : bus(.))
+
+plot max1704x-read (
+    begin: Empty...| >> observation: Max1704xObservation...|
+) {
+    transaction: machine/i2c/transact
+    begin >> max1704x-read-request() >> transaction.request
+    transaction.result >> max1704x-read-result() >> observation
+}
