@@ -51,6 +51,7 @@ fn projects_only_observed_stereo_into_mono_and_preserves_overlapping_pcm() {
     let capture_start = MonotonicInstant::new(1_000_000_000, clock.clone()).unwrap();
     let capture = observed(8, 0, CAPTURE_RATE, &capture_start);
     let mut state = prepared();
+    let mut evidence = PlaybackEchoEvidence::new(7, 8, 72).unwrap();
     let mut storage = [[0; 2]; 480];
     let mut render = PlaybackRenderReference::new(&mut storage, &clock, 7, 0).unwrap();
     let pcm = [[1250, 1150]; 480];
@@ -94,13 +95,53 @@ fn projects_only_observed_stereo_into_mono_and_preserves_overlapping_pcm() {
             RecognitionProjectionOutcome::Projected
         };
         assert_eq!(
-            state.project(8, capture_frame, &raw, Some(window), &mut output),
+            state.project_with_echo_evidence(
+                capture_frame,
+                &raw,
+                Some(window),
+                &mut output,
+                &mut evidence
+            ),
             Ok(PlaybackProjectionOutcome::Recognition(expected))
         );
         assert_eq!(output, if block < 2 { raw } else { external });
         render.retire_before(end).unwrap();
     }
     assert_eq!(raw, external.map(|sample| sample + 600));
+
+    let energy = |signal: &[i16]| {
+        signal
+            .iter()
+            .map(|&sample| i64::from(sample).pow(2) as u64)
+            .sum::<u64>()
+    };
+    let before = evidence.summary();
+    assert_eq!(before.capture_frames, 480);
+    assert_eq!(before.projected_frames, 160);
+    assert_eq!(before.raw_energy, 3 * energy(&raw));
+    assert_eq!(before.projected_raw_energy, energy(&raw));
+    assert_eq!(before.residual_energy, 2 * energy(&raw) + energy(&external));
+    assert_eq!(
+        state.project_with_echo_evidence(392, &external, None, &mut output, &mut evidence),
+        Err(PlaybackProjectionEvidenceRefusal::Evidence(
+            PlaybackEchoEvidenceRefusal::DiscontinuousCapture
+        ))
+    );
+    assert_eq!(evidence.summary(), before);
+    assert_eq!(
+        state.project_with_echo_evidence(552, &external, None, &mut output, &mut evidence),
+        Ok(PlaybackProjectionOutcome::Recognition(
+            RecognitionProjectionOutcome::MissingReference
+        ))
+    );
+    let after = evidence.summary();
+    assert_eq!(after.capture_frames, 640);
+    assert_eq!(after.projected_frames, 160);
+    assert_eq!(after.raw_energy, before.raw_energy + energy(&external));
+    assert_eq!(
+        after.residual_energy,
+        before.residual_energy + energy(&external)
+    );
 }
 
 #[test]

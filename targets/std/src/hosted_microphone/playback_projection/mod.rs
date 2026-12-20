@@ -9,6 +9,15 @@ use conduit_audio::{
     PcmRenderAlignmentRefusal,
 };
 
+mod echo_evidence;
+pub use echo_evidence::{PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackProjectionEvidenceRefusal {
+    Projection(RecognitionProjectionRefusal),
+    Evidence(PlaybackEchoEvidenceRefusal),
+}
+
 const PLAYBACK_RATE: u32 = 48_000;
 const CAPTURE_RATE: u32 = 16_000;
 const RATIO: usize = (PLAYBACK_RATE / CAPTURE_RATE) as usize;
@@ -60,6 +69,31 @@ impl PreparedPlaybackProjection {
             stereo: [[0; 2]; MAXIMUM_STEREO_FRAMES],
             mono: [0; MAXIMUM_RECOGNITION_PROJECTION_FRAMES],
         })
+    }
+
+    /// Collect signal evidence from the same projection sent to recognition.
+    /// The raw microphone block remains available to the capture consumer.
+    pub fn project_with_echo_evidence(
+        &mut self,
+        capture_frame: u64,
+        raw: &[i16],
+        window: Option<ObservedPlaybackWindow<'_, '_>>,
+        recognition: &mut [i16],
+        evidence: &mut PlaybackEchoEvidence,
+    ) -> Result<PlaybackProjectionOutcome, PlaybackProjectionEvidenceRefusal> {
+        evidence
+            .check_block(
+                self.playback_stream,
+                self.capture_stream,
+                capture_frame,
+                raw.len(),
+            )
+            .map_err(PlaybackProjectionEvidenceRefusal::Evidence)?;
+        let outcome = self
+            .project(self.capture_stream, capture_frame, raw, window, recognition)
+            .map_err(PlaybackProjectionEvidenceRefusal::Projection)?;
+        evidence.record(raw, recognition, &outcome);
+        Ok(outcome)
     }
 
     /// Preserve the independent microphone observation and generate the

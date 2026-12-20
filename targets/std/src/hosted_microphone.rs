@@ -8,19 +8,20 @@ use std::time::{Duration, Instant};
 
 mod pcm_stream;
 mod playback_projection;
-mod recognition_projection;
 #[path = "hosted_microphone/provider_discovery.rs"]
 mod provider_discovery;
 mod provider_io;
+mod recognition_projection;
 pub use pcm_stream::{FiniteMicrophonePcm, MicrophonePcmPoll, PreparedMicrophonePcm};
 pub use playback_projection::{
-    ObservedPlaybackWindow, PlaybackProjectionOutcome, PreparedPlaybackProjection,
+    ObservedPlaybackWindow, PlaybackEchoEvidence, PlaybackEchoEvidenceRefusal, PlaybackEchoSummary,
+    PlaybackProjectionEvidenceRefusal, PlaybackProjectionOutcome, PreparedPlaybackProjection,
 };
+use provider_discovery::capture_command;
 pub use recognition_projection::{
     AlignedPlayback, PreparedRecognitionProjection, RecognitionProjectionOutcome,
     RecognitionProjectionRefusal, MAXIMUM_RECOGNITION_PROJECTION_FRAMES, PLAYBACK_FILTER_TAPS,
 };
-use provider_discovery::capture_command;
 #[path = "hosted_microphone/provider_identity.rs"]
 mod provider_identity;
 use provider_identity::{digest_file, exact_file};

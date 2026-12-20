@@ -1,5 +1,6 @@
 //! Stream bounded A/B capture blocks while the native devices are running.
 
+use super::playback_projection::{PlaybackEchoEvidence, PlaybackEchoSummary};
 use super::{
     acoustic_fit, ObservedPlaybackWindow, PlaybackProjectionOutcome, PlaybackRenderReference,
     PositionPair, PreparedPlaybackProjection, RecognitionProjectionOutcome, BLOCK, INPUT_STREAM,
@@ -16,6 +17,7 @@ pub(super) struct LiveOverlap {
     playback: PositionPair,
     capture: PositionPair,
     projection: PreparedPlaybackProjection,
+    echo: PlaybackEchoEvidence,
     next_capture: usize,
     next_render: u64,
     reference_end: u64,
@@ -87,6 +89,8 @@ impl LiveOverlap {
                 chronological,
             )
             .unwrap(),
+            echo: PlaybackEchoEvidence::new(OUTPUT_STREAM, INPUT_STREAM, next_capture as u64)
+                .unwrap(),
             next_capture,
             next_render,
             reference_end,
@@ -131,12 +135,12 @@ impl LiveOverlap {
             let mut derived = [0; BLOCK];
             let outcome = self
                 .projection
-                .project(
-                    INPUT_STREAM,
+                .project_with_echo_evidence(
                     self.next_capture as u64,
                     observed,
                     window,
                     &mut derived[..count],
+                    &mut self.echo,
                 )
                 .unwrap();
             if in_playback {
@@ -185,6 +189,16 @@ impl LiveOverlap {
 
     pub fn finish(&self) {
         assert!(self.projected > 0);
+        let echo: PlaybackEchoSummary = self.echo.summary();
+        assert_eq!(echo.capture_frames, self.frames_sent as u64);
+        eprintln!(
+            "OVERLAP_ECHO_ENERGY {} {} {} {} {}",
+            echo.capture_frames,
+            echo.projected_frames,
+            echo.raw_energy,
+            echo.projected_raw_energy,
+            echo.residual_energy
+        );
         let attenuation_db =
             10.0 * (self.raw_energy as f64 / self.derived_energy.max(1) as f64).log10();
         eprintln!(
