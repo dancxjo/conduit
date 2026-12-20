@@ -291,3 +291,71 @@ fn configured_chat_retains_a_full_reply_while_the_first_packet_drains() {
     assert!(mask.is_complete().unwrap());
     assert!(mask.next_segment_up_to(1024).unwrap().is_none());
 }
+
+#[test]
+fn next_row_preparation_does_not_spend_current_playback_credit() {
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "First sentence.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    let prefix = mask.next_segment_up_to(6).unwrap().unwrap();
+    let second = commit(&mut chat, 1, "Second sentence.");
+    assert!(!mask
+        .prepare_next_row(second.clone(), available_mask_show(&second))
+        .unwrap());
+    mask.acknowledge(SpokenDelivery::Completed(receipt(&prefix)))
+        .unwrap();
+    let current = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(current.segment.text, "sentence.");
+    assert!(mask
+        .prepare_next_row(second.clone(), available_mask_show(&second))
+        .unwrap());
+    assert!(!mask
+        .prepare_next_row(second.clone(), available_mask_show(&second))
+        .unwrap());
+    assert_eq!(mask.source().0.revision, first.revision);
+    assert_eq!(
+        mask.next_segment_up_to(1024),
+        Err(SpokenFaceRefusal::SpeechPressure.into())
+    );
+    let mut foreign = receipt(&current);
+    foreign.source_show_id.push_str("/foreign");
+    assert!(mask
+        .acknowledge(SpokenDelivery::Completed(foreign))
+        .is_err());
+    assert_eq!(mask.source().0.revision, first.revision);
+
+    let terminal = mask
+        .acknowledge(SpokenDelivery::Completed(receipt(&current)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(terminal.outcome, SpokenTurnOutcome::Completed);
+    assert_eq!(terminal.completed_segments, 2);
+    let successor = mask.next_segment_up_to(1024).unwrap().unwrap();
+    assert_eq!(successor.segment.text, "Second sentence.");
+    assert_eq!(successor.face_revision, second.revision);
+    assert_ne!(
+        successor.segment.stream_identity,
+        current.segment.stream_identity
+    );
+}
+
+#[test]
+fn unsuccessful_playback_discards_prepared_successor() {
+    let mut chat = chat(4);
+    let first = commit(&mut chat, 0, "First.");
+    let mut mask =
+        SpokenChatReply::new(first.clone(), available_mask_show(&first), STREAM).unwrap();
+    mask.next_segment_up_to(1024).unwrap().unwrap();
+    let second = commit(&mut chat, 1, "Second.");
+    assert!(mask
+        .prepare_next_row(second.clone(), available_mask_show(&second))
+        .unwrap());
+    mask.acknowledge(SpokenDelivery::Failed("speaker failed".into()))
+        .unwrap();
+    assert_eq!(mask.source().0.revision, first.revision);
+    assert_eq!(
+        mask.next_segment_up_to(1024),
+        Err(SpokenChatReplyRefusal::Terminal)
+    );
+}

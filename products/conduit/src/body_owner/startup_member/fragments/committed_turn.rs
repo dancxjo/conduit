@@ -1,12 +1,12 @@
 //! Admit committed recognition through the current spoken Mask in the same Wake.
-use super::{Owner, reading_output::SelectedReading};
+use super::{reading_output::SelectedReading, Owner};
 use conduit_body::{BodyPlan, BodyPlayIdentity};
 use conduit_core::{ConnectionTrack, FragmentId, PlanId, PortDirection, PortId, PortTemporal};
 use conduit_std_host::{
-    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
     spoken_face_mask::{
         CommittedSpokenTurn, SpokenChatReply, SpokenFaceRefusal, SpokenFaceSession,
     },
+    BodyLiveForeAdmission, CommittedMemberFragments, MemberFragmentPreparationReceipt, StdHost,
 };
 use conduit_text::{AddressDetection, AddressSet};
 use std::collections::BTreeSet;
@@ -22,6 +22,7 @@ const FOLLOWUP_WINDOW: Duration = Duration::from_secs(45);
 struct AwaitingReply {
     prior_streams: BTreeSet<String>,
     last_examined_revision: u64,
+    lookahead_revision: Option<u64>,
     reader: Option<SpokenChatReply>,
     deadline: Instant,
 }
@@ -267,12 +268,30 @@ impl CommittedTurn {
         let Some(reader) = pending.reader.as_mut() else {
             return Ok(false);
         };
+        if reader.can_prepare_next_row() {
+            let revision = owner.projected_face_revision()?;
+            if pending
+                .lookahead_revision
+                .is_none_or(|previous| revision > previous)
+            {
+                let face = owner.local_face_snapshot()?;
+                if let Some(show) = current_spoken_show(owner, &face, mask) {
+                    pending.lookahead_revision = Some(face.revision);
+                    reader
+                        .prepare_next_row(face, show)
+                        .map_err(|error| format!("prepare next spoken reply row: {error:?}"))?;
+                }
+            }
+        }
         let output = self
             .output
             .as_mut()
             .ok_or("spoken reply lost its selected output")?;
         let (progressed, ended) =
             output.advance(SelectedReading::Reply(reader), receipt, active)?;
+        pending.last_examined_revision = pending
+            .last_examined_revision
+            .max(reader.source().0.revision);
         if progressed {
             let deadline = Instant::now()
                 .checked_add(FOLLOWUP_WINDOW)
@@ -385,6 +404,7 @@ impl CommittedTurn {
                             self.reply = Some(AwaitingReply {
                                 prior_streams: reply_streams(&face).map(str::to_owned).collect(),
                                 last_examined_revision: face.revision,
+                                lookahead_revision: None,
                                 reader: None,
                                 deadline,
                             });
