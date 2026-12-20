@@ -10,7 +10,7 @@ use crate::{
 use conduit_body::{BodyPlan, PreparedBodyFragment, Wake};
 use conduit_core::PlannedGear;
 use conduit_kernel::HostCallId;
-use conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION;
+use conduit_std_offers::{AMBIENT_CLOCK_FACE_IMPLEMENTATION, AMBIENT_HOME_FACE_IMPLEMENTATION};
 
 pub(super) struct MemberClockFace {
     route: super::super::face_contribution_route::InstalledFaceRoute,
@@ -38,7 +38,10 @@ impl BodyFaceContributionObserver for ClockContributionSlot {
 
 fn selected_clock(fragment: &PlanFragment) -> Result<Option<&PlannedGear>, String> {
     let mut candidates = fragment.placements.iter().filter(|placement| {
-        placement.implementation_id.as_str() == AMBIENT_CLOCK_FACE_IMPLEMENTATION
+        matches!(
+            placement.implementation_id.as_str(),
+            AMBIENT_CLOCK_FACE_IMPLEMENTATION | AMBIENT_HOME_FACE_IMPLEMENTATION
+        )
     });
     let clock = candidates.next();
     if candidates.next().is_some() {

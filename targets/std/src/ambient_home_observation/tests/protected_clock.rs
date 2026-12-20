@@ -7,18 +7,30 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn protected_member_clock_repeats_in_one_wake_and_releases_its_worker() {
+    protected_ambient_repeats(
+        AmbientFaceProjection::Clock,
+        conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION,
+    );
+}
+
+#[test]
+fn protected_member_home_repeats_in_one_wake_and_releases_its_worker() {
+    protected_ambient_repeats(
+        AmbientFaceProjection::Home,
+        conduit_std_offers::AMBIENT_HOME_FACE_IMPLEMENTATION,
+    );
+}
+
+fn protected_ambient_repeats(projection: AmbientFaceProjection, implementation: &str) {
     let (endpoint, weather, allow_weather) = super::super::weather_fixture_after_start();
-    let (checked, image) = checked_image_for(endpoint, AmbientFaceProjection::Clock);
+    let (checked, image) = checked_image_for(endpoint, projection);
     let mut host = initialized_host(&checked, &image, endpoint, false);
-    let ((body, awake), wake, plan) = ambient_plan_with_body(&host, AmbientFaceProjection::Clock);
+    let ((body, awake), wake, plan) = ambient_plan_with_body(&host, projection);
     let fragment = &plan.plots[0].plan.fragments[0];
     let projector = fragment
         .placements
         .iter()
-        .find(|placement| {
-            placement.implementation_id.as_str()
-                == conduit_std_offers::AMBIENT_CLOCK_FACE_IMPLEMENTATION
-        })
+        .find(|placement| placement.implementation_id.as_str() == implementation)
         .unwrap();
     let mut prepared = host
         .prepare_owner_fragments(&wake, &plan, &mut ThreadTimer)

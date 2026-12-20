@@ -1,4 +1,4 @@
-//! Dispatch the protected fragment's selected native civil-clock Source.
+//! Dispatch the protected fragment's selected native Ambient Source.
 use super::*;
 use crate::selected_native_source::PreparedNativeSource;
 use conduit_kernel::{scheduler::HostCallCancellation, HostCallId};
@@ -20,7 +20,11 @@ impl NativeClock {
 }
 
 pub(crate) fn selected(placement: &conduit_core::PlannedGear) -> bool {
-    placement.implementation_id.as_str() == conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
+    matches!(
+        placement.implementation_id.as_str(),
+        conduit_std_offers::AMBIENT_CLOCK_SOURCE_IMPLEMENTATION
+            | conduit_std_offers::AMBIENT_HOME_SOURCE_IMPLEMENTATION
+    )
 }
 
 impl InstalledRemoteFragment {
