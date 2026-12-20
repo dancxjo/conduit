@@ -92,8 +92,12 @@ impl EpisodeCheckpointResidence {
                 .map_err(|error| format!("previous episode memory profile: {error:?}"))?
                 .value_kind()
                 .clone();
-            let previous = FileDurableStateResidence::open(root, binding)
-                .map_err(|error| format!("open previous episode residence: {error:?}"))?;
+            let previous = FileDurableStateResidence::open_prepared(
+                root,
+                binding,
+                MAXIMUM_EPISODE_CHECKPOINT_BYTES as u32,
+            )
+            .map_err(|error| format!("open previous episode residence: {error:?}"))?;
             match previous
                 .recover_value()
                 .map_err(|error| format!("recover previous episode checkpoint: {error:?}"))?
