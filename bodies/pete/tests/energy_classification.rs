@@ -27,7 +27,12 @@ fn program(source: &str) -> PortableExpressionProgram {
     PortableExpressionProgram::from_canonical_hex(encoded).unwrap()
 }
 
-fn input(program: &PortableExpressionProgram, reserve: i32, critical: i32, low: i32) -> Vec<u8> {
+fn input(
+    program: &PortableExpressionProgram,
+    reserve: Option<i32>,
+    critical: i32,
+    low: i32,
+) -> Vec<u8> {
     let StructuredInfoTypeShape::Record { fields, .. } = program.input_type.shape() else {
         panic!("expected checked threshold record");
     };
@@ -35,14 +40,34 @@ fn input(program: &PortableExpressionProgram, reserve: i32, critical: i32, low: 
         .iter()
         .map(|field| {
             let value = match field.name() {
-                "reserve_permille" => reserve,
-                "critical_permille" => critical,
-                "low_permille" => low,
+                "reserve" => {
+                    let kind = field.value_type();
+                    let StructuredInfoTypeShape::Variant { cases, .. } = kind.shape() else {
+                        panic!("expected the checked reserve variant");
+                    };
+                    let name = if reserve.is_some() {
+                        "measured"
+                    } else {
+                        "absent"
+                    };
+                    let case = cases.iter().find(|case| case.tag() == name).unwrap();
+                    let bytes = reserve.map_or_else(Vec::new, |value| value.to_le_bytes().to_vec());
+                    let payload =
+                        StructuredInfoValue::leaf(case.payload_type().clone(), bytes).unwrap();
+                    StructuredInfoValue::variant(kind.clone(), name, payload).unwrap()
+                }
+                "critical_permille" => StructuredInfoValue::leaf(
+                    field.value_type().clone(),
+                    critical.to_le_bytes().to_vec(),
+                )
+                .unwrap(),
+                "low_permille" => StructuredInfoValue::leaf(
+                    field.value_type().clone(),
+                    low.to_le_bytes().to_vec(),
+                )
+                .unwrap(),
                 other => panic!("unexpected field {other}"),
             };
-            let value =
-                StructuredInfoValue::leaf(field.value_type().clone(), value.to_le_bytes().to_vec())
-                    .unwrap();
             StructuredFieldValue::new(field.name(), value).unwrap()
         })
         .collect();
@@ -65,13 +90,15 @@ fn checked_energy_policy_handles_threshold_boundaries_and_refuses_invalid_profil
     let rule = program(SOURCE);
     let mut prepared = PreparedPortableExpressionEvaluator::new(&rule).unwrap();
     for (reserve, critical, low, expected) in [
-        (100, 100, 250, "critical"),
-        (101, 100, 250, "low"),
-        (250, 100, 250, "low"),
-        (251, 100, 250, "nominal"),
-        (-1, 100, 250, "invalid_profile"),
-        (1_001, 100, 250, "invalid_profile"),
-        (100, 251, 250, "invalid_profile"),
+        (Some(100), 100, 250, "critical"),
+        (Some(101), 100, 250, "low"),
+        (Some(250), 100, 250, "low"),
+        (Some(251), 100, 250, "nominal"),
+        (Some(-1), 100, 250, "invalid_profile"),
+        (Some(1_001), 100, 250, "invalid_profile"),
+        (Some(100), 251, 250, "invalid_profile"),
+        (None, 100, 250, "unknown"),
+        (None, 251, 250, "invalid_profile"),
     ] {
         let value = input(&rule, reserve, critical, low);
         let reference = rule.evaluate(&value).unwrap();
@@ -84,12 +111,12 @@ fn checked_energy_policy_handles_threshold_boundaries_and_refuses_invalid_profil
 fn changing_the_source_changes_the_policy_with_the_same_evaluator() {
     let original = program(SOURCE);
     let revised = program(&SOURCE.replace(
-        ".reserve_permille <= .critical_permille",
-        ".reserve_permille < .critical_permille",
+        ".reserve.measured <= .critical_permille",
+        ".reserve.measured < .critical_permille",
     ));
     assert_eq!(original.input_type, revised.input_type);
     assert_eq!(original.output_type, revised.output_type);
-    let sample = input(&original, 100, 100, 250);
+    let sample = input(&original, Some(100), 100, 250);
     for (rule, expected) in [(original, "critical"), (revised, "low")] {
         let mut prepared = PreparedPortableExpressionEvaluator::new(&rule).unwrap();
         assert_eq!(tag(prepared.evaluate(&sample).unwrap()), expected);
