@@ -1592,6 +1592,7 @@ dependencies = [
  "clap",
  "conduit-ai",
  "conduit-alife",
+ "conduit-audio",
  "conduit-birth-plot",
  "conduit-body",
  "conduit-body-make",

@@ -26,6 +26,8 @@ impl InstalledRemoteFragment {
         };
         add(preparation::ordinary_driver_preparation_bytes(fragment)?)?;
         add(super::super::speech_recognition_adapter_back::window_hosts_backing_bytes(fragment)?)?;
+        add(super::super::speech_recognition_adapter_back::result_hosts_backing_bytes(fragment)?)?;
+        add(super::super::recognized_turn_commit_back::owned_backing_bytes(fragment)?)?;
         add(RemoteCordSessions::owned_layout(fragment, lowered)?.retained_owned_bytes)?;
         // The measured profiles do not prepare provider placement copies,
         // optional output adapters, or a durable Text-generation store.

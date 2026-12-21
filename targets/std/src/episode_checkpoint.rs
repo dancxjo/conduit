@@ -3,8 +3,10 @@ use crate::state_value::{DurableStateBinding, FileDurableStateResidence, Recover
 use conduit_body::BodyConversationContext;
 use conduit_chat::{
     decode_episode_checkpoint, episode_checkpoint_v1_type, episode_checkpoint_v2_type,
-    episode_memory_state_type, initial_episode_memory, migrate_episode_checkpoint_v1,
-    migrate_episode_checkpoint_v2, EpisodeMemoryOwner, MAXIMUM_EPISODE_CHECKPOINT_BYTES,
+    episode_checkpoint_v3_type, episode_checkpoint_v4_type, episode_memory_state_type,
+    initial_episode_memory, migrate_episode_checkpoint_v1, migrate_episode_checkpoint_v2,
+    migrate_episode_checkpoint_v3, migrate_episode_checkpoint_v4, EpisodeMemoryOwner,
+    MAXIMUM_EPISODE_CHECKPOINT_BYTES,
 };
 use std::path::Path;
 
@@ -54,33 +56,62 @@ impl EpisodeCheckpointResidence {
 
     fn migrate_previous(&self, root: &Path) -> Result<(), String> {
         type Migrate = fn(&[u8]) -> Result<Vec<u8>, conduit_chat::EpisodeRefusal>;
-        for (profile, migrate) in [
+        for (profile, maximum_value_bytes, migrate) in [
             (
                 episode_memory_state_type(),
+                8_192,
                 (|bytes: &[u8]| {
                     decode_episode_checkpoint(bytes)?;
                     Ok(bytes.to_vec())
                 }) as Migrate,
             ),
             (
+                episode_memory_state_type(),
+                4096,
+                (|bytes: &[u8]| {
+                    decode_episode_checkpoint(bytes)?;
+                    Ok(bytes.to_vec())
+                }) as Migrate,
+            ),
+            (
+                episode_checkpoint_v4_type(),
+                8_192,
+                migrate_episode_checkpoint_v4 as Migrate,
+            ),
+            (
+                episode_checkpoint_v3_type(),
+                8_192,
+                migrate_episode_checkpoint_v3 as Migrate,
+            ),
+            (
+                episode_checkpoint_v3_type(),
+                4096,
+                migrate_episode_checkpoint_v3 as Migrate,
+            ),
+            (
                 episode_checkpoint_v2_type(),
+                4096,
                 migrate_episode_checkpoint_v2 as Migrate,
             ),
             (
                 episode_checkpoint_v1_type(),
+                4096,
                 migrate_episode_checkpoint_v1 as Migrate,
             ),
         ] {
             let mut binding = self.journal.binding().clone();
-            // Previous current-schema and legacy-schema journals admitted 4 KiB.
-            binding.maximum_value_bytes = 4096;
+            binding.maximum_value_bytes = maximum_value_bytes;
             binding.value_kind = profile
                 .profile()
                 .map_err(|error| format!("previous episode memory profile: {error:?}"))?
                 .value_kind()
                 .clone();
-            let previous = FileDurableStateResidence::open(root, binding)
-                .map_err(|error| format!("open previous episode residence: {error:?}"))?;
+            let previous = FileDurableStateResidence::open_prepared(
+                root,
+                binding,
+                MAXIMUM_EPISODE_CHECKPOINT_BYTES as u32,
+            )
+            .map_err(|error| format!("open previous episode residence: {error:?}"))?;
             match previous
                 .recover_value()
                 .map_err(|error| format!("recover previous episode checkpoint: {error:?}"))?

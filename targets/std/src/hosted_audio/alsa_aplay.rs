@@ -6,7 +6,7 @@ use conduit_audio::{PcmChannelLayout, PcmFrameHeader, PcmSampleRepresentation};
 use sha2::{Digest, Sha256};
 
 use std::io::{Read, Write};
-use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
 const MAXIMUM_DIAGNOSTIC_BYTES: usize = 4_096;
@@ -195,17 +195,42 @@ impl AlsaAplaySession {
     }
 
     pub fn drain(&mut self) -> Result<(), PlaybackFailure> {
-        if self.child.is_none() || self.lifecycle == PlaybackLifecycle::StoppedClosed {
-            return Err(PlaybackFailure::InvalidLifecycle);
-        }
-        self.lifecycle = PlaybackLifecycle::DrainRequested;
-        self.stdin.take();
         let status = self
-            .child
-            .as_mut()
-            .ok_or(PlaybackFailure::InvalidLifecycle)?
+            .drain_child()?
             .wait()
             .map_err(|_| PlaybackFailure::DrainFailed)?;
+        self.finish_drain(status)
+    }
+
+    pub(super) fn poll_drain(&mut self) -> Result<bool, PlaybackFailure> {
+        let status = self
+            .drain_child()?
+            .try_wait()
+            .map_err(|_| PlaybackFailure::DrainFailed)?;
+        let Some(status) = status else {
+            return Ok(false);
+        };
+        self.finish_drain(status)?;
+        Ok(true)
+    }
+
+    fn drain_child(&mut self) -> Result<&mut Child, PlaybackFailure> {
+        match self.lifecycle {
+            PlaybackLifecycle::FirstFrameCommitted
+            | PlaybackLifecycle::Active
+            | PlaybackLifecycle::DrainRequested => {}
+            _ => return Err(PlaybackFailure::InvalidLifecycle),
+        }
+        let child = self
+            .child
+            .as_mut()
+            .ok_or(PlaybackFailure::InvalidLifecycle)?;
+        self.lifecycle = PlaybackLifecycle::DrainRequested;
+        self.stdin.take();
+        Ok(child)
+    }
+
+    fn finish_drain(&mut self, status: ExitStatus) -> Result<(), PlaybackFailure> {
         if !status.success() {
             return Err(self.classify_terminal_failure());
         }
@@ -412,6 +437,21 @@ mod tests {
         assert!(session.child.is_none());
         assert_eq!(session.lifecycle(), PlaybackLifecycle::ProviderLost);
         assert_eq!(session.metrics.frames_committed, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_process_drain_can_be_stopped_without_waiting_for_child_exit() {
+        // A single child with no descendants and no PCM device.
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut session = AlsaAplaySession::resolved(selection());
+        session.child = Some(child);
+        session.lifecycle = PlaybackLifecycle::Active;
+        assert_eq!(session.poll_drain(), Ok(false));
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::DrainRequested);
+        session.stop().unwrap();
+        assert_eq!(session.lifecycle(), PlaybackLifecycle::StoppedClosed);
+        assert_eq!(session.poll_drain(), Err(PlaybackFailure::InvalidLifecycle));
     }
 
     #[test]

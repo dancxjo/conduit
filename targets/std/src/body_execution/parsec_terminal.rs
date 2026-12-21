@@ -64,7 +64,7 @@ impl StdHost {
             None,
             None,
             None,
-            Some((route.queue, route.fore_output)),
+            Some((&[route.queue], route.fore_output)),
             None,
             Some(terminal),
             started,

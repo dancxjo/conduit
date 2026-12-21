@@ -16,7 +16,9 @@ extern crate std;
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/semantic_types.rs"));
 }
-pub use generated::GenerationContext;
+pub use generated::{GeneratedTurnEvent, GenerationContext};
+mod turn_stream;
+pub use turn_stream::*;
 mod generation_context;
 pub use generated::{
     AnswerClaimSupport, AnswerSpan, BaseProofClass, BatchOrder, CandidateLifecycle,

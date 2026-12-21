@@ -413,7 +413,7 @@ impl HostedLocalModelAdapter for OllamaLocalModelAdapter {
         input: &[u8],
         sink: &mut dyn FnMut(&conduit_ai::GeneratedTextChunk) -> StreamingChunkDisposition,
     ) -> conduit_ai::GeneratedTextFlowEvidence {
-        if placement.kind_id.as_str() != conduit_ai::LLM_STREAM_GENERATE_KIND {
+        if !conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str()) {
             return super::ollama_stream::empty(
                 conduit_ai::GeneratedTextFlowTerminal::ProviderLost,
             );

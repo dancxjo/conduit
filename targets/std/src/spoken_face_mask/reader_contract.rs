@@ -118,6 +118,7 @@ pub enum SpokenFaceRefusal {
     VoiceBound,
     SpeechPressure,
     SpeechReceipt,
+    ChatReplyOutOfOrder,
     Interaction(FaceInteractionRefusal),
 }
 

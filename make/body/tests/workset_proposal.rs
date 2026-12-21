@@ -113,6 +113,7 @@ fn actual_checked_candidate_proposes_addition_then_removal_without_owner_effects
         None,
     )
     .unwrap();
+    removal.verify_current(&later, None).unwrap();
     assert_eq!(removal.proposed_workset.len(), 1);
     assert!(removal.candidate_source.is_none());
     assert_eq!(later, prior);
@@ -279,4 +280,59 @@ fn malformed_descriptive_check_info_never_forms_a_checked_candidate() {
             Err(WorksetProposalRefusal::InvalidCheckInfo)
         );
     }
+}
+
+#[test]
+fn owner_recheck_rejects_stale_and_substituted_proposal_fields() {
+    use WorksetProposalRefusal as E;
+    let a = resident(&report("first"));
+    let checked = report("second");
+    let b = resident(&checked);
+    let current = body(&a, 1);
+    let proposal = propose_checked_workset(
+        &current,
+        &current.body_id,
+        current.workload_revision,
+        vec![a, b],
+        Some(candidate(&checked)),
+    )
+    .unwrap();
+    proposal
+        .verify_current(&current, Some(candidate(&checked)))
+        .unwrap();
+    assert_eq!(
+        proposal.verify_current(&current, None),
+        Err(E::UncheckedPlot)
+    );
+
+    let mut stale = proposal.clone();
+    stale.expected_workload_revision += 1;
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleWorkset)
+    );
+    let mut stale = proposal.clone();
+    stale.candidate_source.as_mut().unwrap().snapshot.generation += 1;
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleSource)
+    );
+    let mut stale = proposal.clone();
+    stale.candidate_source.as_mut().unwrap().context.backs = "stale@1".into();
+    assert_eq!(
+        stale.verify_current(&current, Some(candidate(&checked))),
+        Err(E::StaleContext)
+    );
+    let mut unsupported = proposal.clone();
+    unsupported.schema_version += 1;
+    assert_eq!(
+        unsupported.verify_current(&current, Some(candidate(&checked))),
+        Err(E::InvalidProposal)
+    );
+    let mut forged = proposal;
+    forged.candidate_source.as_mut().unwrap().entry = "substituted".into();
+    assert_eq!(
+        forged.verify_current(&current, Some(candidate(&checked))),
+        Err(E::InvalidProposal)
+    );
 }

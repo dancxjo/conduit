@@ -28,12 +28,10 @@ impl OllamaDiscovery {
         if model.is_empty() || model.len() > conduit_ai::MAXIMUM_LOCAL_MODEL_IDENTITY_BYTES {
             return Err("local model name is empty or exceeds the identity bound".to_string());
         }
-        // Retain the canonical offer spelling while identifying the endpoint
-        // that will actually execute this provider's requests.
-        let runtime_version = format!(
-            "ollama version is {}",
-            super::runtime_state::read_runtime_version(endpoint)?
-        );
+        // Preserve the installed offer spelling while observing the service
+        // actually selected by endpoint, including a forwarded loopback.
+        let version = runtime_state::discover_provider_version(endpoint)?;
+        let runtime_version = format!("ollama version is {version}");
         let tags: TagsResponse =
             serde_json::from_slice(&curl_json(endpoint, "/api/tags", None)?)
                 .map_err(|error| format!("decode local Ollama inventory: {error}"))?;

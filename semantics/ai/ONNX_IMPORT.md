@@ -31,7 +31,10 @@ bounds across inputs and outputs. `validate_named_inputs` and
 semantic signature and require shared symbols to have one actual size across
 the corresponding input/output values. These are preparation validators.
 
-Preparation accepts at most 16 MiB of graph bytes, eight operator-set imports,
+Preparation defaults to 16 MiB of graph bytes. A caller with an explicit
+inspection budget may supply it to `ImportedOnnxResource::bind_with_inspection_budget`.
+Operator inspection uses the same immutable admitted bytes. This grants no
+execution resources. Other limits remain eight operator-set imports,
 32 total input/output ports, eight dimensions per port and 128 UTF-8 bytes per
 name. Each visited protobuf message has a 65,536-field traversal limit; nesting
 depth is fixed by the supported schema paths. All preparation allocations are
@@ -40,11 +43,14 @@ bounded by these limits. There is no Play implementation in this component.
 The initial profile accepts dense i8/u8/i16/u16/i32/u32/i64/u64/f32/f64 tensor
 ports. An explicitly declared empty shape is a rank-zero scalar: exactly one
 element, zero axes and exactly its dtype width. An absent shape remains unknown
-and refuses. Unknown dimensions, zero dimensions, string/bool/half tensors, sequence/map/sparse/opaque port types, node attributes,
+and refuses. Unknown dimensions, zero dimensions, string/bool/half tensors, sequence/map/sparse/opaque port types,
 multi-device node configurations, sparse initializers, training graphs and
 local functions refuse. Every top-level initializer is inspected for external
-storage. Attributes and other nested graph/tensor carriers refuse entirely so
-they cannot hide an uninspected external tensor reference. No external data is
+storage. Named attributes admit typed floats, integers, byte strings, lists
+of those primitives and single inline tensors. Numeric lists share a limit of
+65,536 elements per attribute across packed and unpacked fields. Inline tensors
+receive the same external storage checks as initializers. Nested graphs and
+other tensor carriers refuse. No external data is
 opened, including otherwise valid relative paths.
 
 ## Proof boundary
@@ -151,3 +157,18 @@ includes the actual test executables, logs, receipts and earlier failures.
 The refreshed delivery preserves the feature code; Candidate and relevant
 post-merge Integration remain required on the delivered source. No ONNX checker,
 ORT execution, rendered Patchbay proof or parent #5219 completion is claimed.
+
+### Checking outputs already in custody
+
+`PreparedModelTensorIo::validate_outputs_with_resources` checks an output
+bundle alongside borrowed payloads that the caller already holds. Each
+resource-backed output requires one matching port and the complete encoded
+reference, including its version. The validator checks the declared extent
+before hashing the bytes and applies the port's numeric policy to the same
+slice. It rejects missing, extra and duplicate bindings. Inline outputs
+continue to use their own contents.
+
+This operation opens no files and grants no access. A Host must independently
+admit the storage and keep the exact version alive through use. A descriptor
+alone still cannot establish finite floating-point contents. This check
+does not implement an ORT session or transfer ownership of output storage.

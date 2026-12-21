@@ -38,6 +38,9 @@ impl<'a> InstalledLocalModelHost<'a> {
             play: play.into(),
         })
     }
+    pub(super) fn play_capacity(&self) -> usize {
+        self.play.capacity()
+    }
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -53,7 +56,7 @@ impl<'a> InstalledLocalModelHost<'a> {
         if self.pending.is_some() {
             return Ok(Some(ModelHostCompletion::Refused));
         }
-        let stream = placement.kind_id.as_str() == conduit_ai::LLM_STREAM_GENERATE_KIND;
+        let stream = conduit_ai::is_streaming_generation_kind(placement.kind_id.as_str());
         if self
             .stream_node
             .is_some_and(|node| !stream || node != request.node)

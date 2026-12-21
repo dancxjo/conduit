@@ -4,6 +4,9 @@ use crate::hosted_local_model::{LocalModelRuntimeState, ModelResidencyState};
 use serde::Deserialize;
 use std::process::Command;
 const MAXIMUM_SAMPLE_BYTES: usize = 65_536;
+const MAXIMUM_VERSION_BYTES: usize = 512;
+const RUNTIME_SAMPLE_TIMEOUT: &str = "0.25";
+const DISCOVERY_VERSION_TIMEOUT: &str = "2";
 const MAXIMUM_LOADED_MODELS: usize = 32;
 #[derive(Deserialize)]
 struct LoadedModels {
@@ -32,19 +35,32 @@ pub fn sample_ollama_runtime(
         return Err("invalid pinned runtime model identity".into());
     }
     let mut state = decode(
-        &read_only(endpoint, "/api/ps", MAXIMUM_SAMPLE_BYTES)?,
+        &read_only(
+            endpoint,
+            "/api/ps",
+            MAXIMUM_SAMPLE_BYTES,
+            RUNTIME_SAMPLE_TIMEOUT,
+        )?,
         name,
         digest,
     )?;
-    state.runtime_version = Some(read_runtime_version(endpoint)?);
+    state.runtime_version = Some(provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT)?);
     Ok(state)
 }
-pub(super) fn read_runtime_version(endpoint: &str) -> Result<String, String> {
-    validate_endpoint(endpoint)?;
-    decode_version(&read_only(endpoint, "/api/version", 512)?)
+pub(super) fn discover_provider_version(endpoint: &str) -> Result<String, String> {
+    provider_version(endpoint, DISCOVERY_VERSION_TIMEOUT)
 }
 
-fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, String> {
+fn provider_version(endpoint: &str, timeout: &str) -> Result<String, String> {
+    decode_version(&read_only(
+        endpoint,
+        "/api/version",
+        MAXIMUM_VERSION_BYTES,
+        timeout,
+    )?)
+}
+
+fn read_only(endpoint: &str, path: &str, maximum: usize, timeout: &str) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl");
     command.args([
         "--silent",
@@ -53,17 +69,18 @@ fn read_only(endpoint: &str, path: &str, maximum: usize) -> Result<Vec<u8>, Stri
         "--noproxy",
         "*",
         "--max-time",
-        "0.25",
+        timeout,
     ]);
     command.arg(format!("{endpoint}{path}"));
     bounded_child(command, None, maximum)
+        .map_err(|why| format!("read Ollama {path} within {timeout}s: {why}"))
 }
 fn decode_version(bytes: &[u8]) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Version {
         version: String,
     }
-    if bytes.len() > 512 {
+    if bytes.len() > MAXIMUM_VERSION_BYTES {
         return Err("runtime version response exceeds byte bound".into());
     }
     let value: Version =
@@ -180,6 +197,29 @@ mod tests {
 #[cfg(test)]
 mod version_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_discovery_can_outlive_a_runtime_version_sample() {
+        use super::super::generation_transport::test_support::{Response, Server};
+
+        let server = Server::start([
+            Response::Hold(r#"{"version":"0.34.1"}"#),
+            Response::Hold(r#"{"version":"0.34.1"}"#),
+        ]);
+        std::thread::scope(|scope| {
+            let endpoint = server.endpoint.as_str();
+            let discovery = scope.spawn(|| discover_provider_version(endpoint));
+            assert!(server.request().starts_with("GET /api/version "));
+
+            let sample = provider_version(endpoint, RUNTIME_SAMPLE_TIMEOUT);
+            assert!(server.request().starts_with("GET /api/version "));
+            server.send_late();
+
+            assert!(sample.unwrap_err().contains("/api/version within 0.25s"));
+            assert_eq!(discovery.join().unwrap().unwrap(), "0.34.1");
+        });
+    }
     #[test]
     fn runtime_version_is_independent_bounded_and_exactly_profile_matched() {
         let actual = decode_version(br#"{"version":"0.23.2"}"#).unwrap();
