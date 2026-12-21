@@ -22,6 +22,8 @@ use core_projection::{append_execution_truth, append_operator_actions};
 use projection::append_contribution;
 use validation::{validate_contributions, validate_wake};
 
+pub const BODY_CANONICAL_NAME_PROPERTY: &str = "canonical-name";
+
 pub const MAX_FACE_CONTRIBUTIONS: usize = 5;
 pub const MAX_FACE_TRANSIENTS: usize = 2;
 
@@ -244,11 +246,9 @@ impl BodyFace {
         body.validate().map_err(|_| FaceRefusal::InvalidBody)?;
         validate_wake(body, wake)?;
         validation::validate_names(body, names)?;
-        contributions.sort_by(|left, right| {
-            (left.role.token(), left.active_play_id.as_str())
-                .cmp(&(right.role.token(), right.active_play_id.as_str()))
-        });
-        validate_contributions(body, wake, &context, &focus, &contributions, committed)?;
+        validation::order_contributions(&mut contributions);
+        let admission = (committed, routes);
+        validate_contributions(body, wake, &context, &focus, &contributions, admission)?;
 
         let body_subject = format!("body/{}", body.body_id.as_str());
         let context_subject = format!("{body_subject}/context");
@@ -301,7 +301,7 @@ impl BodyFace {
         if let Some(name) = names.body_name {
             properties.push(FaceProperty {
                 subject: body_subject.clone(),
-                name: "canonical-name".into(),
+                name: BODY_CANONICAL_NAME_PROPERTY.into(),
                 value: FacePropertyValue::Text(name.into()),
             });
         }

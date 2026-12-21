@@ -63,7 +63,7 @@ const RESUMABLE_SOURCE: &str =
     include_str!("../../../../plots/pete-cognition-resumable/main.conduit");
 const CREATE_SOURCE: &str = "pete/cognition-create";
 
-pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
+pub(super) fn run(args: StdCognitionArgs, opts: &crate::cli::GlobalOpts) -> Result<(), String> {
     args.model.validate()?;
     if !(1..=16).contains(&args.utterance.len())
         || args
@@ -76,7 +76,22 @@ pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
     if !args.reflection_after.is_empty() {
         cadenced::validate_positions(&args.reflection_after, args.utterance.len())?;
     }
-    if dry_run {
+    if opts.dry_run {
+        if opts.json {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "schema": "conduit.pete/cognition-dry-run@1",
+                    "utterances": args.utterance.len(),
+                    "reflections": if args.reflection_after.is_empty() {
+                        args.utterance.len()
+                    } else {
+                        args.reflection_after.len()
+                    },
+                })
+            );
+            return Ok(());
+        }
         println!(
             "Pete cognition will submit {} utterances and {} reflection triggers to one Play.",
             args.utterance.len(),
@@ -93,7 +108,7 @@ pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
     let mut clock = PreparedClock::prepare()?;
     let model = args.model.prepare()?;
     if !args.reflection_after.is_empty() {
-        return cadenced::run(args, model, clock);
+        return cadenced::run(args, model, clock, opts.json);
     }
     let mut provider = args
         .serial_path
@@ -228,7 +243,7 @@ pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
         let closed = input.close();
         result.and(closed)
     });
-    let mut output = EpisodeOutput::new(Some(delivered), archive, journal, completed);
+    let mut output = EpisodeOutput::new(Some(delivered), archive, journal, completed, !opts.json);
     let report = host.run_external_plot_live_to(
         fragment.clone(),
         &queue,
@@ -270,6 +285,19 @@ pub(super) fn run(args: StdCognitionArgs, dry_run: bool) -> Result<(), String> {
             .open(&path)
             .and_then(|mut file| file.write_all(&bytes))
             .map_err(|error| format!("write Patchbay replay {}: {error}", path.display()))?;
+    }
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "conduit.pete/cognition-report@1",
+                "body_id": context.body_id,
+                "wake_id": context.wake_id,
+                "plan_id": fragment.plan_id,
+                "last_episode": acknowledged_episode,
+                "completed_episodes": acknowledged_episode - completed,
+            })
+        );
     }
     Ok(())
 }

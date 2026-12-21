@@ -139,12 +139,25 @@ pub(super) fn catalogs(
     conduit_tongues::install_house_conversation_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_house_conversation_plot_catalog(&mut startup, &mut profile)?;
     conduit_chat::install_body_chat_catalog(&mut startup, &mut profile)?;
+    conduit_chat::install_committed_chat_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::SPEAKABLE_TEXT_VALUE_KIND,
+    )?;
+    conduit_chat::install_committed_chat_turns_face_catalog(
+        &mut startup,
+        &mut profile,
+        conduit_tongues::CHAT_MESSAGE_VALUE_KIND,
+        conduit_tongues::COMMITTED_TURN_SPEECH_VALUE_KIND,
+    )?;
     conduit_chat::install_episode_loop_catalog(&mut startup, &mut profile)?;
     conduit_chat::install_episode_resumable_memory_catalog(
         &conduit_chat::initial_episode_memory(),
         &mut startup,
         &mut profile,
     )?;
+    conduit_semantic_catalog::install_microphone_pcm_catalogs(&mut startup, &mut profile)?;
     conduit_tongues::install_speech_recognition_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_speech_commit_catalog(&mut startup, &mut profile)?;
     conduit_tongues::install_speech_synthesis_catalog(&mut startup, &mut profile)?;

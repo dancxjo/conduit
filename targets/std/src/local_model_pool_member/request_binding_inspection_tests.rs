@@ -174,12 +174,28 @@ fn inspect_terminal(terminal: LocalModelAdapterTerminal) {
                 &evaluations,
             )
             .unwrap();
+        with_demand(&gear, b"changed", |changed| {
+            assert!(LocalModelPoolDemand::from_forecast(
+                &plan,
+                &dispatch.account,
+                &prepared.account,
+                changed,
+            )
+            .is_err());
+        });
+        let binding = LocalModelPoolDemand::from_forecast(
+            &plan,
+            &dispatch.account,
+            &prepared.account,
+            demand,
+        )
+        .unwrap();
         let mut member = host
-            .prepare_local_model_pool_member_with_demand(
+            .prepare_local_model_pool_member_for_bound_request(
                 &plan,
                 dispatch.account.evidence.clone(),
                 &consumer,
-                demand,
+                &binding,
             )
             .unwrap();
         let mut output = Vec::with_capacity(4096);
