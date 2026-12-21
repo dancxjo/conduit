@@ -332,8 +332,18 @@ fn image_context_is_bound_to_the_retained_body_before_the_offer_is_published() {
     )
     .unwrap();
     let selected = image(&source);
-    let body = conduit_body::BodyId::from("body/retained");
-    let foreign = conduit_body::BodyId::from("body/foreign");
+    let body_id = |sequence| {
+        conduit_body::Body::born(
+            "source/context-image".into(),
+            "checked/context-image".into(),
+            sequence,
+            "sign/context-born".into(),
+        )
+        .unwrap()
+        .body_id
+    };
+    let body = body_id(1);
+    let foreign = body_id(2);
     assert!(host(&selected, "boot/missing-context").is_err());
     let mut unselected = host(&image(SOURCE), "boot/no-context").unwrap();
     assert!(unselected.prepare_body_conversation_context(&body).is_err());

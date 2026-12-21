@@ -35,7 +35,7 @@ pub(super) fn context_body(
         let binding = installed
             .and_then(|(_, installation)| installation.body_state.as_ref())
             .ok_or("checked Body conversation context requires the retained owner Body")?;
-        Some(conduit_body::BodyId::from(binding.body_id.as_str()))
+        Some(crate::durable_host::installation_read::checked_biography(binding)?.body_id)
     } else {
         None
     };

@@ -46,16 +46,7 @@ pub(crate) fn run(state_dir: &Path, json: bool) -> Result<(), String> {
         .body_state
         .as_ref()
         .ok_or("this installed host has no current body")?;
-    let biography_bytes = installation_read::read_checked_biography(binding)?;
-    let biography: conduit_body::BodyBiographyEvidence =
-        serde_json::from_slice(&biography_bytes)
-            .map_err(|error| format!("retained body biography: {error}"))?;
-    biography
-        .validate()
-        .map_err(|error| format!("retained body biography refused: {error:?}"))?;
-    if biography.body_id.as_str() != binding.body_id {
-        return Err("retained body biography belongs to another body".into());
-    }
+    let biography = installation_read::checked_biography(binding)?;
     let present_parts = biography
         .membership
         .parts
