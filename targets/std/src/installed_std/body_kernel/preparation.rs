@@ -225,11 +225,15 @@ impl<'a> BodyKernel<'a> {
             .checked_add(fore.sign_items()?)
             .ok_or("Body Fore Sign overflow")?;
         let mut values = if let Some(funding) = funding {
+            let count = usize::from(items.max(1));
+            if funding.value_capacities().count() != count {
+                return Err("funded value count differs from materialized Body".into());
+            }
             let mut capacities = Vec::new();
             capacities
-                .try_reserve_exact(usize::from(items.max(1)))
+                .try_reserve_exact(count)
                 .map_err(|_| "funded value capacity preparation allocation failed")?;
-            capacities.resize(usize::from(items.max(1)), maximum);
+            capacities.extend(funding.value_capacities());
             HostedValueStore::try_new_with_slot_capacities(
                 &capacities,
                 bytes.max(1),

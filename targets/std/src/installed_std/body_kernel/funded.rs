@@ -3,6 +3,7 @@ mod fore;
 mod materialization;
 pub(super) mod residence;
 mod startup;
+mod value_slots;
 use super::*;
 use crate::{
     body_execution::BodyRunRequest,
@@ -19,6 +20,7 @@ pub(crate) struct TickPreparationLayout {
     pub(crate) peak_bytes: usize,
     pub(crate) lowering_bytes: usize,
     pub(crate) value_bytes: usize,
+    slots: value_slots::ValueSlots,
     pub(crate) clock_identity_bytes: usize,
 }
 fn add(total: &mut usize, bytes: usize) -> Result<(), String> {
@@ -44,6 +46,10 @@ pub(crate) fn bounds() -> FragmentSetBounds {
     }
 }
 impl TickPreparationLayout {
+    pub(super) fn value_capacities(&self) -> impl Iterator<Item = u32> + '_ {
+        self.slots.capacities()
+    }
+
     pub(crate) fn prepare_delegated<T: TimerAdapter>(
         request: &BodyRunRequest<'_>,
         global_play: &conduit_body::BodyPlayIdentity,
@@ -142,7 +148,7 @@ impl TickPreparationLayout {
         let mut reservations = [(first, false); conduit_body::MAX_BODY_PLOTS];
         let mut items = 0u16;
         let mut value_quota = 0u32;
-        let mut maximum = 1u32;
+        let mut slots = value_slots::ValueSlots::new();
         let mut signs = 32u16;
         let mut requests = 0usize;
         let mut tick_vectors = 0usize;
@@ -225,7 +231,7 @@ impl TickPreparationLayout {
                     .checked_add(budget.value_bytes)
                     .filter(|n| *n <= 16 * 1024 * 1024)
                     .ok_or("Tick value byte budget overflow")?;
-                maximum = maximum.max(budget.maximum_value_bytes);
+                slots.add(budget.value_items, budget.maximum_value_bytes)?;
                 signs = signs
                     .checked_add(budget.sign_items)
                     .ok_or("Tick Sign budget overflow")?;
@@ -272,7 +278,7 @@ impl TickPreparationLayout {
                     value_quota = value_quota
                         .checked_add(port.byte_capacity)
                         .ok_or("Tick Fore value bytes overflow")?;
-                    maximum = maximum.max(port.byte_capacity);
+                    slots.add(port.item_capacity, port.byte_capacity)?;
                     signs = signs
                         .checked_add(
                             queue
@@ -293,7 +299,7 @@ impl TickPreparationLayout {
                     value_quota = value_quota
                         .checked_add(port.byte_capacity)
                         .ok_or("residence Fore value bytes overflow")?;
-                    maximum = maximum.max(port.byte_capacity);
+                    slots.add(port.item_capacity, port.byte_capacity)?;
                     signs = signs
                         .checked_add(
                             port.item_capacity
@@ -327,7 +333,7 @@ impl TickPreparationLayout {
             },
             bounds(),
         )
-        .map_err(|_| "selected Tick lowering footprint is unsupported")?;
+        .map_err(|why| format!("selected Tick lowering footprint is unsupported: {why:?}"))?;
         if lowered.nodes == 0 {
             return Err("funded IMAGE requires actual installed Back".into());
         }
@@ -341,9 +347,7 @@ impl TickPreparationLayout {
                 )
                 .ok_or("Tick Fore Sign overflow")?;
         }
-        let value_bytes =
-            HostedValueStore::canonical_storage_bytes((0..items.max(1)).map(|_| maximum))
-                .map_err(|_| "Tick value storage footprint is invalid")?;
+        let value_bytes = slots.backing_bytes()?;
         let clock_identity_bytes = timer
             .monotonic_identity_backing_bound(&host.host_id, &host.boot_id)
             .ok_or("selected timer has no finite clock identity preparation bound")?;
@@ -401,6 +405,7 @@ impl TickPreparationLayout {
             peak_bytes: peak,
             lowering_bytes: lowered.peak_owned_bytes,
             value_bytes,
+            slots,
             clock_identity_bytes,
         })
     }
