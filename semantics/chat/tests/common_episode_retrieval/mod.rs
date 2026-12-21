@@ -140,9 +140,10 @@ pub(crate) fn memory_with_evidence(
     });
     conduit_chat::EpisodeMemoryState::new(
         rows.iter().map(|row| row.0).max().unwrap_or(2),
-        conduit_chat::EpisodeRecall::new(BoundedSequence::try_from_iter(memories).unwrap())
+        conduit_chat::EpisodeStoredRecall::new(BoundedSequence::try_from_iter(memories).unwrap())
             .unwrap(),
         conduit_chat::EpisodeMemoryOwner::bound(body.into(), wake.into(), 3).unwrap(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()

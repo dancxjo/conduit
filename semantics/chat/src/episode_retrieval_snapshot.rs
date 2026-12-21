@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 mod validation;
 use validation::*;
 type View<'a> = ValidatedCanonicalStructuredValue<'a>;
-type SnapshotRecords<'a> = [Option<(u64, View<'a>)>; 4];
+type SnapshotRecords<'a> = [Option<(u64, View<'a>)>; crate::MAXIMUM_STORED_EPISODE_RECALL];
 pub const MAXIMUM_RETRIEVAL_CONFIGURATION_BYTES: usize = 65536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpisodeRetrievalSnapshotRefusal {

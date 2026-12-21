@@ -223,3 +223,35 @@ fn unavailable_record_evidence_does_not_acquire_a_timestamp() {
         vec![EpisodeTemporalOmissionReason::MissingEvidence; 2]
     );
 }
+
+#[test]
+fn full_retained_window_can_select_an_older_observation_without_allocating() {
+    let mut f = fixture(&[
+        evidence(78, "milliseconds", "clock/one", 0),
+        evidence(10, "milliseconds", "clock/one", 0),
+        evidence(11, "milliseconds", "clock/one", 0),
+        evidence(12, "milliseconds", "clock/one", 0),
+        evidence(13, "milliseconds", "clock/one", 0),
+        evidence(14, "milliseconds", "clock/one", 0),
+        evidence(15, "milliseconds", "clock/one", 0),
+        evidence(16, "milliseconds", "clock/one", 0),
+    ]);
+    f.intent = TemporalRetrievalIntent::LatestEvidence.encode().unwrap();
+    let capture = PreparedEpisodeRetrievalSnapshot::prepare();
+    let snapshot = capture.capture(f.input()).unwrap();
+    assert_eq!(snapshot.record_count(), MAXIMUM_STORED_EPISODE_RECALL);
+    let mut window = PreparedEpisodeRetrievalWindow::prepare();
+    let mut selector = BoundedTemporalEvidenceFlow::prepare();
+    let ((), allocations) = allocation_probe::observe(|| {
+        let bytes = window.build(&snapshot).unwrap();
+        let outcome = selector.execute(bytes, &f.intent).unwrap();
+        assert_eq!(
+            window.resolve(&snapshot, outcome).unwrap(),
+            &[EpisodeRetrievalCandidateKey {
+                episode: 1,
+                item: 0
+            }],
+        );
+    });
+    assert_eq!((allocations.allocations, allocations.reallocations), (0, 0));
+}

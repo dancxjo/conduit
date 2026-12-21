@@ -302,7 +302,12 @@ pub(super) const fn fail(code: FailureCode, detail: u16) -> StepOutcome {
 }
 
 pub(super) fn refused(refusal: EpisodeRefusal) -> StepOutcome {
-    fail(FailureCode::InvalidInput, refusal_detail(refusal))
+    let code = if refusal == EpisodeRefusal::MemoryRetentionPressure {
+        FailureCode::StateCapacityExhausted
+    } else {
+        FailureCode::InvalidInput
+    };
+    fail(code, refusal_detail(refusal))
 }
 
 // Stable diagnostic identities on the ordinary kernel failure Sign.
@@ -315,6 +320,7 @@ pub(super) fn refusal_detail(refusal: EpisodeRefusal) -> u16 {
         ObservationMalformed => 4,
         MemoryMalformed => 5,
         MemoryOutOfOrder => 6,
+        MemoryRetentionPressure => 13,
         PendingMalformed => 7,
         ResponseMalformed => 8,
         ResponseNotProduced => 9,

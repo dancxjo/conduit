@@ -575,7 +575,8 @@ fn all_history_omitted_by_budget_still_produces_truthful_current_only_context() 
 #[test]
 fn selected_context_does_not_leak_trigger_or_prior_model_words_from_a_selected_episode() {
     use conduit_chat::{
-        EpisodeMemory, EpisodeMemoryState, EpisodeModelResponse, EpisodeOutcome, EpisodeRecall,
+        EpisodeMemory, EpisodeMemoryState, EpisodeModelResponse, EpisodeOutcome,
+        EpisodeStoredRecall,
     };
     use conduit_plot::rust_binding::BoundedSequence;
     let mut f = fixture();
@@ -608,8 +609,9 @@ fn selected_context_does_not_leak_trigger_or_prior_model_words_from_a_selected_e
     });
     f.memory = EpisodeMemoryState::new(
         *old.completed(),
-        EpisodeRecall::new(BoundedSequence::try_from_iter(rows).unwrap()).unwrap(),
+        EpisodeStoredRecall::new(BoundedSequence::try_from_iter(rows).unwrap()).unwrap(),
         old.owner().clone(),
+        conduit_chat::EpisodeRetentionUpdate::Unknown,
     )
     .unwrap()
     .encode()
