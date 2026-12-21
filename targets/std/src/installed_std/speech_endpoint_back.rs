@@ -22,8 +22,7 @@ pub(super) struct SpeechEndpointHost {
 impl SpeechEndpointHost {
     fn new(gear: &PlannedGear) -> Result<Self, String> {
         Ok(Self {
-            endpoint: QueuedEnergyEndpoint::new(trailing_frames(gear)?)
-                .ok_or("unsupported endpoint silence interval")?,
+            endpoint: QueuedEnergyEndpoint::configured(settings(gear)?),
             encoded: vec![0; OUTPUT_BYTES].into_boxed_slice(),
         })
     }
@@ -137,25 +136,13 @@ pub(super) fn owned_backing_bytes(fragment: &PlanFragment) -> Result<usize, Stri
         .ok_or_else(|| "speech endpoint backing overflow".into())
 }
 
-fn trailing_frames(placement: &PlannedGear) -> Result<usize, String> {
-    use conduit_tongues::{
-        DEFAULT_TRAILING_SILENCE_FRAMES, MAX_TRAILING_SILENCE_FRAMES, MIN_TRAILING_SILENCE_FRAMES,
-        TRAILING_SILENCE_FRAMES,
-    };
-    match placement.configuration.as_slice() {
-        [] => Ok(DEFAULT_TRAILING_SILENCE_FRAMES as usize),
-        [field] if field.key == TRAILING_SILENCE_FRAMES => match field.value {
-            conduit_core::ConfigurationValue::U64(
-                count @ MIN_TRAILING_SILENCE_FRAMES..=MAX_TRAILING_SILENCE_FRAMES,
-            ) => Ok(count as usize),
-            _ => Err("endpoint trailing silence outside admitted bounds".into()),
-        },
-        _ => Err("invalid endpoint configuration".into()),
-    }
+fn settings(placement: &PlannedGear) -> Result<conduit_tongues::EndpointSettings, String> {
+    conduit_tongues::EndpointSettings::from_configuration(&placement.configuration)
+        .ok_or_else(|| "invalid speech endpoint configuration".into())
 }
 
 fn validate(placement: &PlannedGear) -> Result<(), String> {
-    trailing_frames(placement)?;
+    settings(placement)?;
     let offer = conduit_std_offers::speech_endpoint_std_offer();
     if placement.kind_id != offer.kind_id
         || placement.kind_contract_revision != offer.kind_contract_revision
