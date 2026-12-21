@@ -190,7 +190,7 @@ pub(super) fn run<W: Write, T: TimerAdapter>(
 /// A plain interaction never acquires recognition provenance from its text.
 pub(crate) enum ResidentChatInput<'a> {
     Typed(&'a conduit_face::FaceInteraction),
-    Recognized(&'a conduit_std_host::spoken_face_mask::SpokenChatAction),
+    Recognized(conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>),
 }
 
 impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
@@ -199,8 +199,12 @@ impl<'a> From<&'a conduit_face::FaceInteraction> for ResidentChatInput<'a> {
     }
 }
 
-impl<'a> From<&'a conduit_std_host::spoken_face_mask::SpokenChatAction> for ResidentChatInput<'a> {
-    fn from(action: &'a conduit_std_host::spoken_face_mask::SpokenChatAction) -> Self {
+impl<'a> From<conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>>
+    for ResidentChatInput<'a>
+{
+    fn from(
+        action: conduit_std_host::body_execution::spoken_encounter::PendingSpokenChat<'a>,
+    ) -> Self {
         Self::Recognized(action)
     }
 }
@@ -223,15 +227,18 @@ impl Owner {
         let committed = self
             .current_chat_contribution()?
             .ok_or("Chat has no current publication")?;
+        let recognized;
         let (interaction, admission) = match input.into() {
             ResidentChatInput::Typed(action) => (
                 action,
                 queue.submit_resident_chat_action(committed, &face, show, action)?,
             ),
-            ResidentChatInput::Recognized(action) => (
-                action.interaction(),
-                action.submit_to_resident_chat(committed, &face, show, queue)?,
-            ),
+            ResidentChatInput::Recognized(pending) => {
+                let (action, admission) =
+                    pending.submit(&self.session, committed, &face, show, queue)?;
+                recognized = action;
+                (recognized.interaction(), admission)
+            }
         };
         let BodyLiveForeAdmission::Accepted { sequence } = admission else {
             return Err("resident Chat input queue is full".into());
