@@ -307,3 +307,54 @@ fn validate_bound_ports(
     }
     Ok(())
 }
+
+/// Retention is a separate owner decision after a model emits a value.
+/// Preserve storage pressure separately from model and descriptor refusals.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelOutputRetentionRefusal {
+    Model(ModelTensorIoRefusal),
+    Storage(conduit_data::DataGenerationRefusal),
+    Descriptor(conduit_data::NamedTensorOutputRefusal),
+    NotSingleInlineOutput,
+    MetadataMismatch,
+}
+
+impl PreparedModelTensorIo {
+    /// Retain one complete inline result in caller-admitted storage. The
+    /// returned descriptor borrows the reusable writer. Only its backing
+    /// changes, including when the signature allows several valid dtypes or
+    /// does not constrain axis identities and units.
+    pub fn retain_inline_output<'a>(
+        &self,
+        values: &NamedTensorBundleView<'_>,
+        store: &mut conduit_data::PreparedTensorGenerationStore,
+        writer: &'a mut conduit_data::PreparedTensorGenerationOutput,
+    ) -> Result<NamedTensorBundleView<'a>, ModelOutputRetentionRefusal> {
+        use ModelOutputRetentionRefusal as R;
+        self.validate_outputs(values).map_err(R::Model)?;
+        let mut outputs = values.values();
+        let source = outputs.next().ok_or(R::NotSingleInlineOutput)?;
+        let TensorBackingView::Inline(bytes) = source.backing else {
+            return Err(R::NotSingleInlineOutput);
+        };
+        if outputs.next().is_some() {
+            return Err(R::NotSingleInlineOutput);
+        }
+        let candidate = store.stage(bytes).map_err(R::Storage)?;
+        let descriptor = writer
+            .write(&candidate, source.dimensions())
+            .map_err(R::Descriptor)?;
+        let retained = descriptor.values().next().ok_or(R::MetadataMismatch)?;
+        if retained.name != source.name
+            || retained.element != source.element
+            || retained.dimensions() != source.dimensions()
+            || retained.axes().value_node() != source.axes().value_node()
+            || retained.content_digest != source.content_digest
+        {
+            return Err(R::MetadataMismatch);
+        }
+        self.publish_tensor_output(&descriptor, source.name, candidate)
+            .map_err(R::Model)?;
+        Ok(descriptor)
+    }
+}
