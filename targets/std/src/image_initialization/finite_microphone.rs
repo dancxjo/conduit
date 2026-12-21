@@ -53,6 +53,23 @@ impl StdHost {
 }
 
 impl InitialMicrophone {
+    #[cfg(all(target_os = "linux", feature = "linux-display"))]
+    pub(crate) fn stage_if_selected(
+        config: &StdHostConfig,
+        image: &HostImage,
+        catalog: &MakeCatalog,
+        checked: &CheckedHostConfiguration,
+        memory: &StagedImageMemory<'_>,
+    ) -> Result<Option<Self>, String> {
+        checked
+            .configuration()
+            .bases
+            .iter()
+            .any(|base| base.kind == BASE_KIND)
+            .then(|| Self::prepare(config, image, catalog, checked, memory))
+            .transpose()
+    }
+
     fn prepare(
         config: &StdHostConfig,
         image: &HostImage,

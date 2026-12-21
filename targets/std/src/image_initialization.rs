@@ -21,6 +21,8 @@ pub use cpu::SelectedCpuWorkspace;
 pub use creche::ImageCrecheSlot;
 pub(crate) use creche::PreparedImageCreche;
 mod finite_microphone;
+#[cfg(all(target_os = "linux", feature = "linux-display"))]
+pub(crate) use finite_microphone::InitialMicrophone;
 mod frame;
 pub(crate) use frame::bounded_image_preflight;
 use frame::image_frame;
