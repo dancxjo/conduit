@@ -100,6 +100,16 @@ plot microphone-chat-face (
     conversation.face >> face
 }
 
+# Publish the same committed Chat Face to the owner of a resident Play.
+plot resident-chat-turns (
+    >> human: ChatMessage...|
+) {
+    conversation: chat-turn-stream
+
+    human >> conversation.human
+    conversation.face >> face/publish-resident-chat("Chat")
+}
+
 # An ordinary complete spoken turn. The reusable live-conversation Front above
 # remains the refined explicit-PCM pipeline; acquisition and playback are
 # separate portable meanings selected by the plan.
@@ -110,14 +120,4 @@ plot spoken-live-conversation {
 
     microphone.audio >> conversation.audio
     conversation.spoken >> speaker.audio
-}
-
-# Publish the same committed Chat Face to the owner of a resident Play.
-plot resident-chat-turns (
-    >> human: ChatMessage...|
-) {
-    conversation: chat-turn-stream
-
-    human >> conversation.human
-    conversation.face >> face/publish-resident-chat("Chat")
 }
