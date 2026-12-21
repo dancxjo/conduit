@@ -32,6 +32,10 @@ impl StdHost {
     }
 }
 
+#[path = "body_execution/resident_chat_limits.rs"]
+mod resident_chat_limits;
+pub use resident_chat_limits::{resident_chat_queue_limits, ResidentChatQueueLimits};
+
 mod parsec_instruction_observation;
 pub use parsec_instruction_observation::ParsecInputInstructionObservation;
 #[path = "body_execution/parsec_instruction_effect_observation.rs"]
