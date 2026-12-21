@@ -210,6 +210,23 @@ and publication, plus subsequent lookup. An independent owned encoding
 outside the probe verifies byte equality. This local storage path does
 not yet supply a native ORT output buffer or an installed speech route.
 
+### Preparing a read for one local model input
+
+A std Host owner can call `PreparedModelInfer::with_input_generation`
+during preparation with one input port, an immutable store already in its
+custody, and one complete encoded reference. The store must contain that
+published generation. The binding lives for this preparation and is required
+on every invocation. An inline replacement, a different version with identical
+bytes or an unbound resource cannot select a read. Retirement releases the
+store after unloading the provider.
+
+The receiving Fore validates the declared shape, exact contents and numeric
+policy before calling the adapter. `ModelComputeInvocation::input_bytes`
+borrows only the selected port's bytes. Neither the store nor a lookup handle
+enters the worker. The native CPU and linear F32 providers use this path.
+The owner must separately admit the retained storage. This local binding
+does not select a remote provider or convey authority over a Line.
+
 ### Checking tensors already in custody
 
 `PreparedModelTensorIo::validate_outputs_with_resources` checks an output
@@ -230,23 +247,6 @@ Neither check opens files or grants access. A Host must independently
 admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
-
-### Preparing a read for one local model input
-
-A std Host owner can call `PreparedModelInfer::with_input_generation`
-during preparation with one input port, an immutable store already in its
-custody, and one complete encoded reference. The store must contain that
-published generation. The binding lives for this preparation and is required
-on every invocation. An inline replacement, a different version with identical
-bytes or an unbound resource cannot select a read. Retirement releases the
-store after unloading the provider.
-
-The receiving Fore validates the declared shape, exact contents and numeric
-policy before calling the adapter. `ModelComputeInvocation::input_bytes`
-borrows only the selected port's bytes. Neither the store nor a lookup handle
-enters the worker. The native CPU and linear F32 providers use this path.
-The owner must separately admit the retained storage. This local binding
-does not select a remote provider or convey authority over a Line.
 
 ## Inspecting graph-input defaults (#5219)
 
