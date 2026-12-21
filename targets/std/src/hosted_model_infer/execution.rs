@@ -9,6 +9,14 @@ pub(super) struct PendingInference {
     inputs: [u8; 32],
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum InferenceState {
+    Ready,
+    Pending(PendingInference),
+    Cancelled,
+    ProviderLost,
+}
+
 impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfer<A> {
     fn capability_offer(&self) -> &CapabilityOffer {
         &self.capability
@@ -23,14 +31,11 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
         output: &mut Vec<u8>,
     ) -> ModelWorkTerminal {
         output.clear();
-        if self.cancelled {
-            return ModelWorkTerminal::Cancelled;
-        }
-        if self.unloaded {
-            return ModelWorkTerminal::ProviderLost;
-        }
-        if self.pending.is_some() {
-            return ModelWorkTerminal::Refused;
+        match self.state {
+            InferenceState::Cancelled => return ModelWorkTerminal::Cancelled,
+            InferenceState::ProviderLost => return ModelWorkTerminal::ProviderLost,
+            InferenceState::Pending(_) => return ModelWorkTerminal::Refused,
+            InferenceState::Ready => {}
         }
         let [configuration] = placement.configuration.as_slice() else {
             return ModelWorkTerminal::Refused;
@@ -98,23 +103,15 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
             prepared_output: &mut self.prepared_output,
         }
         .finish(pending, terminal, output);
-        if result == ModelWorkTerminal::Pending {
-            self.pending = Some(pending);
-        } else {
-            self.pending_input.clear();
-        }
-        result
+        self.record_completion(pending, result)
     }
     fn poll(&mut self, output: &mut Vec<u8>) -> ModelWorkTerminal {
         output.clear();
-        if self.cancelled {
-            return ModelWorkTerminal::Cancelled;
-        }
-        if self.unloaded {
-            return ModelWorkTerminal::ProviderLost;
-        }
-        let Some(pending) = self.pending.take() else {
-            return ModelWorkTerminal::Failed;
+        let pending = match self.state {
+            InferenceState::Cancelled => return ModelWorkTerminal::Cancelled,
+            InferenceState::ProviderLost => return ModelWorkTerminal::ProviderLost,
+            InferenceState::Ready => return ModelWorkTerminal::Failed,
+            InferenceState::Pending(pending) => pending,
         };
         let terminal = self.adapter.poll();
         let result = Completion {
@@ -128,20 +125,17 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
             prepared_output: &mut self.prepared_output,
         }
         .finish(pending, terminal, output);
-        if result == ModelWorkTerminal::Pending {
-            self.pending = Some(pending);
-        } else {
-            self.pending_input.clear();
-        }
-        result
+        self.record_completion(pending, result)
     }
     fn cancel(&mut self) {
-        if self.cancelled || self.unloaded {
+        if matches!(
+            self.state,
+            InferenceState::Cancelled | InferenceState::ProviderLost
+        ) {
             return;
         }
         // Revoke publication before asking the backend to terminate its worker.
-        self.cancelled = true;
-        self.pending = None;
+        self.state = InferenceState::Cancelled;
         self.pending_input.fill(0);
         self.pending_input.clear();
         let _ = self.adapter.cancel();
@@ -152,12 +146,35 @@ impl<A: ModelComputeAdapter + Send> HostedModelWorkAdapter for PreparedModelInfe
 }
 
 impl<A: ModelComputeAdapter> PreparedModelInfer<A> {
+    fn record_completion(
+        &mut self,
+        pending: PendingInference,
+        result: ModelWorkTerminal,
+    ) -> ModelWorkTerminal {
+        if result == ModelWorkTerminal::Pending {
+            self.state = InferenceState::Pending(pending);
+            return result;
+        }
+        // Loss ends this preparation, even when it arrives on the first call.
+        // Actual teardown stays with explicit unload or Drop, outside polling.
+        self.state = if result == ModelWorkTerminal::ProviderLost {
+            self.pending_input.fill(0);
+            InferenceState::ProviderLost
+        } else {
+            InferenceState::Ready
+        };
+        self.pending_input.clear();
+        result
+    }
+
     fn retire(&mut self) {
         if self.unloaded {
             return;
         }
         self.unloaded = true;
-        self.pending = None;
+        if !matches!(self.state, InferenceState::Cancelled) {
+            self.state = InferenceState::ProviderLost;
+        }
         self.pending_input.fill(0);
         self.pending_input.clear();
         let _ = self.adapter.unload();

@@ -735,7 +735,7 @@ fn receipt(packet: &SpokenSegment) -> SpokenAudioReceipt {
     }
 }
 
-fn fixture_batch_receipt(batch: &SpokenBatch) -> SpokenBatchAudioReceipt {
+pub(super) fn fixture_batch_receipt(batch: &SpokenBatch) -> SpokenBatchAudioReceipt {
     SpokenBatchAudioReceipt {
         stream_identity: batch.stream_identity.clone(),
         source_show_id: batch.source_show_id.clone(),

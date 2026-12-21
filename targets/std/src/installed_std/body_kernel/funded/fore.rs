@@ -3,22 +3,26 @@ use super::*;
 
 pub(super) fn output_items(
     port: &conduit_core::PlannedForePort,
-    interaction: Option<&BodyLiveForeQueue>,
+    interaction: &[&BodyLiveForeQueue],
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> u16 {
     match (residence, port.temporal) {
         (Some(selected), conduit_core::PortTemporal::Current) => selected.current_output_capacity,
         (Some(_), conduit_core::PortTemporal::Value) => 1,
-        _ => port
-            .item_capacity
-            .max(interaction.map_or(1, BodyLiveForeQueue::maximum_items)),
+        _ => port.item_capacity.max(
+            interaction
+                .iter()
+                .map(|queue| queue.maximum_items())
+                .max()
+                .unwrap_or(1),
+        ),
     }
 }
 
 pub(super) fn backing(
     bytes: &mut usize,
     request: &BodyRunRequest<'_>,
-    interaction: Option<&BodyLiveForeQueue>,
+    interaction: &[&BodyLiveForeQueue],
     residence: Option<crate::body_execution::BodyExecutionResidence<'_>>,
 ) -> Result<(), String> {
     use conduit_plan_lowering::lowering::LoweredForePort;
@@ -41,7 +45,7 @@ pub(super) fn backing(
         if let Some(contract) = &port.value_contract {
             add(&mut descriptor, contract.value_kind.0.len())?;
         }
-        if let Some(queue) = interaction.filter(|queue| queue.port() == port) {
+        if let Some(queue) = interaction.iter().find(|queue| queue.port() == port) {
             add(bytes, descriptor)?;
             add(bytes, size_of::<LoweredForePort>())?;
             add(bytes, size_of::<(usize, &LoweredForePort)>())?;
@@ -57,7 +61,7 @@ pub(super) fn backing(
             add(
                 bytes,
                 queue
-                    .face_interaction_backing_bytes()
+                    .funded_interaction_backing_bytes()
                     .ok_or("Tick interaction backing overflow")?,
             )?;
             continue;
@@ -120,13 +124,8 @@ pub(super) fn backing(
 
 pub(super) fn validate_interaction(
     request: &BodyRunRequest<'_>,
-    queue: &BodyLiveForeQueue,
+    queues: &[&BodyLiveForeQueue],
 ) -> Result<(), String> {
-    let mut plans = request
-        .plan
-        .plots
-        .iter()
-        .filter(|part| queue.matches_plan(&part.plan, request.control));
     let inputs = request
         .plan
         .plots
@@ -135,12 +134,26 @@ pub(super) fn validate_interaction(
         .flat_map(|fragment| &fragment.fore_ports)
         .filter(|port| port.direction == PortDirection::Input)
         .count();
-    if inputs != 1
-        || plans.next().is_none()
-        || plans.next().is_some()
-        || queue.face_interaction_backing_bytes().is_none()
+    if inputs != queues.len()
+        || queues.len() > conduit_body::MAX_BODY_PLOTS
+        || queues.iter().enumerate().any(|(index, queue)| {
+            let mut plans = request.plan.plots.iter().filter(|part| {
+                queue.matches_plan(&part.plan, request.control)
+                    && (!queue.is_resident_chat_input()
+                        || queue.matches_resident_chat_plan(&part.plan))
+            });
+            plans.next().is_none()
+                || plans.next().is_some()
+                || queues[..index].iter().any(|prior| {
+                    prior.port().front_port_id == queue.port().front_port_id
+                        && prior.port().track == queue.port().track
+                })
+                || queue.funded_interaction_backing_bytes().is_none()
+        })
     {
-        return Err("funded interaction requires one exact local FaceInteraction Fore".into());
+        return Err(
+            "funded live inputs must match exact local interaction or resident Chat Fores".into(),
+        );
     }
     Ok(())
 }

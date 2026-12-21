@@ -6,6 +6,8 @@ mod patchbay_interaction;
 pub use patchbay_interaction::*;
 mod ambient_home_face;
 pub use ambient_home_face::*;
+mod resident_chat_face;
+pub use resident_chat_face::*;
 mod reported_generation_face;
 pub use reported_generation_face::*;
 mod quantity_observation_face;
@@ -376,3 +378,25 @@ pub use source_check::*;
 
 mod startup_chime;
 pub use startup_chime::*;
+
+/// The hosted model implementation and finite resource classes used by Make
+/// and by the initialized Host. The model identity remains equipment data.
+pub mod installed_model {
+    pub use conduit_ai::{
+        llm_contract, LLM_STREAM_GENERATE_TURNS_KIND, LOCAL_MODEL_COMPUTE_RESOURCE,
+        LOCAL_MODEL_IMPLEMENTATION, LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
+        LOCAL_MODEL_MEMORY_RESOURCE, LOCAL_MODEL_OPERATION, LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
+        LOCAL_MODEL_QUEUE_KIB_RESOURCE, MAXIMUM_LOCAL_MODEL_IDENTITY_BYTES,
+    };
+
+    pub const BASE: &str = "model/ollama";
+    pub const MODEL_CONTENT_IDENTITY_FIELD: &str = "model_content_identity";
+
+    pub const RESOURCE_CLASSES: [&str; 5] = [
+        LOCAL_MODEL_MEMORY_RESOURCE,
+        LOCAL_MODEL_COMPUTE_RESOURCE,
+        LOCAL_MODEL_INFERENCE_SLOT_RESOURCE,
+        LOCAL_MODEL_QUEUE_ITEM_RESOURCE,
+        LOCAL_MODEL_QUEUE_KIB_RESOURCE,
+    ];
+}

@@ -33,6 +33,7 @@ pub(super) struct OwnerEquipment<'a> {
     pub compiler: Option<conduit_std_host::ImageImmediateSource<'a>>,
     pub cpu: Option<conduit_std_host::SelectedCpuWorkspace>,
     pub creche: Option<conduit_std_host::ImageCrecheSlot<'a>>,
+    pub conversation: conduit_std_host::ambient_home_observation::AmbientConversationEquipment,
 }
 
 pub(super) fn initialize(
@@ -48,7 +49,7 @@ pub(super) fn initialize(
     // worker endpoint and photo source. The Host reserves their bounded backing
     // before invoking the cooperative worker factory.
     unsafe {
-        StdHost::from_selected_ambient_owner_image(
+        StdHost::from_selected_ambient_owner_image_with_conversation(
             config,
             image,
             &conduit_workspace_make::catalog(),
@@ -59,6 +60,7 @@ pub(super) fn initialize(
             equipment.compiler,
             equipment.cpu,
             equipment.creche,
+            equipment.conversation,
         )
     }
 }

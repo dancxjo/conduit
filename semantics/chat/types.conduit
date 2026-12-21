@@ -12,6 +12,7 @@ type ChatStateRefusal =
     | malformed_message
     | sequence_exhausted
     | invalid_face
+    | reply_out_of_order
 
 type PresenceState =
     available
@@ -93,6 +94,21 @@ type BodyChatMessage = Text <= 4096B not in [""]
 type BodyChatHistoryItem = {
     role: BodyChatRole
     text: BodyChatMessage
+}
+
+# A committed Body reply atom. Turn ordinals are scoped by the owning Chat Face.
+type BodyChatReplySegment = {
+    turn: U64 in 1..
+    index: U16 in 0..=255
+    text: Text <= 1024B not in [""]
+}
+
+type BodyChatReplyTextDigest = Text <= 64B not in [""]
+
+type BodyChatReplyPosition = {
+    turn: U64 in 1..
+    index: U16 in 0..=255
+    text-digest: BodyChatReplyTextDigest
 }
 
 type BodyConversationalSummary = {
@@ -267,6 +283,9 @@ type EpisodeMemory = {
 
 type EpisodeRecall = sequence EpisodeMemory <= 4
 
+# A larger resident window leaves the selected model context budget independent.
+type EpisodeStoredRecall = sequence EpisodeMemory <= 8
+
 # The explicit memory cell's Current: how many episodes have completed and the
 # bounded selected memories retained from them.
 type EpisodeMemoryOwner =
@@ -277,10 +296,22 @@ type EpisodeMemoryOwner =
         wake_sequence: U64
     }
 
+# The committed update names evictions caused by each independent bound.
+# Older checkpoints cannot reconstruct the evictions that preceded them.
+type EpisodeEvictedByBytes = sequence U64 <= 8
+type EpisodeRetentionUpdate =
+    unknown
+    | committed {
+        retained_current: Boolean
+        evicted_by_count: U64?
+        evicted_by_bytes: EpisodeEvictedByBytes
+    }
+
 type EpisodeMemoryState = {
     completed: U64
-    memories: EpisodeRecall
+    memories: EpisodeStoredRecall
     owner: EpisodeMemoryOwner
+    retention: EpisodeRetentionUpdate
     where (.completed == 0) == (.owner is unbound)
 }
 
@@ -337,6 +368,7 @@ type EpisodeRefusal =
     | observation_malformed
     | memory_malformed
     | memory_out_of_order
+    | memory_retention_pressure
     | pending_malformed
     | response_malformed
     | response_not_produced

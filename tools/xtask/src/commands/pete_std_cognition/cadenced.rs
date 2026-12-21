@@ -15,6 +15,7 @@ pub(super) fn run(
     args: StdCognitionArgs,
     model: conduit_std_host::hosted_local_model::OllamaLocalModelAdapter,
     mut clock: PreparedClock,
+    json: bool,
 ) -> Result<(), String> {
     validate_positions(&args.reflection_after, args.utterance.len())?;
     let mut provider = args
@@ -138,7 +139,7 @@ pub(super) fn run(
         })
         .transpose()?;
     let mut output = CadencedOutput {
-        episodes: EpisodeOutput::new(None, archive, journal, completed),
+        episodes: EpisodeOutput::new(None, archive, journal, completed, !json),
         reactions: 0,
         attention: 0,
     };
@@ -183,6 +184,22 @@ pub(super) fn run(
             .open(&path)
             .and_then(|mut file| file.write_all(&bytes))
             .map_err(|error| format!("write Patchbay replay {}: {error}", path.display()))?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": "conduit.pete/cognition-report@1",
+                "body_id": context.body_id,
+                "wake_id": context.wake_id,
+                "plan_id": fragment.plan_id,
+                "last_episode": expected,
+                "completed_episodes": expected - completed,
+                "reactions": output.reactions,
+                "attention_updates": output.attention,
+                "reflections": trigger,
+            })
+        );
     }
     Ok(())
 }

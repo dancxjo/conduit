@@ -65,8 +65,7 @@ impl DurableHostRuntime {
             return Err("startup challenge nonce is invalid".into());
         }
         challenge.federation.nonce = nonce;
-        challenge.federation.expires_at_millis = now
-            .checked_add(30_000)
+        challenge.federation.expires_at_millis = StartupOwnerChallenge::expires_for_issuance(now)
             .ok_or("startup challenge expiry overflow")?;
         let challenge = Box::new(challenge.bind_session()?);
         let member_signature = crate::durable_host::sign_startup_member_challenge(
@@ -90,6 +89,7 @@ impl DurableHostRuntime {
             )?),
             cancellation_play: [0; 64],
             remaining_frames,
+            checked_drive_image: None,
             #[cfg(unix)]
             armed_tcp: None,
             authentication: Authentication::Pending {
@@ -162,13 +162,23 @@ pub(super) fn validate_current(
 ) -> Result<(), String> {
     let credential = crate::durable_host::current_joined_credential(root)?;
     let pinned = crate::durable_host::current_joined_owner_pin(root)?;
+    validate_custody(session, challenge, actual, &credential, &pinned)
+}
+
+pub(super) fn validate_custody(
+    session: &Session,
+    challenge: &StartupOwnerChallenge,
+    actual: &conduit_core::HostAdvertisement,
+    credential: &conduit_body::MembershipCredential,
+    pinned: &conduit_body::FederationPeer,
+) -> Result<(), String> {
     let digest: [u8; 32] = sha2::Sha256::digest(
         serde_json::to_vec(actual).map_err(|_| "startup offer encoding failed")?,
     )
     .into();
-    if session.member != credential
-        || session.owner != pinned
-        || challenge.federation.responder != pinned
+    if &session.member != credential
+        || &session.owner != pinned
+        || &challenge.federation.responder != pinned
         || challenge.member_offer_digest != digest
         || challenge.federation.initiator.host_id != actual.host_id
         || challenge.federation.initiator.boot_id != actual.boot_id
@@ -178,5 +188,5 @@ pub(super) fn validate_current(
     {
         return Err("startup authentication no longer matches current member/owner".into());
     }
-    challenge.validate(&pinned, crate::durable_host::current_time_millis()?)
+    challenge.validate(pinned, crate::durable_host::current_time_millis()?)
 }

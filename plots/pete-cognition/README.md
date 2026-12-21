@@ -31,8 +31,9 @@ matches are explicit exclusions; they are not fabricated relevance scores.
 The declared charge is one unit per rendered UTF-8 byte, not measured model
 tokens. Instructions, current evidence, history and omission diagnostics must
 all fit the unchanged 4 KiB model request; overflow refuses atomically. The
-160 KiB capture and 64 KiB temporal-window Cords are prepared transport bounds,
-not increases to the four-entry, 8 KiB autobiographical memory.
+160 KiB capture and 64 KiB temporal-window Cords have independent transport
+bounds. The resident memory holds up to eight entries within 16 KiB, including
+the last committed retention receipt.
 
 The model view uses `episode-retrieval-request@3` inside
 `generation-context@2`. The Plot's instruction, the literal human question,

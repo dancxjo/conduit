@@ -19,7 +19,7 @@ use crate::{
     LocalModelKindProfile, LocalModelLifecycleState, LocalModelOfferInvalidity, LocalModelRefusal,
     LocalModelTerminal, LLM_CLASSIFY_KIND, LLM_EMBED_KIND, LLM_EXTRACT_KIND,
     LLM_GENERATE_FLOW_KIND, LLM_GENERATE_KIND, LLM_INTERPRET_KIND, LLM_PRESENT_KIND,
-    LLM_STREAM_GENERATE_KIND,
+    LLM_STREAM_GENERATE_KIND, LLM_STREAM_GENERATE_TURNS_KIND,
 };
 
 pub const LOCAL_MODEL_OPERATION: &str = "conduit.host/local-model-inference@1";
@@ -41,6 +41,7 @@ impl LocalModelKindProfile {
         match self {
             Self::Generate => LLM_GENERATE_KIND,
             Self::StreamGenerate => LLM_STREAM_GENERATE_KIND,
+            Self::StreamGenerateTurns => LLM_STREAM_GENERATE_TURNS_KIND,
             Self::GenerateFlow => LLM_GENERATE_FLOW_KIND,
             Self::ClassifyFiniteLabels => LLM_CLASSIFY_KIND,
             Self::ExtractValidatedInfo => LLM_EXTRACT_KIND,
@@ -197,7 +198,7 @@ impl LocalModelOffer {
             target_kind: Some(contract.kind_id.clone()),
             maximum_in_flight: self.limits.maximum_in_flight,
             maximum_input_bytes: self.limits.work.maximum_input_bytes() as u32,
-            maximum_output_bytes: if profile == LocalModelKindProfile::StreamGenerate {
+            maximum_output_bytes: if crate::is_streaming_generation_kind(profile.kind()) {
                 crate::MAXIMUM_GENERATED_TEXT_CHUNK_VALUE_BYTES as u32
             } else {
                 self.limits.work.maximum_output_bytes() as u32
