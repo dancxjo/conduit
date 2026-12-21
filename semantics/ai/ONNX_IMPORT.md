@@ -231,6 +231,23 @@ admit the storage and keep the exact version alive through use. A descriptor
 alone still cannot establish finite floating-point contents. This check
 does not implement an ORT session or transfer ownership of output storage.
 
+### Preparing a read for one local model input
+
+A std Host owner can call `PreparedModelInfer::with_input_generation`
+during preparation with one input port, an immutable store already in its
+custody, and one complete encoded reference. The store must contain that
+published generation. The binding lives for this preparation and is required
+on every invocation. An inline replacement, a different version with identical
+bytes or an unbound resource cannot select a read. Retirement releases the
+store after unloading the provider.
+
+The receiving Fore validates the declared shape, exact contents and numeric
+policy before calling the adapter. `ModelComputeInvocation::input_bytes`
+borrows only the selected port's bytes. Neither the store nor a lookup handle
+enters the worker. The native CPU and linear F32 providers use this path.
+The owner must separately admit the retained storage. This local binding
+does not select a remote provider or convey authority over a Line.
+
 ## Inspecting graph-input defaults (#5219)
 
 For IR 4 and later, a dense initializer named by a required graph input can
