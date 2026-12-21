@@ -254,7 +254,10 @@ impl PreparedDataGenerationStore {
             .ok()
             .and_then(|value| value.checked_add(1))
             .ok_or(DataGenerationRefusal::GenerationCapacityExhausted)?;
-        self.stage(encoded, content_digest, sequence, None, reference_output)?;
+        let slot = &mut self.generations[self.generation_count].encoded;
+        slot.clear();
+        slot.extend_from_slice(encoded);
+        self.seal_slot(content_digest, sequence, None, reference_output)?;
         self.commit(new_total);
         Ok(())
     }
@@ -276,9 +279,8 @@ impl PreparedDataGenerationStore {
         Ok(new_total)
     }
 
-    fn stage(
+    fn seal_slot(
         &mut self,
-        encoded: &[u8],
         content_digest: [u8; 32],
         sequence: u64,
         items: Option<u64>,
@@ -287,14 +289,12 @@ impl PreparedDataGenerationStore {
         let generation = &mut self.generations[self.generation_count];
         generation.reference.identity = ResourceSemanticIdentity::from_digest(content_digest);
         generation.reference.extent = ResourceExtent {
-            bytes: encoded.len() as u64,
+            bytes: generation.encoded.len() as u64,
             items,
         };
         generation.reference.lifetime.version = ResourceVersionIdentity::from_digest(
             generation_version(self.namespace, content_digest, sequence),
         );
-        generation.encoded.clear();
-        generation.encoded.extend_from_slice(encoded);
         generation
             .reference
             .encode_into(reference_output)

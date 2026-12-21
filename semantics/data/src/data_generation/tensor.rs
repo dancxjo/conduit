@@ -57,20 +57,52 @@ impl PreparedTensorGenerationStore {
         &mut self,
         bytes: &[u8],
     ) -> Result<TensorGenerationCandidate<'_>, DataGenerationRefusal> {
-        let new_total = self.store.check_capacity(bytes.len())?;
+        self.stage_slot(bytes.len(), |slot| {
+            slot.extend_from_slice(bytes);
+            Ok(())
+        })
+    }
+
+    /// Receive an exact byte extent directly into unpublished storage. The
+    /// producer reports bytes written and retains its own failure type.
+    /// The slice is initialized even after a failed or abandoned attempt.
+    /// It carries no alignment guarantee beyond that of bytes.
+    pub fn stage_with<E: From<DataGenerationRefusal>>(
+        &mut self,
+        length: usize,
+        fill: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+    ) -> Result<TensorGenerationCandidate<'_>, E> {
+        self.stage_slot(length, |slot| {
+            slot.resize(length, 0);
+            if fill(slot)? != length {
+                return Err(DataGenerationRefusal::ExtentMismatch.into());
+            }
+            Ok(())
+        })
+    }
+
+    fn stage_slot<E: From<DataGenerationRefusal>>(
+        &mut self,
+        length: usize,
+        fill: impl FnOnce(&mut Vec<u8>) -> Result<(), E>,
+    ) -> Result<TensorGenerationCandidate<'_>, E> {
+        let new_total = self.store.check_capacity(length)?;
         let width = self.element.byte_width();
-        if bytes.is_empty() || !(bytes.len() as u64).is_multiple_of(width) {
-            return Err(DataGenerationRefusal::ExtentMismatch);
+        if length == 0 || !(length as u64).is_multiple_of(width) {
+            return Err(DataGenerationRefusal::ExtentMismatch.into());
         }
         let sequence = self
             .sequence
             .checked_add(1)
             .ok_or(DataGenerationRefusal::GenerationCapacityExhausted)?;
-        self.store.stage(
-            bytes,
-            tensor_content_digest(bytes),
+        let slot = &mut self.store.generations[self.store.generation_count].encoded;
+        slot.clear();
+        fill(slot)?;
+        let digest = tensor_content_digest(slot);
+        self.store.seal_slot(
+            digest,
             sequence,
-            Some(bytes.len() as u64 / width),
+            Some(length as u64 / width),
             &mut self.reference,
         )?;
         self.sequence = sequence;

@@ -412,3 +412,72 @@ fn tensor_generations_require_exact_items_profile_authority_class_and_namespace(
     );
     assert_eq!(store.load_encoded(&first).unwrap(), [1; 12]);
 }
+
+#[test]
+fn tensor_fill_checks_bounds_before_call_and_discards_partial_writes() {
+    use conduit_data::{DataGenerationRefusal as G, PreparedTensorGenerationStore, TensorElement};
+    #[derive(Debug, PartialEq)]
+    enum Failure {
+        Store(G),
+        Cancelled,
+    }
+    impl From<G> for Failure {
+        fn from(value: G) -> Self {
+            Self::Store(value)
+        }
+    }
+    let mut store =
+        PreparedTensorGenerationStore::new(namespace("receive"), TensorElement::F32, 2, 12, 16)
+            .unwrap();
+    for (size, expected) in [
+        (0, G::ExtentMismatch),
+        (5, G::ExtentMismatch),
+        (16, G::ValueTooLarge),
+    ] {
+        assert_eq!(
+            store.stage_with::<G>(size, |_| unreachable!()).err(),
+            Some(expected)
+        );
+    }
+    for count in [0, 7, 9] {
+        assert_eq!(
+            store
+                .stage_with::<G>(8, |slot| {
+                    slot.fill(42);
+                    Ok(count)
+                })
+                .err(),
+            Some(G::ExtentMismatch)
+        );
+    }
+    assert_eq!(
+        store
+            .stage_with(8, |slot| {
+                slot.fill(99);
+                Err(Failure::Cancelled)
+            })
+            .err(),
+        Some(Failure::Cancelled)
+    );
+    assert_eq!((store.generation_count(), store.retained_bytes()), (0, 0));
+    let first = store
+        .stage_with::<G>(8, |slot| {
+            assert_eq!(slot, &[0; 8]);
+            slot.fill(1);
+            Ok(8)
+        })
+        .unwrap()
+        .publish()
+        .to_vec();
+    assert_eq!(
+        store.stage_with::<G>(12, |_| unreachable!()).err(),
+        Some(G::ByteCapacityExhausted)
+    );
+    let second = store.stage(&[2; 8]).unwrap().publish().to_vec();
+    assert_eq!(store.load_encoded(&first).unwrap(), &[1; 8]);
+    assert_eq!(store.load_encoded(&second).unwrap(), &[2; 8]);
+    assert_eq!(
+        store.stage_with::<G>(4, |_| unreachable!()).err(),
+        Some(G::GenerationCapacityExhausted)
+    );
+}
