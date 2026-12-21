@@ -1,5 +1,6 @@
 //! Installed validated projection from a model-derived envelope to bounded text.
 
+pub(super) mod completed;
 use super::back::{BackBudget, BackFactory, InstalledBack};
 use conduit_core::PlannedGear;
 use conduit_kernel::{

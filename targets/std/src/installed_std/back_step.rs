@@ -369,6 +369,7 @@ installed_step_dispatch!(
     VisionDescribe,
     VisionExperience,
     ModelText,
+    CompletedTurnText,
     GeneratedSpeechCommit,
     CommittedChatFace,
     Navigation,

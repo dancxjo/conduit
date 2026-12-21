@@ -61,6 +61,7 @@ plot chat-turn-stream (
     context: body/conversation-context
     conversation: body/chat-turn-prompt(instruction)
     model: llm/generate-turns(maximum-input-bytes = 4096, maximum-context-items = 1, maximum-output-bytes = 2560, maximum-work-units = 4096, maximum-history-items = 0)
+    completed: llm/completed-turns-to-text
     speech: speech/commit-generated-turns
     chat: chat/committed-turns-face
 
@@ -69,6 +70,8 @@ plot chat-turn-stream (
     human >> conversation.message
     conversation.human-message >> chat.human
     conversation.request >> model.request
+    model.result >> completed.events
+    completed.text >> conversation.response
     model.result >> speech.generated
     speech.segments >> chat.reply
     chat.face >> face

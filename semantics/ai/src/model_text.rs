@@ -66,6 +66,19 @@ pub fn model_result_flow_to_text_contract() -> ModelTextContract {
     )
 }
 
+/// One bounded Text per nonempty, normally completed generation. A closing
+/// Flow without the current turn's completion cannot flush partial text.
+pub const MAXIMUM_GENERATED_TURN_TEXT_BYTES: usize = 4096;
+pub fn generated_turns_to_text_contract() -> ModelTextContract {
+    let mut contract = generated_chunk_to_text_contract();
+    contract.kind_id = kind_id("llm/completed-turns-to-text");
+    contract.kind_contract_revision = KindIdentity::from("conduit.llm/completed-turns-to-text@1");
+    contract.inputs[0].port_id = port_id("events");
+    contract.inputs[0].value_kind = kind_id(crate::GENERATED_TURN_EVENT_VALUE_KIND);
+    contract.limits.max_queue_bytes = crate::MAXIMUM_GENERATED_TURN_EVENT_BYTES as u32;
+    contract
+}
+
 pub fn generated_chunk_to_text_contract() -> ModelTextContract {
     ModelTextContract {
         kind_id: kind_id(GENERATED_CHUNK_TO_TEXT_KIND),
@@ -162,6 +175,7 @@ pub fn install_model_text_catalog(
         model_result_to_text_contract(),
         model_result_flow_to_text_contract(),
         generated_chunk_to_text_contract(),
+        generated_turns_to_text_contract(),
     ] {
         startup.insert(KindSignature {
             kind: contract.kind_id.as_str().into(),
