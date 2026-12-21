@@ -166,3 +166,13 @@ and configuration SHA-256 is
 The pinned Tongues source already provides plan-to-phoneme projection before
 the ONNX backend. The installed path must couple that projection to the
 committed speech intent and admit limits for the symbolic axes explicitly.
+
+On Forebrain the exact 63,201,294-byte Ryan graph passed
+`ImportedOnnxResource::bind_with_inspection_budget` with a 64 MiB preparation
+budget on candidate `adea9d27fd`. The local test retained custody of the
+graph bytes, matched their pinned SHA-256 and bound three named inputs and
+one output against a candidate one-batch signature. Its proposed request
+maximum was 1,024 token IDs and its proposed result maximum was 661,500
+samples. These are inspection budgets for that test, not measurements of
+the ORT allocator or confirmation of runtime output shape. This check
+exercised graph admission only, with no synthesis or playback.
