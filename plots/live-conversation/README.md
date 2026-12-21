@@ -153,3 +153,16 @@ waveform output. Wiring the fixture into the installed Mask would bypass the
 shared model requirement. The model execution prerequisites remain
 [#5219](https://github.com/dancxjo/conduit/issues/5219) and
 [#5220](https://github.com/dancxjo/conduit/issues/5220).
+
+The locally installed Ryan checkpoint declares three graph inputs:
+`input` (INT64 `[batch_size, phonemes]`), `input_lengths` (INT64
+`[batch_size]`), and `scales` (FLOAT `[3]`). Its FLOAT `output`
+declares four dimensions, `[batch_size, time, 1, Unsqueezeoutput_dim_3]`.
+These are declarations read from the graph, not measured bounds. The
+configuration specifies one speaker, US English, and 22,050 Hz. Graph
+SHA-256 is `abf4c274862564ed647ba0d2c47f8ee7c9b717d27bdad9219100eb310db4047a`
+and configuration SHA-256 is
+`44034c056cb15681b2ad494307c7f3f2e4499d1253c700c711fa0a4607ffe78d`.
+The pinned Tongues source already provides plan-to-phoneme projection before
+the ONNX backend. The installed path must couple that projection to the
+committed speech intent and admit limits for the symbolic axes explicitly.
