@@ -212,6 +212,16 @@ fn prompt_keeps_owned_history_but_sends_only_the_recent_suffix_that_fits() {
 }
 
 #[test]
+fn prompt_keeps_escaped_and_multibyte_message_values() {
+    let encoded = serde_json::to_vec(&context()).unwrap();
+    let mut state = BodyChatPromptState::new(&encoded, 4).unwrap();
+    let message = "I said \"hello\".\nThe next word is café.";
+    let request = state.request(message.as_bytes()).unwrap();
+    let prompt: serde_json::Value = serde_json::from_slice(&request.encoded_request).unwrap();
+    assert_eq!(prompt["current_message"], message);
+}
+
+#[test]
 fn canonical_body_chat_is_an_ordinary_checked_plot() {
     let source = include_str!("../../../plots/body-chat/main.conduit");
     let mut startup = StartupCatalog::new();
