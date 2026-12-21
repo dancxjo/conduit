@@ -9,7 +9,7 @@ use crate::{
 use conduit_core::MonotonicInstant;
 use conduit_kernel::{
     scheduler::{RemoteIngressOutcome, SchedulerStatus},
-    HostCallDisposition, HostCallOutcome, SignQuery,
+    HostCallDisposition, HostCallOutcome, KernelEventKind, SignQuery,
 };
 
 const DEADLINE_MILLIS: u32 = 2_000;
@@ -146,15 +146,28 @@ pub(super) fn check_committed_tick(
     }
     // Sending the acknowledgement cannot retire the peer's pending evidence.
     let pending = source[0].runtime().kernel_signs();
-    assert!(pending.remote_len() > 0);
+    let accepted = pending
+        .events()
+        .find(|event| event.kind == KernelEventKind::RemoteValueAccepted)
+        .unwrap();
+    let transfer = pending.remote_identity(accepted.sequence).unwrap();
+    assert_eq!(transfer.sequence, 0);
     assert!(pending.retention_gap().is_none());
     assert_eq!(
         source_cord.receive(source, DEADLINE_MILLIS).unwrap(),
         MemberCordEvent::Delivered { sequence: 0 }
     );
-    let confirmed = source[0].runtime().kernel_signs();
-    assert_eq!(confirmed.remote_len(), 0);
-    assert!(confirmed.retention_gap().is_some());
+    {
+        let confirmed = source[0].runtime().kernel_signs();
+        // The terminal Sign can share the last payload's lifecycle identity.
+        let mut remaining = confirmed
+            .events()
+            .filter(|event| confirmed.remote_identity(event.sequence) == Some(transfer))
+            .map(|event| event.kind);
+        assert_eq!(remaining.next(), Some(KernelEventKind::RemoteOutputClosed));
+        assert_eq!(remaining.next(), None);
+        assert!(confirmed.retention_gap().is_some());
+    }
     assert!(!source_cord.send_next(source).unwrap());
     assert!((0..8).any(|_| {
         source
