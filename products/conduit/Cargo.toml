@@ -79,6 +79,7 @@ libc = "0.2"
 conduit-linux-snapshot-store = { path = "../../targets/std/resource-snapshot" }
 
 [dev-dependencies]
+conduit-audio = { path = "../../semantics/audio" }
 conduit-browser-runtime = { path = "../../targets/browser/runtime" }
 conduit-composite = { path = "../../architecture/composite" }
 conduit-human = { path = "../../semantics/human" }
