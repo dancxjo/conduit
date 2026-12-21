@@ -58,6 +58,13 @@ fn continuous_utterances_reach_the_joint_face() {
             crate::installed_std::run_pcm_endpoint("", &inputs, &mut Clips(send));
         });
         scope.spawn(move || {
+            // Start only after the first acknowledged Face. Once listening,
+            // recognize one clip ahead while the previous reading is handled.
+            // Publication still waits for the owner's exact next turn.
+            let Ok(first_request) = start.recv() else {
+                return;
+            };
+            assert_eq!(first_request, 1);
             let mut end = 0;
             for index in 0..2 {
                 let delivery = receive.recv().unwrap();
@@ -69,8 +76,6 @@ fn continuous_utterances_reach_the_joint_face() {
                 assert!(first >= end);
                 end = first + clip.frame_count() as usize;
                 assert_eq!(end > second, index == 1);
-                let Ok(sequence) = start.recv() else { return };
-                assert_eq!(sequence, index + 1);
                 let turn = interactions::controlled::prepare_at(
                     &samples[first..end],
                     first as u64,
@@ -81,10 +86,12 @@ fn continuous_utterances_reach_the_joint_face() {
                             .unwrap()
                     },
                 );
-                if ready
-                    .send(Event::Recognized(turn, std::time::Instant::now()))
-                    .is_err()
-                {
+                let recognized = std::time::Instant::now();
+                if index != 0 {
+                    let Ok(sequence) = start.recv() else { return };
+                    assert_eq!(sequence, index + 1);
+                }
+                if ready.send(Event::Recognized(turn, recognized)).is_err() {
                     return;
                 }
             }
