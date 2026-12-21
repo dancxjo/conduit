@@ -2,6 +2,8 @@
 use super::*;
 #[path = "resident_context_tests.rs"]
 mod context;
+#[path = "resident_encounter_tests.rs"]
+mod encounter;
 use conduit_std_host as host;
 #[path = "../../../../targets/std/tests/committed_chat_face_stream/controlled_action.rs"]
 mod controlled;
@@ -257,8 +259,10 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
     let current = state::load(&root).unwrap().unwrap();
     assert_eq!(current.body_id, retained.body_id);
     assert_eq!(current.body.workset.len(), 3);
+    let mut prepared = Some(encounter::Encounter::new(&owner));
     let mut worker = owner.start_service_run(&root, 30_000, false, 0).unwrap();
     let until = Instant::now() + Duration::from_secs(40);
+    let mut encounter = None;
     let mut readings = 0;
     let mut started = false;
     let mut expected_turn = None;
@@ -299,7 +303,17 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
                 };
                 if let Some(input) = questions.poll(readings + 1, question) {
                     let (mask, _execution) = present(&face);
-                    read_property(&face, mask.show().unwrap(), &input, property, readings + 1);
+                    let current =
+                        encounter.get_or_insert_with(|| prepared.take().unwrap().bind(&owner));
+                    read_property(
+                        &face,
+                        mask.show().unwrap(),
+                        &input,
+                        property,
+                        readings + 1,
+                        current.turn(&owner),
+                    );
+                    current.admitted(&owner);
                     readings += 1;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -322,7 +336,11 @@ fn run_residents(recorded: Option<(std::sync::mpsc::SyncSender<u64>, Receiver<Pr
         if started && !spoken && expected_turn.is_none() {
             if let Some(input) = questions.poll(3, "What are you doing right now?") {
                 let face = owner.local_face_snapshot().unwrap();
-                expected_turn = Some(send_recognition(&mut owner, &face, &input));
+                let current = encounter.as_mut().unwrap();
+                let turn = current.turn(&owner);
+                assert!(turn.current_follow_up);
+                expected_turn = Some(send_recognition(&mut owner, &face, &input, turn));
+                current.admitted(&owner);
                 spoken = true;
             }
         }
@@ -400,6 +418,7 @@ fn read_property(
     input: &PreparedTurn,
     property: &str,
     sequence: u64,
+    encounter: host::spoken_face_mask::SpokenEncounterTurn<'_>,
 ) {
     use conduit_std_host::spoken_face_mask::{
         SpokenDelivery, SpokenFaceSession, SpokenTurnOutcome,
@@ -421,7 +440,7 @@ fn read_property(
         panic!("missing name")
     };
     assert_eq!(name, "Pete Oakesworth");
-    let names = conduit_text::AddressSet::new(&[name, "Pete"]).unwrap();
+    let names = encounter.addresses;
     assert!(
         matches!(
             names.detect(&message.text).unwrap(),
@@ -431,7 +450,7 @@ fn read_property(
         message.text
     );
     let routed = reader
-        .route_recognized_interaction(face, show, &turn, Some(&names), sequence)
+        .route_encounter(face, show, &turn, encounter, sequence)
         .unwrap();
     assert!(
         matches!(
@@ -462,11 +481,24 @@ fn read_property(
 
 // Submit the second Chat turn through the same live Fore, preserving its
 // recognition identity all the way through the closed Body reply.
-fn send_recognition(owner: &mut Owner, face: &conduit_face::Face, input: &PreparedTurn) -> String {
+fn send_recognition(
+    owner: &mut Owner,
+    face: &conduit_face::Face,
+    input: &PreparedTurn,
+    encounter: host::spoken_face_mask::SpokenEncounterTurn<'_>,
+) -> String {
     let (mask, _execution) = present(face);
     let show = mask.show().unwrap();
 
-    let action = input.action(face, show, 3).unwrap();
+    use host::spoken_face_mask::{SpokenFaceSession, SpokenRecognitionInteraction};
+    let mut reader = SpokenFaceSession::new(face.clone(), show.clone()).unwrap();
+    let SpokenRecognitionInteraction::Chat(action) = reader
+        .route_encounter(face, show, &input.qualified_turn(), encounter, 3)
+        .unwrap()
+    else {
+        panic!("expected a current conversational follow-up")
+    };
+    assert_eq!(action, input.action(face, show, 3).unwrap());
     assert_eq!(
         action.message().text.trim(),
         "What are you doing right now?"
