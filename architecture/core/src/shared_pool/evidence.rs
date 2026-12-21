@@ -216,15 +216,28 @@ impl PoolRealizationObservation {
             && self.implementation_id == realization.implementation_id
             && self.artifact_id == realization.artifact_id
             && !self.sign_id.as_str().is_empty()
-            && realization.resources.iter().all(|binding| {
-                let mut matches = self.resources.iter().filter(|observation| {
-                    observation.host_id == self.host_id
-                        && observation.boot_id == self.boot_id
-                        && observation.offer_generation == self.offer_generation
-                        && observation.pool_id == binding.pool_id
-                        && observation.class_id == binding.class_id
-                });
-                matches.next().is_some() && matches.next().is_none()
-            })
+            && realization
+                .resources
+                .iter()
+                .all(|binding| self.current_resource(binding).is_some())
+    }
+
+    /// A provider snapshot can cover other pools, but each requested pool and
+    /// class must have one unambiguous reading in the provider's own scope.
+    /// Check uniqueness before scope so stale duplicates cannot mask pressure.
+    pub fn current_resource(
+        &self,
+        binding: &crate::ResourceBinding,
+    ) -> Option<&ResourceObservation> {
+        let mut readings = self.resources.iter().filter(|reading| {
+            reading.pool_id == binding.pool_id && reading.class_id == binding.class_id
+        });
+        let reading = readings.next()?;
+        (readings.next().is_none()
+            && reading.host_id == self.host_id
+            && reading.boot_id == self.boot_id
+            && reading.offer_generation == self.offer_generation
+            && !reading.sign_id.as_str().is_empty())
+        .then_some(reading)
     }
 }
